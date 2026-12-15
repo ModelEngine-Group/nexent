@@ -65,6 +65,41 @@ async function run(events: object[], runOptions = options()) {
   return (await collectResults(events, runOptions)).at(-1)!;
 }
 
+it("keeps each accepted compression result after later attempts", async () => {
+  const summaryEvent = (data: object) => ({
+    type: "history_summary",
+    content: JSON.stringify(data),
+  });
+  const accepted = [
+    {
+      status: "accepted",
+      summary: "First summary",
+      history_tokens_before: 16000,
+      history_tokens_after: 4000,
+    },
+    {
+      status: "accepted",
+      summary: "Second summary",
+      history_tokens_before: 12000,
+      history_tokens_after: 2400,
+    },
+  ];
+
+  const result = await run([
+    summaryEvent({ status: "compacting" }),
+    summaryEvent(accepted[0]),
+    summaryEvent({ status: "compacting" }),
+    summaryEvent({ status: "idle" }),
+    summaryEvent(accepted[1]),
+    { type: "history_summary", content: "null" },
+    { status: "completed" },
+  ]);
+
+  expect(result.content?.filter((part) => part.type === "data")).toEqual(
+    accepted.map((data) => ({ type: "data", name: "history-summary", data }))
+  );
+});
+
 const failedToolEvents = [
   {
     type: "tool",
@@ -146,6 +181,46 @@ it("acknowledges only admitted sends, never resume or HTTP rejection", async () 
     }
   }
   expect(accepted).not.toHaveBeenCalled();
+});
+
+it("stops a connecting Workbench run by its exact server ID before sending a follow-up", async () => {
+  const controller = new AbortController();
+  const accepted = vi.fn();
+  const custom = { workbenchConfig: { mode: "generic_chat" }, onMessageAccepted: accepted };
+  let finishAdmission!: () => void;
+  let finishStop!: () => void;
+  const requestCount = api.runAgent.mock.calls.length;
+  api.stop.mockClear().mockImplementationOnce(() => new Promise<void>((resolve) => {
+    finishStop = resolve;
+  }));
+  api.runAgent.mockImplementationOnce((_params, _signal, onConversation, _onVersion, onRun) =>
+    new Promise((resolve) => {
+      finishAdmission = () => {
+        onConversation("93");
+        onRun("a".repeat(32));
+        resolve(new ReadableStream().getReader());
+      };
+    })
+  ).mockResolvedValueOnce({ type: "json", data: {} });
+
+  const first = (remoteChatModelAdapter.run({
+    ...options("93", custom),
+    abortSignal: controller.signal,
+  }) as AsyncGenerator).next();
+  await vi.waitFor(() => expect(finishAdmission).toBeDefined());
+  controller.abort();
+  expect(api.runAgent.mock.lastCall?.[1].aborted).toBe(false);
+  expect(api.stop).not.toHaveBeenCalled();
+  const followUp = (remoteChatModelAdapter.run(options("93", custom)) as AsyncGenerator).next();
+
+  finishAdmission();
+  await vi.waitFor(() => expect(api.stop).toHaveBeenCalledExactlyOnceWith("a".repeat(32)));
+  expect(api.runAgent.mock.calls).toHaveLength(requestCount + 1);
+  finishStop();
+  await first;
+  await followUp;
+  expect(accepted).toHaveBeenCalledExactlyOnceWith("execute");
+  expect(api.runAgent.mock.calls).toHaveLength(requestCount + 2);
 });
 
 it.each(["failed", "stopped"])(

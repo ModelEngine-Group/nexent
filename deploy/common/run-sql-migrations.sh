@@ -387,19 +387,34 @@ SELECT EXISTS (
 SQL
 }
 
-ensure_migration_table() {
-  local plan
-  plan="$(mktemp /tmp/nexent-sql-migration-table.XXXXXX.sql)"
-  MIGRATION_PLAN_FILE="$plan"
-  append_migration_table_sql
-  psql_base -q -f "$plan"
-  rm -f "$plan"
+read_migration_status() {
+  local table_name="$1" values="$2"
+  psql_base -qAt -f - <<SQL
+SELECT EXISTS (
+  SELECT 1 FROM pg_attribute
+  WHERE attrelid = to_regclass('$table_name') AND attname = 'status' AND NOT attisdropped
+) AS migration_table_has_status \gset
+\if :migration_table_has_status
+  WITH expected(migration_id, checksum) AS (VALUES $values)
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM expected
+    WHERE NOT EXISTS (
+      SELECT 1 FROM "$MIGRATION_SCHEMA"."$MIGRATION_TABLE_NAME" AS recorded
+      WHERE recorded.migration_id = expected.migration_id
+        AND recorded.checksum = expected.checksum
+        AND recorded.status IN ('applied', 'baselined')
+    )
+  ) THEN 'ready' ELSE 'waiting' END;
+\else
+  SELECT 'waiting';
+\endif
+SQL
 }
 
 run_wait_mode() {
   local timeout="${NEXENT_SQL_MIGRATION_WAIT_TIMEOUT_SECONDS:-${NEXENT_SQL_WAIT_TIMEOUT_SECONDS:-300}}"
   local interval="${NEXENT_SQL_MIGRATION_WAIT_INTERVAL_SECONDS:-2}"
-  local start status query values
+  local start status table_name values
 
   if [ ! -f "$INIT_SQL_FILE" ]; then
     log "ERROR: init SQL file was not found: $INIT_SQL_FILE"
@@ -407,13 +422,10 @@ run_wait_mode() {
   fi
 
   values="$(expected_values_sql)"
-  query="WITH expected(migration_id, checksum) AS (VALUES $values), joined AS (SELECT e.migration_id, e.checksum AS expected_checksum, m.checksum AS actual_checksum, m.status FROM expected e LEFT JOIN \"$MIGRATION_SCHEMA\".\"$MIGRATION_TABLE_NAME\" m ON m.migration_id = e.migration_id) SELECT CASE WHEN (SELECT count(*) FROM joined WHERE actual_checksum = expected_checksum AND status IN ('applied', 'baselined')) = (SELECT count(*) FROM expected) THEN 'ready' ELSE 'waiting' END;"
-
-  ensure_migration_table
-
+  table_name="$(escape_sql_literal "\"$MIGRATION_SCHEMA\".\"$MIGRATION_TABLE_NAME\"")"
   start="$(date +%s)"
   while true; do
-    status="$(psql_base -Atqc "$query" | tr -d '[:space:]')"
+    status="$(read_migration_status "$table_name" "$values" | tr -d '[:space:]')"
     case "$status" in
       ready)
         log "migration target is ready"

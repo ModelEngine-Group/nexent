@@ -111,6 +111,10 @@ export default defineConfig({
                 "link": "/en/user-guide/home-page"
               },
               {
+                "text": "Invitation Code Guide",
+                "link": "/en/user-guide/invitation-code"
+              },
+              {
                 "text": "Workbench",
                 "link": "/en/user-guide/workbench"
               },
@@ -132,7 +136,14 @@ export default defineConfig({
               },
               {
                 "text": "Agent Configuration",
-                "link": "/en/user-guide/agent-configuration"
+                "link": "/en/user-guide/agent-configuration",
+                "collapsed": false,
+                "items": [
+                  {
+                    "text": "A2A Configuration",
+                    "link": "/en/user-guide/a2a-configuration"
+                  }
+                ]
               },
               {
                 "text": "Memory Configuration",
@@ -550,6 +561,10 @@ export default defineConfig({
                 "link": "/zh/user-guide/home-page"
               },
               {
+                "text": "邀请码使用指南",
+                "link": "/zh/user-guide/invitation-code"
+              },
+              {
                 "text": "工作台",
                 "link": "/zh/user-guide/workbench"
               },
@@ -571,7 +586,14 @@ export default defineConfig({
               },
               {
                 "text": "智能体配置",
-                "link": "/zh/user-guide/agent-configuration"
+                "link": "/zh/user-guide/agent-configuration",
+                "collapsed": false,
+                "items": [
+                  {
+                    "text": "A2A 配置",
+                    "link": "/zh/user-guide/a2a-configuration"
+                  }
+                ]
               },
               {
                 "text": "记忆配置",

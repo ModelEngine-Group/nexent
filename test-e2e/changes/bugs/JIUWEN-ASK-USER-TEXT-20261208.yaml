@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: JIUWEN-ASK-USER-TEXT-20261208
+  change_type: bugfix
+  bug_id: JIUWEN-ASK-USER-TEXT-20261208
+  title: Repair Jiuwen clarification questions with incompatible choice fields
+  description: Explain per-type field constraints and give Jiuwen a specific instruction for its existing bounded model retry.
+  observed_behavior: Native ask_user submits a text question with choice fields and repeats it after generic corrective guidance.
+  expected_behavior: Give the model the relevant constraint, reject invalid forms before dispatch and publish only the corrected clarification.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The existing history case covered valid native and text forms and the diagnostics case covered empty forms, but neither exercised correction of native text questions with choice fields.
+  feature_contract_changed: false
+  affected_features:
+    existing: [JIUWEN-OUTPUT]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [JIUWEN-OUTPUT-D3-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Explain the supported text and choice fields in both prompt languages and preserve strict rejection.
+    - Map incompatible text-question fields to a safe diagnostic with specific corrective guidance.
+    test_selectors:
+    - test/sdk/core/agents/test_jiuwen_clarification.py
+    reason: Unit tests cover the prompt and question validation. The existing D3 case proves recovery through the real model transport, published card and persisted history.
+  notes: >-
+    See the structured clarification section of the runtime-core-prompt-portability SPEC.
+    JIUWEN-OUTPUT-D3-001 retains its existing empty preparation families, shared responsibility routing
+    and owned loopback HTTP, PostgreSQL, worker and SDK resource cleanup.

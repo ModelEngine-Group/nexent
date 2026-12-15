@@ -11,6 +11,8 @@ PROTOCOL_GRPC = 'GRPC'
 # Agent
 WORKBENCH_OFFICIAL_SKILL_NAMES = ('docx', 'pdf', 'pptx', 'xlsx', 'canvas-design', 'analyze-image')
 SAFE_AGENT_STREAM_ERROR_MESSAGE = 'Agent execution failed. Please try again later.'
+AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE = 'AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE'
+AGENTOS_REDIS_ASYNC_CONNECTION_MESSAGE = 'The asynchronous Redis connection for the event stream is unavailable. Reconnect shortly to continue.'
 SAFE_REASONING_CONFIGURATION_ERROR_MESSAGE = '思考挡位参数配置错误：当前模型或服务商不支持所选挡位，请在模型高级设置中关闭思考挡位开关或选择支持的挡位。'
 REASONING_CONFIGURATION_ERROR_CODE = 'MODEL_REASONING_CONFIG_INVALID'
 # Listing status: not_shared (未共享), pending_review (待审核),
@@ -57,6 +59,9 @@ CHAT_MODE_VALUES = {'planning', 'execution'}
 MESSAGE_ROLE = {'USER': 'user', 'ASSISTANT': 'assistant', 'SYSTEM': 'system'}
 DEFAULT_ZH_TITLE = '新对话'
 DEFAULT_EN_TITLE = 'New Conversation'
+
+# Trajectory cleanup
+MAX_TRAJECTORY_CLEANUP_DAYS = 365
 
 # Data Process
 # Task Status Constants
@@ -137,6 +142,10 @@ ASSET_OWNER_TENANT_ID = 'asset_owner_tenant_id'
 ASSET_OWNER_ATTACHMENTS_PREFIX = 'attachments/asset_owner'
 # HTTP detail key: asset owner must register via OAuth, not email/password signup.
 ASSET_OWNER_SIGNUP_USE_OAUTH_DETAIL = 'ASSET_OWNER_USE_OAUTH'
+# HTTP detail key: invitation-based registration is disabled by ENABLE_INVITATION.
+INVITATION_REGISTRATION_DISABLED_DETAIL = 'INVITATION_REGISTRATION_DISABLED'
+# Invitation code type for tenant admin bootstrap (exempt from ENABLE_INVITATION).
+ADMIN_INVITE_CODE_TYPE = 'ADMIN_INVITE'
 # Roles that can edit all resources within a tenant (permission = EDIT).
 # Keep this centralized to avoid drifting role logic across modules.
 CAN_EDIT_ALL_USER_ROLES = {'SU', 'ADMIN', 'ASSET_OWNER'}
@@ -260,11 +269,12 @@ _CATALOG_UNAVAILABLE_MESSAGE = 'catalog unavailable'
 MODEL_CONFIG_MAPPING = {'llm': 'LLM_ID', 'embedding': 'EMBEDDING_ID', 'multiEmbedding': 'MULTI_EMBEDDING_ID', 'rerank': 'RERANK_ID', 'vlm': 'VLM_ID', 'vlm2': 'VLM2_ID', 'vlm3': 'VLM3_ID', 'vlm4': 'VLM4_ID', 'stt': 'STT_ID', 'tts': 'TTS_ID'}
 
 # Notification
-# Resource types (drive frontend deep-link target)
+# Notification link targets: repository listings and unified review records.
 RESOURCE_TYPE_AGENT_REPOSITORY = 'agent_repository'
 RESOURCE_TYPE_SKILL_REPOSITORY = 'skill_repository'
 RESOURCE_TYPE_MCP_REPOSITORY = 'mcp_repository'
-VALID_RESOURCE_TYPES = frozenset({RESOURCE_TYPE_AGENT_REPOSITORY, RESOURCE_TYPE_SKILL_REPOSITORY, RESOURCE_TYPE_MCP_REPOSITORY})
+RESOURCE_TYPE_RESOURCE_REVIEW = 'resource_review'
+VALID_NOTIFICATION_RESOURCE_TYPES = frozenset({RESOURCE_TYPE_AGENT_REPOSITORY, RESOURCE_TYPE_SKILL_REPOSITORY, RESOURCE_TYPE_MCP_REPOSITORY, RESOURCE_TYPE_RESOURCE_REVIEW})
 # Event types (drive title copy / icon)
 EVENT_TYPE_REPOSITORY_REVIEW_APPROVED = 'repository_review_approved'
 EVENT_TYPE_REPOSITORY_REVIEW_REJECTED = 'repository_review_rejected'

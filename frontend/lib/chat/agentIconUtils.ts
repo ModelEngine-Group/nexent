@@ -40,7 +40,7 @@ const agentIcons = DEFAULT_AGENT_ICONS.map((option) => option.icon);
  * 3. Default to SparklesIcon
  */
 export function getAgentIcon(
-  agent: Agent | PublishedAgent | { agent_id: number }
+  agent: Pick<Agent, "id"> | PublishedAgent | { agent_id: number }
 ): LucideIcon {
   const typedAgent = agent as PublishedAgent;
   // Try icon property first

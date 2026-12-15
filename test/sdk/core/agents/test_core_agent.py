@@ -22,6 +22,8 @@ from unittest.mock import MagicMock, call, patch
 from threading import Event
 from pydantic import BaseModel
 
+from nexent.core.agents.prompt.user_context import strip_reserved_metadata_keys
+
 
 # ---------------------------------------------------------------------------
 # Prepare mocks for external dependencies
@@ -4618,7 +4620,7 @@ def test_ut_be_pass_007_strips_top_level_reserved_metadata_keys():
         "project_id": "P001",
     }
 
-    cleaned = core_agent_module._strip_reserved_metadata_keys(metadata)
+    cleaned = strip_reserved_metadata_keys(metadata)
 
     assert cleaned == {"project_id": "P001"}
     assert metadata["_mcp_headers"] == {"Cookie": "sid=secret"}
@@ -4633,7 +4635,7 @@ def test_ut_be_pass_007_strips_nested_reserved_metadata_keys():
         "items": [{"_secret": 1, "ok": 2}],
     }
 
-    cleaned = core_agent_module._strip_reserved_metadata_keys(metadata)
+    cleaned = strip_reserved_metadata_keys(metadata)
 
     assert cleaned == {"nested": {"keep": "v"}, "items": [{"ok": 2}]}
 
@@ -4645,7 +4647,7 @@ def test_ut_be_pass_007_passthrough_keys_absent_from_serialized_prompt_metadata(
         "_mcp_headers_by_server": {"http://a/mcp": {"X-User-Id": "u1"}},
     }
 
-    serialized = json.dumps(core_agent_module._strip_reserved_metadata_keys(metadata))
+    serialized = json.dumps(strip_reserved_metadata_keys(metadata))
 
     assert "_mcp_headers" not in serialized
     assert "sid=secret" not in serialized

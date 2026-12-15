@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from contracts.nl2agent_resources import VerificationCheck
+from infrastructure import nl2agent_resource_flow as shared_flow
 from services import nl2agent_resource_flow as flow
 from management.services.agent import nl2agent as legacy
 from services.nl2agent_state_service import ResourceScope
@@ -39,10 +40,10 @@ async def test_recall_verification_and_binding_card_do_not_query_knowledge(monke
     monkeypatch.setattr(legacy, "_load_internal_uninstalled_resource_catalog", AsyncMock(return_value=[]))
     monkeypatch.setattr(legacy, "query_all_enabled_tool_instances", lambda **kwargs: [])
     monkeypatch.setattr(legacy, "query_enabled_skill_instances", lambda **kwargs: [])
-    monkeypatch.setattr(flow, "read_resource_state", AsyncMock(side_effect=lambda _: state))
-    monkeypatch.setattr(flow, "update_resource_state", update)
-    monkeypatch.setattr(flow, "_progress", AsyncMock())
-    monkeypatch.setattr(flow.semantic, "resolve_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(shared_flow, "read_resource_state", AsyncMock(side_effect=lambda _: state))
+    monkeypatch.setattr(shared_flow, "update_resource_state", update)
+    monkeypatch.setattr(shared_flow, "_progress", AsyncMock())
+    monkeypatch.setattr(shared_flow.semantic, "resolve_model", AsyncMock(return_value=None))
     result = await flow.discover(scope, None, "bind")
     assert [item["candidate_ref"] for item in result["requirements"][0]["installed_candidates"]] == ["tool:2"]
     await flow.verify(scope, result["verification_batch_id"], [VerificationCheck(

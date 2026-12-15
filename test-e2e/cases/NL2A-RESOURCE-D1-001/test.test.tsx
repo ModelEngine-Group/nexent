@@ -10,7 +10,9 @@ import {
   within,
 } from "@testing-library/react";
 import { InstalledResourceBindingCard } from "@/app/newchat/ui/installed-resource-binding-card";
-import type { Nl2aRecommendedResource } from "@/app/newchat/adapter/remote-chat-model-adapter";
+import type { Nl2aRecommendedResource, Nl2aUnifiedResourcesPayload } from "@/app/newchat/adapter/remote-chat-model-adapter";
+import { initializeItems } from "@/app/newchat/ui/nl2agent-binding-state";
+import { restoreUnifiedDraft } from "@/app/newchat/ui/nl2agent-unified-draft";
 
 const mock = vi.hoisted(() => ({
   append: vi.fn(),
@@ -25,6 +27,7 @@ const mock = vi.hoisted(() => ({
   replace: vi.fn(),
   refetch: vi.fn(),
   registerCard: vi.fn(),
+  resourceDrafts: new Map(),
   submitCard: vi.fn(),
   markResourcesBound: vi.fn(),
   requestConfigFocus: vi.fn(),
@@ -43,7 +46,8 @@ vi.mock("@/app/i18n", () => ({
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (_key: string, fallback: string) => fallback ?? _key,
+    t: (key: string, fallback?: string | object) =>
+      typeof fallback === "string" ? fallback : key,
   }),
 }));
 vi.mock("@assistant-ui/react", () => ({
@@ -78,6 +82,8 @@ vi.mock("@/contexts/nl2AgentFlow", () => ({
     markResourcesBound: mock.markResourcesBound,
     requestConfigFocus: mock.requestConfigFocus,
     isCardInteractive: () => true,
+    resourceDrafts: mock.resourceDrafts,
+    sessionGeneration: 1,
   }),
 }));
 vi.mock("@/hooks/agent/useToolList", () => ({
@@ -127,15 +133,23 @@ vi.mock("@/app/agents/components/capability/tool/ToolConfigModal", () => ({
   ),
 }));
 vi.mock("@/app/agents/components/capability/skill/SkillConfigModal", () => ({
-  default: ({ initialParams }: any) => (
-    <div role="dialog">
+  default: ({ initialParams, onSave, onCancel }: any) => (
+    <form role="dialog" onSubmit={(event) => {
+      event.preventDefault();
+      const values = new FormData(event.currentTarget);
+      onSave(initialParams.map((param: any) => ({ ...param, value: values.get(param.name) })));
+      onCancel();
+    }}>
       <span>Skill configuration</span>
       {initialParams.map((param: any) => (
-        <span key={param.name}>
-          {param.name}: {param.value}
-        </span>
+        <label key={param.name}>
+          <span>{param.name}: {param.value}</span>
+          <input aria-label={param.name} name={param.name} defaultValue={param.value ?? ""} />
+        </label>
       ))}
-    </div>
+      <button type="submit">Save skill configuration</button>
+      <button type="button" onClick={onCancel}>Cancel skill configuration</button>
+    </form>
   ),
 }));
 vi.mock("@/components/resource-picker/KnowledgeDrawer", () => ({
@@ -206,6 +220,7 @@ async function choosePolicy() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mock.resourceDrafts.clear();
   mock.tools = [];
   mock.editedAgent = undefined;
   mock.knowledgeError = false;
@@ -229,6 +244,135 @@ beforeEach(() => {
 });
 
 describe("NL2A-RESOURCE-D1-001", () => {
+  const coverageCard = (
+    existing: Nl2aRecommendedResource[],
+    added: Nl2aRecommendedResource[] = []
+  ): Nl2aUnifiedResourcesPayload => ({
+    subtype: "requirement_resources",
+    protocol_version: 2,
+    purpose: "generate",
+    agent_id: 42,
+    conversation_id: "7",
+    run_id: "run",
+    card_id: added.length ? "next-card" : "old-card",
+    ...(added.length ? { previous_card_id: "old-card" } : {}),
+    state_version: added.length ? 4 : 2,
+    resources: [...added, ...existing],
+    requirements: [{
+      requirement_id: "policy",
+      query: "Search the policy",
+      required: true,
+      coverage_status: added.length || existing.length ? "covered" : "uncovered",
+      covered_resources: [...added, ...existing].map((item) => ({
+        candidate_ref: item.candidate.candidate_ref,
+        name: item.candidate.name,
+        user_confirmed: added.includes(item),
+      })),
+      installable_resources: [],
+    }],
+  });
+
+  it("configures the recommended Exa Skill before binding and preserves the draft", async () => {
+    const exa = {
+      ...resource("search-web-exa", 89, "skill"),
+      has_config: true,
+      configuration_revision: "exa-schema-v1",
+      form_kind: "SKILL_CONFIG" as const,
+    };
+    const recommendation = { ...coverageCard([exa]), purpose: "recommend" as const };
+    mock.fetchSkillById.mockResolvedValue({
+      success: true,
+      data: { config_schemas: [{ name: "exa_api_key", type: "string", required: true }] },
+    });
+    mock.fetchSkillInstances.mockResolvedValue({ success: true, data: [] });
+    const view = render(<InstalledResourceBindingCard
+      key="recommend" payload={recommendation} unifiedPayload={recommendation}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Configure search-web-exa" }));
+    let dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("textbox", { name: "exa_api_key" })).toHaveValue("");
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "exa_api_key" }), {
+      target: { value: "fixture-exa-key" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save skill configuration" }));
+    expect(mock.saveSkillInstance).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "nl2agent.coverage.use" }));
+    const transition = mock.append.mock.calls[0][0];
+    expect(transition.metadata.custom.nl2agentCardAction.action).toBe("use_recommendation");
+    expect(transition.metadata.custom.nl2agentCardAction.result).toEqual({
+      card_id: recommendation.card_id, state_version: recommendation.state_version,
+    });
+    transition.runConfig.custom.onRunStarted();
+
+    const binding: Nl2aUnifiedResourcesPayload = {
+      ...recommendation, purpose: "bind", card_id: "binding-card",
+      previous_card_id: recommendation.card_id, state_version: 3,
+    };
+    view.rerender(<InstalledResourceBindingCard key="bind" payload={binding} unifiedPayload={binding} />);
+    fireEvent.click(screen.getByRole("button", { name: "Configure search-web-exa" }));
+    dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("textbox", { name: "exa_api_key" })).toHaveValue("fixture-exa-key");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel skill configuration" }));
+    expect(mock.fetchSkillById).toHaveBeenCalledTimes(1);
+    expect(mock.saveSkillInstance).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /^Bind selected/ }));
+    await waitFor(() => expect(mock.saveSkillInstance).toHaveBeenCalledExactlyOnceWith(
+      89, 42, true, 0, { exa_api_key: "fixture-exa-key" },
+    ));
+  });
+
+  it("preselects a single new Skill or MCP tool when a coverage card refreshes", () => {
+    const recommendation = resource("Existing recommendation", 3);
+    const skill = resource("New Skill", 7, "skill");
+    const tool = resource("New MCP tool", 8);
+    tool.candidate.source = "MCP_TOOL";
+    const scenarios: [Nl2aRecommendedResource[], Nl2aRecommendedResource][] = [
+      [[], skill],
+      [[recommendation], skill],
+      [[], tool],
+      [[recommendation], tool],
+      [[{ ...recommendation, is_bound: true, readiness: "ready" }], skill],
+    ];
+    for (const [existing, added] of scenarios) {
+      const previous = coverageCard(existing);
+      mock.resourceDrafts.set("1:42:7:old-card", restoreUnifiedDraft(previous, initializeItems(existing)));
+      const card = coverageCard(existing, [added]);
+      const view = render(<InstalledResourceBindingCard payload={card} unifiedPayload={card} />);
+      expect(screen.getByRole("checkbox", { name: added.candidate.name })).toBeChecked();
+      if (existing[0]?.is_bound) {
+        const bound = screen.getByRole("checkbox", { name: recommendation.candidate.name });
+        expect(bound).toBeChecked();
+        expect(bound).toBeDisabled();
+      } else if (existing.length) {
+        expect(screen.getByRole("checkbox", { name: recommendation.candidate.name })).not.toBeChecked();
+      }
+      view.unmount();
+    }
+    expect(mock.updateToolConfig).not.toHaveBeenCalled();
+    expect(mock.saveSkillInstance).not.toHaveBeenCalled();
+  });
+
+  it("leaves multiple new MCP tools unchecked and retains explicit choices", () => {
+    const oldDefault = resource("Existing recommendation", 3);
+    const explicitlySelected = resource("Explicit choice", 4);
+    const added = [resource("MCP read", 5), resource("MCP write", 6)];
+    added.forEach((item) => { item.candidate.source = "MCP_TOOL"; });
+    const previous = coverageCard([oldDefault, explicitlySelected]);
+    const draft = restoreUnifiedDraft(previous, initializeItems(previous.resources));
+    draft.selections.policy.push(explicitlySelected.candidate.candidate_ref);
+    mock.resourceDrafts.set("1:42:7:old-card", draft);
+    const card = coverageCard(previous.resources, added);
+    render(<InstalledResourceBindingCard payload={card} unifiedPayload={card} />);
+    for (const item of [oldDefault, ...added]) {
+      expect(screen.getByRole("checkbox", { name: item.candidate.name })).not.toBeChecked();
+    }
+    expect(screen.getByRole("checkbox", { name: explicitlySelected.candidate.name })).toBeChecked();
+    expect(mock.updateToolConfig).not.toHaveBeenCalled();
+    expect(mock.saveSkillInstance).not.toHaveBeenCalled();
+  });
+
   it.each(["tool", "skill"] as const)(
     "loads deferred %s configuration before opening from Bind",
     async (type) => {

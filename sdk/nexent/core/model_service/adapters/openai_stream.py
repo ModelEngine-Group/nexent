@@ -5,7 +5,9 @@
 import json
 from uuid import uuid4
 
-from nexent.core.model_service.adapters.openai_chat import ModelAdapterError, OpenAIChatAdapter, _usage, parse_json
+from nexent.core.model_service.adapters.openai_chat import (
+    ModelAdapterError, OpenAIChatAdapter, _usage, parse_json, record_openai_usage,
+)
 from nexent.core.model_service.contracts import ModelEvent, ModelRequest, ToolCallDelta
 from nexent.core.model_service.http_contracts import RawHttpResponse
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
@@ -37,6 +39,7 @@ class OpenAIStreamDecoder:
         self._sequence = 0
         self._closed = False
         self._finish = None
+        self._finish_details = None
         self._identity = {}
         self._content, self._reasoning, self._refusal = [], [], []
         self._calls = {}
@@ -99,7 +102,8 @@ class OpenAIStreamDecoder:
             self._fail("MODEL_TOOL_CALL_INVALID")
         body = {
             **self._identity,
-            "choices": [{"index": 0, "message": message, "finish_reason": self._finish}],
+            "choices": [{"index": 0, "message": message, "finish_reason": self._finish,
+                         "finish_details": self._finish_details}],
             "usage": self._usage_raw,
         }
         raw = RawHttpResponse(200, {}, json.dumps(body, ensure_ascii=False).encode())
@@ -134,6 +138,9 @@ class OpenAIStreamDecoder:
             if frame.data == "[DONE]":
                 return self._complete()
             body = parse_json(frame.data)
+            if isinstance(body, dict) and isinstance(body.get("usage"), dict):
+                self._update_usage(body["usage"])
+                record_openai_usage(self._usage_raw or body["usage"], self._profile)
             if isinstance(body, dict) and body.get("error") is not None:
                 raise ModelAdapterError(
                     "MODEL_PROVIDER_ERROR", response=RawHttpResponse(200, {}, frame.data.encode("utf-8"), frame.sensitive_values)
@@ -152,7 +159,7 @@ class OpenAIStreamDecoder:
                         self._fail("MODEL_STREAM_IDENTITY_CONFLICT")
                     self._identity[key] = value
             events = []
-            if body.get("usage") is not None:
+            if body.get("usage") is not None and not isinstance(body["usage"], dict):
                 self._update_usage(body["usage"])
             choices = body["choices"]
             if not choices:
@@ -219,6 +226,7 @@ class OpenAIStreamDecoder:
                 if not isinstance(finish, str) or not finish.strip():
                     self._fail("MODEL_RESPONSE_INVALID")
                 self._finish = finish
+                self._finish_details = choice.get("finish_details")
             return events
         except ModelAdapterError:
             self._closed = True

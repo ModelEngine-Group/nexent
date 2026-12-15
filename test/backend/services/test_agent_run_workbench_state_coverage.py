@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from infrastructure.agentos_identity import ServicePrincipal
 from contracts.agent import AgentRequest
 from contracts.agentos import AgentStop
 from contracts.errors.codes import ErrorCode
@@ -59,7 +60,7 @@ async def test_new_workbench_stages_canonical_config_with_reserved_id(existing_w
 
     reserve.assert_called_once_with()
     prepared_turn.get_conversation.assert_not_called()
-    state.resolve.assert_called_once_with(state.stored, tenant_id=ACTOR[1], user_id=ACTOR[0])
+    state.resolve.assert_called_once_with(state.stored, ServicePrincipal(*ACTOR))
     assert request.conversation_id is None
     assert state.compile_snapshot.await_args.args[0].conversation_id == REFERENCE.conversation_id
     assert state.compile_snapshot.await_args.kwargs["new_conversation"] is True

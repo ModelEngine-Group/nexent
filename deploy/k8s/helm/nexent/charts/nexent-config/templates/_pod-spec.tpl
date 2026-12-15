@@ -1,9 +1,8 @@
 {{/* Shared environment and volumes for the API Deployment and deployment Job. */}}
 {{- define "nexent-config.podSpec" -}}
-{{- $skipCurrentMigrations := .skipCurrentMigrations -}}
+{{- $migrationMode := .migrationMode -}}
 {{- with .context -}}
 {{- $global := default dict .Values.global -}}
-{{- $sqlFileNames := default dict $global.sqlFileNames -}}
 {{- $sharedStorage := default dict $global.sharedStorage -}}
 {{- $workspaceStorage := default dict $sharedStorage.workspace -}}
 {{- $skillsStorage := default dict $sharedStorage.skills -}}
@@ -39,9 +38,11 @@ containers:
         value: "true"
 {{ include "nexent.backendPlatformEnv" . | indent 6 }}
       - name: NEXENT_SQL_STARTUP_MODE
-        value: "migrate"
-      - name: NEXENT_SQL_SKIP_IF_CURRENT
-        value: {{ $skipCurrentMigrations | quote }}
+        value: {{ $migrationMode | quote }}
+      - name: PROJECT_CONFIG_DIR
+        value: "/mnt/nexent-data/project-config"
+      - name: FILE_UPLOAD_SIZE_LIMIT
+        value: {{ default "10" .Values.config.fileUploadSizeLimit | quote }}
       - name: NEXENT_RECOVERY_MODE
         value: "fixed_replicas"
       - name: DEPLOYMENT_VERSION
@@ -71,6 +72,8 @@ containers:
       initialDelaySeconds: 5
       periodSeconds: 5
     volumeMounts:
+      - name: nexent-project-config
+        mountPath: /mnt/nexent-data/project-config
       - name: nexent-sql-files
         mountPath: /opt/nexent/sql
         readOnly: true
@@ -97,18 +100,10 @@ containers:
         memory: {{ .Values.resources.backend.limits.memory }}
         cpu: {{ .Values.resources.backend.limits.cpu }}
 volumes:
-  - name: nexent-sql-files
-    configMap:
-      name: nexent-sql-files
-      items:
-        - key: init.sql
-          path: init.sql
-        - key: migrations-.keep
-          path: migrations/.keep
-{{ range $name := default (list) $sqlFileNames.migrations }}
-        - key: {{ printf "migrations-%s" $name | quote }}
-          path: {{ printf "migrations/%s" $name | quote }}
-{{ end }}
+  - name: nexent-project-config
+    persistentVolumeClaim:
+      claimName: {{ default "nexent-project-config" (default dict $sharedStorage.projectConfig).existingClaim }}
+{{ include "nexent.sqlManifestVolume" $global | indent 2 }}
 {{- if $mountSshKeys }}
   - name: nexent-ssh-keys
     persistentVolumeClaim:

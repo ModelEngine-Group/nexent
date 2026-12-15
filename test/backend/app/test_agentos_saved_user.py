@@ -11,7 +11,8 @@ from contracts.agentos import CompatibilityConversationRun
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, ValidationError
 from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionScopeError
 from management.db.conversation.prepared_turn import PreparedTurnConflict, SavedUserTurn
-from management.services.agent import conversation_submission, prepared_turn, runtime_client
+from backend.http.server import conversation_submission
+from management.services.agent import prepared_turn, runtime_client
 
 
 @pytest.fixture
@@ -22,7 +23,7 @@ def boundary(mocker):
         return function(*args, **kwargs)
 
     mocker.patch.object(runtime_client, "run_blocking", side_effect=inline)
-    mocker.patch.object(conversation_submission, "_control_io", side_effect=inline)
+    mocker.patch.object(conversation_submission, "run_blocking", side_effect=inline)
     mocker.patch.object(conversation_submission, "conversation_belongs_to", return_value=True)
     source = mocker.patch.object(prepared_turn.store, "read_saved_user_turn", return_value=SavedUserTurn(23, 0, "CHAT"))
     claim = mocker.patch.object(conversation_submission, "claim_conversation_run", return_value=AdmissionClaim(

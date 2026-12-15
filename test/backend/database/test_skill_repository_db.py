@@ -37,6 +37,12 @@ class _SkillRepositoryModel:
     description = MagicMock(name="description")
     source = MagicMock(name="source")
     submitted_by = MagicMock(name="submitted_by")
+    submitted_user_id = MagicMock(name="submitted_user_id")
+    submitted_at = MagicMock(name="submitted_at")
+    submit_description = MagicMock(name="submit_description")
+    review_comment = MagicMock(name="review_comment")
+    submission_revision = MagicMock(name="submission_revision")
+    published_at = MagicMock(name="published_at")
     category_id = MagicMock(name="category_id")
     tags = MagicMock(name="tags")
     icon = MagicMock(name="icon")
@@ -242,6 +248,7 @@ def test_retire_inactive_snapshots_updates_only_audit_fields(
 def test_list_repository_summaries_with_filters(monkeypatch, mock_session):
     session, query = mock_session
     created_at = datetime(2026, 1, 2, 3, 4, 5)
+    updated_at = datetime(2026, 2, 3, 4, 5, 6)
     row = MagicMock(
         skill_repository_id=1,
         skill_id=8,
@@ -256,6 +263,7 @@ def test_list_repository_summaries_with_filters(monkeypatch, mock_session):
         downloads=4,
         content="please review",
         create_time=created_at,
+        update_time=updated_at,
     )
     query.filter.return_value = query
     query.count.return_value = 1
@@ -278,6 +286,7 @@ def test_list_repository_summaries_with_filters(monkeypatch, mock_session):
     )
 
     assert result["items"][0]["created_at"] == created_at.isoformat()
+    assert result["items"][0]["update_time"] == updated_at.isoformat()
     assert result["items"][0]["content"] == "please review"
     assert result["pagination"] == {
         "page": 2,
@@ -285,6 +294,29 @@ def test_list_repository_summaries_with_filters(monkeypatch, mock_session):
         "total": 1,
         "total_pages": 1,
     }
+
+
+def test_apply_repository_filters_skips_tenant_filter_for_cross_tenant_listing():
+    query = MagicMock()
+    query.filter.return_value = query
+
+    repo_db._apply_skill_repository_filters(
+        query,
+        publisher_tenant_id=None,
+        status="pending_review",
+        skill_id=None,
+        category_id=None,
+        skill_ids=None,
+        search=None,
+        tag=None,
+    )
+
+    query.filter.assert_any_call(repo_db.SkillRepository.delete_flag != "Y")
+    assert all(
+        "publisher_tenant_id" not in str(argument)
+        for call in query.filter.call_args_list
+        for argument in call.args
+    )
 
 
 def test_update_repository_returns_zero_without_allowed_fields():
@@ -408,6 +440,7 @@ def test_list_repository_by_skill_ids_maps_rows(monkeypatch, mock_session):
         skill_repository_id=1,
         skill_id=8,
         status="shared",
+        downloads=3,
         create_time=created_at,
     )
     query.filter.return_value.order_by.return_value.all.return_value = [row]
@@ -422,5 +455,6 @@ def test_list_repository_by_skill_ids_maps_rows(monkeypatch, mock_session):
         "skill_id": 8,
         "status": "shared",
         "content": row.content,
+        "downloads": 3,
         "create_time": created_at,
     }]

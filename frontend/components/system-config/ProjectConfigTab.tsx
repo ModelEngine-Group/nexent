@@ -23,7 +23,7 @@ import {
   useGlobalConfigStore,
   useGlobalConfigStoreAllLanguage,
 } from "@/stores/global";
-import { API_ENDPOINTS, ApiError } from "@/services/api";
+import { API_ENDPOINTS, fetchWithErrorHandling } from "@/services/api";
 import { publicAsset } from "@/lib/publicAsset";
 import { getHomeLogo } from "@/lib/projectBranding";
 import logger from "@/lib/logger";
@@ -172,63 +172,41 @@ export default function ProjectConfigTab({
   const handleSave = async (values: ProjectConfigValues) => {
     setLoading(true);
     try {
-      await saveConfig(values, file as File, file2 as File);
-      message.success(t("project.config.update.success"));
-      setLoading(false);
-      location.reload();
-    } catch (error) {
-      logger.error("Failed to update project configuration", error);
-      message.error(t("errorCode.990202"));
-      setLoading(false);
-    }
-  };
-
-  const saveConfig = async (
-    configData: ProjectConfigValues,
-    iconFile?: File,
-    iconFile2?: File
-  ): Promise<void> => {
-    try {
       const formData = new FormData();
       formData.append(
         "configZh",
         JSON.stringify({
-          aboutConfig: configData.aboutConfig,
-          ...configData.configZh,
+          aboutConfig: values.aboutConfig,
+          ...values.configZh,
         })
       );
       formData.append(
         "configEn",
         JSON.stringify({
-          aboutConfig: configData.aboutConfig,
-          ...configData.configEn,
+          aboutConfig: values.aboutConfig,
+          ...values.configEn,
         })
       );
 
-      if (iconFile) {
-        formData.append("logo", iconFile);
+      if (file) {
+        formData.append("logo", file);
       }
-      if (iconFile2) {
-        formData.append("logo2", iconFile2);
+      if (file2) {
+        formData.append("logo2", file2);
       }
       if (homeLogoFile) formData.append("homeLogo", homeLogoFile);
       formData.append("removeHomeLogo", String(removeHomeLogo));
-      const response = await fetch(API_ENDPOINTS.config.projectConfig, {
+      await fetchWithErrorHandling(API_ENDPOINTS.config.projectConfig, {
         method: "POST",
         body: formData,
       });
-      if (!response.ok) {
-        const result = await response.json();
-        throw new ApiError(
-          response.status,
-          result.message || "Fail to save project config"
-        );
-      }
+      message.success(t("project.config.update.success"));
+      location.reload();
     } catch (error) {
-      if (error instanceof ApiError) {
-        throw error;
-      }
-      throw new ApiError(500, "Fail to save project config");
+      logger.error("Failed to update project configuration", error);
+      message.error(t("errorCode.990202"));
+    } finally {
+      setLoading(false);
     }
   };
 

@@ -65,6 +65,12 @@ RUN --mount=type=cache,id=nexent-data-process-uv-${TARGETARCH},target=/root/.cac
     uv sync --no-editable --link-mode copy --extra data-process --index "$dependency_index" \
         $(test -n "$MIRROR" && echo "--default-index $MIRROR")
 
+FROM data-process-base AS tiktoken-cache
+ARG TIKTOKEN_HF_ENDPOINT=https://huggingface.co
+ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
+RUN --mount=type=bind,source=deploy/images/cache_tiktoken.py,target=/tmp/cache_tiktoken.py,readonly \
+    python /tmp/cache_tiktoken.py "$TIKTOKEN_HF_ENDPOINT"
+
 FROM data-process-base AS final
 ARG TARGETARCH
 
@@ -102,9 +108,8 @@ RUN --mount=type=bind,source=model-assets,target=/tmp/model-assets,readonly \
 
 COPY --from=data-process-deps /opt/backend/.venv /opt/backend/.venv
 COPY --from=data-process-deps /opt/sdk /opt/sdk
-
-# Pre-download tiktoken cl100k_base model to avoid network issues during runtime.
-RUN python -c "import tiktoken; enc = tiktoken.get_encoding('cl100k_base')"
+ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
+COPY --from=tiktoken-cache /opt/tiktoken-cache /opt/tiktoken-cache
 
 # Layer 3: copy backend code
 COPY backend /opt/backend

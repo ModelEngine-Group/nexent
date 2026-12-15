@@ -2,8 +2,9 @@
 
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AssistantRuntime } from "@assistant-ui/react";
+import type { ApiConversationDetail } from "@/types/conversation";
 import {
   readWorkbenchDraft,
   workbenchDraftKey,
@@ -11,6 +12,26 @@ import {
 } from "@/lib/workbenchDrafts";
 
 type Mode = "planning" | "execution";
+const ADMISSION_RECHECK_DELAYS = [0, 250, 750, 2000, 4000, 8000, 16000];
+
+function findSubmittedUser(
+  detail: ApiConversationDetail,
+  text: string,
+  afterUserId: number
+): number | undefined {
+  return detail.message.find((message) => {
+    if (message.role !== "user" || (message.message_id ?? 0) <= afterUserId)
+      return false;
+    const content =
+      typeof message.message === "string"
+        ? message.message
+        : message.message
+            .filter((part) => part.type === "text")
+            .map((part) => part.content)
+            .join("\n");
+    return content.trim() === text.trim();
+  })?.message_id;
+}
 
 export function useWorkbenchComposerDraft({
   runtime,
@@ -21,6 +42,7 @@ export function useWorkbenchComposerDraft({
   isRunning,
   mode,
   setMode,
+  refreshDetail,
 }: {
   runtime: AssistantRuntime;
   identity?: string;
@@ -30,6 +52,7 @@ export function useWorkbenchComposerDraft({
   isRunning: boolean;
   mode: Mode;
   setMode: (mode: Mode) => void;
+  refreshDetail?: (id: string) => Promise<ApiConversationDetail>;
 }) {
   const current = useRef<{ key: string; threadId: string } | undefined>(
     undefined
@@ -38,6 +61,10 @@ export function useWorkbenchComposerDraft({
     { key: string; threadId: string; identity: string } | undefined
   >(undefined);
   const modeRef = useRef(mode);
+  const [reconciledSubmission, setReconciledSubmission] = useState<{
+    conversationId: string;
+    userId: number;
+  }>();
   useEffect(() => {
     modeRef.current = mode;
   }, [mode]);
@@ -73,14 +100,53 @@ export function useWorkbenchComposerDraft({
     current.current = scope;
     const composer = runtime.thread.composer;
     const restored = readWorkbenchDraft(key);
-    if (
-      !runtime.thread.getState().isRunning &&
-      !composer.getState().text &&
-      restored?.text
-    ) {
-      modeRef.current = restored.mode;
-      setMode(restored.mode);
-      composer.setText(restored.text);
+    const restore = (draft: NonNullable<typeof restored>) => {
+      if (runtime.thread.getState().isRunning || composer.getState().text) return;
+      modeRef.current = draft.mode;
+      setMode(draft.mode);
+      composer.setText(draft.text);
+    };
+    let checkTimer: ReturnType<typeof setTimeout> | undefined;
+    const afterUserId = restored?.submittedAfterUserId;
+    if (restored && afterUserId !== undefined && conversationId && refreshDetail) {
+      const check = async (attempt: number) => {
+        let userId: number | undefined;
+        try {
+          userId = findSubmittedUser(
+            await refreshDetail(conversationId),
+            restored.text,
+            afterUserId
+          );
+        } catch {
+          // A failed history read does not mean the submission was rejected.
+        }
+        const latest = readWorkbenchDraft(key);
+        if (
+          current.current !== scope ||
+          latest?.text !== restored.text ||
+          latest.submittedAfterUserId !== afterUserId
+        ) return;
+        if (userId !== undefined) {
+          writeWorkbenchDraft(key);
+          setReconciledSubmission({ conversationId, userId });
+        } else if (attempt + 1 < ADMISSION_RECHECK_DELAYS.length) {
+          checkTimer = setTimeout(
+            () => void check(attempt + 1),
+            ADMISSION_RECHECK_DELAYS[attempt + 1]
+          );
+        } else {
+          const unsent = {
+            ...latest,
+            submittedAfterUserId: undefined,
+            owner: threadId,
+          };
+          writeWorkbenchDraft(key, unsent);
+          restore(unsent);
+        }
+      };
+      checkTimer = setTimeout(() => void check(0), ADMISSION_RECHECK_DELAYS[0]);
+    } else if (restored) {
+      restore(restored);
     }
     const save = () => {
       if (current.current !== scope) return;
@@ -90,6 +156,8 @@ export function useWorkbenchComposerDraft({
       )
         return;
       const text = composer.getState().text;
+      const stored = readWorkbenchDraft(key);
+      if (stored?.submittedAfterUserId !== undefined && (!text || text === stored.text)) return;
       if (!text && runtime.thread.getState().isRunning) return;
       writeWorkbenchDraft(key, {
         text,
@@ -100,20 +168,23 @@ export function useWorkbenchComposerDraft({
     save();
     const unsubscribe = composer.subscribe(() => queueMicrotask(save));
     return () => {
+      clearTimeout(checkTimer);
       save();
       unsubscribe();
       if (current.current === scope) current.current = undefined;
     };
-  }, [runtime, identity, key, threadId, conversationId, enabled, setMode]);
+  }, [runtime, identity, key, threadId, conversationId, enabled, setMode, refreshDetail]);
 
   useEffect(() => {
     const scope = current.current;
     if (!scope) return;
     const text = runtime.thread.composer.getState().text;
+    const pending = readWorkbenchDraft(scope.key);
+    if (pending?.submittedAfterUserId !== undefined && (!text || text === pending.text))
+      return;
     if (text)
       writeWorkbenchDraft(scope.key, { text, mode, owner: scope.threadId });
     else if (!isRunning) {
-      const pending = readWorkbenchDraft(scope.key);
       if (pending?.owner === scope.threadId)
         runtime.thread.composer.setText(pending.text);
     }
@@ -138,5 +209,25 @@ export function useWorkbenchComposerDraft({
     },
     [key, threadId, runtime]
   );
-  return { acknowledge };
+  const markSubmitted = useCallback((text: string, afterUserId: number) => {
+    if (!conversationId || !key || !threadId || !refreshDetail || !text.trim()) return;
+    if (current.current?.key !== key || current.current.threadId !== threadId) return;
+    const draft = readWorkbenchDraft(key);
+    if (draft && (draft.owner !== threadId || draft.text.trim() !== text.trim())) return;
+    writeWorkbenchDraft(key, {
+      text: draft?.text ?? text,
+      mode: draft?.mode ?? modeRef.current,
+      owner: threadId,
+      submittedAfterUserId: afterUserId,
+    });
+  }, [conversationId, key, threadId, refreshDetail]);
+
+  const reject = useCallback((text: string) => {
+    if (!key || !threadId) return;
+    const draft = readWorkbenchDraft(key);
+    if (draft?.owner === threadId && draft.text.trim() === text.trim())
+      writeWorkbenchDraft(key, { ...draft, submittedAfterUserId: undefined });
+  }, [key, threadId]);
+
+  return { acknowledge, markSubmitted, reject, reconciledSubmission };
 }

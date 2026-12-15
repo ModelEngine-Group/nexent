@@ -2,7 +2,10 @@
 
 "use client";
 
-import { formatNl2AgentActionSummary } from "../ui/nl2agent-action-summary";
+import {
+  formatNl2AgentActionSummary,
+  isCoverageRefreshAction,
+} from "../ui/nl2agent-action-summary";
 import { outputStatus } from "@/lib/nexentOutputStatus";
 import type { NexentOutputStatus } from "@/types/nexentOutput";
 
@@ -40,6 +43,7 @@ import type { ConversationListPage, WorkbenchPins } from "@/types/conversation";
 import { getConversationDateBoundaries } from "@/lib/conversationViewport";
 import { toMessageCreatedAt } from "@/lib/messageDate";
 import { buildHistoricalMessageTiming } from "@/lib/messageTiming";
+import { parseTurnMetrics } from "@/lib/turnMetrics";
 import {
   appendClarificationPart,
   parseClarificationResponse,
@@ -452,10 +456,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         )
       );
 
-      // Collect token_count units so the per-message `SingleTurnTokenUsage`
-      // can render the historical step breakdown. The streaming adapter writes
-      // the same data into the global registry, but historical restores have
-      // no streaming run to read from.
+      // Restore legacy step metadata from saved token_count units.
       const stepTokenCounts: StepTokenCount[] = [];
 
       // Populate conversationSourcesRegistry for historical assistant messages
@@ -542,7 +543,9 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
               {
                 prompt_generation: action.action === "cancel" ? "Prompt replacement cancelled" : "Prompt application confirmed",
               };
-            text = summaries[action.subtype] || formatNl2AgentActionSummary(action.subtype);
+            text = isCoverageRefreshAction(action)
+              ? ""
+              : summaries[action.subtype] || formatNl2AgentActionSummary(action.subtype);
           }
         } catch {
           // Ordinary user text is not a structured card action.
@@ -835,9 +838,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           // below handles its own empty-content case (e.g. `parse` is now
           // intentionally skipped, mirroring the streaming adapter).
 
-          // Token count units are not part of the rendered content — they are
-          // parsed into the per-message step bucket below and consumed by
-          // `SingleTurnTokenUsage` via message metadata.
+          // Keep token_count units in per-message metadata.
           if (part.type === "token_count") {
             const parsed = parseStepTokenCount(part.content);
             if (parsed) stepTokenCounts.push(parsed);
@@ -1225,17 +1226,26 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
             continue;
           }
 
-          if (part.type === "history_summary") {
+          if (
+            part.type === "history_summary" ||
+            part.type === "history_summary_display"
+          ) {
             flushReasoning();
             try {
               const payload = JSON.parse(part.content || "{}");
-              if (payload && typeof payload === "object") {
-                content.push({
-                  type: "data",
-                  name: "history-summary",
-                  data: { ...payload, status: "accepted" },
-                });
-              }
+              if (
+                !payload ||
+                typeof payload !== "object" ||
+                payload.display_in_next_turn === true
+              )
+                continue;
+              const card = {
+                type: "data",
+                name: "history-summary",
+                data: { ...payload, status: "accepted" },
+              };
+              if (payload.display_scope === "turn_start") content.unshift(card);
+              else content.push(card);
             } catch {
               log.warn("[history-adapter] Failed to parse history summary");
             }
@@ -1309,7 +1319,16 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
 
         if (content.length === 0) {
           const fallbackText = messageParts
-            .filter((part) => !["skill_file_uploads", "nl2a_state", "nl2a"].includes(part.type))
+            .filter(
+              (part) =>
+                ![
+                  "skill_file_uploads",
+                  "nl2a_state",
+                  "nl2a",
+                  "history_summary",
+                  "history_summary_display",
+                ].includes(part.type)
+            )
             .map((part) => part.content)
             .join("\n");
           if (fallbackText) content.push({ type: "text", text: fallbackText });
@@ -1404,7 +1423,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       // An NL2Agent turn may consist only of an interactive card boundary.
       // Keep the message so its restored metadata can render the card.
       if (
-        (historicalNl2a || historicalWorkflowStates.length > 0 ||
+        (historicalCardAction || historicalNl2a || historicalWorkflowStates.length > 0 ||
           (msg.role === "assistant" && msg.status === "streaming")) &&
         content.length === 0
       ) {
@@ -1426,13 +1445,9 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         continue;
       }
 
-      // Persist the historical step breakdown on message metadata so
-      // `SingleTurnTokenUsage` can find it via the same selector it uses for
-      // the streaming flow (which writes to a global registry). assistant-ui
-      // requires `metadata.custom` to be present on every message, so we
-      // always include the field and only set the token bucket when we have
-      // historical step data.
+      // Keep legacy step metadata separate from the finalized turn summary.
       const createdAt = toMessageCreatedAt(msg.create_time);
+      const turnMetrics = parseTurnMetrics(msg.turn_metrics);
       const timing =
         msg.role === "assistant"
           ? buildHistoricalMessageTiming(stepTokenCounts)
@@ -1447,13 +1462,15 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           ...(historicalWorkflowStates.length ? { nl2agentStates: historicalWorkflowStates } : {}),
           // Empty saved usage must not fall back to another turn's live counters.
           stepTokenCounts,
+          ...(turnMetrics ? { turnMetrics } : {}),
           ...(msg.role === "user" && msg.annotations?.length
             ? { annotations: fromMessageAnnotationWireItems(msg.annotations) }
             : {}),
           ...(msg.role === "user" && typeof msg.message_index === "number"
             ? { historicalMessageIndex: msg.message_index }
             : {}),
-          ...(createdAt ? { databaseCreateTime: createdAt.getTime() } : {}),
+          // The runtime assigns a local timestamp when a saved message has none.
+          databaseCreateTime: createdAt?.getTime() ?? null,
         },
       };
 
@@ -1772,6 +1789,22 @@ const waitForServerConversationId = async (
   }
 };
 
+function visibleHistory(
+  items: ConversationListItem[],
+  prefetchedIds: ReadonlySet<string>
+): RemoteThreadMetadata[] {
+  const seen = new Set<ConversationListItem["conversation_id"]>();
+  const visible: RemoteThreadMetadata[] = [];
+  for (const item of items) {
+    const id = item.conversation_id;
+    // Keep the first row in page order, including at overlapping page boundaries.
+    if (seen.has(id) || prefetchedIds.has(String(id))) continue;
+    seen.add(id);
+    visible.push(toRemoteThreadMetadata(item));
+  }
+  return visible;
+}
+
 export const createConversationThreadListAdapter = (
   conversationType: "agent_chat" | "workbench",
   pinStorageKey?: string,
@@ -1783,6 +1816,21 @@ export const createConversationThreadListAdapter = (
   const prefetchedConversationIds = new Set<string>();
   let loadedCount = INITIAL_CONVERSATION_PAGE_SIZE;
   let generation = 0;
+
+  function unlistedPins(
+    items: ConversationListItem[],
+    pins: WorkbenchPins
+  ): RemoteThreadMetadata[] {
+    const loadedIds = new Set(items.map((item) => String(item.conversation_id)));
+    return pins.items
+      .filter(
+        (item) =>
+          (item.conversation_type ?? "workbench") === conversationType &&
+          !loadedIds.has(String(item.conversation_id))
+      )
+      .map(toRemoteThreadMetadata);
+  }
+
   return {
     unstable_Provider: createHistoryProvider(detailLoader?.load),
 
@@ -1837,43 +1885,23 @@ export const createConversationThreadListAdapter = (
       if (after === undefined) {
         prefetchedConversationIds.clear();
         if (pinStorageKey) {
-          const loadedIds = new Set(
-            items.map((item) => String(item.conversation_id))
-          );
           try {
             const pins = await loadPins();
             if (currentGeneration !== generation) return { threads: [] };
-            pinnedMetadata = pins.items
-              .filter(
-                (item) =>
-                  (item.conversation_type ?? "workbench") === conversationType
-              )
-              .filter((item) => !loadedIds.has(String(item.conversation_id)))
-              .map(toRemoteThreadMetadata);
-            for (const item of pinnedMetadata)
+            // Apply the pin snapshot and publish this generation in the same turn.
+            pinnedMetadata = unlistedPins(items, pins);
+            for (const item of pinnedMetadata) {
               prefetchedConversationIds.add(item.remoteId);
+            }
           } catch (error) {
             // Pin availability must not block ordinary conversation history.
             log.error("Failed to preload Workbench pins", error);
           }
         }
       }
-
       return {
         threads: [
-          ...items
-            .filter(
-              (item, index) =>
-                items.findIndex(
-                  (candidate) =>
-                    candidate.conversation_id === item.conversation_id
-                ) === index
-            )
-            .filter(
-              (item) =>
-                !prefetchedConversationIds.has(String(item.conversation_id))
-            )
-            .map(toRemoteThreadMetadata),
+          ...visibleHistory(items, prefetchedConversationIds),
           ...pinnedMetadata,
         ],
         nextCursor,

@@ -7,7 +7,7 @@ import { createInstance } from "i18next";
 import { I18nextProvider } from "react-i18next";
 import { expect, it, vi } from "vitest";
 
-import { AgentRepositoryCopyDialog } from "@/app/agent-space/components/AgentRepositoryCopyDialog";
+import { AgentRepositoryCopyDialog } from "@/app/resource-space/agent/components/AgentRepositoryCopyDialog";
 import en from "@/public/locales/en/common.json";
 
 const { precheck, importAgent } = vi.hoisted(() => ({

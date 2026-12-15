@@ -63,13 +63,32 @@ def test_only_root_clarifies_after_child_returns_missing_information(monkeypatch
     ("jiuwen", "smolagents", "native", "JSONRPC"),
     ("jiuwen", "smolagents", "text", "JSONRPC"),
     ("smolagents", "jiuwen", "native", "JSONRPC"),
+    ("smolagents", "a2a", "native", "JSONRPC"),
     ("jiuwen", "a2a", "native", "JSONRPC"),
     ("jiuwen", "a2a", "text", "HTTP+JSON"),
 ])
 def test_configured_collaboration(monkeypatch, parent, child, protocol, remote_protocol):
-    info, state, output, cores = asyncio.run(run_collaboration(monkeypatch, parent, child, protocol, remote_protocol))
+    info, state, output, cores = asyncio.run(run_collaboration(
+        monkeypatch, parent, child, protocol, remote_protocol, structured_context=True,
+    ))
     assert info.attempt_outcome == "completed", output[-2:]
     assert len(state["parent"]) == 2
+    request = state["parent"][0]
+    system = "\n".join(str(message["content"]) for message in request["messages"] if message["role"] == "system")
+    if parent == "smolagents":
+        assert system.count("result = delegate(task=") == 1
+        assert "'task': {'type': 'string'" in system and "Returns output type: string" in system
+        assert "additional_args" not in system
+    elif protocol == "native":
+        delegate = next(tool["function"] for tool in request["tools"] if tool["function"]["name"] == "delegate")
+        assert delegate["parameters"]["required"] == ["task"]
+        assert delegate["parameters"]["properties"]["task"]["type"] == "string"
+        assert "result = delegate(task=" not in system
+    else:
+        assert not request.get("tools")
+        messages = json.dumps(request["messages"])
+        assert "available_tools" in messages and "delegate" in messages and "Task to execute." in messages
+        assert "result = delegate(task=" not in system
     assert state["parent_effects"] == []
     assert ("parent", parent) in cores
     assert state["auth_ok"] and all(state["auth_ok"])
@@ -137,9 +156,36 @@ def test_native_a2a_stream_has_same_child_result_live_and_in_history(monkeypatch
         child_id = start["invocation_id"]
         assert child_id == end["invocation_id"]
         assert json.loads(end["content"])["status"] == "completed"
-        assert [(event.get("invocation_id"), event["content"]) for event in stream
-                if event["type"] == "final_answer"] == [(child_id, "CHILD_DONE"), (None, "PARENT_DONE")]
+        answers = [event for event in stream if event["type"] == "final_answer"]
+        assert [(event.get("invocation_id"), event.get("answer_phase"), event["content"]) for event in answers] == [
+            (child_id, "delta", "CHILD_"), (child_id, "delta", "DONE"),
+            (child_id, "complete", "CHILD_DONE"), (None, "complete", "PARENT_DONE"),
+        ]
+        assert all(event["answer_preview"] for event in answers[:2])
+        assert stream.index(start) < stream.index(answers[0]) < stream.index(answers[1]) < stream.index(end)
         assert not {"model_output", "run_terminal", "tool_result"} & {event["type"] for event in stream}
+
+
+@pytest.mark.parametrize("remote_protocol", ["JSONRPC", "HTTP+JSON"])
+def test_smolagents_a2a_stream_publishes_preview_and_returns_full_child_result(monkeypatch, remote_protocol):
+    info, state, events, _ = asyncio.run(run_collaboration(
+        monkeypatch, parent_core="smolagents", child_core="a2a", remote_protocol=remote_protocol,
+        remote_stream=True,
+    ))
+    assert info.attempt_outcome == "completed"
+    expected_method = "SendStreamingMessage" if remote_protocol == "JSONRPC" else "/remote/message:stream"
+    assert state["remote_methods"] == [expected_method] and state["remote_auth"] == [True]
+    start, = [event for event in events if event["type"] == "subagent_start"]
+    end, = [event for event in events if event["type"] == "subagent_end"]
+    child_id = start["invocation_id"]
+    answers = [event for event in events if event["type"] == "final_answer" and event.get("invocation_id") == child_id]
+    assert [(e["answer_phase"], e["content"]) for e in answers] == [
+        ("delta", "CHILD_"), ("delta", "DONE"), ("complete", ""),
+    ]
+    assert all(e["answer_preview"] for e in answers[:2])
+    assert answers[-1]["accepted_answer"] == "CHILD_DONE" and child_id == end["invocation_id"]
+    assert events.index(start) < events.index(answers[0]) < events.index(answers[-1]) < events.index(end)
+    assert "CHILD_DONE" in json.dumps(state["parent"][-1])
 
 
 def test_identical_child_calls_keep_read_only_contract(monkeypatch):
@@ -180,6 +226,11 @@ def test_native_a2a_ends_child_without_publishing_failed_partial_result(monkeypa
     child_turns = [event for event in events if event["type"] == "run_terminal" and event.get("invocation_id")]
     assert len(child_turns) == 1 and child_turns[0]["status"] == status
     assert not child_turns[0]["final_content"]
+    child_id = child_turns[0]["invocation_id"]
+    child_answers = [event for event in events if event.get("invocation_id") == child_id
+                     and event["type"] == "final_answer"]
+    assert child_answers and all(event.get("answer_phase") == "delta" and event["answer_preview"]
+                                 for event in child_answers)
     assert [event["type"] for event in events if event["type"] in {"subagent_start", "subagent_end"}] == [
         "subagent_start", "subagent_end",
     ]

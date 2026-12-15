@@ -667,6 +667,7 @@ function MonitoringScope({
                 hasRange={Boolean(range)}
                 selectedResource={resource?.value ?? ""}
                 inventory={directories.inventory.data}
+                canReadInventory={canReadInventory}
                 canViewStatistics={(key) =>
                   agents?.some(
                     (item) => resourceKey(item.tenant_id, item.id) === key

@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Only confirmed conversation deletions can request trajectory reclamation."""
+"""Deleting a conversation leaves its archived trajectory files to cleanup tasks."""
 
 import sys
 from types import SimpleNamespace
@@ -22,14 +22,14 @@ def cleanup(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_single_delete_submits_after_database_success(monkeypatch, cleanup):
+async def test_single_delete_preserves_archived_trajectory(monkeypatch, cleanup):
     def deleted(conversation_id, user_id):
         cleanup.assert_not_called()
         return True
 
     monkeypatch.setattr(service, "delete_conversation", deleted)
     assert await service.delete_conversation_service(123, "owner", "tenant") is True
-    cleanup.assert_called_once_with([123], "owner")
+    cleanup.assert_not_called()
 
 
 @pytest.mark.parametrize("outcome", [False, RuntimeError("database unavailable")])
@@ -44,12 +44,12 @@ async def test_single_delete_failure_does_not_submit(monkeypatch, cleanup, outco
 
 
 @pytest.mark.asyncio
-async def test_batch_only_submits_confirmed_deleted_ids(monkeypatch, cleanup):
+async def test_partial_batch_preserves_archived_trajectories(monkeypatch, cleanup):
     monkeypatch.setattr(service, "delete_conversations_batch", Mock(return_value=[1, 2]))
     assert await service.delete_conversations_batch_service([1, 2, 999], "owner", "tenant") == {
         "deleted_count": 2, "failed_ids": [999],
     }
-    cleanup.assert_called_once_with([1, 2], "owner")
+    cleanup.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -58,19 +58,6 @@ async def test_batch_database_failure_does_not_submit(monkeypatch, cleanup):
     with pytest.raises(RuntimeError):
         await service.delete_conversations_batch_service([1], "owner", "tenant")
     cleanup.assert_not_called()
-
-
-@pytest.mark.parametrize("failure", [False, OSError("sensitive filesystem error")])
-@pytest.mark.asyncio
-async def test_cleanup_submission_failure_preserves_committed_delete(monkeypatch, cleanup, caplog, failure):
-    monkeypatch.setattr(service, "delete_conversation", Mock(return_value=True))
-    if isinstance(failure, Exception):
-        cleanup.side_effect = failure
-    else:
-        cleanup.return_value = failure
-    assert await service.delete_conversation_service(123, "owner", "tenant") is True
-    assert "trajectory.conversation_cleanup_deferred" in caplog.text
-    assert "sensitive filesystem error" not in caplog.text
 
 
 @pytest.mark.asyncio

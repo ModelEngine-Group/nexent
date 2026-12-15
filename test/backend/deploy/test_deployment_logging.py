@@ -289,6 +289,8 @@ INFRASTRUCTURE_CHART_DIR=/charts/nexent-infrastructure
 NAMESPACE=test-ns
 K8S_WAIT_TIMEOUT_SECONDS=7
 DIRECT_UPGRADE=true
+DEPLOYMENT_HTTPS_MODE=disabled
+kubectl() { printf "nexent-web:static:http"; }
 DEPLOYMENT_COMPONENTS=application
 RUNTIME_REPLICAS=1
 start_runtime_deploy_lock() { return 0; }

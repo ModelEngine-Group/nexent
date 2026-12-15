@@ -29,6 +29,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import {
+  buildA2AUrls,
   buildAgentShareUrl,
   buildCopyAriaLabel,
   buildNorthboundCurl,
@@ -39,7 +40,7 @@ import {
 } from "@/lib/agentUsageGuide";
 import { a2aClientService } from "@/services/a2aService";
 import { withBasePath } from "@/lib/basePath";
-import { configService } from "@/services/configService";
+import { copyToClipboard } from "@/lib/clipboard";
 import { usePublishedAgentList } from "@/hooks/agent/usePublishedAgentList";
 
 interface AgentPublicationProps {
@@ -55,10 +56,6 @@ export function AgentPublication({
   const { message } = App.useApp();
   const { locale } = useParams<{ locale: string }>();
   const [showA2AHelp, setShowA2AHelp] = useState(false);
-  const frontendConfig = useQuery({
-    queryKey: ["frontend-config"],
-    queryFn: () => configService.fetchRuntimeFrontendConfig(),
-  });
   const publishedAgents = usePublishedAgentList();
   const a2a = useQuery({
     queryKey: ["a2aServerSettings", agentId],
@@ -72,9 +69,7 @@ export function AgentPublication({
   });
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   const shareUrl = buildAgentShareUrl(origin, locale, agentId);
-  const northboundUrl = buildNorthboundRunUrl(
-    frontendConfig.data?.northboundBaseUrl
-  );
+  const northboundUrl = buildNorthboundRunUrl(origin);
   const publishedName = publishedAgents.data?.find(
     (agent) => agent.id === String(agentId)
   )?.name;
@@ -89,52 +84,52 @@ export function AgentPublication({
     isEnabled: Boolean(a2a.data?.success && settings?.is_enabled),
   });
   const interfaces = settings?.supported_interfaces ?? [];
-  const rest = interfaces.find((entry) =>
+  const a2aUrls = settings?.endpoint_id
+    ? buildA2AUrls(origin, settings.endpoint_id)
+    : null;
+  const hasRest = interfaces.some((entry) =>
     ["http+json", "httprest"].includes(
       String(entry.protocolBinding).toLowerCase()
     )
   );
-  const rpc = interfaces.find((entry) =>
+  const hasRpc = interfaces.some((entry) =>
     ["jsonrpc", "json-rpc"].includes(
       String(entry.protocolBinding).toLowerCase()
     )
   );
-  const restUrl =
-    typeof rest?.url === "string" ? rest.url.replace(/\/$/, "") : "";
-  const rpcUrl = typeof rpc?.url === "string" ? rpc.url : "";
   const rows = [
-    ...(restUrl
+    ...(a2aUrls && hasRest
       ? [
           {
             key: "send",
             protocol: "HTTP+JSON (REST)",
             method: "POST",
-            endpoint: `${restUrl}/message:send`,
+            endpoint: a2aUrls.send,
             description: "—",
           },
           {
             key: "stream",
             protocol: "HTTP+JSON (REST)",
             method: "POST",
-            endpoint: `${restUrl}/message:stream`,
+            endpoint: a2aUrls.stream,
             description: "—",
           },
           {
             key: "task",
             protocol: "HTTP+JSON (REST)",
             method: "GET",
-            endpoint: `${restUrl}/tasks/{task_id}`,
+            endpoint: a2aUrls.task,
             description: "—",
           },
         ]
       : []),
-    ...(rpcUrl
+    ...(a2aUrls && hasRpc
       ? [
           {
             key: "rpc",
             protocol: "JSON-RPC",
             method: "POST",
-            endpoint: rpcUrl,
+            endpoint: a2aUrls.rpc,
             description: [
               'SendMessage: method="SendMessage"',
               'SendStreamingMessage: method="SendStreamingMessage"',
@@ -147,45 +142,19 @@ export function AgentPublication({
 
   const copy = async (value: string) => {
     try {
-      await navigator.clipboard.writeText(value);
+      await copyToClipboard(value);
       message.success(t("common.copied"));
     } catch {
       message.error(t("agentUsageGuide.copyFailed"));
     }
   };
-  const copyField = (
-    label: string,
-    value: string,
-    options: { hint?: string; prefix?: string; hideLabel?: boolean } = {}
-  ) => (
+  const copyField = (label: string, value: string) => (
     <div className="flex w-[564px] max-w-full flex-col gap-2">
-      {!options.hideLabel && (
-        <span className="inline-flex items-center gap-1 text-sm text-[#191919]">
-          {label}
-          {options.hint && (
-            <Tooltip title={options.hint}>
-              <button
-                type="button"
-                aria-label={options.hint}
-                className="inline-flex text-[#808080]"
-              >
-                <Info size={14} aria-hidden />
-              </button>
-            </Tooltip>
-          )}
-        </span>
-      )}
+      <span className="text-sm text-[#191919]">{label}</span>
       <Input
         readOnly
         aria-label={label}
         value={value}
-        prefix={
-          options.prefix ? (
-            <Tag color="blue" className="!m-0">
-              {options.prefix}
-            </Tag>
-          ) : undefined
-        }
         className="!bg-[#f5f5f5] !border-transparent"
         suffix={
           <Tooltip title={t("common.copy")}>
@@ -302,9 +271,9 @@ export function AgentPublication({
                     </div>
                   ))}
                 </div>
-                {frontendConfig.isPending || publishedAgents.isPending ? (
+                {publishedAgents.isPending ? (
                   <Spin size="small" />
-                ) : frontendConfig.isError || publishedAgents.isError ? (
+                ) : publishedAgents.isError ? (
                   <Alert
                     className="!rounded-lg"
                     type="error"
@@ -313,10 +282,7 @@ export function AgentPublication({
                     action={
                       <Button
                         size="small"
-                        onClick={() => {
-                          void frontendConfig.refetch();
-                          void publishedAgents.refetch();
-                        }}
+                        onClick={() => void publishedAgents.refetch()}
                       >
                         {t("common.retry")}
                       </Button>
@@ -384,10 +350,7 @@ export function AgentPublication({
                   }
                   description={
                     showA2AHelp ? (
-                      <div className="flex flex-col gap-2">
-                        <p>{t("a2a.server.localDevHint")}</p>
-                        <p>{t("a2a.server.productionHint")}</p>
-                      </div>
+                      <p>{t("agent.publication.a2aHelp")}</p>
                     ) : undefined
                   }
                 />
@@ -419,27 +382,11 @@ export function AgentPublication({
                         t("a2a.server.endpointId"),
                         settings.endpoint_id
                       )}
-                    {settings.endpoint_id &&
+                    {a2aUrls &&
                       copyField(
                         t("a2a.server.agentCardUrl"),
-                        `/nb/a2a/${settings.endpoint_id}/.well-known/agent-card.json`,
-                        { hint: t("a2a.server.urlHint") }
+                        a2aUrls.agentCard
                       )}
-                    <div className="flex w-[564px] max-w-full flex-col gap-3">
-                      <span className="text-sm text-[#191919]">
-                        {t("agent.publication.localDevelopment")}
-                      </span>
-                      {copyField(
-                        `${t("agent.publication.localDevelopment")} Docker`,
-                        "http://localhost:5013/api",
-                        { prefix: "Docker", hideLabel: true }
-                      )}
-                      {copyField(
-                        `${t("agent.publication.localDevelopment")} K8s`,
-                        "http://localhost:30013/api",
-                        { prefix: "K8s", hideLabel: true }
-                      )}
-                    </div>
                     <div className="flex flex-col gap-3 text-sm">
                       <span>{t("a2a.server.protocolVersion")}</span>
                       <p>

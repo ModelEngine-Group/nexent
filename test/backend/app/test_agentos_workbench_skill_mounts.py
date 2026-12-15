@@ -8,13 +8,15 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
+from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.agentos import ManagementOperation, WorkbenchDebugSkillLookup, WorkbenchSkillLookup, WorkbenchSkillMounts
-from infrastructure.agentos_identity import ServicePrincipal, sign_call, verify_call
+from contracts.constants import environment
+from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from infrastructure.rdb import workbench_mounts
+from infrastructure.redis import workbench_debug_grant
 from management.api.agent import workbench_callback
-from management.db.conversation import prepared_turn
-from management.services.agent import workbench_debug_grant
 from runtime.agentos import prepared_workbench
 
 _ACTOR = ServicePrincipal("workbench-user", "workbench-tenant")
@@ -42,9 +44,9 @@ def test_read_only_mounts_from_the_exact_open_turn(mocker, status, current, chan
     session.execute.return_value.one_or_none.return_value = SimpleNamespace(
         status=status, prepared_user_turn=state, workbench_config=_CONFIG, workbench_config_version=current,
     )
-    mocker.patch.object(prepared_turn, "get_db_session", return_value=nullcontext(session))
-    membership = mocker.patch.object(prepared_turn, "tenant_membership_matches", return_value=True)
-    result = prepared_turn.read_workbench_skill_mounts(lookup, _ACTOR.user_id, _ACTOR.tenant_id)
+    mocker.patch.object(workbench_mounts, "get_db_session", return_value=nullcontext(session))
+    membership = mocker.patch.object(workbench_mounts, "tenant_membership_matches", return_value=True)
+    result = workbench_mounts.read_workbench_skill_mounts(lookup, _ACTOR.user_id, _ACTOR.tenant_id)
     membership.assert_called_once_with(session, _ACTOR.user_id, _ACTOR.tenant_id)
     bindings = session.execute.call_args.args[0].compile().params.values()
     assert {_ACTOR.user_id, _ACTOR.tenant_id, lookup.run_id, lookup.conversation_id}.issubset(bindings)
@@ -60,10 +62,10 @@ def test_mount_callback_uses_the_scoped_running_automation_only(mocker, version,
     session.execute.return_value.one_or_none.side_effect = [
         None, ({"_workbench_execution": {"config": _CONFIG, "version": version}}, {}, 5) if version else None,
     ]
-    mocker.patch.object(prepared_turn, "get_db_session", return_value=nullcontext(session))
-    mocker.patch.object(prepared_turn, "tenant_membership_matches", return_value=True)
+    mocker.patch.object(workbench_mounts, "get_db_session", return_value=nullcontext(session))
+    mocker.patch.object(workbench_mounts, "tenant_membership_matches", return_value=True)
 
-    result = prepared_turn.read_workbench_skill_mounts(
+    result = workbench_mounts.read_workbench_skill_mounts(
         WorkbenchSkillLookup(**_LOOKUP), _ACTOR.user_id, _ACTOR.tenant_id,
     )
 
@@ -79,50 +81,52 @@ def test_mount_callback_uses_the_scoped_running_automation_only(mocker, version,
 
 def test_revoked_membership_cannot_query_workbench_state(mocker):
     session = MagicMock()
-    mocker.patch.object(prepared_turn, "get_db_session", return_value=nullcontext(session))
-    mocker.patch.object(prepared_turn, "tenant_membership_matches", return_value=False)
-    assert prepared_turn.read_workbench_skill_mounts(
+    mocker.patch.object(workbench_mounts, "get_db_session", return_value=nullcontext(session))
+    mocker.patch.object(workbench_mounts, "tenant_membership_matches", return_value=False)
+    assert workbench_mounts.read_workbench_skill_mounts(
         WorkbenchSkillLookup(**_LOOKUP), _ACTOR.user_id, _ACTOR.tenant_id,
     ) is None
     session.execute.assert_not_called()
 
 
-@pytest.mark.parametrize(("status", "payload", "expected"), [
-    (200, {"mounts": _CONFIG["skill_mounts"]}, None),
-    (404, {}, 404),
-    (503, {}, 503),
-    (200, {"mounts": [], "unexpected": "not a mount"}, 503),
-    (200, {"mounts": _CONFIG["skill_mounts"] * 2}, 503),
-])
 @pytest.mark.parametrize("debug", [False, True])
-def test_runtime_fetches_only_signed_scoped_mounts(mocker, status, payload, expected, debug):
+@pytest.mark.parametrize("outcome", ["found", "missing", "invalid", "database", "redis"])
+def test_runtime_reads_scoped_mounts_locally(mocker, debug, outcome):
     lookup = (
         WorkbenchDebugSkillLookup(run_id=_LOOKUP["run_id"], agent_id=7, agent_version=2)
         if debug else WorkbenchSkillLookup(**_LOOKUP)
     )
-    mocker.patch.object(prepared_workbench.environment, "JWT_SECRET", "temporary-workbench-test-secret")
-    mocker.patch.object(prepared_workbench.environment, "MANAGEMENT_AGENTOS_URL", "http://management")
-    operation = (
-        ManagementOperation.WORKBENCH_DEBUG_SKILL_MOUNTS if debug else ManagementOperation.WORKBENCH_SKILL_MOUNTS
-    )
-    connection = MagicMock()
+    regular = mocker.patch.object(prepared_workbench, "read_workbench_skill_mounts")
+    temporary = mocker.patch.object(prepared_workbench, "read_workbench_debug_grant")
+    reader = temporary if debug else regular
+    reader.return_value = WorkbenchSkillMounts(mounts=_CONFIG["skill_mounts"]) if outcome == "found" else None
+    if outcome == "invalid":
+        reader.side_effect = ValueError("invalid stored mount")
+    elif outcome == "database":
+        reader.side_effect = SQLAlchemyError("database unavailable")
+    elif outcome == "redis":
+        reader.side_effect = RedisError("authorization store unavailable")
 
-    def post(url, *, content, headers):
-        assert url == f"http://management/api{operation.value}"
-        assert lookup == type(lookup).model_validate_json(content)
-        assert verify_call(headers["Authorization"].removeprefix("Bearer "), operation, content) == _ACTOR
-        return httpx.Response(status, json=payload, request=httpx.Request("POST", url))
-
-    connection.post.side_effect = post
-    client = mocker.patch.object(prepared_workbench.httpx, "Client", return_value=nullcontext(connection))
-    if expected is None:
+    if outcome == "found":
         assert prepared_workbench.fetch_workbench_skill_mounts(lookup, _ACTOR) == {45: {"setting": "override"}}
     else:
-        with pytest.raises(HTTPException) as exc:
+        with pytest.raises(HTTPException) as error:
             prepared_workbench.fetch_workbench_skill_mounts(lookup, _ACTOR)
-        assert exc.value.status_code == expected
-    assert client.call_args.kwargs["follow_redirects"] is False
-    connection.post.assert_called_once()
+        expected = {
+            "missing": (404, "AGENTOS_SKILL_NOT_FOUND"),
+            "invalid": (503, "AGENTOS_WORKBENCH_SCOPE_UNAVAILABLE") if debug else (409, "AGENTOS_SKILL_REVISION_MISMATCH"),
+            "database": (503, "AGENTOS_WORKBENCH_SCOPE_UNAVAILABLE"),
+            "redis": (503, "AGENTOS_WORKBENCH_SCOPE_UNAVAILABLE"),
+        }
+        status, code = expected[outcome]
+        assert error.value.status_code == status
+        assert error.value.detail == {"code": code}
+    if debug:
+        temporary.assert_called_once_with(lookup, _ACTOR)
+        regular.assert_not_called()
+    else:
+        regular.assert_called_once_with(lookup, _ACTOR.user_id, _ACTOR.tenant_id)
+        temporary.assert_not_called()
 
 
 def test_debug_grant_is_bound_to_run_actor_and_root_revision(mocker):
@@ -154,7 +158,7 @@ def test_debug_grant_is_bound_to_run_actor_and_root_revision(mocker):
 
 @pytest.mark.asyncio
 async def test_debug_mount_callback_requires_signed_lookup(mocker):
-    mocker.patch.object(prepared_workbench.environment, "JWT_SECRET", "temporary-workbench-test-secret")
+    mocker.patch.object(environment, "JWT_SECRET", "temporary-workbench-test-secret")
     scope = WorkbenchDebugSkillLookup(run_id="a" * 32, agent_id=7, agent_version=2)
     mounts = WorkbenchSkillMounts(mounts=_CONFIG["skill_mounts"])
     read = mocker.patch.object(workbench_callback, "run_blocking", return_value=mounts)
@@ -188,7 +192,7 @@ async def test_debug_mount_callback_requires_signed_lookup(mocker):
     (True, LookupError, 404, "AGENTOS_SKILL_NOT_FOUND"),
 ])
 async def test_mount_callback_maps_scope_and_storage_results(mocker, debug, error, expected, code):
-    mocker.patch.object(prepared_workbench.environment, "JWT_SECRET", "temporary-workbench-test-secret")
+    mocker.patch.object(environment, "JWT_SECRET", "temporary-workbench-test-secret")
     operation = ManagementOperation.WORKBENCH_DEBUG_SKILL_MOUNTS if debug else ManagementOperation.WORKBENCH_SKILL_MOUNTS
     scope = WorkbenchDebugSkillLookup(run_id=_LOOKUP["run_id"], agent_id=7, agent_version=2) if debug else WorkbenchSkillLookup(**_LOOKUP)
     mounts = WorkbenchSkillMounts(mounts=_CONFIG["skill_mounts"])

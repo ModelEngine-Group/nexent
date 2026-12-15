@@ -221,6 +221,10 @@ class SubAgentToolWrapper:
     def _observe_invocation(self, args, kwargs):
         task_text = self._task_extractor(args, kwargs)
         invocation_id = uuid.uuid4().hex
+        if self._invocation_factory is None:
+            from nexent.core.model_service.turn_usage import register_unreported_delegate
+
+            register_unreported_delegate(invocation_id)
         start_kwargs = dict(self._runtime_identity)
         if self._invocation_name is not None:
             start_kwargs["invocation_name"] = self._invocation_name

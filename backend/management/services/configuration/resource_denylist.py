@@ -1,35 +1,21 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Read and manage the tool denylist shared by recommendations and Agent configuration."""
 
-from dataclasses import dataclass
 from hashlib import sha256
 
 from contracts.errors.exceptions import ResourceBindingError
 from contracts.resource_denylist import GlobalDenylist, TenantDenylist
-from infrastructure.rdb import client
-from infrastructure.system_configuration.database import configuration_database
 from management.db.configuration import resource_denylist as repository
+
+from infrastructure.nl2agent_installable_catalog import filter_installable_catalog
+from infrastructure.rdb import client
+from infrastructure.resource_denylist import ToolDenylist as ToolDenylist
+from infrastructure.resource_denylist import load_tool_denylist as _load_tool_denylist
+from infrastructure.system_configuration.database import configuration_database
 
 
 class DenylistConflict(ValueError):
     """The configuration changed after the editor was opened."""
-
-
-@dataclass(frozen=True)
-class ToolDenylist:
-    tool_names: frozenset[str]
-    resource_refs: frozenset[str]
-    global_resources: frozenset[str] = frozenset()
-    mcp_tool_ids: frozenset[int] = frozenset()
-
-    def blocks(self, name: str | None, tool_id: int | None = None) -> bool:
-        return name in self.tool_names or f"tool:{tool_id}" in self.resource_refs or tool_id in self.mcp_tool_ids
-
-    def blocks_skill(self, name: str | None, skill_id: int | None = None) -> bool:
-        return f"skill:{name}" in self.global_resources or f"skill:{skill_id}" in self.resource_refs
-
-    def blocks_mcp(self, name: str | None) -> bool:
-        return f"mcp:{name}" in self.global_resources
 
 
 def _global_value(row):
@@ -41,15 +27,10 @@ def _tenant_value(row):
 
 
 def load_tool_denylist(tenant_id, *, session=None):
-    with (client.get_db_session() if session is None else client.get_db_session(session)) as db:
-        global_value, tenant_value = repository.policy_values(db, tenant_id)
-        global_policy = GlobalDenylist.model_validate(global_value or {})
-        refs = TenantDenylist.model_validate_json(tenant_value).resource_refs if tenant_value is not None else []
-        mcp_names = {ref.split(":", 1)[1] for ref in global_policy.resource_refs if ref.startswith("mcp:")}
-        mcp_ids = {int(ref.split(":", 1)[1]) for ref in refs if ref.startswith("mcp:")}
-        tool_ids = repository.blocked_mcp_tool_ids(db, tenant_id, mcp_names, mcp_ids) if mcp_names or mcp_ids else set()
-    return ToolDenylist(frozenset(global_policy.tool_names), frozenset(refs),
-                        frozenset(global_policy.resource_refs), frozenset(tool_ids))
+    return _load_tool_denylist(
+        tenant_id, session=session, sessions=client.get_db_session,
+        read_policy=repository.policy_values, blocked_tool_ids=repository.blocked_mcp_tool_ids,
+    )
 
 
 def require_tool_allowed(tenant_id, name, tool_id, *, session=None):
@@ -66,11 +47,7 @@ def filter_uninstalled_resources(catalog, tenant_id):
     """Exclude globally blocked Skill and MCP names from installable resources."""
     if not catalog:
         return []
-    policy = load_tool_denylist(tenant_id)
-    return [item for item in catalog if not (
-        item["resource_type"] == "skill" and policy.blocks_skill(item["name"])
-        or item["resource_type"] == "mcp_server" and policy.blocks_mcp(item["name"])
-    )]
+    return filter_installable_catalog(catalog, load_tool_denylist(tenant_id))
 
 
 def _editor_state(session, tenant_id):

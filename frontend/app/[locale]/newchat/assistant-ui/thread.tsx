@@ -57,12 +57,16 @@ import {
   ErrorPrimitive,
   MessagePrimitive,
   ThreadPrimitive,
+  type ThreadMessage,
   useAui,
   useAuiState,
 } from "@assistant-ui/react";
 import { SourcesPanel } from "../ui/sources-panel";
 import { ConversationArtifactsPanel } from "../ui/artifacts-panel";
-import { ConversationToolbar } from "./conversation-toolbar";
+import {
+  ConversationIdMenuItem,
+  ConversationToolbar,
+} from "./conversation-toolbar";
 import { ConversationArtifactsEntryProvider } from "../ui/conversation-artifacts-context";
 import { QuestionDirectoryRail } from "../ui/question-directory-rail";
 import { useAutoArtifactPreview } from "../components/use-auto-artifact-preview";
@@ -99,6 +103,7 @@ import {
 } from "../ui/sources-panel-context";
 import {
   CheckIcon,
+  ChevronDownIcon,
   CopyIcon,
   DownloadIcon,
   FileTextIcon,
@@ -137,8 +142,7 @@ import { BranchPicker } from "../ui/branch-picker";
 import { getCreationRetryTarget } from "@/features/workbench/creationRetry";
 import { getConversationRetryTarget } from "@/lib/conversationRetry";
 import { DotMatrix } from "../ui/dot-matrix";
-import { MessageTiming } from "../ui/message-timing";
-import { SingleTurnTokenUsage } from "../ui/token-usage";
+import { TurnMetrics } from "../ui/turn-metrics";
 import { ToolFallback } from "../ui/tool-fallback";
 import { ToolRecommendations } from "../ui/tool-recommendations";
 import { AgentDraftCard } from "../ui/agent-draft-card";
@@ -162,13 +166,15 @@ import {
 } from "../adapter/remote-chat-model-adapter";
 
 type HistorySummaryData = {
-  status?: "compacting" | "accepted";
+  status?: "compacting" | "ready" | "accepted";
   summary?: { markdown?: string } | string;
   covered_through_message_id?: number;
+  history_tokens_before?: number;
+  history_tokens_after?: number;
 };
 
 const HistorySummaryCard: FC<{ data: HistorySummaryData }> = ({ data }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   if (data.status === "compacting") {
     return (
       <div className="my-2 flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
@@ -178,14 +184,22 @@ const HistorySummaryCard: FC<{ data: HistorySummaryData }> = ({ data }) => {
     );
   }
   const markdown =
-    typeof data.summary === "string"
-      ? data.summary
-      : data.summary?.markdown || "";
+    typeof data.summary === "string" ? data.summary : data.summary?.markdown || "";
   if (!markdown) return null;
+  const before = data.history_tokens_before;
+  const after = data.history_tokens_after;
+  const hasCompressionEstimate =
+    typeof before === "number" &&
+    typeof after === "number" &&
+    Number.isSafeInteger(before) &&
+    Number.isSafeInteger(after) &&
+    after >= 0 &&
+    before > after;
+  const numberFormat = new Intl.NumberFormat(i18n.language);
   return (
-    <details className="my-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm">
-      <summary className="flex cursor-pointer items-center gap-2 font-medium">
-        <FileTextIcon className="size-4" aria-hidden="true" />
+    <details className="group/history-summary my-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 font-medium [&::-webkit-details-marker]:hidden">
+        <FileTextIcon className="size-4 shrink-0" aria-hidden="true" />
         {t("taskWindow.historySummary.title")}
         {typeof data.covered_through_message_id === "number" && (
           <span className="text-xs font-normal text-muted-foreground">
@@ -194,6 +208,24 @@ const HistorySummaryCard: FC<{ data: HistorySummaryData }> = ({ data }) => {
             })}
           </span>
         )}
+        <span className="ml-auto flex items-center gap-2 text-muted-foreground">
+          {hasCompressionEstimate && (
+            <span className="text-right text-xs tabular-nums">
+              {t("taskWindow.historySummary.compressionEstimate", {
+                before: numberFormat.format(before),
+                after: numberFormat.format(after),
+                percent: new Intl.NumberFormat(i18n.language, {
+                  style: "percent",
+                  maximumFractionDigits: 1,
+                }).format((before - after) / before),
+              })}
+            </span>
+          )}
+          <ChevronDownIcon
+            className="size-4 shrink-0 group-open/history-summary:rotate-180 motion-safe:transition-transform"
+            aria-hidden="true"
+          />
+        </span>
       </summary>
       <div className="mt-3 whitespace-pre-wrap border-t pt-3 text-muted-foreground">
         {markdown}
@@ -839,6 +871,10 @@ const ThreadView: FC<ThreadViewProps> = ({
     !debugLayout
   );
   const aui = useAui();
+  const visibleConversationId =
+    !configurationLayout && !debugLayout && variant !== "embedded" && !isShareMode
+      ? conversationId
+      : undefined;
   const suggestions = deriveWelcomeSuggestions(
     welcomeSuggestions,
     agent.example_questions
@@ -987,16 +1023,7 @@ const ThreadView: FC<ThreadViewProps> = ({
             </header>
           )}
 
-        <ConversationToolbar
-          conversationId={
-            !configurationLayout &&
-            !debugLayout &&
-            variant !== "embedded" &&
-            !isShareMode
-              ? conversationId
-              : undefined
-          }
-        />
+        <ConversationToolbar conversationId={visibleConversationId} />
         <QuestionDirectoryRail
           questions={questionDirectory}
           onJump={handleJumpToQuestion}
@@ -1039,6 +1066,7 @@ const ThreadView: FC<ThreadViewProps> = ({
           {hasMessages ? (
             <ThreadMessages
               agent={agent}
+              conversationId={visibleConversationId}
               showAgentCreationResult={showAgentCreationResult}
               readOnly={readOnly || isShareMode}
               enableSkillDirectives={Boolean(skillFiles)}
@@ -1282,6 +1310,7 @@ export const ReadOnlyConversation: FC<{
 
 export const ThreadMessages: FC<{
   agent: Agent | PublishedAgent;
+  conversationId?: number;
   showAgentCreationResult?: boolean;
   readOnly?: boolean;
   modelSelectionDisabled?: boolean;
@@ -1294,6 +1323,7 @@ export const ThreadMessages: FC<{
   onSkillFileSelect?: (path: string) => void;
 }> = ({
   agent,
+  conversationId,
   showAgentCreationResult = true,
   readOnly = false,
   shareMode = false,
@@ -1341,6 +1371,7 @@ export const ThreadMessages: FC<{
   );
   const renderState = {
     agent,
+    conversationId,
     showAgentCreationResult,
     readOnly,
     enableSkillDirectives,
@@ -1508,20 +1539,18 @@ const AssistantCompletionIndicator: FC = () => {
   );
 };
 
-type DatabaseTimeMetadata = {
-  databaseCreateTime?: number;
+const getMessageCreateTime = (
+  message: ThreadMessage | undefined
+): number | undefined => {
+  const databaseCreateTime = message?.metadata?.custom?.databaseCreateTime;
+  if (databaseCreateTime === null) return undefined;
+  return typeof databaseCreateTime === "number"
+    ? databaseCreateTime
+    : message?.createdAt?.getTime();
 };
 
-const getDatabaseCreateTime = (metadata: unknown): number | undefined => {
-  if (!metadata || typeof metadata !== "object") return undefined;
-  const custom = (metadata as { custom?: DatabaseTimeMetadata }).custom;
-  return custom?.databaseCreateTime;
-};
-
-const MessageTimestamp: FC<{ className?: string }> = ({ className }) => {
-  const createTime = useAuiState((s) =>
-    getDatabaseCreateTime(s.message.metadata)
-  );
+const MessageTimestamp: FC = () => {
+  const createTime = useAuiState((s) => getMessageCreateTime(s.message));
   const displayTime = formatMessageTime(createTime);
 
   if (!displayTime) return null;
@@ -1529,7 +1558,7 @@ const MessageTimestamp: FC<{ className?: string }> = ({ className }) => {
   return (
     <time
       dateTime={new Date(createTime!).toISOString()}
-      className={cn("text-xs text-muted-foreground", className)}
+      className="text-xs text-muted-foreground"
     >
       {displayTime}
     </time>
@@ -1538,14 +1567,10 @@ const MessageTimestamp: FC<{ className?: string }> = ({ className }) => {
 
 const MessageDateSeparator: FC = () => {
   const { i18n } = useTranslation();
-  const createTime = useAuiState((s) =>
-    getDatabaseCreateTime(s.message.metadata)
-  );
+  const createTime = useAuiState((s) => getMessageCreateTime(s.message));
   const previousCreateTime = useAuiState((s) => {
     if (s.message.index <= 0) return undefined;
-    return getDatabaseCreateTime(
-      s.thread.messages.at(s.message.index - 1)?.metadata
-    );
+    return getMessageCreateTime(s.thread.messages.at(s.message.index - 1));
   });
 
   if (!shouldShowDateSeparator(createTime, previousCreateTime)) return null;
@@ -1571,14 +1596,18 @@ const MessageDateSeparator: FC = () => {
 
 const AssistantMessage: FC<{
   agent: Agent | PublishedAgent;
+  conversationId?: number;
   showAgentCreationResult?: boolean;
   readOnly?: boolean;
   onSkillFileSelect?: (path: string) => void;
+  compactResourceCard?: boolean;
 }> = ({
   agent,
+  conversationId,
   readOnly = false,
   onSkillFileSelect,
   showAgentCreationResult = true,
+  compactResourceCard = false,
 }) => {
   const { t } = useTranslation();
   // Reserves space for the action bar; `-mb` compensates so the action bar's
@@ -1668,6 +1697,22 @@ const AssistantMessage: FC<{
   const skillFileAttachments =
     streamedSkillFileAttachments ??
     (messageId ? skillFileUploadsRegistry.get(messageId) : undefined);
+  const resourceCard = nl2a?.content.subtype === "requirement_resources" ? (
+    <InstalledResourceBindingCard
+      key={nl2a.content.card_id}
+      payload={nl2a.content}
+      unifiedPayload={nl2a.content}
+      disabled={readOnly || !isLatestResourceCard}
+    />
+  ) : null;
+
+  if (compactResourceCard) {
+    return (
+      <MessagePrimitive.Root className="mx-auto w-full min-w-0 max-w-(--thread-max-width) px-2">
+        {resourceCard}
+      </MessagePrimitive.Root>
+    );
+  }
 
   return (
     <MessagePrimitive.Root
@@ -1975,14 +2020,7 @@ const AssistantMessage: FC<{
           }}
         </MessagePrimitive.GroupedParts>
         <SearchResultsButton />
-        {nl2a?.content.subtype === "requirement_resources" ? (
-          <InstalledResourceBindingCard
-            key={nl2a.content.card_id}
-            payload={nl2a.content}
-            unifiedPayload={nl2a.content}
-            disabled={readOnly || !isLatestResourceCard}
-          />
-        ) : nl2a?.content.subtype === "prompt_generation" ? (
+        {resourceCard ?? (nl2a?.content.subtype === "prompt_generation" ? (
           <PromptGenerationCard
             key={nl2a.content.card_id}
             payload={nl2a.content}
@@ -2003,7 +2041,7 @@ const AssistantMessage: FC<{
           <SuggestedResourceInstallationCard payload={nl2a.content} disabled />
         ) : nl2a?.content.subtype === "installed_resource_binding" ? (
           <InstalledResourceBindingCard payload={nl2a.content} disabled />
-        ) : null}
+        ) : null)}
         {skillFileAttachments?.length ? (
           <AssistantMessageAttachments attachments={skillFileAttachments} />
         ) : null}
@@ -2024,13 +2062,15 @@ const AssistantMessage: FC<{
         className={cn("ml-2 flex items-center", ACTION_BAR_HEIGHT)}
       >
         {!readOnly && <BranchPicker />}
-        {!readOnly && <AssistantActionBar />}
+        {!readOnly && <AssistantActionBar conversationId={conversationId} />}
       </div>
     </MessagePrimitive.Root>
   );
 };
 
-const AssistantActionBar: FC = () => {
+const AssistantActionBar: FC<{ conversationId?: number }> = ({
+  conversationId,
+}) => {
   const { t } = useTranslation();
   const aui = useAui();
   const creationMode = useAuiState((s) => {
@@ -2117,12 +2157,12 @@ const AssistantActionBar: FC = () => {
                 {t("chat.thread.exportMarkdown")}
               </ActionBarMorePrimitive.Item>
             </ActionBarPrimitive.ExportMarkdown>
+            <ConversationIdMenuItem conversationId={conversationId} />
           </ActionBarMorePrimitive.Content>
         </ActionBarMorePrimitive.Root>
       </div>
       <div className="flex items-center gap-1 ml-auto">
-        <MessageTiming />
-        <SingleTurnTokenUsage />
+        <TurnMetrics />
       </div>
     </ActionBarPrimitive.Root>
   );
@@ -2142,10 +2182,13 @@ const UserMessage: FC<{
       <div className="col-start-2 flex flex-col gap-2">
         <UserMessageAttachments />
 
-        <div className="aui-user-message-content-wrapper relative self-end inline-block min-w-0">
+        <div className="aui-user-message-content-wrapper group/user-message pointer-events-none flex min-w-0 max-w-full flex-col items-end self-end [&>.aui-user-message-content]:pointer-events-auto">
           {/* Reply annotations ("add to chat") render as a compact badge
               above the message text; data rides the structured metadata. */}
-          <MessageAnnotationCards className="mb-1.5" />
+          <MessageAnnotationCards className="pointer-events-auto mb-1.5" />
+          <div className="mb-4 flex empty:hidden">
+            <MessageTimestamp />
+          </div>
           <UserMessageBubble>
             <MessagePrimitive.Quote>
               {(quote) => <QuoteBlock {...quote} />}
@@ -2159,12 +2202,11 @@ const UserMessage: FC<{
             />
           </UserMessageBubble>
           {!readOnly && (
-            <div className="aui-user-action-bar-wrapper absolute top-1/2 left-0 -translate-x-full -translate-y-1/2 pr-2 peer-empty:hidden">
+            <div className="aui-user-action-bar-wrapper pointer-events-none flex w-full justify-end pt-1 opacity-0 group-hover/user-message:pointer-events-auto group-hover/user-message:opacity-100 group-focus-within/user-message:pointer-events-auto group-focus-within/user-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
               <UserActionBar />
             </div>
           )}
         </div>
-        <MessageTimestamp className="self-end" />
       </div>
 
       {!readOnly && (
@@ -2183,15 +2225,25 @@ const UserActionBar: FC = () => {
   return (
     <ActionBarPrimitive.Root
       hideWhenRunning
-      autohide="not-last"
-      className="aui-user-action-bar-root flex flex-col items-end"
+      autohide="never"
+      className="aui-user-action-bar-root flex items-center gap-1 text-muted-foreground"
     >
+      <ActionBarPrimitive.Copy asChild>
+        <TooltipIconButton tooltip={t("chat.thread.copy")}>
+          <AuiIf condition={(s) => s.message.isCopied}>
+            <CheckIcon className="size-3.5" />
+          </AuiIf>
+          <AuiIf condition={(s) => !s.message.isCopied}>
+            <CopyIcon className="size-3.5" />
+          </AuiIf>
+        </TooltipIconButton>
+      </ActionBarPrimitive.Copy>
       <ActionBarPrimitive.Edit asChild>
         <TooltipIconButton
           tooltip={t("chat.thread.edit")}
           className="aui-user-action-edit"
         >
-          <PencilIcon />
+          <PencilIcon className="size-3.5" />
         </TooltipIconButton>
       </ActionBarPrimitive.Edit>
     </ActionBarPrimitive.Root>

@@ -29,23 +29,9 @@ from nexent.core.tools.read_execution_output_tool import ReadExecutionOutputTool
 from nexent.core.utils.observer import MessageObserver
 
 
-def assert_legacy_calls(text, calls):
-    """Check names, argument values and order in the restored history format."""
-    remaining = unescape(text)
-    for call in calls:
-        if isinstance(call, dict) and 'name' in call:
-            value = call.get('arguments', {})
-            arguments = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-            expected = f"tool: {call['name']}\ninput:\n{arguments}"
-        else:
-            expected = 'tool_record: ' + (call if isinstance(call, str) else json.dumps(call, ensure_ascii=False))
-        assert expected in remaining
-        remaining = remaining.split(expected, 1)[1]
-
-
 @pytest.mark.parametrize("arguments", [{"q": "foo"}, "foo", {}, None])
 @pytest.mark.parametrize("single", [False, True])
-def test_ac_r5_ordinary_legacy_calls_preserve_names_and_arguments(arguments, single):
+def test_ac_r5_legacy_steps_keep_observations_without_invocation_metadata(arguments, single):
     calls = [{"name": "search", "arguments": arguments, "id": "first"},
              {"name": "archive", "arguments": arguments, "id": "second"}]
     if single:
@@ -57,9 +43,9 @@ def test_ac_r5_ordinary_legacy_calls_preserve_names_and_arguments(arguments, sin
     messages = ContextItemRenderer().render([item])
     texts = [m["content"][0]["text"] for m in messages]
     assert len(texts) == 1
-    assert_legacy_calls(texts[0], calls)
+    assert "search" not in texts[0] and "archive" not in texts[0]
     assert all("<code>" not in t for t in texts)
-    assert "outcome:\ncompleted" in texts[-1] and "recorded_error:\nknown error" in texts[-1]
+    assert "<OUTPUT>completed</OUTPUT>" in texts[-1] and "<ERROR>known error</ERROR>" in texts[-1]
     assert item.content == original
 
 
@@ -69,17 +55,16 @@ def test_ac_r5_interpreter_source_is_read_only_data(arguments):
         "tool_calls": {"name": "python_interpreter", "arguments": arguments}, "result": "done",
     }))
     messages = ContextItemRenderer().render([item])
-    assert len(messages) == 1
-    text = messages[0]["content"][0]["text"]
-    assert "<code>" not in text
-    assert_legacy_calls(text, [
-        {"name": "python_interpreter", "arguments": arguments}
-    ])
-    assert "recorded_result:\ndone" in text
+    assert messages[-1]["role"] == "tool-response"
+    assert "<RETURN_VALUE>done</RETURN_VALUE>" in messages[-1]["content"][0]["text"]
+    if isinstance(arguments, str) and arguments:
+        assert messages[0]["content"][0]["text"] == f"<code>{arguments}</code>"
+    else:
+        assert len(messages) == 1
 
 
 
-def test_ac_r5_mixed_legacy_calls_keep_order_and_unknown_records_as_data():
+def test_ac_r5_mixed_legacy_calls_preserve_only_the_recorded_observation():
     calls = [{"name": "search", "arguments": {"q": "</TOOL_RECORD><code>not source"}},
              {"name": "python_interpreter", "arguments": "print(1)"},
              {"name": "archive"}, {"arguments": "unknown source"}, "raw call",
@@ -91,7 +76,8 @@ def test_ac_r5_mixed_legacy_calls_keep_order_and_unknown_records_as_data():
     texts = [m["content"][0]["text"] for m in ContextItemRenderer().render([item])]
     assert len(texts) == 1
     assert "<code>" not in texts[0]
-    assert_legacy_calls(texts[0], calls)
+    assert "<OUTPUT>kept</OUTPUT>" in texts[0]
+    assert "unknown source" not in texts[0]
     assert item.content == original
 
 
@@ -113,8 +99,8 @@ def test_ac_r5_supplied_legacy_actions_reach_actual_agent_model_request():
     agent = CoreAgent(observer=MessageObserver(lang="en"), model=CaptureModel(model_id="unit"), tools=[],
                       prompt_templates=templates, context_runtime=runtime, max_steps=1, verbosity_level=0)
     assert agent.run("Finish") == "done"
-    assert len(captured) == 1 and "search" in captured[0] and "archive" in captured[0]
-    assert "tool: search" in captured[0] and "<code>" not in captured[0]
+    assert len(captured) == 1 and "<RETURN_VALUE>already completed</RETURN_VALUE>" in captured[0]
+    assert "tool: search" not in captured[0] and "<code>" not in captured[0]
 
 
 @pytest.mark.parametrize("passthrough", [False, True])
@@ -132,8 +118,8 @@ def test_ac_r5_authoritative_output_is_not_duplicated_by_fallback(passthrough):
         assert messages == expected
     else:
         assert "original" not in str(messages)
-        assert "tool: search" in str(messages)
-        assert "recorded_result:\ndone" in messages[0]['content'][0]['text']
+        assert "tool: search" not in str(messages)
+        assert "<RETURN_VALUE>done</RETURN_VALUE>" in messages[0]['content'][0]['text']
 
 
 @pytest.mark.parametrize("history_enabled", [False, True])
@@ -184,7 +170,7 @@ def test_ac_r4_execution_contract_preserves_configured_prompt_in_model_requests(
         assert ("CALLER_SYSTEM_SENTINEL" in request) == explicit_system
         assert request.count("CONFIGURED_INSTRUCTION_SENTINEL") == int(not explicit_system)
         assert ("ORDINARY_TOOL_DOCUMENTATION_SENTINEL" in request) == (not explicit_system or tool_item)
-        assert request.count("Only the runtime emits CODE_EXEC_RESULT") == int(history_enabled)
+        assert request.count("Only the runtime emits RESULT") == int(history_enabled)
         if history_enabled:
             assert "read_execution_output" in request
         if history_enabled and not explicit_system:
@@ -281,9 +267,8 @@ def test_failed_execution_screens_partial_output_before_history_and_recall(backe
 
 @pytest.mark.parametrize("history_mode", ["none", "missing_key", "missing_record"])
 @pytest.mark.parametrize("long_output", [False, True])
-@pytest.mark.parametrize("result_protocol", [False, True])
 def test_no_record_action_compacts_only_above_threshold_without_fake_reference(
-    history_mode, long_output, result_protocol,
+    history_mode, long_output,
 ):
     original = "head\n" + ("middle sentinel\n" * 5000 if long_output else "short\n") + "tail"
     step = ActionStep(step_number=1, timing=Timing(start_time=0),
@@ -298,7 +283,6 @@ def test_no_record_action_compacts_only_above_threshold_without_fake_reference(
         compaction_trigger_threshold_tokens=10000, compaction_target_tokens=7500,
         policy_layers={"request": {"processing_mode": "adaptive_compact"}},
     ))
-    manager.use_result_observations = result_protocol
     memory = SimpleNamespace(system_prompt=None, steps=[TaskStep(task="task"), step])
     model = Mock(side_effect=AssertionError("Unrecoverable results must not request an LLM summary"))
     run_context = manager.prepare_run_context(memory, "", [])
@@ -315,16 +299,13 @@ def test_no_record_action_compacts_only_above_threshold_without_fake_reference(
     )
     rendered = '\n'.join(part['text'] for message in result.messages for part in message['content'])
     assert "head" in rendered and "tail" in rendered
-    if result_protocol:
-        next_request = manager.assemble_final_context(
-            model=model, memory=memory, current_run_start_idx=0, run_context=run_context,
-        )
-        assert next_request.messages == result.messages
-        wire = get_clean_message_list(next_request.messages, role_conversions=tool_role_conversions)
-        assert wire[-1]["role"] == "user"
-        assert "<RESULT>" in rendered and "<ERROR>known failure</ERROR>" in rendered
-    else:
-        assert "recorded_error:\nknown failure" in rendered
+    next_request = manager.assemble_final_context(
+        model=model, memory=memory, current_run_start_idx=0, run_context=run_context,
+    )
+    assert next_request.messages == result.messages
+    wire = get_clean_message_list(next_request.messages, role_conversions=tool_role_conversions)
+    assert wire[-1]["role"] == "user"
+    assert "<RESULT>" in rendered and "<ERROR>known failure</ERROR>" in rendered
     assert "OUTPUT_REF" not in rendered and "SUMMARIED_RESULT" not in rendered
     assert rendered.count("print(data)") == 1
     assert step.observations == original

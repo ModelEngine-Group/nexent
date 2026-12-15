@@ -42,6 +42,7 @@ case:
       stored envelope. Preserve meaningful reasoning/action step labels while retaining the existing omission of
       empty answer-only step markers. Native/text ask_user waiting terminals retain completed/awaiting_input with
       empty final content/blocks and no error after reload, before and after a saved clarification response.
+      A native text question with choice fields is rejected and repaired once before exposing a valid form.
   - order: 3
     action: Inject model authentication failure, a recoverable local-tool exception, native MCP startup authentication
       failure and a native MCP tool timeout in both protocols and locales, then persist and reload each run.

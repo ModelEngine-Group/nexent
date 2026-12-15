@@ -15,6 +15,7 @@ from contracts.nl2agent_resources import (
     ResourceLinkRequest,
 )
 from nexent.core import concurrency
+from infrastructure import nl2agent_resource_flow as shared_flow
 from services import nl2agent_resource_flow as flow
 from services.nl2agent_state_service import ResourceScope, ResourceStateError
 
@@ -27,8 +28,8 @@ def boundary(mocker):
              "requirements": {"r1": {"query": "Weather"}}}
     candidate = {"candidate_ref": "tenant_skill_repository:3", "resource_type": "skill",
                  "source": "TENANT_SKILL_REPOSITORY", "name": "Weather"}
-    mocker.patch.object(flow, "read_resource_state", new=AsyncMock(side_effect=lambda _: deepcopy(state)))
-    mocker.patch.object(flow, "coverage_rows", side_effect=lambda _: [{
+    mocker.patch.object(shared_flow, "read_resource_state", new=AsyncMock(side_effect=lambda _: deepcopy(state)))
+    mocker.patch.object(shared_flow, "coverage_rows", side_effect=lambda _: [{
         "requirement_id": "r1", "installable_resources": [candidate],
     }])
     catalog = mocker.patch.object(flow.legacy, "_load_installed_resource_catalog", new=AsyncMock(return_value=[
@@ -47,7 +48,7 @@ def boundary(mocker):
         state.update(next_state)
         return deepcopy(state)
 
-    write = mocker.patch.object(flow, "update_resource_state", new=AsyncMock(side_effect=update))
+    write = mocker.patch.object(shared_flow, "update_resource_state", new=AsyncMock(side_effect=update))
     return scope, state, candidate, catalog, lookup, write
 
 
@@ -64,6 +65,49 @@ async def test_manual_link_is_deduplicated_and_requires_verification(boundary):
     assert state["requirements"]["r1"] == {"query": "Weather", "linked_refs": ["skill:9"], "needs_link_verification": True}
     lookup.assert_not_called()
     catalog.assert_awaited_with(tenant_id="tenant", user_id="user")
+
+
+@pytest.mark.asyncio
+async def test_user_confirmed_link_covers_only_the_target_requirement(boundary):
+    scope, state, _, catalog, lookup, _ = boundary
+    state["requirements"]["r2"] = {"query": "Find directions", "accepted": []}
+    catalog.return_value = [{
+        "candidate_ref": "skill:9", "resource_type": "skill", "source": "INSTALLED_SKILL",
+        "name": "Packing checklist", "description": "Prepare a bag", "installed": True,
+    }]
+    for _ in range(2):
+        await flow.link_installed_resource(scope, request(user_confirmed=True))
+
+    first, second = state["requirements"].values()
+    assert first["accepted"] == ["skill:9"]
+    assert "needs_link_verification" not in first
+    [item] = first["installed"]
+    assert item["user_confirmed"] is True and "retrieval_score" not in item
+    assert second == {"query": "Find directions", "accepted": []}
+    lookup.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_user_confirmed_link_requires_current_visibility(boundary):
+    scope, _, _, catalog, _, write = boundary
+    catalog.return_value = []
+    with pytest.raises(ResourceStateError, match="installed_resource_not_visible"):
+        await flow.link_installed_resource(scope, request(user_confirmed=True))
+    write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_user_confirmed_mcp_requires_an_enabled_service(boundary, mocker):
+    scope, _, catalog_candidate, catalog, _, write = boundary
+    catalog.return_value = [{
+        **catalog_candidate, "candidate_ref": "tool:9", "source": "MCP_TOOL", "mcp_service_name": "fixture",
+    }]
+    mocker.patch("management.db.mcp.remote.get_mcp_record_by_id_and_tenant", return_value={
+        "mcp_name": "fixture", "created_by": scope.user_id, "enabled": False,
+    })
+    with pytest.raises(ResourceStateError, match="installed_resource_not_visible"):
+        await flow.link_installed_resource(scope, request(user_confirmed=True, resource_type="mcp_server"))
+    write.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -157,3 +201,13 @@ def test_card_actions_reject_duplicate_references(values):
 def test_link_requires_unambiguous_target_and_confirmed_recommendation(values):
     with pytest.raises(ValidationError):
         request(**values)
+
+
+@pytest.mark.parametrize("values", [
+    {"requirement_id": None, "client_key": "new"},
+    {"candidate_ref": "tenant_skill_repository:3"},
+    {"resource_type": "tool"},
+])
+def test_user_confirmed_link_requires_a_concrete_manual_skill_or_mcp(values):
+    with pytest.raises(ValidationError, match="User-confirmed coverage"):
+        request(user_confirmed=True, **values)

@@ -126,10 +126,10 @@ async def test_gateway_authoritative_identity_and_signed_protocol_boundary(monke
     management.add_middleware(ObserveContext)
     runtime.add_middleware(ObserveContext)
 
-    @management.post("/agent/run")
+    @runtime.post("/agent/run")
     async def execute():
         identity = identity_context.get()
-        reached.append(("management", identity["user_id"]))
+        reached.append(("runtime", identity["user_id"]))
         return identity
 
     @management.get("/nb/v1/agents")
@@ -240,8 +240,8 @@ async def test_gateway_authoritative_identity_and_signed_protocol_boundary(monke
                 response = await client.post(runtime_url + "/api/agent/run", headers={"Authorization": "Bearer " + credential()})
                 assert response.status_code == 401
                 principal = {"user_id": "u1", "tenant_id": "t1", "kind": "session"}
-                wrong_service = sign_identity(principal, "runtime", "POST", "/api/agent/run", b"")
-                response = await client.post(management_url + "/api/agent/run", headers={IDENTITY_HEADER: wrong_service})
+                wrong_service = sign_identity(principal, "management", "POST", "/api/agent/run", b"")
+                response = await client.post(runtime_url + "/api/agent/run", headers={IDENTITY_HEADER: wrong_service})
                 assert response.status_code == 401 and reached == baseline
                 accounts["u1"]["token_version"] = 4
                 response = await client.post(gateway_url + "/api/agent/run", headers={"Authorization": "Bearer " + credential()})
@@ -286,7 +286,7 @@ async def test_gateway_authoritative_identity_and_signed_protocol_boundary(monke
                 assert ws.close_code == 1000
     assert identity_context.get() is None
     assert context_checks and all(context_checks)
-    assert reached == [("management", "u1"), ("management", "u2"), ("current-user", "su"), ("northbound", "u1"), ("voice", "u2")]
+    assert reached == [("runtime", "u1"), ("runtime", "u2"), ("current-user", "su"), ("northbound", "u1"), ("voice", "u2")]
 
 
 @pytest.mark.stage("D3")

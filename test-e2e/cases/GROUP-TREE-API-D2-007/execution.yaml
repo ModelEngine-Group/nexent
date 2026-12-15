@@ -1,0 +1,20 @@
+schema_version: '1.0'
+case_id: GROUP-TREE-API-D2-007
+implementations:
+- framework: pytest
+  file: test_unchanged.py
+  selector: test_member_endpoints_unchanged
+timeout_seconds: 180
+acceptance_bindings:
+  AC-01: [test_member_endpoints_unchanged]
+  AC-02: [test_default_group_view_unchanged]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained. A UUID-named disposable group and its memberships are created through the real
+  API and released via the real delete endpoint plus a scoped soft-delete sweep. The default-group SET
+  endpoint is regression-proven by traditional UT (test_group_app.py TestDefaultGroupManagement) rather
+  than mutated live, so the shared tenant default is never left pointing at a deleted group. Blocked
+  because the deployed stack/PostgreSQL is unavailable and the 021 hierarchy migration is missing.

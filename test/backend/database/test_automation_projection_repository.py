@@ -10,6 +10,7 @@ from sqlalchemy import JSON, MetaData, create_engine
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
+from infrastructure.rdb import automation_execution
 from management.db.automation import repository
 from management.db.automation.models import AgentAutomationRun, AgentAutomationTask
 
@@ -37,6 +38,8 @@ def database(mocker):
 
     mocker.patch.object(repository, "get_db_session", sessions)
     mocker.patch.object(repository, "_utcnow", return_value=NOW)
+    mocker.patch.object(automation_execution, "get_db_session", sessions)
+    mocker.patch.object(automation_execution, "_utcnow", return_value=NOW)
     with sessions() as session:
         session.add(AgentAutomationTask(
             task_id=6, tenant_id="tenant", user_id="actor", conversation_id=42, agent_id=7,

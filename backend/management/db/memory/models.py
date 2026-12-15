@@ -1,149 +1,47 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from management.db.base import SCHEMA, TableBase
 from sqlalchemy import (
     TIMESTAMP,
     BigInteger,
     Boolean,
-    CheckConstraint,
     Column,
     Float,
     ForeignKey,
     Index,
     Integer,
-    Numeric,
     Sequence,
     String,
     Text,
     UniqueConstraint,
-    text,
 )
-
-
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-
-
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.sql import func
 
+from infrastructure.rdb.memory_provider_models import (
+    MemoryExternalIngestEventLog,
+    MemoryProviderConfig,
+    MemoryProviderConfigParam,
+)
+from infrastructure.rdb.memory_record import MemoryRecord
+from infrastructure.rdb.memory_retrieval_models import (
+    MemoryLongTermVersion,
+    MemoryRetrievalHit,
+    MemoryUserConfig,
+)
 
-from infrastructure.rdb.memory_record import MemoryRecord as MemoryRecord
-from management.db.base import SCHEMA, TableBase
-
-
-class MemoryUserConfig(TableBase):
-    """
-    Tenant configuration information table
-    """
-    __tablename__ = "memory_user_config_t"
-    __table_args__ = {"schema": SCHEMA}
-
-    config_id = Column(Integer, Sequence("memory_user_config_t_config_id_seq",
-                       schema=SCHEMA), primary_key=True, nullable=False, doc="ID")
-    tenant_id = Column(String(100), doc="Tenant ID")
-    user_id = Column(String(100), doc="User ID")
-    value_type = Column(String(
-        100), doc=" the data type of config_value, optional values: single/multi", default="single")
-    config_key = Column(String(100), doc="the key of the config")
-    config_value = Column(String(10000), doc="the value of the config")
-
-
-class MemoryLongTermVersion(TableBase):
-    """Immutable Markdown long-term memory shared by tenant and user scopes."""
-
-    __tablename__ = "memory_long_term_version_t"
-    __table_args__ = (
-        CheckConstraint("scope IN ('tenant', 'user')", name="ck_memory_long_term_scope"),
-        Index(
-            "uq_memory_long_term_version_scope_no",
-            "tenant_id", "scope", "subject_id", "version_no", unique=True,
-        ),
-        Index(
-            "uq_memory_long_term_active_scope",
-            "tenant_id", "scope", "subject_id", unique=True,
-            postgresql_where=text("is_active AND delete_flag = 'N'"),
-        ),
-        Index("uq_memory_long_term_run", "dreaming_run_id", unique=True,
-              postgresql_where=text("dreaming_run_id IS NOT NULL")),
-        {"schema": SCHEMA},
-    )
-
-    version_id = Column(BigInteger, Sequence(
-        "memory_long_term_version_t_version_id_seq", schema=SCHEMA), primary_key=True)
-    tenant_id = Column(String(100), nullable=False)
-    scope = Column(String(20), nullable=False)
-    subject_id = Column(String(100), nullable=False)
-    version_no = Column(Integer, nullable=False)
-    parent_version_id = Column(BigInteger)
-    is_active = Column(Boolean, nullable=False, default=False)
-    content = Column(Text, nullable=False)
-    source = Column(String(20), nullable=False)
-    author_user_id = Column(String(100), nullable=False)
-    editor_user_id = Column(String(100), nullable=False)
-    authored_at = Column(TIMESTAMP(timezone=False), nullable=False, server_default=func.now())
-    dreaming_run_id = Column(BigInteger)
-    character_count = Column(Integer, nullable=False)
-    raw_dreaming_input = Column(Text)
-    generation_audit = Column(JSONB, nullable=False, default=dict)
-    evidence_ids = Column(JSONB, nullable=False, default=list)
-    fallback_details = Column(JSONB, nullable=False, default=dict)
-    omission_details = Column(JSONB, nullable=False, default=dict)
-
-
-class MemoryRetrievalHit(TableBase):
-    """Per-hit memory retrieval log row, sourced by ``search_memory`` tools.
-
-    Phase 2 only writes rows from internal PG-backed recalls. Dreaming
-    aggregates these rows in batch to update ``memory_records_t`` statistics.
-    """
-
-    __tablename__ = "memory_retrieval_hits_t"
-    __table_args__ = (
-        Index("idx_memory_retrieval_hits_memory", "memory_id", "occurred_at"),
-        Index(
-            "idx_memory_retrieval_hits_tenant_user_agent",
-            "tenant_id",
-            "user_id",
-            "agent_id",
-            "day",
-        ),
-        {"schema": SCHEMA},
-    )
-
-    hit_id = Column(Integer, primary_key=True, nullable=False, autoincrement=True,
-                    doc="Hit primary key (serial4).")
-    tenant_id = Column(String(100), nullable=True, doc="Tenant ID.")
-    user_id = Column(String(100), nullable=True, doc="User ID.")
-    agent_id = Column(String(100), nullable=True, doc="Agent ID.")
-    conversation_id = Column(String(100), nullable=True,
-                             doc="Conversation ID.")
-    memory_id = Column(Integer, nullable=True,
-                       doc="Recalled memory id (null on miss rows).")
-    query_text = Column(Text, nullable=True,
-                        doc="Original search query text.")
-    query_hash = Column(String(128), nullable=True,
-                        doc="Stable hash of the query text.")
-    retrieval_score = Column(Numeric(38, 18), nullable=True,
-                             doc="Similarity score reported by the backend.")
-    source = Column(String(100), nullable=False, default="nexent",
-                    doc="Hit origin: nexent | external_provider.")
-    occurred_at = Column(TIMESTAMP(timezone=False), nullable=False,
-                         server_default=func.now(),
-                         doc="Time the hit was recorded.")
-    day = Column(String(100), nullable=True,
-                 doc="ISO date string (occurred_at::date).")
-    grounded = Column(Boolean, nullable=False, default=False,
-                      doc="Whether the hit was verified/grounded.")
-    create_time = Column(TIMESTAMP(timezone=False), nullable=True,
-                         server_default=func.now(),
-                         doc="Row creation time.")
-    update_time = Column(TIMESTAMP(timezone=False), nullable=True,
-                         server_default=func.now(),
-                         doc="Row last update time.")
-    created_by = Column(String(100), nullable=True,
-                        doc="User that created the row.")
-    updated_by = Column(String(100), nullable=True,
-                        doc="User that last updated the row.")
-    delete_flag = Column(String(1), nullable=False, default="N",
-                         doc="Soft delete flag (N = active, Y = deleted).")
+__all__ = [
+    "MemoryDreamingAudit",
+    "MemoryDreamingDecision",
+    "MemoryDreamingSchedule",
+    "MemoryExternalIngestEventLog",
+    "MemoryLongTermVersion",
+    "MemoryProviderConfig",
+    "MemoryProviderConfigParam",
+    "MemoryRecord",
+    "MemoryRetrievalHit",
+    "MemoryUserConfig",
+]
 
 
 class MemoryDreamingAudit(TableBase):
@@ -261,67 +159,3 @@ class MemoryDreamingSchedule(TableBase):
     next_fire_at = Column(TIMESTAMP(timezone=False))
     last_fire_at = Column(TIMESTAMP(timezone=False))
     fire_count = Column(Integer, nullable=False, default=0)
-
-
-class MemoryProviderConfig(TableBase):
-    """External memory provider configuration."""
-
-    __tablename__ = "memory_provider_config_t"
-    __table_args__ = (
-        Index("uq_memory_provider_config_tenant_name", "tenant_id", "provider_name",
-              unique=True, postgresql_where=text("delete_flag = 'N'")),
-        Index("idx_memory_provider_config_enabled", "tenant_id", "enabled",
-              postgresql_where=text("delete_flag = 'N'")),
-        {"schema": SCHEMA},
-    )
-
-    provider_config_id = Column(Integer, primary_key=True, autoincrement=True)
-    tenant_id = Column(String(100), nullable=False)
-    provider_name = Column(String(100), nullable=False)
-    connection_type = Column(String(20), nullable=False, default="plugin")
-    enabled = Column(Boolean, nullable=False, default=False)
-    timeout_seconds = Column(Integer, nullable=False, default=30)
-    last_error_code = Column(String(50))
-
-
-class MemoryProviderConfigParam(TableBase):
-    """EAV parameters for external memory provider configuration."""
-
-    __tablename__ = "memory_provider_config_param_t"
-    __table_args__ = (
-        Index("idx_provider_config_param_provider", "provider_config_id",
-              postgresql_where=text("delete_flag = 'N'")),
-        Index("uq_provider_config_param_name", "provider_config_id", "param_name",
-              unique=True, postgresql_where=text("delete_flag = 'N'")),
-        {"schema": SCHEMA},
-    )
-
-    param_id = Column(Integer, primary_key=True, autoincrement=True)
-    provider_config_id = Column(Integer, nullable=False)
-    param_name = Column(String(200), nullable=False)
-    param_value = Column(Text)
-
-
-class MemoryExternalIngestEventLog(TableBase):
-    """Audit log for external memory ingest events."""
-
-    __tablename__ = "memory_external_ingest_event_log_t"
-    __table_args__ = (
-        Index("idx_external_ingest_log_tenant", "tenant_id", "user_id", "agent_id", "sent_at"),
-        Index("idx_external_ingest_log_idem", "idempotency_key",
-              unique=True, postgresql_where=text("delete_flag = 'N'")),
-        {"schema": SCHEMA},
-    )
-
-    log_id = Column(Integer, primary_key=True, autoincrement=True)
-    provider = Column(String(100))
-    tenant_id = Column(String(100))
-    user_id = Column(String(100))
-    agent_id = Column(String(100))
-    conversation_id = Column(String(100))
-    event_id = Column(String(255))
-    idempotency_key = Column(Text)
-    unit_ids = Column(Text)
-    response_status = Column(String(30))
-    response_summary = Column(Text)
-    sent_at = Column(TIMESTAMP(timezone=False), server_default=func.now())

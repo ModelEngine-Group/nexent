@@ -2,9 +2,7 @@
 
 from sqlalchemy import (
     BigInteger,
-    Boolean,
     Column,
-    Float,
     Index,
     Integer,
     Sequence,
@@ -19,6 +17,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from infrastructure.rdb.evaluation_ownership import (
     AgentEvaluation as AgentEvaluation,
     AgentEvaluationCase as AgentEvaluationCase,
+    Evaluator as Evaluator,
 )
 from management.db.base import SCHEMA, TableBase, _PRIMARY_KEY_DOC, _TENANT_ID_DOC
 
@@ -84,42 +83,6 @@ class EvaluationSetCase(TableBase):
         Index("ix_eval_set_case_tenant_id", "tenant_id"),
         {"schema": SCHEMA},
     )
-
-
-class Evaluator(TableBase):
-    """Evaluator definition for agent evaluation tasks."""
-
-    __tablename__ = "evaluator_t"
-    __table_args__ = (
-        Index("ix_evaluator_tenant", "tenant_id", "delete_flag"),
-        Index("ix_evaluator_status", "tenant_id", "status", "delete_flag"),
-        {"schema": SCHEMA},
-    )
-
-    evaluator_id = Column(
-        BigInteger,
-        Sequence("evaluator_t_evaluator_id_seq", schema=SCHEMA),
-        primary_key=True,
-        nullable=False,
-    )
-    tenant_id = Column(String(100), nullable=False, default="", doc="Tenant ID; empty = system builtin")
-    name = Column(String(255), nullable=False, doc="Evaluator name (zh)")
-    description = Column(Text, doc="Evaluator description (zh)")
-    name_en = Column(String(255), doc="Evaluator name (en)")
-    description_en = Column(Text, doc="Evaluator description (en)")
-    evaluator_type = Column(String(20), nullable=False, default="llm", doc="llm / code")
-    source = Column(String(20), nullable=False, default="custom", doc="builtin / custom")
-    prompt = Column(Text, doc="LLM evaluator prompt template (zh)")
-    code = Column(Text, doc="Code/runtime evaluator Python function")
-    score_range_min = Column(Float, default=0.0)
-    score_range_max = Column(Float, default=1.0)
-    pass_threshold = Column(Float, default=0.5, doc="Score >= threshold = pass")
-    input_fields = Column(JSONB, nullable=False, default=[], doc='[{name, type, required}]')
-    status = Column(String(20), nullable=False, default="DRAFT", doc="DRAFT / PUBLISHED")
-    version_no = Column(Integer, nullable=False, default=1)
-    version_group_id = Column(BigInteger, doc="Groups versions of the same evaluator; NULL until first publish")
-    is_current = Column(Boolean, default=True, doc="True if this is the current active version")
-    model_id = Column(Integer, doc="LLM model ID; NULL = use task-level judge")
 
 
 class EvaluationAnnotationSchema(TableBase):

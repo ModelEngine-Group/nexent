@@ -8,6 +8,7 @@ from typing import Any
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 
 from contracts.errors.exceptions import RunModelControlsError
+from infrastructure.agent_model_config import validate_selected_record as validate_selected_record
 from infrastructure.agent_model_overrides import overlay_root_model
 from management.db.model.repository import get_model_by_model_id
 
@@ -52,15 +53,6 @@ def validate_selected_model(model_id: int, tenant_id: str) -> dict[str, Any]:
     """Validate an explicit ID without revealing other tenants' records."""
     record = get_model_by_model_id(model_id, tenant_id)
     return validate_selected_record(record)
-
-
-def validate_selected_record(record: dict | None) -> dict[str, Any]:
-    """Apply identical preflight policy to records resolved by existing callers."""
-    if not record or record.get("delete_flag") == "Y":
-        raise RunModelControlsError("model_not_available")
-    if record.get("model_type", "llm") not in {"llm", "chat"}:
-        raise RunModelControlsError("model_type_invalid")
-    return record
 
 
 def select_configured_model_id(model_ids: list[int], available: Callable[[int], bool]) -> int | None:

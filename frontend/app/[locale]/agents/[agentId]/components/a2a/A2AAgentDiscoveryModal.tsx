@@ -602,6 +602,7 @@ export default function A2AAgentDiscoveryModal({
               type="text"
               size="small"
               icon={<MessageCircle size={14} />}
+              aria-label={t("a2a.chat.title")}
               onClick={() => handleOpenChat(record)}
             />
           </Tooltip>

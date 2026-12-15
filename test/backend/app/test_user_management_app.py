@@ -275,6 +275,23 @@ class TestUserSignup:
             assert response.status_code == HTTPStatus.BAD_REQUEST
             assert "ASSET_OWNER feature is not enabled" in response.json()["detail"]
 
+    def test_signup_invitation_disabled_returns_403(self):
+        """Test registration rejected by the invitation feature flag returns 403."""
+        with patch("management.api.identity.user_management.signup_user_with_invitation") as mock_signup:
+            mock_signup.side_effect = ValidationError("INVITATION_REGISTRATION_DISABLED")
+
+            response = client.post(
+                "/user/signup",
+                json={
+                    "email": "user@example.com",
+                    "password": "password123",
+                    "invite_code": "SHARE1",
+                },
+            )
+
+            assert response.status_code == HTTPStatus.FORBIDDEN
+            assert response.json()["detail"] == "INVITATION_REGISTRATION_DISABLED"
+
     def test_signup_tenant_limit_returns_standard_429_payload(self):
         """Test registration returns the structured tenant quota response."""
         with patch("management.api.identity.user_management.signup_user_with_invitation") as mock_signup:

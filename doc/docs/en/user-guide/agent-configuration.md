@@ -108,7 +108,7 @@ To connect a model to Nexent, see [Model Configuration](./model-configuration.md
 - **Knowledge bases** provide reference material the agent can retrieve. Upload documents, wait until they are ready, then link the knowledge base to the agent. See [Knowledge Configuration](./knowledge-configuration.md).
 - **Skills** describe the steps and requirements for carrying out a type of task.
 - **Tools** perform specific actions. Under **Tools**, click **Add a tool** and choose a built-in tool from **Local Tools** or a connected tool from **MCP Service**. Fill in the required parameters and use the tool configuration dialog to test the tool. See [Built-in Tools](./local-tools/index.md) and [MCP Integration](../integration/integration-in/mcp.md).
-- **Collaborative agents** are subagents that handle specialized tasks delegated by the main agent. Choose a published internal agent or connect an [external A2A agent](./a2a-external.md).
+- **Collaborative agents** are subagents that handle specialized tasks delegated by the main agent. Choose a published internal agent or connect an [external A2A agent](./a2a-configuration.md#a2a-client).
 
 ![Agent resources and the Add Tool dialog](./assets/agent-configuration/agent-edit-resource.png)
 
@@ -152,7 +152,7 @@ To compare models, switch to comparison mode, choose a model on each side, and s
 ### Publish a version
 
 1. Confirm that the draft passes debugging and review who can use it.
-2. Click **Publish** in the upper-right corner, fill in the version information, and confirm. To make the agent callable via A2A, enable **Publish as A2A Agent** in the advanced settings.
+2. To make the agent callable via A2A, select **Enable A2A** under **Advanced settings**. Click **Publish** in the upper-right corner, fill in the version information, and confirm.
 3. After publication, open the publishing page to find the link for trying the agent, the API call example, and A2A connection information. You can continue editing and debugging the draft before publishing another version.
 4. Open [Version Management](#version-management) to compare or roll back historical versions.
 
@@ -210,8 +210,8 @@ The API streams conversation events over SSE. To continue an existing conversati
 
 #### Call through A2A
 
-1. Enable **Publish as A2A Agent** when publishing, then copy the Agent Card URL from the A2A section of the publishing page. If the page shows a relative path, prepend the Northbound service address.
-2. Read the Agent Card to discover the agent's capabilities, supported protocols, and endpoints. You can also [add it as an external A2A agent](./a2a-external.md) in another Nexent deployment and use it as a collaborative agent.
+1. Select **Enable A2A**, publish the agent, then copy the Agent Card URL from **A2A access** on the publishing page. If the page shows a relative path, prepend the Northbound service address.
+2. Read the Agent Card to discover the agent's capabilities, supported protocols, and endpoints. Another Nexent deployment can [discover the agent by its URL](./a2a-configuration.md#discover-by-url).
 3. Include `Authorization: Bearer YOUR_API_KEY` when sending a message. With REST, use `POST /nb/a2a/{endpoint_id}/message:send` or use `message:stream` for a streaming response. With JSON-RPC, use `POST /nb/a2a/{endpoint_id}/v1` and call `SendMessage` or `SendStreamingMessage`.
 
 The following synchronous REST example sends a text message. Replace the hostname and API key, and use the endpoint ID shown on the publishing page.
@@ -223,4 +223,4 @@ curl 'https://nexent.example.com/nb/a2a/YOUR_ENDPOINT_ID/message:send' \
   -d '{"message":{"role":"user","parts":[{"text":"YOUR_QUERY"}]}}'
 ```
 
-For publishing options and additional endpoints, see [Publish as an A2A Agent](../integration/integration-out/agents-publish.md#publish-as-a2a).
+For publishing steps, authentication, and examples for both protocols, see [A2A Configuration](./a2a-configuration.md#a2a-server).

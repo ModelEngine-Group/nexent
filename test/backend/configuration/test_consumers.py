@@ -75,18 +75,18 @@ def test_conversation_creation_uses_refreshed_limit(mocker):
 def test_conversation_turn_limit_boundaries_and_bypasses(mocker):
     from contracts.constants.constants import MESSAGE_ROLE
     from contracts.conversation import MessageSource
-    from management.db.conversation import repository
+    from infrastructure.rdb import conversation_message_write
 
     session = Mock()
     session.scalar.return_value = 1
     getter = mocker.patch.object(
-        repository,
+        conversation_message_write,
         "get_config_snapshot",
         return_value=_snapshot(MAX_CONVERSATION_TURNS=1),
     )
 
     with pytest.raises(AppException) as error:
-        repository._enforce_conversation_turn_limit(
+        conversation_message_write.enforce_conversation_turn_limit(
             session, 42, MESSAGE_ROLE["USER"], "user-1"
         )
 
@@ -99,7 +99,7 @@ def test_conversation_turn_limit_boundaries_and_bypasses(mocker):
     getter.assert_called_once_with()
 
     session.scalar.return_value = 0
-    repository._enforce_conversation_turn_limit(
+    conversation_message_write.enforce_conversation_turn_limit(
         session, 42, MESSAGE_ROLE["USER"], "user-1"
     )
 
@@ -110,7 +110,7 @@ def test_conversation_turn_limit_boundaries_and_bypasses(mocker):
         (MESSAGE_ROLE["USER"], None, MessageSource.CHAT),
     ):
         session.scalar.return_value = 1
-        repository._enforce_conversation_turn_limit(
+        conversation_message_write.enforce_conversation_turn_limit(
             session, 42, role, user_id, source
         )
     getter.assert_not_called()
@@ -137,6 +137,7 @@ def test_identity_limit_uses_snapshot_instead_of_import_time_constant(mocker):
 
 
 async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
+    from infrastructure import agent_model_catalog
     from management.services.model import run_bindings
 
     main_record = {
@@ -145,16 +146,16 @@ async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
         "model_factory": "openai",
         "model_name": "model",
     }
-    mocker.patch.object(run_bindings, "get_model_records", return_value=[])
+    mocker.patch.object(agent_model_catalog, "get_model_records", return_value=[])
     mocker.patch.object(
-        run_bindings.tenant_config_manager,
-        "get_model_config",
+        agent_model_catalog,
+        "get_bound_model",
         return_value=main_record,
     )
-    mocker.patch.object(run_bindings, "restore_model_snapshot", return_value=None)
-    mocker.patch.object(run_bindings, "resolve_prompt_cache_profile", return_value=None)
+    mocker.patch.object(agent_model_catalog, "restore_model_snapshot", return_value=None)
+    mocker.patch.object(agent_model_catalog, "resolve_prompt_cache_profile", return_value=None)
     getter = mocker.patch.object(
-        run_bindings,
+        agent_model_catalog,
         "get_config_snapshot",
         side_effect=[
             _snapshot(LLM_INCLUDE_LOGPROBS=True),
@@ -171,6 +172,7 @@ async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
 
 
 async def test_resolved_model_bindings_capture_current_logprobs_flag(mocker):
+    from infrastructure import agent_model_catalog
     from management.services.model import run_bindings
     from test.sdk.core.model_service.conftest import (
         openai_profile as resolved_profile_fixture,
@@ -184,20 +186,20 @@ async def test_resolved_model_bindings_capture_current_logprobs_flag(mocker):
         "api_key": "",
         "http_headers": {},
     }
-    mocker.patch.object(run_bindings, "get_model_records", return_value=[main_record])
+    mocker.patch.object(agent_model_catalog, "get_model_records", return_value=[main_record])
     mocker.patch.object(
-        run_bindings.tenant_config_manager,
-        "get_model_config",
+        agent_model_catalog,
+        "get_bound_model",
         return_value=main_record,
     )
-    mocker.patch.object(run_bindings, "restore_model_snapshot", return_value=snapshot)
+    mocker.patch.object(agent_model_catalog, "restore_model_snapshot", return_value=snapshot)
     mocker.patch("infrastructure.agent_model_config.restore_model_snapshot", return_value=snapshot)
     mocker.patch(
         "infrastructure.model_adapter.project_saved_outlet",
         return_value={"reasoning_capability": None},
     )
     mocker.patch.object(
-        run_bindings,
+        agent_model_catalog,
         "get_config_snapshot",
         side_effect=[
             _snapshot(LLM_INCLUDE_LOGPROBS=True),

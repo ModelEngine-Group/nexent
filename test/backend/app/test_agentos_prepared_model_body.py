@@ -5,7 +5,8 @@ from fastapi import HTTPException
 
 from infrastructure.agent_model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
-from management.services.agent.preparation import evaluation_snapshot, model_bindings
+from infrastructure import agent_snapshot_models as model_bindings
+from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.model_service.profiles.runtime_parameters import merge_agent_parameters
 from runtime.agentos import prepared_evaluation

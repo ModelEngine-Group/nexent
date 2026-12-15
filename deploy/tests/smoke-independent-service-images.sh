@@ -63,7 +63,7 @@ env_args=(
   -e "JWT_SECRET=$signing_key" -e GATEWAY_AUTH_ENABLED=false -e LANGFUSE_ENABLED=false
   -e MINIO_ENDPOINT=http://minio:9000
   -e MINIO_ACCESS_KEY=smoke -e "MINIO_SECRET_KEY=$password"
-  -e RUNTIME_SERVICE_URL=http://runtime:5014 -e MANAGEMENT_AGENTOS_URL=http://management:5010
+  -e RUNTIME_SERVICE_URL=http://runtime:5014
   -e ELASTICSEARCH_HOST=http://elasticsearch:9200 -e ELASTICSEARCH_API_KEY=
 )
 
@@ -126,6 +126,7 @@ docker run -d --name "$prefix-runtime" --network "$prefix" --network-alias runti
   --entrypoint /opt/nexent/scripts/start-backend.sh "$2" python -m backend.http.runtime_service >/dev/null
 wait_ready "$prefix-runtime" 5014
 check_shared_monitoring "$prefix-runtime"
+docker exec "$prefix-runtime" python -c 'from ext_components.aidp.services.aidp_access_service import resolve_current_aidp_access'
 docker exec "$prefix-runtime" sh -ec '
   test ! -d /opt/backend/management
   test ! -d /opt/backend/data_process

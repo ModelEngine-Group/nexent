@@ -2,32 +2,8 @@
 
 """Assistant message projection persistence, independent of the execution engine."""
 
-from management.services.agent.stream import (
-    finalize_buffered_unit_fragments as _finalize_buffered_unit_fragments,
-)
-from management.services.agent.stream import (
-    remove_answer_only_steps,
-)
+from infrastructure.agent_output.stream import canonicalize_assistant_units as canonicalize_assistant_units
 from nexent.core.concurrency import ManagedTaskSpec
-
-
-def canonicalize_assistant_units(units):
-    """Finalize the canonical answer and shared persistence representation."""
-    root_answers = [unit for unit in units if unit["type"] == "final_answer" and not unit.get("invocation_id")]
-    last_answer = root_answers[-1] if root_answers else None
-    step_id = last_answer.get("_step_id") if last_answer is not None else None
-    answer_units = (
-        [unit for unit in root_answers if unit.get("_step_id") == step_id]
-        if step_id is not None else root_answers[-1:]
-    )
-    remove_answer_only_steps(units)
-    total_bytes = _finalize_buffered_unit_fragments(units)
-    answer = "".join(unit["content"] for unit in answer_units)
-    if len(answer_units) > 1:
-        earlier = {id(unit) for unit in answer_units[:-1]}
-        units[:] = [unit for unit in units if id(unit) not in earlier]
-        answer_units[-1].update(content=answer, unit_content=answer)
-    return answer, total_bytes
 
 
 async def finalize_assistant_projection(

@@ -60,3 +60,20 @@ app: {{ include "nexent.fullname" . }}
   value: "error"
 {{- end }}
 {{- end }}
+
+{{/* Shared SQL manifest for the migrator and the database readers during startup. */}}
+{{- define "nexent.sqlManifestVolume" -}}
+{{- $fileNames := default dict .sqlFileNames -}}
+- name: nexent-sql-files
+  configMap:
+    name: nexent-sql-files
+    items:
+      - key: init.sql
+        path: init.sql
+      - key: migrations-.keep
+        path: migrations/.keep
+{{- range $name := default (list) $fileNames.migrations }}
+      - key: {{ printf "migrations-%s" $name | quote }}
+        path: {{ printf "migrations/%s" $name | quote }}
+{{- end }}
+{{- end }}

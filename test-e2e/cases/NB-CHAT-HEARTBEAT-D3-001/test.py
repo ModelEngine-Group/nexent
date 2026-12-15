@@ -1,11 +1,11 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Exercise idle public SSE across real Gateway and Management HTTP listeners."""
+"""Exercise idle public SSE across real Gateway and Runtime HTTP listeners."""
 
 import asyncio
 import socket
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -13,12 +13,16 @@ import uvicorn
 from fastapi import FastAPI
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import AgentResume
-from contracts.authentication import NorthboundContext
+from contracts.agentos import AgentResume, AgentRunReference, PreparedAgentRun, PreparedConversationIngress
+from contracts.constants import environment
+from contracts.northbound_chat import NorthboundPreparedChat
 from gateway.application import create_gateway_app
-from management.api import northbound as northbound_api
-from management.services import northbound
-from management.services.agent.agentos_events import present_public_resume
+from gateway.configuration import GatewaySettings
+from gateway.identity.middleware import GatewayIdentityMiddleware
+from infrastructure.agent_output.northbound import finish_chat_response, with_sse_heartbeat
+from infrastructure.agentos_identity import ServicePrincipal
+from runtime.agentos import conversation_ingress, northbound_ingress
+from runtime.api.northbound_chat import router as northbound_chat_router
 
 
 CASE_ID = "NB-CHAT-HEARTBEAT-D3-001"
@@ -64,41 +68,51 @@ def event_source(monkeypatch):
         finally:
             closed.set()
 
-    def project(cursor, user_id):
-        upstream = StreamingResponse(source(), media_type="text/event-stream")
-        return present_public_resume(upstream, cursor, user_id)
+    reference = AgentRunReference(conversation_id=CONVERSATION_ID, run_id=RUN_ID)
+    actor = ServicePrincipal("user", "tenant")
+    snapshot = PreparedAgentRun.model_validate({
+        **reference.model_dump(), "language": "en", "mode": "nexent", "input": {"query": "wait for the tool"},
+        "resource": {"agent_id": 7, "version_no": 2, "name": "agent", "description": "test",
+                     "prompt_templates": {"system_prompt": "Answer"}},
+        "models": {"llm": {"model_id": 11, "alias": "demo", "revision": "revision"}},
+    })
 
-    async def start(request, user_id, tenant_id, *, final_answer_mode):
-        assert (request.conversation_id, request.stream_cursor) == (CONVERSATION_ID, True)
-        assert (user_id, tenant_id, final_answer_mode) == ("user", "tenant", "complete")
-        return project(AgentResume(conversation_id=CONVERSATION_ID, run_id=RUN_ID), user_id)
-
-    async def replay(cursor, user_id, tenant_id):
-        assert (cursor.conversation_id, cursor.run_id, cursor.after_event_id) == (CONVERSATION_ID, RUN_ID, CURSOR)
+    async def prepare(payload, user_id, tenant_id):
         assert (user_id, tenant_id) == ("user", "tenant")
-        return project(cursor, user_id)
+        assert payload.chat.stream_cursor is True
+        return NorthboundPreparedChat(conversation=PreparedConversationIngress(
+            snapshot=snapshot, created=payload.chat.conversation_id is None, opening_events=[],
+        ), reservation_key="fixture-reservation")
 
-    start_run = AsyncMock(side_effect=start)
+    async def replay(cursor, principal):
+        assert (cursor.conversation_id, cursor.run_id, principal) == (CONVERSATION_ID, RUN_ID, actor)
+        return StreamingResponse(source(), media_type="text/event-stream")
+
+    async def heartbeat(events):
+        async for item in with_sse_heartbeat(events, interval=0.05):
+            yield item
+
+    manager = SimpleNamespace(
+        authorize_northbound_replay=AsyncMock(),
+        prepare_northbound_chat=AsyncMock(side_effect=prepare),
+        confirm_conversation_ingress=AsyncMock(return_value=reference),
+        record_northbound_chat=AsyncMock(),
+    )
+    start_run = AsyncMock(return_value=reference)
     replay_run = AsyncMock(side_effect=replay)
     stop_run = AsyncMock()
-    create_conversation = Mock(return_value={"conversation_id": CONVERSATION_ID})
-    monkeypatch.setattr(northbound_api, "_get_northbound_context", AsyncMock(return_value=NorthboundContext(
-        request_id="request", tenant_id="tenant", user_id="user", authorization="synthetic-token",
-    )))
-    monkeypatch.setattr(northbound, "_SSE_HEARTBEAT_INTERVAL_SECONDS", 0.05)
-    monkeypatch.setattr(northbound, "check_and_consume_rate_limit", AsyncMock())
-    monkeypatch.setattr(northbound, "get_agent_by_name_impl", lambda **_: {"agent_id": 7, "latest_version_no": 2})
-    monkeypatch.setattr(northbound, "create_new_conversation", create_conversation)
-    monkeypatch.setattr(northbound, "get_conversation_service", lambda *_: {"conversation_id": CONVERSATION_ID})
-    monkeypatch.setattr(northbound, "get_conversation_history_internal", AsyncMock(return_value={}))
-    monkeypatch.setattr(northbound, "idempotency_start", AsyncMock())
-    monkeypatch.setattr(northbound, "_release_idempotency_after_delay", AsyncMock())
-    monkeypatch.setattr(northbound, "forward_northbound_run", start_run)
-    monkeypatch.setattr(northbound, "forward_conversation_resume", replay_run)
-    monkeypatch.setattr(northbound, "forward_agent_stop", stop_run)
+    monkeypatch.setattr(environment, "JWT_SECRET", "northbound-heartbeat-d3")
+    monkeypatch.setattr(environment, "GATEWAY_SIGNING_SECRET", "")
+    monkeypatch.setattr(northbound_ingress, "_management_client", lambda: manager)
+    monkeypatch.setattr(northbound_ingress, "stop_run", stop_run)
+    monkeypatch.setattr(northbound_ingress, "finish_chat_response", lambda response, request_id, conversation_id:
+                        finish_chat_response(response, request_id, conversation_id, heartbeat=heartbeat))
+    monkeypatch.setattr(conversation_ingress, "start_prepared_run", start_run)
+    monkeypatch.setattr(conversation_ingress, "resume_run", replay_run)
+    monkeypatch.setattr(conversation_ingress, "NEXENT_AGENT_CORE", "smolagents")
     return SimpleNamespace(
-        entered=entered, release=release, closed=closed, start=start_run, replay=replay_run,
-        stop=stop_run, create=create_conversation,
+        entered=entered, release=release, closed=closed, start=start_run, replay=replay_run, stop=stop_run,
+        prepare=manager.prepare_northbound_chat, authorize=manager.authorize_northbound_replay,
     )
 
 
@@ -114,11 +128,20 @@ async def frames(response):
 
 
 @asynccontextmanager
-async def chat_stream(mode):
-    management = FastAPI()
-    management.include_router(northbound_api.router)
-    async with serve(management) as management_url:
-        gateway = create_gateway_app(authentication=False, upstreams={"management": management_url})
+async def chat_stream(mode, prefix):
+    runtime = FastAPI(root_path="/api")
+    runtime.include_router(northbound_chat_router)
+    runtime.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True)
+
+    async def identity(query):
+        assert query["kind"] == "api_key" and query["access_key"] == "fixture-key"
+        return {"kind": "api_key", "user_id": "user", "tenant_id": "tenant", "token_id": 19}
+
+    async with serve(runtime) as runtime_url:
+        gateway = create_gateway_app(
+            settings=GatewaySettings(jwt_secret="northbound-heartbeat-d3"), authentication=True,
+            identity_lookup=identity, upstreams={"runtime": runtime_url},
+        )
         async with serve(gateway) as gateway_url:
             payload = {"agent_name": "agent", "query": "wait for the tool", "stream_cursor": True}
             if mode != "new":
@@ -127,7 +150,10 @@ async def chat_stream(mode):
                 payload["replay_cursor"] = CURSOR
             timeout = httpx.Timeout(5, read=1)
             async with httpx.AsyncClient(trust_env=False, timeout=timeout) as client:
-                async with client.stream("POST", f"{gateway_url}/nb/v1/chat/run", json=payload) as response:
+                async with client.stream(
+                    "POST", f"{gateway_url}{prefix}/nb/v1/chat/run", json=payload,
+                    headers={"Authorization": "Bearer fixture-key", "X-Request-Id": "request"},
+                ) as response:
                     assert response.status_code == 200
                     assert response.headers["content-type"].startswith("text/event-stream")
                     assert response.headers["x-accel-buffering"] == "no"
@@ -145,22 +171,26 @@ async def assert_first_heartbeat(events, mode, event_source):
 
 
 def assert_single_subscription(event_source, mode):
+    event_source.replay.assert_awaited_once()
+    cursor, actor = event_source.replay.await_args.args
+    assert (cursor.conversation_id, cursor.run_id, actor) == (CONVERSATION_ID, RUN_ID, ServicePrincipal("user", "tenant"))
     if mode == "replay":
-        event_source.replay.assert_awaited_once()
+        assert cursor.after_event_id == CURSOR
+        event_source.authorize.assert_awaited_once()
+        event_source.prepare.assert_not_awaited()
         event_source.start.assert_not_awaited()
     else:
+        assert cursor.after_event_id is None
         event_source.start.assert_awaited_once()
-        event_source.replay.assert_not_awaited()
-    if mode == "new":
-        event_source.create.assert_called_once()
-    else:
-        event_source.create.assert_not_called()
+        event_source.prepare.assert_awaited_once()
+        request = event_source.prepare.await_args.args[0].chat
+        assert request.conversation_id == (None if mode == "new" else CONVERSATION_ID)
     event_source.stop.assert_not_awaited()
 
-
 @pytest.mark.parametrize("mode", ["new", "existing", "replay"])
-async def test_gateway_delivers_heartbeats_during_silence_and_preserves_cursor(event_source, mode):
-    async with chat_stream(mode) as response:
+@pytest.mark.parametrize("prefix", ["", "/api"])
+async def test_gateway_delivers_heartbeats_during_silence_and_preserves_cursor(event_source, mode, prefix):
+    async with chat_stream(mode, prefix) as response:
         events = frames(response)
         await assert_first_heartbeat(events, mode, event_source)
         assert await anext(events) == b": keep-alive"
@@ -172,8 +202,9 @@ async def test_gateway_delivers_heartbeats_during_silence_and_preserves_cursor(e
 
 
 @pytest.mark.parametrize("mode", ["new", "existing", "replay"])
-async def test_gateway_disconnect_releases_the_silent_reader(event_source, mode):
-    async with chat_stream(mode) as response:
+@pytest.mark.parametrize("prefix", ["", "/api"])
+async def test_gateway_disconnect_releases_the_silent_reader(event_source, mode, prefix):
+    async with chat_stream(mode, prefix) as response:
         await assert_first_heartbeat(frames(response), mode, event_source)
         await response.aclose()
         # Require release while both listeners are still up.

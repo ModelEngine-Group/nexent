@@ -21,7 +21,7 @@ import SkillList from "./resources/SkillList";
 
 export default function AssetOwnerResourcesComp() {
   const { t } = useTranslation("common");
-  const { enableAidpKnowledge } = useDeployment();
+  const { enableAidpKnowledge, enableInvitation } = useDeployment();
   const userListRefreshKey = 0;
   const invitationListRefreshKey = 0;
 
@@ -60,6 +60,7 @@ export default function AssetOwnerResourcesComp() {
           <Tabs
             defaultActiveKey="users"
             className="h-full flex flex-col overflow-hidden [&_.ant-tabs-contentHolder]:flex-1 [&_.ant-tabs-contentHolder]:overflow-hidden asset-owner-tabs"
+            classNames={{ body: "h-full" }}
             items={[
               {
                 key: "users",
@@ -95,6 +96,7 @@ export default function AssetOwnerResourcesComp() {
               {
                 key: "mcp",
                 label: t("tenantResources.tabs.mcp"),
+                className: "h-full",
                 children: <McpList tenantId={ASSET_OWNER_TENANT_ID} />,
               },
               {
@@ -107,16 +109,22 @@ export default function AssetOwnerResourcesComp() {
                 label: t("tenantResources.tabs.tags"),
                 children: <TagList tenantId={ASSET_OWNER_TENANT_ID} />,
               },
-              {
-                key: "invitations",
-                label: t("tenantResources.invitation.tab"),
-                children: (
-                  <InvitationList
-                    tenantId={ASSET_OWNER_TENANT_ID}
-                    refreshKey={invitationListRefreshKey}
-                  />
-                ),
-              },
+              // Invitation tab is hidden when invitation registration is
+              // disabled by the ENABLE_INVITATION deployment flag.
+              ...(enableInvitation
+                ? [
+                    {
+                      key: "invitations",
+                      label: t("tenantResources.invitation.tab"),
+                      children: (
+                        <InvitationList
+                          tenantId={ASSET_OWNER_TENANT_ID}
+                          refreshKey={invitationListRefreshKey}
+                        />
+                      ),
+                    },
+                  ]
+                : []),
             ]}
           />
         </div>
@@ -125,7 +133,7 @@ export default function AssetOwnerResourcesComp() {
   );
 }
 
-<style jsx global>{`
+<style>{`
   .asset-owner-tabs .ant-tabs-content {
     width: 100%;
     height: 100%;

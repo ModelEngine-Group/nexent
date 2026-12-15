@@ -13,6 +13,7 @@ from contracts.agent import SystemAgentRef, WorkbenchReleaseManifest
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, LANGUAGE
 from contracts.constants.environment import APP_VERSION, ENABLE_AIDP_KNOWLEDGE
 from contracts.errors.exceptions import WorkbenchAgentError
+from infrastructure.agent_prompt_catalog import localized_system_prompt as localized_system_prompt
 from management.db.agent.repository import search_system_agent
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import query_all_tools
@@ -25,19 +26,6 @@ WORKBENCH_MAIN_NAME = "workbench_main"
 WORKBENCH_MAIN_DISPLAY_NAME = "Nexent Workbench"
 NL2AGENT_MAIN_SYSTEM_KEY = "nl2agent_main"
 SYSTEM_AGENT_USER_ID = "system"
-
-
-def localized_system_prompt(snapshot: dict, language: str) -> str:
-    """Select a frozen platform prompt; legacy plain-text snapshots remain readable."""
-    prompt = str(snapshot.get("prompt") or "")
-    if snapshot.get("agent_origin") == "SYSTEM":
-        try:
-            variants = json.loads(prompt)
-        except (TypeError, ValueError):
-            return prompt
-        if isinstance(variants, dict) and set(variants) == {"zh", "en"}:
-            return str(variants["en" if language == LANGUAGE["EN"] else "zh"])
-    return prompt
 
 
 class SystemAgentProvider:

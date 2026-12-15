@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from contracts.agentos import AgentResource, RunModelBinding
 from infrastructure.agent_model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
-from management.services.agent.preparation import model_bindings
+from infrastructure import agent_snapshot_models as model_bindings
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
 from nexent.core.model_service.profiles.runtime_parameters import merge_runtime_parameters

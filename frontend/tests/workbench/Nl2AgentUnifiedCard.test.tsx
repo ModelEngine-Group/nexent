@@ -7,6 +7,7 @@ import {
   type UnifiedBindingView,
 } from "@/app/newchat/ui/requirement-coverage-card";
 import { restoreUnifiedDraft } from "@/app/newchat/ui/nl2agent-unified-draft";
+import { initializeItems } from "@/app/newchat/ui/nl2agent-binding-state";
 import type { Nl2aUnifiedResourcesPayload } from "@/app/newchat/adapter/remote-chat-model-adapter";
 
 const mocks = vi.hoisted(() => ({
@@ -254,4 +255,39 @@ it("retains only unchanged requirement selections when restoring the accepted up
     }
   );
   expect(result.selections).toEqual({ r1: [], r2: ["tool:1"] });
+});
+
+it("respects a deliberate deselection of a confirmed resource on a later card", () => {
+  const confirmed: Nl2aUnifiedResourcesPayload = {
+    ...payload,
+    requirements: [{
+      ...payload.requirements[0],
+      covered_resources: [{ candidate_ref: "skill:7", name: "My Skill", user_confirmed: true }],
+    }],
+    resources: [{
+      candidate: {
+        candidate_ref: "skill:7",
+        resource_type: "skill",
+        source: "INSTALLED_SKILL",
+        name: "My Skill",
+        description: "Search websites",
+        requirement_ids: ["r1"],
+        score: 0,
+      },
+      recommendation: "recommended",
+      is_bound: false,
+      form_kind: "SKILL_CONFIG",
+      config: [],
+    }],
+  };
+  const initialized = initializeItems(confirmed.resources);
+  const previous = restoreUnifiedDraft(confirmed, initialized);
+  expect(previous.selections.r1).toEqual(["skill:7"]);
+  const next = restoreUnifiedDraft(confirmed, initialized, {
+    ...previous,
+    selections: { r1: [] },
+    defaults: {},
+  });
+  expect(next.selections.r1).toEqual([]);
+  expect(next.items[0].selected).toBe(false);
 });

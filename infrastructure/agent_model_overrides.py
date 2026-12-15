@@ -126,3 +126,97 @@ def apply_run_model_generation(
     if turn_generation is not None:
         base = apply_turn_model_generation(base, turn_generation, alias)
     return base
+
+
+def bind_agent_model_profiles(model_list, root_config, root_info, load_agent_info):
+    """Give each Agent's selected outlet an independent parameter view."""
+    from copy import deepcopy
+    from uuid import uuid4
+
+    from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
+    from nexent.core.model_service.profiles.runtime_parameters import merge_agent_parameters
+
+    originals = {model.cite_name: model for model in model_list}
+
+    def bind(config, info=None):
+        model = originals.get(config.model_name)
+        profile = getattr(model, "resolved_profile", None)
+        if isinstance(profile, ResolvedModelProfile):
+            if info is None:
+                info = load_agent_info(config.agent_id, config.version_no)
+            entry = ((info or {}).get("model_params_override") or {}).get(str(profile.outlet_id))
+            if entry:
+                resolved = merge_agent_parameters(profile, entry)
+                private = deepcopy(model)
+                private.cite_name = "agent_model_" + uuid4().hex
+                private.resolved_profile = resolved
+                for key in ("temperature", "top_p", "enable_thinking", "reasoning_effort", "reasoning_budget_tokens"):
+                    value = resolved.parameter_values.get(key)
+                    setattr(private, key, value is True if key == "enable_thinking" else value)
+                model_list.append(private)
+                config.model_name = private.cite_name
+        for child in getattr(config, "worker_agents", []):
+            bind(child)
+
+    bind(root_config, root_info)
+
+
+def apply_legacy_root_model_overrides(models, overrides, load_model):
+    """Apply old per-Agent sampling controls to the matching non-profile model."""
+    from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
+
+    for model_id_str, override_entry in overrides.items():
+        if not isinstance(override_entry, dict):
+            continue
+        try:
+            override_model_id = int(model_id_str)
+        except (ValueError, TypeError):
+            continue
+        override_model_info = load_model(override_model_id)
+        if not override_model_info:
+            continue
+        display_name = override_model_info.get("display_name")
+        if not display_name:
+            continue
+        for mc in models:
+            if isinstance(getattr(mc, "resolved_profile", None), ResolvedModelProfile):
+                continue  # Saved outlets were bound independently for each Agent above.
+            if mc.cite_name == display_name:
+                if override_entry.get("temperature") is not None:
+                    mc.temperature = override_entry["temperature"]
+                if override_entry.get("top_p") is not None:
+                    mc.top_p = override_entry["top_p"]
+                override_extra = override_entry.get("extra_params")
+                if override_extra and isinstance(override_extra, dict):
+                    for k, v in override_extra.items():
+                        if k == "enable_thinking":
+                            if isinstance(v, bool):
+                                mc.enable_thinking = v
+                                if not v:
+                                    mc.reasoning_effort = None
+                                    mc.reasoning_budget_tokens = None
+                            continue
+                        if k == "reasoning_effort":
+                            if isinstance(v, str):
+                                mc.reasoning_effort = v
+                            continue
+                        if k == "reasoning_budget_tokens":
+                            if (
+                                isinstance(v, int)
+                                and not isinstance(v, bool)
+                                and v > 0
+                            ):
+                                mc.reasoning_budget_tokens = v
+                            continue
+                    mc.extra_body = merge_provider_body(mc.extra_body, override_extra)
+                if override_entry.get("reasoning_effort") is not None:
+                    mc.reasoning_effort = override_entry["reasoning_effort"]
+                if override_entry.get("reasoning_budget_tokens") is not None:
+                    budget = override_entry["reasoning_budget_tokens"]
+                    if (
+                        isinstance(budget, int)
+                        and not isinstance(budget, bool)
+                        and budget > 0
+                    ):
+                        mc.reasoning_budget_tokens = budget
+                break

@@ -94,3 +94,20 @@ def test_intermediate_jiuwen_text_uses_accumulating_channel_without_changing_art
     assert not any(event["type"] == "model_output" for event in events)
     assert "".join(event["content"] for event in events if event["type"] == "skill_body") == "# Demo\n"
     assert "".join(event["content"] for event in events if event["type"] == "summary") == "Ready.\n"
+
+
+@pytest.mark.parametrize("size", [1, 7, 4096])
+def test_jiuwen_clarification_inside_final_envelope_is_visible_as_answer(size):
+    parser = SkillStreamParser()
+    question = "Which report should the Skill handle?\n"
+    wire = f"Working.\n<final_answer>\n{question}</final_answer>"
+    events = [event for index in range(0, len(wire), size)
+              for event in parser.process(native("model_output", wire[index:index + size]))]
+    events.extend(parser.process(native("final_answer", wire, answer_phase="complete")))
+    events.extend(parser.flush())
+
+    assert "".join(event["content"] for event in events if event["type"] == "model_output_thinking") == "Working.\n"
+    answers = [event for event in events if event["type"] == "final_answer"]
+    assert "".join(event["content"] for event in answers) == question
+    assert all(event["answer_phase"] == "delta" and event["origin_type"] == "model_output" for event in answers)
+    assert not {"skill_metadata", "skill_body", "file_content", "summary"} & {event["type"] for event in events}

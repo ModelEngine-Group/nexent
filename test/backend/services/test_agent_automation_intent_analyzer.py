@@ -227,7 +227,7 @@ async def test_llm_analyzer_uses_agentos_with_actor_and_sampling(monkeypatch):
     invoke = AsyncMock(return_value=fake_payload)
     monkeypatch.setattr("management.services.automation.intent.invoke_chat_prompt", invoke)
     monkeypatch.setattr(
-        "management.services.automation.intent.compose_auxiliary_prompt",
+        "infrastructure.automation_intent.compose_auxiliary_prompt",
         lambda language, operation, values: SimpleNamespace(
             system="sys", user=f"msg: {values['message']}"
         ),

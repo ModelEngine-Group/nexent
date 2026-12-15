@@ -27,9 +27,9 @@ from infrastructure.ind_aidp_images import (
 from infrastructure.local_tool_execution import catalog_tool_parameters
 from infrastructure.rdb.local_tool_records import read_skill_derived_local_tools
 from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools, read_workbench_skill_rows
+from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavailable, read_workbench_debug_grant
 from management.db.conversation.prepared_turn import read_workbench_image_mounts
 from management.db.tool.repository import query_tool_instances_by_id, query_tools_by_ids
-from management.services.agent.workbench_debug_grant import WorkbenchDebugGrantUnavailable, read_workbench_debug_grant
 
 from nexent.core.concurrency import run_blocking
 

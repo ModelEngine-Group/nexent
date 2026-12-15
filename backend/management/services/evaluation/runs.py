@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from contracts.agentos import EvaluationAgentResult
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
 from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
@@ -261,17 +262,7 @@ def create_agent_evaluation_run_impl(
     return run
 
 
-async def trial_run_evaluator_impl(
-    tenant_id: str,
-    user_id: str,
-    agent_id: int,
-    agent_version_no: int,
-    query: str,
-    judge_model_id: int,
-    evaluator_ids: list | None = None,
-    language: str = "zh",
-) -> dict:
-    # Preload evaluators
+def load_trial_evaluators(evaluator_ids: list[int] | None, tenant_id: str) -> dict[int, dict[str, Any]]:
     evaluators: dict[int, dict[str, Any]] = {}
     if evaluator_ids:
         for eid in evaluator_ids:
@@ -283,6 +274,22 @@ async def trial_run_evaluator_impl(
             ErrorCode.AGENT_EVALUATION_EVALUATOR_REQUIRED,
             "At least one published evaluator is required for a trial run.",
         )
+    return evaluators
+
+
+async def trial_run_evaluator_impl(
+    tenant_id: str,
+    user_id: str,
+    agent_id: int,
+    agent_version_no: int,
+    query: str,
+    judge_model_id: int,
+    evaluator_ids: list | None = None,
+    language: str = "zh",
+    *,
+    agent_result: EvaluationAgentResult | None = None,
+) -> dict:
+    evaluators = load_trial_evaluators(evaluator_ids, tenant_id)
     judge_system_prompt = compose_auxiliary_prompt(language, "evaluation_judge").system
 
     answer_text, _runtime_events, score, reason = await _evaluate_query(
@@ -295,6 +302,7 @@ async def trial_run_evaluator_impl(
         evaluators=evaluators,
         judge_system_prompt=judge_system_prompt,
         language=language,
+        **({"agent_result": agent_result} if agent_result is not None else {}),
     )
     return {"query": query, "answer": answer_text, "scores": score, "reasons": reason}
 

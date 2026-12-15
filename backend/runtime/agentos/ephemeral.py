@@ -4,9 +4,10 @@
 import asyncio
 import json
 import logging
-from contextlib import aclosing
+from contextlib import aclosing, asynccontextmanager
 from typing import Annotated
 
+from anyio import CancelScope
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field, TypeAdapter, ValidationError
 from redis.exceptions import RedisError
@@ -20,12 +21,13 @@ from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
 from contracts.constants.environment import (
     APP_VERSION, NEXENT_RECOVERY_MODE, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS, RUNTIME_CANCEL_POLL_INTERVAL_SECONDS,
 )
-from contracts.errors.exceptions import RuntimeQueueTimeoutError, sampling_configuration_error_payload
+from contracts.errors.exceptions import sampling_configuration_error_payload
 from infrastructure.redis.run_state import runtime_state_service
 from nexent.core.concurrency import ManagedTaskSpec, ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context
 from runtime.adapters.nexent.runner import DeferredAgentRun, agent_run
 from backend.http.server.agentos_lifecycle import run_until_disconnect
+from runtime.agentos.capacity import runtime_capacity_response
 from runtime.agentos.debug import debug_owner
 from runtime.agentos.prepared_evaluation import discard_prepared_workspace, load_prepared_run, prepare_run_snapshot
 from runtime.agentos.prepared_agent_creator import prepare_agent_creator_run
@@ -162,7 +164,8 @@ class _EphemeralResponse(StreamingResponse):
         self.ownership = ownership
         self.creator_run = creator_run
 
-    async def stream_response(self, send):
+    @asynccontextmanager
+    async def _observe(self):
         watcher = None
         try:
             if self.debug_run_id is not None:
@@ -178,36 +181,53 @@ class _EphemeralResponse(StreamingResponse):
                 if runtime_state_service.enabled:
                     watcher = asyncio.create_task(_watch_debug_stop(self.debug_run_id, self.debug_owner, self.info))
             with agent_monitoring_context(self.metadata):
-                await super().stream_response(send)
+                yield
         finally:
             if watcher is not None:
                 watcher.cancel()
                 await asyncio.gather(watcher, return_exceptions=True)
 
+    async def stream_response(self, send):
+        async with self._observe():
+            await super().stream_response(send)
+
+    async def _release(self):
+        try:
+            await self.body_iterator.aclose()
+        finally:
+            try:
+                _close_execution(self.execution, self.deferred)
+            finally:
+                try:
+                    if self.debug_run_id is not None:
+                        status = "stopped" if self.info.stop_event.is_set() else self.info.attempt_outcome or "completed"
+                        await run_blocking(
+                            "agentos-release-debug", unregister_after_worker_exit, agent_run_manager,
+                            self.debug_run_id, self.debug_owner, status, self.info, lane="control-io", owner="runtime",
+                        )
+                finally:
+                    if self.creator_run is not None:
+                        _finish_creator_worker(self.creator_run, self.execution, self.info)
+                    else:
+                        discard_prepared_workspace(self.info)
+                    if self.ownership is not None:
+                        await release_agentos_sandbox(self.ownership, self.execution.future)
+
+    @asynccontextmanager
+    async def consume(self):
+        """Apply worker ownership and monitoring when another Runtime handler consumes SSE."""
+        try:
+            async with self._observe():
+                yield self
+        finally:
+            with CancelScope(shield=True):
+                await self._release()
+
     async def __call__(self, scope, receive, send):
         try:
             await super().__call__(scope, receive, send)
         finally:
-            try:
-                await self.body_iterator.aclose()
-            finally:
-                try:
-                    _close_execution(self.execution, self.deferred)
-                finally:
-                    try:
-                        if self.debug_run_id is not None:
-                            status = "stopped" if self.info.stop_event.is_set() else self.info.attempt_outcome or "completed"
-                            await run_blocking(
-                                "agentos-release-debug", unregister_after_worker_exit, agent_run_manager,
-                                self.debug_run_id, self.debug_owner, status, self.info, lane="control-io", owner="runtime",
-                            )
-                    finally:
-                        if self.creator_run is not None:
-                            _finish_creator_worker(self.creator_run, self.execution, self.info)
-                        else:
-                            discard_prepared_workspace(self.info)
-                        if self.ownership is not None:
-                            await release_agentos_sandbox(self.ownership, self.execution.future)
+            await self._release()
 
 
 async def _open_ephemeral(payload, actor):
@@ -281,6 +301,14 @@ async def _open_ephemeral(payload, actor):
     )
 
 
+async def open_ephemeral_run(request, payload, actor, *, watch_disconnect: bool = True):
+    try:
+        execution = _open_ephemeral(payload, actor)
+        return await run_until_disconnect(request, execution) if watch_disconnect else await execution
+    except (ThreadQueueTimedOut, ThreadCapacityExceeded, AgentRunConcurrencyExceededError) as exc:
+        return runtime_capacity_response(exc)
+
+
 def create_ephemeral_run_router() -> APIRouter:
     router = APIRouter()
 
@@ -293,15 +321,6 @@ def create_ephemeral_run_router() -> APIRouter:
             payload = _EPHEMERAL_PAYLOAD.validate_json(request.scope[BODY_KEY])
         except ValidationError:
             return JSONResponse({"code": "AGENTOS_INVALID_REQUEST"}, status_code=422)
-        try:
-            return await run_until_disconnect(request, _open_ephemeral(payload, actor))
-        except ThreadQueueTimedOut as exc:
-            return JSONResponse({
-                "code": "RUNTIME_QUEUE_TIMEOUT", "message": "Agent runtime queue wait timed out.", "retryable": True,
-            }, status_code=429, headers={"Retry-After": str(RuntimeQueueTimeoutError(exc.timeout_seconds).retry_after_seconds)})
-        except (ThreadCapacityExceeded, AgentRunConcurrencyExceededError):
-            return JSONResponse({
-                "code": "RUNTIME_CAPACITY_FULL", "message": "Agent runtime is at capacity.", "retryable": True,
-            }, status_code=429, headers={"Retry-After": "1"})
+        return await open_ephemeral_run(request, payload, actor)
 
     return router

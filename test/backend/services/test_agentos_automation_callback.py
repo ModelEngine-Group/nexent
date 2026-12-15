@@ -3,7 +3,6 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import httpx
 import pytest
 
 from contracts.agentos import AgentOperation, AgentRunLookup, AgentRunReference, ManagementOperation, ToolBinding
@@ -108,87 +107,63 @@ async def test_finished_or_cancelled_run_cannot_create_a_proposal(mocker, status
 
 
 @pytest.mark.asyncio
-async def test_dedicated_proposal_request_signs_the_same_owned_turn(monkeypatch):
-    from contracts.constants import environment
+async def test_dedicated_proposal_request_runs_the_local_workflow(monkeypatch):
+    result = {"status": "proposal_ready", "proposal": {"proposal_id": 1}}
+    execute = AsyncMock(return_value=result)
+    monkeypatch.setattr(prepared_automation, "execute_automation_proposal", execute)
 
-    monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-agentos-secret-for-callback")
-    monkeypatch.setattr(environment, "MANAGEMENT_AGENTOS_URL", "http://management.test")
-    operation = ManagementOperation.AUTOMATION_PROPOSAL
-    seen = []
-
-    def handler(request):
-        assert request.url.path == f"/api{operation.value}"
-        assert request.content == REFERENCE.model_dump_json().encode()
-        _, token = request.headers["authorization"].split()
-        assert verify_call(token, operation, request.content) == ACTOR
-        seen.append(request.method)
-        return httpx.Response(200, json={"status": "proposal_ready", "proposal": {"proposal_id": 1}})
-
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    monkeypatch.setattr(prepared_automation.httpx, "AsyncClient", lambda **kwargs: client)
-
-    assert await prepared_automation.request_automation_proposal(REFERENCE, ACTOR) == {
-        "status": "proposal_ready", "proposal": {"proposal_id": 1},
-    }
-    assert seen == ["POST"]
+    assert await prepared_automation.request_automation_proposal(REFERENCE, ACTOR) == result
+    execute.assert_awaited_once_with(
+        REFERENCE, ACTOR, resolve_capabilities=prepared_automation.resolve_agent_capabilities,
+    )
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("status_code", "body", "error", "cause"), [
-    (503, b'{}', "unavailable", httpx.HTTPStatusError),
-    (200, b'not JSON', "unavailable", ValueError),
-    (200, b'[]', "invalid result", type(None)),
-    (200, b'{"status": 1}', "invalid result", type(None)),
+@pytest.mark.parametrize(("result", "failure", "message"), [
+    (None, None, "unavailable"),
+    (None, TimeoutError("lookup timed out"), "unavailable"),
+    ([], None, "invalid result"),
+    ({"status": 1}, None, "invalid result"),
 ])
-async def test_dedicated_proposal_request_rejects_invalid_upstream_results(
-    monkeypatch, status_code, body, error, cause,
+async def test_dedicated_proposal_request_rejects_unavailable_or_invalid_local_results(
+    monkeypatch, result, failure, message,
 ):
-    from contracts.constants import environment
+    execute = AsyncMock(return_value=result, side_effect=failure)
+    monkeypatch.setattr(prepared_automation, "execute_automation_proposal", execute)
 
-    monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-agentos-secret-for-callback")
-    monkeypatch.setattr(environment, "MANAGEMENT_AGENTOS_URL", "http://management.test")
-    transport = httpx.MockTransport(lambda _request: httpx.Response(status_code, content=body))
-    client = httpx.AsyncClient(transport=transport)
-    monkeypatch.setattr(prepared_automation.httpx, "AsyncClient", lambda **_options: client)
-
-    with pytest.raises(RuntimeError, match=error) as exc:
+    with pytest.raises(RuntimeError, match=message) as exc:
         await prepared_automation.request_automation_proposal(REFERENCE, ACTOR)
+    assert exc.value.__cause__ is failure
 
-    assert isinstance(exc.value.__cause__, cause)
 
-
-@pytest.mark.parametrize("status_code", [200, 503])
-def test_runtime_bound_tool_uses_the_owned_turn_instead_of_model_text(monkeypatch, status_code):
-    from contracts.constants import environment
-
-    monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-agentos-secret-for-callback")
-    monkeypatch.setattr(environment, "MANAGEMENT_AGENTOS_URL", "http://management.test")
+def test_runtime_bound_tool_uses_the_owned_turn_instead_of_model_text(monkeypatch):
     result = {"status": "proposal_ready", "proposal": {"proposal_id": 1, "task_id": None}}
-    requests = []
-
-    def handle(request):
-        requests.append(request)
-        return httpx.Response(status_code, json=result)
-
-    client = httpx.Client(transport=httpx.MockTransport(handle))
-    monkeypatch.setattr(prepared_automation.httpx, "Client", lambda **_options: client)
+    request = AsyncMock(return_value=result)
+    monkeypatch.setattr(prepared_automation, "request_automation_proposal", request)
     binding = ToolBinding(tool_id=AUTOMATION_PROPOSAL_TOOL, version="1")
     tool = materialize_automation_tool(SimpleNamespace(tools=[binding]), ACTOR, REFERENCE)[AUTOMATION_PROPOSAL_TOOL]
-    create_proposal = tool.metadata["create_proposal"]
 
-    if status_code == 200:
-        assert create_proposal("Use a different conversation") == result
-    else:
-        with pytest.raises(RuntimeError, match="unavailable") as exc:
-            create_proposal("Use a different conversation")
-        assert isinstance(exc.value.__cause__, httpx.HTTPStatusError)
+    assert tool.metadata["create_proposal"]("Use a different conversation") == result
+    request.assert_awaited_once_with(REFERENCE, ACTOR)
 
-    request, = requests
-    operation = ManagementOperation.AUTOMATION_PROPOSAL
-    assert request.method == "POST"
-    assert request.url == httpx.URL(f"http://management.test/api{operation.value}")
-    assert request.content == REFERENCE.model_dump_json().encode()
-    assert verify_call(request.headers["authorization"].removeprefix("Bearer "), operation, request.content) == ACTOR
+
+@pytest.mark.asyncio
+async def test_runtime_bound_tool_can_run_inside_an_sdk_event_loop(monkeypatch):
+    from nexent.core.concurrency import LanePolicy, ThreadManager
+
+    lane = "automation-proposal"
+    manager = ThreadManager(service_name="test-proposal", lane_policies={lane: LanePolicy(name=lane, max_workers=1, max_queue_size=0)})
+    manager.start()
+    monkeypatch.setattr(prepared_automation, "runtime_thread_manager", manager)
+    request = AsyncMock(return_value={"status": "proposal_ready"})
+    monkeypatch.setattr(prepared_automation, "request_automation_proposal", request)
+    binding = ToolBinding(tool_id=AUTOMATION_PROPOSAL_TOOL, version="1")
+    try:
+        tool = materialize_automation_tool(SimpleNamespace(tools=[binding]), ACTOR, REFERENCE)[AUTOMATION_PROPOSAL_TOOL]
+        assert tool.metadata["create_proposal"]("ignored") == {"status": "proposal_ready"}
+        request.assert_awaited_once_with(REFERENCE, ACTOR)
+    finally:
+        await manager.shutdown(timeout=2)
 
 
 @pytest.mark.parametrize("change", [{"version": "2"}, {"parameters": {"query": "untrusted"}}, {"credential_ref": "key"}])

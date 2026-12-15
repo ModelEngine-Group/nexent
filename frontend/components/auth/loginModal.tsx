@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useCallback, useState, useEffect } from "react";
+import { useCallback, useState, useEffect, useContext } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Modal,
@@ -20,6 +20,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { getEffectiveRoutePath } from "@/lib/auth";
+import { NotFoundRouteContext } from "@/lib/notFoundRoute";
 import { forcedLoginService } from "@/services/forcedLoginService";
 import { oauthService } from "@/services/oauthService";
 import { casService, CasConfig } from "@/services/casService";
@@ -113,11 +114,12 @@ export function LoginModal() {
     login,
     authServiceUnavailable,
   } = useAuthenticationContext();
-  const { isSpeedMode } = useDeployment();
+  const { isSpeedMode, enableInvitation } = useDeployment();
 
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const isNotFound = useContext(NotFoundRouteContext);
   const [form] = Form.useForm();
   const [isLoading, setIsLoading] = useState(false);
   const [emailError, setEmailError] = useState("");
@@ -138,6 +140,7 @@ export function LoginModal() {
   );
 
   useEffect(() => {
+    if (isNotFound) return;
     const error = searchParams.get("oauth_error");
     if (error) {
       if (!isAuthenticated) {
@@ -146,7 +149,7 @@ export function LoginModal() {
       setOauthError(getOAuthLoginErrorMessage(error));
       router.replace("/");
     }
-  }, [searchParams, router, getOAuthLoginErrorMessage, isAuthenticated]);
+  }, [searchParams, router, getOAuthLoginErrorMessage, isAuthenticated, isNotFound]);
 
   const resetForm = () => {
     setEmailError("");
@@ -285,7 +288,7 @@ export function LoginModal() {
       footer={null}
       width={420}
       centered
-      forceRender
+      destroyOnHidden
       closable={true}
     >
       <div className="relative bg-white p-4 rounded-lg">
@@ -376,16 +379,22 @@ export function LoginModal() {
           {/* OAuth login section */}
           <OAuthLoginButtons />
 
-          {/* Registration link section (hidden when opened from session expired flow) */}
-
-          <div className="text-center">
-            <Space>
-              <Text type="secondary">{t("auth.noAccount")}</Text>
-              <Button type="link" onClick={handleRegisterClick} className="p-0">
-                {t("auth.registerNow")}
-              </Button>
-            </Space>
-          </div>
+          {/* Registration link section (hidden when opened from session expired
+              flow or when invitation registration is disabled) */}
+          {enableInvitation && (
+            <div className="text-center">
+              <Space>
+                <Text type="secondary">{t("auth.noAccount")}</Text>
+                <Button
+                  type="link"
+                  onClick={handleRegisterClick}
+                  className="p-0"
+                >
+                  {t("auth.registerNow")}
+                </Button>
+              </Space>
+            </div>
+          )}
         </Form>
       </div>
     </Modal>

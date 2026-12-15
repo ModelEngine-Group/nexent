@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import type { TFunction } from "i18next";
 import type { McpServer } from "@/types/agentConfig";
 import type {
@@ -85,6 +87,28 @@ export const resolveDeploymentType = (item: {
     return McpDeploymentType.CONTAINER;
   }
   return McpDeploymentType.REMOTE_LINK;
+};
+
+/**
+ * Match an installed MCP to a repository publication.
+ *
+ * Publication IDs distinguish same-named MCPs across tenants. Name matching
+ * is retained only for legacy records that have no publication ID at all.
+ */
+export const isCommunityMcpInstalled = (
+  service: CommunityMcpCard,
+  localServices: readonly McpServiceItem[]
+): boolean => {
+  const publicationId = service.communityId ?? service.marketId;
+  return localServices.some((localService) => {
+    if (localService.permission !== "EDIT") return false;
+    const localPublicationId =
+      localService.communityId ?? localService.marketId;
+    if (publicationId != null) {
+      return localPublicationId === publicationId;
+    }
+    return localPublicationId == null && localService.name === service.name;
+  });
 };
 
 /** i18n key for a service's `healthStatus`. */
