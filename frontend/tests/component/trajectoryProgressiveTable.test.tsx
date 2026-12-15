@@ -394,6 +394,7 @@ it.each([
   async ({ opening, closing, marker }) => {
     const user = userEvent.setup();
     const literal = [
+      ...(opening === "<code>" ? ['print("</code>")', "# </code>"] : []),
       "# Literal heading",
       "**literal emphasis**",
       ...(marker === "~" ? ["", "| Example |", "| --- |", "| data |"] : []),

@@ -126,6 +126,25 @@ it("shows multiline model code in delta content and copies the original response
   expect(await navigator.clipboard.readText()).toBe(source);
 });
 
+it.each([
+  'print("</code>")',
+  "print('</code>')  # </code>",
+  'print("escaped \\" </code>")',
+  '# </code> with an unmatched "',
+  'text = """first\n</code>\nlast"""',
+  "text = r'''first\n</code>\nlast'''",
+  'text = "first\\\n</code>"',
+])("keeps Python data and comments inside the action for %s", (line) => {
+  const code = [line, "print(42)"].join("\n");
+  const text = `<code>\n${code}\n</code>\n\n# After action`;
+  renderNode({ output: body(JSON.stringify({ content: text })) });
+  const output = section("output");
+  expect(output.querySelector("pre code")?.textContent).toBe(code + "\n");
+  expect(
+    within(output).getByRole("heading", { name: "After action" })
+  ).toBeVisible();
+});
+
 it("preserves Markdown around model code and literal tags inside fenced examples", () => {
   const example = "<code>\nexample()\n</code>";
   const action = [

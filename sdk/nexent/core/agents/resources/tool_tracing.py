@@ -23,6 +23,17 @@ def active_tool_attributes():
     return _active_trace.get()[2]
 
 
+def record_tool_preview(manager, field, value):
+    """Only the smolagents business-tool wrapper opts into public payload previews."""
+    span = _active_trace.get()[0]
+    try:
+        if span is not None and span.is_recording() is True:
+            span.set_attributes(manager.tool_preview_attributes(field, value))
+    except Exception:
+        # A failed conversion must never publish raw data or interrupt the tool.
+        pass
+
+
 def binding_rejection(target, name, args, kwargs):
     """Observe invalid Python argument binding without validating values or calling a tool twice."""
     if not (inspect.ismethod(target) or inspect.isfunction(target)):

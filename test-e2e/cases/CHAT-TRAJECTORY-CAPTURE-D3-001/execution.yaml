@@ -21,6 +21,7 @@ acceptance_bindings:
   - test_capture_preparation_phases_survive_authorized_worker_and_cold_read
   AC-03:
   - test_capture_actual_configuration_sinks_and_full_safety
+  - test_capture_business_tool_previews_on_regular_otlp
   - test_capture_selected_exporter_faults_do_not_retry_business
   - test_capture_root_switch_keeps_directory_and_native_context
   - test_capture_parallel_tools_nested_output_and_full_local_body

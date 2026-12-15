@@ -59,6 +59,7 @@ def _wrap_tool_with_monitoring(tool_obj: Any, agent_name: str, observer=None, *,
     def monitored_span(target, args, kwargs):
         from nexent.core.agents.resources.tool_tracing import (
             binding_rejection,
+            record_tool_preview,
             tool_execution_trace,
         )
         from nexent.monitor.local_content import local_capture_enabled
@@ -93,10 +94,11 @@ def _wrap_tool_with_monitoring(tool_obj: Any, agent_name: str, observer=None, *,
                 with monitoring_manager.trace_retriever_call(tool_name, agent_name, tool_input):
                     yield
             else:
+                record_tool_preview(monitoring_manager, "input", tool_input)
                 yield
 
     def set_monitored_output(result: Any) -> None:
-        from nexent.core.agents.resources.tool_tracing import record_returned_tool
+        from nexent.core.agents.resources.tool_tracing import record_returned_tool, record_tool_preview
 
         if is_retriever_tool:
             from nexent.monitor.local_content import local_capture_enabled
@@ -104,6 +106,8 @@ def _wrap_tool_with_monitoring(tool_obj: Any, agent_name: str, observer=None, *,
             monitoring_manager.set_retriever_output(result)
             if retriever_only or not local_capture_enabled(monitoring_manager):
                 return
+        else:
+            record_tool_preview(monitoring_manager, "output", result)
         if not record_returned_tool(result) and not is_retriever_tool:
             monitoring_manager.set_tool_output(result)
 

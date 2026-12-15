@@ -100,12 +100,13 @@ def archive(tmp_path, monkeypatch):
     assert not root.exists()
 
 
-def _failed_preparation(snapshot):
+def _failed_preparation(snapshot, expected_run_id):
     root, step = snapshot["nodes"]
     assert root["id"] == snapshot["root_node_id"] and root["parent_id"] is None
     assert step["kind"] == "phase" and step["name"] == "agent.before_first_call"
     assert step["parent_id"] == root["id"] and step["status"] == root["status"] == "failed"
-    assert step["attributes"].get("nexent.agent_run_id") == root["attributes"].get("nexent.agent_run_id")
+    assert root["attributes"]["nexent.agent_run_id"] == expected_run_id
+    assert step["attributes"]["nexent.agent_run_id"] == expected_run_id
     for field in ("started_at", "finished_at", "duration_ms", "failure_reason"):
         assert step[field] == root[field]
     assert root["direct_child_count"] == 1 and step["direct_child_count"] == 0
@@ -157,12 +158,12 @@ def test_preparation_failures_publish_separate_readable_turns(archive, monkeypat
     admin = Actor("admin", OWNER.tenant_id, "OPS")
     reasons = ("First turn preparation failed (model_capacity_not_configured)",
                "Agent runtime preparation failed (AGENTOS_RESOURCE_UNSUPPORTED)")
-    for item, reason in zip(runs, reasons, strict=True):
+    for item, reason, expected_id in zip(runs, reasons, (job.reference.run_id, run.run_id), strict=True):
         assert item["business_status"] == "failed" and item["capture_state"] == "ready"
         assert item["publication_no"] is not None and item["confirmed_bytes"] > 0
         assert str(item["root_agent_id"]) == IDENTITY.root_agent_id
         detail = service.snapshot(admin, IDENTITY.conversation_id, item["trajectory_id"])
-        node = _failed_preparation(detail)
+        node = _failed_preparation(detail, expected_id)
         assert node["id"] == detail["root_node_id"] and node["parent_id"] is None
         assert node["kind"] == "agent" and node["status"] == "failed"
         assert node["failure_reason"] == reason
@@ -174,10 +175,11 @@ def test_preparation_failures_publish_separate_readable_turns(archive, monkeypat
 
 def test_worker_failure_before_first_model_call(archive, monkeypatch):
     directory, processor, registration = archive
+    run_id = uuid4().hex
     collection = Mock(side_effect=MCPConnectionTimeoutError(PRIVATE_DETAIL))
     monkeypatch.setattr(runner, "ManagedMCPToolCollection", collection)
     info = AgentRunInfo(
-        query="test", observer=MessageObserver(lang="zh"), stop_event=Event(),
+        query="test", observer=MessageObserver(lang="zh"), stop_event=Event(), workspace_run_id=run_id,
         agent_config=AgentConfig(name="worker", model_name="model", description="test", tools=[], agent_id=7),
         model_config_list=[], mcp_host=["https://example.invalid/mcp"], conversation_id=123, user_id="owner",
     )
@@ -202,7 +204,7 @@ def test_worker_failure_before_first_model_call(archive, monkeypatch):
     exported = export_conversation(service, admin, IDENTITY.conversation_id)
     imported, = import_archive(io.BytesIO(exported))["pages"]
     for snapshot in (online, imported["snapshot"]):
-        node = _failed_preparation(snapshot)
+        node = _failed_preparation(snapshot, run_id)
         assert node["kind"] == "agent" and node["status"] == "failed"
         assert "MCP" in node["failure_reason"] and "连接超时" in node["failure_reason"]
         assert node["model_call_count"] == node["tool_call_count"] == 0
@@ -244,10 +246,9 @@ def test_first_turn_context_window_diagnostic(archive, monkeypatch):
     exported = export_conversation(service, admin, IDENTITY.conversation_id)
     imported, = import_archive(io.BytesIO(exported))["pages"]
     for snapshot in (online, imported["snapshot"]):
-        node = _failed_preparation(snapshot)
+        node = _failed_preparation(snapshot, reference.run_id)
         assert node["kind"] == "agent" and node["status"] == "failed"
         assert node["model_call_count"] == node["tool_call_count"] == 0
-        assert node["attributes"]["nexent.agent_run_id"] == reference.run_id
         assert "上下文窗口过小" in node["failure_reason"] and "至少需要 2" in node["failure_reason"]
         assert "NoSafeInputCapacity" in node["failure_reason"]
     assert all(PRIVATE_DETAIL.encode() not in path.read_bytes() for path in directory.rglob("*.otlp.jsonl"))

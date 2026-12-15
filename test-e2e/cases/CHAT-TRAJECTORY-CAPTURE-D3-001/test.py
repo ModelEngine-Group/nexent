@@ -13,7 +13,8 @@ from typing import ClassVar
 
 import pytest
 from opentelemetry import trace
-from shared.trajectory_otlp import archived_requests, telemetry_receiver
+from shared.trajectory_otlp import archived_requests
+from shared.trajectory_otlp import telemetry_receiver as telemetry_receiver  # noqa: PLC0414 - Shared pytest fixture.
 from smolagents import Tool
 
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig, ToolConfig
@@ -627,6 +628,40 @@ def test_capture_actual_configuration_sinks_and_full_safety(runtime, telemetry_r
         local_root, = [s for s in runtime.spans() if attrs(s).get('nexent.trajectory.root')]
         remote_root, = [s for s in remote_spans if s.name == 'agent.run']
         assert (local_root['traceId'], local_root['spanId']) == (remote_root.trace_id.hex(), remote_root.span_id.hex())
+
+
+@pytest.mark.parametrize("mode", ["summary", "full", "metrics"])
+def test_capture_business_tool_previews_on_regular_otlp(runtime, telemetry_receiver, tmp_path, mode):
+    from tempfile import TemporaryDirectory
+
+    runtime.configure("otlp", telemetry_receiver.endpoint, content_mode=mode, capture_local_traces=True)
+
+    def reply(request, number, emit):
+        emit('<code>list_directory(directory_path=".")</code>' if number == 1 else "<final_answer>done</final_answer>")
+        emit(done=True)
+
+    with TemporaryDirectory(dir=tmp_path) as work:
+        config = AgentConfig(name="root", description="Controlled Agent", model_name="model", max_steps=2,
+                             tools=[ToolConfig(class_name="ListDirectoryTool", name="list_directory",
+                                               source="local", params={"init_path": work})])
+        with runtime.http(reply) as (base, requests):
+            info, _ = runtime.run(base, config=config)
+        assert info.attempt_outcome == "completed" and len(requests) == 2
+    assert not Path(work).exists()
+    runtime.flush_remote()
+    remote, = [span for _, message in telemetry_receiver.requests for resource in message.resource_spans
+               for scope in resource.scope_spans for span in scope.spans if span.name == "agent.tool.list_directory"]
+    local, = [s for s in portable_spans(runtime) if attrs(s).get("tool.name") == "list_directory"]
+    assert remote.span_id.hex() == local["spanId"]
+    preview = {item.key: item.value.string_value for item in remote.attributes}
+    assert not any(key.startswith("nexent.local.") for key in preview)
+    for key in ("input.value", "output.value"):
+        original = attrs(local)[key]
+        assert len(original) > 32
+        if mode == "metrics":
+            assert not preview.get(key)
+        else:
+            assert preview[key] == original[:32] + "...[truncated]"
 
 
 @pytest.mark.parametrize('failed_sink', ['remote', 'local'])

@@ -470,10 +470,14 @@ def build_nodes(
             failure_reason = _failure_reason(kind, attrs, span)
             if failure_reason is not None:
                 node["failure_reason"] = failure_reason
-            if kind == "tool" or (kind == "agent" and attrs.get("nexent.preparation.failure_reason")):
+            if kind in ("agent", "tool"):
                 run_id = attrs.get("nexent.agentos.run_id" if kind == "tool" else "nexent.agent_run_id")
                 if isinstance(run_id, str) and re.fullmatch(RUN_ID_PATTERN, run_id):
-                    node["attributes"]["nexent.agent_run_id"] = str(run_id)
+                    if kind == "tool" or attrs.get("nexent.preparation.failure_reason"):
+                        node["attributes"]["nexent.agent_run_id"] = str(run_id)
+                    elif attrs.get("nexent.agent.failure_reason"):
+                        # Only the complete subtree can confirm a failure before the first call.
+                        node["_worker_run_id"] = str(run_id)
         if kind == "phase" and span.get("name") == "memory.prepare":
             if attrs.get("agent.name"):
                 node["attributes"]["agent.name"] = str(attrs["agent.name"])
@@ -572,6 +576,9 @@ def build_nodes(
         node.update(_models=models, _tools=tools, _executors=executors, _totals=totals, _known=known)
         node["direct_child_count"] = len(children[identity])
         if node["kind"] == "agent":
+            worker_id = node.pop("_worker_run_id", None)
+            if worker_id and subtree_complete and not node["parent_id"] and not models and not tools:
+                node["attributes"]["nexent.agent_run_id"] = worker_id
             node["model_call_count"] = models if subtree_complete else None
             node["tool_call_count"] = tools if subtree_complete else None
             node["business_tool_call_count"] = tools - executors if subtree_complete else None

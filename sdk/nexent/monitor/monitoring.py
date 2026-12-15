@@ -1413,7 +1413,7 @@ class MonitoringManager:
             "keys": keys,
         }
 
-    def _trace_payload_attributes(self, prefix: str, value: Any) -> Dict[str, Any]:
+    def _trace_payload_attributes(self, prefix: str, value: Any, *, include_local: bool = True) -> Dict[str, Any]:
         summary = self._trace_payload_summary(value)
         attrs: Dict[str, Any] = {
             f"{prefix}.type": summary["type"],
@@ -1429,7 +1429,7 @@ class MonitoringManager:
                 summary["keys"],
                 ensure_ascii=False,
             )
-        if local_capture_configured(self._config):
+        if include_local and local_capture_configured(self._config):
             slot = "output" if prefix.endswith("output") else "input" if prefix.endswith("input") else None
             if slot:
                 from .local_content import safe_local_content
@@ -1439,6 +1439,22 @@ class MonitoringManager:
                 except (ValueError, TypeError, RecursionError):
                     attrs["nexent.trajectory.gap"] = True
                     attrs[f"nexent.availability.{slot}"] = "serialization_failed"
+        return attrs
+
+    def tool_preview_attributes(self, field: str, value: Any) -> Dict[str, Any]:
+        """Build bounded public attributes independently of private trajectory bodies."""
+        from .local_content import local_content_value
+
+        config = self._config
+        if not config or not config.export_traces or config.provider == "local_file":
+            return {}
+        prefix = f"agent.tool.{field}"
+        safe = local_content_value(value, redact_json_strings=True)
+        attrs = self._trace_payload_attributes(prefix, safe, include_local=False)
+        preview = attrs.get(f"{prefix}.preview", "")
+        attrs[prefix] = attrs[f"{field}.value"] = preview
+        if field == "input":
+            attrs["tool.parameters"] = preview
         return attrs
 
     def _trace_payload_preview(self, value: Any) -> str:

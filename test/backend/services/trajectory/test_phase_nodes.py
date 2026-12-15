@@ -225,6 +225,35 @@ def test_pre_call_never_guesses_a_missing_or_inconsistent_boundary(complete, sta
     assert [node["name"] for node in nodes] == ["agent.run", "first"]
 
 
+@pytest.mark.parametrize("run_id", ["a" * 32, "bad-id", "a" * 32 + "\n", None])
+def test_worker_failure_keeps_only_valid_run_id_on_both_startup_nodes(run_id):
+    root = _timed("agent.run", "AGENT", 1000, 1100, None, **{
+        "nexent.business_status": "failed", "nexent.agent.failure_reason": "MCP connection timeout",
+        **({"nexent.agent_run_id": run_id} if run_id is not None else {}),
+    })
+    nodes, _, _ = build_nodes(request(root), conversation_id="123")
+    assert [node["name"] for node in nodes] == ["agent.run", "agent.before_first_call"]
+    for node in nodes:
+        assert node["failure_reason"] == "MCP connection timeout"
+        if run_id == "a" * 32:
+            assert node["attributes"]["nexent.agent_run_id"] == run_id
+        else:
+            assert "nexent.agent_run_id" not in node["attributes"]
+
+
+@pytest.mark.parametrize("case", ["late", "incomplete", "cancelled", "child"])
+def test_worker_run_id_is_scoped_to_confirmed_startup_failure(case):
+    attrs = {"nexent.business_status": "cancelled" if case == "cancelled" else "failed",
+             "nexent.agent.failure_reason": "worker error", "nexent.agent_run_id": "a" * 32}
+    records = [_timed("agent.run", "AGENT", 1000, 1100, None, **({} if case == "child" else attrs))]
+    if case == "late":
+        records.append(_timed("model", "LLM", 1010, 1090, "agent.run"))
+    if case == "child":
+        records.append(_timed("child", "AGENT", 1010, 1090, "agent.run", **attrs))
+    nodes, _, _ = build_nodes(request(*records), conversation_id="123", complete=case != "incomplete")
+    assert all("nexent.agent_run_id" not in n["attributes"] and "_worker_run_id" not in n for n in nodes)
+
+
 def test_pre_call_skips_wall_clock_jump_and_duplicate_phase():
     root = _timed("agent.run", "AGENT", 1000, 2000, None, **{"nexent.duration_ms": 10})
     first = _timed("first", "LLM", 1500, 1600, "agent.run")

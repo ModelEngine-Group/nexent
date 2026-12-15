@@ -71,6 +71,37 @@ const modelCodeOpen = /^ {0,3}<code>/;
 const modelCodeClose = "</code>";
 const markdownLines = /[^\n\r]*(?:\r\n|\n|\r)|[^\n\r]+$/g;
 
+// Keep paging and rendering on the same Python boundary, including partial input.
+function modelCodeEnd(lines: string[], start: number) {
+  let quote = "";
+  let offset = 0;
+  for (let end = start; end < lines.length; end++) {
+    const line = lines[end];
+    for (let i = 0; i < line.length; i++) {
+      const char = line[i];
+      if (quote) {
+        if (char === "\\") {
+          i += line.startsWith("\r\n", i + 1) ? 2 : 1;
+        } else if (line.startsWith(quote, i)) {
+          i += quote.length - 1;
+          quote = "";
+        } else if (quote.length === 1 && (char === "\n" || char === "\r")) {
+          quote = "";
+        }
+      } else if (char === "#") {
+        break;
+      } else if (char === '"' || char === "'") {
+        quote = line.startsWith(char.repeat(3), i) ? char.repeat(3) : char;
+        i += quote.length - 1;
+      } else if (line.startsWith(modelCodeClose, i)) {
+        return { end, close: offset + i };
+      }
+    }
+    offset += line.length;
+  }
+  return { end: lines.length - 1, close: -1 };
+}
+
 function* fencedBlocks(lines: string[]) {
   const containers: Container[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -78,9 +109,9 @@ function* fencedBlocks(lines: string[]) {
     let line = current.line;
     containers.length = current.depth;
     if (!containers.length && modelCodeOpen.test(line)) {
-      const start = i;
-      while (!lines[i].includes(modelCodeClose) && i + 1 < lines.length) i++;
-      yield { start, end: i, modelCode: true };
+      const { end, close } = modelCodeEnd(lines, i);
+      yield { start: i, end, close };
+      i = end;
       continue;
     }
     let prefix;
@@ -103,7 +134,7 @@ function* fencedBlocks(lines: string[]) {
       );
       if (closing?.[1].startsWith(opening[1])) break;
     }
-    yield { start, end: i, modelCode: false };
+    yield { start, end: i, close: undefined };
   }
 }
 
@@ -112,17 +143,12 @@ function* fencedBlocks(lines: string[]) {
 export function formatModelCodeBlocks(text: string): string {
   if (!text.includes("<code>")) return text;
   const lines: string[] = text.match(markdownLines) ?? [];
-  for (const { start, end, modelCode } of fencedBlocks(lines)) {
-    if (!modelCode) continue;
-    const block = lines
-      .slice(start, end + 1)
-      .join("")
-      .replace(modelCodeOpen, "");
-    const close = block.indexOf(modelCodeClose);
-    const code = (close < 0 ? block : block.slice(0, close)).replace(
-      /^(?:\r\n|[\r\n])/,
-      ""
-    );
+  for (const { start, end, close } of fencedBlocks(lines)) {
+    if (close === undefined) continue;
+    const block = lines.slice(start, end + 1).join("");
+    const code = (close < 0 ? block : block.slice(0, close))
+      .replace(modelCodeOpen, "")
+      .replace(/^(?:\r\n|[\r\n])/, "");
     // Use a fence longer than any possible closing fence in the code itself.
     let fence = "~~~";
     for (const [, run] of code.matchAll(/^ {0,3}(~{3,})[ \t]*$/gm)) {
