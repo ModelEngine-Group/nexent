@@ -21,7 +21,10 @@ async def test_repository_import_passes_identity_to_typed_importer(with_skills, 
         "mcp_info": [],
         "skills": [{"skill_name": "helper", "skill_zip_base64": "payload"}] if with_skills else [],
     }
-    record = {**_repository_record(agent_repository_id=42), "agent_info_json": snapshot}
+    record = {
+        **_repository_record(agent_repository_id=42, status="shared"),
+        "agent_info_json": snapshot,
+    }
 
     async def typed_import(*args, **kwargs):
         identity = args[2] if with_skills else args[1]

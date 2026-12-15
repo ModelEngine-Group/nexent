@@ -7,6 +7,7 @@ import {
   useLocalRuntime,
   type AssistantRuntime,
   type ChatModelAdapter,
+  type ExportedMessageRepository,
 } from "@assistant-ui/react";
 import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-adapter";
 import log from "@/lib/logger";
@@ -22,6 +23,10 @@ export function createVersionCompareAdapter(
       }
       const run = remoteChatModelAdapter.run({
         ...options,
+        context: {
+          ...options.context,
+          config: { ...options.context.config, modelName: undefined },
+        },
         runConfig: {
           ...options.runConfig,
           custom: {
@@ -51,6 +56,17 @@ export function createVersionCompareAdapter(
         }
       })();
     },
+  };
+}
+
+function restoreMessageDates(repository: ExportedMessageRepository) {
+  // JSON serializes message dates as ISO strings, which thread.import leaves unchanged.
+  return {
+    ...repository,
+    messages: repository.messages.map(({ message, ...entry }) => ({
+      ...entry,
+      message: { ...message, createdAt: new Date(message.createdAt) },
+    })),
   };
 }
 
@@ -123,8 +139,8 @@ export function useVersionCompareRuntime({
       const stored = localStorage.getItem(storageKey);
       if (stored) {
         const session = JSON.parse(stored);
-        leftRuntime.thread.import(session.left);
-        rightRuntime.thread.import(session.right);
+        leftRuntime.thread.import(restoreMessageDates(session.left));
+        rightRuntime.thread.import(restoreMessageDates(session.right));
       }
     } catch (error) {
       resetCompareState();
@@ -173,7 +189,11 @@ export function useVersionCompareRuntime({
   ]);
 
   const runCompare = useCallback(
-    (question: string, modelId?: string, enablePlan = false) => {
+    (
+      question: string,
+      modelIds: { left?: string; right?: string },
+      enablePlan = false
+    ) => {
       const text = question.trim();
       if (
         !open ||
@@ -191,18 +211,21 @@ export function useVersionCompareRuntime({
         rightRuntime.thread.getState().isRunning
       )
         return false;
-      const runConfig = {
-        custom: {
-          modelId,
-          enablePlan,
-          modelPreferenceScope: leftRuntime.threads.getState().mainThreadId,
-        },
-      };
-      for (const runtime of [leftRuntime, rightRuntime]) {
+      const sides = [
+        { runtime: leftRuntime, modelId: modelIds.left },
+        { runtime: rightRuntime, modelId: modelIds.right },
+      ];
+      for (const { runtime, modelId } of sides) {
         runtime.thread.append({
           role: "user",
           content: [{ type: "text", text }],
-          runConfig,
+          runConfig: {
+            custom: {
+              ...(modelId !== undefined ? { modelId } : {}),
+              enablePlan,
+              modelPreferenceScope: runtime.threads.getState().mainThreadId,
+            },
+          },
         });
       }
       return true;

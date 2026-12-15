@@ -1967,7 +1967,7 @@ main_deploy() {
   # Prepare optional route fragments and TLS before starting the Web service.
   if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
     if ! mkdir -p "$ROOT_DIR/nginx/routes.d"; then
-      deployment_error "Failed to prepare the Nginx routes directory $ROOT_DIR/nginx/routes.d."
+      echo "Error: failed to create web route directory $ROOT_DIR/nginx/routes.d." >&2
       exit 1
     fi
     deployment_https_prepare || exit 1

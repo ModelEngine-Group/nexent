@@ -76,7 +76,6 @@ function Repository() {
     <McpSpace
       browser={browser}
       localServices={[]}
-      isAdmin={false}
       actions={null}
       onSelect={vi.fn()}
       onInstall={vi.fn()}
