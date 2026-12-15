@@ -131,6 +131,7 @@ domains:
     feature_id_patterns: []
 # Explicit exceptions outrank broad categories; ambiguous unmatched work stays unassigned.
 feature_overrides:
+  UX-FILE-PREVIEW-SWITCH: system
   NEXENT-SERVICE-REPLICAS: deployment
   AOS-MODEL: model
   AOS-TRANSPORT: runtime
