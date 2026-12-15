@@ -62,6 +62,9 @@ EOF
         printf '* * * * * { [ "$(cat /proc/1/comm)" = nginx ] && nexent-web-logrotate %s %s%s; } >>%s/nexent_web_crond.log 2>&1\n' \
             "$interval" "$log_dir" "${suffix:+ $suffix}" "$log_dir" >> "$runtime/cron/root"
     done
+    # Upstream containers may be recreated with a new address while Web keeps running.
+    printf '* * * * * { [ "$(cat /proc/1/comm)" = nginx ] && nexent-web-refresh-upstreams; } >>%s/nexent_web_crond.log 2>&1\n' \
+        "$log_dir" >> "$runtime/cron/root"
 }
 
 render_config() {
