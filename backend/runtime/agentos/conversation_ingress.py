@@ -37,6 +37,7 @@ from infrastructure.rdb.conversation_admission_state import PreparedTurn, reject
 from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavailable, release_workbench_debug_grant
 from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
+from runtime.agentos.capacity import runtime_capacity_code, runtime_capacity_response
 from runtime.agentos.conversation_confirmation import confirm_conversation
 from runtime.agentos.conversation_preparation import prepare_conversation
 from runtime.agentos.conversation_projection import project_conversation
@@ -56,11 +57,14 @@ async def sign_outputs(task, artifacts):
     )
 
 
-async def _reject_turn(reference, actor):
+async def _reject_turn(reference, actor, *, error_code=None):
+    options = {"lane": "control-io"}
+    if error_code is not None:
+        options = {"lane": "run-finalization", "error_code": error_code}
     try:
         await run_blocking(
             "agentos-reject-prepared-turn", reject_unconfirmed_turn, reference, actor.user_id, actor.tenant_id,
-            lane="control-io", owner="runtime",
+            owner="runtime", **options,
         )
     except (AdmissionScopeError, SQLAlchemyError, ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
         logger.warning("Deferred rejected conversation cleanup run_id=%s error=%s",
@@ -81,11 +85,9 @@ async def admit_staged_conversation(staged, actor: ServicePrincipal) -> Prepared
     reference = AgentRunReference(conversation_id=snapshot.conversation_id, run_id=snapshot.run_id)
     try:
         admitted = await start_prepared_run(snapshot, actor)
-    except (AgentRunConcurrencyExceededError, ThreadCapacityExceeded, ThreadQueueTimedOut):
-        await _reject_turn(reference, actor)
-        return JSONResponse({
-            "code": "RUNTIME_CAPACITY_FULL", "message": "Agent runtime is at capacity.", "retryable": True,
-        }, status_code=429, headers={"Retry-After": "1", "X-AgentOS-Run-ID": reference.run_id})
+    except (AgentRunConcurrencyExceededError, ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+        await _reject_turn(reference, actor, error_code=runtime_capacity_code(exc))
+        return runtime_capacity_response(exc, run_id=reference.run_id)
     except HTTPException as exc:
         code = exc.detail.get("code") if isinstance(exc.detail, dict) else None
         if exc.status_code in {400, 401, 403, 404, 409, 413, 422, 429} or (
@@ -100,7 +102,10 @@ async def admit_staged_conversation(staged, actor: ServicePrincipal) -> Prepared
     if admitted != reference:
         raise RuntimeServiceUnavailableError("Runtime admitted a different conversation run")
 
-    confirmed = await confirm_conversation(reference, actor)
+    try:
+        confirmed = await confirm_conversation(reference, actor)
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+        return runtime_capacity_response(exc, run_id=reference.run_id)
     if confirmed.reference != reference:
         raise RuntimeServiceUnavailableError("Confirmed a different conversation run")
 
@@ -116,7 +121,10 @@ async def open_staged_conversation(
     reference = confirmed.reference
     snapshot = staged.snapshot
     cursor = AgentResume(**reference.model_dump())
-    upstream = await resume_run(cursor, actor)
+    try:
+        upstream = await resume_run(cursor, actor)
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+        return runtime_capacity_response(exc, run_id=reference.run_id)
 
     response = present_public_resume(
         upstream, cursor, actor.user_id, on_terminal=partial(project_conversation, reference, actor), created=staged.created,

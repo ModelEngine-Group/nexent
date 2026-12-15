@@ -13,6 +13,7 @@ import {
   isAidpNameConflictError,
 } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { getAidpDownloadFilename } from "@/ext_components/aidp/shared/utils/aidpDownloadFilename";
+import { useUploadCenter } from "@/hooks/upload/useUploadCenter";
 import { ApiError } from "@/services/api";
 import log from "@/lib/logger";
 import type { AidpFolderNodeTarget } from "@/ext_components/aidp/pages/knowledge-files/components/AidpFolderTree";
@@ -40,6 +41,7 @@ export const useAidpFileActions = (
   knowledgeBase: AidpKnowledgeFilesPanelProps["knowledgeBase"],
   canEdit: boolean
 ) => {
+  const { store: uploadStore } = useUploadCenter();
   const {
     t,
     i18n,
@@ -157,20 +159,12 @@ export const useAidpFileActions = (
   const deleteFolderMutation = useMutation({
     mutationFn: (folderPath: string) =>
       aidpKnowledgeService.deleteFolder(knowledgeBase.kds_id, folderPath),
+    onSuccess: (_, path) =>
+      uploadStore.updateDirectory(knowledgeBase.kds_id, path),
   });
   const createFolderMutation = useMutation({
-    mutationFn: ({
-      parentPath,
-      name,
-    }: {
-      parentPath: string;
-      name: string;
-    }) =>
-      aidpKnowledgeService.createFolder(
-        knowledgeBase.kds_id,
-        parentPath,
-        name
-      ),
+    mutationFn: ({ parentPath, name }: { parentPath: string; name: string }) =>
+      aidpKnowledgeService.createFolder(knowledgeBase.kds_id, parentPath, name),
   });
   const renameFolderMutation = useMutation({
     mutationFn: ({
@@ -187,6 +181,12 @@ export const useAidpFileActions = (
         parentPath,
         name,
         newName
+      ),
+    onSuccess: (result, { parentPath, name, newName }) =>
+      uploadStore.updateDirectory(
+        knowledgeBase.kds_id,
+        joinFolderPath(parentPath, name),
+        result.folder_path || joinFolderPath(parentPath, newName)
       ),
   });
   const moveFolderMutation = useMutation({
@@ -208,14 +208,16 @@ export const useAidpFileActions = (
         targetFolder,
         mergeOnConflict
       ),
+    onSuccess: (result, { parentPath, name, targetFolder }) =>
+      uploadStore.updateDirectory(
+        knowledgeBase.kds_id,
+        joinFolderPath(parentPath, name),
+        result.folder_path || joinFolderPath(targetFolder, name)
+      ),
   });
   const renameFileMutation = useMutation({
     mutationFn: ({ fileUuid, name }: { fileUuid: string; name: string }) =>
-      aidpKnowledgeService.renameFile(
-        knowledgeBase.kds_id,
-        fileUuid,
-        name
-      ),
+      aidpKnowledgeService.renameFile(knowledgeBase.kds_id, fileUuid, name),
   });
 
   const performFileMove = useCallback(
@@ -936,7 +938,6 @@ export const useAidpFileActions = (
     },
     [fileRenameTarget, knowledgeBase.kds_id, message, refreshAll, t]
   );
-
 
   return {
     performFileMove,

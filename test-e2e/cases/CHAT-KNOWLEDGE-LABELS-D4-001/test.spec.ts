@@ -112,7 +112,7 @@ journey("CHAT-KNOWLEDGE-LABELS-D4-001", async ({ page, contract }) => {
         },
       }),
   );
-  await page.route(/\/api\/conversation\/(81|82|91|92|93)$/, (route) => {
+  await page.route(/\/api\/conversation\/(81|82|91|92|93)(?:\?|$)/, (route) => {
     const id = Number(
       new URL(route.request().url()).pathname.split("/").at(-1),
     );

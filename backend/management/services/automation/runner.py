@@ -289,7 +289,7 @@ class AgentAutomationRunner:
             snapshot = await prepare_conversation_snapshot(
                 agent_request, reference, run["user_id"], run["tenant_id"],
                 current_user_message_id=turn["user_message_id"], owned_conversation=conversation,
-                workbench=workbench,
+                workbench=workbench, automation_execution=True,
             )
         except WorkbenchError as exc:
             return self._fail_run(run, task, exc.code, f"Workbench execution setup failed: {exc.code}.")

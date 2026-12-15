@@ -20,11 +20,12 @@ const pages = collectPages(root);
 const patterns = pagePatterns(pages, BASE_PATH);
 const localized = new RegExp(patterns.localized);
 const unlocalized = new RegExp(patterns.unlocalized);
+const notFound = new RegExp(patterns.not_found);
 const gateway = process.env.HTTP_BACKEND || "http://localhost:5013";
 const minio = process.env.MINIO_ENDPOINT || "http://localhost:9010";
 const proxy = createViteProxy(BASE_PATH, gateway, minio);
 
-function requestMiddleware(req, res, next, previewIndex) {
+async function requestMiddleware(req, res, next, renderNotFound, previewIndex) {
   const { pathname, search } = new URL(req.url || "/", "http://localhost");
   if (pathname === BASE_PATH + "/api/frontend-config") {
     res.setHeader("Content-Type", "application/json");
@@ -54,6 +55,18 @@ function requestMiddleware(req, res, next, previewIndex) {
           BASE_PATH + "/" + locale + pathname.slice(BASE_PATH.length) + search,
       });
       res.end();
+      return;
+    } else if (notFound.test(pathname)) {
+      try {
+        const html = await renderNotFound();
+        res.writeHead(404, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-cache",
+        });
+        res.end(req.method === "HEAD" ? undefined : html);
+      } catch (error) {
+        next(error);
+      }
       return;
     }
   }
@@ -122,8 +135,11 @@ export default defineConfig(({ command }) => ({
         });
       },
       configureServer(server) {
+        const index = readFileSync(resolve(root, "index.html"), "utf8");
         server.middlewares.use((req, res, next) =>
-          requestMiddleware(req, res, next)
+          requestMiddleware(req, res, next, () =>
+            server.transformIndexHtml(BASE_PATH + "/index.html", index)
+          )
         );
       },
       configurePreviewServer(server) {
@@ -135,7 +151,7 @@ export default defineConfig(({ command }) => ({
           `<base data-nexent-base href="${BASE_PATH}/"`
         );
         server.middlewares.use((req, res, next) =>
-          requestMiddleware(req, res, next, index)
+          requestMiddleware(req, res, next, () => index, index)
         );
       },
     },

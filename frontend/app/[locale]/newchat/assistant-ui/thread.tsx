@@ -13,11 +13,15 @@ import type { SourceAttributes } from "@/types/source";
 import {
   createElement,
   useCallback,
+  useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type FC,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from "react";
 import type { CompleteAttachment } from "@assistant-ui/react";
 import { useTranslation } from "react-i18next";
@@ -53,12 +57,15 @@ import {
 import {
   ActionBarMorePrimitive,
   ActionBarPrimitive,
+  AssistantRuntimeProvider,
   AuiIf,
   ErrorPrimitive,
   MessagePrimitive,
   ThreadPrimitive,
+  type ThreadMessage,
   useAui,
   useAuiState,
+  useLocalRuntime,
 } from "@assistant-ui/react";
 import { SourcesPanel } from "../ui/sources-panel";
 import { ConversationArtifactsPanel } from "../ui/artifacts-panel";
@@ -80,6 +87,14 @@ import {
 import { MessageAnnotationBubble } from "./message-annotation-bubble";
 import { MessageAnnotationCards } from "./message-annotation-cards";
 import { ViewportScrollRescue } from "./viewport-scroll-rescue";
+import { OlderConversationHistory } from "./older-conversation-history";
+import {
+  QuestionReplyPreview,
+  useConversationQuestionDirectory,
+  useQuestionHistoryWindow,
+  type HistoryWindowDirection,
+} from "./conversation-question-directory";
+import { RemoteConversationHistoryAdapter } from "../adapter/conversation-thread-list-adapter";
 import {
   createMessageAnnotation,
   MESSAGE_ANNOTATION_COMMENT_MAX,
@@ -89,6 +104,9 @@ import {
   type MessageAnnotationsControl,
 } from "../utils/message-annotations";
 import {
+  findMessageElement,
+  mergeQuestionDirectory,
+  questionDirectoryId,
   scrollThreadToMessage,
   useActiveQuestionId,
   useQuestionDirectory,
@@ -471,9 +489,17 @@ export const Thread: FC<ThreadProps> = ({
         message.error(t("chat.thread.branchConversationFailed"));
         return;
       }
+      const firstUser = messages.find((item) => item.role === "user");
+      const firstUserMessageId =
+        firstUser && /^[1-9]\d*$/.test(firstUser.id)
+          ? Number(firstUser.id)
+          : undefined;
       setIsBranching(true);
       conversationService
-        .branch(conversationId, turnIndex, assistantMessageId, answerIndex)
+        .branch(
+          conversationId, turnIndex, assistantMessageId, answerIndex,
+          firstUserMessageId
+        )
         .then(async (data) => {
           const newConversationId = Number(data?.conversation_id);
           if (!Number.isInteger(newConversationId) || newConversationId <= 0) {
@@ -924,17 +950,68 @@ const ThreadView: FC<ThreadViewProps> = ({
     [aui, t]
   );
 
-  // "Question directory": jump the viewport to the message with the clicked
-  // question. Navigation is safe in read-only and while a run is streaming.
+  const liveViewport = useRef<HTMLDivElement>(null);
+  const historicalViewport = useRef<HTMLDivElement>(null);
+  const returnToLatest = useRef(false);
+  const [jumpToLive, setJumpToLive] = useState<string | null>(null);
+  const directory = useConversationQuestionDirectory(visibleConversationId, questionDirectory);
+  const { selection: historyWindow, loading: historyLoading, failed: historyFailed, open: openHistoryWindow, close: closeHistoryWindow, paging: historyPaging } =
+    useQuestionHistoryWindow(visibleConversationId);
+  const returnFromHistory = () => {
+    if (historyWindow || historyLoading) returnToLatest.current = true;
+    closeHistoryWindow();
+  };
+  const historyRepository = useMemo(
+    () => historyWindow
+      ? RemoteConversationHistoryAdapter.projectWindow(historyWindow.detail, historyWindow.target)
+      : null,
+    [historyWindow]
+  );
+  const historicalMessages = useMemo(
+    () => historyRepository?.messages.map(({ message }) => message) ?? [],
+    [historyRepository]
+  );
+  const historicalQuestions = useQuestionDirectory(historicalMessages);
+  const directoryQuestions = useMemo(() => {
+    if (!historicalQuestions.length) return directory.questions;
+    const questionsById = new Map(directory.questions.map((question) => [questionDirectoryId(question), question]));
+    return mergeQuestionDirectory(questionsById, historicalQuestions);
+  }, [directory.questions, historicalQuestions]);
   const handleJumpToQuestion = useCallback((messageId: string) => {
-    if (!scrollThreadToMessage(messageId)) {
-      log.warn("[QuestionDirectory] Jump target not found:", messageId);
+    if (liveViewport.current && findMessageElement(messageId, liveViewport.current)) {
+      closeHistoryWindow();
+      setJumpToLive(messageId);
+    } else if (
+      !historicalViewport.current ||
+      !scrollThreadToMessage(messageId, historicalViewport.current)
+    ) {
+      void openHistoryWindow(messageId);
     }
-  }, []);
+  }, [closeHistoryWindow, openHistoryWindow]);
+
+  useEffect(() => {
+    if (!historyWindow && jumpToLive && liveViewport.current) {
+      scrollThreadToMessage(jumpToLive, liveViewport.current);
+      setJumpToLive(null);
+    }
+  }, [historyWindow, jumpToLive]);
+
+  useLayoutEffect(() => {
+    const viewport = liveViewport.current;
+    if (historyWindow || !returnToLatest.current || !viewport) return;
+    returnToLatest.current = false;
+    viewport.scrollTop = viewport.scrollHeight;
+  }, [historyWindow, historyLoading]);
 
   // Question the viewport is currently scrolled to; highlights the matching
   // directory row so long conversations show "where am I" at a glance.
-  const activeQuestionId = useActiveQuestionId(questionDirectory);
+  const activeQuestionId = useActiveQuestionId(questionDirectory, liveViewport);
+  const activeHistoricalQuestionId = useActiveQuestionId(historicalQuestions, historicalViewport);
+  const historicalQuestionId = activeHistoricalQuestionId ?? historyWindow?.target;
+  const historicalRailId = historicalQuestionId
+    ? directoryQuestions.find((question) => question.serverMessageId === historicalQuestionId)
+        ?.messageId ?? historicalQuestionId
+    : null;
   const contentThreadId = useAuiState((state) => state.threads.mainThreadId);
 
   return (
@@ -953,7 +1030,7 @@ const ThreadView: FC<ThreadViewProps> = ({
       <div
         className={cn(
           "relative flex h-full min-w-0 flex-1 flex-col",
-          questionDirectory.length > 0 && "pl-8",
+          (directory.questions.length > 0 || directory.paging?.failed) && "pl-12",
           newChatDesign && "relative [container-type:size]",
           workbenchLanding && "overflow-y-auto pb-[10vh] [container-type:size]"
         )}
@@ -1024,14 +1101,45 @@ const ThreadView: FC<ThreadViewProps> = ({
 
         <ConversationToolbar conversationId={visibleConversationId} />
         <QuestionDirectoryRail
-          questions={questionDirectory}
+          key={visibleConversationId ?? contentThreadId}
+          questions={directoryQuestions}
           onJump={handleJumpToQuestion}
-          activeMessageId={activeQuestionId}
+          activeMessageId={historyWindow ? historicalRailId : activeQuestionId}
+          paging={directory.paging}
+          renderReply={(question) => {
+            const replyId = questionDirectoryId(question);
+            return visibleConversationId != null && /^[1-9]\d*$/.test(replyId) ? (
+              <QuestionReplyPreview
+                conversationId={visibleConversationId}
+                messageId={Number(replyId)}
+              />
+            ) : null;
+          }}
         />
 
+        {(historyLoading || historyFailed) && (
+          <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2 px-4 py-2">
+            {historyLoading && <span role="status">{t("chat.questions.loadingWindow")}</span>}
+            {historyFailed && <span role="alert">{t("chat.questions.windowFailed")}</span>}
+          </div>
+        )}
+        {historyWindow && historyRepository && (
+          <HistoricalQuestionWindow
+            key={historyWindow.target}
+            agent={agent}
+            conversationId={historyWindow.conversationId}
+            repository={historyRepository}
+            target={historyWindow.target}
+            viewport={historicalViewport}
+            paging={historyPaging}
+          />
+        )}
         <ThreadPrimitive.Viewport
+          ref={liveViewport}
+          data-conversation-history-viewport=""
           className={cn(
             "mx-auto flex min-h-0 min-w-0 w-full max-w-4xl flex-1 flex-col overflow-x-hidden overflow-y-auto",
+            historyWindow && "!hidden",
             variant === "embedded" ? "px-4 py-4" : "px-8 py-6",
             newChatDesign && "relative !max-w-[922px] !px-4 !py-0",
             newChatDesign && !hasMessages && "!max-w-none",
@@ -1051,6 +1159,13 @@ const ThreadView: FC<ThreadViewProps> = ({
           {/* Re-implements the auto-scroll triggers that the legacy runtime
               fails to deliver (run start / history load / streaming follow). */}
           <ViewportScrollRescue />
+          {visibleConversationId && !isShareMode && (
+            <OlderConversationHistory
+              key={contentThreadId}
+              conversationId={String(visibleConversationId)}
+              suspended={Boolean(historyWindow)}
+            />
+          )}
           {workbenchLanding && (
             <div
               aria-hidden
@@ -1101,6 +1216,12 @@ const ThreadView: FC<ThreadViewProps> = ({
           {interactionContent}
         </ThreadPrimitive.Viewport>
 
+        {historyWindow && (
+          <div className="relative mx-auto flex w-full shrink-0 justify-center">
+            <ThreadScrollToBottom onReturn={returnFromHistory} />
+          </div>
+        )}
+
         {isShareMode && (
           <ConversationShareFooter
             selectedCount={selectedShareMessageIds.size}
@@ -1123,7 +1244,7 @@ const ThreadView: FC<ThreadViewProps> = ({
                 "static shrink-0 max-w-[890px] gap-4 px-4 pb-6 pt-8 sm:px-8"
             )}
           >
-            {!newChatDesign && (!debugLayout || hasMessages) && (
+            {hasMessages && !historyWindow && (
               <ThreadScrollToBottom />
             )}
             {!hasMessages &&
@@ -1137,6 +1258,7 @@ const ThreadView: FC<ThreadViewProps> = ({
               ))}
             <Composer
               conversationId={modelPreferenceConversationId}
+              onSendSubmitting={historyWindow || historyLoading ? returnFromHistory : undefined}
               inputTools={inputTools}
               knowledgeAgent={
                 onKnowledgeScopeChange &&
@@ -1214,7 +1336,7 @@ const ThreadView: FC<ThreadViewProps> = ({
       {/* Mounted only while quotable so the bubble state resets whenever the
           thread turns read-only, enters share mode, or switches to a preview
           layout. */}
-      {annotationsEnabled ? (
+      {annotationsEnabled && !historyWindow ? (
         <MessageAnnotationBubble
           enabled
           onAdd={messageAnnotations.addAnnotation}
@@ -1223,6 +1345,134 @@ const ThreadView: FC<ThreadViewProps> = ({
     </ThreadPrimitive.Root>
   );
 };
+
+const historicalWindowModel = {
+  run: async () => ({ content: [] }),
+};
+
+function HistoricalQuestionWindow({
+  agent,
+  conversationId,
+  repository,
+  target,
+  viewport,
+  paging,
+}: {
+  agent: Agent | PublishedAgent;
+  conversationId: number;
+  repository: ReturnType<typeof RemoteConversationHistoryAdapter.projectWindow>;
+  target: string;
+  viewport: RefObject<HTMLDivElement | null>;
+  paging: ReturnType<typeof useQuestionHistoryWindow>["paging"];
+}) {
+  const runtime = useLocalRuntime(historicalWindowModel);
+  const { t } = useTranslation();
+  const previousTop = useRef(0);
+  const anchor = useRef<{ id: string; top: number } | null>(null);
+
+  useLayoutEffect(() => {
+    runtime.thread.import(repository);
+  }, [repository, runtime]);
+
+  const savePosition = () => {
+    const scrollArea = viewport.current;
+    if (scrollArea) {
+      const top = scrollArea.getBoundingClientRect().top;
+      for (const message of scrollArea.querySelectorAll<HTMLElement>("[data-message-id]")) {
+        const bounds = message.getBoundingClientRect();
+        if (bounds.bottom > top && message.dataset.messageId) {
+          anchor.current = { id: message.dataset.messageId, top: bounds.top };
+          break;
+        }
+      }
+    }
+  };
+
+  const loadAtEdge = (scrollArea: HTMLDivElement, direction: HistoryWindowDirection) => {
+    if (paging.failed === direction || !paging[direction] || paging.loading) return;
+    const { scrollTop, scrollHeight, clientHeight } = scrollArea;
+    const distance = direction === "older" ? scrollTop : scrollHeight - clientHeight - scrollTop;
+    if (distance <= 32) void paging.load(direction, savePosition);
+  };
+  const renderLoad = (direction: HistoryWindowDirection) => {
+    if (!paging[direction]) return null;
+    const older = direction === "older";
+    return (
+      <div className="flex flex-col items-center gap-1 py-2">
+        <Button type="button" variant="ghost" size="sm" disabled={Boolean(paging.loading)}
+          onClick={() => void paging.load(direction, savePosition)}>
+          {t(paging.loading === direction
+            ? "common.loading"
+            : older ? "chatInterface.loadEarlier" : "chatInterface.loadNewer")}
+        </Button>
+        {paging.failed === direction && (
+          <p role="alert" className="text-sm text-muted-foreground">
+            {t(older ? "chatInterface.loadEarlierFailed" : "chatInterface.loadNewerFailed")}
+          </p>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <ThreadPrimitive.Root className="mx-auto flex min-h-0 w-full max-w-4xl flex-1">
+        <ThreadPrimitive.Viewport
+          ref={viewport}
+          data-conversation-question-window=""
+          className="min-h-0 w-full overflow-y-auto overscroll-contain px-4 py-2 [overflow-anchor:none]"
+          autoScroll={false}
+          scrollToBottomOnInitialize={false}
+          scrollToBottomOnThreadSwitch={false}
+          onScroll={(event) => {
+            const scrollArea = event.currentTarget;
+            const top = scrollArea.scrollTop;
+            const previous = previousTop.current;
+            previousTop.current = top;
+            if (top !== previous) loadAtEdge(scrollArea, top < previous ? "older" : "newer");
+          }}
+          onWheel={(event) => {
+            if (event.deltaY) loadAtEdge(event.currentTarget, event.deltaY < 0 ? "older" : "newer");
+          }}
+        >
+          <PositionHistoricalQuestion viewport={viewport} target={target} anchor={anchor} previousTop={previousTop} />
+          {renderLoad("older")}
+          <ThreadMessages agent={agent} conversationId={conversationId} readOnly />
+          {renderLoad("newer")}
+        </ThreadPrimitive.Viewport>
+      </ThreadPrimitive.Root>
+    </AssistantRuntimeProvider>
+  );
+}
+
+function PositionHistoricalQuestion({
+  viewport,
+  target,
+  anchor,
+  previousTop,
+}: {
+  viewport: RefObject<HTMLDivElement | null>;
+  target: string;
+  anchor: RefObject<{ id: string; top: number } | null>;
+  previousTop: RefObject<number>;
+}) {
+  const messages = useAuiState((state) => state.thread.messages);
+  const positioned = useRef(false);
+  useLayoutEffect(() => {
+    const scrollArea = viewport.current;
+    if (!scrollArea || !messages.length) return;
+    const position = anchor.current;
+    if (!position && positioned.current) return;
+    anchor.current = null;
+    const question = findMessageElement(position?.id ?? target, scrollArea);
+    if (!question) return;
+    const top = position?.top ?? scrollArea.getBoundingClientRect().top + 16;
+    scrollArea.scrollTop += question.getBoundingClientRect().top - top;
+    previousTop.current = scrollArea.scrollTop;
+    positioned.current = true;
+  }, [anchor, messages, previousTop, target, viewport]);
+  return null;
+}
 
 export const ReadOnlyConversation: FC<{
   agent: Agent | PublishedAgent;
@@ -1272,7 +1522,7 @@ export const ReadOnlyConversation: FC<{
         <main
           className={cn(
             "relative flex min-w-0 flex-1 flex-col",
-            questionDirectory.length > 0 && "pl-8"
+            questionDirectory.length > 0 && "pl-12"
           )}
         >
           <header className="mx-auto flex w-full max-w-[922px] items-start justify-between gap-2 border-b px-4 py-4">
@@ -1436,18 +1686,24 @@ export const ThreadMessages: FC<{
   );
 };
 
-const ThreadScrollToBottom: FC = () => {
+const ThreadScrollToBottom: FC<{ onReturn?: () => void }> = ({ onReturn }) => {
   const { t } = useTranslation();
-
-  return (
-    <ThreadPrimitive.ScrollToBottom asChild>
-      <TooltipIconButton
-        tooltip={t("chat.thread.scrollToBottom")}
-        className="absolute -top-12 self-center rounded-full p-4"
-      >
-        <ArrowDownIcon />
-      </TooltipIconButton>
-    </ThreadPrimitive.ScrollToBottom>
+  const button = (
+    <TooltipIconButton
+      type="button"
+      tooltip={t("chat.thread.scrollToBottom")}
+      side="top"
+      onClick={onReturn}
+      className={cn(
+        "absolute z-10 self-center rounded-full border bg-background shadow-sm disabled:invisible",
+        onReturn ? "bottom-4" : "-top-12"
+      )}
+    >
+      <ArrowDownIcon />
+    </TooltipIconButton>
+  );
+  return onReturn ? button : (
+    <ThreadPrimitive.ScrollToBottom asChild>{button}</ThreadPrimitive.ScrollToBottom>
   );
 };
 
@@ -1538,20 +1794,18 @@ const AssistantCompletionIndicator: FC = () => {
   );
 };
 
-type DatabaseTimeMetadata = {
-  databaseCreateTime?: number;
-};
-
-const getDatabaseCreateTime = (metadata: unknown): number | undefined => {
-  if (!metadata || typeof metadata !== "object") return undefined;
-  const custom = (metadata as { custom?: DatabaseTimeMetadata }).custom;
-  return custom?.databaseCreateTime;
+const getMessageCreateTime = (
+  message: ThreadMessage | undefined
+): number | undefined => {
+  const databaseCreateTime = message?.metadata?.custom?.databaseCreateTime;
+  if (databaseCreateTime === null) return undefined;
+  return typeof databaseCreateTime === "number"
+    ? databaseCreateTime
+    : message?.createdAt?.getTime();
 };
 
 const MessageTimestamp: FC = () => {
-  const createTime = useAuiState((s) =>
-    getDatabaseCreateTime(s.message.metadata)
-  );
+  const createTime = useAuiState((s) => getMessageCreateTime(s.message));
   const displayTime = formatMessageTime(createTime);
 
   if (!displayTime) return null;
@@ -1568,14 +1822,10 @@ const MessageTimestamp: FC = () => {
 
 const MessageDateSeparator: FC = () => {
   const { i18n } = useTranslation();
-  const createTime = useAuiState((s) =>
-    getDatabaseCreateTime(s.message.metadata)
-  );
+  const createTime = useAuiState((s) => getMessageCreateTime(s.message));
   const previousCreateTime = useAuiState((s) => {
     if (s.message.index <= 0) return undefined;
-    return getDatabaseCreateTime(
-      s.thread.messages.at(s.message.index - 1)?.metadata
-    );
+    return getMessageCreateTime(s.thread.messages.at(s.message.index - 1));
   });
 
   if (!shouldShowDateSeparator(createTime, previousCreateTime)) return null;

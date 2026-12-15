@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-740-rows",
+  "revision": "generated-744-rows",
   "routes": [
     {
       "method": "GET",
@@ -454,6 +454,17 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/agent/automations/runs/{run_id}/result",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/automation/agent_automation.py",
+      "route_id": "route-1c4d492d91a2c423",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "DELETE",
       "path": "/api/agent/automations/{task_id}",
       "transport": "http",
@@ -581,6 +592,17 @@
       "target": "management",
       "source": "backend/management/api/agent/agent.py",
       "route_id": "route-617f5eb608363e0b",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/agent/collaborator_candidates",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/agent.py",
+      "route_id": "route-92270f4c2923ba2d",
       "credential_kinds": [
         "session"
       ]
@@ -2176,6 +2198,28 @@
       "target": "management",
       "source": "backend/management/api/conversation/conversation_management.py",
       "route_id": "route-1cfa509729cfba5f",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/conversation/{conversation_id}/questions",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/conversation/conversation_management.py",
+      "route_id": "route-0fc0fc31c3f092f0",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/conversation/{conversation_id}/questions/{message_id}/preview",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/conversation/conversation_management.py",
+      "route_id": "route-dd02acb8ed33ecb1",
       "credential_kinds": [
         "session"
       ]

@@ -211,7 +211,7 @@ async def open_creator_response(request, kind, actor, open_response):
         raise HTTPException(status_code=409, detail={"code": "CREATOR_RUN_ACTIVE"}) from exc
     except (RuntimeCapacityExceededError, RuntimeQueueTimeoutError) as exc:
         return JSONResponse(
-            status_code=429, content={"message": {"code": "RUNTIME_CAPACITY_EXCEEDED", "retryable": True}},
+            status_code=429, content={"message": {"code": exc.code, "message": str(exc), "retryable": True}},
             headers={"Retry-After": str(exc.retry_after_seconds)},
         )
     except (RuntimeCoordinationUnavailableError, RedisError):

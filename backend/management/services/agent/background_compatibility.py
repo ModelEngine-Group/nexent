@@ -48,7 +48,8 @@ async def _prepare(request, reference, actor):
     history = {"current_user_message_id": current} if type(current) is int else {}
     snapshot = await prepare_conversation_snapshot(
         request, reference, actor.user_id, actor.tenant_id, owned_conversation=conversation,
-        workbench=workbench, native_knowledge=knowledge, preserve_shared_reasoning=True, **history,
+        workbench=workbench, native_knowledge=knowledge, preserve_shared_reasoning=True,
+        automation_execution=True, **history,
     )
     if snapshot is None:
         return None

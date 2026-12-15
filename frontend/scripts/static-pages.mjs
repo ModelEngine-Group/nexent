@@ -37,6 +37,9 @@ export function pagePatterns(pages, basePath) {
   return {
     localized: prefix + "/(?:zh|en)" + suffix,
     unlocalized: prefix + suffix,
+    not_found:
+      prefix +
+      "/(?!(?:api|assets|locales|nb|node_modules|nexent/attachments)(?:/|$))(?:[^/.@][^/.]*/)*[^/.@][^/.]*/?$",
   };
 }
 

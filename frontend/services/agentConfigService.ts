@@ -13,7 +13,13 @@ import { fetchWithAuth, getAuthHeaders } from "@/lib/auth";
 import { convertParamType } from "@/lib/utils";
 import log from "@/lib/logger";
 import { extractFilenameFromContentDisposition } from "@/lib/downloadFilename";
-import type { Agent, AgentDiscoveryPage, AgentDiscoveryRequest, PublishedAgent } from "@/types/agentConfig";
+import type {
+  Agent,
+  AgentDiscoveryPage,
+  AgentDiscoveryRequest,
+  CollaboratorCandidate,
+  PublishedAgent,
+} from "@/types/agentConfig";
 import yaml from "js-yaml";
 import type { SkillFileNode } from "@/types/skill";
 import type { TagResourcePredicate } from "@/types/tagManagement";
@@ -474,6 +480,24 @@ export const fetchPublishedAgentList = async () => {
     };
   }
 };
+
+export async function fetchCollaboratorCandidates(
+  signal: AbortSignal
+): Promise<CollaboratorCandidate[]> {
+  const response = await fetchWithErrorHandling(
+    API_ENDPOINTS.agent.collaboratorCandidates,
+    { headers: getAuthHeaders(), signal }
+  );
+  const candidates: (Omit<CollaboratorCandidate, "id" | "version_name"> & {
+    agent_id: number;
+    version_name: string | null;
+  })[] = await response.json();
+  return candidates.map(({ agent_id, ...candidate }) => ({
+    ...candidate,
+    id: String(agent_id),
+    version_name: candidate.version_name ?? undefined,
+  }));
+}
 
 export async function fetchAgentDiscoveryPage(
   { tab, page, pageSize, search, agentIds }: AgentDiscoveryRequest,
@@ -1747,6 +1771,7 @@ export const updateSkill = async (
     group_ids?: number[];
     ingroup_permission?: "EDIT" | "READ_ONLY" | "PRIVATE";
     files?: Array<{ path: string; content: string }>;
+    deleted_files?: string[];
   },
   tenantId?: string | null
 ) => {
@@ -1766,6 +1791,8 @@ export const updateSkill = async (
     if (skillData.ingroup_permission !== undefined)
       requestBody.ingroup_permission = skillData.ingroup_permission;
     if (skillData.files !== undefined) requestBody.files = skillData.files;
+    if (skillData.deleted_files !== undefined)
+      requestBody.deleted_files = skillData.deleted_files;
 
     const url = tenantId
       ? `${API_ENDPOINTS.skills.update(skillName)}?tenant_id=${encodeURIComponent(tenantId)}`
@@ -1814,6 +1841,7 @@ export const updateSkillById = async (
     group_ids?: number[];
     ingroup_permission?: "EDIT" | "READ_ONLY" | "PRIVATE";
     files?: Array<{ path: string; content: string }>;
+    deleted_files?: string[];
   },
   tenantId?: string | null
 ) => {
@@ -1834,6 +1862,8 @@ export const updateSkillById = async (
     if (skillData.ingroup_permission !== undefined)
       requestBody.ingroup_permission = skillData.ingroup_permission;
     if (skillData.files !== undefined) requestBody.files = skillData.files;
+    if (skillData.deleted_files !== undefined)
+      requestBody.deleted_files = skillData.deleted_files;
 
     const url = tenantId
       ? `${API_ENDPOINTS.skills.updateById(skillId)}?tenant_id=${encodeURIComponent(tenantId)}`

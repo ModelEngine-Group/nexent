@@ -14,9 +14,9 @@ from management.api.agent import conversation_run
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status,headers,content", [
     (429, {"Retry-After": "1", "content-type": "application/json"},
-     b'{"code":"RUNTIME_CAPACITY_FULL","message":"Agent runtime is at capacity.","retryable":true}'),
+     b'{"code":"THREAD_POOL_CAPACITY_FULL","message":"The thread pool is at capacity.","retryable":true}'),
     (429, {"Retry-After": "30", "content-type": "application/json"},
-     b'{"code":"RUNTIME_QUEUE_TIMEOUT","message":"Agent runtime queue wait timed out.","retryable":true}'),
+     b'{"code":"THREAD_POOL_QUEUE_TIMEOUT","message":"Thread pool queue wait timed out.","retryable":true}'),
     (403, {"content-type": "application/json"}, b'{"code":"FORBIDDEN"}'),
     (404, {"content-type": "application/json"}, b'{"code":"AGENTOS_RUN_NOT_FOUND"}'),
     (409, {"content-type": "application/json"}, b'{"code":"AGENTOS_RUN_ALREADY_ACTIVE"}'),
