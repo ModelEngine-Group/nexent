@@ -13,33 +13,46 @@ const selections = new Map<
   string,
   { modelId: string; conversationId?: number }
 >();
-const preferenceSaves = new Map<number, Promise<void>>();
+const preferenceSaves = new Map<
+  string,
+  { tail: Promise<void>; fields: Map<string, Promise<void>> }
+>();
 
 export function enqueueConversationPreferenceSave(
   conversationId: number,
+  modelId: number,
+  fields: string[],
   save: () => Promise<void>
 ): Promise<void> {
-  const previous = preferenceSaves.get(conversationId) ?? Promise.resolve();
-  const pending = previous.catch(() => undefined).then(save);
-  preferenceSaves.set(conversationId, pending);
+  const key = `${conversationId}:${modelId}`;
+  const batch = preferenceSaves.get(key) ?? {
+    tail: Promise.resolve(),
+    fields: new Map<string, Promise<void>>(),
+  };
+  const pending = batch.tail.then(save, save);
+  batch.tail = pending;
+  // A correction supersedes only the fields it writes or removes.
+  for (const field of fields) batch.fields.set(field, pending);
+  preferenceSaves.set(key, batch);
   const cleanup = () => {
-    if (preferenceSaves.get(conversationId) === pending)
-      preferenceSaves.delete(conversationId);
+    if (batch.tail === pending) preferenceSaves.delete(key);
   };
   void pending.then(cleanup, cleanup);
   return pending;
 }
 
 export async function waitForConversationPreferenceSaves(
-  conversationId: number
+  conversationId: number,
+  modelId: number | undefined
 ) {
-  let pending = preferenceSaves.get(conversationId);
-  while (pending) {
-    await pending;
-    const next = preferenceSaves.get(conversationId);
-    if (next === pending) return;
-    pending = next;
-  }
+  const batch = preferenceSaves.get(`${conversationId}:${modelId}`);
+  if (!batch) return;
+  let tail;
+  do {
+    tail = batch.tail;
+    await tail.catch(() => undefined);
+  } while (tail !== batch.tail);
+  await Promise.all(batch.fields.values());
 }
 
 export function readModelSelectionDraft(

@@ -10,6 +10,7 @@ import {
 } from "@/app/newchat/adapter/remote-chat-model-adapter";
 import { getMessageSources } from "@/app/newchat/ui/message-sources";
 import { ReadableStream } from "node:stream/web";
+import { enqueueConversationPreferenceSave } from "@/lib/conversationModelDrafts";
 import {
   RemoteConversationHistoryAdapter,
   restoreHistoricalPlan,
@@ -334,6 +335,86 @@ it("UT-FE-WB-003 returning to a running conversation uses resume instead of star
     conversation_id: 12,
     is_resume: true,
   });
+  expect(service.stop).not.toHaveBeenCalled();
+});
+
+it.each([
+  { model: 3, field: "top_p", sends: true },
+  { model: 2, field: "top_p", sends: false },
+  { model: 2, field: "temperature", sends: true },
+])("checks the latest pending save per model and field ($model, $field)", async ({ model, field, sends }) => {
+  const error = new Error("temperature failed");
+  const onRunRejected = vi.fn();
+  const input = options(new AbortController(), { threadId: "12", onRunRejected });
+  service.runAgent.mockResolvedValue({ type: "json", data: {} });
+  let reject!: (error: Error) => void;
+  const pending = new Promise<void>((_, fail) => { reject = fail; });
+  const failed = enqueueConversationPreferenceSave(12, 2, ["temperature"], () => pending);
+  const saved = enqueueConversationPreferenceSave(12, 2, [field], async () => {});
+  const sending = consume({ ...input, context: { config: { modelName: String(model) } } });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const sentBeforeFailure = service.runAgent.mock.calls.length;
+  reject(error);
+  await expect(failed).rejects.toBe(error);
+  await saved;
+  await sending;
+  expect(sentBeforeFailure).toBe(model === 3 ? 1 : 0);
+  expect(service.runAgent).toHaveBeenCalledTimes(sends ? 1 : 0);
+  if (!sends) expect(onRunRejected).toHaveBeenCalledWith(error, input.messages[0]);
+});
+
+it.each([12, 99])("recovers only the stopped workbench submission after a lost response (%i)", async (conversationId) => {
+  const controller = new AbortController();
+  const run = "d".repeat(32);
+  const custom = { threadId: "12", workbenchConfig: {} };
+  let key: string | undefined;
+  service.runAgent.mockImplementation(async (...args) => {
+    key = args[7]?.("{}");
+    controller.abort();
+    throw new Error("connection lost");
+  });
+  const receipt = { conversation_id: conversationId, run_id: run };
+  service.getFirstSubmission
+    .mockResolvedValueOnce({ ...receipt, status: "queued" })
+    .mockResolvedValue({ ...receipt, status: "admitted" });
+  await consume(options(controller, custom));
+  expect(key).toMatch(/^turn-[a-f0-9]{32}$/);
+  expect(service.getFirstSubmission).toHaveBeenCalledWith(key, expect.any(AbortSignal));
+  expect(service.getFirstSubmission).toHaveBeenCalledTimes(conversationId === 12 ? 2 : 1);
+  if (conversationId === 12) expect(service.stop).toHaveBeenCalledExactlyOnceWith(run);
+  else expect(service.stop).not.toHaveBeenCalled();
+  expect(service.runAgent).toHaveBeenCalledOnce();
+});
+
+it("does not look up or stop an existing workbench run after a conflict", async () => {
+  const controller = new AbortController();
+  service.runAgent.mockImplementation(async () => {
+    controller.abort();
+    throw new Error("agent_run_conflict");
+  });
+  const onMessageRejected = vi.fn();
+  await consume(options(controller, { threadId: "12", workbenchConfig: {}, onMessageRejected }));
+  expect(onMessageRejected).toHaveBeenCalledOnce();
+  expect(service.getFirstSubmission).not.toHaveBeenCalled();
+  expect(service.stop).not.toHaveBeenCalled();
+});
+
+it("releases subsequent workbench sends after stopping a stream without a run header", async () => {
+  const controller = new AbortController();
+  const custom = { threadId: "12", workbenchConfig: {}, onRunStarted: vi.fn() };
+  let close!: () => void;
+  service.runAgent.mockResolvedValueOnce(new ReadableStream<Uint8Array>({
+    start(stream) { close = () => stream.close(); },
+  }).getReader()).mockResolvedValueOnce({ type: "json", data: {} });
+  service.getFirstSubmission.mockResolvedValue(null);
+  const running = consume(options(controller, custom));
+  await vi.waitFor(() => expect(custom.onRunStarted).toHaveBeenCalledOnce());
+  controller.abort();
+  close();
+  await running;
+  const next = consume(options(new AbortController(), custom));
+  await vi.waitFor(() => expect(service.runAgent).toHaveBeenCalledTimes(2));
+  await next;
   expect(service.stop).not.toHaveBeenCalled();
 });
 

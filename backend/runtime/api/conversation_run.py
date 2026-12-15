@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Public conversation run and replay endpoints owned by Runtime."""
 
+import re
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
@@ -52,7 +53,7 @@ async def read_first_submission(
     identity = trusted_identity()
     if identity is None or identity["kind"] != "session":
         raise HTTPException(status_code=401, detail="Unauthorized")
-    if not is_first_key(idempotency_key):
+    if not is_first_key(idempotency_key) and not re.fullmatch(r"turn-[0-9a-f]{32}", idempotency_key):
         raise HTTPException(status_code=404, detail={"code": "AGENTOS_SUBMISSION_NOT_FOUND"})
     receipt = await first_submission_status(
         ServicePrincipal(identity["user_id"], identity["tenant_id"]), idempotency_key,

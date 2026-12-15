@@ -188,7 +188,8 @@ export function ConversationModelParameters({
     delete_parameters: string[];
   }) => {
     if (conversationId) {
-      await enqueueConversationPreferenceSave(conversationId, async () => {
+      const fields = [...Object.keys(request.parameter_values), ...request.delete_parameters];
+      await enqueueConversationPreferenceSave(conversationId, modelId, fields, async () => {
         // A stopped first turn can leave dependent fields (e.g. thinking and effort) unsaved.
         const retained = draftScope
           ? readModelDraft(draftScope, modelId, conversationId)

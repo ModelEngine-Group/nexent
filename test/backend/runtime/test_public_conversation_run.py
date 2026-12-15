@@ -105,8 +105,9 @@ def test_first_submission_key_routes_to_the_durable_first_turn(client, mocker):
     normal.assert_not_awaited()
 
 
+@pytest.mark.parametrize("key", [FIRST_KEY, "turn-" + "d" * 32])
 @pytest.mark.parametrize("title", [None, "Recovered title"])
-def test_first_receipt_returns_only_public_fields(client, mocker, title):
+def test_submission_receipt_returns_only_public_fields(client, mocker, title, key):
     receipt = {"conversation_id": 42, "run_id": RUN_ID, "status": "admitted"}
     if title is not None:
         receipt["title"] = title
@@ -117,12 +118,12 @@ def test_first_receipt_returns_only_public_fields(client, mocker, title):
     claims = {"user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id, "kind": "session"}
     signature = sign_identity(claims, "runtime", "GET", path, b"")
 
-    response = client.get(path, headers={IDENTITY_HEADER: signature, "Idempotency-Key": FIRST_KEY})
+    response = client.get(path, headers={IDENTITY_HEADER: signature, "Idempotency-Key": key})
 
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     assert response.json() == receipt
-    status.assert_awaited_once_with(ACTOR, FIRST_KEY)
+    status.assert_awaited_once_with(ACTOR, key)
 
 
 @pytest.mark.parametrize(("state", "saved", "code", "expected"), [
@@ -150,6 +151,7 @@ def test_first_receipt_exposes_only_applicable_terminal_fields(client, mocker, s
     (None, FIRST_KEY, 401),
     ("api_key", FIRST_KEY, 401),
     ("session", "submit-once", 404),
+    ("session", "turn-invalid", 404),
 ])
 def test_first_receipt_rejects_unauthorized_clients_and_other_keys(client, mocker, kind, key, expected):
     status = mocker.patch.object(conversation_run, "first_submission_status")

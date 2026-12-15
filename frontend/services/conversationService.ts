@@ -1432,7 +1432,7 @@ export const conversationService = {
     onRunId?: (id: string) => void,
     onWorkbenchConfigVersion?: (version: number) => void,
     onUserMessage?: (id: number, index: number) => void,
-    prepareFirstSubmission?: (body: string) => string
+    prepareSubmission?: (body: string) => string
   ): Promise<
     ReadableStreamDefaultReader<Uint8Array> | { type: "json"; data: unknown }
   > {
@@ -1544,7 +1544,7 @@ export const conversationService = {
       }
 
       const body = JSON.stringify(requestParams);
-      const submissionId = prepareFirstSubmission?.(body);
+      const submissionId = prepareSubmission?.(body);
       const response = await fetch(url, {
         method: "POST",
         headers: {

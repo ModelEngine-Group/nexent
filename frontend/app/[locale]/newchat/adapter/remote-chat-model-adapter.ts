@@ -1977,19 +1977,12 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     if (abortSignal?.aborted) return;
     if (!isResume && preferenceScope) {
       if (hasServerConversationId && !isAgentDebug) {
+        const modelId = requestBody.model_id as number | undefined;
         try {
-          await waitForConversationPreferenceSaves(numericServerThreadId);
-          if (custom?.confirmModelSelection) {
-            await custom.confirmModelSelection(
-              numericServerThreadId,
-              requestBody.model_id as number | undefined
-            );
-          }
-          await persistModelDrafts(
-            preferenceScope,
-            numericServerThreadId,
-            requestBody.model_id as number | undefined
-          );
+          await waitForConversationPreferenceSaves(numericServerThreadId, modelId);
+          if (custom?.confirmModelSelection)
+            await custom.confirmModelSelection(numericServerThreadId, modelId);
+          await persistModelDrafts(preferenceScope, numericServerThreadId, modelId);
         } catch (error) {
           if (!custom?.onRunRejected) throw error;
           custom.onRunRejected(error, messages[lastUserIndex]);
@@ -2010,9 +2003,16 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     let userAborted = false;
     const firstSubmission = !hasServerConversationId && !isResume && !isAgentDebug &&
       !isEphemeralRuntime && !custom?.automationEntry ? custom?.firstSubmission : undefined;
+    // A follow-up needs its own receipt if the POST response never reaches us.
+    const followupId = workbenchStart && hasServerConversationId && !isAgentDebug
+      ? "turn-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+          byte.toString(16).padStart(2, "0")
+        ).join("")
+      : undefined;
     // Keep admission attached until an explicit stop can target the exact run.
     const admission = workbenchStart || firstSubmission ? new AbortController() : undefined;
     let admissionTimeout: ReturnType<typeof setTimeout> | undefined;
+    let responseReceived = false;
     let releaseStop: (() => void) | undefined;
     const stopBackendRun = async (runId: string | number) => {
       if (backendStopPromise) return;
@@ -2062,7 +2062,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         custom?.onNl2AgentStopped?.(Number(nl2AgentId));
       }
       if (admission && backendRunId === null) {
-        admissionTimeout = setTimeout(() => admission.abort(), 60_000);
+        if (responseReceived) admission.abort();
+        else admissionTimeout = setTimeout(() => admission.abort(), 60_000);
         return;
       }
       if (admission && backendRunId !== null) {
@@ -2111,19 +2112,39 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         else onServerConversationId(String(numericId), initialQuestion);
       }
     };
-    const recoverFirstStop = async () => {
+    const recoverStop = async () => {
       // A lost POST response can still represent an accepted run. Never resubmit to cancel it.
-      if (!submissionId || backendRunId || backendStopPromise) return;
-      const receipt = await conversationService.getFirstSubmission(
-        submissionId, AbortSignal.timeout(5_000)
-      );
-      if (!receipt?.run_id || (backendConversationId && receipt.conversation_id !== backendConversationId)) {
-        log.warn("[ChatModelAdapter] Could not confirm the first run to stop");
+      const key = submissionId ?? followupId;
+      if (!key || backendRunId || backendStopPromise) return;
+      const signal = AbortSignal.timeout(5_000);
+      // Unlike a first turn, a follow-up can only be stopped after admission.
+      for (const delay of followupId ? [0, 250, 750, 2000] : [0]) {
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+        if (signal.aborted) break;
+        const receipt = await conversationService.getFirstSubmission(key, signal);
+        if (!receipt) continue;
+        const expectedId = followupId ? numericServerThreadId : backendConversationId;
+        if (
+          (expectedId && receipt.conversation_id !== expectedId) ||
+          !/^[0-9a-f]{32}$/.test(receipt.run_id)
+        ) break;
+        if (followupId && receipt.status === "queued") continue;
+        if (submissionId) bindServerConversation(String(receipt.conversation_id), true);
+        if (receipt.status === "queued" || receipt.status === "admitted") {
+          if (followupId && !responseReceived) custom?.onMessageAccepted?.(visibleQuery);
+          await stopBackendRun(receipt.run_id);
+        }
         return;
       }
-      bindServerConversation(String(receipt.conversation_id), true);
-      if (receipt.status === "queued" || receipt.status === "admitted")
-        await stopBackendRun(receipt.run_id);
+      log.warn("[ChatModelAdapter] Could not confirm the run to stop");
+    };
+    const finishStop = async () => {
+      try {
+        await recoverStop();
+        await backendStopPromise;
+      } finally {
+        releaseStop?.();
+      }
     };
     const consumeCreationEvent = (chunk: SseChunk | HumanInteractionEvent | null) => {
       if (chunk?.type !== "conversation_created") return false;
@@ -2230,23 +2251,20 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             acknowledgeConversationUser(messages[lastUserIndex].id, id, index);
           }
         },
-        firstSubmission && ((body) => {
+        followupId ? () => followupId : firstSubmission && ((body) => {
           submissionId = firstSubmission.begin(body, visibleQuery, unstable_threadId);
           return submissionId;
         })
       );
+      responseReceived = true;
       if (userAborted) {
         if (!("type" in agentResponse)) {
           custom?.onRunStarted?.();
           if (!isResume) custom?.onMessageAccepted?.(query);
-          if (admission && !submissionId && backendRunId === null && backendConversationId !== null)
-            void stopBackendRun(backendConversationId);
           await agentResponse.cancel();
         }
         cleanupAbortHandler();
-        await recoverFirstStop();
-        await backendStopPromise;
-        releaseStop?.();
+        await finishStop();
         return;
       }
       if (!("type" in agentResponse)) custom?.onRunStarted?.();
@@ -2274,11 +2292,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       ) {
         firstSubmission?.rejected(submissionId);
       }
-      if (
-        workbenchStart &&
-        (definiteRejection ||
-          (error instanceof Error && error.message === "agent_run_conflict"))
-      ) {
+      const conflict = error instanceof Error && error.message === "agent_run_conflict";
+      if (workbenchStart && (definiteRejection || conflict)) {
         custom?.onMessageRejected?.(visibleQuery);
       }
       if (
@@ -2293,11 +2308,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         rejectModelSelection(Number(requestBody.model_id));
       }
       cleanupAbortHandler();
-      if (userAborted && submissionId && !definiteRejection) {
-        await recoverFirstStop();
-        await backendStopPromise;
-        releaseStop?.();
-        return;
+      if (userAborted && (submissionId || followupId) && !definiteRejection && !conflict) {
+        await finishStop();
+        if (submissionId || backendStopPromise) return;
       }
       custom?.onRunRejected?.(error, messages[lastUserIndex]);
       if (
@@ -4045,6 +4058,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       if (structuredNl2AgentInput?.subtype === "prompt_generation" && !promptCardResultDelivered)
         custom?.onNl2AgentCardResult?.(null);
       cleanupAbortHandler();
+      if (userAborted && admission && backendRunId === null) await finishStop();
       if (isNl2Skill) {
         custom?.onNl2SkillEvent?.({
           type: "stream_closed",
