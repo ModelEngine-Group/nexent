@@ -4,14 +4,13 @@
 
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Checkbox, Modal, Typography, message } from "antd";
 import { getDescendantIds } from "@/hooks/group/groupDisplay";
-import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import {
   batchDeleteGroups,
   deleteGroup,
-  getGroupMembers,
+  previewGroupsDeletion,
   GroupDeleteRejectionError,
   type Group,
 } from "@/services/groupService";
@@ -23,7 +22,7 @@ import DeleteImpactSummary, {
 
 interface GroupDeleteModalProps {
   group: Group | null;
-  /** Every group of the tenant, used to size the cascade impact summary. */
+  /** Every group of the tenant; a placeholder estimate while the preview loads. */
   groups: Group[];
   onClose: () => void;
   /** Reports the deleted group's parent so the owner can reselect it. */
@@ -38,35 +37,42 @@ const MAX_LISTED_NAMES = 5;
 /**
  * Delete confirmation for one group.
  *
- * The dialog decides up front, from the loaded tree, whether the group is
- * empty — no doomed delete request is sent to find out. An empty group gets
- * the plain confirm: one sentence and a danger button calling the single
- * delete endpoint. A non-empty group opens directly on the cascade confirm:
- * one neutral summary of what goes with it (child groups, member bindings),
- * an explicit checkbox, and the cascade danger button. Rows that do not
- * apply are not rendered, so a group with members but no child groups never
- * sees a "0 child groups" line.
+ * The impact numbers are authoritative: on open the dialog asks the server
+ * (POST /groups/delete-impact) to count the whole active subtree and its
+ * member bindings with the same de-duplicated collection the cascade delete
+ * itself uses. The local tree estimate is only a placeholder while that
+ * preview loads, and a fallback with an explicit note when it fails — a
+ * stale tree (other administrators adding children or members concurrently)
+ * can then never understate the scope being confirmed.
+ *
+ * An empty group gets the plain confirm: one sentence and a danger button
+ * calling the single delete endpoint. A non-empty group opens directly on
+ * the cascade confirm: one neutral summary of what goes with it (child
+ * groups, member bindings), an explicit checkbox, and the cascade danger
+ * button. Rows that do not apply are not rendered. No danger button enables
+ * before the preview settles, so a confirmation never refers to placeholder
+ * numbers.
  *
  * The cascade exit reuses the batch delete endpoint with this one group as
- * the selection, so the semantics are exactly the batch dialog's: the whole
- * active subtree is removed and every membership of the removed groups is
- * unbound in one transaction. Because that cannot be undone, the danger
- * button only unlocks after an explicit checkbox confirmation.
+ * the selection: the whole active subtree is removed and every membership of
+ * the removed groups is unbound in one transaction. Because that cannot be
+ * undone, the danger button only unlocks after an explicit checkbox
+ * confirmation, and the checkbox resets whenever new preview numbers arrive.
  *
- * Counts come from the flat tree, exactly like the batch delete dialog:
- * descendants via the tree, and member bindings as the sum of the direct
- * member counts of the group and its descendants (bindings, not distinct
- * people — a user in several of these groups contributes one binding per
- * group). The group's own member names are a best-effort decoration fetched
- * on open; a failed fetch leaves the counts alone.
+ * Immediately before executing either delete, the dialog re-reads the
+ * preview bypassing the cache and compares it with the numbers on screen:
+ * unchanged → execute; changed → update the summary, reset the checkbox and
+ * ask for a fresh confirmation; recheck failed → do not delete. This closes
+ * the confirm→execute concurrency window down to milliseconds; the residual
+ * window is covered by the server-side delete, which holds the tenant lock
+ * and re-validates (the single delete refuses a non-empty group outright).
  *
- * The single delete endpoint remains the concurrency guard of the empty
- * path: if someone added children or members after the dialog opened, its
- * structured rejection switches the dialog in place to the cascade confirm
- * — a state update, not an error toast — and refreshes the local estimate
- * with the payload's counts and names. Older backends omit the new payload
- * fields; the loaded tree then fills in, and a blocker the stale tree cannot
- * show gets a plain note instead of an empty summary.
+ * If the single delete is refused because someone filled the group after the
+ * dialog opened, the refusal switches the dialog in place to the cascade
+ * confirm — a state update, not an error toast — and drops the cached preview
+ * so the summary refetches the authoritative subtree impact. The rejection's
+ * own counts are direct-child/direct-member numbers and are deliberately not
+ * shown as the subtree impact.
  */
 export default function GroupDeleteModal({
   group,
@@ -75,13 +81,13 @@ export default function GroupDeleteModal({
   onDeleted,
 }: GroupDeleteModalProps) {
   const { t } = useTranslation("common");
+  const queryClient = useQueryClient();
   const [rejection, setRejection] = useState<GroupDeleteRejectionError | null>(
     null
   );
   const [submitting, setSubmitting] = useState(false);
   const [cascadeConfirmed, setCascadeConfirmed] = useState(false);
   const [cascading, setCascading] = useState(false);
-  const displayName = useUserDisplayName();
 
   const groupId = group?.group_id ?? null;
 
@@ -96,23 +102,36 @@ export default function GroupDeleteModal({
     setCascadeConfirmed(false);
   }
 
-  // Best-effort names of the group's own members, sharing the members panel's
-  // query cache. A failure degrades silently to counts alone, so no retries.
-  const membersQuery = useQuery({
-    queryKey: ["group-members", groupId],
-    queryFn: () => getGroupMembers(groupId!),
+  // Authoritative impact from the server; no retries so a failure falls back
+  // to the local estimate quickly instead of holding the dialog hostage.
+  const previewQuery = useQuery({
+    queryKey: ["group-delete-impact", groupId],
+    queryFn: () => previewGroupsDeletion([groupId!]),
     enabled: groupId !== null,
     retry: false,
   });
-  const fetchedNames = useMemo(
-    () =>
-      (membersQuery.data ?? [])
-        .slice(0, MAX_LISTED_NAMES)
-        .map((member) => displayName(member.cas_username, member.username)),
-    [membersQuery.data, displayName]
-  );
+  const preview = previewQuery.data ?? null;
+  const previewFailed = previewQuery.isError;
 
-  const impact = useMemo(() => {
+  // A confirmation must refer to the numbers currently on screen: whenever
+  // new preview data arrives (first load, refetch, or a pre-execution update)
+  // the checkbox resets. A fresh preview also settles any earlier rejection:
+  // it is authoritative about whether the group is still non-empty.
+  const previewVersion = previewQuery.dataUpdatedAt;
+  const [lastPreviewVersion, setLastPreviewVersion] = useState(previewVersion);
+  if (previewVersion !== lastPreviewVersion) {
+    setLastPreviewVersion(previewVersion);
+    setCascadeConfirmed(false);
+    if (preview) {
+      setRejection(null);
+    }
+  }
+
+  // Placeholder while the preview loads, fallback when it fails: the local
+  // tree's descendants and the sum of direct member counts (bindings, not
+  // distinct people — a user in several of these groups contributes one
+  // binding per group).
+  const localImpact = useMemo(() => {
     if (!group) {
       return { descendants: 0, descendantNames: [] as string[], bindings: 0 };
     }
@@ -132,23 +151,27 @@ export default function GroupDeleteModal({
     };
   }, [group, groups]);
 
-  // A rejection is authoritative about non-emptiness and refreshes the local
-  // estimate: its child count when reported (older backends omit it, leaving
-  // the tree count), and its direct member count as a lower bound of the
-  // subtree bindings when the loaded tree is stale.
-  const descendants = rejection?.childCount ?? impact.descendants;
-  const bindings = Math.max(impact.bindings, rejection?.memberCount ?? 0);
+  const descendants = preview
+    ? preview.descendant_count
+    : localImpact.descendants;
+  const bindings = preview
+    ? preview.member_binding_count
+    : localImpact.bindings;
   const hasChildren = descendants > 0;
   const hasMembers = bindings > 0;
   const hasImpact = hasChildren || hasMembers;
-  // Non-empty by the tree, or refused by the backend: both show the cascade
-  // confirm. The plain delete button only exists for the empty path.
+  // Non-empty by the preview (or the placeholder), or refused by the backend:
+  // both show the cascade confirm. The plain delete button only exists for
+  // the empty path.
   const showCascade = hasImpact || rejection !== null;
 
   const separator = t("tenantResources.groups.nameSeparator");
-  const listedChildren = impact.descendantNames.slice(0, MAX_LISTED_NAMES);
+  const descendantNames = preview
+    ? preview.descendant_names
+    : localImpact.descendantNames;
+  const listedChildren = descendantNames.slice(0, MAX_LISTED_NAMES);
   const hiddenChildren = Math.max(0, descendants - listedChildren.length);
-  // Without names from the tree the count column already says everything.
+  // Without names the count column already says everything.
   const childDetail =
     listedChildren.length > 0
       ? listedChildren.join(separator) +
@@ -159,27 +182,21 @@ export default function GroupDeleteModal({
           : "")
       : undefined;
 
-  // The group's own members are named (a capped list); members of child
-  // groups are counted, not named. A rejection payload is fresher than the
-  // fetched names; without either, the row stays at the count alone.
-  const memberNames = rejection?.memberNames?.length
-    ? rejection.memberNames
-    : fetchedNames;
-  const listedMembers = memberNames.slice(0, MAX_LISTED_NAMES);
-  const ownMemberTotal =
-    rejection?.memberCount ??
-    Math.max(group?.user_count ?? 0, memberNames.length);
-  const unnamedMembers = Math.max(0, ownMemberTotal - listedMembers.length);
+  // Member names are a bounded sample of the whole subtree, resolved by the
+  // server (CAS name, else account email, else user ID). The tail counts the
+  // remaining bindings, not people: the metric is per membership row.
+  const listedMembers = (preview?.member_names ?? []).slice(
+    0,
+    MAX_LISTED_NAMES
+  );
+  const unnamedBindings = Math.max(0, bindings - listedMembers.length);
   const memberDetail =
     listedMembers.length > 0
       ? listedMembers.join(separator) +
-        (unnamedMembers > 0
-          ? t("tenantResources.groups.cascadeImpactMembersMore", {
-              count: unnamedMembers,
+        (unnamedBindings > 0
+          ? t("tenantResources.groups.cascadeImpactBindingsMore", {
+              count: unnamedBindings,
             })
-          : "") +
-        (hasChildren
-          ? t("tenantResources.groups.cascadeImpactDirectMembers")
           : "")
       : undefined;
 
@@ -225,10 +242,46 @@ export default function GroupDeleteModal({
         });
   })();
 
+  /**
+   * Re-read the authoritative impact immediately before executing, bypassing
+   * the cache: the confirmation may be minutes old and other administrators
+   * may have changed the subtree since. "match" → the caller may execute;
+   * "changed" → the summary now shows the fresh numbers and the checkbox is
+   * reset, so the caller must not execute; "failed" → the scope is unknown,
+   * so the caller must not execute either. A theoretical window remains
+   * between this recheck and the delete itself; it is milliseconds wide and
+   * the server-side delete holds the tenant lock and re-validates, which is
+   * acceptable.
+   */
+  const recheckImpact = async (): Promise<"match" | "changed" | "failed"> => {
+    let fresh;
+    try {
+      fresh = await previewGroupsDeletion([group!.group_id]);
+    } catch {
+      return "failed";
+    }
+    if (
+      fresh.descendant_count === descendants &&
+      fresh.member_binding_count === bindings
+    ) {
+      return "match";
+    }
+    queryClient.setQueryData(["group-delete-impact", groupId], fresh);
+    setCascadeConfirmed(false);
+    message.info(t("tenantResources.groups.deleteImpactChanged"));
+    return "changed";
+  };
+
   const handleDelete = async () => {
     if (!group) return;
     setSubmitting(true);
     try {
+      const recheck = await recheckImpact();
+      if (recheck === "failed") {
+        message.error(t("tenantResources.groups.deleteImpactRecheckFailed"));
+        return;
+      }
+      if (recheck === "changed") return;
       await deleteGroup(group.group_id);
       message.success(t("tenantResources.groups.deleted"));
       onDeleted(group.parent_group_id ?? null);
@@ -237,8 +290,14 @@ export default function GroupDeleteModal({
       if (error instanceof GroupDeleteRejectionError) {
         // Someone filled the group after the dialog opened: switch to the
         // cascade confirm in place. This is a state update, not a failure,
-        // so no error toast.
+        // so no error toast. The server just refused, so its state changed:
+        // drop the cached preview and refetch the authoritative subtree
+        // impact instead of showing the rejection's direct counts.
         setRejection(error);
+        setCascadeConfirmed(false);
+        void queryClient.resetQueries({
+          queryKey: ["group-delete-impact", groupId],
+        });
       } else {
         message.error(
           getTenantResourceLimitMessage(error, t) ||
@@ -261,6 +320,12 @@ export default function GroupDeleteModal({
     if (!group) return;
     setCascading(true);
     try {
+      const recheck = await recheckImpact();
+      if (recheck === "failed") {
+        message.error(t("tenantResources.groups.deleteImpactRecheckFailed"));
+        return;
+      }
+      if (recheck === "changed") return;
       const result = await batchDeleteGroups([group.group_id]);
       message.success(
         t("tenantResources.groups.batchDeleteDone", {
@@ -304,7 +369,7 @@ export default function GroupDeleteModal({
               danger
               type="primary"
               loading={cascading}
-              disabled={!cascadeConfirmed}
+              disabled={!cascadeConfirmed || previewQuery.isLoading}
               onClick={handleCascadeDelete}
             >
               {t("tenantResources.groups.cascadeDelete")}
@@ -315,6 +380,7 @@ export default function GroupDeleteModal({
               danger
               type="primary"
               loading={submitting}
+              disabled={previewQuery.isLoading}
               onClick={handleDelete}
             >
               {t("common.delete")}
@@ -349,7 +415,9 @@ export default function GroupDeleteModal({
                 lines={lines}
                 note={
                   hasImpact
-                    ? undefined
+                    ? previewFailed
+                      ? t("tenantResources.groups.deleteImpactPreviewFailed")
+                      : undefined
                     : t("tenantResources.groups.cascadeImpactUnavailable")
                 }
                 warning={t("common.cannotBeUndone")}
@@ -359,6 +427,7 @@ export default function GroupDeleteModal({
               <div style={{ marginTop: 16 }}>
                 <Checkbox
                   checked={cascadeConfirmed}
+                  disabled={previewQuery.isLoading}
                   onChange={(event) =>
                     setCascadeConfirmed(event.target.checked)
                   }

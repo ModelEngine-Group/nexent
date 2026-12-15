@@ -9,7 +9,7 @@ from contracts.identity import normalize_group_name
 from infrastructure.rdb import account_access
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.client import get_db_session
-from management.db.models import TenantGroupInfo, TenantGroupUser
+from management.db.models import TenantGroupInfo, TenantGroupUser, UserAccount
 from management.services.permission.identity.group_tree import (
     MAX_GROUP_LEVEL,
     is_descendant,
@@ -20,7 +20,7 @@ from management.services.permission.identity.group_tree import (
 from management.utils.serialization import convert_string_to_list
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, ValidationError
 from infrastructure.system_configuration.runtime import get_config_snapshot
-from sqlalchemy import case, func, or_, text
+from sqlalchemy import and_, case, func, or_, text
 
 def query_groups(group_id: Union[int, str, List[int]]) -> Union[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
     """
@@ -442,6 +442,103 @@ def remove_group_subtrees(group_ids: List[int], updated_by: Optional[str] = None
             "deleted_group_ids": ordered_ids,
             "deleted_count": deleted_count,
             "unbound_member_count": unbound_member_count,
+        }
+
+
+# Caps of the deletion preview's name lists: enough to recognize the impact
+# without loading a whole subtree's names into the confirmation dialog.
+_PREVIEW_DESCENDANT_NAME_LIMIT = 8
+_PREVIEW_MEMBER_SAMPLE_LIMIT = 5
+
+
+def preview_group_subtree_deletion(group_ids: List[int]) -> Dict[str, Any]:
+    """Read-only impact of the cascade delete of the requested roots.
+
+    The subtree is collected exactly like remove_group_subtrees: active roots,
+    canonical path prefixes and a de-duplicated union, so a group that is both
+    a requested root and another root's descendant is counted once. No lock is
+    taken and nothing is written; the execution re-collects under the tenant
+    lock, so this preview describes the committed state at read time rather
+    than reserving it.
+
+    Returns the counts, root names and descendant names (capped, shallowest
+    first) plus a bounded sample of member bindings with their account emails;
+    the service resolves display names from that sample. A constant number of
+    queries serves any selection size.
+    """
+    if not group_ids:
+        return {
+            "selected_count": 0,
+            "descendant_count": 0,
+            "member_binding_count": 0,
+            "group_names": [],
+            "descendant_names": [],
+            "member_sample": [],
+        }
+
+    with get_db_session() as session:
+        roots = _active_roots(session, group_ids)
+        if not roots:
+            raise NotFoundException("None of the requested groups were found")
+
+        # Path prefixes are canonical ("/1/5/12/"), so a LIKE on each root path
+        # collects the subtree without confusing "/1/5/" with "/1/50/".
+        paths = [root.group_path or f"/{root.group_id}/" for root in roots]
+        subtree_filter = or_(*[TenantGroupInfo.group_path.like(f"{path}%") for path in paths])
+        subtree_rows = (
+            session.query(TenantGroupInfo)
+            .filter(
+                TenantGroupInfo.delete_flag == "N",
+                subtree_filter,
+            )
+            .all()
+        )
+        # De-duplicate: a group can be both a requested root and a descendant of
+        # another requested root.
+        targets = {row.group_id: row for row in subtree_rows}
+        root_ids = {root.group_id for root in roots}
+        target_ids = list(targets)
+
+        def _order(row: Any) -> tuple:
+            return (path_level(row.group_path or f"/{row.group_id}/"), row.group_id)
+
+        descendants = sorted(
+            (row for group_id, row in targets.items() if group_id not in root_ids),
+            key=_order,
+        )
+        # Bindings are counted per membership row, exactly the rows the
+        # cascade delete unbinds; a user in several groups counts once each.
+        member_binding_count = (
+            session.query(TenantGroupUser)
+            .filter(TenantGroupUser.group_id.in_(target_ids), TenantGroupUser.delete_flag == "N")
+            .count()
+        )
+        # One bounded join names the first bindings. The account email is the
+        # same username source get_group_users reads; a binding whose account
+        # is gone keeps its user ID so the sample never hides a binding.
+        sample_rows = (
+            session.query(TenantGroupUser.user_id, UserAccount.user_email)
+            .outerjoin(
+                UserAccount,
+                and_(
+                    UserAccount.user_id == TenantGroupUser.user_id,
+                    UserAccount.delete_flag == "N",
+                ),
+            )
+            .filter(TenantGroupUser.group_id.in_(target_ids), TenantGroupUser.delete_flag == "N")
+            .order_by(TenantGroupUser.group_user_id.asc())
+            .limit(_PREVIEW_MEMBER_SAMPLE_LIMIT)
+            .all()
+        )
+        return {
+            "selected_count": len(root_ids),
+            "descendant_count": len(descendants),
+            "member_binding_count": member_binding_count,
+            "group_names": [root.group_name for root in sorted(roots, key=_order)],
+            "descendant_names": [row.group_name for row in descendants[:_PREVIEW_DESCENDANT_NAME_LIMIT]],
+            "member_sample": [
+                {"user_id": user_id, "username": user_email or ""} for user_id, user_email in sample_rows
+            ],
         }
 
 

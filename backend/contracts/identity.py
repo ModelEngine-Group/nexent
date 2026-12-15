@@ -280,6 +280,14 @@ class GroupBatchDeleteRequest(BaseModel):
     )
 
 
+class GroupDeleteImpactRequest(BaseModel):
+    """Request model for previewing the cascade impact of deleting several groups"""
+
+    group_ids: List[int] = Field(
+        ..., min_length=1, description="Group IDs to preview; whole active subtrees are counted"
+    )
+
+
 class GroupBatchMoveRequest(BaseModel):
     """Request model for moving several groups under one new parent"""
 

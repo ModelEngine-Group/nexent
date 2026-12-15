@@ -29,6 +29,7 @@ from management.db.identity.group import (
     count_users_by_group_ids,
     modify_group,
     move_group_subtree,
+    preview_group_subtree_deletion,
     query_group_ids_by_user,
     query_group_tree,
     query_group_users,
@@ -505,6 +506,41 @@ def batch_delete_groups(group_ids: List[int], user_id: str) -> Dict[str, Any]:
     )
 
     return {**result, "requested_count": len(group_ids)}
+
+
+def preview_groups_deletion(group_ids: List[int], user_id: str) -> Dict[str, Any]:
+    """Authoritative read-only impact of a cascade delete of the requested roots.
+
+    Authorization is the batch delete's: a group manager of the groups' tenant
+    (SU anywhere). Nothing is locked or written; the counts describe what
+    remove_group_subtrees would remove at read time, so a confirmation dialog
+    never has to estimate the subtree from a possibly stale local tree.
+    """
+    if not group_ids:
+        raise ValidationError("group_ids is required for deletion preview")
+
+    # Check user permission exactly like batch_delete_groups.
+    user_info = get_user_tenant_by_user_id(user_id)
+    if not user_info:
+        raise NotFoundException(f"User {user_id} not found")
+
+    user_role = roles_from_record(user_info)
+    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+        raise UnauthorizedError(f"User role {user_role} not authorized to preview group deletion")
+
+    # A tenant administrator may only preview groups of their own tenant; a
+    # foreign group is refused as not found before any subtree is read.
+    _require_groups_in_tenant(group_ids, user_info)
+
+    preview = preview_group_subtree_deletion(group_ids=group_ids)
+    # Display names follow get_group_users: the account email, overridden by
+    # the CAS username when one is known, falling back to the user ID.
+    sample = preview.pop("member_sample")
+    enrich_cas_usernames(sample, {"cas_username": "user_id"})
+    preview["member_names"] = [
+        row.get("cas_username") or row.get("username") or row.get("user_id") for row in sample
+    ]
+    return preview
 
 
 def batch_move_groups(group_ids: List[int], new_parent_id: Optional[int], user_id: str) -> Dict[str, Any]:

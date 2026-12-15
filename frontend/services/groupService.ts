@@ -84,6 +84,28 @@ export interface BatchDeleteGroupsResult {
   requested_count: number;
 }
 
+/**
+ * Authoritative server-side impact of a cascade delete (read-only preview).
+ *
+ * The server collects the whole active subtrees of the requested roots with
+ * the same de-duplicated union the delete itself uses, so these numbers are
+ * the actual deletion scope, not an estimate from a possibly stale local tree.
+ */
+export interface GroupDeleteImpact {
+  /** De-duplicated active roots that would be deleted. */
+  selected_count: number;
+  /** Groups below the selected roots that would be deleted with them. */
+  descendant_count: number;
+  /** Active membership rows of the whole subtree, counted per binding. */
+  member_binding_count: number;
+  /** Names of the selected roots, shallowest first. */
+  group_names: string[];
+  /** Up to 8 descendant names, shallowest first. */
+  descendant_names: string[];
+  /** Up to 5 member display names sampled from the subtree. */
+  member_names: string[];
+}
+
 /** Per-group outcome of a batch move; failures carry the backend reason. */
 export interface BatchMoveGroupsResult {
   moved: { group_id: number; updated_count: number }[];
@@ -432,6 +454,33 @@ export async function batchDeleteGroups(
       throw error;
     }
     throw new ApiError(500, "Failed to delete groups");
+  }
+}
+
+/**
+ * Preview the cascade impact of deleting several groups without deleting.
+ *
+ * Read-only and authoritative: the server counts the whole active subtrees
+ * and their member bindings. Confirmation dialogs use it on open and again
+ * immediately before executing, so a stale local tree never understates the
+ * scope an administrator confirms.
+ */
+export async function previewGroupsDeletion(
+  groupIds: number[]
+): Promise<GroupDeleteImpact> {
+  try {
+    const response = await fetchWithAuth(API_ENDPOINTS.groups.deleteImpact, {
+      method: "POST",
+      body: JSON.stringify({ group_ids: groupIds }),
+    });
+
+    const result = await response.json();
+    return result.data;
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
+    throw new ApiError(500, "Failed to preview group deletion impact");
   }
 }
 

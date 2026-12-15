@@ -4,9 +4,14 @@
 
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Checkbox, Modal, Typography, message } from "antd";
 import { getDescendantIds } from "@/hooks/group/groupDisplay";
-import { batchDeleteGroups, type Group } from "@/services/groupService";
+import {
+  batchDeleteGroups,
+  previewGroupsDeletion,
+  type Group,
+} from "@/services/groupService";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 import DeleteImpactSummary, {
   DangerModalTitle,
@@ -33,16 +38,31 @@ const MAX_LISTED_NAMES = 8;
  * The backend batch endpoint never rejects a group for still having children
  * or members: it removes each selected root together with its whole active
  * subtree and unbinds every membership of the removed groups in one
- * transaction. The dialog therefore states that impact up front, in the same
- * summary the single-group delete shows once it has been refused: which
- * groups were selected, how many child groups go with them and how many
- * member bindings are unbound.
+ * transaction. The dialog states that impact up front, in the same summary
+ * the single-group delete shows: which groups were selected, how many child
+ * groups go with them and how many member bindings are unbound.
+ *
+ * The numbers are authoritative: on open (and on every selection change) the
+ * dialog asks the server (POST /groups/delete-impact) to count the actual
+ * deletion scope with the same de-duplicated union the delete itself uses —
+ * a nested selection counts once, and a stale local tree can never understate
+ * the impact. The local tree estimate is only a placeholder while the preview
+ * loads, and a fallback with an explicit note when it fails. No delete button
+ * enables before the preview settles.
  *
  * Because a cascade cannot be undone, the danger button only unlocks after
  * an explicit checkbox confirmation — the same gate as the single-group
- * cascade. A selection that takes nothing along (no child groups, no member
- * bindings) deletes like an empty group in the single dialog: no checkbox.
- * The button never enables while the selection is empty.
+ * cascade, and the checkbox resets whenever the selection or the preview
+ * numbers change. A selection that takes nothing along (no child groups, no
+ * member bindings) deletes like an empty group in the single dialog: no
+ * checkbox. The button never enables while the selection is empty.
+ *
+ * Immediately before executing, the dialog re-reads the preview bypassing the
+ * cache and compares it with the numbers on screen: unchanged → execute;
+ * changed → update the summary, reset the checkbox and ask for a fresh
+ * confirmation; recheck failed → do not delete. The residual millisecond
+ * window between recheck and execution is covered by the server-side delete,
+ * which holds the tenant lock while it collects the subtrees.
  */
 export default function GroupBatchDeleteModal({
   open,
@@ -52,38 +72,83 @@ export default function GroupBatchDeleteModal({
   onDeleted,
 }: GroupBatchDeleteModalProps) {
   const { t } = useTranslation("common");
+  const queryClient = useQueryClient();
   const [submitting, setSubmitting] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
 
-  const { names, descendantNames, descendantCount, memberCount } =
-    useMemo(() => {
-      const byId = new Map(groups.map((group) => [group.group_id, group]));
-      const selected = groupIds
-        .map((id) => byId.get(id))
-        .filter((group): group is Group => Boolean(group));
-      // Descendants of any selected root are removed as well, so count the
-      // union instead of summing per root (nested selections would double
-      // count). A root that is itself below another selected root is already
-      // part of the selection and is not counted again as a descendant.
-      const selectedIds = new Set(groupIds);
-      const cascade = new Set<number>();
-      for (const id of groupIds) {
-        for (const descendantId of getDescendantIds(id, groups)) {
-          if (!selectedIds.has(descendantId)) cascade.add(descendantId);
-        }
+  // Sorted IDs keep one cache entry per selection regardless of check order.
+  const sortedIds = useMemo(
+    () => [...groupIds].sort((a, b) => a - b),
+    [groupIds]
+  );
+  const selectionKey = sortedIds.join(",");
+  const previewQueryKey = ["group-delete-impact", selectionKey];
+  const previewQuery = useQuery({
+    queryKey: previewQueryKey,
+    queryFn: () => previewGroupsDeletion(sortedIds),
+    enabled: open && sortedIds.length > 0,
+    retry: false,
+  });
+  const preview = previewQuery.data ?? null;
+  const previewFailed = previewQuery.isError;
+
+  // A new selection starts without a previous check, and a confirmation must
+  // refer to the numbers currently on screen: whenever new preview data
+  // arrives the checkbox resets. Adjust during render (the React pattern for
+  // prop-driven resets) so the first paint is already clean.
+  const [lastSelectionKey, setLastSelectionKey] = useState(selectionKey);
+  if (selectionKey !== lastSelectionKey) {
+    setLastSelectionKey(selectionKey);
+    setConfirmed(false);
+  }
+  const previewVersion = previewQuery.dataUpdatedAt;
+  const [lastPreviewVersion, setLastPreviewVersion] = useState(previewVersion);
+  if (previewVersion !== lastPreviewVersion) {
+    setLastPreviewVersion(previewVersion);
+    setConfirmed(false);
+  }
+
+  // Placeholder while the preview loads, fallback when it fails. Descendants
+  // of any selected root are removed as well, so count the union instead of
+  // summing per root (nested selections would double count). A root that is
+  // itself below another selected root is already part of the selection and
+  // is not counted again as a descendant.
+  const local = useMemo(() => {
+    const byId = new Map(groups.map((group) => [group.group_id, group]));
+    const selected = groupIds
+      .map((id) => byId.get(id))
+      .filter((group): group is Group => Boolean(group));
+    const selectedIds = new Set(groupIds);
+    const cascade = new Set<number>();
+    for (const id of groupIds) {
+      for (const descendantId of getDescendantIds(id, groups)) {
+        if (!selectedIds.has(descendantId)) cascade.add(descendantId);
       }
-      const covered = new Set<number>([...groupIds, ...cascade]);
-      return {
-        names: selected.map((group) => group.group_name),
-        descendantNames: [...cascade]
-          .map((id) => byId.get(id)?.group_name)
-          .filter((name): name is string => Boolean(name)),
-        descendantCount: cascade.size,
-        memberCount: groups
-          .filter((group) => covered.has(group.group_id))
-          .reduce((sum, group) => sum + (group.user_count ?? 0), 0),
-      };
-    }, [groupIds, groups]);
+    }
+    const covered = new Set<number>([...groupIds, ...cascade]);
+    return {
+      names: selected.map((group) => group.group_name),
+      descendantNames: [...cascade]
+        .map((id) => byId.get(id)?.group_name)
+        .filter((name): name is string => Boolean(name)),
+      descendantCount: cascade.size,
+      memberCount: groups
+        .filter((group) => covered.has(group.group_id))
+        .reduce((sum, group) => sum + (group.user_count ?? 0), 0),
+    };
+  }, [groupIds, groups]);
+
+  const selectedCount = preview ? preview.selected_count : groupIds.length;
+  const selectedNames = preview ? preview.group_names : local.names;
+  const descendantCount = preview
+    ? preview.descendant_count
+    : local.descendantCount;
+  const descendantNames = preview
+    ? preview.descendant_names
+    : local.descendantNames;
+  const memberCount = preview
+    ? preview.member_binding_count
+    : local.memberCount;
 
   const separator = t("tenantResources.groups.nameSeparator");
   /** Up to MAX_LISTED_NAMES names, then a tail counting the rest. */
@@ -105,9 +170,9 @@ export default function GroupBatchDeleteModal({
       key: "selected",
       label: t("tenantResources.groups.batchDeleteSelectedLabel"),
       count: t("tenantResources.groups.batchDeleteSelectedCount", {
-        count: groupIds.length,
+        count: selectedCount,
       }),
-      detail: listNames(names, groupIds.length) || undefined,
+      detail: listNames(selectedNames, selectedCount) || undefined,
     },
   ];
   if (descendantCount > 0) {
@@ -137,7 +202,7 @@ export default function GroupBatchDeleteModal({
   const confirmLabel = (() => {
     if (!needsConfirm) return "";
     const selected = t("tenantResources.groups.batchDeleteConfirmSelected", {
-      count: groupIds.length,
+      count: selectedCount,
     });
     const children = t("tenantResources.groups.batchDeleteConfirmChildren", {
       count: descendantCount,
@@ -164,8 +229,31 @@ export default function GroupBatchDeleteModal({
   })();
 
   const handleDelete = async () => {
+    if (groupIds.length === 0) return;
     setSubmitting(true);
     try {
+      // Re-read the authoritative impact immediately before executing,
+      // bypassing the cache: other administrators may have changed the
+      // subtrees since the confirmation. A changed scope updates the summary
+      // and resets the checkbox instead of deleting; a failed recheck leaves
+      // the scope unknown, so nothing is deleted either.
+      let fresh;
+      try {
+        fresh = await previewGroupsDeletion(sortedIds);
+      } catch {
+        message.error(t("tenantResources.groups.deleteImpactRecheckFailed"));
+        return;
+      }
+      if (
+        fresh.selected_count !== selectedCount ||
+        fresh.descendant_count !== descendantCount ||
+        fresh.member_binding_count !== memberCount
+      ) {
+        queryClient.setQueryData(previewQueryKey, fresh);
+        setConfirmed(false);
+        message.info(t("tenantResources.groups.deleteImpactChanged"));
+        return;
+      }
       const result = await batchDeleteGroups(groupIds);
       message.success(
         t("tenantResources.groups.batchDeleteDone", {
@@ -204,7 +292,11 @@ export default function GroupBatchDeleteModal({
             danger
             type="primary"
             loading={submitting}
-            disabled={groupIds.length === 0 || (needsConfirm && !confirmed)}
+            disabled={
+              groupIds.length === 0 ||
+              previewQuery.isLoading ||
+              (needsConfirm && !confirmed)
+            }
             onClick={handleDelete}
           >
             {t("common.delete")}
@@ -220,6 +312,11 @@ export default function GroupBatchDeleteModal({
       <div className="mt-4">
         <DeleteImpactSummary
           lines={lines}
+          note={
+            previewFailed
+              ? t("tenantResources.groups.deleteImpactPreviewFailed")
+              : undefined
+          }
           warning={t("common.cannotBeUndone")}
         />
         {/* Inline margin: antd's cssinjs `.ant-checkbox-wrapper` margin
@@ -228,6 +325,7 @@ export default function GroupBatchDeleteModal({
           <div style={{ marginTop: 16 }}>
             <Checkbox
               checked={confirmed}
+              disabled={previewQuery.isLoading}
               onChange={(event) => setConfirmed(event.target.checked)}
             >
               {confirmLabel}
