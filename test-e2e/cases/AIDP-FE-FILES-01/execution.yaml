@@ -32,4 +32,4 @@ acceptance_bindings:
   AC-08:
   - AIDP-FE-FILES-01 > uses flat files and uploads without directory fields in release mode
   AC-09:
-  - AIDP-FE-FILES-01 > keeps preview, chunks and download available without requesting POC summaries
+  - AIDP-FE-FILES-01 > keeps chunks and download in release mode and loads previews only in POC mode

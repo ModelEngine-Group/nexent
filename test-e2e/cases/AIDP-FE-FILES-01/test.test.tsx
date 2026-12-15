@@ -144,7 +144,7 @@ describe("AIDP-FE-FILES-01", () => {
     expect(matching(path)).toHaveLength(0);
   });
 
-  it("keeps preview, chunks and download available without requesting POC summaries", async () => {
+  it("keeps chunks and download in release mode and loads previews only in POC mode", async () => {
     identity.aidpPocMode = false;
     const original = server.handler;
     const chunks = detailPath + "/chunks";
@@ -154,11 +154,11 @@ describe("AIDP-FE-FILES-01", () => {
       if (request.url.pathname === detailPath + "/documents/download")
         return Object.assign(new Response(), {
           // jsdom's Blob lacks the text() method used by the original reader.
-          blob: async () => ({ text: async () => "Release preview content" }),
+          blob: async () => ({ text: async () => "POC preview content" }),
         });
       return original(request);
     };
-    mount(
+    const { rerender } = mount(
       <FileDetail
         kdsId={kb.kds_id}
         file={file}
@@ -173,13 +173,18 @@ describe("AIDP-FE-FILES-01", () => {
       screen.getByRole("button", { name: t("aidpKnowledge.download") }),
     ).toBeEnabled();
     expect(screen.queryByText(t("aidpKnowledge.chunksTabSummary"))).toBeNull();
-    expect(
-      screen.getByRole("button", {
-        name: t("aidpKnowledge.chunkFullscreenPreview"),
-      }),
-    ).toBeEnabled();
-    expect(await screen.findByText("Release preview content")).toBeVisible();
+    const fullscreen = { name: t("aidpKnowledge.chunkFullscreenPreview") };
+    expect(screen.queryByRole("button", fullscreen)).toBeNull();
+    expect(matching(document + "/preview")).toHaveLength(0);
+    expect(matching(detailPath + "/documents/download")).toHaveLength(0);
     expect(matching(document + "/summary")).toHaveLength(0);
+
+    identity.aidpPocMode = true;
+    rerender(
+      <FileDetail kdsId={kb.kds_id} file={file} canEdit onBack={() => {}} />,
+    );
+    expect(await screen.findByText("POC preview content")).toBeVisible();
+    expect(screen.getByRole("button", fullscreen)).toBeEnabled();
   });
 
   it("global counts survive search, empty results and pagination", async () => {
