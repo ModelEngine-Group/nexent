@@ -23,5 +23,10 @@ def list_knowledge_options(request, tenant_id, user_id):
         if not request.knowledge_space_id:
             raise ValidationError("Select an iData knowledge space")
         data = fetch_idata_datasets_impl(endpoint, key, params["user_id"], request.knowledge_space_id)
-    return [{"id": item["name"], "name": item.get("display_name") or item["name"]}
-            for item in data["indices_info"]]
+    options = []
+    for item in data["indices_info"]:
+        # The picker disables empty datasets. Expose counts without forwarding provider metadata.
+        stats = item.get("stats", {}).get("base_info", {})
+        counts = {key: stats[key] for key in ("doc_count", "chunk_count") if key in stats}
+        options.append({"id": item["name"], "name": item.get("display_name") or item["name"], **counts})
+    return options

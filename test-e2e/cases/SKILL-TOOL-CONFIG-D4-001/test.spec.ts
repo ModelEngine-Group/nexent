@@ -18,6 +18,7 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
   let manualTool = true;
   let hasCredential = true;
   let saved = { max_results: 5, image_filter: true };
+  const tests: Record<string, unknown>[] = [];
   const updates: { entry: string; fields: Record<string, unknown> }[] = [];
   const selectionAttempts: Record<string, unknown>[] = [];
   const toolSelections: { ids: number[]; fields: Record<string, unknown> }[] = [];
@@ -37,7 +38,7 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
       name: field.name, type: field.name === "max_results" ? "integer" : field.type,
       optional: !field.required, default: field.value, description: field.name,
     })),
-    config_source: "tool", is_available: true, description: "Tavily fixture Tool", inputs: {},
+    config_source: "tool", is_available: true, description: "Tavily fixture Tool", inputs: { query: { type: "string", description: "Search query", required: true } },
     configured_fields: configuredFields(), is_skill_dependency_only: selected && !manualTool,
   });
 
@@ -63,6 +64,11 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
     if (endpoint === "/tool/search") {
       expect(request.postDataJSON()).toMatchObject({ tool_id: toolId, agent_id: 42 });
       return json({ config_source: "tool", configured_fields: configuredFields(), params: saved, enabled: selected || manualTool });
+    }
+    if (endpoint === "/tool/validate") {
+      const body = request.postDataJSON();
+      tests.push(body);
+      return json({ result: `temporary limit ${body.params?.max_results}` });
     }
     if (endpoint === "/agent/update") {
       const body = request.postDataJSON();
@@ -280,6 +286,18 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
     await saveToolSelection();
   });
   await contract.step(steps[6], async () => {
+    await openTool();
+    await assertMasked();
+    await limit.fill("2");
+    await dialog.getByRole("textbox", { name: /^query/ }).fill("query-one");
+    await dialog.getByRole("button", { name: label("ui.localization.runTest"), exact: true }).click();
+    await expect(dialog.getByText(/temporary limit 2/)).toBeVisible();
+    await close();
+    await openSkill();
+    await expect(limit).toHaveValue("8");
+    await close();
+  });
+  await contract.step(steps[7], async () => {
     permission = "READ_ONLY";
     await page.reload();
     await expect(skillButton).toBeDisabled();
@@ -317,5 +335,13 @@ journey("SKILL-TOOL-CONFIG-D4-001", async ({ page, contract, expect }) => {
       { ids: [], fields: {} },
       { ids: [toolId], fields: {} },
     ]);
+  });
+  await contract.assertion(assertions[5], async () => {
+    expect(tests).toHaveLength(1);
+    expect(tests[0]).toMatchObject({
+      name: toolName, agent_id: 42, tool_id: toolId, source: "local", use_saved_config: true,
+      inputs: { query: "query-one" }, params: { max_results: 2 },
+    });
+    expect(tests[0].params).not.toHaveProperty("tavily_api_key");
   });
 });

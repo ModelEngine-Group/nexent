@@ -136,12 +136,14 @@ def test_saved_knowledge_options_use_only_authorized_draft(monkeypatch, provider
     binding = Mock(params={"server_url": request.server_url, "user_id": "test", "api_key": "dummy"})
     lookup = Mock(return_value=binding)
     monkeypatch.setattr(shared, "_tool_instance", lookup)
+    stats = {"base_info": {"doc_count": 4, "chunk_count": 0, "extra": "hidden"}}
     remote = Mock(return_value=[{"id": "1", "name": "Example", "extra": "hidden"}] if kind == "spaces"
-                  else {"indices_info": [{"name": "1", "display_name": "Example", "extra": "hidden"}]})
+                  else {"indices_info": [{"name": "1", "display_name": "Example", "stats": stats}]})
     target = "fetch_idata_knowledge_spaces_impl" if kind == "spaces" else (
         "fetch_idata_datasets_impl" if provider == "idata_search" else "fetch_dify_datasets_impl")
     monkeypatch.setattr(options, target, remote)
-    assert options.list_knowledge_options(request, "tenant", "editor") == [{"id": "1", "name": "Example"}]
+    counts = {} if kind == "spaces" else {"doc_count": 4, "chunk_count": 0}
+    assert options.list_knowledge_options(request, "tenant", "editor") == [{"id": "1", "name": "Example", **counts}]
     authorize.assert_called_once_with(agent_id=7, tenant_id="tenant", user_id="editor")
     lookup.assert_called_once_with(session, "tenant", 7, 9)
     remote.assert_called_once()

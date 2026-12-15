@@ -37,6 +37,9 @@ case:
       action: In a fresh draft, configure the Tool first, add the Skill second, change the shared limit from the Skill, then remove and reselect the manual Tool.
       expected: The Skill opens with the saved Tool value and a masked credential. The Tool reads the later Skill edit. Removing and reselecting the manual entry preserves the shared fields.
     - order: 7
+      action: Test the saved Tool with a temporary result limit, cancel and reopen the Skill.
+      expected: The visible response uses the draft connection and the saved value is unchanged.
+    - order: 8
       action: Reload as a read-only Agent viewer.
       expected: Both configuration controls and publication are disabled.
   expected_results:
@@ -45,6 +48,7 @@ case:
     - The read-only editor prevents an attempt to configure either resource or publish.
     - First selection creates both draft bindings after a successful save, and editing through the drawer preserves a concurrent change and an unchanged masked credential.
     - Either order uses the stored values and displays the Tool only when independently selected.
+    - The test sends the draft identity and override without a key or persistent write.
   forbidden_side_effects:
     - No stored credential is echoed in a browser field or returned in an unchanged configuration request. Only first-time selection sends the credential entered by the fixture. No external provider or real tenant data is used.
   actor: Agent draft editor, then a read-only viewer
@@ -59,7 +63,7 @@ case:
       forbidden_side_effects: [1]
     - id: AC-READ-ONLY
       description: Read-only viewers cannot activate the configuration or publication controls.
-      steps: [7]
+      steps: [8]
       expected_results: [3]
       forbidden_side_effects: [1]
     - id: AC-SKILL-SELECTION
@@ -71,4 +75,9 @@ case:
       description: Tool-first selection, Skill overwrite and independent removal preserve shared fields while updating list visibility.
       steps: [6]
       expected_results: [5]
+      forbidden_side_effects: [1]
+    - id: AC-TEST-OVERRIDE
+      description: Run a masked Tool without saving the temporary limit.
+      steps: [7]
+      expected_results: [6]
       forbidden_side_effects: [1]

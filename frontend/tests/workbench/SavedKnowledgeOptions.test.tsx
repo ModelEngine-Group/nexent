@@ -27,10 +27,12 @@ beforeEach(() => {
 });
 
 it.each(["dify_search", "idata_search"] as const)("loads %s datasets with only the draft binding", async (provider) => {
+  request.mockImplementation(async () => Response.json([{ id: "kb", name: "Example", doc_count: 2, chunk_count: 5 }]));
   const { result, rerender } = renderHook((agentId) => useKnowledgeBasesForToolConfig(provider, {
     serverUrl, userId: "editor", knowledgeSpaceId: "space", saved: { ...binding, agentId },
   }), { wrapper, initialProps: 42 });
   await waitFor(() => expect(result.current.data?.[0]?.id).toBe("kb"));
+  expect(result.current.data?.[0]).toMatchObject({ documentCount: 2, chunkCount: 5 });
   expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toEqual({
     agent_id: 42, tool_id: 9, provider, kind: "datasets", server_url: serverUrl,
     ...(provider === "idata_search" ? { provider_user: "editor", knowledge_space_id: "space" } : {}),

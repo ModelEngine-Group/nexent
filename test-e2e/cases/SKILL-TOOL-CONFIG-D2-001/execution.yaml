@@ -11,6 +11,9 @@ acceptance_bindings:
   AC-04: [test_bulk_skill_selection_auto_binds_and_merges_shared_fields]
   AC-MANUAL-SELECTION: [test_manual_tool_selection_and_skill_share_fields_in_either_order]
   AC-GROUP-EDIT: [test_bulk_save_rechecks_revoked_membership]
+  AC-MIXED-ROLLBACK: [test_mixed_tool_batch_rolls_back_both_writes, test_failed_bulk_save_rolls_back_and_offline_tools_do_not_block_changes]
+  AC-LEGACY-VALIDATION: [test_old_skill_preserves_values_and_test_uses_only_authorized_draft, test_legacy_image_model_survives_first_save_and_unbinding]
+  AC-PROVIDER-SCOPE: [test_knowledge_options_require_matching_saved_connection]
 preparation:
   families: []
   anchors: false

@@ -53,6 +53,8 @@ const resolveIsMultimodal = (indexInfo: any, stats: any): boolean =>
 // Knowledge base service class
 export type SavedKnowledgeBinding = { agentId: number; toolId: number };
 
+type SavedKnowledgeOption = { id: string; name: string; doc_count?: number; chunk_count?: number };
+
 export async function savedKnowledgeOptions(
   binding: SavedKnowledgeBinding,
   provider: "dify_search" | "idata_search",
@@ -60,7 +62,7 @@ export async function savedKnowledgeOptions(
   serverUrl: string,
   userId?: string,
   knowledgeSpaceId?: string
-): Promise<{ id: string; name: string }[]> {
+): Promise<SavedKnowledgeOption[]> {
   const response = await fetchWithErrorHandling(API_ENDPOINTS.tool.knowledgeOptions, {
     method: "POST",
     headers: getAuthHeaders(),
@@ -79,8 +81,14 @@ export async function savedKnowledgeOptions(
   return result;
 }
 
-function asDatasetOptions(items: { id: string; name: string }[]) {
-  return { indices_info: items.map(({ id, name }) => ({ name: id, display_name: name })) };
+function asDatasetOptions(items: SavedKnowledgeOption[]) {
+  return {
+    indices_info: items.map(({ id, name, doc_count, chunk_count }) => ({
+      name: id,
+      display_name: name,
+      stats: { base_info: { doc_count, chunk_count } },
+    })),
+  };
 }
 
 class KnowledgeBaseService {

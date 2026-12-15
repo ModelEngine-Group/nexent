@@ -469,3 +469,96 @@ def test_legacy_image_model_survives_first_save_and_unbinding(app_client, monkey
     _ok(client.post("/agent/update", json={"agent_id": 1, "enabled_skill_ids": []}))
     with sessions() as session:
         assert session.scalar(select(ToolInstance.enabled)) is manual
+
+
+@pytest.mark.case_id("SKILL-TOOL-CONFIG-D2-001")
+@pytest.mark.stage("D2")
+def test_mixed_tool_batch_rolls_back_both_writes(app_client, monkeypatch):
+    from contracts.errors.exceptions import ValidationError
+    from management.services.tool import configuration
+
+    client, sessions, _, _ = app_client
+    _ok(client.post("/skills/install", json={"skill_names": [PACKAGE]}))
+    with sessions() as db:
+        db.add(ToolInfo(tool_id=71, name="ordinary", author=TENANT, is_available=True, source="local",
+                        params=[{"name": "size", "type": "integer", "optional": True}]))
+        for tool_id, params in [(70, {"tavily_api_key": "fixture-key", "max_results": 2}), (71, {"size": 3})]:
+            db.add(ToolInstance(agent_id=1, version_no=0, tenant_id=TENANT, tool_id=tool_id, enabled=True,
+                                params=params))
+
+    def snapshot():
+        with sessions() as db:
+            return (db.scalar(select(AgentInfo.name)),
+                    [(item.tool_id, item.enabled, item.params) for item in
+                     db.scalars(select(ToolInstance).order_by(ToolInstance.tool_id))])
+
+    before = snapshot()
+    expected = ("edited", [(70, True, {"tavily_api_key": "fixture-key", "max_results": 7}), (71, True, {"size": 8})])
+    request = {"agent_id": 1, "name": "edited", "enabled_tool_ids": [70, 71],
+               "shared_tool_params": {"70": {"max_results": 7}}, "tool_params": {"71": {"size": 8}}}
+    update = configuration.update_tool_info_impl
+    staged = []
+
+    def reject_after_both_writes(*args, **kwargs):
+        update(*args, **kwargs)
+        staged.append(snapshot())
+        raise ValidationError("Controlled late failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(configuration, "update_tool_info_impl", reject_after_both_writes)
+        _ok(client.post("/agent/update", json=request), 400)
+    assert staged == [expected]
+    assert snapshot() == before
+    _ok(client.post("/agent/update", json=request))
+    assert snapshot() == expected
+
+
+@pytest.mark.case_id("SKILL-TOOL-CONFIG-D2-001")
+@pytest.mark.stage("D2")
+@pytest.mark.parametrize("provider", ["dify", "idata"])
+def test_knowledge_options_require_matching_saved_connection(app_client, monkeypatch, provider):
+    from management.services.tool import knowledge_options
+
+    client, sessions, _, _ = app_client
+    endpoint = "https://kb.invalid"
+    connection = {"server_url": endpoint, "api_key": "fixture-only"}
+    query = {"agent_id": 1, "tool_id": 70, "provider": f"{provider}_search", "server_url": endpoint}
+    denied = [{"agent_id": 2}, {"server_url": "https://other.invalid"}, {"tool_id": 71}]
+    if provider == "idata":
+        connection["user_id"] = query["provider_user"] = "scope"
+        denied.append({"provider_user": "other"})
+    with sessions() as db:
+        db.get(ToolInfo, 70).name = query["provider"]
+        db.add_all([
+            SkillInfo(skill_id=50, skill_name=f"search-{provider}", tenant_id=TENANT, source="official"),
+            SkillToolRelation(skill_id=50, tool_id=70),
+            ToolInstance(agent_id=1, version_no=0, tenant_id=TENANT, tool_id=70, enabled=True, params=connection),
+        ])
+    calls = []
+
+    def datasets(*args):
+        calls.append(args)
+        stats = {"base_info": {"doc_count": 2, "chunk_count": 5, "metadata": connection}}
+        return {"indices_info": [{"name": "kb", "display_name": "Documents", "stats": stats}]}
+
+    def spaces(*args):
+        calls.append(args)
+        return [{"id": "space", "name": "Workspace", "metadata": connection}]
+
+    monkeypatch.setattr(knowledge_options, f"fetch_{provider}_datasets_impl", datasets)
+    monkeypatch.setattr(knowledge_options, "fetch_idata_knowledge_spaces_impl", spaces)
+    path = "/tool/knowledge-options"
+    if provider == "idata":
+        assert _ok(client.post(path, json={**query, "kind": "spaces"})) == [{"id": "space", "name": "Workspace"}]
+        query["knowledge_space_id"] = "space"
+    query["kind"] = "datasets"
+    assert _ok(client.post(path, json=query)) == [
+        {"id": "kb", "name": "Documents", "doc_count": 2, "chunk_count": 5},
+    ]
+    for change in denied:
+        response = client.post(path, json={**query, **change})
+        assert response.status_code == 403 and "fixture-only" not in response.text
+    base = (endpoint, "fixture-only")
+    assert calls == ([(*base, "scope"), (*base, "scope", "space")] if provider == "idata" else [base])
+    with sessions() as db:
+        assert db.scalar(select(ToolInstance)).params == connection

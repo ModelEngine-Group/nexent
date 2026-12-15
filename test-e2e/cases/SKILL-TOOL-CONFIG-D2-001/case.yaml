@@ -39,19 +39,31 @@ case:
   - order: 7
     action: Save a draft and shared Tool parameters as a group editor. Remove the membership and submit another batch from the same client.
     expected: The initial save succeeds. The next request returns HTTP 403 and leaves both persisted records unchanged.
+  - order: 8
+    action: Save an ordinary and a shared Tool in a single draft request. Reject a late ordinary write and retry.
+    expected: Failure rolls back the Agent and both Tools. Retry applies all fields once.
+  - order: 9
+    action: Resolve a legacy draft, test temporary overrides, reject mismatched requests and convert the image binding.
+    expected: No credential is returned or replaced during testing. Image model and explicit selection survive according to ownership.
+  - order: 10
+    action: List Dify datasets and iData spaces and datasets with saved credentials and vary the connection identity.
+    expected: Only the matching draft may query the provider. The client receives only option IDs, names and dataset counts.
   expected_results:
-  - Package provenance persists under the installed name and changes on refresh.
+  - Official identity and ID survive refresh. Custom names remain untouched.
   - Pairing and field edits are transactional with consistent two-entry readback.
   - Unbinding order protects the active dependency.
   - Bulk Skill selection creates one linked Tool instance and preserves concurrent different-field edits and the stored credential.
   - Tool selection is independent of the shared parameters. Both entry points can overwrite the latest value and preserve omitted fields.
   - Current group membership is required for a non-owner developer to edit a shared draft, even from an existing session.
+  - Only a complete mixed save is committed. An offline Tool can still be removed.
+  - Legacy fields, temporary tests and image model selection respect the draft boundary.
+  - Knowledge options never disclose credentials or contact a mismatched destination.
   forbidden_side_effects:
   - No credential response, half binding, duplicate row, or overwritten custom Skill.
   contract:
     protocol: HTTP JSON
     method: GET and POST
-    endpoint: /skills/install, /skills/instance, /skills/instance/update, /tool/search, /tool/update, /agent/update
+    endpoint: /skills/install, /skills/instance, /skills/instance/update, /tool/search, /tool/update, /tool/validate, /tool/knowledge-options, /agent/update
     request_expectations: [Tenant-owned draft with official and custom Skill records.]
     response_expectations: ["Structured install, read, save and dependency failure results."]
   acceptance:
@@ -83,3 +95,18 @@ case:
     description: A revoked editor cannot modify either the draft or its shared Tool through a batch save.
     steps: [7]
     expected_results: [6]
+  - id: AC-MIXED-ROLLBACK
+    description: Both tool classes and the Agent participate in one transaction.
+    steps: [8]
+    expected_results: [7]
+    forbidden_side_effects: [1]
+  - id: AC-LEGACY-VALIDATION
+    description: Test-only credentials and overrides never replace the saved draft.
+    steps: [9]
+    expected_results: [8]
+    forbidden_side_effects: [1]
+  - id: AC-PROVIDER-SCOPE
+    description: Only a matching saved connection can list knowledge options.
+    steps: [10]
+    expected_results: [9]
+    forbidden_side_effects: [1]
