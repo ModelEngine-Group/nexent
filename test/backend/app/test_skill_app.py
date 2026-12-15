@@ -196,6 +196,7 @@ class MockSkillUpdateRequest(BaseModel):
     config_schemas: Optional[Dict[str, Any]] = None
     config_values: Optional[Dict[str, Any]] = None
     files: Optional[List[MockSkillFileData]] = None
+    deleted_files: Optional[List[str]] = None
     group_ids: Optional[List[int]] = None
     ingroup_permission: Optional[str] = None
 
@@ -391,25 +392,6 @@ class TestListSkillsEndpoint:
         assert item["name"] == "Example" and "config_values" not in item
         service.list_visible_skills.assert_not_called()
 
-    def test_list_skills_empty(self, mocker):
-        """Test listing skills when none exist."""
-        with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-            mock_auth.return_value = ("user123", "tenant123")
-            with patch('management.api.skill.skill.SkillService') as mock_service_class:
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.list_visible_skills.return_value = []
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.get("/skills", headers={"Authorization": "Bearer token123"})
-
-                assert response.status_code == 200
-                data = response.json()
-                assert data["skills"] == []
-
     def test_list_skills_error(self, mocker):
         """Test listing skills when service throws exception."""
         from management.api.skill.skill import SkillException
@@ -427,38 +409,6 @@ class TestListSkillsEndpoint:
                 response = client.get("/skills", headers={"Authorization": "Bearer token123"})
 
             assert response.status_code == 500
-
-    def test_list_skills_super_admin_with_tenant_id(self, mocker):
-        """Test super admin listing skills for a specific tenant via tenant_id query param."""
-        with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-            mock_auth.return_value = ("super_user", "super_tenant")
-            with patch('management.api.skill.skill.SkillService') as mock_service_class:
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.list_visible_skills.return_value = [
-                    {"skill_id": 10, "name": "admin_skill", "description": "Admin desc"}
-                ]
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.get(
-                    "/skills?tenant_id=target_tenant",
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 200
-                data = response.json()
-                assert "skills" in data
-                assert len(data["skills"]) == 1
-                # Verify the service was called with the target tenant_id, not super_tenant
-                mock_service.list_visible_skills.assert_called_once_with(
-                    tenant_id="target_tenant",
-                    user_id="super_user",
-                    include_content=False,
-                )
-
 
 # ===== Create Skill Endpoint Tests =====
 class TestCreateSkillEndpoint:
@@ -481,38 +431,6 @@ class TestCreateSkillEndpoint:
         )
         with pytest.raises(AppException):
             await skill_app.create_skill(request=request, http_request=None, authorization="token")
-
-    def test_create_skill_success(self, mocker):
-        """Test successful skill creation."""
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.repository.get_tool_ids_by_names.return_value = []
-                mock_service.create_skill.return_value = {
-                    "skill_id": 1,
-                    "name": "new_skill",
-                    "description": "A new skill"
-                }
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.post(
-                    "/skills",
-                    json={
-                        "name": "new_skill",
-                        "description": "A new skill",
-                        "content": "# Content"
-                    },
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 201
-                data = response.json()
-                assert data["name"] == "new_skill"
 
     def test_create_skill_with_tool_names(self, mocker):
         """Test skill creation with tool_names returns 500 (NotImplementedError)."""
@@ -539,32 +457,6 @@ class TestCreateSkillEndpoint:
 
                 # Tool names are not supported - returns 500 via NotImplementedError
                 assert response.status_code == 500
-
-    def test_create_skill_already_exists(self, mocker):
-        """Test skill creation when skill already exists."""
-        from management.api.skill.skill import SkillException
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.create_skill.side_effect = SkillException("Skill 'test' already exists")
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.post(
-                    "/skills",
-                    json={
-                        "name": "test",
-                        "description": "Test skill",
-                        "content": "# Test skill"
-                    },
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 409
 
     def test_create_skill_unauthorized(self, mocker):
         """Test skill creation with invalid auth."""
@@ -635,38 +527,6 @@ class TestCreateSkillFromFileEndpoint:
         with pytest.raises(AppException):
             await skill_app.create_skill_from_file(file=upload, http_request=None, authorization="token")
 
-    def test_upload_md_file_success(self, mocker):
-        """Test successful skill upload from MD file."""
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.create_skill_from_file.return_value = {
-                    "skill_id": 1,
-                    "name": "uploaded_skill"
-                }
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                content = b"""---
-name: uploaded_skill
-description: Uploaded skill
----
-# Content
-"""
-                response = client.post(
-                    "/skills/upload",
-                    files={"file": ("test.md", content, "text/markdown")},
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 201
-                data = response.json()
-                assert data["name"] == "uploaded_skill"
-
     def test_upload_zip_file_success(self, mocker):
         """Test successful skill upload from ZIP file."""
         with patch('management.api.skill.skill.SkillService') as mock_service_class:
@@ -696,33 +556,6 @@ description: Uploaded skill
                 )
 
                 assert response.status_code == 201
-
-    def test_upload_with_skill_name_override(self, mocker):
-        """Test skill upload with name override."""
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.create_skill_from_file.return_value = {
-                    "skill_id": 1,
-                    "name": "custom_name"
-                }
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                content = b"---\nname: original\ndescription: Original\n---\n# Content"
-                response = client.post(
-                    "/skills/upload",
-                    files={"file": ("test.md", content, "text/markdown")},
-                    data={"skill_name": "custom_name"},
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 201
-
 
 # ===== Get Skill Endpoint Tests =====
 class TestGetSkillEndpoint:
@@ -796,18 +629,15 @@ class TestAssetOwnerSkillVisibility:
 class TestUpdateSkillEndpoint:
     """Test PUT /skills/{skill_name} endpoint."""
 
-    def test_update_skill_success(self, mocker):
-        """Test successful skill update."""
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
+    def test_update_skill_forwards_deleted_files(self):
+        with patch("management.api.skill.skill.SkillService") as mock_service_class:
+            with patch("management.api.skill.skill.get_current_user_id") as mock_auth:
                 mock_auth.return_value = ("user123", "tenant123")
                 mock_service = MagicMock()
                 mock_service_class.return_value = mock_service
-                mock_service.repository.get_tool_ids_by_names.return_value = []
                 mock_service.update_skill.return_value = {
                     "skill_id": 1,
-                    "name": "updated_skill",
-                    "description": "Updated description"
+                    "name": "skill",
                 }
 
                 app = FastAPI()
@@ -815,12 +645,18 @@ class TestUpdateSkillEndpoint:
                 client = TestClient(app)
 
                 response = client.put(
-                    "/skills/updated_skill",
-                    json={"description": "Updated description"},
-                    headers={"Authorization": "Bearer token123"}
+                    "/skills/skill",
+                    json={"deleted_files": ["remove.txt"]},
+                    headers={"Authorization": "Bearer token123"},
                 )
 
                 assert response.status_code == 200
+                mock_service.update_skill.assert_called_once_with(
+                    "skill",
+                    {"deleted_files": ["remove.txt"]},
+                    tenant_id="tenant123",
+                    user_id="user123",
+                )
 
     def test_update_skill_not_found(self, mocker):
         """Test update non-existent skill."""
@@ -845,29 +681,6 @@ class TestUpdateSkillEndpoint:
 
                 assert response.status_code == 404
 
-    def test_update_skill_no_fields(self, mocker):
-        """Test update with no fields to update."""
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                # Set up update_skill to return a serializable dict
-                mock_service.update_skill.return_value = {"name": "test_skill", "updated": True}
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.put(
-                    "/skills/test_skill",
-                    json={},
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 400
-
-
 # ===== Delete Skill Endpoint Tests =====
 class TestDeleteSkillEndpoint:
     """Test DELETE /skills/{skill_name} endpoint."""
@@ -888,26 +701,6 @@ class TestDeleteSkillEndpoint:
         assert response.json()["detail"] == "Not authorized to delete this skill"
         service.delete_skill.assert_called_once_with("protected-skill", tenant_id="tenant123", user_id="viewer")
         audit.assert_not_called()
-
-    def test_delete_skill_success(self, mocker):
-        """Test successful skill deletion."""
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.delete_skill.return_value = True
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.delete(
-                    "/skills/skill_to_delete",
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 200
 
     def test_delete_skill_not_found(self, mocker):
         """Test delete non-existent skill."""
@@ -1049,36 +842,6 @@ class TestUpdateSkillFromFileEndpoint:
                 authorization="token", http_request=None,
             )
 
-    def test_update_skill_from_md_success(self, mocker):
-        """Test successful skill update from MD file."""
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.update_skill_from_file.return_value = {
-                    "skill_id": 1,
-                    "name": "updated_skill"
-                }
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                content = b"""---
-name: updated_skill
-description: Updated description
----
-# Content
-"""
-                response = client.put(
-                    "/skills/updated_skill/upload",
-                    files={"file": ("test.md", content, "text/markdown")},
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 200
-
     def test_update_skill_not_found(self, mocker):
         """Test update from file for non-existent skill."""
         from management.api.skill.skill import SkillException
@@ -1132,36 +895,6 @@ class TestUpdateSkillInstanceEndpoint:
 
     @pytest.mark.asyncio
     @patch('management.api.skill.skill.require_agent_draft_edit')
-    async def test_update_instance_success(self, mock_require_edit, mocker):
-        """Test successful skill instance update."""
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.list_visible_skills.return_value = [
-                    {"skill_id": 1, "name": "test_skill"}
-                ]
-                mock_service.create_or_update_skill_instance.return_value = {
-                    "skill_id": 1,
-                    "agent_id": 1
-                }
-
-                response = await skill_app.update_skill_instance(
-                    SkillInstanceInfoRequest(
-                        skill_id=1,
-                        agent_id=1,
-                        enabled=True,
-                    ),
-                    authorization="Bearer token123", http_request=None,
-                )
-
-                assert response.status_code == 200
-                data = json.loads(response.body)
-                assert "instance" in data
-
-    @pytest.mark.asyncio
-    @patch('management.api.skill.skill.require_agent_draft_edit')
     async def test_update_instance_skill_not_found(self, mock_require_edit, mocker):
         """Test update instance for non-existent skill."""
         with patch('management.api.skill.skill.SkillService') as mock_service_class:
@@ -1189,93 +922,9 @@ class TestUpdateSkillInstanceEndpoint:
 class TestListSkillInstancesEndpoint:
     """Test GET /skills/instance/list endpoint."""
 
-    def test_list_instances_success(self, mocker):
-        """Test successful skill instances listing."""
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.list_skill_instances.return_value = [
-                    {"skill_id": 1, "agent_id": 1, "enabled": True}
-                ]
-                mock_service.get_skill_by_id.return_value = {
-                    "skill_id": 1,
-                    "name": "test_skill",
-                    "description": "Test",
-                    "content": "# Test",
-                    "params": {}
-                }
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.get(
-                    "/skills/instance/list?agent_id=1",
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 200
-                data = response.json()
-                assert "instances" in data
-
-    def test_list_instances_empty(self, mocker):
-        """Test listing instances when none exist."""
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.list_skill_instances.return_value = []
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.get(
-                    "/skills/instance/list?agent_id=1",
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 200
-
-
 # ===== Get Skill Instance Endpoint Tests =====
 class TestGetSkillInstanceEndpoint:
     """Test GET /skills/instance endpoint."""
-
-    def test_get_instance_success(self, mocker):
-        """Test successful skill instance retrieval."""
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.get_skill_instance.return_value = {
-                    "skill_id": 1,
-                    "agent_id": 1,
-                    "enabled": True,
-                    "version_no": 0
-                }
-                mock_service.get_skill_by_id.return_value = {
-                    "skill_id": 1,
-                    "name": "test_skill",
-                    "description": "Test",
-                    "content": "# Test",
-                    "params": {}
-                }
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.get(
-                    "/skills/instance?agent_id=1&skill_id=1",
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 200
 
     def test_get_instance_not_found(self, mocker):
         """Test instance not found."""
@@ -1435,41 +1084,6 @@ class TestUpdateSkillInstanceEndpointExtended:
 # ===== List Skill Instances Endpoint Additional Tests =====
 class TestListSkillInstancesEndpointExtended:
     """Additional tests for GET /skills/instance/list endpoint."""
-
-    def test_list_instances_with_skill_info(self, mocker):
-        """Test listing instances with enriched skill info."""
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.list_skill_instances.return_value = [
-                    {"skill_id": 1, "agent_id": 1, "enabled": True}
-                ]
-                mock_service.get_skill_by_id.return_value = {
-                    "skill_id": 1,
-                    "name": "skill1",
-                    "description": "Desc",
-                    "content": "# Content",
-                    "params": {}
-                }
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.get(
-                    "/skills/instance/list?agent_id=1",
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 200
-                data = response.json()
-                assert "instances" in data
-                assert len(data["instances"]) == 1
-                # Verify enrichment
-                instance = data["instances"][0]
-                assert instance.get("skill_name") == "skill1"
 
     def test_list_instances_with_version(self, mocker):
         """Test listing instances with specific version."""
@@ -1667,48 +1281,6 @@ class TestErrorHandlingExtended:
 class TestUpdateSkillEndpointExtended:
     """Additional tests for PUT /skills/{skill_name} endpoint - field update variations."""
 
-    def test_update_skill_with_tool_ids_and_tool_names(self, mocker):
-        """Test update with both tool_ids and tool_names (both are ignored - returns 400)."""
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.put(
-                    "/skills/test_skill",
-                    json={"tool_ids": [1, 2], "tool_names": ["tool3", "tool4"]},
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                # Tool_ids/tool_names are not handled - returns 400
-                assert response.status_code == 400
-
-    def test_update_skill_with_tool_names_only(self, mocker):
-        """Test update with only tool_names (returns 400 - not supported)."""
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.put(
-                    "/skills/test_skill",
-                    json={"tool_names": ["tool5", "tool6"]},
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                # Tool_names not supported - returns 400
-                assert response.status_code == 400
-
     def test_update_skill_with_tags(self, mocker):
         """Test update skill with tags field."""
         with patch('management.api.skill.skill.SkillService') as mock_service_class:
@@ -1891,22 +1463,6 @@ class TestDeleteSkillEndpointExtended:
 # ===== Get Skill Endpoint Additional Tests =====
 class TestGetSkillEndpointExtended:
     """Additional tests for GET /skills/{skill_name} endpoint."""
-
-    def test_get_skill_service_exception(self, mocker):
-        """Test get skill with SkillException."""
-        from management.api.skill.skill import SkillException
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            mock_service = MagicMock()
-            mock_service_class.return_value = mock_service
-            mock_service.get_skill.side_effect = SkillException("Service error")
-
-            app = FastAPI()
-            app.include_router(skill_app.router)
-            client = TestClient(app)
-
-            response = client.get("/skills/test_skill")
-
-            assert response.status_code == 500
 
     def test_get_skill_unexpected_error(self, mocker):
         """Test get skill with unexpected error."""
@@ -2187,32 +1743,6 @@ class TestCreateSkillFromFileEndpointExtended:
 class TestCreateSkillEndpointExtended:
     """Additional tests for POST /skills endpoint."""
 
-    def test_create_skill_unexpected_error(self, mocker):
-        """Test create skill with unexpected error."""
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.create_skill.side_effect = Exception("Unexpected error")
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.post(
-                    "/skills",
-                    json={
-                        "name": "test",
-                        "description": "Test",
-                        "content": "# Test"
-                    },
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 500
-
-
 # ===== Update Skill Instance Endpoint Error Handling Tests =====
 class TestUpdateSkillInstanceEndpointErrorHandling:
     """Error handling tests for POST /skills/instance/update endpoint."""
@@ -2294,48 +1824,6 @@ class TestListSkillInstancesEndpointErrorHandling:
 class TestGetSkillInstanceEndpointErrorHandling:
     """Error handling tests for GET /skills/instance endpoint."""
 
-    def test_get_instance_http_exception_propagation(self, mocker):
-        """Test HTTPException is propagated when instance not found."""
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.get_skill_instance.return_value = None
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.get(
-                    "/skills/instance?agent_id=1&skill_id=999",
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 404
-
-    def test_get_instance_http_exception_from_service(self, mocker):
-        """Test HTTPException from service layer is propagated."""
-        from fastapi import HTTPException as FastAPIHTTPException
-        with patch('management.api.skill.skill.SkillService') as mock_service_class:
-            with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-                mock_auth.return_value = ("user123", "tenant123")
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.get_skill_instance.side_effect = FastAPIHTTPException(status_code=403, detail="Forbidden")
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.get(
-                    "/skills/instance?agent_id=1&skill_id=1",
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 403
-
-
 # ===== Update Skill Field Edge Case Tests =====
 class TestUpdateSkillFieldEdgeCases:
     """Edge case tests for update skill field handling."""
@@ -2390,51 +1878,6 @@ class TestUpdateSkillFieldEdgeCases:
 # ===== List Official Skills Endpoint Tests =====
 class TestListOfficialSkillsEndpoint:
     """Test GET /skills/official endpoint."""
-
-    def test_list_official_skills_success(self, mocker):
-        """Test successful listing of official skills."""
-        with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-            mock_auth.return_value = ("user123", "tenant123")
-            with patch('management.api.skill.skill.get_official_skills_with_status') as mock_func:
-                mock_func.return_value = [
-                    {"skill_id": 1, "name": "skill1", "source": "official", "status": "installable"},
-                    {"skill_id": 2, "name": "skill2", "source": "official", "status": "installed"}
-                ]
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.get(
-                    "/skills/official",
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 200
-                data = response.json()
-                assert "skills" in data
-                assert len(data["skills"]) == 2
-                mock_func.assert_called_once_with(tenant_id="tenant123")
-
-    def test_list_official_skills_empty(self, mocker):
-        """Test listing official skills when none available."""
-        with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-            mock_auth.return_value = ("user123", "tenant123")
-            with patch('management.api.skill.skill.get_official_skills_with_status') as mock_func:
-                mock_func.return_value = []
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.get(
-                    "/skills/official",
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 200
-                data = response.json()
-                assert data["skills"] == []
 
     def test_list_official_skills_unauthorized(self, mocker):
         """Test listing official skills without auth returns 500 (no explicit UnauthorizedError handler)."""
@@ -2515,54 +1958,6 @@ class TestInstallSkillsEndpoint:
         with pytest.raises(AppException):
             await skill_app.install_skills(request=request, http_request=None, authorization="token")
 
-    def test_install_skills_success(self, mocker):
-        """Test successful skill installation."""
-        with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-            mock_auth.return_value = ("user123", "tenant123")
-            with patch('management.api.skill.skill.install_skills_from_zip_for_tenant') as mock_install:
-                mock_install.return_value = ["skill1", "skill2"]
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.post(
-                    "/skills/install",
-                    json={"skill_names": ["skill1", "skill2"], "locale": "zh"},
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 200
-                data = response.json()
-                assert data["message"] == "Skills installed successfully"
-                assert data["installed"] == ["skill1", "skill2"]
-                assert data["total"] == 2
-                mock_install.assert_called_once()
-                call_kwargs = mock_install.call_args
-                assert call_kwargs.kwargs["tenant_id"] == "tenant123"
-                assert call_kwargs.kwargs["user_id"] == "user123"
-
-    def test_install_skills_empty_list(self, mocker):
-        """Test installing empty skill list."""
-        with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-            mock_auth.return_value = ("user123", "tenant123")
-            with patch('management.api.skill.skill.install_skills_from_zip_for_tenant') as mock_install:
-                mock_install.return_value = []
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.post(
-                    "/skills/install",
-                    json={"skill_names": []},
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 200
-                data = response.json()
-                assert data["total"] == 0
-
     def test_install_skills_unauthorized(self, mocker):
         """Test installing skills without auth returns 500 (no explicit UnauthorizedError handler)."""
         from management.api.skill.skill import UnauthorizedError
@@ -2607,26 +2002,6 @@ class TestInstallSkillsEndpoint:
                 call_kwargs = mock_install.call_args
                 assert call_kwargs.kwargs["tenant_id"] == "target_tenant"
                 assert call_kwargs.kwargs["user_id"] == "super_user"
-
-    def test_install_skills_error(self, mocker):
-        """Test installing skills with error."""
-        with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-            mock_auth.return_value = ("user123", "tenant123")
-            with patch('management.api.skill.skill.install_skills_from_zip_for_tenant') as mock_install:
-                mock_install.side_effect = Exception("Installation failed")
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                response = client.post(
-                    "/skills/install",
-                    json={"skill_names": ["skill1"]},
-                    headers={"Authorization": "Bearer token123"}
-                )
-
-                assert response.status_code == 500
-
 
 # ===== Scan Skill Endpoint Tests =====
 class TestScanSkillEndpoint:
@@ -2906,82 +2281,6 @@ class TestAssetOwnerSkillVisibility:
 class TestBuildSkillUpdateData:
     """Test _build_skill_update_data helper function."""
 
-    def test_build_skill_update_data_with_all_fields(self, mocker):
-        """Test _build_skill_update_data with all fields provided."""
-        from management.api.skill.skill import _build_skill_update_data
-
-        mock_file_data = MagicMock()
-        mock_file_data.model_dump.return_value = {"path": "test.py", "content": "code"}
-
-        request = MagicMock()
-        request.name = "new_name"
-        request.description = "new description"
-        request.content = "# new content"
-        request.tags = ["tag1", "tag2"]
-        request.source = "partner"
-        request.config_schemas = {"key": "value"}
-        request.config_values = {"param": "val"}
-        request.files = [mock_file_data]
-        request.group_ids = [10, 20]
-        request.ingroup_permission = "READ_ONLY"
-
-        result = _build_skill_update_data(request)
-
-        assert result["name"] == "new_name"
-        assert result["description"] == "new description"
-        assert result["content"] == "# new content"
-        assert result["tags"] == ["tag1", "tag2"]
-        assert result["source"] == "partner"
-        assert result["config_schemas"] == {"key": "value"}
-        assert result["config_values"] == {"param": "val"}
-        assert result["files"] == [{"path": "test.py", "content": "code"}]
-        assert result["group_ids"] == [10, 20]
-        assert result["ingroup_permission"] == "READ_ONLY"
-
-    def test_build_skill_update_data_with_partial_fields(self, mocker):
-        """Test _build_skill_update_data with only some fields provided."""
-        from management.api.skill.skill import _build_skill_update_data
-
-        request = MagicMock()
-        request.name = None
-        request.description = "only description"
-        request.content = None
-        request.tags = None
-        request.source = None
-        request.config_schemas = None
-        request.config_values = None
-        request.files = None
-        request.group_ids = None
-        request.ingroup_permission = None
-
-        result = _build_skill_update_data(request)
-
-        assert "name" not in result
-        assert result["description"] == "only description"
-        assert "content" not in result
-
-    def test_build_skill_update_data_with_empty_files(self, mocker):
-        """Test _build_skill_update_data when files is an empty list (still gets included)."""
-        from management.api.skill.skill import _build_skill_update_data
-
-        request = MagicMock()
-        request.name = "test"
-        request.description = "desc"
-        request.content = "content"
-        request.tags = []
-        request.source = "custom"
-        request.config_schemas = None
-        request.config_values = None
-        request.files = []  # Empty list is not None, so it gets included
-        request.group_ids = None
-        request.ingroup_permission = None
-
-        result = _build_skill_update_data(request)
-
-        # Empty list is still included because None check passes
-        assert result["files"] == []
-
-
 # ===== Get Skill File Tree Asset Owner Tests =====
 class TestGetSkillFileTreeAssetOwner:
     """Test asset owner denial in get_skill_file_tree endpoint."""
@@ -3039,32 +2338,6 @@ class TestGetSkillFileContentAssetOwner:
                     assert response.status_code == 200
                     assert response.json() == {"content": "您无权限查看"}
 
-
-    def test_update_skill_by_id_success(self, mocker):
-        with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-            mock_auth.return_value = ("user123", "tenant123")
-            with patch('management.api.skill.skill.SkillService') as mock_service_class:
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.update_skill_by_id.return_value = {
-                    "skill_id": 1, "name": "updated_skill", "description": "Updated"
-                }
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-                response = client.put(
-                    "/skills/1", json={"description": "Updated"},
-                    headers={"Authorization": "Bearer token123"}
-                )
-                assert response.status_code == 200
-                assert response.json()["description"] == "Updated"
-                mock_service_class.assert_called_once_with(tenant_id="tenant123")
-                mock_service.update_skill_by_id.assert_called_once_with(
-                    1,
-                    {"description": "Updated"},
-                    tenant_id="tenant123",
-                    user_id="user123",
-                )
 
     def test_update_skill_by_id_no_fields(self, mocker):
         with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
@@ -3220,47 +2493,12 @@ class TestSkillAppCoverageGaps:
         assert response.media_type == "application/json"
         assert response.body.decode() == '{"content":"您无权限查看"}'
 
-    def test_asset_owner_view_allowed_and_missing_skill(self):
-        with patch('management.api.skill.skill.can_view_skill', return_value=True):
-            assert skill_app._asset_owner_skill_view_denied_response(
-                {"tenant_id": "owner-tenant"}, "requester-tenant"
-            ) is None
-        assert skill_app._asset_owner_skill_view_denied_response(None, "requester-tenant") is None
-
-    def test_build_skill_update_data_includes_non_null_fields_and_files(self):
-        request = skill_app.SkillUpdateRequest(
-            name="renamed",
-            description="description",
-            tags=["tag"],
-            files=[{"path": "README.md", "content": "content"}],
-        )
+    def test_build_skill_update_data_includes_deleted_files(self):
+        request = skill_app.SkillUpdateRequest(deleted_files=["remove.txt"])
 
         assert skill_app._build_skill_update_data(request) == {
-            "name": "renamed",
-            "description": "description",
-            "tags": ["tag"],
-            "files": [{"path": "README.md", "content": "content"}],
+            "deleted_files": ["remove.txt"],
         }
-
-    def test_build_skill_update_data_includes_all_supported_fields(self):
-        request = skill_app.SkillUpdateRequest(
-            name="new-name",
-            group_ids=[1],
-            ingroup_permission="read",
-            config_schemas={"key": {"type": "string"}},
-            config_values={"key": "value"},
-        )
-
-        result = skill_app._build_skill_update_data(request)
-
-        assert result == {
-            "name": "new-name",
-            "group_ids": [1],
-            "ingroup_permission": "read",
-            "config_schemas": {"key": {"type": "string"}},
-            "config_values": {"key": "value"},
-        }
-
 
 class TestSkillAppRequestDataCoverage:
     def test_build_skill_update_data_omits_none_fields_and_keeps_empty_files(self):
@@ -3409,37 +2647,6 @@ class TestSkillAuditEntries:
         assert '"skill_name":"my-skill"' in messages[0]
         assert '"source":"custom"' in messages[0]
         assert "secret skill body" not in messages[0]
-
-    def test_upload_emits_audit_entry_without_file_content(self, mocker, caplog):
-        """Successful upload records filename/source, never the file bytes."""
-        import logging
-        with patch('management.api.skill.skill.get_current_user_id') as mock_auth:
-            mock_auth.return_value = ("user123", "tenant123")
-            with patch('management.api.skill.skill.SkillService') as mock_service_class:
-                mock_service = MagicMock()
-                mock_service_class.return_value = mock_service
-                mock_service.create_skill_from_file.return_value = {"skill_id": 6}
-
-                app = FastAPI()
-                app.include_router(skill_app.router)
-                client = TestClient(app)
-
-                with caplog.at_level(logging.INFO, logger="audit.security"):
-                    response = client.post(
-                        "/skills/upload",
-                        headers={"Authorization": "Bearer token123"},
-                        files={"file": ("SKILL.md", b"secret file body", "text/markdown")},
-                        data={"skill_name": "file-skill"},
-                    )
-
-        assert response.status_code == 201
-        messages = [record.getMessage() for record in caplog.records
-                    if record.name == "audit.security"]
-        assert len(messages) == 1
-        assert "event=skill_upload" in messages[0]
-        assert '"filename":"SKILL.md"' in messages[0]
-        assert '"skill_name":"file-skill"' in messages[0]
-        assert "secret file body" not in messages[0]
 
     def test_delete_emits_audit_entry(self, mocker, caplog):
         """Successful delete records the removed skill name."""

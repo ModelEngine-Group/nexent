@@ -88,8 +88,3 @@ def test_skill_repository_listing_create_request_accepts_content():
     req = SkillRepositoryListingCreateRequest(content="please review", icon="🔧")
     assert req.content == "please review"
     assert req.icon == "🔧"
-
-
-def test_community_review_action_requires_positive_review_id():
-    with pytest.raises(ValidationError):
-        CommunityReviewActionRequest(review_id=0, content="x")

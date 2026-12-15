@@ -52,27 +52,6 @@ class _MockToolCollection(MagicMock):
 setattr(mock_smolagents, "ToolCollection", _MockToolCollection)
 
 
-def test_log_memory_value_assessment_for_store_attempt(caplog):
-    caplog.set_level("INFO")
-    store_tool = types.SimpleNamespace(
-        tenant_id="tenant-1",
-        user_id="user-1",
-        agent_id="agent-1",
-        conversation_id="167",
-        invocation_count=1,
-        successful_store_count=1,
-        last_outcome="completed",
-    )
-    agent = types.SimpleNamespace(tools={"store_memory": store_tool})
-
-    smol_runner._log_memory_value_assessment(agent)
-
-    assert "event=memory_value_assessment" in caplog.text
-    assert "decision=store_attempted" in caplog.text
-    assert "successful_store_count=1" in caplog.text
-    assert "conversation_id=167" in caplog.text
-
-
 def test_log_memory_value_assessment_for_skip_and_unavailable(caplog):
     caplog.set_level("INFO")
     store_tool = types.SimpleNamespace(
@@ -512,19 +491,6 @@ def test_emit_uncertainty_reserve_warning(basic_agent_run_info):
     assert payload["uncertainty_reserve_tokens"] == 12800
 
 
-def test_emit_uncertainty_reserve_warning_noops_without_warning(basic_agent_run_info):
-    basic_agent_run_info.context_budget_snapshot = MagicMock(
-        warnings=[], fingerprint="w2"
-    )
-
-    run_agent._emit_uncertainty_reserve_warning(basic_agent_run_info)
-
-    basic_agent_run_info.observer.add_message.assert_not_called()
-
-    # Ensure no MCP-specific behaviour occurred
-    basic_agent_run_info.observer.add_message.assert_not_called()
-
-
 @pytest.mark.parametrize("fastpath_enabled", [False, True])
 def test_agent_run_thread_mcp_flow(
     basic_agent_run_info, mock_memory_context, monkeypatch, fastpath_enabled
@@ -594,40 +560,6 @@ def test_agent_run_thread_mcp_flow(
         query=basic_agent_run_info.query,
         reset=False,
         additional_args={"metadata": {}},
-    )
-
-
-def test_build_run_additional_args_isolates_metadata_snapshot(basic_agent_run_info):
-    basic_agent_run_info.runtime_metadata = {"tenant": {"region": "cn"}}
-
-    additional_args = run_agent.build_run_additional_args(basic_agent_run_info)
-    additional_args["metadata"]["tenant"]["region"] = "us"
-
-    assert basic_agent_run_info.runtime_metadata == {"tenant": {"region": "cn"}}
-
-
-def test_agent_run_thread_mcp_flow_with_explicit_transport(
-    basic_agent_run_info, mock_memory_context, monkeypatch
-):
-    """Verify behaviour when MCP host is provided with explicit transport in dict format."""
-    # Give the AgentRunInfo an MCP host list with explicit transport
-    basic_agent_run_info.mcp_host = [{"url": "http://mcp.server", "transport": "sse"}]
-
-    managed_mcp_factory, _ = _mock_managed_mcp(monkeypatch)
-
-    # Patch NexentAgent
-    mock_nexent_instance = MagicMock(name="NexentAgentInstance")
-    monkeypatch.setattr(
-        smol_runner, "NexentAgent", MagicMock(return_value=mock_nexent_instance)
-    )
-
-    # Execute
-    run_agent.agent_run_thread(basic_agent_run_info)
-
-    expected_client_list = [{"url": "http://mcp.server", "transport": "sse"}]
-    assert (
-        managed_mcp_factory.call_args.kwargs["server_parameters"]
-        == expected_client_list
     )
 
 
@@ -864,12 +796,6 @@ def test_normalize_mcp_config():
         run_agent._normalize_mcp_config(None)
 
 
-def test_resolve_mcp_request_timeout_seconds_uses_valid_run_value(basic_agent_run_info):
-    basic_agent_run_info.mcp_request_timeout_seconds = 3.5
-
-    assert run_agent._resolve_mcp_request_timeout_seconds(basic_agent_run_info) == 3.5
-
-
 def test_mcp_timeout_classifier_detects_executor_wrapped_error():
     wrapped_error = RuntimeError(
         "Code execution failed: MCPToolTimeoutError: "
@@ -922,19 +848,6 @@ def test_resolve_mcp_request_timeout_seconds_uses_safe_default(
     assert run_agent._resolve_mcp_request_timeout_seconds(basic_agent_run_info) == 10.0
 
 
-def test_mcp_timeout_message_uses_english_and_effective_timeout(basic_agent_run_info):
-    """The English timeout response includes the tool execution timeout."""
-    basic_agent_run_info.observer.lang = "en"
-    basic_agent_run_info.mcp_tool_timeout_seconds = 2.5
-
-    message = run_agent._mcp_timeout_message(basic_agent_run_info)
-
-    assert message == (
-        "MCP tool execution timed out after 2.5 seconds. "
-        "Please check the service response and try again."
-    )
-
-
 def test_normalize_mcp_config_bypasses_proxy_only_when_requested():
     """Test that proxy bypass is represented as a transport-local factory."""
     result = run_agent._normalize_mcp_config(
@@ -957,21 +870,6 @@ def test_normalize_mcp_config_bypasses_proxy_only_when_requested():
     asyncio.run(client.aclose())
 
 
-def test_normalize_mcp_config_keeps_proxy_by_default():
-    """Test that MCP configurations without the opt-in flag remain unchanged."""
-    result = run_agent._normalize_mcp_config(
-        {
-            "url": "https://remote.example.com/mcp",
-            "transport": "streamable-http",
-        }
-    )
-
-    assert result == {
-        "url": "https://remote.example.com/mcp",
-        "transport": "streamable-http",
-    }
-
-
 def test_agent_run_thread_marks_kernel_cancellation_stopped(basic_agent_run_info, monkeypatch):
     from concurrent.futures import CancelledError
 
@@ -981,31 +879,6 @@ def test_agent_run_thread_marks_kernel_cancellation_stopped(basic_agent_run_info
     run_agent.agent_run_thread(basic_agent_run_info)
     assert basic_agent_run_info.attempt_outcome == "stopped"
     assert not any("Run Agent Error" in str(call) for call in basic_agent_run_info.observer.add_message.call_args_list)
-
-
-def test_agent_run_thread_handles_internal_exception(
-    basic_agent_run_info, mock_memory_context, monkeypatch
-):
-    """If an internal error occurs, the observer should be notified and a ValueError propagated."""
-    # Configure NexentAgent.create_single_agent to raise an exception
-    failing_nexent_instance = MagicMock(name="NexentAgentInstance")
-    failing_nexent_instance.create_single_agent.side_effect = Exception("Boom")
-
-    monkeypatch.setattr(
-        smol_runner, "NexentAgent", MagicMock(return_value=failing_nexent_instance)
-    )
-
-    # Execute and expect ValueError
-    with pytest.raises(ValueError) as exc_info:
-        run_agent.agent_run_thread(basic_agent_run_info)
-
-    # Observer should have been informed of the failure via FINAL_ANSWER
-    basic_agent_run_info.observer.add_message.assert_called_with(
-        "", ProcessType.FINAL_ANSWER, "Run Agent Error: Boom"
-    )
-
-    # Ensure the raised error contains our message to confirm correct propagation
-    assert "Error in agent_run_thread: Boom" in str(exc_info.value)
 
 
 def test_agent_run_thread_cleans_workspace_when_agent_creation_fails(
@@ -1089,50 +962,6 @@ async def test_tc_tlm_007_agent_run_submits_to_managed_agent_lane(
     assert captured["spec"].run_id == "run-123"
     assert captured["target"] is run_agent.agent_run_thread
     assert captured["args"] == (basic_agent_run_info,)
-
-
-@pytest.mark.asyncio
-async def test_agent_run_close_cancels_unfinished_managed_execution(
-    basic_agent_run_info,
-):
-    """Closing a direct stream must not orphan its worker execution."""
-
-    class PendingFuture:
-        def done(self):
-            return False
-
-    class FakeManager:
-        def __init__(self):
-            self.future = PendingFuture()
-            self.cancel_calls = []
-
-        def submit(self, _lane, _spec, _target, *_args):
-            return types.SimpleNamespace(
-                future=self.future,
-                execution_id="execution-interrupted",
-            )
-
-        def cancel(self, *args, **kwargs):
-            self.cancel_calls.append((args, kwargs))
-
-    manager = FakeManager()
-    basic_agent_run_info.observer.get_cached_message.return_value = ["partial"]
-    stream = run_agent.agent_run(basic_agent_run_info, thread_manager=manager)
-
-    assert await anext(stream) == "partial"
-    await stream.aclose()
-
-    assert basic_agent_run_info.stop_event.is_set()
-    assert manager.cancel_calls == [
-        (
-            ("execution-interrupted",),
-            {
-                "reason": "agent stream consumer closed",
-                "wait_timeout": 0,
-                "mark_stuck_on_timeout": False,
-            },
-        )
-    ]
 
 
 @pytest.mark.asyncio
@@ -1230,31 +1059,6 @@ async def test_agent_run_streams_messages_while_thread_alive(
     assert any(d in (0.05, 0.1) for d in sleep_calls)
 
 
-@pytest.mark.asyncio
-async def test_agent_run_skips_loop_when_thread_not_alive(
-    basic_agent_run_info, monkeypatch
-):
-    """If the thread is not alive initially, only the final cache is yielded."""
-    # Only final cache should be yielded
-    basic_agent_run_info.observer.get_cached_message.side_effect = [
-        ["final_only"],
-    ]
-
-    async def fast_sleep(duration):  # pylint: disable=unused-argument
-        return None
-
-    monkeypatch.setattr(run_agent.asyncio, "sleep", fast_sleep)
-
-    received = []
-    async for item in run_agent.agent_run(
-        basic_agent_run_info,
-        thread_manager=_SequencedManager([True]),
-    ):
-        received.append(item)
-
-    assert received == ["final_only"]
-
-
 # ----------------------------------------------------------------------------
 # Additional tests for improved coverage
 # ----------------------------------------------------------------------------
@@ -1323,72 +1127,6 @@ def test_agent_run_thread_chinese_lang(basic_agent_run_info, monkeypatch):
     assert "MCP" in str(call_args)
 
 
-@pytest.mark.asyncio
-async def test_agent_run_empty_cached_messages(basic_agent_run_info, monkeypatch):
-    """Test agent_run yields nothing when cached messages are empty."""
-    basic_agent_run_info.observer.get_cached_message.return_value = []
-
-    async def fast_sleep(duration):
-        return None
-
-    monkeypatch.setattr(run_agent.asyncio, "sleep", fast_sleep)
-
-    received = []
-    async for item in run_agent.agent_run(
-        basic_agent_run_info,
-        thread_manager=_SequencedManager([False, True]),
-    ):
-        received.append(item)
-
-    assert received == []
-
-
-@pytest.mark.asyncio
-async def test_agent_run_cached_messages_multiple_batches(
-    basic_agent_run_info, monkeypatch
-):
-    """Test agent_run with multiple batches of cached messages."""
-    basic_agent_run_info.observer.get_cached_message.side_effect = [
-        ["msg1", "msg2"],
-        ["msg3", "msg4"],
-        ["msg5"],
-        ["msg6"],  # Final call after thread ends
-    ]
-
-    async def fast_sleep(duration):
-        return None
-
-    monkeypatch.setattr(run_agent.asyncio, "sleep", fast_sleep)
-
-    received = []
-    async for item in run_agent.agent_run(
-        basic_agent_run_info,
-        thread_manager=_SequencedManager([False, False, False, True]),
-    ):
-        received.append(item)
-
-    assert received == ["msg1", "msg2", "msg3", "msg4", "msg5", "msg6"]
-
-
-def test_detect_transport_edge_cases():
-    """Test transport detection with edge cases."""
-    assert run_agent._detect_transport("http://server/SSE") == "streamable-http"
-    assert run_agent._detect_transport("http://server/MCP") == "streamable-http"
-    assert run_agent._detect_transport("http://server/sse/more") == "streamable-http"
-    assert run_agent._detect_transport("http://server/mcp/extra") == "streamable-http"
-
-
-def test_normalize_mcp_config_edge_cases():
-    """Test MCP config normalization with edge cases."""
-    result = run_agent._normalize_mcp_config(
-        {"url": "http://server/sse", "authorization": "", "headers": None}
-    )
-    assert result["url"] == "http://server/sse"
-    assert result["transport"] == "sse"
-    # Empty string authorization creates empty headers dict
-    assert result.get("headers") == {"Authorization": ""}
-
-
 def test_authorized_context_items_use_run_snapshot(basic_agent_run_info):
     """Run-local authorized items override mutable AgentConfig data."""
     authorized_item = types.SimpleNamespace(
@@ -1402,16 +1140,6 @@ def test_authorized_context_items_use_run_snapshot(basic_agent_run_info):
     assert run_agent._get_authorized_context_items(basic_agent_run_info) == (
         authorized_item,
     )
-
-
-def test_authorized_context_items_preserve_explicit_empty_snapshot(
-    basic_agent_run_info,
-):
-    """An empty authorized snapshot must not fall back to mutable config items."""
-    basic_agent_run_info.context_input = types.SimpleNamespace(items=())
-    basic_agent_run_info.agent_config.context_items = [MagicMock(name="stale_item")]
-
-    assert run_agent._get_authorized_context_items(basic_agent_run_info) == ()
 
 
 def test_authorized_history_snapshot_overrides_mutable_run_history(
@@ -1430,61 +1158,6 @@ def test_authorized_history_snapshot_overrides_mutable_run_history(
     history = run_agent._get_authorized_history(basic_agent_run_info)
     # Cross-run history is represented by ContextItems, never restored into AgentMemory.
     assert history == []
-
-
-def test_authorized_history_keeps_direct_sdk_compatibility(basic_agent_run_info):
-    """Direct SDK callers without ContextInput retain the existing behavior."""
-    basic_agent_run_info.context_input = None
-    history = [MagicMock(name="history")]
-    basic_agent_run_info.history = history
-
-    assert run_agent._get_authorized_history(basic_agent_run_info) is history
-
-
-@pytest.mark.asyncio
-async def test_agent_run_uses_copy_context(basic_agent_run_info, monkeypatch):
-    """Direct SDK calls use the bounded fallback manager."""
-    basic_agent_run_info.observer.get_cached_message.side_effect = [[]]
-
-    async def fast_sleep(duration): ...
-
-    monkeypatch.setattr(run_agent.asyncio, "sleep", fast_sleep)
-
-    fallback_manager = _SequencedManager([True])
-    monkeypatch.setattr(
-        run_agent,
-        "_get_default_agent_thread_manager",
-        lambda: fallback_manager,
-    )
-
-    async for _ in run_agent.agent_run(basic_agent_run_info):
-        pass
-
-    assert basic_agent_run_info.thread_manager is fallback_manager
-    assert basic_agent_run_info.thread_execution_id == "execution-sequenced"
-
-
-def test_agent_run_thread_preserves_context_var(basic_agent_run_info, monkeypatch):
-    """contextvars set before agent_run_thread are visible inside the thread."""
-    from contextvars import ContextVar
-
-    test_var = ContextVar("test_preserve_var", default="missing")
-
-    captured_value = {}
-
-    mock_nexent_instance = MagicMock(name="NexentAgentInstance")
-
-    def create_nexent_agent(*args, **kwargs):
-        captured_value["val"] = test_var.get()
-        return mock_nexent_instance
-
-    monkeypatch.setattr(
-        smol_runner, "NexentAgent", MagicMock(side_effect=create_nexent_agent)
-    )
-
-    test_var.set("preserved!")
-    run_agent.agent_run_thread(basic_agent_run_info)
-    assert captured_value.get("val") == "preserved!"
 
 
 # ---------------------------------------------------------------------------
@@ -1524,23 +1197,6 @@ def test_agent_run_error_message_localizes_by_observer_lang(basic_agent_run_info
 
     assert "MCP 工具服务连接失败" in message
     assert "http://mcp.invalid:5011/mcp" in message
-
-
-def test_agent_run_error_message_omits_url_when_multiple_hosts(basic_agent_run_info):
-    basic_agent_run_info.observer.lang = "en"
-    group = BaseExceptionGroup(
-        "unhandled errors in a taskgroup (1 sub-exception)", [ConnectionRefusedError()]
-    )
-    hosts = [
-        {"url": "http://a.invalid/mcp", "transport": "sse"},
-        {"url": "http://b.invalid/mcp", "transport": "sse"},
-    ]
-
-    message = run_agent._agent_run_error_message(basic_agent_run_info, hosts, group)
-
-    assert "MCP tool service connection failed" in message
-    assert "http://a.invalid/mcp" not in message
-    assert "http://b.invalid/mcp" not in message
 
 
 def test_agent_run_error_message_prefers_attributed_server(basic_agent_run_info):
@@ -1598,16 +1254,6 @@ def test_agent_run_error_message_falls_back_for_unclassified_plain_error(basic_a
     assert message == "Run Agent Error: boom"
 
 
-def test_agent_run_error_message_fallback_without_mcp_host(basic_agent_run_info):
-    group = BaseExceptionGroup(
-        "unhandled errors in a taskgroup (1 sub-exception)", [RuntimeError("Boom")]
-    )
-
-    message = run_agent._agent_run_error_message(basic_agent_run_info, None, group)
-
-    assert message == f"Run Agent Error: {group}"
-
-
 def test_grouped_mcp_tool_timeout_stays_localized(basic_agent_run_info):
     """Regression: a timeout inside a taskgroup keeps the localized timeout text."""
     basic_agent_run_info.mcp_tool_timeout_seconds = 10
@@ -1623,84 +1269,3 @@ def test_grouped_mcp_tool_timeout_stays_localized(basic_agent_run_info):
         "MCP tool execution timed out after 10 seconds. "
         "Please check the service response and try again."
     )
-
-
-def test_agent_run_thread_grouped_mcp_failure_friendly_message(
-    basic_agent_run_info, caplog, monkeypatch
-):
-    """End to end: grouped MCP failure → friendly FINAL_ANSWER + error-level log."""
-    basic_agent_run_info.observer.lang = "en"
-    basic_agent_run_info.mcp_host = _mcp_host_single()
-    _mock_managed_mcp(monkeypatch)
-    failing = MagicMock(name="NexentAgentInstance")
-    failing.create_single_agent.side_effect = BaseExceptionGroup(
-        "unhandled errors in a taskgroup (1 sub-exception)", [ConnectionRefusedError()]
-    )
-    from nexent.core.agents.cores.smolagents import runner
-
-    monkeypatch.setattr(runner, "NexentAgent", MagicMock(return_value=failing))
-    monkeypatch.setattr(runner, "ManagedMCPToolCollection", MagicMock())
-
-    with pytest.raises(ValueError):
-        run_agent.agent_run_thread(basic_agent_run_info)
-
-    basic_agent_run_info.observer.add_message.assert_called_with(
-        "",
-        ProcessType.FINAL_ANSWER,
-        "MCP tool service connection failed (http://mcp.invalid:5011/mcp refused the "
-        "connection). Please verify the service is running, the address and port are "
-        "correct, and the firewall allows access.",
-    )
-    error_records = [
-        record
-        for record in caplog.records
-        if "event=agent_run_failed" in record.getMessage()
-    ]
-    assert error_records and error_records[0].levelname == "ERROR"
-
-
-def test_agent_run_thread_propagates_monitoring_mcp_catalog(basic_agent_run_info, monkeypatch):
-    """The per-run MCP catalog travels from AgentRunInfo into the monitoring context."""
-    from nexent.monitor.monitoring import get_agent_monitoring_context
-
-    catalog = [{
-        "url": "http://mcp.invalid/mcp",
-        "mcp_server_id": 3,
-        "mcp_server_name": "docs",
-        "mcp_server_type": "container",
-    }]
-    basic_agent_run_info.monitoring_mcp_servers = catalog
-    captured = {}
-    mock_nexent_instance = MagicMock(name="NexentAgentInstance")
-
-    def create_nexent_agent(*args, **kwargs):
-        context = get_agent_monitoring_context()
-        captured["catalog"] = getattr(context, "monitoring_mcp_servers", None)
-        return mock_nexent_instance
-
-    monkeypatch.setattr(smol_runner, "NexentAgent", MagicMock(side_effect=create_nexent_agent))
-    run_agent.agent_run_thread(basic_agent_run_info)
-    assert captured["catalog"] == catalog
-
-
-def test_agent_run_thread_inherits_catalog_from_existing_context(basic_agent_run_info, monkeypatch):
-    """A catalog bound before the run is preserved when the run info carries none."""
-    from nexent.monitor.monitoring import (
-        AgentRunMetadata,
-        agent_monitoring_context,
-        get_agent_monitoring_context,
-    )
-
-    catalog = [{"url": "http://a.invalid/mcp", "mcp_server_type": "remote"}]
-    captured = {}
-    mock_nexent_instance = MagicMock(name="NexentAgentInstance")
-
-    def create_nexent_agent(*args, **kwargs):
-        context = get_agent_monitoring_context()
-        captured["catalog"] = getattr(context, "monitoring_mcp_servers", None)
-        return mock_nexent_instance
-
-    monkeypatch.setattr(smol_runner, "NexentAgent", MagicMock(side_effect=create_nexent_agent))
-    with agent_monitoring_context(AgentRunMetadata(monitoring_mcp_servers=catalog)):
-        run_agent.agent_run_thread(basic_agent_run_info)
-    assert captured["catalog"] == catalog

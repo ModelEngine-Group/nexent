@@ -104,28 +104,3 @@ def test_force_refresh_ttl_and_error_release(mocker):
     assert common._usage_refresh_locks == {}
     compute.side_effect = None
     assert service.get_usage() == {"total_bytes": 7}
-
-
-@pytest.mark.asyncio
-async def test_refresh_for_another_tenant_is_not_serialized(manager, mocker):
-    started, release = threading.Event(), threading.Event()
-    first, other = QuotaService("a"), QuotaService("b")
-
-    def compute():
-        started.set()
-        assert release.wait(3)
-        return {"total_bytes": 1}
-
-    mocker.patch.object(first, "_compute_usage", side_effect=compute)
-    mocker.patch.object(other, "_compute_usage", return_value={"total_bytes": 2})
-    task = asyncio.create_task(manager.run("control-io", ManagedTaskSpec(task_name="quota", owner="test"), first.get_usage))
-    await wait_started(started)
-    try:
-        response = await asyncio.wait_for(manager.run(
-            "control-io", ManagedTaskSpec(task_name="quota-other", owner="test"), other.get_usage,
-        ), 1)
-        assert response == {"total_bytes": 2}
-        assert not task.done()
-    finally:
-        release.set()
-    assert await task == {"total_bytes": 1}

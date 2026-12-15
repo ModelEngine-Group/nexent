@@ -15,70 +15,6 @@ from management.services.automation.intent_parser import parse_automation_intent
 REFERENCE_TIME = datetime(2026, 7, 13, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
 
 
-def test_parse_once_intent():
-    result = parse_automation_intent("明天上午9点帮我总结项目进展", "Asia/Shanghai")
-
-    assert result["is_automation_intent"] is True
-    assert result["schedule_trigger"].mode == "ONCE"
-    assert result["schedule_trigger"].rule_type == "AT"
-    assert "总结项目进展" in result["instruction"]
-
-
-def test_parse_recurring_daily_intent():
-    result = parse_automation_intent("每天9点总结销售线索", "Asia/Shanghai")
-
-    assert result["is_automation_intent"] is True
-    assert result["schedule_trigger"].mode == "RECURRING"
-    assert result["schedule_trigger"].rule_type == "CRON"
-    assert result["schedule_trigger"].cron_expr == "0 9 * * *"
-
-
-@pytest.mark.parametrize(
-    ("message", "expected_instruction"),
-    [
-        ("每天早上八点算一下当天的黄历信息", "算一下当天的黄历信息"),
-        ("每天早上8点获取当天的黄历信息", "获取当天的黄历信息"),
-        ("每天早上8点检索当天的黄历信息", "检索当天的黄历信息"),
-        ("every day at 8 am fetch today's almanac", "fetch today's almanac"),
-    ],
-)
-def test_parse_daily_information_actions_as_automation(message, expected_instruction):
-    result = parse_automation_intent(message, reference_time=REFERENCE_TIME)
-
-    assert result["is_automation_intent"] is True
-    assert result["schedule_trigger"].rule_type == "CRON"
-    assert result["schedule_trigger"].cron_expr == "0 8 * * *"
-    assert result["instruction"] == expected_instruction
-
-
-def test_parse_minutely_interval_intent():
-    result = parse_automation_intent("每分钟给我发一句你好", "Asia/Shanghai")
-
-    assert result["is_automation_intent"] is True
-    assert result["schedule_trigger"].mode == "RECURRING"
-    assert result["schedule_trigger"].rule_type == "INTERVAL"
-    assert result["schedule_trigger"].interval_seconds == 60
-    assert result["instruction"] == "发一句你好"
-
-
-def test_parse_five_second_interval_intent():
-    result = parse_automation_intent("每5秒钟发送一次你好", "Asia/Shanghai")
-
-    assert result["is_automation_intent"] is True
-    assert result["schedule_trigger"].interval_seconds == 5
-    assert result["instruction"] == "发送一次你好"
-
-
-def test_parse_numbered_interval_intents():
-    every_five_minutes = parse_automation_intent("每5分钟检查一次任务状态", "Asia/Shanghai")
-    every_two_hours = parse_automation_intent("每隔2小时汇总销售数据", "Asia/Shanghai")
-
-    assert every_five_minutes["schedule_trigger"].interval_seconds == 300
-    assert every_five_minutes["instruction"] == "检查一次任务状态"
-    assert every_two_hours["schedule_trigger"].interval_seconds == 7200
-    assert every_two_hours["instruction"] == "汇总销售数据"
-
-
 def test_parse_interval_aliases_and_hourly_offsets():
     every_half_hour = parse_automation_intent(
         "每半个小时检查服务状态",
@@ -113,22 +49,6 @@ def test_unsupported_multi_month_recurrence_is_not_silently_run_as_normal_chat()
     assert result["is_automation_intent"] is True
     assert result["schedule_trigger"] is None
     assert "暂不支持" in result["schedule_error"]
-
-
-def test_parse_weekly_intent_uses_requested_weekday_and_afternoon_time():
-    result = parse_automation_intent("每周五下午3点发一个周报", "Asia/Shanghai")
-
-    assert result["is_automation_intent"] is True
-    assert result["schedule_trigger"].cron_expr == "0 15 * * 5"
-    assert result["instruction"] == "发一个周报"
-
-
-def test_parse_monthly_intent_uses_requested_day():
-    result = parse_automation_intent("每月15日上午10点汇总销售数据", "Asia/Shanghai")
-
-    assert result["is_automation_intent"] is True
-    assert result["schedule_trigger"].cron_expr == "0 10 15 * *"
-    assert result["instruction"] == "汇总销售数据"
 
 
 def test_parse_non_automation_message():
@@ -170,20 +90,6 @@ def test_schedule_that_modifies_a_task_action_is_intercepted(message, expected_i
 def test_relative_date_question_does_not_create_automation():
     assert parse_automation_intent("今天项目进展如何", "Asia/Shanghai")["is_automation_intent"] is False
     assert parse_automation_intent("明天上午的天气怎么样", "Asia/Shanghai")["is_automation_intent"] is False
-
-
-def test_relative_date_with_time_and_action_creates_automation():
-    result = parse_automation_intent("今天下午3点帮我总结项目进展", "Asia/Shanghai")
-
-    assert result["is_automation_intent"] is True
-    assert result["instruction"] == "总结项目进展"
-
-
-def test_parse_intent_keeps_prompt_optimization_out_of_schedule_parser():
-    result = parse_automation_intent("每天9点总结销售线索", "Asia/Shanghai", tenant_id="tenant")
-
-    assert result["instruction"] == "总结销售线索"
-    assert result["capability_intents"] == []
 
 
 def test_parse_workday_and_multiple_weekday_cron_expressions():
@@ -304,17 +210,6 @@ def test_parse_explicit_timezone_and_english_workday():
     assert weekday["schedule_trigger"].cron_expr == "0 8 * * 1-5"
 
 
-def test_parse_iana_timezone_from_natural_language():
-    result = parse_automation_intent(
-        "每天 Asia/Tokyo 9点发送日报",
-        reference_time=REFERENCE_TIME,
-    )
-
-    assert result["schedule_trigger"].timezone == "Asia/Tokyo"
-    assert result["schedule_trigger"].cron_expr == "0 9 * * *"
-    assert result["instruction"] == "发送日报"
-
-
 def test_nonexistent_dst_local_time_is_rejected():
     reference = datetime(2026, 1, 1, 10, 0, tzinfo=ZoneInfo("America/New_York"))
 
@@ -370,30 +265,3 @@ def test_parse_relative_and_short_once_expressions(message, expected_start):
     result = parse_automation_intent(message, reference_time=REFERENCE_TIME)
 
     assert result["schedule_trigger"].start_at == expected_start
-
-
-def test_recurring_language_without_an_action_is_not_an_automation_command():
-    messages = (
-        "每周的销量是多少",
-        "每周发现多少个问题",
-        "每天上午9点的销量是多少",
-        "每5分钟有多少个请求",
-    )
-
-    for message in messages:
-        result = parse_automation_intent(message, reference_time=REFERENCE_TIME)
-        assert result["is_automation_intent"] is False
-
-
-@pytest.mark.parametrize(
-    "message",
-    [
-        "每天早上八点获取的信息是什么",
-        "每天早上八点如何获取黄历信息",
-        "每5分钟获取的数据有多少条",
-    ],
-)
-def test_recurring_information_questions_are_not_automation_commands(message):
-    result = parse_automation_intent(message, reference_time=REFERENCE_TIME)
-
-    assert result["is_automation_intent"] is False

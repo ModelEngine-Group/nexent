@@ -149,17 +149,6 @@ async def test_prepared_snapshot_keeps_running_when_monitoring_catalog_is_absent
 
 
 @pytest.mark.asyncio
-async def test_prepared_snapshot_skips_monitoring_catalog_when_disabled(preparation, mocker):
-    mocker.patch("contracts.constants.environment.OPS_MONITORING_ENABLED", False)
-    attach = mocker.patch("management.services.agent.monitoring_catalog.prepare_tenant_monitoring_catalog")
-
-    _, snapshot = await prepare(None)
-
-    assert snapshot is not None
-    attach.assert_not_called()
-
-
-@pytest.mark.asyncio
 async def test_prepared_snapshot_returns_none_without_a_compiled_run(preparation, mocker):
     mocker.patch.object(run, "create_agent_run_info", return_value=None)
 

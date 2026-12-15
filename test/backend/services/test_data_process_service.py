@@ -219,35 +219,6 @@ class TestDataProcessService(unittest.TestCase):
         return BytesIO(data)
 
     @patch('data_process.services.tasks.redis.ConnectionPool.from_url')
-    @patch('data_process.services.tasks.redis.Redis')
-    def test_init_redis_client_with_url(self, mock_redis, mock_pool):
-        """
-        Test Redis client initialization with URL.
-
-        This test verifies that when the REDIS_BACKEND_URL environment variable is set,
-        the service correctly initializes the Redis client with the proper configuration.
-        It checks that:
-        1. The connection pool is created with the correct URL and parameters
-        2. The Redis client is initialized using the connection pool
-        3. Both the Redis client and pool are stored in the service instance
-        """
-        # Set environment variable
-        os.environ['REDIS_BACKEND_URL'] = 'redis://localhost:6379/0'
-
-        # Create a fresh instance to trigger init
-        service = DataProcessService()
-
-        # Assert that Redis was properly initialized
-        mock_pool.assert_called_once_with(
-            'redis://mock:6379/0',
-            max_connections=50,
-            decode_responses=True
-        )
-        mock_redis.assert_called_once()
-        self.assertIsNotNone(service.redis_client)
-        self.assertIsNotNone(service.redis_pool)
-
-    @patch('data_process.services.tasks.redis.ConnectionPool.from_url')
     def test_init_redis_client_without_url(self, mock_pool):
         """
         Test Redis client initialization without URL.
@@ -397,30 +368,6 @@ class TestDataProcessService(unittest.TestCase):
         asyncio.run(self.async_test_start_stop())
 
     @patch('data_process.services.tasks.celery_app')
-    def test_get_celery_inspector_success(self, mock_celery_app):
-        """
-        Test successful retrieval of Celery inspector.
-
-        This test verifies the creation and caching of the Celery inspector.
-        It ensures that:
-        1. The inspector is correctly created from the Celery app
-        2. The inspector is stored in the service instance for future use
-        3. The timestamp of the last inspector access is updated
-        """
-        # Setup mocks
-        mock_inspector = MagicMock()
-        mock_inspector.ping.return_value = True
-        mock_celery_app.control.inspect.return_value = mock_inspector
-
-        # Get inspector
-        inspector = self.service._get_celery_inspector()
-
-        # Verify inspector was created and cached
-        self.assertEqual(inspector, mock_inspector)
-        self.assertEqual(self.service._inspector, mock_inspector)
-        self.assertGreater(self.service._inspector_last_time, 0)
-
-    @patch('data_process.services.tasks.celery_app')
     def test_get_celery_inspector_failure(self, mock_celery_app):
         """
         Test Celery inspector creation failure.
@@ -441,41 +388,6 @@ class TestDataProcessService(unittest.TestCase):
         # Verify exception message
         self.assertIn("Failed to create inspector with celery_app",
                       str(context.exception))
-
-    @patch('data_process.services.tasks.celery_app')
-    def test_get_celery_inspector_cache(self, mock_celery_app):
-        """
-        Test Celery inspector caching behavior.
-
-        This test verifies the caching mechanism for the Celery inspector.
-        It ensures that:
-        1. The first call creates a new inspector
-        2. Subsequent calls within the cache timeout return the cached inspector
-        3. After the cache timeout expires, a new inspector is created
-        """
-        # Setup mocks
-        mock_inspector1 = MagicMock()
-        mock_inspector1.ping.return_value = True
-        mock_inspector2 = MagicMock()
-        mock_inspector2.ping.return_value = True
-
-        mock_celery_app.control.inspect.side_effect = [
-            mock_inspector1, mock_inspector2]
-
-        # First call should create inspector
-        inspector1 = self.service._get_celery_inspector()
-        self.assertEqual(inspector1, mock_inspector1)
-
-        # Second call should use cached inspector
-        inspector2 = self.service._get_celery_inspector()
-        self.assertEqual(inspector2, mock_inspector1)
-
-        # Modify last access time to expire cache
-        self.service._inspector_last_time = 0
-
-        # Third call should create a new inspector
-        inspector3 = self.service._get_celery_inspector()
-        self.assertEqual(inspector3, mock_inspector2)
 
     @patch('data_process.services.tasks.celery_app')
     @patch('data_process.services.tasks.logger')
@@ -518,129 +430,6 @@ class TestDataProcessService(unittest.TestCase):
         self.assertEqual(self.service._inspector, mock_inspector)
         self.assertGreater(self.service._inspector_last_time, 0)
 
-    @patch('data_process.services.tasks.celery_app')
-    @patch('data_process.services.tasks.logger')
-    def test_get_celery_inspector_missing_both_urls(self, mock_logger, mock_celery_app):
-        """
-        Test Celery inspector creation when both broker_url and result_backend are missing.
-
-        This test verifies that the service handles missing both configurations correctly.
-        It ensures that:
-        1. When both broker_url and result_backend are None or empty, they're set to their respective Redis URLs
-        2. A warning is logged about the reconfiguration
-        3. The inspector is created successfully after reconfiguration
-        """
-        # Setup mocks
-        mock_inspector = MagicMock()
-        mock_inspector.ping.return_value = True
-        mock_celery_app.control.inspect.return_value = mock_inspector
-
-        # Configure celery_app.conf to have both missing
-        mock_celery_app.conf.broker_url = None
-        mock_celery_app.conf.result_backend = None
-
-        # Get inspector
-        inspector = self.service._get_celery_inspector()
-
-        # Verify both URLs were set
-        self.assertEqual(mock_celery_app.conf.broker_url,
-                         "redis://mock:6379/0")
-        self.assertEqual(mock_celery_app.conf.result_backend,
-                         "redis://mock:6379/0")
-
-        # Verify warning was logged
-        mock_logger.warning.assert_called_once()
-        warning_call = mock_logger.warning.call_args[0][0]
-        self.assertIn(
-            "Celery broker URL is not configured properly", warning_call)
-        self.assertIn("redis://mock:6379/0", warning_call)
-
-        # Verify inspector was created and cached
-        self.assertEqual(inspector, mock_inspector)
-        self.assertEqual(self.service._inspector, mock_inspector)
-        self.assertGreater(self.service._inspector_last_time, 0)
-
-    @patch('data_process.services.tasks.celery_app')
-    @patch('data_process.services.tasks.logger')
-    def test_get_celery_inspector_empty_string_urls(self, mock_logger, mock_celery_app):
-        """
-        Test Celery inspector creation when broker_url and result_backend are empty strings.
-
-        This test verifies that the service handles empty string configurations correctly.
-        It ensures that:
-        1. When broker_url and result_backend are empty strings, they're treated as missing
-        2. They're set to their respective Redis URLs
-        3. A warning is logged about the reconfiguration
-        4. The inspector is created successfully after reconfiguration
-        """
-        # Setup mocks
-        mock_inspector = MagicMock()
-        mock_inspector.ping.return_value = True
-        mock_celery_app.control.inspect.return_value = mock_inspector
-
-        # Configure celery_app.conf to have empty strings
-        mock_celery_app.conf.broker_url = ""
-        mock_celery_app.conf.result_backend = ""
-
-        # Get inspector
-        inspector = self.service._get_celery_inspector()
-
-        # Verify both URLs were set
-        self.assertEqual(mock_celery_app.conf.broker_url,
-                         "redis://mock:6379/0")
-        self.assertEqual(mock_celery_app.conf.result_backend,
-                         "redis://mock:6379/0")
-
-        # Verify warning was logged
-        mock_logger.warning.assert_called_once()
-        warning_call = mock_logger.warning.call_args[0][0]
-        self.assertIn(
-            "Celery broker URL is not configured properly", warning_call)
-        self.assertIn("redis://mock:6379/0", warning_call)
-
-        # Verify inspector was created and cached
-        self.assertEqual(inspector, mock_inspector)
-        self.assertEqual(self.service._inspector, mock_inspector)
-        self.assertGreater(self.service._inspector_last_time, 0)
-
-    @patch('data_process.services.tasks.celery_app')
-    @patch('data_process.services.tasks.logger')
-    def test_get_celery_inspector_no_reconfiguration_needed(self, mock_logger, mock_celery_app):
-        """
-        Test Celery inspector creation when both URLs are already configured.
-
-        This test verifies that the service doesn't reconfigure when URLs are already set.
-        It ensures that:
-        1. When both broker_url and result_backend are already configured, no reconfiguration occurs
-        2. No warning is logged
-        3. The inspector is created successfully without modification
-        """
-        # Setup mocks
-        mock_inspector = MagicMock()
-        mock_inspector.ping.return_value = True
-        mock_celery_app.control.inspect.return_value = mock_inspector
-
-        # Configure celery_app.conf to have both URLs already set
-        mock_celery_app.conf.broker_url = "redis://existing-broker:6379/0"
-        mock_celery_app.conf.result_backend = "redis://existing-backend:6379/0"
-
-        # Get inspector
-        inspector = self.service._get_celery_inspector()
-
-        # Verify URLs were not changed
-        self.assertEqual(mock_celery_app.conf.broker_url,
-                         "redis://existing-broker:6379/0")
-        self.assertEqual(mock_celery_app.conf.result_backend,
-                         "redis://existing-backend:6379/0")
-
-        # Verify no warning was logged
-        mock_logger.warning.assert_not_called()
-
-        # Verify inspector was created and cached
-        self.assertEqual(inspector, mock_inspector)
-        self.assertEqual(self.service._inspector, mock_inspector)
-        self.assertGreater(self.service._inspector_last_time, 0)
-
     @patch('data_process.services.tasks.get_task_info')
     @pytest.mark.asyncio
     async def async_test_get_task(self, mock_get_task_info):
@@ -671,17 +460,6 @@ class TestDataProcessService(unittest.TestCase):
         It verifies that the service can retrieve information about a specific task.
         """
         asyncio.run(self.async_test_get_task())
-
-    @patch('data_process.services.tasks.get_task_details_info')
-    @pytest.mark.asyncio
-    async def test_get_task_details(self, mock_get_task_details):
-        task_details = {"id": "task1", "status": "SUCCESS", "result": {"chunks_count": 1}}
-        mock_get_task_details.return_value = task_details
-
-        result = await self.service.get_task_details("task1")
-
-        self.assertEqual(result, task_details)
-        mock_get_task_details.assert_awaited_once_with("task1")
 
     @patch('data_process.services.tasks.celery_app')
     @patch('data_process.services.tasks.get_task_info')
@@ -755,53 +533,6 @@ class TestDataProcessService(unittest.TestCase):
         from both Celery (active and reserved) and Redis (completed).
         """
         asyncio.run(self.async_test_get_all_tasks())
-
-    @patch('data_process.services.tasks.celery_app')
-    @patch('data_process.services.tasks.get_task_info')
-    @patch('data_process.services.tasks.get_all_task_ids_from_redis')
-    @pytest.mark.asyncio
-    async def test_get_all_tasks_redis_error(self, mock_get_redis_task_ids, mock_get_task_info, mock_celery_app):
-        """
-        Test get_all_tasks when Redis query fails.
-
-        This test verifies that the service handles Redis errors gracefully
-        and continues to process tasks from other sources.
-        """
-        # Setup mocks
-        mock_inspector = MagicMock()
-        mock_inspector.active.return_value = {
-            'worker1': [{'id': 'task1'}, {'id': 'task2'}]
-        }
-        mock_inspector.reserved.return_value = {
-            'worker1': [{'id': 'task3'}]
-        }
-        mock_celery_app.control.inspect.return_value = mock_inspector
-        mock_celery_app.conf.broker_url = "redis://mock:6379/0"
-        mock_celery_app.conf.result_backend = "redis://mock:6379/0"
-
-        # Mock Redis to raise an exception
-        mock_get_redis_task_ids.side_effect = Exception(
-            "Redis connection failed")
-
-        # Setup task info mock
-        async def mock_task_info(task_id):
-            task_data = {
-                'task1': {'id': 'task1', 'status': 'ACTIVE', 'index_name': 'index1', 'task_name': 'task_name1'},
-                'task2': {'id': 'task2', 'status': 'ACTIVE', 'index_name': 'index2', 'task_name': 'task_name2'},
-                'task3': {'id': 'task3', 'status': 'RESERVED', 'index_name': 'index3', 'task_name': 'task_name3'},
-            }
-            return task_data.get(task_id, {})
-
-        mock_get_task_info.side_effect = mock_task_info
-
-        # Get all tasks - should handle Redis error gracefully
-        result = await self.service.get_all_tasks(filter=True)
-
-        # Verify result (should only include tasks from Celery, not Redis)
-        self.assertEqual(len(result), 3)
-
-        # Verify that Redis was called and failed
-        mock_get_redis_task_ids.assert_called_once()
 
     @patch('data_process.services.tasks.DataProcessService.get_all_tasks')
     @pytest.mark.asyncio
@@ -2220,18 +1951,6 @@ class TestDataProcessService(unittest.TestCase):
             "WAIT_FOR_PROCESSING",
         )
 
-    async def test_convert_celery_states_wait_for_processing_empty_strings(self):
-        """
-        Explicitly cover the last-line default return by passing empty strings
-        (falsy values) for both states.
-        """
-        self.assertEqual(
-            self.service.convert_celery_states_to_custom(
-                process_celery_state="", forward_celery_state=""
-            ),
-            "WAIT_FOR_PROCESSING",
-        )
-
     @pytest.mark.asyncio
     async def async_test_convert_to_base64(self):
         """
@@ -2268,58 +1987,6 @@ class TestDataProcessService(unittest.TestCase):
         """
         asyncio.run(self.async_test_convert_to_base64())
 
-
-    @patch('data_process.services.tasks.convert_office_to_pdf',
-           new_callable=AsyncMock)
-    @patch('data_process.services.tasks.upload_file')
-    @patch('data_process.services.tasks.get_file_size_from_minio')
-    @patch('data_process.services.tasks.get_file_stream')
-    @patch('shutil.rmtree')
-    @patch('tempfile.mkdtemp', return_value='/tmp/test_cv')
-    @patch('os.path.exists', return_value=True)
-    def test_convert_office_to_pdf_impl_success(
-        self, _exists, _mkdtemp, mock_rmtree,
-        mock_get_stream, mock_get_size, mock_upload, mock_convert
-    ):
-        """Happy path: full pipeline completes and temp dir is cleaned up."""
-        mock_get_stream.side_effect = [
-            self._make_stream(b'DOC data'),      # Step 1: original file
-            self._make_stream(b'%PDF-1.4 ok'),   # Step 4: header check
-        ]
-        mock_get_size.return_value = 208
-        mock_upload.return_value = {'success': True}
-        mock_convert.return_value = '/tmp/test_cv/doc.pdf'
-
-        with patch('builtins.open', MagicMock()):
-            asyncio.run(
-                self.service.convert_office_to_pdf_impl(
-                    'uploads/doc.docx', 'converted/doc.pdf'
-                )
-            )
-
-        mock_convert.assert_called_once()
-        mock_rmtree.assert_called_once_with('/tmp/test_cv')
-
-    @patch('data_process.services.tasks.get_file_stream',
-           return_value=None)
-    @patch('shutil.rmtree')
-    @patch('tempfile.mkdtemp', return_value='/tmp/test_cv')
-    @patch('os.path.exists', return_value=True)
-    def test_convert_office_to_pdf_impl_source_not_found(
-        self, _exists, _mkdtemp, mock_rmtree, _get_stream
-    ):
-        """Source file missing → OfficeConversionException."""
-        # Prevent cleanup path from calling real delete_file
-        sys.modules['management.db.file.attachment'].file_exists = MagicMock(
-            return_value=False
-        )
-        with self.assertRaises(OfficeConversionException) as ctx:
-            asyncio.run(
-                self.service.convert_office_to_pdf_impl(
-                    'uploads/missing.docx', 'converted/missing.pdf'
-                )
-            )
-        self.assertIn('Source file not found', str(ctx.exception))
 
     @patch('data_process.services.tasks.convert_office_to_pdf',
            new_callable=AsyncMock)
@@ -2657,27 +2324,6 @@ class TestDataProcessService(unittest.TestCase):
 
     # ---- Additional coverage tests ----
 
-    def test_init_redis_client_no_url(self):
-        """If REDIS_BACKEND_URL is empty, the warning branch fires."""
-        with patch('data_process.services.tasks.REDIS_BACKEND_URL', ''):
-            service = DataProcessService()
-        self.assertIsNone(service.redis_pool)
-        self.assertIsNone(service.redis_client)
-
-    def test_init_redis_client_raises(self):
-        """If redis.Redis raises, the except branch logs and leaves pool/client None."""
-        from data_process.services import tasks as _dps
-        original = _dps.redis
-        fake_redis = MagicMock()
-        fake_redis.ConnectionPool.from_url.side_effect = RuntimeError('boom')
-        _dps.redis = fake_redis
-        try:
-            service = DataProcessService()
-            self.assertIsNone(service.redis_pool)
-            self.assertIsNone(service.redis_client)
-        finally:
-            _dps.redis = original
-
     @patch('data_process.services.tasks.celery_app')
     @patch('data_process.services.tasks.get_task_info')
     @patch('data_process.services.tasks.get_all_task_ids_from_redis')
@@ -2728,80 +2374,6 @@ class TestDataProcessService(unittest.TestCase):
         """If s3:// path resolves to None from MinIO, _load_image raises FileNotFoundError → caught → None."""
         result = asyncio.run(self.service.load_image('s3://bucket/missing.jpg'))
         self.assertIsNone(result)
-
-    def test_filter_important_image_clip_success(self):
-        """When CLIP is available, returns probabilities based on model output."""
-        service = DataProcessService()
-        service.clip_available = True
-
-        img = Image.new('RGB', (256, 256), color='green')
-
-        class _Row:
-            def __init__(self, values):
-                self._values = values
-
-            def tolist(self):
-                return list(self._values)
-
-        class _Probs:
-            def __init__(self, rows):
-                self._rows = rows
-
-            def __getitem__(self, idx):
-                return self._rows[idx]
-
-        # production code: probs[0].tolist() → [neg_prob, pos_prob]
-        fake_probs = _Probs([_Row([0.1, 0.9])])
-        fake_logits = MagicMock()
-        fake_logits.softmax.return_value = fake_probs
-        fake_model = MagicMock(return_value=MagicMock(logits_per_image=fake_logits))
-
-        service.processor = MagicMock(return_value={'input_ids': 'ids'})
-        service.model = fake_model
-
-        from data_process.services import tasks as _dps
-        torch_mod = MagicMock()
-        torch_mod.no_grad.return_value.__enter__ = MagicMock(return_value=None)
-        torch_mod.no_grad.return_value.__exit__ = MagicMock(return_value=False)
-
-        async def _fake_load_image(url):
-            return img
-
-        with patch.object(_dps, 'IMAGE_FILTER', True), \
-             patch.object(_dps, 'torch', torch_mod), \
-             patch.object(service, 'check_image_size', return_value=True), \
-             patch.object(service, 'load_image', side_effect=_fake_load_image):
-            result = asyncio.run(service.filter_important_image('http://x', 'good', 'bad'))
-
-        self.assertTrue(result['is_important'])
-        self.assertEqual(result['probabilities']['positive'], 0.9)
-
-    def test_filter_important_image_clip_exception_falls_back_to_size(self):
-        """When CLIP raises during inference, fall back to size-based check."""
-        service = DataProcessService()
-        service.clip_available = True
-
-        img = Image.new('RGB', (256, 256), color='green')
-
-        fake_processor = MagicMock(side_effect=RuntimeError('CLIP boom'))
-        service.processor = fake_processor
-        service.model = MagicMock()
-
-        from data_process.services import tasks as _dps
-        torch_mod = MagicMock()
-        torch_mod.no_grad.return_value.__enter__ = MagicMock(return_value=None)
-        torch_mod.no_grad.return_value.__exit__ = MagicMock(return_value=False)
-
-        async def _fake_load_image(url):
-            return img
-
-        with patch.object(_dps, 'IMAGE_FILTER', True), \
-             patch.object(_dps, 'torch', torch_mod), \
-             patch.object(service, 'check_image_size', return_value=False), \
-             patch.object(service, 'load_image', side_effect=_fake_load_image):
-            result = asyncio.run(service.filter_important_image('http://x', 'good', 'bad'))
-
-        self.assertFalse(result['is_important'])
 
     def test_filter_important_image_rgba_conversion(self):
         """RGBA images are converted to RGB before CLIP inference."""

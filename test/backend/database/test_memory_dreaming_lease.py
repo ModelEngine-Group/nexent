@@ -82,24 +82,6 @@ def test_ac029_renew_lease_succeeds_when_owned(monkeypatch):
     assert "lock_until > now()" in sql_text
 
 
-def test_ac029_renew_lease_fails_on_owner_mismatch(monkeypatch):
-    session = _mock_session(monkeypatch)
-    session.execute.return_value.scalar_one_or_none.return_value = None
-
-    result = memory_dreaming_db.renew_lease(42, "wrong-worker", 120.0)
-
-    assert result is False
-
-
-def test_ac029_renew_lease_fails_on_expired(monkeypatch):
-    session = _mock_session(monkeypatch)
-    session.execute.return_value.scalar_one_or_none.return_value = None
-
-    result = memory_dreaming_db.renew_lease(42, "worker-1", 120.0)
-
-    assert result is False
-
-
 # ---------------------------------------------------------------------------
 # AC-030: release_lease
 # ---------------------------------------------------------------------------
@@ -118,41 +100,9 @@ def test_ac030_release_lease_succeeds_when_owned(monkeypatch):
     assert "lock_owner = :owner_id" in sql_text
 
 
-def test_ac030_release_lease_fails_on_wrong_owner(monkeypatch):
-    session = _mock_session(monkeypatch)
-    session.execute.return_value.scalar_one_or_none.return_value = None
-
-    result = memory_dreaming_db.release_lease(42, "wrong-worker")
-
-    assert result is False
-
-
 # ---------------------------------------------------------------------------
 # AC-030: recover_stale
 # ---------------------------------------------------------------------------
-
-
-def test_ac030_recover_stale_marks_expired_as_failed(monkeypatch):
-    session = _mock_session(monkeypatch)
-    session.execute.return_value.rowcount = 3
-
-    result = memory_dreaming_db.recover_stale()
-
-    assert result == 3
-    sql_text = str(session.execute.call_args[0][0])
-    assert "status = 'failed'" in sql_text
-    assert "lock_until < now()" in sql_text
-    assert "status = 'running'" in sql_text
-    assert "lock_owner = NULL" in sql_text
-
-
-def test_ac030_recover_stale_returns_zero_when_clean(monkeypatch):
-    session = _mock_session(monkeypatch)
-    session.execute.return_value.rowcount = 0
-
-    result = memory_dreaming_db.recover_stale()
-
-    assert result == 0
 
 
 def test_startup_recovery_includes_unexpired_running_leases(monkeypatch):

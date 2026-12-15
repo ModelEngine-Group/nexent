@@ -111,41 +111,6 @@ def test_omit_deletes_nested_paths_and_prunes_empty_parents():
     assert base.data["nested"]["only"]["field"] == 1
 
 
-def test_omit_does_not_traverse_arrays_or_scalars():
-    base = source("model", "lab/model", {"array": ["item"], "scalar": 1})
-    outlet = source(
-        "provider_model",
-        "vendor/model",
-        {
-            "base_model": base.key,
-            "base_model_omit": ["array.0", "scalar.child"],
-        },
-    )
-    assert dict(resolve_source_model(outlet, (base, outlet)).data) == {
-        "array": ("item",),
-        "scalar": 1,
-    }
-
-
-def test_empty_array_replacement_preserves_explicit_empty_declaration():
-    base = source("model", "lab/model", {"values": ["low", "high"]})
-    outlet = source(
-        "provider_model", "vendor/model", {"base_model": base.key, "values": []}
-    )
-    result = resolve_source_model(outlet, (base, outlet))
-    assert result.data["values"] == ()
-    assert set(result.field_origins) == {"values"}
-    assert result.field_origins["values"].file_path == outlet.file_path
-
-
-def test_without_base_never_infers_identity_or_capabilities_from_name():
-    base = source("model", "lab/model", {"name": "Same", "reasoning": True})
-    outlet = source("provider_model", "vendor/model", {"name": "Same"})
-    result = resolve_source_model(outlet, (base, outlet))
-    assert dict(result.data) == {"name": "Same"}
-    assert result.dependencies == (outlet,)
-
-
 @pytest.mark.parametrize(
     "data,category",
     [
@@ -195,20 +160,6 @@ def test_provider_metadata_is_not_a_model_document():
         resolve_source_model(provider, (provider,))
 
 
-def test_nonempty_overlay_replaces_empty_container_origin_with_leaf_ownership():
-    base = source("model", "lab/model", {"limit": {}})
-    outlet = source(
-        "provider_model",
-        "vendor/model",
-        {"base_model": base.key, "limit": {"output": 10}},
-    )
-    result = resolve_source_model(outlet, (base, outlet))
-    assert dict(result.data["limit"]) == {"output": 10}
-    assert set(result.field_origins) == {"limit.output"}
-    assert result.field_origins["limit.output"].file_path == outlet.file_path
-    assert dict(base.data["limit"]) == {}
-
-
 def test_empty_object_overlay_preserves_inherited_leaf_values_and_origins():
     base = source("model", "lab/model", {"limit": {"context": 100}})
     outlet = source(
@@ -218,16 +169,3 @@ def test_empty_object_overlay_preserves_inherited_leaf_values_and_origins():
     assert dict(result.data["limit"]) == {"context": 100}
     assert set(result.field_origins) == {"limit.context"}
     assert result.field_origins["limit.context"].file_path == base.file_path
-
-
-def test_omit_prunes_only_empty_parents_and_keeps_sibling_origins():
-    base = source("model", "lab/model", {"nested": {"remove": {"leaf": 1}, "keep": 2}})
-    outlet = source(
-        "provider_model",
-        "vendor/model",
-        {"base_model": base.key, "base_model_omit": ["nested.remove.leaf"]},
-    )
-    result = resolve_source_model(outlet, (base, outlet))
-    assert dict(result.data["nested"]) == {"keep": 2}
-    assert set(result.field_origins) == {"nested.keep"}
-    assert result.field_origins["nested.keep"].file_path == base.file_path

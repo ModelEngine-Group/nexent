@@ -23,7 +23,7 @@ def database(monkeypatch):
     classes = {}
     modules = [group, invitation, model, tool, version]
     for module in modules:
-        for name in ["TenantGroupInfo", "TenantGroupUser", "TenantInvitationCode", "TenantInvitationRecord",
+        for name in ["TenantGroupInfo", "TenantGroupUser", "UserTenant", "TenantInvitationCode", "TenantInvitationRecord",
                      "ModelRecord", "AgentVersion", "AgentInfo", "ToolInstance", "ToolInfo", "AgentRelation"]:
             original = getattr(module, name, None)
             if original is None:
@@ -64,7 +64,8 @@ def test_group_batch_counts_preserve_membership_rows_and_soft_delete(database):
     insert, statements = database
     for row_id, group_id, deleted in [(1, 1, "N"), (2, 1, "N"), (3, 1, "Y"), (4, 2, "N")]:
         insert("TenantGroupUser", group_user_id=row_id, group_id=group_id, user_id=str(row_id), delete_flag=deleted)
-    expected = {gid: group.count_group_users(gid) for gid in [1, 2, 3]}
+    # The per-group member list is the reference the batch count is checked against.
+    expected = {gid: len(group.query_group_users(gid)) for gid in [1, 2, 3]}
     statements.clear()
     result = group.count_users_by_group_ids([1, 2, 3])
     assert {gid: result.get(gid, 0) for gid in expected} == expected == {1: 2, 2: 1, 3: 0}
@@ -72,6 +73,131 @@ def test_group_batch_counts_preserve_membership_rows_and_soft_delete(database):
     statements.clear()
     assert group.count_users_by_group_ids([]) == {}
     assert statements == []
+
+
+def test_group_subtree_counts_deduplicate_and_roll_up_to_ancestors(database):
+    insert, statements = database
+    # Tree: root 1 -> {2 -> 4, 3}, plus unrelated root 5 and empty root 6.
+    for gid, parent, path in [(1, None, "/1/"), (2, 1, "/1/2/"), (3, 1, "/1/3/"),
+                              (4, 2, "/1/2/4/"), (5, None, "/5/"), (6, None, "/6/")]:
+        insert("TenantGroupInfo", group_id=gid, tenant_id="a", group_name=f"g{gid}",
+               parent_group_id=parent, group_path=path)
+    memberships = [
+        (1, 1, "u1"),  # u1 sits in the parent and its child: one member of the root
+        (2, 2, "u1"),
+        (3, 2, "u2"),  # u2 sits in two sibling child groups: counted once per ancestor
+        (4, 3, "u2"),
+        (5, 4, "u3"),  # a grandchild member rolls up to 2 and 1
+        (6, 5, "u4"),
+        (7, 2, "u2"),  # duplicate membership row in one group still counts once
+    ]
+    for row_id, gid, uid in memberships:
+        insert("TenantGroupUser", group_user_id=row_id, group_id=gid, user_id=uid)
+    # Every counted member holds an active relationship with the groups' tenant.
+    for n, uid in enumerate(["u1", "u2", "u3", "u4"], start=1):
+        insert("UserTenant", user_tenant_id=n, user_id=uid, tenant_id="a")
+    statements.clear()
+    result = group.count_subtree_users_by_tenant("a")
+    # One SELECT for the whole tree, no per-group query.
+    assert len(statements) == 1
+    assert result == {1: 3, 2: 3, 3: 1, 4: 1, 5: 1}
+    # An empty group is absent from the roll-up; the caller defaults it to 0.
+    assert result.get(6, 0) == 0
+    # A leaf subtree is the group itself, so its count equals the direct count.
+    direct = group.count_users_by_group_ids([4, 5, 6])
+    assert {gid: result.get(gid, 0) for gid in [4, 5, 6]} == {gid: direct.get(gid, 0) for gid in [4, 5, 6]}
+
+
+def test_group_subtree_counts_exclude_soft_deleted_rows_and_other_tenants(database):
+    insert, _ = database
+    for gid, parent, path, tenant, deleted in [
+        (1, None, "/1/", "a", "N"),
+        (2, 1, "/1/2/", "a", "N"),
+        (3, 1, "/1/3/", "a", "Y"),   # soft-deleted child group
+        (4, None, "/4/", "b", "N"),  # another tenant's root
+    ]:
+        insert("TenantGroupInfo", group_id=gid, tenant_id=tenant, group_name=f"g{gid}",
+               parent_group_id=parent, group_path=path, delete_flag=deleted)
+    for row_id, gid, uid, deleted in [
+        (1, 1, "u1", "N"),
+        (2, 2, "u2", "N"),
+        (3, 2, "u3", "Y"),  # soft-deleted membership
+        (4, 3, "u4", "N"),  # active membership of a soft-deleted group
+        (5, 4, "u5", "N"),  # another tenant's member
+    ]:
+        insert("TenantGroupUser", group_user_id=row_id, group_id=gid, user_id=uid, delete_flag=deleted)
+    # Active tenant relationships for the members that should count; u5 belongs to b.
+    insert("UserTenant", user_tenant_id=1, user_id="u1", tenant_id="a")
+    insert("UserTenant", user_tenant_id=2, user_id="u2", tenant_id="a")
+    insert("UserTenant", user_tenant_id=5, user_id="u5", tenant_id="b")
+    assert group.count_subtree_users_by_tenant("a") == {1: 2, 2: 1}
+    assert group.count_subtree_users_by_tenant("b") == {4: 1}
+    assert group.count_subtree_users_by_tenant("missing") == {}
+
+
+def test_group_subtree_counts_skip_bindings_without_an_active_tenant_relationship(database):
+    """A binding left behind after the user's tenant relationship ended is not a member.
+
+    The user-delete flow soft-deletes user_tenant first and clears group bindings
+    second; if the second step fails the binding survives. The member table
+    (get_group_users) already hides such a person, so the tree's subtree count
+    must agree and not show a phantom member.
+    """
+    insert, _ = database
+    insert("TenantGroupInfo", group_id=1, tenant_id="a", group_name="g1", group_path="/1/")
+    insert("TenantGroupInfo", group_id=2, tenant_id="a", group_name="g2",
+           parent_group_id=1, group_path="/1/2/")
+    # u_residual: active binding but its tenant relationship was soft-deleted.
+    insert("TenantGroupUser", group_user_id=1, group_id=2, user_id="u_residual")
+    insert("UserTenant", user_tenant_id=1, user_id="u_residual", tenant_id="a", delete_flag="Y")
+    # u_orphan: active binding but no tenant relationship row at all.
+    insert("TenantGroupUser", group_user_id=2, group_id=2, user_id="u_orphan")
+    # u_foreign: active binding but its relationship is with another tenant.
+    insert("TenantGroupUser", group_user_id=3, group_id=2, user_id="u_foreign")
+    insert("UserTenant", user_tenant_id=3, user_id="u_foreign", tenant_id="b")
+    # u_valid: a normal member of the child group.
+    insert("TenantGroupUser", group_user_id=4, group_id=2, user_id="u_valid")
+    insert("UserTenant", user_tenant_id=4, user_id="u_valid", tenant_id="a")
+
+    # Only u_valid counts, rolled up to the child and the root.
+    assert group.count_subtree_users_by_tenant("a") == {1: 1, 2: 1}
+
+
+def test_group_subtree_count_matches_the_member_table_for_a_residual_binding(database):
+    """The subtree count and the member table agree on who is a member.
+
+    get_group_users keeps a binding only when its user holds an active tenant
+    relationship; the subtree count must apply the same rule so the tree never
+    shows a member the table hides.
+    """
+    insert, _ = database
+    insert("TenantGroupInfo", group_id=1, tenant_id="a", group_name="g1", group_path="/1/")
+    insert("TenantGroupUser", group_user_id=1, group_id=1, user_id="u_residual")
+    insert("UserTenant", user_tenant_id=1, user_id="u_residual", tenant_id="a", delete_flag="Y")
+    insert("TenantGroupUser", group_user_id=2, group_id=1, user_id="u_valid")
+    insert("UserTenant", user_tenant_id=2, user_id="u_valid", tenant_id="a")
+
+    # The member table's per-person filter, evaluated on the same isolated DB:
+    # a binding survives only with an active relationship in the group's tenant.
+    with group.get_db_session() as session:
+        active = {
+            row.user_id
+            for row in session.query(group.UserTenant).filter(
+                group.UserTenant.tenant_id == "a", group.UserTenant.delete_flag == "N"
+            ).all()
+        }
+    member_table = {row["user_id"] for row in group.query_group_users(1) if row["user_id"] in active}
+    assert member_table == {"u_valid"}
+    assert group.count_subtree_users_by_tenant("a") == {1: len(member_table)}
+
+
+def test_group_subtree_counts_fall_back_to_own_group_without_path(database):
+    insert, _ = database
+    # A legacy row without a path still counts for its own group.
+    insert("TenantGroupInfo", group_id=1, tenant_id="a", group_name="g1", group_path=None)
+    insert("TenantGroupUser", group_user_id=1, group_id=1, user_id="u1")
+    insert("UserTenant", user_tenant_id=1, user_id="u1", tenant_id="a")
+    assert group.count_subtree_users_by_tenant("a") == {1: 1}
 
 
 @pytest.mark.parametrize("tenant", [None, "a", "b", "missing"])

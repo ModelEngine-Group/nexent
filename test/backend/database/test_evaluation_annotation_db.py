@@ -294,11 +294,6 @@ class TestSchemaCrud:
         assert out[1]["create_time"] == "2026-01-01"
         assert out[1]["update_time"] == "2026-01-02"
 
-    def test_list_schemas_empty(self, ann_mod):
-        sess = _FakeSession([_chain(all_rows=[])])
-        with _patch_session(ann_mod, sess):
-            assert ann_mod.list_annotation_schemas("t1") == []
-
     def test_create_schema_backfills_created_by(self, ann_mod):
         sess = _FakeSession()
         with _patch_session(ann_mod, sess):

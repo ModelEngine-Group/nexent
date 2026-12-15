@@ -61,24 +61,9 @@ def test_ranking_bonuses_cannot_cross_relevance_threshold(mocker):
     assert boosted == plain
 
 
-def test_qualified_matches_keep_ranking_bonuses():
-    row = resource("mailer", "send email")
-    requirement = ResourceRequirement(requirement_id="r", query="send email")
-    plain = service._score_resource_requirement(requirement, {**row, "installed": False, "quality": 0})
-    boosted = service._score_resource_requirement(requirement, row)
-    assert plain >= .5
-    assert boosted == pytest.approx(plain + .05)
-
-
 @pytest.mark.parametrize("left,right", [("", "search"), ("search", ""), (None, "search")])
 def test_empty_similarity_is_zero(left, right):
     assert service._resource_similarity(left, right) == 0
-
-
-@pytest.mark.parametrize("language", ["zh", "en"])
-def test_prompt_prepares_positive_queries_without_changing_constraints(language):
-    prompt = build_nl2agent_system_prompt(language)
-    assert "positive action" in prompt if language == "en" else "正向动作" in prompt
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])

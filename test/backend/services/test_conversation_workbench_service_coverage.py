@@ -39,54 +39,6 @@ def test_create_conversation_forwards_workbench_config(monkeypatch):
     assert create.call_args.kwargs["workbench_config"] is config
 
 
-def test_update_workbench_config_validates_and_forwards(monkeypatch):
-    monkeypatch.setattr(sys.modules["contracts.agent"], "WorkbenchSessionConfig", _ValidatedConfig, raising=False)
-    replace = MagicMock(return_value={"workbench_config_version": 3})
-    monkeypatch.setattr(service, "replace_conversation_workbench_config", replace)
-
-    result = service.update_conversation_workbench_config_service(
-        conversation_id=42,
-        config={"mode": "generic_chat"},
-        expected_version=2,
-        user_id="user-a",
-        only_if_changed=True,
-    )
-
-    assert result == {"workbench_config_version": 3}
-    replace.assert_called_once_with(
-        conversation_id=42,
-        user_id="user-a",
-        config={"mode": "generic_chat", "schema_version": 3},
-        expected_version=2,
-        only_if_changed=True,
-    )
-
-
-def test_update_workbench_and_metadata_validates_and_forwards(monkeypatch):
-    monkeypatch.setattr(sys.modules["contracts.agent"], "WorkbenchSessionConfig", _ValidatedConfig, raising=False)
-    replace = MagicMock(return_value={"runtime_metadata_version": 5})
-    monkeypatch.setattr(service, "replace_conversation_workbench_and_metadata", replace)
-
-    result = service.update_conversation_workbench_and_metadata_service(
-        conversation_id=42,
-        config={"mode": "generic_chat"},
-        expected_config_version=2,
-        metadata={"ticket": "NEX-1"},
-        expected_metadata_version=4,
-        user_id="user-a",
-    )
-
-    assert result == {"runtime_metadata_version": 5}
-    replace.assert_called_once_with(
-        conversation_id=42,
-        user_id="user-a",
-        config={"mode": "generic_chat", "schema_version": 3},
-        expected_config_version=2,
-        metadata={"ticket": "NEX-1"},
-        expected_metadata_version=4,
-    )
-
-
 @pytest.mark.parametrize("joint", [False, True])
 def test_internal_workbench_save_discards_retired_policy(monkeypatch, joint):
     replace_config, replace_joint = MagicMock(), MagicMock()

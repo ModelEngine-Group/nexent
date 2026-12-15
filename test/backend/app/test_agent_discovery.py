@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from gateway.exposure.registry import default_registry
 from management.api.agent.agent import agent_config_router
 
 
@@ -66,7 +67,10 @@ def test_chat_published_lookup_returns_the_agent_in_asset_owner_scope(mocker, di
         "management.api.agent.agent.get_current_user_info",
         return_value=("reader", ASSET_OWNER_TENANT_ID, "en"),
     )
-    agent = {"agent_id": 7, "name": "Research", "current_version_no": 2}
+    agent = {
+        "agent_id": 7, "name": "Research", "current_version_no": 2,
+        "knowledge_sources": {"local": True, "aidp": False},
+    }
     lookup = mocker.patch(
         "management.api.agent.agent.get_published_agent_for_chat", new_callable=AsyncMock, return_value=agent,
     )
@@ -75,3 +79,24 @@ def test_chat_published_lookup_returns_the_agent_in_asset_owner_scope(mocker, di
     assert response.status_code == 200
     assert response.json() == agent
     lookup.assert_awaited_once_with([ASSET_OWNER_TENANT_ID], "reader", 7)
+
+
+@pytest.mark.parametrize("tenant_id", ["tenant", ASSET_OWNER_TENANT_ID])
+def test_collaborator_candidate_route_uses_identity_scope(mocker, discovery_client, tenant_id):
+    exposure = default_registry().match("GET", "/api/agent/collaborator_candidates")
+    assert exposure is not None
+    assert exposure.target == "management"
+    assert tuple(exposure.credential_kinds) == ("session",)
+    mocker.patch(
+        "management.api.agent.agent.get_current_user_info",
+        return_value=("reader", tenant_id, "en"),
+    )
+    candidate = {"agent_id": 7, "name": "Research", "current_version_no": 2}
+    candidates = mocker.patch(
+        "management.api.agent.agent.list_collaborator_candidates",
+        new_callable=AsyncMock, return_value=[candidate],
+    )
+    response = discovery_client.get("/agent/collaborator_candidates", params={"tenant_id": "other"})
+    assert response.status_code == 200
+    assert response.json() == [candidate]
+    candidates.assert_awaited_once_with(list(dict.fromkeys([tenant_id, ASSET_OWNER_TENANT_ID])), "reader")

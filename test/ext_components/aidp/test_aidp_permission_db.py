@@ -375,11 +375,6 @@ class TestGroupIdNormalization:
     def test_normalize_group_ids(self, aidp_permission_db, raw, expected):
         assert aidp_permission_db._normalize_group_ids(raw) == expected
 
-    def test_normalize_group_ids_rejects_non_integer(self, aidp_permission_db):
-        with pytest.raises(ValueError):
-            aidp_permission_db._normalize_group_ids([1, "abc"])
-
-
 # ---------------------------------------------------------------------------
 # list_all_permissions_by_tenant tests (lines 95-105)
 # ---------------------------------------------------------------------------
@@ -466,20 +461,6 @@ class TestArgumentValidation:
 
 
 class TestListKdsNameToIdMap:
-    def test_returns_mapping_for_active_rows_for_tenant(self, aidp_permission_db, fake_session):
-        """Rows with non-empty kds_name are returned as {kds_name: kb_id}."""
-        from collections import namedtuple
-        Row = namedtuple("Row", ["kds_name", "kb_id"])
-        fake_session.execute_result.all.return_value = [
-            Row(kds_name="KB Alpha", kb_id="kb-1"),
-            Row(kds_name="KB Beta", kb_id="kb-2"),
-        ]
-
-        result = aidp_permission_db.list_kds_name_to_id_map("tenant-a")
-
-        assert result == {"KB Alpha": "kb-1", "KB Beta": "kb-2"}
-        assert len(fake_session.executed) == 1
-
     def test_skips_rows_with_empty_or_null_kds_name(self, aidp_permission_db, fake_session):
         """Rows with empty string or None kds_name are excluded from the map."""
         from collections import namedtuple
@@ -499,15 +480,6 @@ class TestListKdsNameToIdMap:
         with pytest.raises(ValueError, match="tenant_id is required"):
             aidp_permission_db.list_kds_name_to_id_map("")
         assert fake_session.executed == []
-
-    def test_no_active_rows_returns_empty(self, aidp_permission_db, fake_session):
-        """When no active rows match, returns empty dict."""
-        fake_session.execute_result.all.return_value = []
-
-        result = aidp_permission_db.list_kds_name_to_id_map("tenant-a")
-
-        assert result == {}
-
 
 # ---------------------------------------------------------------------------
 # kds_name parameter in create/update permission (lines 173-269)

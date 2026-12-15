@@ -14,6 +14,10 @@ from starlette.responses import StreamingResponse
 from contracts.agent import AgentRequest
 from contracts.agentos import MAX_REQUEST_BYTES, AgentResume
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE, SAFE_AGENT_STREAM_ERROR_MESSAGE
+from contracts.errors.exceptions import (
+    AGENT_QUEUE_TIMEOUT_MESSAGE, AGENT_THREAD_POOL_TERMINATION_MESSAGES, LEGACY_THREAD_POOL_ERROR_CODES,
+    THREAD_POOL_QUEUE_TIMEOUT,
+)
 from infrastructure.agent_knowledge_scope import resolve_root_version
 from infrastructure.agent_output.agentos_events import present_public_resume
 from infrastructure.rdb.agent_admission import AdmissionRequestConflict, AdmissionScopeError
@@ -21,8 +25,10 @@ from infrastructure.rdb.first_conversation_submission import (
     enqueue_first_turn, fail_queued_turn, read_submission, take_queued_turns,
 )
 from infrastructure.rdb.workbench_skill_records import read_published_workbench_main
+from infrastructure.workbench_credentials import conversation_mount_scope, open_workbench_config
 from nexent.core.concurrency import run_blocking
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
+from runtime.agentos.capacity import THREAD_CAPACITY_ERRORS, runtime_capacity_code
 from runtime.agentos.conversation_ingress import admit_staged_conversation, project_conversation, sign_outputs
 from runtime.agentos.conversation_preparation import _stage_claimed
 from runtime.agentos.conversation_title import generate_first_title
@@ -67,10 +73,12 @@ async def first_submission_status(actor, key):
     return receipt
 
 
-def _sse(kind, content, *, code=None):
+def _sse(kind, content, *, code=None, retryable=False):
     frame = {"type": kind, "content": content}
     if code is not None:
         frame["code"] = code
+    if retryable:
+        frame["retryable"] = True
     return f"data: {json.dumps(frame, ensure_ascii=False)}\n\n"
 
 
@@ -85,7 +93,10 @@ async def _first_events(receipt, actor, key):
             yield 'event: stream_status\ndata: {"status":"stopped"}\n\n'
             return
         if receipt["status"] != "admitted":
-            yield _sse("error", SAFE_AGENT_STREAM_ERROR_MESSAGE, code=receipt.get("error_code"))
+            code = receipt.get("error_code")
+            code = LEGACY_THREAD_POOL_ERROR_CODES.get(code, code)
+            message = AGENT_THREAD_POOL_TERMINATION_MESSAGES.get(code, SAFE_AGENT_STREAM_ERROR_MESSAGE)
+            yield _sse("error", message, code=code)
             return
         cursor = AgentResume(conversation_id=conversation_id, run_id=receipt["run_id"])
         upstream = await resume_run(cursor, actor)
@@ -103,6 +114,11 @@ async def _first_events(receipt, actor, key):
         async with aclosing(response.body_iterator) as frames:
             async for frame in frames:
                 yield frame
+    except THREAD_CAPACITY_ERRORS as exc:
+        code = runtime_capacity_code(exc)
+        message = (AGENT_QUEUE_TIMEOUT_MESSAGE if code == THREAD_POOL_QUEUE_TIMEOUT
+                   else "The thread pool is at capacity. Please reconnect shortly.")
+        yield _sse("error", message, code=code, retryable=True)
     except (HTTPException, RuntimeError, SQLAlchemyError):
         logger.warning("Could not attach first conversation stream conversation_id=%s", conversation_id)
         yield _sse("error", SAFE_AGENT_STREAM_ERROR_MESSAGE)
@@ -143,17 +159,27 @@ async def open_first_conversation(payload, request, actor):
 
 async def _prepare_job(job):
     try:
-        request = AgentRequest.model_validate(job.payload.request)
+        queued_request = job.payload.request
+        if queued_request.get("workbench") is not None:
+            scope = conversation_mount_scope(job.actor.user_id, job.reference.conversation_id)
+            queued_request = {**queued_request, "workbench": open_workbench_config(queued_request["workbench"], scope)}
+        request = AgentRequest.model_validate(queued_request)
         prepared = await _stage_claimed(job.payload, request, job.actor, first_job=job)
         await admit_staged_conversation(prepared, job.actor)
     except Exception as exc:
         error_code = "model_capacity_not_configured" if isinstance(exc, ProviderCapabilityUnknown) else None
+        if isinstance(exc, THREAD_CAPACITY_ERRORS):
+            error_code = runtime_capacity_code(exc)
         if isinstance(exc, HTTPException) and isinstance(exc.detail, dict):
             if exc.detail.get("code") == "model_capacity_not_configured":
                 error_code = "model_capacity_not_configured"
         logger.warning("First conversation preparation failed run_id=%s error=%s status=%s",
                        job.reference.run_id, type(exc).__name__, getattr(exc, "status_code", None))
-        await _io("first-conversation-failure", fail_queued_turn, job, error_code)
+        if error_code in AGENT_THREAD_POOL_TERMINATION_MESSAGES:
+            await run_blocking("first-conversation-failure", fail_queued_turn, job, error_code,
+                               lane="run-finalization", owner="runtime")
+        else:
+            await _io("first-conversation-failure", fail_queued_turn, job, error_code)
 
 
 async def recover_first_turns():

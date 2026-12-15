@@ -3,12 +3,13 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/queryClient";
 import { useAgentStore } from "@/stores/agentStore";
-import { updateAgentInfo } from "@/services/agentConfigService";
-import type { Agent } from "@/types/agentConfig";
+import { updateAgentInfo, updateToolConfig } from "@/services/agentConfigService";
+import type { Agent, Tool } from "@/types/agentConfig";
 
 vi.mock("@/lib/utils", () => ({ safeStringify: JSON.stringify }));
 vi.mock("@/services/agentConfigService", () => ({
   updateAgentInfo: vi.fn(),
+  searchAgentInfo: vi.fn(async () => ({ success: true, data: { id: "42", tools: [] } })),
   searchToolConfig: vi.fn(),
   updateToolConfig: vi.fn(),
 }));
@@ -87,3 +88,20 @@ it.each(["rejected", "unsuccessful"])(
     });
   }
 );
+
+it("submits ordinary and shared settings together without a second write", async () => {
+  vi.mocked(updateAgentInfo).mockClear().mockResolvedValueOnce({
+    success: true, data: null, message: "", error: undefined,
+  });
+  useAgentStore.getState().updateTools([
+    { id: "1", name: "ordinary", initParams: [{ name: "limit", value: 0 }] },
+    { id: "2", name: "tavily_search", config_source: "tool", initParams: [] },
+  ] as Tool[], { 2: { image_filter: false } });
+  await useAgentStore.getState().waitForIdle();
+  expect(updateAgentInfo).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    enabled_tool_ids: [1, 2],
+    tool_params: { 1: { limit: 0 } },
+    shared_tool_params: { 2: { image_filter: false } },
+  }));
+  expect(updateToolConfig).not.toHaveBeenCalled();
+});

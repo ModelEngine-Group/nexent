@@ -36,10 +36,15 @@ import type {
 } from "@assistant-ui/react";
 
 import {
+  CONVERSATION_HISTORY_TURN_LIMIT,
   CONVERSATION_PAGE_SIZE,
   conversationService,
 } from "@/services/conversationService";
-import type { ConversationListPage, WorkbenchPins } from "@/types/conversation";
+import type {
+  ConversationDetailReader,
+  ConversationListPage,
+  WorkbenchPins,
+} from "@/types/conversation";
 import { getConversationDateBoundaries } from "@/lib/conversationViewport";
 import { toMessageCreatedAt } from "@/lib/messageDate";
 import { buildHistoricalMessageTiming } from "@/lib/messageTiming";
@@ -273,7 +278,8 @@ type BranchableHistoryMessage = Parameters<
 >[0][number];
 
 const buildBranchableHistory = (
-  messages: HistoryMessage[]
+  messages: HistoryMessage[],
+  positions?: ReadonlyMap<string, number>
 ): BranchableHistoryMessage[] => {
   const branchableMessages: BranchableHistoryMessage[] = [];
   let visibleHeadId: string | null = null;
@@ -281,7 +287,12 @@ const buildBranchableHistory = (
   for (let groupStart = 0; groupStart < messages.length;) {
     const role = messages[groupStart].role;
     let groupEnd = groupStart + 1;
-    while (groupEnd < messages.length && messages[groupEnd].role === role) {
+    while (
+      groupEnd < messages.length &&
+      messages[groupEnd].role === role &&
+      positions?.get(messages[groupEnd].id ?? "") ===
+        positions?.get(messages[groupStart].id ?? "")
+    ) {
       groupEnd++;
     }
 
@@ -353,13 +364,31 @@ const restoreAttachments = (
 
 export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
   private loadGeneration = 0;
+  private readonly clarificationResponses = new Map<
+    string,
+    NonNullable<ReturnType<typeof parseClarificationResponse>>
+  >();
+  nextCursor: string | null = null;
+
+  static projectWindow(detail: ApiConversationDetail, target: string) {
+    const remoteId = String(detail.conversation_id);
+    const adapter = new RemoteConversationHistoryAdapter(
+      () => remoteId,
+      async () => ({ remoteId, externalId: undefined })
+    );
+    const selected = detail.message.find((item) => String(item.message_id) === target);
+    const position = selected?.message_index;
+    const message = position == null ? detail.message : detail.message.filter((item) =>
+      item.role !== "user" || item.message_index !== position || item === selected
+    );
+    return adapter.projectHistory({ ...detail, message, next_cursor: null }, remoteId).repository;
+  }
 
   constructor(
     private readonly getRemoteId: () => string | undefined,
     private readonly initializeThread: () => Promise<RemoteThreadInitializeResponse>,
-    private readonly loadDetail?: () => Promise<
-      ApiConversationDetail | undefined
-    >
+    private readonly loadDetail?: () => Promise<ApiConversationDetail | undefined>,
+    private readonly pagingScope?: ConversationDetailReader
   ) {}
 
   async load(): Promise<ExportedMessageRepository> {
@@ -368,7 +397,6 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
     // cached independently by backend conversation ID. Parsing below updates
     // only this load's local snapshot; the active conversation applies it.
     const remoteId = this.getRemoteId();
-    let restoredPlan: PlanData | null = null;
     log.log(
       `[history-adapter] load() invoked, remoteId="${remoteId}", prior plan=${
         planRegistry.data ? "set" : "null"
@@ -392,15 +420,56 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
     const detail = this.loadDetail
       ? await this.loadDetail()
       : (await conversationService.getDetail(Number(remoteId))).data?.[0];
-    if (!detail) {
+    if (!detail || !detail.message || loadGeneration !== this.loadGeneration) {
       return { messages: [] };
     }
     cacheHistoricalChatMode(remoteId, detail.chat_mode);
-    if (!detail.message) {
-      return { messages: [] };
+    this.clarificationResponses.clear();
+    const projected = this.projectHistory(detail, remoteId);
+    historicalPlanCache.set(remoteId, projected.plan);
+    if (activeHistoricalConversationId === remoteId) {
+      planRegistry.set(projected.plan);
     }
+    this.nextCursor = detail.next_cursor ?? null;
+    if (this.pagingScope && detail.next_cursor !== undefined) {
+      let adapters = historyAdapters.get(this.pagingScope);
+      if (!adapters) {
+        adapters = new Map();
+        historyAdapters.set(this.pagingScope, adapters);
+      }
+      adapters.set(remoteId, this);
+      notifyHistoryPaging();
+    }
+    return projected.repository;
+  }
 
+  async loadOlder(cursor: string, signal: AbortSignal) {
+    const remoteId = this.getRemoteId();
+    if (!remoteId || cursor !== this.nextCursor) return null;
+    const generation = this.loadGeneration;
+    const detail = await conversationService.getById(remoteId, {
+      turnLimit: CONVERSATION_HISTORY_TURN_LIMIT,
+      cursor,
+      signal,
+    });
+    if (signal.aborted || generation !== this.loadGeneration) return null;
+    return {
+      repository: this.projectHistory(detail, remoteId).repository,
+      nextCursor: detail.next_cursor ?? null,
+    };
+  }
+
+  advanceCursor(cursor: string | null) {
+    this.nextCursor = cursor;
+    notifyHistoryPaging();
+  }
+
+  private projectHistory(detail: ApiConversationDetail, remoteId: string) {
+    let restoredPlan: PlanData | null = null;
     const messages: HistoryMessage[] = [];
+    const positions = detail.next_cursor !== undefined
+      ? new Map<string, number>()
+      : undefined;
     let assistantIdx = 0;
 
     const historyMessages = collapseRefreshUserMessages(detail.message);
@@ -423,12 +492,21 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           : [];
       })
     );
+    // A clarification response can be on a newer page than its original card.
+    for (const [key, response] of clarificationResponses) {
+      if (!this.clarificationResponses.has(key)) {
+        this.clarificationResponses.set(key, response);
+      }
+    }
 
     for (const [messageIndex, msg] of historyMessages.entries()) {
       // Resolve a stable messageId first — every per-message side store
       // (sources registry, metadata bucket) is keyed off this value so it
       // matches the id that assistant-ui later sets on the rendered message.
       const messageId = String(msg.message_id ?? `${remoteId}-${messageIndex}`);
+      if (typeof msg.message_index === "number") {
+        positions?.set(messageId, msg.message_index);
+      }
 
       // Backend returns message as a string for user messages, but as an array of
       // ApiMessageItem for assistant messages. Normalize to array for consistent handling.
@@ -1206,7 +1284,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
               part.content,
               part.unit_index,
               msg.status === "completed",
-              clarificationResponses.get(`${msg.message_id}:${part.unit_index}`)
+              this.clarificationResponses.get(`${msg.message_id}:${part.unit_index}`)
             );
             continue;
           }
@@ -1469,7 +1547,8 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           ...(msg.role === "user" && typeof msg.message_index === "number"
             ? { historicalMessageIndex: msg.message_index }
             : {}),
-          ...(createdAt ? { databaseCreateTime: createdAt.getTime() } : {}),
+          // The runtime assigns a local timestamp when a saved message has none.
+          databaseCreateTime: createdAt?.getTime() ?? null,
         },
       };
 
@@ -1509,23 +1588,14 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       if (msg.role === "assistant") assistantIdx++;
     }
 
-    const branchableMessages = buildBranchableHistory(messages);
+    const branchableMessages = buildBranchableHistory(messages, positions);
     const repository = ExportedMessageRepository.fromBranchableArray(
       branchableMessages,
       { headId: messages.at(-1)?.id ?? null }
     );
-    if (loadGeneration === this.loadGeneration) {
-      historicalPlanCache.set(remoteId, restoredPlan);
-      if (activeHistoricalConversationId === remoteId) {
-        planRegistry.set(restoredPlan);
-      }
-    }
-    return {
-      ...repository,
-    };
     // The shared hook reconnects after loading; automatic resume appends
     // another assistant below the head and breaks the retry branch.
-    return repository;
+    return { repository, plan: restoredPlan };
   }
 
   // `append` is intentionally a no-op: in the remote-thread-list flow, message
@@ -1544,6 +1614,28 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
   ): GenericThreadHistoryAdapter<TMessage> {
     return this as unknown as GenericThreadHistoryAdapter<TMessage>;
   }
+}
+
+// The runtime can keep loaded history after its per-thread adapter provider
+// unmounts. Scope the cursor to the page's restoration reader instead.
+const historyAdapters = new WeakMap<
+  ConversationDetailReader,
+  Map<string, RemoteConversationHistoryAdapter>
+>();
+const historyPagingListeners = new Set<() => void>();
+
+export const getHistoryPagingAdapter = (
+  scope: ConversationDetailReader | null,
+  conversationId: string
+) => scope && historyAdapters.get(scope)?.get(conversationId);
+
+export function subscribeHistoryPaging(listener: () => void) {
+  historyPagingListeners.add(listener);
+  return () => historyPagingListeners.delete(listener);
+}
+
+function notifyHistoryPaging() {
+  for (const listener of historyPagingListeners) listener();
 }
 
 const toRemoteThreadMetadata = (
@@ -1585,7 +1677,7 @@ const parseConversationListOffset = (after: string | undefined): number => {
 };
 
 const createHistoryProvider = (
-  loadDetail?: import("@/types/conversation").ConversationDetailReader
+  loadDetail?: ConversationDetailReader
 ): FC<PropsWithChildren> => {
   const Provider: FC<PropsWithChildren> = ({ children }) => {
     const aui = useAui();
@@ -1600,7 +1692,8 @@ const createHistoryProvider = (
                 const id = aui.threadListItem.getState().remoteId;
                 return id ? loadDetail(id) : Promise.resolve(undefined);
               }
-            : undefined
+            : undefined,
+          loadDetail
         ),
       [aui]
     );

@@ -11,8 +11,6 @@ from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, Mock
 
 import pytest
-from openjiuwen.core.foundation.tool import ToolCard
-
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.jiuwen import a2a
@@ -20,6 +18,7 @@ from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
 from nexent.core.concurrency import RunCancellationScope
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.utils.observer import MessageObserver, ProcessType
+from openjiuwen.core.foundation.tool import ToolCard
 
 
 @pytest.fixture
@@ -37,6 +36,31 @@ def adapter():
         ToolCard(id="owned-tool", name="owned-tool", description="Owned fixture tool"),
     ]
     return instance
+
+
+def test_python_ability_is_bound_without_allocating_and_leases_one_executor_at_use(adapter, mocker):
+    executor = Mock()
+    executor_output = SimpleNamespace(output="isolated", logs="", is_final_answer=False)
+    adapter.resources = SimpleNamespace(agent=SimpleNamespace(python_executor=None))
+    adapter.resource_bridge = SimpleNamespace(bindings=Mock(return_value={"trusted": object()}))
+
+    def allocate(_config):
+        adapter.resources.agent.python_executor = executor
+        return executor
+
+    build = mocker.patch.object(adapter, "_allocate_python_executor", side_effect=allocate)
+    execute_code = mocker.patch(
+        "nexent.core.agents.sandbox.execution._execute_with_tool_context", return_value=executor_output,
+    )
+    handler = mocker.patch.object(adapter, "_business_handler", return_value=Mock())
+    adapter._bind_text_executor()
+    build.assert_not_called()
+    run_code = handler.call_args.args[1]
+
+    assert json.loads(run_code("answer = 42"))["output"] == "isolated"
+    assert json.loads(run_code("answer"))["output"] == "isolated"
+    build.assert_called_once()
+    assert execute_code.call_args_list == [mocker.call(executor, "answer = 42"), mocker.call(executor, "answer")]
 
 
 @pytest.mark.asyncio

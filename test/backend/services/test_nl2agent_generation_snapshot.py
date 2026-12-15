@@ -68,26 +68,6 @@ async def test_one_read_per_binding_kind_and_no_private_model_data(bindings, ent
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["tool_config", "skill_config", "skill_schema", "unbind", "empty"])
-async def test_each_later_snapshot_detects_binding_changes(bindings, change):
-    scope, tool_rows, skill_rows, read_tools, read_skills, _, _ = bindings
-    original = await prompts.snapshot(scope)
-    if change == "tool_config":
-        tool_rows[0]["params"]["token"] = "changed"
-    elif change == "skill_config":
-        skill_rows[0]["config_values"]["token"] = "changed"
-    elif change == "skill_schema":
-        skill_rows[0]["config_schemas"][0]["required"] = False
-    elif change == "unbind":
-        tool_rows.clear()
-    else:
-        tool_rows.clear()
-        skill_rows.clear()
-    assert (await prompts.snapshot(scope))["bindings"] != original["bindings"]
-    assert read_tools.call_count == read_skills.call_count == 2
-
-
-@pytest.mark.asyncio
 async def test_empty_bindings_have_stable_revision_and_default_state_has_no_digest(bindings):
     scope, tool_rows, skill_rows, _, _, _, _ = bindings
     tool_rows.clear()

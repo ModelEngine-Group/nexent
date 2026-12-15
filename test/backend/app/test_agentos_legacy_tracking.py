@@ -70,7 +70,12 @@ async def test_journal_start_failure_finishes_the_tracking_record_without_starti
     async def inline(_task, function, *args):
         return function(*args)
 
+    async def inline_finalization(task, function, *args, lane, owner):
+        assert (task, lane, owner) == ("agentos-prepared-reject", "run-finalization", "runtime")
+        return function(*args)
+
     mocker.patch.object(prepared_run, "_control_io", side_effect=inline)
+    mocker.patch.object(prepared_run, "run_blocking", side_effect=inline_finalization)
     mocker.patch.object(prepared_run, "begin_execution")
     mocker.patch.object(prepared_run, "track_execution")
     journal = mocker.patch.object(prepared_run, "RunJournal")

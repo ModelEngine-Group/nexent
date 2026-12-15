@@ -6,10 +6,10 @@ feature:
   feature_id: SYSTEM-CONFIGURATION
   name: SU-managed hot system configuration
   status: active
-  description: Manage eighteen non-secret hot-update settings through a SU-only workspace with database persistence and shared consumer refresh.
+  description: Manage nineteen non-secret hot-update settings through a SU-only workspace with database persistence and shared consumer refresh.
   business_rules:
   - rule_id: SYS-CONFIG-RULE-01
-    description: Only the frozen eighteen-key catalog is readable and writable through ops; unknown or invalid batches are rejected atomically.
+    description: Only the frozen nineteen-key catalog is readable and writable through ops; unknown or invalid batches are rejected atomically.
   - rule_id: SYS-CONFIG-RULE-02
     description: Page and API access require the SU role and an explicit ops.configuration grant; OPS and other roles cannot use historical configuration grants.
   - rule_id: SYS-CONFIG-RULE-03
@@ -26,5 +26,5 @@ feature:
     description: A later update_time than create_time marks a key as imported, so each key is imported at most once, a key added by a later batch is inserted on the next upgrade, and environment definitions are never rewritten.
   required_test_stages: [D2, D3, D4]
   source:
-    requirement_ids: [SYSTEM-CONFIGURATION-20261110, SYSTEM-CONFIGURATION-20261123, SYSTEM-CONFIGURATION-ENV-IMPORT-20261209]
+    requirement_ids: [SYSTEM-CONFIGURATION-20261110, SYSTEM-CONFIGURATION-20261123, SYSTEM-CONFIGURATION-ENV-IMPORT-20261209, GROUP-HIERARCHY-20261210]
     notes: OpenSpec add-system-configuration-page owns the detailed acceptance criteria and frozen parameter catalog.

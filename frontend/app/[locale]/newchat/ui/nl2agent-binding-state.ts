@@ -132,7 +132,7 @@ export const initializeItems = (
 ): BindingItemState[] =>
   resources.map((resource) => {
     const draftParams = resource.config.map((param) => ({ ...param }));
-    const errors = validateNl2AgentResourceConfig(draftParams);
+    const errors = validateNl2AgentResourceConfig(draftParams, resource.candidate.email_operations);
     return {
       resource,
       selected: resource.is_bound
@@ -188,14 +188,20 @@ export function reducer(
             : param.value,
         })
       );
-      const fieldErrors = validateNl2AgentResourceConfig(draftParams);
+      const operations = item.resource.candidate.email_operations;
+      const fieldErrors = validateNl2AgentResourceConfig(draftParams, operations);
+      const needsEmailConfig = Boolean(operations?.length && fieldErrors.length);
+      if (needsEmailConfig && item.bindingStatus === "idle" &&
+          item.draftParams.some((param) => "changed" in param && param.changed)) {
+        return item;
+      }
       return {
         ...item,
-        bindingStatus: "bound",
-        selected: fieldErrors.length === 0,
+        bindingStatus: needsEmailConfig ? "idle" : "bound",
+        selected: needsEmailConfig ? item.selected : fieldErrors.length === 0,
         resource: {
           ...item.resource,
-          is_bound: true,
+          is_bound: !needsEmailConfig,
           readiness: fieldErrors.length ? "not_ready" : "ready",
         },
         draftParams,
@@ -248,7 +254,7 @@ export function reducer(
       return { ...item, selected: !item.selected };
     }
     if (action.type === "save_config" && ref === action.ref) {
-      const fieldErrors = validateNl2AgentResourceConfig(action.params);
+      const fieldErrors = validateNl2AgentResourceConfig(action.params, item.resource.candidate.email_operations);
       return {
         ...item,
         draftParams: action.params,
@@ -353,8 +359,11 @@ export const toPersistedBindings = (
       const canonical = skillCatalog.find(
         (skill) => Number(skill.skill_id) === skillId
       );
+      const shared = canonical?.config_source === "tool" ||
+        item.draftParams.some((param) => "changed" in param);
       return {
         ...canonical,
+        ...(shared ? { config_source: "tool" as const } : {}),
         skill_id: skillId,
         name: canonical?.name || item.resource.candidate.name,
         description:
@@ -362,7 +371,7 @@ export const toPersistedBindings = (
         source: canonical?.source || "custom",
         config_schemas:
           canonical?.config_schemas || (item.draftParams as SkillParam[]),
-        config_values: nl2AgentParamsToRecord(item.draftParams),
+        config_values: shared ? {} : nl2AgentParamsToRecord(item.draftParams),
       } satisfies Skill;
     });
 

@@ -92,6 +92,12 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     )
     manager = RuntimeThreadManager()
     shutdown_streams = AsyncMock(return_value=[])
+    close_journal_follower = AsyncMock()
+    monkeypatch.setitem(
+        sys.modules,
+        "infrastructure.redis.agent_events",
+        _module("infrastructure.redis.agent_events", journal_follower=SimpleNamespace(close=close_journal_follower)),
+    )
     monkeypatch.setitem(
         sys.modules,
         "runtime.thread_management",
@@ -249,6 +255,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     shutdown_order.attach_mock(shutdown_streams, "agents")
     shutdown_order.attach_mock(trajectory_processor.shutdown, "trajectory")
     shutdown_order.attach_mock(stop_configuration, "configuration")
+    shutdown_order.attach_mock(close_journal_follower, "journal_follower")
     shutdown_order.attach_mock(manager.shutdown, "thread_manager")
 
     async def exercise():
@@ -298,9 +305,10 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     shutdown_streams.assert_awaited_once()
     assert 0 <= shutdown_streams.await_args.kwargs["timeout"] <= 1
     stop_configuration.assert_awaited_once_with()
+    close_journal_follower.assert_awaited_once_with()
     manager.shutdown.assert_awaited_once()
     assert 0 <= manager.shutdown.await_args.kwargs["timeout"] <= 1
     assert [call[0] for call in shutdown_order.mock_calls] == [
-        "agents", "trajectory", "configuration", "thread_manager",
+        "agents", "trajectory", "configuration", "journal_follower", "thread_manager",
     ]
     clear_default.assert_called_once_with(manager)

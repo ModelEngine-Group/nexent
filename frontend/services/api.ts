@@ -14,7 +14,6 @@ import type {
   MyEditableSkillListParams,
   SkillRepositoryListingListParams,
 } from "@/types/skillRepository";
-import type { MarketAgentListParams } from "@/types/market";
 import type { NotificationListParams } from "@/types/notification";
 
 export const API_BASE_URL = withBasePath("/api");
@@ -142,6 +141,18 @@ export const API_ENDPOINTS = {
     rename: `${API_BASE_URL}/conversation/rename`,
     branch: `${API_BASE_URL}/conversation/branch`,
     detail: (id: number) => `${API_BASE_URL}/conversation/${id}`,
+    historyPage: (id: number, turnLimit: number, cursor?: string, newerCursor?: string) => {
+      const query = new URLSearchParams({ turn_limit: String(turnLimit) });
+      if (cursor) query.set("cursor", cursor);
+      if (newerCursor) query.set("newer_cursor", newerCursor);
+      return `${API_BASE_URL}/conversation/${id}?${query.toString()}`;
+    },
+    historyWindow: (id: number, messageId: number) =>
+      `${API_BASE_URL}/conversation/${id}?around_message_id=${messageId}`,
+    questions: (id: number, cursor?: string) =>
+      `${API_BASE_URL}/conversation/${id}/questions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+    questionPreview: (id: number, messageId: number) =>
+      `${API_BASE_URL}/conversation/${id}/questions/${messageId}/preview`,
     target: (id: number) => `${API_BASE_URL}/conversation/${id}/target`,
     knowledgeScope: (id: number) =>
       `${API_BASE_URL}/conversation/${id}/knowledge-scope`,
@@ -184,6 +195,7 @@ export const API_ENDPOINTS = {
     list: `${API_BASE_URL}/agent/list`,
     listPage: `${API_BASE_URL}/agent/list/page`,
     publishedList: `${API_BASE_URL}/agent/published_list`,
+    collaboratorCandidates: `${API_BASE_URL}/agent/collaborator_candidates`,
     publishedDiscovery: `${API_BASE_URL}/agent/published_list/page`,
     publishedDetail: (agentId: number) =>
       `${API_BASE_URL}/agent/${agentId}/published`,
@@ -238,6 +250,8 @@ export const API_ENDPOINTS = {
     run: (taskId: number) => `${API_BASE_URL}/agent/automations/${taskId}/run`,
     runs: (taskId: number) =>
       `${API_BASE_URL}/agent/automations/${taskId}/runs`,
+    runResult: (runId: number) =>
+      `${API_BASE_URL}/agent/automations/runs/${runId}/result`,
     cancelRun: (runId: number) =>
       `${API_BASE_URL}/agent/automations/runs/${runId}/cancel`,
     deleteRun: (runId: number) =>
@@ -254,6 +268,7 @@ export const API_ENDPOINTS = {
     list: `${API_BASE_URL}/tool/list`,
     update: `${API_BASE_URL}/tool/update`,
     search: `${API_BASE_URL}/tool/search`,
+    knowledgeOptions: `${API_BASE_URL}/tool/knowledge-options`,
     updateTool: `${API_BASE_URL}/tool/scan_tool`,
     validate: `${API_BASE_URL}/tool/validate`,
     loadConfig: (toolId: number) =>
@@ -717,6 +732,7 @@ export const API_ENDPOINTS = {
       const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
       return `${API_BASE_URL}/skills/${skillName}/files/${encodedPath}`;
     },
+    instance: `${API_BASE_URL}/skills/instance`,
     instanceList: `${API_BASE_URL}/skills/instance/list`,
     instanceUpdate: `${API_BASE_URL}/skills/instance/update`,
     scan: `${API_BASE_URL}/skills/scan_skill`,
@@ -927,27 +943,6 @@ export const API_ENDPOINTS = {
     createListing: (skillId: number) =>
       `${API_BASE_URL}/repository/skill/${skillId}`,
   },
-  market: {
-    agents: (params?: MarketAgentListParams) => {
-      const queryParams = new URLSearchParams();
-      if (params?.page) queryParams.append("page", params.page.toString());
-      if (params?.page_size)
-        queryParams.append("page_size", params.page_size.toString());
-      if (params?.category) queryParams.append("category", params.category);
-      if (params?.tag) queryParams.append("tag", params.tag);
-      if (params?.search) queryParams.append("search", params.search);
-      if (params?.lang) queryParams.append("lang", params.lang);
-
-      const queryString = queryParams.toString();
-      return `${API_BASE_URL}/market/agents${queryString ? `?${queryString}` : ""}`;
-    },
-    agentDetail: (agentId: number) =>
-      `${API_BASE_URL}/market/agents/${agentId}`,
-    categories: `${API_BASE_URL}/market/categories`,
-    tags: `${API_BASE_URL}/market/tags`,
-    mcpServers: (agentId: number) =>
-      `${API_BASE_URL}/market/agents/${agentId}/mcp_servers`,
-  },
   tenant: {
     list: `${API_BASE_URL}/tenants/tenant-list`,
     create: `${API_BASE_URL}/tenants`,
@@ -992,14 +987,22 @@ export const API_ENDPOINTS = {
   groups: {
     create: `${API_BASE_URL}/groups`,
     list: `${API_BASE_URL}/groups/list`,
+    tree: `${API_BASE_URL}/groups/tree`,
     detail: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
     update: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
     delete: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
+    move: (groupId: number) => `${API_BASE_URL}/groups/${groupId}/parent`,
+    batchDelete: `${API_BASE_URL}/groups/batch/delete`,
+    deleteImpact: `${API_BASE_URL}/groups/delete-impact`,
+    batchMove: `${API_BASE_URL}/groups/batch/parent`,
+    batchAddMembers: `${API_BASE_URL}/groups/members/batch`,
     // Group members
     members: (groupId: number) => `${API_BASE_URL}/groups/${groupId}/members`,
     addMember: (groupId: number) => `${API_BASE_URL}/groups/${groupId}/members`,
     removeMember: (groupId: number, userId: string) =>
       `${API_BASE_URL}/groups/${groupId}/members/${userId}`,
+    batchRemoveMembers: (groupId: number) =>
+      `${API_BASE_URL}/groups/${groupId}/members/batch/delete`,
     default: (tenantId: string) =>
       `${API_BASE_URL}/groups/tenants/${tenantId}/default`,
   },
@@ -1040,7 +1043,10 @@ export class ApiError extends Error {
   constructor(
     public code: string | number,
     message: string,
-    public details?: Record<string, unknown> | null
+    public details?: Record<string, unknown> | null,
+    // Raw parsed error body, kept for endpoints with structured rejection
+    // payloads (e.g. group delete HAS_CHILDREN / HAS_MEMBERS).
+    public payload?: Record<string, unknown> | null
   ) {
     super(message);
     this.name = "ApiError";
@@ -1075,10 +1081,12 @@ export const fetchWithErrorHandling = async (
       let errorCode = response.status;
       let errorMessage = `Request failed: ${response.status}`;
       let errorDetails: Record<string, unknown> | null | undefined;
+      let errorPayload: Record<string, unknown> | null | undefined;
       const errorText = await response.text();
 
       try {
         const errorData = JSON.parse(errorText);
+        errorPayload = errorData;
         const errorDetail =
           errorData?.detail && typeof errorData.detail === "object"
             ? errorData.detail
@@ -1169,7 +1177,7 @@ export const fetchWithErrorHandling = async (
         );
       }
 
-      throw new ApiError(errorCode, errorMessage, errorDetails);
+      throw new ApiError(errorCode, errorMessage, errorDetails, errorPayload);
     }
 
     return response;

@@ -1,0 +1,15 @@
+schema_version: '1.0'
+case_id: SKILL-OFFICIAL-NATIVE-KB-D3-001
+timeout_seconds: 300
+implementations:
+- framework: pytest
+  file: test_runtime.py
+  selector: test_
+acceptance_bindings:
+  AC-NATIVE-SCOPE: [test_native_knowledge_scope_on_both_cores]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The case owns indices on a disposable loopback Elasticsearch 8 service supplied through NEXENT_TEST_OFFICIAL_KB_ES_URL. Its PostgreSQL schema, Redis state, model listener and workers use the repository's official Skill runtime fixture.

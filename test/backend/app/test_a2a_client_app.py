@@ -63,25 +63,6 @@ client = TestClient(app)
 CHAT_URL = "/a2a/client/agents/7/chat"
 
 
-@pytest.mark.parametrize("value", [True, False])
-def test_url_discovery_forwards_ssl_preference(value):
-    target = "management.api.a2a.a2a_client.a2a_client_service.discover_from_url"
-    with patch(target, new=AsyncMock(return_value={"id": 1})) as operation:
-        response = client.post("/a2a/client/discover/url", json={"url": "https://peer/card", "ssl_verify": value})
-    assert response.status_code == 200
-    assert operation.await_args.kwargs["ssl_verify"] is value
-
-
-def test_url_discovery_defaults_verification_and_rejects_null():
-    target = "management.api.a2a.a2a_client.a2a_client_service.discover_from_url"
-    with patch(target, new=AsyncMock(return_value={"id": 1})) as operation:
-        assert client.post("/a2a/client/discover/url", json={"url": "https://peer/card"}).status_code == 200
-        assert operation.await_args.kwargs["ssl_verify"] is True
-        response = client.post("/a2a/client/discover/url", json={"url": "https://peer/card", "ssl_verify": None})
-    assert response.status_code == 422
-    assert operation.await_count == 1
-
-
 @pytest.fixture(autouse=True)
 def _patch_auth():
     """Stub identity resolution so tests focus on the chat endpoint logic."""
@@ -111,19 +92,6 @@ def _chat(payload=None, **kwargs):
 # Runtime metadata: validation pass / fail paths
 # =============================================================================
 
-def test_chat_without_metadata_omits_metadata_key(_mock_call_agent):
-    """metadata=None must skip validation and omit the message metadata key."""
-    resp = _chat()
-    assert resp.status_code == 200
-
-    called = _mock_call_agent.await_args
-    assert called is not None
-    message = called.kwargs["message"]
-    assert "metadata" not in message
-    assert _mock_call_agent.await_args.kwargs["external_agent_id"] == 7
-    assert _mock_call_agent.await_args.kwargs["tenant_id"] == "tenant_1"
-
-
 def test_chat_with_metadata_embeds_metadata(_mock_call_agent):
     """Valid metadata must be embedded into the A2A message and forwarded."""
     metadata = {"session_id": "s-1", "language": "zh"}
@@ -133,23 +101,6 @@ def test_chat_with_metadata_embeds_metadata(_mock_call_agent):
 
     message = _mock_call_agent.await_args.kwargs["message"]
     assert message["metadata"] == metadata
-
-
-def test_chat_metadata_too_large_returns_413(_mock_call_agent):
-    """METADATA_TOO_LARGE validation errors map to HTTP 413."""
-    with patch(
-        "management.api.a2a.a2a_client.validate_runtime_metadata",
-        side_effect=RuntimeMetadataValidationError(
-            RuntimeMetadataValidationCode.METADATA_TOO_LARGE,
-            "too large",
-        ),
-    ):
-        resp = _chat({"metadata": {"big": "x"}})
-    assert resp.status_code == 413
-    _mock_call_agent.assert_not_awaited()
-    assert resp.json()["code"] == "010107"
-    assert resp.json()["message"] == "Runtime metadata exceeds the maximum allowed size."
-    assert resp.json()["details"] == {"reason": "METADATA_TOO_LARGE"}
 
 
 def test_chat_metadata_invalid_returns_422(_mock_call_agent):

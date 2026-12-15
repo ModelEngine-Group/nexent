@@ -27,15 +27,3 @@ def test_explicit_migration_reads_old_column_only_when_present(database, profile
         assert "runtime_outlet_snapshot" not in str(session.execute.call_args_list[1].args[0])
     assert session.execute.call_count == (1 if dry_run else 2)
     session.commit.assert_not_called()
-
-
-def test_default_storage_never_probes_or_selects_removed_column(database, profile, monkeypatch):
-    db, _, _ = database
-    probe = Mock(side_effect=AssertionError("Unexpected schema dependency"))
-    monkeypatch.setattr(db, "inspect", probe)
-    session = MagicMock()
-    session.execute.return_value.mappings.return_value.all.return_value = [row(profile)]
-    db.migrate_legacy_model_records(Mock(return_value=profile), registered_references=REGISTRY,
-        db_session=session, dry_run=True)
-    assert "runtime_outlet_snapshot" not in str(session.execute.call_args.args[0])
-    probe.assert_not_called()

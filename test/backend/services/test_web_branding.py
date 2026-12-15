@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from management.services.configuration.web_branding import BrandingStore, upload_limit
+from management.services.configuration.web_branding import BrandingStore, configured_store, upload_limit
 
 
 PNG = bytes.fromhex("89504e470d0a1a0a") + b"image"
@@ -40,8 +40,8 @@ def test_reads_current_volume_and_only_falls_back_for_missing_assets(store, tmp_
     system_logo.write_bytes(PNG)
     (tmp_path / "browser-tab-logo.jpg").write_bytes(JPG)
 
-    assert config(store, locale) == legacy | {"FILE_UPLOAD_SIZE_LIMIT": 25}
-    expected = json.loads((DEFAULTS / missing_locale).read_text()) | {"FILE_UPLOAD_SIZE_LIMIT": 25}
+    assert config(store, locale) == legacy | {"FILE_UPLOAD_SIZE_LIMIT": 25, "DISABLE_FILE_PREVIEW": False}
+    expected = json.loads((DEFAULTS / missing_locale).read_text()) | {"FILE_UPLOAD_SIZE_LIMIT": 25, "DISABLE_FILE_PREVIEW": False}
     assert config(store, missing_locale) == expected
     assert store.asset("modelengine-logo2.png").content == (DEFAULTS / "modelengine-logo2.png").read_bytes()
     assert store.asset("browser-tab-logo.jpg").content == JPG
@@ -182,6 +182,45 @@ def test_next_reader_recovers_after_the_writer_process_exits(store, tmp_path):
     assert {path.relative_to(tmp_path) for path in tmp_path.rglob("*")} == original_files
 
 
+def test_file_preview_flag_is_injected_on_read_and_env_wins_over_volume(tmp_path):
+    path = tmp_path / ZH
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"productName": "Existing", "DISABLE_FILE_PREVIEW": True}))
+
+    # The missing locale falls back to the repo defaults, which do not carry the flag.
+    disabled = BrandingStore(tmp_path, DEFAULTS, 25, disable_preview=True)
+    assert json.loads(disabled.asset(EN).content)["DISABLE_FILE_PREVIEW"] is True
+    assert json.loads(path.read_text())["DISABLE_FILE_PREVIEW"] is True  # reads never rewrite the volume
+
+    default = BrandingStore(tmp_path, DEFAULTS, 25)
+    assert config(default, ZH)["DISABLE_FILE_PREVIEW"] is False  # the served value follows the store flag
+
+
+def test_admin_save_cannot_override_the_file_preview_flag(store, tmp_path):
+    path = tmp_path / ZH
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"productName": "Existing", "DISABLE_FILE_PREVIEW": True}))
+
+    store.publish({"zh": {"DISABLE_FILE_PREVIEW": True}, "en": {}}, {})
+    assert config(store, ZH)["DISABLE_FILE_PREVIEW"] is False
+    assert json.loads(path.read_text())["DISABLE_FILE_PREVIEW"] is False
+
+
+def test_configured_store_wires_the_file_preview_flag(monkeypatch, tmp_path):
+    import contracts.constants.environment as environment
+
+    monkeypatch.setattr(environment, "DISABLE_FILE_PREVIEW", True)
+    monkeypatch.setattr(environment, "FILE_UPLOAD_SIZE_LIMIT", "30")
+    monkeypatch.setattr(environment, "PROJECT_CONFIG_DIR", tmp_path)
+    wired = configured_store()
+    assert wired.disable_preview is True
+    assert wired.limit == 30
+    assert wired.root == tmp_path.resolve()
+
+    monkeypatch.setattr(environment, "DISABLE_FILE_PREVIEW", False)
+    assert configured_store().disable_preview is False
+
+
 @pytest.mark.parametrize("invalid", [b"{", b"[]", b"\xff"])
 def test_reads_preserve_malformed_locale_and_admin_save_repairs_it(store, tmp_path, invalid):
     path = tmp_path / EN
@@ -196,7 +235,7 @@ def test_reads_preserve_malformed_locale_and_admin_save_repairs_it(store, tmp_pa
     saved = json.loads(path.read_text())
     assert {key: saved[key] for key in changes} == changes
     repaired = config(store, EN)
-    assert repaired == saved | {"FILE_UPLOAD_SIZE_LIMIT": 25}
+    assert repaired == saved | {"FILE_UPLOAD_SIZE_LIMIT": 25, "DISABLE_FILE_PREVIEW": False}
 
 
 def test_old_snapshot_directory_is_ignored_and_preserved(store, tmp_path):

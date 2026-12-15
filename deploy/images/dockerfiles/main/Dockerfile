@@ -121,11 +121,13 @@ COPY frontend/public/locales/en/custom.json /opt/frontend/public/locales/en/
 ENV NEXENT_SQL_STARTUP_MODE=migrate
 COPY deploy/sql/tools/supabase_to_postgres /opt/deploy/sql/tools/supabase_to_postgres
 COPY deploy/sql/migrations/v2.9.0_merged_migrations.sql /opt/deploy/sql/migrations/v2.9.0_merged_migrations.sql
+COPY deploy/sql/migrations/v2.9.2_001_skill_tool_binding.sql /opt/deploy/sql/migrations/
 COPY deploy/common/run-sql-migrations.sh /opt/nexent/scripts/
 RUN chmod +x /opt/nexent/scripts/run-sql-migrations.sh
 
 COPY backend/__init__.py /opt/backend/
 COPY backend/management /opt/backend/management
+COPY backend/scripts/migrate_official_skill_drafts.py /opt/backend/scripts/
 COPY backend/contracts /opt/backend/contracts
 COPY backend/configs /opt/backend/configs
 COPY backend/permissions /opt/backend/permissions
@@ -171,6 +173,7 @@ COPY backend/ext_components/aidp/consts /opt/backend/ext_components/aidp/consts
 COPY backend/ext_components/aidp/database /opt/backend/ext_components/aidp/database
 COPY backend/ext_components/aidp/services/__init__.py \
     backend/ext_components/aidp/services/aidp_access_service.py \
+    backend/ext_components/aidp/services/aidp_client.py \
     backend/ext_components/aidp/services/aidp_permission_service.py \
     backend/ext_components/aidp/services/aidp_service.py /opt/backend/ext_components/aidp/services/
 COPY backend/http/client.py backend/http/logging.py /opt/backend/http/

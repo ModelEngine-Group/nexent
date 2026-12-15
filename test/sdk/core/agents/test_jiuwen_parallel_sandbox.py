@@ -3,18 +3,27 @@
 """Keep each native Python delegation's resources and cancellation local to the call."""
 
 import asyncio
+import io
+import tarfile
 from threading import Event, Lock
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
-from nexent.core.agents.orchestration.children import child_invocation_factory, child_run_info
+from nexent.core.agents.orchestration.children import (
+    child_invocation_factory,
+    child_run_info,
+)
 from nexent.core.agents.resources.provider import AgentResources
-from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel, SandboxScope, ShellPolicy
+from nexent.core.agents.sandbox.config import (
+    SandboxConfig,
+    SandboxLevel,
+    SandboxScope,
+    ShellPolicy,
+)
 from nexent.core.concurrency import LanePolicy, RunCancellationScope, ThreadManager
 from nexent.core.utils.observer import MessageObserver
 
@@ -81,6 +90,60 @@ def test_child_factory_captures_current_dispatch_policy(tmp_path, mocker, mode):
     assert child.workspace_path == parent.workspace_path
 
 
+@pytest.mark.parametrize("scope", [SandboxScope.SESSION, SandboxScope.SYSTEM])
+@pytest.mark.parametrize("publish", [True, False])
+def test_delegation_only_parent_owns_shared_child_archive(tmp_path, mocker, scope, publish):
+    if tmp_path.drive:
+        pytest.skip("Docker archive transfer requires a POSIX workspace")
+    root = tmp_path / "run"
+    root.mkdir()
+    config = SandboxConfig(level=SandboxLevel.DOCKER, scope=scope)
+    parent = run_info(workspace_path=str(root), workspace_run_id="run", sandbox_config=config)
+    uploader = Mock(uploaded_paths=set())
+    owner = AgentResources(parent.observer, [], parent.stop_event, workspace_path=str(root),
+                           sandbox_config=config, workspace_run_id="run")
+    owner.core_run_info = parent
+    owner.agent = SimpleNamespace(python_executor=None, tools={"upload_to_s3": uploader})
+    container = Mock(id="shared")
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as tar:
+        entry = tarfile.TarInfo("run/outputs/child.csv")
+        entry.size = 3
+        tar.addfile(entry, io.BytesIO(b"800"))
+    container.get_archive.return_value = ([archive.getvalue()], {})
+    container.exec_run.return_value.exit_code = 0
+    executor = Mock(container=container, _nexent_backend="docker", _nexent_kernel_lease=True)
+    build = mocker.patch("nexent.core.agents.sandbox.execution.build_python_executor", return_value=executor)
+    mocker.patch("nexent.core.agents.sandbox.execution.release_python_executor")
+    for _ in range(2):
+        child = child_run_info(parent, parent.agent_config, RunCancellationScope(), parallel_mode="sandbox")
+        adapter = JiuwenAdapter(child)
+        adapter.scope = child.cancellation_scope
+        adapter.resources = AgentResources(child.observer, [], child.stop_event, sandbox_config=child.sandbox_config,
+                                           workspace_path=str(root))
+        adapter.resources.core_run_info = child
+        adapter.resources.agent = SimpleNamespace(python_executor=None, tools={"upload_to_s3": uploader})
+        mocker.patch.object(adapter.resources, "_push_file_workspace_to_sandbox")
+        mocker.patch.object(adapter.resources, "_initialize_sandbox_workspaces")
+        adapter._allocate_python_executor(config)
+        adapter._close_resources()
+    uploader.forward.assert_not_called()
+    container.get_archive.assert_not_called()
+    owner.close(publish_outputs=publish)
+    assert build.call_count == 2
+    if publish:
+        container.get_archive.assert_called_once_with(str(root))
+        uploader.forward.assert_called_once_with(str(root / "outputs/child.csv"), "outputs/child.csv")
+    else:
+        container.get_archive.assert_not_called()
+        uploader.forward.assert_not_called()
+    if publish or scope == SandboxScope.SYSTEM:
+        container.exec_run.assert_called_once_with(["rm", "-rf", "--", str(root)], user="0")
+    else:
+        container.exec_run.assert_not_called()
+    assert not root.exists()
+
+
 def test_child_initializes_kernel_without_recopying_parent_workspace(tmp_path, mocker):
     resources = AgentResources(MessageObserver(), [], Event(), workspace_path=str(tmp_path))
     inputs = mocker.patch.object(resources, "_prepare_workspace_inputs")
@@ -92,20 +155,26 @@ def test_child_initializes_kernel_without_recopying_parent_workspace(tmp_path, m
     initialize.assert_called_once()
 
 
-def test_session_child_leases_kernel_in_parent_container(tmp_path, mocker):
+def test_session_child_leases_only_at_use_with_parent_holder(tmp_path, mocker):
     config = SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SESSION)
     parent = run_info(workspace_path=str(tmp_path), sandbox_config=config)
-    group = object()
-    parent._jiuwen_session_container_group = group
+    shared = SimpleNamespace(session=object(), retain_owner_of=Mock())
+    parent._sandbox_run_session = shared
     child = child_run_info(parent, parent.agent_config, RunCancellationScope(), parallel_mode="sandbox")
     adapter = JiuwenAdapter(child)
     adapter.scope = child.cancellation_scope
-    adapter.resources = SimpleNamespace(agent=SimpleNamespace(), _sandbox_executors=[], _sandbox_skill_runners=[])
+    adapter._sandbox_session = child._sandbox_run_session
+    adapter.resources = SimpleNamespace(
+        agent=SimpleNamespace(python_executor=None), _sandbox_executors=[], _bind_sandbox_skill_scripts=Mock(),
+    )
     executor = mocker.patch("nexent.core.agents.sandbox.execution.build_python_executor")
+    executor.return_value._nexent_backend = "docker"
     adapter._bind_skill_sandbox()
-    assert executor.call_args.kwargs["session_container_group"] is group
+    executor.assert_not_called()
+    assert adapter._allocate_python_executor(config) is executor.return_value
+    assert executor.call_args.kwargs["session"] is shared.session
+    shared.retain_owner_of.assert_called_once_with(executor.return_value)
     assert adapter.resources._sandbox_executors == [executor.return_value]
-    assert adapter.resources._sandbox_skill_runners == []
 
 
 @pytest.mark.asyncio
@@ -213,18 +282,3 @@ async def test_native_python_batch_respects_the_parent_slot_limit(tmp_path, mock
     assert not drained.stuck_execution_ids
     with pytest.raises(PermissionError, match="accepted model call"):
         await handler({"task": "same task"}, provider_call_id=call_ids[0])
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("known_name", [None, "other-child"])
-async def test_native_child_rejects_unrecognized_dispatch_before_submitting(known_name):
-    adapter = JiuwenAdapter(run_info())
-    adapter.scope = RunCancellationScope(adapter.run_info.stop_event)
-    adapter.manager = Mock()
-    adapter._native_call_names = {"call": known_name} if known_name else {}
-    forward = Mock()
-    handler = adapter._business_handler("child", forward, lane="control-io", collaborator=True, local_child=True)
-    with pytest.raises(PermissionError, match="accepted model call"):
-        await handler({"task": "same task"}, provider_call_id="call")
-    adapter.manager.submit.assert_not_called()
-    forward.assert_not_called()

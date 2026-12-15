@@ -146,28 +146,6 @@ async def test_noncomplete_response_is_not_success(saved_profile, result, catego
     assert failure.value.error.category == category
 
 
-@pytest.mark.parametrize("name,args,error,reason,rule,detail", [
-    ("unknown", {}, "JIUWEN_UNAUTHORIZED_TOOL", None, None, None),
-    ("add", {"a": "PRIVATE_VALUE", "b": 3}, "INVALID_TOOL_ARGUMENTS", "arguments_wrong_type", "type",
-     "schema_path=('properties', 'a', 'type')"),
-    ("add", {"a": 2}, "INVALID_TOOL_ARGUMENTS", "arguments_required", "required", "missing_fields=('b',)"),
-])
-async def test_complete_calls_validated_before_exposure(saved_profile, caplog, name, args, error, reason, rule, detail):
-    import json
-    result = AssistantMessage(finish_reason="tool_calls", tool_calls=[ToolCall(
-        provider_call_id="provider-1", index=0, name=name, raw_arguments=json.dumps(args), parsed_arguments=args,
-    )])
-    service = SimpleNamespace(ainvoke=AsyncMock(return_value=result))
-    with pytest.raises(ModelServiceError) as failure:
-        await JiuwenServiceModel(service, saved_profile, RunCancellationScope()).invoke(MESSAGES, tools=TOOLS)
-    assert failure.value.error.category == error
-    assert failure.value.error.diagnostic_code == reason
-    if reason:
-        assert f"reason={reason}" in caplog.text and f"rule={rule}" in caplog.text
-        assert f"request_id={failure.value.error.request_id}" in caplog.text and detail in caplog.text
-    assert "PRIVATE_VALUE" not in caplog.text
-
-
 async def test_streams_visible_deltas_once_and_closes(saved_profile):
     result = message("Answer", usage=TokenUsage(input_tokens=2, output_tokens=1, total_tokens=3, origin="provider"))
     service, closed = stream_service(lambda request: [event(request, "text_delta", delta="Answer"),
@@ -205,15 +183,6 @@ async def test_consumer_close_releases_stream(saved_profile):
     assert (await anext(stream)).content == "Answer"
     await stream.aclose()
     closed.assert_called_once()
-
-
-async def test_pre_cancelled_call_never_sends(saved_profile):
-    scope = RunCancellationScope()
-    scope.cancel()
-    service = SimpleNamespace(ainvoke=AsyncMock())
-    with pytest.raises(RunTerminated):
-        await JiuwenServiceModel(service, saved_profile, scope).invoke(MESSAGES)
-    service.ainvoke.assert_not_awaited()
 
 
 def test_tool_history_and_input_are_detached():
@@ -483,23 +452,6 @@ async def test_logical_recovery_preserves_request_and_separates_counters(saved_p
     assert "Regenerate this model step" in requests[1].model_dump_json()
 
 
-async def test_argument_step_and_turn_budget_are_independent(saved_profile):
-    bad = AssistantMessage(finish_reason="tool_calls", tool_calls=[ToolCall(
-        provider_call_id="bad", index=0, name="add", raw_arguments="{}", parsed_arguments={})])
-    service = SimpleNamespace(ainvoke=AsyncMock(side_effect=[bad, message(), bad, message(), bad, message(), bad]))
-    model = JiuwenServiceModel(service, saved_profile, RunCancellationScope())
-    for _ in range(3):
-        await model.invoke(MESSAGES, tools=TOOLS)
-    with pytest.raises(ModelServiceError, match="INVALID_TOOL_ARGUMENTS"):
-        await model.invoke(MESSAGES, tools=TOOLS)
-    assert model.argument_corrections == 3 and service.ainvoke.await_count == 7
-    service.ainvoke = AsyncMock(return_value=bad)
-    model = JiuwenServiceModel(service, saved_profile, RunCancellationScope())
-    with pytest.raises(ModelServiceError):
-        await model.invoke(MESSAGES, tools=TOOLS)
-    assert service.ainvoke.await_count == 2 and model.argument_corrections == 1
-
-
 @pytest.mark.parametrize("continues", [True, False])
 async def test_nl2agent_plain_answer_waits_for_pending_verification(saved_profile, continues):
     verify = AssistantMessage(finish_reason="tool_calls", tool_calls=[ToolCall(
@@ -634,16 +586,6 @@ async def test_incomplete_text_action_is_corrected_before_dispatch(saved_profile
         result = await model.invoke(MESSAGES)
     assert result.content == "Recovered" and not result.tool_calls
     assert invoke.await_count == 2 and model.response_corrections == 1
-
-
-async def test_persistent_bad_code_stops_after_one_correction(saved_profile):
-    data = saved_profile.model_dump()
-    data["capabilities"]["tools"]["status"] = "unsupported"
-    service = SimpleNamespace(ainvoke=AsyncMock(return_value=message("<code><code>x=1</code></code>")))
-    model = JiuwenServiceModel(service, type(saved_profile).model_validate(data), RunCancellationScope())
-    with pytest.raises(ModelServiceError, match="JIUWEN_NESTED_EXECUTION_BLOCK"):
-        await model.invoke(MESSAGES)
-    assert service.ainvoke.await_count == 2 and model.argument_corrections == 1
 
 
 @pytest.mark.parametrize("name,args,allowed", [

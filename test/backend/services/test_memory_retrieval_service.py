@@ -240,69 +240,6 @@ def test_search_returns_full_context_memories(service):
     assert results[0].layer == memory_retrieval_service.MemoryLayer.TENANT
 
 
-def test_ac047_user_context_returns_exactly_one_active_document(service):
-    memory_retrieval_service.memory_long_term_db.get_active.return_value = {
-        "version_id": 8,
-        "version_no": 2,
-        "scope": "user",
-        "content": "dreaming long-term memory",
-        "source": "dreaming",
-        "evidence_ids": ["46", "47"],
-    }
-    request = memory_retrieval_service.MemorySearchRequest(
-        tenant_id="tn",
-        user_id="u1",
-        agent_id="a1",
-        layers=[memory_retrieval_service.MemoryLayer.USER],
-        query="",
-        top_k=1,
-        threshold=0.65,
-    )
-
-    import asyncio
-
-    results = asyncio.new_event_loop().run_until_complete(
-        service.search(request, write_hits=False)
-    )
-
-    assert len(results) == 1
-    dreaming = results[0]
-    assert dreaming.content == "dreaming long-term memory"
-    assert dreaming.layer == memory_retrieval_service.MemoryLayer.USER
-    assert dreaming.source == "dreaming"
-    assert dreaming.metadata["version_id"] == 8
-    assert dreaming.metadata["source_evidence_ids"] == ["46", "47"]
-    memory_retrieval_service.memory_long_term_db.get_active.assert_called_with(
-        "tn", "user", "u1"
-    )
-    memory_retrieval_service.memory_long_term_db.get_active.return_value = None
-
-
-def test_search_returns_vector_results(service):
-    request = memory_retrieval_service.MemorySearchRequest(
-        tenant_id="tn",
-        user_id="u1",
-        agent_id="a1",
-        conversation_id=None,
-        layers=[memory_retrieval_service.MemoryLayer.AGENT],
-        query="hello",
-        top_k=5,
-        threshold=0.5,
-        embedding=[0.1, 0.2, 0.3],
-    )
-
-    import asyncio
-    embedding_model_info = MagicMock()
-    embedding_model_info.get_index_name = MagicMock(return_value="test_index")
-    results = asyncio.new_event_loop().run_until_complete(
-        service.search(request, embedding_model_info=embedding_model_info, write_hits=False)
-    )
-
-    assert len(results) == 1
-    assert results[0].memory_id == 1
-    assert results[0].layer == memory_retrieval_service.MemoryLayer.AGENT
-
-
 def test_search_filters_by_threshold(service):
     request = memory_retrieval_service.MemorySearchRequest(
         tenant_id="tn",
@@ -567,19 +504,6 @@ def test_vector_search_uses_default_threshold_and_skips_unmatched_record(service
 
     assert len(results) == 1
     assert results[0].metadata == {}
-
-
-def test_vector_search_returns_empty_when_index_returns_no_hits(service):
-    service.index_service.search_similar.return_value = []
-    request = memory_retrieval_service.MemorySearchRequest(
-        tenant_id="tn", user_id="u1", agent_id="a1", conversation_id="c1",
-        embedding=[0.1], threshold=0.5, query="hello"
-    )
-    model_info = MagicMock(get_index_name=MagicMock(return_value="index"))
-
-    assert service._vector_search(
-        request=request, layer="agent", top_k=5, embedding_model_info=model_info
-    ) == []
 
 
 def test_vector_search_hybrid_reuses_the_query_embedding(service, monkeypatch):

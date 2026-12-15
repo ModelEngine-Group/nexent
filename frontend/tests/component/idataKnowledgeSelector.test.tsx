@@ -56,7 +56,7 @@ it("shows iData document counts and creation dates after opening the configured 
       description_zh: "知识库",
     },
   ];
-  const fetchMock = vi.fn(async (input: string) => {
+  const fetchMock = vi.fn(async (input: string, _init?: RequestInit) => {
     const url = new URL(input);
     if (url.pathname === "/api/idata/knowledge-space") {
       return Response.json([{ id: "space-beta", name: "Beta" }]);
@@ -128,12 +128,12 @@ it("shows iData document counts and creation dates after opening the configured 
   fireEvent.click(drawer.getByRole("button", { name: "确认" }));
   expect(await config.findByText("民航规章库", { exact: true })).toBeVisible();
   const datasetRequest = fetchMock.mock.calls
-    .map(([url]) => new URL(url))
-    .find(({ pathname }) => pathname === "/api/idata/datasets");
-  expect(Object.fromEntries(datasetRequest!.searchParams)).toEqual({
+    .find(([url]) => new URL(url).pathname === "/api/idata/datasets");
+  expect(Object.fromEntries(new URL(datasetRequest![0]).searchParams)).toEqual({
     idata_api_base: "http://idata.test",
-    api_key: "mock-idata-key",
     user_id: "2052",
     knowledge_space_id: "space-beta",
   });
+  expect(new Headers(datasetRequest![1]?.headers).get("X-Provider-API-Key"))
+    .toBe("mock-idata-key");
 });

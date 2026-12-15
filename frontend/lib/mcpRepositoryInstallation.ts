@@ -4,18 +4,21 @@ import type { CommunityMcpCard, McpServiceItem } from "@/types/mcpTools";
 
 /** Resolve installed state consistently for repository cards and details. */
 export function isCommunityMcpInstalled(
-  service: Pick<CommunityMcpCard, "communityId" | "name">,
+  service: Pick<CommunityMcpCard, "communityId" | "marketId" | "name">,
   localServices: readonly Pick<
     McpServiceItem,
-    "communityId" | "name" | "permission"
+    "communityId" | "marketId" | "name" | "permission"
   >[],
 ): boolean {
+  const publicationId = service.communityId ?? service.marketId;
   return localServices.some((local) => {
     if (local.permission !== "EDIT") return false;
-    if (service.communityId != null && local.communityId != null) {
-      return local.communityId === service.communityId;
+    const localPublicationId = local.communityId ?? local.marketId;
+    if (publicationId != null) {
+      return localPublicationId === publicationId;
     }
-    // Legacy records may not carry a source ID yet.
-    return local.name === service.name;
+    // Name matching is only safe when both records are legacy records without
+    // a publication identity.
+    return localPublicationId == null && local.name === service.name;
   });
 }
