@@ -48,6 +48,7 @@ export function RegisterModal() {
     authServiceUnavailable,
   } = useAuthenticationContext();
   const { isSpeedMode, enableInvitation } = useDeployment();
+  const open = isRegisterModalOpen && enableInvitation;
 
   const router = useRouter();
   const pathname = usePathname();
@@ -145,7 +146,7 @@ export function RegisterModal() {
   };
 
   useEffect(() => {
-    if (!isRegisterModalOpen) return;
+    if (!open) return;
 
     setEmailError("");
     setPasswordError({ target: "", message: "" });
@@ -156,7 +157,7 @@ export function RegisterModal() {
     } else if (isOAuthCompletion) {
       form.setFieldsValue({ email: "" });
     }
-  }, [form, isOAuthCompletion, isRegisterModalOpen, registerModalOptions]);
+  }, [form, isOAuthCompletion, open, registerModalOptions]);
 
   const handleSubmit = async (values: AuthFormValues) => {
     setIsLoading(true);
@@ -498,12 +499,12 @@ export function RegisterModal() {
             : t("auth.registerTitle")}
         </div>
       }
-      open={isRegisterModalOpen && enableInvitation}
+      open={open}
       onCancel={handleCancel}
       footer={null}
       width={420}
       centered
-      forceRender
+      destroyOnHidden
     >
       <div className="relative bg-white p-4 rounded-lg">
         <Form

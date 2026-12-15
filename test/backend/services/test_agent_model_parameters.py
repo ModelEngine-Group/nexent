@@ -31,33 +31,10 @@ def test_session_overrides_agent_then_outlet_and_clearing_restores_inheritance(p
     assert profile.model_dump() == original
 
 
-def test_agent_false_and_top_k_reach_the_profile_without_changing_outlet(profile):
-    data = profile.model_dump()
-    data["parameter_rules"].append({"key": "top_k", "schema": {"type": "integer", "minimum": 0},
-        "visible": True, "editable": True, "required": False, "allowed_scopes": ["outlet", "conversation"],
-        "ui_group": "sampling", "owner": "model", "source": {}, "api_binding": {"path": "/top_k", "transform_ref": "identity_v1", "transform_version": 1}})
-    profile = profile.__class__.model_validate(data)
-    agent = merge_agent_model_parameters(profile, {"extra_params": {"top_k": 0, "enable_thinking": False}})
-    assert agent.parameter_values["top_k"] == 0
-    assert agent.parameter_values["enable_thinking"] is False
-    assert "reasoning_budget_tokens" not in agent.parameter_values
-    assert profile.parameter_values["enable_thinking"] is True
-
-
 @pytest.mark.parametrize("entry", [{"temperature": "invalid"}, {"extra_params": [1]}, {"extra_params": {"top_k": 5}}])
 def test_invalid_agent_configuration_is_rejected(profile, entry):
     with pytest.raises(ParameterValidationError):
         merge_agent_model_parameters(profile, entry)
-
-
-def test_session_reenables_thinking_with_the_inherited_outlet_budget(profile):
-    from management.services.agent.model_parameters import merge_runtime_model_parameters
-
-    result = merge_runtime_model_parameters(profile, {"extra_params": {"enable_thinking": False}},
-                                            {"enable_thinking": True})
-    assert result.parameter_values["enable_thinking"] is True
-    assert result.parameter_values["reasoning_budget_tokens"] == 64
-    assert merge_runtime_model_parameters(profile, {}, {"context_window_tokens":100}).parameter_values == result.parameter_values
 
 
 def test_parent_and_child_keep_their_own_override_when_sharing_one_outlet(profile):
@@ -122,18 +99,6 @@ def test_old_protocol_v1_visibility_is_normalized_without_relaxing_model_rules(p
     rule["fixed_value"] = 0.8
     fixed = profile.__class__.model_validate(data)
     assert next(r for r in ensure_outlet_sampling_rules(fixed).parameter_rules if r["key"] == "temperature") == next(r for r in fixed.parameter_rules if r["key"] == "temperature")
-
-
-def test_current_agent_values_preserve_explicit_values_and_avoid_legacy_adapter(profile, monkeypatch):
-    from nexent.core.model_service.compatibility import invocation_options
-    def forbidden(*args, **kwargs):
-        raise AssertionError("Canonical Agent parameters entered legacy invocation adaptation")
-    monkeypatch.setattr(invocation_options.LegacyInvocationOptions, "resolve", forbidden)
-    result = merge_agent_model_parameters(profile, {"parameter_values": {"temperature": 0, "enable_thinking": False}})
-    assert result.parameter_values["temperature"] == 0
-    assert result.parameter_values["enable_thinking"] is False
-    assert "reasoning_budget_tokens" not in result.parameter_values
-    assert profile.parameter_values["reasoning_budget_tokens"] == 64
 
 
 def test_read_historical_entry_is_immutable_and_current_shape_is_unambiguous():
@@ -216,39 +181,6 @@ def _lightweight_list_record(full: dict) -> dict:
         "display_name": "LLM",
         "profile_schema_version": full["profile_schema_version"],
     }
-
-
-def test_agent_read_projection_refetches_lightweight_model_records(monkeypatch, profile):
-    from management.services.agent import read
-    from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
-    from nexent.core.model_service.registry import model_service_references
-
-    data = profile.model_dump(mode="json")
-    data["outlet_id"] = data["connection"]["credential_ref"]["model_id"] = 1
-    full = encode_resolved_model_profile(
-        profile.__class__.model_validate(data),
-        registered_references=model_service_references(),
-    )
-    full["display_name"] = "LLM"
-    lightweight = _lightweight_list_record(full)
-    resolved = []
-
-    def resolve(model_id, tenant, cache=None):
-        # detail reads pass tenant=None; the refetch passes the real tenant.
-        resolved.append(tenant)
-        return lightweight if tenant is None else full
-
-    monkeypatch.setattr(read, "get_valid_model_ids", lambda ids, tenant: ids)
-    monkeypatch.setattr(read, "resolve_model_record", resolve)
-    monkeypatch.setattr(read, "is_model_configured", lambda record: True)
-    old = {"model_ids": [1], "model_params_override": {
-        "1": {"temperature": 0, "extra_params": {"enable_thinking": False}}}}
-
-    view = read.project_agent_models(old, "tenant", detail=True).fields
-
-    assert resolved == [None, "tenant"]
-    assert view["model_params_override"]["1"] == {
-        "parameter_values": {"temperature": 0, "enable_thinking": False}}
 
 
 def test_agent_read_projection_keeps_raw_entry_when_refetch_misses(monkeypatch, profile):

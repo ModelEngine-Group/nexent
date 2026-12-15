@@ -3,6 +3,10 @@
 
 from collections.abc import Iterable, Mapping
 
+# Roles allowed to create, update, move and delete tenant groups.
+# Business code must call has_any_role with this constant instead of role literals.
+GROUP_MANAGE_ROLES = frozenset({"SU", "ADMIN"})
+
 ORDINARY_ROLES = frozenset({"ADMIN", "DEV", "USER", "OPS"})
 SPECIAL_ROLES = frozenset({"SU", "ASSET_OWNER"})
 ROLE_ORDER = ("SU", "ADMIN", "DEV", "USER", "OPS", "ASSET_OWNER")

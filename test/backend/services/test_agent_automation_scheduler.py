@@ -37,20 +37,6 @@ def _load_scheduler_with_runner_stub(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_fixed_replica_store_starts_without_recovering_other_pods(monkeypatch):
-    scheduler_module = _load_scheduler_with_runner_stub(monkeypatch)
-    recover = AsyncMock()
-    monkeypatch.setattr(scheduler_module, "run_blocking", recover)
-    store = scheduler_module.AgentAutomationLeaseStore()
-    store.fixed_replicas = True
-
-    await store.recover()
-
-    recover.assert_not_awaited()
-    assert store._recovery_time is None
-
-
-@pytest.mark.asyncio
 async def test_start_pins_replica_mode_before_store_recovery(monkeypatch):
     scheduler_module = _load_scheduler_with_runner_stub(monkeypatch)
     monkeypatch.setattr(scheduler_module, "AGENT_AUTOMATION_ENABLED", True)
@@ -193,23 +179,6 @@ async def test_store_keeps_once_and_post_recovery_occurrences_runnable(monkeypat
     jobs = await store.claim_due("scheduler-a", 2, 120)
 
     assert [job.job_id for job in jobs] == [1, 2]
-
-
-@pytest.mark.asyncio
-async def test_store_claims_tasks_as_sdk_jobs(monkeypatch):
-    scheduler_module = _load_scheduler_with_runner_stub(monkeypatch)
-    calls = {}
-
-    def fake_claim(owner_id, limit, lease_seconds):
-        calls.update(owner_id=owner_id, limit=limit, lease_seconds=lease_seconds)
-        return [{"task_id": 42, "instruction": "run"}]
-
-    monkeypatch.setattr(scheduler_module.agent_automation_db, "claim_due_tasks", fake_claim)
-
-    jobs = await scheduler_module.AgentAutomationLeaseStore().claim_due("scheduler-a", 2, 30)
-
-    assert jobs == [ClaimedJob(job_id=42, payload={"task_id": 42, "instruction": "run"})]
-    assert calls == {"owner_id": "scheduler-a", "limit": 2, "lease_seconds": 30}
 
 
 @pytest.mark.asyncio

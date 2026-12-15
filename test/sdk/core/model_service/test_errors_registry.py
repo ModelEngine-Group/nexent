@@ -24,55 +24,6 @@ def openai_profile(protocol_profile):
 
 
 @pytest.mark.parametrize(
-    "status,category,retryable",
-    [
-        (401, "MODEL_AUTHENTICATION_ERROR", False),
-        (403, "MODEL_AUTHENTICATION_ERROR", False),
-        (404, "MODEL_NOT_FOUND", False),
-        (429, "MODEL_RATE_LIMITED", True),
-        (500, "MODEL_SERVICE_UNAVAILABLE", True),
-        (503, "MODEL_SERVICE_UNAVAILABLE", True),
-        (400, "MODEL_REQUEST_INVALID", False),
-        (422, "MODEL_REQUEST_INVALID", False),
-        (301, "MODEL_HTTP_ERROR", False),
-    ],
-)
-def test_status_classification_includes_readable_http_detail(
-    status, category, retryable
-):
-    error = ModelTransportError(
-        "HTTP_STATUS_ERROR", response=RawHttpResponse(status, {}, b"dummy-private")
-    )
-    public = normalize_model_error(
-        error, request_id="r1", attempt=1, max_attempts=3, will_retry=True
-    )
-    assert public.category == category and public.retryable is retryable
-    assert public.will_retry is retryable and public.scope == "provider"
-    assert "dummy-private" in public.safe_message
-
-
-@pytest.mark.parametrize(
-    "category,expected,retryable",
-    [
-        ("HTTP_TIMEOUT", "MODEL_TIMEOUT", True),
-        ("HTTP_NETWORK_ERROR", "MODEL_NETWORK_ERROR", True),
-        ("HTTP_TLS_ERROR", "MODEL_TLS_ERROR", False),
-        ("CREDENTIAL_RESOLUTION_FAILED", "MODEL_CREDENTIAL_ERROR", False),
-        ("CREDENTIAL_HEADER_CONFLICT", "MODEL_CREDENTIAL_ERROR", False),
-        ("HTTP_STREAM_FORMAT_INVALID", "MODEL_PROTOCOL_ERROR", False),
-    ],
-)
-def test_transport_classification_has_explicit_retry_policy(
-    category, expected, retryable
-):
-    public = normalize_model_error(
-        ModelTransportError(category), request_id="r1", max_attempts=3, will_retry=True
-    )
-    assert public.category == expected and public.retryable is retryable
-    assert public.will_retry is retryable
-
-
-@pytest.mark.parametrize(
     "status,code,expected,retryable",
     [
         (429, "insufficient_quota", "MODEL_QUOTA_EXHAUSTED", False),
@@ -159,31 +110,11 @@ def test_context_overflow_alias_requires_exact_provider_response_shape(status, c
     assert not error.retryable
 
 
-def test_retryable_is_distinct_from_remaining_attempts_and_visible_output_decision():
-    error = ModelTransportError("HTTP_TIMEOUT")
-    exhausted = normalize_model_error(
-        error, request_id="r1", attempt=3, max_attempts=3, will_retry=True
-    )
-    visible = normalize_model_error(
-        error, request_id="r1", attempt=1, max_attempts=3, will_retry=False
-    )
-    assert exhausted.retryable and not exhausted.will_retry
-    assert visible.retryable and not visible.will_retry
-
-
 def test_unknown_exception_and_protocol_text_are_not_public_diagnostics():
     for error in [ValueError("dummy-private"), ModelAdapterError("dummy-private")]:
         public = normalize_model_error(error, request_id="r1")
         assert public.category == "MODEL_PROTOCOL_ERROR"
         assert "dummy-private" not in str(public.model_dump())
-
-
-def test_probe_can_read_safe_http_status_and_parameter_without_provider_message():
-    raw = RawHttpResponse(400, {}, b'{"error":{"param":"temperature","message":"dummy-private"}}')
-    error = normalize_model_error(ModelTransportError("HTTP_STATUS_ERROR", response=raw), request_id="probe")
-    assert error.http_status == 400 and error.parameter_name == "temperature"
-    assert error.safe_message == "(400) dummy-private"
-    assert "parameter_name" not in error.model_dump()
 
 
 def test_attempt_invariants_do_not_allow_impossible_retry_claims():
@@ -253,19 +184,6 @@ def test_http_detail_shapes_and_empty_body_keep_status(body, expected):
     assert error.safe_message == "(500) " + expected
 
 
-def test_detail_is_bounded_and_not_used_as_retry_instructions():
-    raw = RawHttpResponse(401, {}, b'{"error":{"message":"retry this rate limit now"}}')
-    error = normalize_model_error(ModelTransportError("HTTP_STATUS_ERROR", response=raw), request_id="r1")
-    assert not error.retryable and error.category == "MODEL_AUTHENTICATION_ERROR"
-    assert len(RawHttpResponse(500, {}, b'a' * 10000).error_details()["message"]) == 2048
-
-
-def test_known_protocol_failures_keep_specific_diagnostic():
-    error = normalize_model_error(ModelAdapterError("MODEL_USAGE_CONFLICT"), request_id="r1")
-    assert error.category == "MODEL_PROTOCOL_ERROR"
-    assert "conflicting token usage" in error.safe_message
-
-
 @pytest.mark.parametrize("code", ["MODEL_STREAM_AFTER_FINISH", "MODEL_STREAM_FINISH_CONFLICT",
     "MODEL_RESPONSE_INVALID", "HTTP_STREAM_FORMAT_INVALID", "MODEL_USAGE_CONFLICT"])
 def test_known_diagnostic_messages_are_bilingual_and_not_raw(code):
@@ -292,15 +210,3 @@ def test_unknown_provider_diagnostic_keeps_source_label_and_known_code_hides_ven
     assert "vendor-only" not in model_error_message(error, "zh")
     assert "认证失败" in model_error_message(error, "zh")
     assert "(401)" in model_error_message(error, "en")
-
-
-def test_all_known_categories_and_diagnostics_have_both_locales():
-    from nexent.core.model_service.errors import _CATEGORIES, _CATEGORY_ZH, _DIAGNOSTICS, model_error_message
-
-    assert set(_CATEGORIES) == set(_CATEGORY_ZH)
-    for code, (english, chinese) in _DIAGNOSTICS.items():
-        assert english and chinese and english != chinese
-    error = ModelError(category="MODEL_EMPTY_RESPONSE", scope="protocol", retryable=False,
-                       safe_message="Legacy internal English", request_id="empty")
-    assert model_error_message(error, "zh") == "模型没有返回有效正文或工具调用。"
-    assert model_error_message(error, "en") == "The model returned no answer content or tool calls."

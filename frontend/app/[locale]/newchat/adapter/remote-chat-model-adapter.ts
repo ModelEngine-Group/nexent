@@ -444,6 +444,7 @@ interface NexentRunConfig {
   loadPersistedReplay?: () => Promise<PersistedReplay | undefined>;
   resumePreviouslyActive?: boolean;
   onRunId?: (runId: string) => void;
+  onRunSubmitting?: () => void;
   onRunStarted?: () => void;
   firstSubmission?: {
     begin: (body: string, text: string) => string;
@@ -798,6 +799,19 @@ function parseSseChunk(line: string): SseChunk | HumanInteractionEvent | null {
     }
     if (parsed.type === "error" && parsed.code === "model_capacity_not_configured") {
       parsed.content = i18next.t("modelProfile.capacityNotConfigured");
+    }
+    if (parsed.type === "error" && parsed.code === "THREAD_POOL_CAPACITY_FULL") {
+      parsed.content = i18next.t(
+        parsed.retryable === true ? "chat.threadPoolCapacityFull" : "chat.threadPoolCapacityTerminated"
+      );
+    }
+    if (parsed.type === "error" && parsed.code === "THREAD_POOL_QUEUE_TIMEOUT") {
+      parsed.content = i18next.t(
+        parsed.retryable === true ? "chat.threadPoolQueueTimeout" : "chat.threadPoolQueueTerminated"
+      );
+    }
+    if (parsed.type === "error" && parsed.code === "AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE") {
+      parsed.content = i18next.t("chat.redisAsyncConnectionUnavailable");
     }
     if (typeof parsed.type === "string") {
       // Preview and confirmation share one answer slot, separate from reasoning.
@@ -1953,6 +1967,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const workbenchConfig = custom?.workbenchConfig;
     const workbenchStart = !!workbenchConfig && !isResume && !isEphemeralRuntime;
     const stopKey = workbenchStart ? (unstable_threadId ?? serverThreadId) : undefined;
+    if (!isResume && !abortSignal.aborted) custom?.onRunSubmitting?.();
     if (stopKey) await stoppingWorkbenchThreads.get(stopKey);
     if (creatorTurn && (isNl2Agent || isNl2Skill))
       requestBody.model_id = creatorTurn.model_id;

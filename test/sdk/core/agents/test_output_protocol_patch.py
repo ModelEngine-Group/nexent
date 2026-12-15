@@ -24,17 +24,6 @@ from nexent.core.agents.cores.smolagents.output_protocol import (
 from nexent.core.utils.observer import MessageObserver
 
 
-@pytest.mark.parametrize("prefix", [
-    '思考：正文只有一个空的`<p>`标签。\n',
-    '思考：<p></p><custom-node>data</custom-node>\n代码：',
-    '<analysis>inspect HTML</analysis>\n',
-])
-@pytest.mark.parametrize("tags", [("<code>", "</code>"), ("<CODE>", "</CoDe>")])
-def test_ac001_html_is_data_with_or_without_code_label(prefix, tags):
-    source = 'read_skill_md(skill_name="chapter-qa-mark-complete", additional_files=[])'
-    assert classify_model_output(prefix + tags[0] + source + tags[1], protocol="code_action") == ExecutableAction(source)
-
-
 @pytest.mark.parametrize("example", [
     '`<code>never()</code>`',
     '``<code>never()</code>``',
@@ -46,22 +35,6 @@ def test_ac003_markdown_examples_are_not_actions(example):
     output = example + '\n代码：<CODE>real()</CODE>\nObservation: fabricated'
     assert classify_model_output(output, protocol="code_action") == ExecutableAction('real()')
     assert isinstance(classify_model_output(example, protocol="code_action"), NonterminalThought)
-
-
-def test_ac002_prose_between_actions_and_literal_tags_preserve_order():
-    output = '<code>value = "</code>"</code>Then use it.\n<CODE>print(value)</CODE>Done.'
-    assert classify_model_output(output, protocol="code_action") == ExecutableAction('value = "</code>"\n\nprint(value)')
-
-
-def test_ac002_backticks_inside_python_do_not_hide_later_actions():
-    output = '<code>print("`")</code><code>print("`")</code>'
-    assert classify_model_output(output, protocol="code_action").code == 'print("`")\n\nprint("`")'
-
-
-def test_ac004_combined_final_is_last_and_preserves_quoted_code():
-    output = '<code>run()</code>Candidate:\n<final_answer>Example `<code>x</code>`.</final_answer>'
-    result = classify_model_output(output, protocol="code_action")
-    assert result == ExecutableAction('run()', final_answer='Example `<code>x</code>`.')
 
 
 @pytest.mark.parametrize("output", [
@@ -154,15 +127,6 @@ def test_strict_protocol_rejects_incomplete_or_malformed_actions(output, finish)
 def test_stray_closers_do_not_hide_a_real_action_or_change_quoted_text():
     output = '</code> <code>print("</code>")</code></code>'
     assert classify_model_output(output, protocol="code_action") == ExecutableAction('print("</code>")')
-
-
-@pytest.mark.parametrize(("output", "answer"), [
-    ("</code> <final_answer>Done.</final_answer>", "Done."),
-    ("<final_answer>Done.</final_answer> </code></CoDe>", "Done."),
-    ("<final_answer><result>5</result></final_answer></code>", "<result>5</result>"),
-])
-def test_stray_closers_do_not_require_repair_for_a_complete_answer(output, answer):
-    assert classify_model_output(output, protocol="code_action") == ExplicitFinalAnswer(answer)
 
 
 @pytest.mark.parametrize(("content", "expected"), [

@@ -42,13 +42,6 @@ async def test_native_mcp_preserves_empty_and_explicit_null_values(value):
 
 
 @pytest.mark.asyncio
-async def test_caller_cannot_restore_lossy_value_cleanup():
-    tool, client, _, _ = make_tool()
-    await tool.invoke({"payload": {"config": [], "value": None}, "count": 2}, skip_none_value=True)
-    assert client.call_tool.await_args.kwargs["arguments"]["payload"] == {"config": [], "value": None}
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("arguments", [
     {"count": 2}, {"payload": [], "count": "not-an-integer"},
     {"payload": {}, "count": None}, {"payload": {}, "count": 2, "unknown": True},

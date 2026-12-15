@@ -8,6 +8,7 @@ import {
   Outlet,
   RouterProvider,
   useLocation,
+  useMatches,
   useParams,
 } from "react-router";
 import { ThemeProvider } from "next-themes";
@@ -17,6 +18,8 @@ import I18nProviderWrapper from "@/components/providers/I18nProviderWrapper";
 import { RootProvider } from "@/components/providers/rootProvider";
 import { ClientLayout } from "@/app/layout.client";
 import Loading from "@/app/loading";
+import NotFoundPage from "@/app/not-found";
+import { NotFoundRouteContext } from "@/lib/notFoundRoute";
 import "@/styles/globals.css";
 import "@/styles/react-markdown.css";
 import "github-markdown-css/github-markdown.css";
@@ -25,12 +28,16 @@ import "react-pdf/dist/Page/TextLayer.css";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 
 function Layout() {
-  const { locale } = useParams();
+  const { locale: routeLocale } = useParams();
+  const hasSupportedLocale = routeLocale === "en" || routeLocale === "zh";
+  const locale = routeLocale === "en" ? "en" : "zh";
+  const matches = useMatches();
+  const isNotFound =
+    !hasSupportedLocale || matches.at(-1)?.id === "localized-not-found";
   const { pathname, search, hash } = useLocation();
   useEffect(() => {
     document.documentElement.lang = locale === "en" ? "en" : "zh";
   }, [locale]);
-  if (locale !== "en" && locale !== "zh") return <main>404</main>;
   const page = pathname.replace(/\/$/, "").slice(locale.length + 2);
   const alias =
     page === "agent-repository"
@@ -39,7 +46,7 @@ function Layout() {
         ? "knowledges"
         : null;
   // Resolve historical bookmarks before authorization chooses a landing page.
-  if (alias)
+  if (!isNotFound && alias)
     return <Navigate replace to={`/${locale}/${alias}${search}${hash}`} />;
   return (
     <ThemeProvider
@@ -56,13 +63,15 @@ function Layout() {
         }
       />
       <I18nProviderWrapper locale={locale}>
-        <RootProvider>
-          <ClientLayout>
-            <Suspense fallback={<Loading />}>
-              <Outlet />
-            </Suspense>
-          </ClientLayout>
-        </RootProvider>
+        <NotFoundRouteContext.Provider value={isNotFound}>
+          <RootProvider>
+            <ClientLayout>
+              <Suspense fallback={<Loading />}>
+                {hasSupportedLocale ? <Outlet /> : <NotFoundPage />}
+              </Suspense>
+            </ClientLayout>
+          </RootProvider>
+        </NotFoundRouteContext.Provider>
       </I18nProviderWrapper>
     </ThemeProvider>
   );
@@ -76,8 +85,15 @@ const pages = Object.entries(pageLoaders).map(([path, load]) => {
 });
 const router = createBrowserRouter(
   [
-    { path: ":locale", element: <Layout />, children: pages },
-    { path: "*", element: <main>404</main> },
+    {
+      path: ":locale",
+      element: <Layout />,
+      children: [
+        ...pages,
+        { id: "localized-not-found", path: "*", element: <NotFoundPage /> },
+      ],
+    },
+    { path: "*", element: <Layout /> },
   ],
   { basename: BASE_PATH || "/" }
 );

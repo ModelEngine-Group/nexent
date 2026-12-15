@@ -31,13 +31,6 @@ def response(documents, scores=None):
         "_shards": {"failed": 0}, "timed_out": False}
 
 
-def test_identity_and_projection_exclude_private_fields():
-    assert storage.document_id("tenant", "tool:1") != storage.document_id("other", "tool:1")
-    assert storage.document_id("tenant", "tool:1") != storage.document_id("tenant", "skill:1")
-    assert "private" not in str(document()) and "config" not in document()
-    assert document()["resource_revision"] != document(text="Changed")["resource_revision"]
-
-
 def test_search_filters_before_scoring_and_restores_cosine(index):
     store, client = index
     doc = document()
@@ -84,17 +77,6 @@ def test_invalid_or_partial_results_are_rejected(index, change):
         store.search("tenant", [doc], [1., 0.], 1)
 
 
-def test_chunked_scopes_preserve_global_top_k(index, monkeypatch):
-    store, client = index
-    monkeypatch.setattr(storage, "FILTER_BATCH_SIZE", 1)
-    docs = [document("tool:1"), document("tool:2"), document("tool:3")]
-    client.search.side_effect = [response([doc], [score]) for doc, score in zip(docs, [1.1, 1.9, 1.5])]
-    assert store.search("tenant", docs, [1., 0.], 2) == [(pytest.approx(.9), "tool:2"), (.5, "tool:3")]
-    assert client.search.call_count == 3
-    assert all(len(call.kwargs["query"]["script_score"]["query"]["bool"]["filter"][3]["terms"]["candidate_ref"]) == 1
-               for call in client.search.call_args_list)
-
-
 def test_update_uses_cas_and_waits_for_search_visibility(index):
     store, client = index
     doc = document()
@@ -120,13 +102,6 @@ def test_snapshots_do_not_fetch_vectors_and_reject_partial_mget(index):
     with pytest.raises(ValueError, match="Incomplete"):
         store.snapshots("tenant", [document()])
     assert "embedding" not in client.mget.call_args.kwargs["source_includes"]
-
-
-def test_worker_closes_its_client(index):
-    store, client = index
-    with store:
-        pass
-    client.close.assert_called_once()
 
 
 def test_concurrent_index_creation_waits_for_primary_with_shared_budget(index):

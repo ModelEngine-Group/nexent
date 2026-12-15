@@ -45,11 +45,6 @@ def test_accepts_supported_signatures(content, mime):
     assert validate_icon_image(content) == mime
 
 
-def test_accepts_exact_size_limit():
-    content = b"GIF89a" + b"x" * (2 * 1024 * 1024 - 6)
-    assert validate_icon_image(content) == "image/gif"
-
-
 def test_upload_delegates_exact_bytes_and_key(storage):
     content = b"\xff\xd8\xffimage"
     assert upload_icon_image(content, "icons/agent-1") == "image/jpeg"

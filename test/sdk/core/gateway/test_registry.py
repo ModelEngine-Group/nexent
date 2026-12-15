@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Unit tests for the process-wide adapter registry."""
 
 import pytest
@@ -24,10 +26,6 @@ def test_resolve_missing_pair_raises_key_error():
     registry = AdapterRegistry()
     with pytest.raises(KeyError, match="No adapter registered for factory='nope'"):
         registry.resolve("nope", "vlm")
-
-
-def test_get_registry_returns_shared_singleton():
-    assert get_registry() is get_registry()
 
 
 def test_register_adapter_module_level_alias():

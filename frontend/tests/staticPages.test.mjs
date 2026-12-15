@@ -74,7 +74,7 @@ test("the browser reads the deployment prefix from the HTML base element", () =>
 });
 
 test("development and Nginx share the complete page inventory", () => {
-  assert.equal(pages.length, 34);
+  assert.equal(pages.length, 30);
   assert.deepEqual(
     pages.filter(({ route }) => route.includes(":")).map(({ route }) => route),
     [
@@ -96,13 +96,15 @@ test("development and Nginx share the complete page inventory", () => {
     }
     for (const path of [
       "/unknown",
+      "/market",
       "/api",
       "/modelengine-logo.png",
       "/share/deleted.js",
       "/knowledges/ontology/deleted.js",
     ]) {
       assert.ok(!unlocalized.test(base + path));
-      assert.ok(!localized.test(base + "/en" + path));
+      for (const locale of ["zh", "en"])
+        assert.ok(!localized.test(base + "/" + locale + path));
     }
     assert.ok(!localized.test("/axb/en/newchat"));
   }
@@ -117,4 +119,23 @@ test("locale selection prioritizes a complete cookie value and the first languag
   assert.equal(requestLocale("NEXT_LOCALE=invalid", "en-GB,zh"), "en");
   assert.equal(requestLocale("XXXNEXT_LOCALE=en", "ja,en"), "zh");
   assert.equal(requestLocale(undefined, undefined), "zh");
+});
+
+test("the not found document fallback excludes static assets and API paths", () => {
+  for (const base of ["", "/nexent"]) {
+    const pattern = new RegExp(pagePatterns(pages, base).not_found);
+    for (const pathname of ["/zh/market", "/en/unknown/nested", "/missing", "/zh/未知"])
+      assert.ok(pattern.test(base + pathname));
+    for (const pathname of [
+      "/api/missing",
+      "/nb/missing",
+      "/nexent/attachments/missing",
+      "/assets/missing",
+      "/locales/zh/common.json",
+      "/zh/missing.png",
+      "/@vite/client",
+    ])
+      assert.ok(!pattern.test(base + pathname));
+  }
+  assert.ok(nginxMaps(pages).includes("$nexent_not_found_page"));
 });

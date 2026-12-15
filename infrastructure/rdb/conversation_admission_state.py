@@ -94,7 +94,7 @@ def prepared_turn_scope(reference: AgentRunReference, user_id: str, tenant_id: s
 
 def close_prepared_turn(
     session, conversation, reference: AgentRunReference, user_id: str, tenant_id: str,
-    *, failure_status: str | None = None, only_unconfirmed: bool = False,
+    *, failure_status: str | None = None, only_unconfirmed: bool = False, error_code: str | None = None,
 ) -> None:
     """Close the exact turn after the caller has locked the scoped conversation."""
     conversation_id = reference.conversation_id
@@ -128,11 +128,16 @@ def close_prepared_turn(
         ) if key in memory_context
     } if (row.prepared_assistant_id is not None and "omitted_user_query" in memory_context
           and memory_context.get("memory_agent_id") is not None) else None
+    if row.status == "rejected" and memory_context.get("first_submission") and error_code is not None:
+        row.prepared_user_turn = {
+            "first_user_message_id": memory_context.get("source_user_message_id"),
+            "first_error_code": error_code,
+        }
     row.prepared_automation_context = None
     row.prepared_message_index = None
 
 
-def reject_unconfirmed_turn(reference: AgentRunReference, user_id: str, tenant_id: str) -> None:
+def reject_unconfirmed_turn(reference: AgentRunReference, user_id: str, tenant_id: str, *, error_code: str | None = None) -> None:
     """Release an owned staging record that Runtime definitively refused to admit."""
     with get_db_session() as session:
         if not tenant_membership_matches(session, user_id, tenant_id):
@@ -140,7 +145,8 @@ def reject_unconfirmed_turn(reference: AgentRunReference, user_id: str, tenant_i
         conversation = owned_conversation(session, reference.conversation_id, user_id, lock=True)
         if conversation is None:
             raise AdmissionScopeError
-        close_prepared_turn(session, conversation, reference, user_id, tenant_id, only_unconfirmed=True)
+        close_prepared_turn(session, conversation, reference, user_id, tenant_id,
+                            only_unconfirmed=True, error_code=error_code)
 
 
 def prepared_turn_view(row, session, *, message_index=None):

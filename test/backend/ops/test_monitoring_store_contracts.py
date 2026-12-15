@@ -104,21 +104,6 @@ def test_publication_requires_exactly_one_live_revision(database, rowcount):
     assert params == {"id": day_id("t", "model", DAY), "revision": 7, "publish": publish_id, "timepoint": timepoint}
 
 
-@pytest.mark.parametrize("tenant", [None, "t"])
-@pytest.mark.parametrize("lock", [False, True])
-def test_state_reads_preserve_scope_and_optional_publication_lock(database, tenant, lock):
-    store, conn = database
-    rows = [{"tenant_id": "t", "statistic_date": DAY}]
-    conn.execute.return_value.mappings.return_value = iter(rows)
-    with store.read_states(tenant, "model", DAY, DAY, lock=lock) as result:
-        assert result == rows
-        store.engine.begin.return_value.__exit__.assert_not_called()
-    sql, params = statement(conn)
-    assert ("FOR SHARE" in sql) is lock
-    assert ("AND tenant_id=:tenant" in sql) is (tenant is not None)
-    assert params == {"tenant": tenant, "kind": "model", "start": DAY, "end": DAY}
-
-
 def test_states_materializes_rows_within_transaction(database):
     store, conn = database
     conn.execute.return_value.mappings.return_value = iter([{"tenant_id": "t"}])

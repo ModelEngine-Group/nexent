@@ -22,6 +22,7 @@ import {
 import type { AidpFolderFileItem } from "@/ext_components/aidp/shared/types/management";
 import type { AidpFolderNodeTarget } from "@/ext_components/aidp/pages/knowledge-files/components/AidpFolderTree";
 import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
+import { useFilePreviewDisabled } from "@/hooks/useFilePreviewDisabled";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import {
   formatDetailDateTime,
@@ -57,6 +58,8 @@ export const useAidpFileMenus = (
   canEdit: boolean,
   onOpenFile: AidpKnowledgeFilesPanelProps["onOpenFile"]
 ) => {
+  // When the deployment disables file previews, the file name downloads instead.
+  const filePreviewDisabled = useFilePreviewDisabled();
   const {
     t,
     i18n,
@@ -191,7 +194,7 @@ export const useAidpFileMenus = (
       fileUuids,
     }: {
       odIdValue: number;
-      metadataJson: Record<string, string>;
+      metadataJson: Record<string, string | number>;
       fileUuids: string[];
     }) =>
       aidpKnowledgeService.batchUpdateChunkMetadata(knowledgeBase.kds_id, {
@@ -395,18 +398,29 @@ export const useAidpFileMenus = (
             <span className="truncate">{record.name}</span>
           </button>
         ) : (
-          <Tooltip title={t("aidpKnowledge.fileDetailTitle")}>
+          <Tooltip
+            title={
+              filePreviewDisabled
+                ? t("aidpKnowledge.download")
+                : t("aidpKnowledge.fileDetailTitle")
+            }
+          >
             <button
               type="button"
               disabled={
                 !record.file.file_uuid ||
-                !folderTreeStatusMeta(record.file.status)?.permissions
-                  .canPreview
+                !(filePreviewDisabled
+                  ? folderTreeStatusMeta(record.file.status)?.permissions
+                      .canDownload
+                  : folderTreeStatusMeta(record.file.status)?.permissions
+                      .canPreview)
               }
               data-aidp-file-name="true"
               className="flex max-w-full items-center gap-2 truncate text-left text-blue-600 hover:text-blue-700 hover:underline disabled:cursor-default disabled:text-gray-500 disabled:no-underline"
               onClick={() =>
-                onOpenFile(toDocumentItem(record.file), currentPath)
+                filePreviewDisabled
+                  ? void handleDownload(record.file)
+                  : onOpenFile(toDocumentItem(record.file), currentPath)
               }
             >
               <FileTextOutlined className="shrink-0 text-blue-500" />
@@ -586,7 +600,7 @@ export const useAidpFileMenus = (
   );
 
   const handleSaveFileMetadata = useCallback(
-    async (metadataJson: Record<string, string>) => {
+    async (metadataJson: Record<string, string | number>) => {
       if (!metadataFile || odId === null) return;
       setMetadataSubmitting(true);
       try {
@@ -615,7 +629,7 @@ export const useAidpFileMenus = (
   );
 
   const handleSaveBatchFileMetadata = useCallback(
-    async (metadataJson: Record<string, string>) => {
+    async (metadataJson: Record<string, string | number>) => {
       const fileUuids = (batchMetadataFiles ?? [])
         .map((file) => file.file_uuid)
         .filter(Boolean);

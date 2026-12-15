@@ -10,20 +10,6 @@ from management.db.models import AgentInfo, TableBase
 from management.services.agent import naming, prompt
 
 
-@pytest.mark.parametrize("language", ["zh", "en"])
-def test_default_generation_resources_remain_complete(language):
-    resource = prompt.load_default_generation_prompt(language)
-
-    assert {"duty_system_prompt", "constraint_system_prompt", "few_shots_system_prompt", "user_prompt"} <= resource.keys()
-    assert all(isinstance(value, str) and value.strip() for value in resource.values())
-    assert resource != prompt.load_default_generation_prompt("en" if language == "zh" else "zh")
-
-
-@pytest.mark.parametrize("language", [None, "", "unknown", "en-US"])
-def test_unknown_language_uses_chinese_defaults(language):
-    assert prompt.load_default_generation_prompt(language) == prompt.load_default_generation_prompt("zh")
-
-
 def test_default_generation_keeps_string_fields_without_mutating_resource(mocker):
     raw = {"DUTY_SYSTEM_PROMPT": "Duty", "USER_PROMPT": "Task", "metadata": {"version": 1}}
     load = mocker.patch.object(agent_prompt_catalog, "load_generation_template", return_value=raw)

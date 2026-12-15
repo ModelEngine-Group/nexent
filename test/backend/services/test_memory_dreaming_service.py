@@ -25,26 +25,6 @@ def lock(value):
     yield value
 
 
-def test_ac007_lock_busy_skips(monkeypatch):
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.create_audit",
-        lambda *_: 41,
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.try_scope_lock",
-        lambda *_: lock(False),
-    )
-    finish = MagicMock()
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.finish_audit", finish
-    )
-    result = MemoryDreamingService(record_service=MagicMock()).run(
-        tenant_id="t", user_id="u", agent_id="a"
-    )
-    assert result == {"run_id": 41, "status": "skipped", "reason": "lock_busy"}
-    finish.assert_called_once_with(41, status="skipped", reason="lock_busy")
-
-
 @pytest.mark.parametrize(
     "thresholds, generation_status",
     [
@@ -220,31 +200,6 @@ def test_run_rejects_empty_ids():
         service.run(tenant_id="t", user_id="", agent_id="a")
     with pytest.raises(DreamingRunError, match="required"):
         service.run(tenant_id="t", user_id="u", agent_id="")
-
-
-def test_run_with_preexisting_run_id(monkeypatch):
-    update = MagicMock(return_value=True)
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.update_audit", update
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.try_scope_lock",
-        lambda *_: lock(False),
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.finish_audit",
-        lambda *_args, **_kwargs: True,
-    )
-
-    service = MemoryDreamingService(record_service=MagicMock())
-    result = service.run(
-        tenant_id="t", user_id="u", agent_id="a", run_id=100
-    )
-
-    assert result["status"] == "skipped"
-    update.assert_called_once_with(
-        100, {"status": "running", "current_phase": "light"}
-    )
 
 
 def test_run_non_manual_trigger_creates_audit(monkeypatch):

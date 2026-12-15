@@ -25,6 +25,7 @@ from contracts.constants.environment import (
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import (
     ActiveExecutionError, RunIdentity, begin_execution, finish_execution, mark_running, stop_requested, track_execution,
+    untrack_execution,
 )
 from infrastructure.rdb.conversation_state import load_execution_result_record
 from infrastructure.redis.agent_events import RunJournal
@@ -34,6 +35,7 @@ from nexent.core.agents.context.execution_history import ExecutionHistory
 from nexent.core.agents.context.native_history import decode_history_event
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context
 from runtime.adapters.nexent.runner import DeferredAgentRun, agent_run
+from runtime.agentos.capacity import THREAD_CAPACITY_ERRORS, runtime_capacity_code, runtime_capacity_response
 from runtime.agentos.prepared_automation import request_automation_proposal
 from runtime.agentos.prepared_evaluation import (
     discard_prepared_workspace, load_prepared_run, prepare_run_snapshot, release_prepared_run,
@@ -295,7 +297,20 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
                 slot.cleanup = partial(release_prepared_run, info, identity.conversation_id, identity.user_id, status)
 
 
-async def _finish_producer(runner, monitor, identity, journal, status, slot=None):
+def _commit_terminal(identity, journal, status, error_code):
+    finished = finish_execution(identity, status)
+    if finished:
+        try:
+            if error_code is None:
+                journal.repair_terminal(status)
+            else:
+                journal.repair_terminal(status, error_code=error_code)
+        except (RedisError, RuntimeError):
+            logger.exception("Prepared AgentOS journal will be reconciled run_id=%s", identity.run_id)
+    return finished
+
+
+async def _finish_producer(runner, monitor, identity, journal, status, slot=None, *, error_code=None):
     tasks = (runner, monitor) if monitor is not None else (runner,)
     for task in tasks:
         if not task.done():
@@ -308,20 +323,21 @@ async def _finish_producer(runner, monitor, identity, journal, status, slot=None
         if slot.cleanup is not None:
             slot.cleanup()
     try:
-        finished = await _control_io("agentos-prepared-finish", finish_execution, identity, status)
-    except (SQLAlchemyError, RuntimeError):
+        return await run_blocking(
+            "agentos-prepared-finish", _commit_terminal, identity, journal, status, error_code,
+            lane="run-finalization", owner="runtime",
+        )
+    except (SQLAlchemyError, RuntimeError, ThreadQueueTimedOut) as exc:
+        if isinstance(exc, THREAD_CAPACITY_ERRORS):
+            # The worker has exited and finish_execution never started. Allow lease expiry.
+            untrack_execution(identity)
         logger.exception("Prepared AgentOS terminal will be reconciled run_id=%s", identity.run_id)
         return False
-    if finished:
-        try:
-            await _control_io("agentos-prepared-terminal", journal.repair_terminal, status)
-        except (RedisError, RuntimeError):
-            logger.exception("Prepared AgentOS journal will be reconciled run_id=%s", identity.run_id)
-    return finished
 
 
 async def _produce(payload, actor, identity, journal, slot=None):
     status = "failed"
+    error_code = None
     is_hosted = isinstance(payload, PreparedHostedAgentRun)
     index = 0
 
@@ -351,6 +367,9 @@ async def _produce(payload, actor, identity, journal, slot=None):
     except asyncio.CancelledError:
         status = "failed" if is_hosted else "stopped"
         raise
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+        error_code = runtime_capacity_code(exc)
+        logger.warning("Prepared AgentOS run terminated run_id=%s lane=%s code=%s", identity.run_id, exc.lane, error_code)
     except Exception as exc:
         if is_hosted:
             logger.warning("Hosted AgentOS run failed run_id=%s reason=%s", identity.run_id, type(exc).__name__)
@@ -361,7 +380,7 @@ async def _produce(payload, actor, identity, journal, slot=None):
         async def finalize():
             settled = False
             try:
-                settled = await _finish_producer(runner, monitor, identity, journal, status, slot)
+                settled = await _finish_producer(runner, monitor, identity, journal, status, slot, error_code=error_code)
             finally:
                 if slot is not None and slot.ownership is not None and not settled:
                     slot.ownership.coordinator.signal_lost()
@@ -399,9 +418,14 @@ async def _start_journal(identity, *, agent_scope=None):
         await _control_io("agentos-prepared-journal", journal.start)
     except (RedisError, RuntimeError) as exc:
         try:
-            await _control_io("agentos-prepared-reject", finish_execution, identity, "failed")
-        except (SQLAlchemyError, RuntimeError):
+            await run_blocking("agentos-prepared-reject", finish_execution, identity, "failed",
+                               lane="run-finalization", owner="runtime")
+        except (SQLAlchemyError, RuntimeError, ThreadQueueTimedOut) as cleanup_error:
+            if isinstance(cleanup_error, THREAD_CAPACITY_ERRORS):
+                untrack_execution(identity)
             logger.exception("Prepared AgentOS admission cleanup will be reconciled run_id=%s", identity.run_id)
+        if isinstance(exc, THREAD_CAPACITY_ERRORS):
+            raise
         raise HTTPException(status_code=503, detail={"code": "AGENTOS_EVENT_STORE_UNAVAILABLE"}) from exc
     return journal
 
@@ -470,9 +494,7 @@ def create_prepared_run_router() -> APIRouter:
             return JSONResponse({"code": "AGENTOS_INVALID_REQUEST"}, status_code=422)
         try:
             return await start_prepared_run(payload, actor)
-        except (AgentRunConcurrencyExceededError, ThreadCapacityExceeded, ThreadQueueTimedOut):
-            return JSONResponse({
-                "code": "RUNTIME_CAPACITY_FULL", "message": "Agent runtime is at capacity.", "retryable": True,
-            }, status_code=429, headers={"Retry-After": "1"})
+        except (AgentRunConcurrencyExceededError, ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+            return runtime_capacity_response(exc)
 
     return router

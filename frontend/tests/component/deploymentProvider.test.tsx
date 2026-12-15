@@ -98,7 +98,7 @@ describe("deployment configuration authentication", () => {
     // A successful legacy response without the field keeps invitations
     // enabled (compatibility with backends that predate the flag).
     expect(
-      await screen.findByText(`${APP_VERSION} false true enabled false`)
+      await screen.findByText("v-test false true enabled false")
     ).toBeVisible();
 
     setAuthenticated(true);
@@ -109,7 +109,7 @@ describe("deployment configuration authentication", () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps guest home behavior untouched and applies only enable_invitation", async () => {
+  it("exposes the deployed version to guests while keeping guest home defaults", async () => {
     setAuthenticated(false);
     request.mockResolvedValue(
       deploymentResponse({
@@ -121,11 +121,8 @@ describe("deployment configuration authentication", () => {
     );
     render(<App />);
 
-    // Anonymous visitors keep the guest defaults for every pre-existing
-    // field (no /workbench redirect from hide_home_page) and consume only
-    // the new invitation flag.
     expect(
-      await screen.findByText(`${APP_VERSION} false true enabled false`)
+      await screen.findByText("v-backend false true enabled false")
     ).toBeVisible();
   });
 
@@ -135,7 +132,7 @@ describe("deployment configuration authentication", () => {
     render(<App />);
 
     expect(
-      await screen.findByText(`${APP_VERSION} false false disabled false`)
+      await screen.findByText("v-test false false disabled false")
     ).toBeVisible();
   });
 
@@ -183,10 +180,12 @@ describe("deployment configuration authentication", () => {
     expect(signal?.aborted).toBe(true);
     // Logout re-runs the fetch as a guest so pre-login pages stay current.
     expect(request).toHaveBeenCalledTimes(2);
-    await act(async () => completeRequest(deploymentResponse()));
+    await act(async () =>
+      completeRequest(deploymentResponse({ app_version: "v-stale" }))
+    );
     // The aborted response is discarded; the guest fetch result is used.
     expect(
-      await screen.findByText(`${APP_VERSION} false true enabled false`)
+      await screen.findByText("v-test false true enabled false")
     ).toBeVisible();
 
     setAuthenticated(true);

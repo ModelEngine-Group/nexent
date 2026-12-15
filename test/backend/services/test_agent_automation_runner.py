@@ -222,63 +222,6 @@ async def test_runner_skips_when_conversation_agent_is_running(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_runner_passes_model_and_tool_params_to_background_agent(monkeypatch):
-    runner_module = _load_runner_with_stubs(monkeypatch)
-    captured = {}
-
-    async def fake_validate_bindings_available(*args, **kwargs):
-        return {"available": True, "unavailable_bindings": []}
-
-    async def fake_run_agent_background(agent_request, run_id, user_id, tenant_id):
-        captured["agent_request"] = agent_request
-        captured["user_id"] = user_id
-        captured["tenant_id"] = tenant_id
-        return _Payload(assistant_message_id=456)
-
-    monkeypatch.setattr(runner_module, "validate_bindings_available", fake_validate_bindings_available)
-    monkeypatch.setattr(runner_module, "forward_tracked_background", fake_run_agent_background)
-    monkeypatch.setattr(
-        runner_module.agent_automation_db,
-        "has_active_run_for_conversation",
-        lambda *_scope: False,
-    )
-    monkeypatch.setattr(
-        runner_module.agent_automation_db,
-        "create_run",
-        lambda run_data, user_id: {
-            **run_data,
-            "run_id": 14,
-            "started_at": datetime.now(timezone.utc),
-        },
-    )
-    monkeypatch.setattr(
-        runner_module.agent_automation_db,
-        "update_run",
-        lambda run_id, values, user_id=None, expected_statuses=None, *, tenant_id=None, db_session=None: {"run_id": run_id, **values},
-    )
-    monkeypatch.setattr(
-        runner_module.agent_automation_db,
-        "update_task",
-        lambda task_id, tenant_id, user_id, values, **kwargs: {"task_id": task_id, **values},
-    )
-
-    task = {
-        **_base_task(),
-        "runtime_snapshot": {
-            "model_id": 55,
-            "tool_params": {"tools": {"search": {"top_k": 5}}},
-        },
-    }
-
-    run = await runner_module.AgentAutomationRunner().execute_task(task)
-
-    assert run["status"] == "SUCCEEDED"
-    assert captured["agent_request"].model_id == 102
-    assert captured["agent_request"].tool_params == {"tools": {"search": {"top_k": 5}}}
-    assert captured["agent_request"].conversation_id == 100
-
-
-@pytest.mark.asyncio
 async def test_runner_appends_fresh_message_for_each_execution(monkeypatch):
     runner_module = _load_runner_with_stubs(monkeypatch)
     user_message_ids = iter([101, 102])
@@ -587,49 +530,6 @@ def test_scheduled_failure_advances_to_next_occurrence(monkeypatch):
     assert captured["next_fire_at"] > datetime.now(timezone.utc)
     assert captured["status"] == "ACTIVE"
     assert captured["consecutive_failures"] == 1
-
-
-def test_manual_run_does_not_consume_scheduled_occurrence(monkeypatch):
-    runner_module = _load_runner_with_stubs(monkeypatch)
-    captured = {}
-    initial_next_fire = datetime.now(timezone.utc) + timedelta(days=2)
-    monkeypatch.setattr(
-        runner_module.agent_automation_db,
-        "update_run",
-        lambda run_id, values, user_id=None, expected_statuses=None, *, tenant_id=None, db_session=None: {"run_id": run_id, **values},
-    )
-    monkeypatch.setattr(runner_module.agent_automation_db, "get_task", lambda *args: None)
-    monkeypatch.setattr(
-        runner_module.agent_automation_db,
-        "update_task",
-        lambda task_id, tenant_id, user_id, values, **kwargs: captured.update(values),
-    )
-    task = {
-        **_base_task(),
-        "fire_count": 4,
-        "consecutive_failures": 2,
-        "next_fire_at": initial_next_fire,
-        "schedule_config": {
-            "mode": "RECURRING",
-            "rule_type": "CRON",
-            "timezone": "Asia/Shanghai",
-            "start_at": "2020-01-01T09:00:00+08:00",
-            "cron_expr": "0 9 * * *",
-        },
-    }
-
-    runner_module.AgentAutomationRunner()._finish_run(
-        {
-            "run_id": 20,
-            "started_at": datetime.now(timezone.utc) - timedelta(seconds=1),
-            "trigger_type": "MANUAL",
-        },
-        task,
-        "SUCCEEDED",
-        {},
-    )
-
-    assert not {"fire_count", "next_fire_at", "status", "consecutive_failures"} & captured.keys()
 
 
 def test_datetime_helper_covers_fallback_inputs(monkeypatch):

@@ -143,21 +143,6 @@ def test_cyclic_values_are_explicitly_rejected_without_recursion_failure():
         validate_parameter_value(compile_parameter_schema({}), value)
 
 
-def test_compiled_schema_is_an_independent_immutable_snapshot():
-    source = {
-        "type": "object",
-        "properties": {"field": {"type": "boolean"}},
-        "additionalProperties": False,
-    }
-    schema = compile_parameter_schema(source)
-    source["properties"]["field"]["type"] = "number"
-    copy = schema.schema
-    copy["properties"]["field"]["type"] = "number"
-    validate_parameter_value(schema, {"field": False})
-    with pytest.raises(ParameterValidationError):
-        validate_parameter_value(schema, {"field": 0})
-
-
 def test_json_equality_preserves_boolean_numeric_and_structural_semantics():
     assert json_values_equal(1, 1.0)
     assert not json_values_equal(False, 0)

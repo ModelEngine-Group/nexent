@@ -8,6 +8,7 @@ import {
   useLayoutEffect,
   useCallback,
   useMemo,
+  useContext,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, usePathname } from "next/navigation";
@@ -22,6 +23,7 @@ import { resolveAccessibleRoutes } from "@/lib/navigationPages";
 import log from "@/lib/logger";
 import { checkSessionValid } from "@/lib/session";
 import { useGroupList } from "@/hooks/group/useGroupList";
+import { NotFoundRouteContext } from "@/lib/notFoundRoute";
 
 /**
  * Custom hook for authorization management
@@ -30,6 +32,7 @@ import { useGroupList } from "@/hooks/group/useGroupList";
 export function useAuthorization(): AuthorizationContextType {
   const router = useRouter();
   const pathname = usePathname();
+  const isNotFound = useContext(NotFoundRouteContext);
 
   // Authorization state
   const [user, setUser] = useState<User | null>(null);
@@ -221,6 +224,10 @@ export function useAuthorization(): AuthorizationContextType {
 
   // Route guard
   useLayoutEffect(() => {
+    if (isNotFound) {
+      setIsAuthzPromptModalOpen(false);
+      return;
+    }
     if (isOperationsOnly(user) && cleanPath === "/") {
       router.replace(OPS_PAGES.dashboard.path);
       return;
@@ -243,18 +250,19 @@ export function useAuthorization(): AuthorizationContextType {
         pathname: cleanPath,
         accessibleRoutes,
       });
-      setTimeout(() => {
+      const redirect = setTimeout(() => {
         if (user) {
           openAuthzPromptModal();
         }
         router.replace("/");
       }, 0);
-      return;
+      return () => clearTimeout(redirect);
     }
 
     setTimeout(() => setLastCheckedPath(pathname), 0);
   }, [
     pathname,
+    isNotFound,
     isLoading,
     user,
     accessibleRoutes,

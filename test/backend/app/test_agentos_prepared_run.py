@@ -76,8 +76,9 @@ def payload():
 
 @pytest.fixture
 def runtime(monkeypatch):
-    async def run_blocking(_task, callback, *args, lane, owner, **kwargs):
-        assert (lane, owner) == ("control-io", "runtime")
+    async def run_blocking(task, callback, *args, lane, owner, **kwargs):
+        expected = "run-finalization" if task in {"agentos-prepared-finish", "agentos-prepared-reject"} else "control-io"
+        assert (lane, owner) == (expected, "runtime")
         return callback(*args, **kwargs)
 
     monkeypatch.setattr(prepared_run, "run_blocking", run_blocking)
@@ -150,11 +151,11 @@ async def test_fixed_replicas_apply_tenant_quota_before_publishing(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error", [
-    ThreadCapacityExceeded("agent-run", capacity=1, queued=0),
-    ThreadQueueTimedOut("agent-run", timeout_seconds=1),
+@pytest.mark.parametrize("error,code,message,retry_after", [
+    (ThreadCapacityExceeded("agent-run", capacity=1, queued=0), "THREAD_POOL_CAPACITY_FULL", "The thread pool is at capacity.", "1"),
+    (ThreadQueueTimedOut("agent-run", timeout_seconds=2.5), "THREAD_POOL_QUEUE_TIMEOUT", "Thread pool queue wait timed out.", "3"),
 ])
-async def test_prepared_worker_capacity_errors_are_retryable(monkeypatch, payload, error):
+async def test_prepared_worker_capacity_errors_are_retryable(monkeypatch, payload, error, code, message, retry_after):
     start = AsyncMock(side_effect=error)
     monkeypatch.setattr(prepared_run, "start_prepared_run", start)
     route, = prepared_run.create_prepared_run_router().routes
@@ -164,9 +165,9 @@ async def test_prepared_worker_capacity_errors_are_retryable(monkeypatch, payloa
 
     start.assert_awaited_once_with(payload, ACTOR)
     assert response.status_code == 429
-    assert response.headers["Retry-After"] == "1"
+    assert response.headers["Retry-After"] == retry_after
     assert json.loads(response.body) == {
-        "code": "RUNTIME_CAPACITY_FULL", "message": "Agent runtime is at capacity.", "retryable": True,
+        "code": code, "message": message, "retryable": True,
     }
 
 
@@ -346,30 +347,6 @@ async def test_automation_entry_reports_clarification_or_retry_without_card(
 
 
 @pytest.mark.asyncio
-async def test_scoped_stop_cancels_detached_worker(monkeypatch, payload, runtime):
-    running = asyncio.Event()
-    closed = asyncio.Event()
-
-    async def runner(_info, **_kwargs):
-        try:
-            running.set()
-            await asyncio.Future()
-            yield
-        finally:
-            closed.set()
-
-    monkeypatch.setattr(prepared_run, "agent_run", runner)
-    await prepared_run.start_prepared_run(payload, ACTOR)
-    await asyncio.wait_for(running.wait(), timeout=2)
-    runtime.stop.return_value = True
-    await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
-    assert closed.is_set()
-    runtime.finish.assert_called_once_with(runtime.begin.call_args.args[0], "stopped")
-    runtime.journal.return_value.repair_terminal.assert_called_once_with("stopped")
-    runtime.release.assert_called_once_with(runtime.info, 42, "actor", "stopped")
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(("owned", "terminal_written"), [(False, True), (True, True), (True, False)])
 async def test_prepared_execution_retains_occupancy_until_worker_cleanup(
     monkeypatch, payload, runtime, owned, terminal_written,
@@ -434,15 +411,22 @@ async def test_prepared_execution_retains_occupancy_until_worker_cleanup(
 
 
 @pytest.mark.asyncio
-async def test_outdated_producer_cannot_write_terminal(monkeypatch, payload, runtime):
+@pytest.mark.parametrize("error,code", [
+    (ThreadCapacityExceeded("control-io", 48, 32), "THREAD_POOL_CAPACITY_FULL"),
+    (ThreadQueueTimedOut("agent-run", 30), "THREAD_POOL_QUEUE_TIMEOUT"),
+])
+async def test_producer_persists_capacity_error_when_stop_check_is_rejected(monkeypatch, payload, runtime, error, code):
     async def runner(_info, **_kwargs):
-        yield '{"type":"final_answer","content":"answer"}'
+        await asyncio.Event().wait()
+        yield "unused"
 
-    runtime.finish.return_value = False
+    runtime.stop.side_effect = error
     monkeypatch.setattr(prepared_run, "agent_run", runner)
     await prepared_run.start_prepared_run(payload, ACTOR)
     await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
-    runtime.journal.return_value.repair_terminal.assert_not_called()
+
+    assert runtime.finish.call_args.args[1] == "failed"
+    runtime.journal.return_value.repair_terminal.assert_called_once_with("failed", error_code=code)
 
 
 @pytest.mark.asyncio

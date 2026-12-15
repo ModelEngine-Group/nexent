@@ -540,7 +540,7 @@ export class AgentPage {
     const send = debugPanel.getByRole("button", { name: "发送", exact: true });
     await send.click();
     const stream = await streamPromise;
-    if (stream.status() >= 500) throw new Error(`agent debug stream returned ${stream.status()}`);
+    expect(stream.ok(), `agent debug stream returned HTTP ${stream.status()}`).toBe(true);
     // Headers and the assistant placeholder precede SSE final_answer. Absence
     // of a Stop icon is also true before streaming mounts; it is not a terminal.
     let streamDone = false;

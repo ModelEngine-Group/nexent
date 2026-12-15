@@ -358,6 +358,32 @@ def get_skill_manager() -> SkillManager:
 class SkillArchiveOperations:
     """Archive upload and cleanup shared by the Skill service."""
 
+    def _delete_explicitly_removed_skill_files(
+        self,
+        skill_name: str,
+        local_skills_dir: str,
+        deleted_files: List[str],
+    ) -> None:
+        """Remove only file paths explicitly deleted in the editor."""
+        for relative_path in deleted_files:
+            if not isinstance(relative_path, str) or not relative_path.strip():
+                continue
+            normalized_path = relative_path.replace("\\", "/").strip()
+            if normalized_path.casefold() == "skill.md":
+                continue
+            file_path = _resolve_local_skill_path(
+                local_skills_dir,
+                skill_name,
+                normalized_path,
+            )
+            if os.path.isfile(file_path) or os.path.islink(file_path):
+                os.remove(file_path)
+                logger.info(
+                    "Removed explicitly deleted skill file '%s' for '%s'",
+                    normalized_path,
+                    skill_name,
+                )
+
     def _delete_local_skill_files(
         self, skill_name: str, *, tenant_id: Optional[str]
     ) -> None:

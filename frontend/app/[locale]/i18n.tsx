@@ -5,6 +5,8 @@ import { initReactI18next } from "react-i18next";
 import { withBasePath } from "@/lib/basePath";
 import log from "@/lib/logger";
 import { brandingAsset } from "@/lib/publicAsset";
+import agentImportEn from "@/components/agent/locales/en.json";
+import agentImportZh from "@/components/agent/locales/zh.json";
 
 type LocalePath = "en" | "zh";
 type ReplacementEntry = { pattern: string; str: string };
@@ -16,9 +18,11 @@ type CustomLocaleResources = {
 const resources = {
   en: {
     common: {},
+    agentImport: agentImportEn,
   },
   zh: {
     common: {},
+    agentImport: agentImportZh,
   },
 }
 
@@ -173,7 +177,7 @@ if (!i18n.isInitialized) {
     resources: resources,
     lng: "zh", // default language
     fallbackLng: "en",
-    ns: ["common"],
+    ns: ["common", "agentImport"],
     defaultNS: "common",
     interpolation: {
       escapeValue: false,

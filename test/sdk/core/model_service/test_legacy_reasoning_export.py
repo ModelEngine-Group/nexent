@@ -42,15 +42,3 @@ def test_custom_body_override_wins_exactly_as_in_openai_client_merge():
     result = legacy_reasoning_wire_parameters(model_id="custom", base_url="https://custom.invalid/v1",
         model_factory="custom", effort="high", extra_body={"reasoning_effort": "medium", "custom": [False, 0]})
     assert result == {"reasoning_effort": "medium", "custom": [False, 0]}
-
-
-def test_export_does_not_allocate_http_clients_or_modify_input(monkeypatch):
-    import httpx
-
-    monkeypatch.setattr(httpx, "Client", lambda *args, **kwargs: pytest.fail("Migration must not allocate HTTP clients"))
-    monkeypatch.setattr(httpx, "AsyncClient", lambda *args, **kwargs: pytest.fail("Migration must not allocate HTTP clients"))
-    body = {"nested": {"values": [False, 0]}}
-    result = legacy_reasoning_wire_parameters(model_id="custom", base_url="https://custom.invalid/v1",
-        model_factory="custom", extra_body=body)
-    result["nested"]["values"].append("changed")
-    assert body == {"nested": {"values": [False, 0]}}

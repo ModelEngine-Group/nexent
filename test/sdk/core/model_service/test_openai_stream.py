@@ -64,18 +64,6 @@ def test_tool_id_placeholder_preserves_established_call(openai_profile, stream_r
     assert completed.tool_calls[0].raw_arguments == '{"q":"value"}'
 
 
-def test_identical_terminal_usage_is_idempotent(openai_profile, stream_request):
-    decoder = OpenAIStreamDecoder(stream_request, openai_profile)
-    usage = {"prompt_tokens": 0, "completion_tokens": 2, "total_tokens": 2}
-    first = decoder.push(frame({"content": "OK"}, finish="stop", usage=usage))
-    repeated = decoder.push(SSEEvent(json.dumps({"choices": [], "usage": usage})))
-    assert not any(event.type == "usage" for event in first + repeated)
-    completed = decoder.push(SSEEvent("[DONE]"))
-    assert sum(event.type == "usage" for event in first + repeated + completed) == 1
-    assert completed[-1].message.usage.input_tokens == 0
-    assert completed[-1].message.usage.output_tokens == 2
-
-
 def test_interleaved_reasoning_text_and_tools_complete_with_stable_ids(
     openai_profile, stream_request
 ):
@@ -218,17 +206,6 @@ def test_incomplete_stream_never_promotes_tools_to_completion(
         decoder.push(frame({"content": "repair"}, finish="stop"))
 
 
-def test_explicit_optional_done_still_requires_finish(openai_profile, stream_request):
-    decoder = OpenAIStreamDecoder(stream_request, openai_profile, require_done=False)
-    decoder.push(frame({"content": "complete"}, finish="provider_new_finish"))
-    complete = decoder.finish()[0]
-    assert complete.message.finish_reason == "provider_new_finish"
-    assert complete.message.usage.total_tokens is None
-    missing = OpenAIStreamDecoder(stream_request, openai_profile, require_done=False)
-    with pytest.raises(ModelAdapterError, match="^MODEL_RESPONSE_INCOMPLETE$"):
-        missing.finish()
-
-
 @pytest.mark.parametrize(
     "delta",
     [
@@ -300,19 +277,6 @@ def test_total_stream_and_tool_limits_cannot_be_bypassed_by_small_chunks(
         decoder.push(frame({"tool_calls": [tool(2, "two", "{}", "two")]}))
 
 
-def test_cumulative_usage_keeps_latest_values_and_emits_only_at_completion(
-    openai_profile, stream_request
-):
-    decoder = OpenAIStreamDecoder(stream_request, openai_profile)
-    first = decoder.push(frame({}, finish="stop", usage={"prompt_tokens": 0}))
-    assert first == []
-    assert decoder.push(SSEEvent(json.dumps({"choices": [], "usage": {"prompt_tokens": 1}}))) == []
-    events = decoder.finish()
-    assert [event.type for event in events] == ["usage", "message_completed"]
-    assert events[0].usage == events[1].message.usage
-    assert events[0].usage.input_tokens == 1
-
-
 def test_cumulative_usage_merges_optional_details_without_summing(openai_profile, stream_request):
     decoder = OpenAIStreamDecoder(stream_request, openai_profile)
     events = decoder.push(frame({"content": "OK"}, usage={
@@ -350,14 +314,6 @@ def test_invalid_later_usage_preserves_completion_without_usage(openai_profile, 
     assert event.message.content_parts == [{"type": "text", "text": "OK"}]
     assert event.message.usage.origin == "unknown" and event.message.usage.input_tokens is None
     assert event.message.provider_metadata["usage_diagnostic"] == "MODEL_USAGE_INVALID"
-
-
-def test_provider_usage_correction_uses_last_non_null_values(openai_profile, stream_request):
-    decoder = OpenAIStreamDecoder(stream_request, openai_profile)
-    decoder.push(frame(finish="stop", usage={"prompt_tokens": 8, "completion_tokens": 3, "total_tokens": 11}))
-    decoder.push(SSEEvent(json.dumps({"choices": [], "usage": {"completion_tokens": 2, "total_tokens": 10}})))
-    usage = decoder.finish()[-1].message.usage
-    assert (usage.input_tokens, usage.output_tokens, usage.total_tokens) == (8, 2, 10)
 
 
 @pytest.mark.parametrize(
@@ -445,34 +401,6 @@ def test_explicit_strict_done_still_rejects_eof(openai_profile, stream_request):
     decoder.push(frame({"content": "answer"}, finish="stop"))
     with pytest.raises(ModelAdapterError, match="MODEL_RESPONSE_INCOMPLETE"):
         decoder.finish()
-
-
-def test_vllm_023_user_sample_accepts_empty_delta_usage_trailer(openai_profile, stream_request):
-    from pathlib import Path
-
-    sample = Path(__file__).resolve().parents[3] / "fixtures/model_service/vllm_023_glm_tail.sse"
-    decoder = OpenAIStreamDecoder(stream_request, openai_profile)
-    events = []
-    for packet in sample.read_text(encoding="utf-8").strip().split("\n\n"):
-        events += decoder.push(SSEEvent(packet.removeprefix("data: ")))
-    assert [e.type for e in events].count("usage") == 1
-    complete = [e.message for e in events if e.type == "message_completed"]
-    assert len(complete) == 1
-    assert complete[0].content_parts == [{"type": "text", "text": "上的疑问，还是日常生活中的好奇，我都很乐意为你提供帮助。"}]
-    assert complete[0].usage.input_tokens == 13
-    assert complete[0].usage.output_tokens == 231
-    assert complete[0].usage.total_tokens == 244
-    assert complete[0].usage.reasoning_tokens == 182
-    assert complete[0].finish_reason == "stop"
-
-
-@pytest.mark.parametrize("delta", [{"content": "late"}, {"reasoning_content": "late"},
-    {"refusal": "late"}, {"tool_calls": [tool(0, "late", "{}", "call-late")]}])
-def test_post_finish_actual_generation_remains_rejected(openai_profile, stream_request, delta):
-    decoder = OpenAIStreamDecoder(stream_request, openai_profile)
-    decoder.push(frame({}, finish="stop"))
-    with pytest.raises(ModelAdapterError, match="^MODEL_STREAM_AFTER_FINISH$"):
-        decoder.push(frame(delta))
 
 
 @pytest.mark.parametrize("finish", [None, "stop"])

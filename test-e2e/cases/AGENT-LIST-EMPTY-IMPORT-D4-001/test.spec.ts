@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { journey } from "../../infra/automation/d4/runner/journey";
+import importMessages from "../../../frontend/components/agent/locales/zh.json";
 import {
   baseUrl,
   installEditor,
@@ -70,7 +71,7 @@ journey(
         ),
       });
       const wizard = page.getByRole("dialog", {
-        name: label("market.install.title"),
+        name: importMessages.title,
       });
       await expect(wizard).toBeVisible();
       await wizard

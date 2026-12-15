@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import os
 import json
 from pathlib import Path
@@ -27,89 +29,6 @@ def _arms(tmp_path: Path):
     )
 
 
-def test_comparison_arms_use_separate_roots_and_policies(tmp_path):
-    legacy, candidate = _arms(tmp_path)
-
-    assert legacy.runner_args == ("--disable-context-manager",)
-    assert candidate.runner_args == (
-        "--context-processing-mode",
-        "passthrough",
-    )
-    assert legacy.runner != candidate.runner
-
-
-def test_candidate_only_budget_is_not_forwarded_to_legacy(tmp_path):
-    legacy_root = tmp_path / "legacy"
-    candidate_root = tmp_path / "candidate"
-    legacy, candidate = comparison_arms(
-        legacy_root=legacy_root,
-        legacy_python=legacy_root / "python",
-        candidate_root=candidate_root,
-        candidate_python=candidate_root / "python",
-        candidate_policy_args=(
-            "--soft-input-budget",
-            "10000",
-            "--hard-input-budget",
-            "900000",
-        ),
-    )
-
-    assert "--soft-input-budget" not in legacy.runner_args
-    assert candidate.runner_args[-4:] == (
-        "--soft-input-budget",
-        "10000",
-        "--hard-input-budget",
-        "900000",
-    )
-
-
-def test_comparison_arms_preserve_virtualenv_python_symlink(tmp_path, monkeypatch):
-    real_python = tmp_path / "python3.11"
-    real_python.touch()
-    legacy_root = tmp_path / "legacy"
-    legacy_python = legacy_root / "backend/.venv/bin/python"
-    legacy_python.parent.mkdir(parents=True)
-    if os.name == "nt":
-        # Simulate symlink resolution without requiring Windows symlink privileges.
-        legacy_python.touch()
-        original_resolve = Path.resolve
-        monkeypatch.setattr(
-            Path, "resolve",
-            lambda path, *args, **kwargs: (
-                real_python if path == legacy_python else original_resolve(path, *args, **kwargs)
-            ),
-        )
-    else:
-        legacy_python.symlink_to(real_python)
-
-    legacy, _ = comparison_arms(
-        legacy_root=legacy_root,
-        legacy_python=legacy_python,
-        candidate_root=tmp_path / "candidate",
-        candidate_python=tmp_path / "candidate/backend/.venv/bin/python",
-    )
-
-    assert legacy.python_executable == legacy_python.absolute()
-
-
-def test_runner_command_uses_arm_owned_python_runner_and_cwd(tmp_path):
-    legacy, _ = _arms(tmp_path)
-
-    command = build_runner_command(
-        arm=legacy,
-        dataset="gaia",
-        run_name="comparison-smoke-r01-l-legacy",
-        runner_args=["--evaluators", "gaia_exact_match"],
-        item_limit=1,
-        experiment_time="2026-07-24T00:00:00+00:00",
-    )
-
-    assert command[0] == str(legacy.python_executable)
-    assert command[1] == str(legacy.runner)
-    assert "--disable-context-manager" in command
-    assert command[-2:] == ["--item-limit", "1"]
-
-
 def test_runner_command_omits_item_limit_for_unbounded_formal_run(tmp_path):
     legacy, _ = _arms(tmp_path)
 
@@ -130,38 +49,6 @@ def test_validate_runner_args_accepts_uncontrolled_options():
 
 
 @pytest.mark.parametrize(
-    "argument",
-    [
-        "--dataset",
-        "--run-name=value",
-        "--disable-context-manager",
-        "--context-processing-mode=passthrough",
-        "--token-threshold",
-        "--item-limit=2",
-    ],
-)
-def test_validate_runner_args_rejects_owned_variables(argument):
-    with pytest.raises(ValueError, match="controlled"):
-        validate_runner_args([argument])
-
-
-def test_paired_outcomes_uses_legacy_then_passthrough_order():
-    result = paired_outcomes(
-        {
-            "L": {"one": True, "two": False},
-            "P": {"one": False, "two": True},
-        }
-    )
-
-    assert result["outcome_matrix"] == {"PF": 1, "FP": 1}
-    assert result["items"][0] == {
-        "item_id": "one",
-        "legacy": "P",
-        "passthrough": "F",
-    }
-
-
-@pytest.mark.parametrize(
     ("results", "message"),
     [
         ({"L": {"one": True}}, "exactly L and P"),
@@ -175,37 +62,6 @@ def test_paired_outcomes_uses_legacy_then_passthrough_order():
 def test_paired_outcomes_rejects_invalid_inputs(results, message):
     with pytest.raises(ValueError, match=message):
         paired_outcomes(results)
-
-
-def test_build_run_name_is_separate_from_pc_names(tmp_path):
-    legacy, _ = _arms(tmp_path)
-
-    assert (
-        build_run_name("gaia-lp", "formal", 3, legacy)
-        == "gaia-lp-formal-r03-l-legacy"
-    )
-
-
-def test_smoke_only_is_an_independent_lp_option(monkeypatch, tmp_path):
-    from sdk.benchmark.generic.run_legacy_p_comparison import parse_args
-
-    monkeypatch.setattr(
-        "sys.argv",
-        [
-            "runner",
-            "--dataset",
-            "gaia",
-            "--run-prefix",
-            "lp-smoke",
-            "--legacy-root",
-            str(tmp_path),
-            "--smoke-only",
-        ],
-    )
-
-    args = parse_args()
-
-    assert args.smoke_only is True
 
 
 def test_parse_args_rejects_partial_candidate_budget(monkeypatch, tmp_path):

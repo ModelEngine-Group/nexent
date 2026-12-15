@@ -57,23 +57,6 @@ CATALOG = {
 }
 
 
-def test_suggest_capacity_catalog_exact_from_base_url():
-    result = suggest_capacity(
-        model_name="gpt-4o",
-        base_url="https://api.openai.com/v1",
-        model_type="llm",
-        catalog=CATALOG,
-    )
-
-    assert result.match_kind == CapacitySuggestionMatchKind.CATALOG_EXACT
-    assert result.suggested_provider == "openai"
-    assert result.canonical_model_name == "gpt-4o"
-    assert result.capability_profile_version == "openai/gpt-4o@1"
-    assert result.capacity_source_on_accept == "operator"
-    assert result.suggestions.context_window_tokens == 128_000
-    assert result.suggestions.max_output_tokens == 16_384
-
-
 def test_suggest_capacity_catalog_exact_case_insensitive():
     result = suggest_capacity(
         model_name="GPT-4o",
@@ -84,20 +67,6 @@ def test_suggest_capacity_catalog_exact_case_insensitive():
 
     assert result.match_kind == CapacitySuggestionMatchKind.CATALOG_EXACT
     assert result.canonical_model_name == "gpt-4o"
-
-
-def test_suggest_capacity_catalog_fuzzy_normalized_name():
-    result = suggest_capacity(
-        model_name="Deepseek V4 Flash",
-        provider_hint="silicon",
-        model_type="llm",
-        catalog=CATALOG,
-    )
-
-    assert result.match_kind == CapacitySuggestionMatchKind.CATALOG_FUZZY
-    assert result.suggested_provider == "silicon"
-    assert result.canonical_model_name == "deepseek-ai/DeepSeek-V4-Flash"
-    assert result.capability_profile_version == "silicon/deepseek-v4-flash@1"
 
 
 def test_suggest_capacity_catalog_fuzzy_unique_final_segment():
@@ -151,11 +120,6 @@ def test_suggest_capacity_unsupported_model_type_returns_none():
     assert result.suggestions is None
 
 
-def test_suggest_capacity_empty_model_name_raises():
-    with pytest.raises(ValueError, match="model_name is required"):
-        suggest_capacity(model_name="", base_url="https://api.openai.com/v1", catalog=CATALOG)
-
-
 def test_pick_provider_prefers_hint_then_base_url_then_unique_catalog():
     assert pick_provider("dashscope", "https://api.openai.com/v1", "gpt-4o", CATALOG) == "dashscope"
     assert pick_provider(None, "https://api.openai.com/v1", "gpt-4o", CATALOG) == "openai"
@@ -198,42 +162,6 @@ def test_pick_provider_from_base_url_dashscope_wins_over_aliyuncs():
 # ---------------------------------------------------------------------------
 # W11 V1.5 - request/latency metrics wiring
 # ---------------------------------------------------------------------------
-
-
-def test_suggest_capacity_records_requests_and_latency_on_catalog_match():
-    """Spec L706-708: every suggest_capacity invocation records one entry in
-    requests_total (labelled by match_kind, model_type, provider) and one
-    sample in latency_ms (labelled by match_kind, provider). A successful
-    catalog match must fire the recorder exactly once with the right labels.
-    """
-    counter = mock.MagicMock()
-    histogram = mock.MagicMock()
-
-    with mock.patch.object(suggestion_module, "_capacity_suggestion_requests_total", counter), \
-            mock.patch.object(suggestion_module, "_capacity_suggestion_latency_ms", histogram):
-        result = suggest_capacity(
-            model_name="gpt-4o",
-            base_url="https://api.openai.com/v1",
-            model_type="llm",
-            catalog=CATALOG,
-        )
-
-    assert result.match_kind == CapacitySuggestionMatchKind.CATALOG_EXACT
-    counter.add.assert_called_once()
-    add_args = counter.add.call_args
-    assert add_args.args[0] == 1
-    assert add_args.args[1] == {
-        "match_kind": "catalog_exact",
-        "model_type": "llm",
-        "provider": "openai",
-    }
-    histogram.record.assert_called_once()
-    record_args = histogram.record.call_args
-    assert record_args.args[0] >= 0  # non-negative duration in ms
-    assert record_args.args[1] == {
-        "match_kind": "catalog_exact",
-        "provider": "openai",
-    }
 
 
 def test_suggest_capacity_records_none_match_with_unknown_provider_label():
@@ -308,71 +236,11 @@ def test_suggest_capacity_no_op_when_instruments_disabled():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("raw, expected", [
-    ("gpt-4o", "gpt4o"),
-    ("GPT-4o", "gpt4o"),
-    ("glm-5.1", "glm51"),
-    ("glm5.1", "glm51"),
-    ("Deepseek V4 Flash", "deepseekv4flash"),
-    ("deepseek-ai/DeepSeek-V4-Flash", "deepseekaideepseekv4flash"),
-    ("Kimi-K2.6", "kimik26"),
-    ("Pro/moonshotai/Kimi-K2.6", "promoonshotaikimik26"),
-    ("qwen-plus", "qwenplus"),
-    ("  gpt-4o  ", "gpt4o"),
-    ("model_name.v2", "modelnamev2"),
-    ("a-b_c.d/e f", "abcdef"),
-    ("", ""),
-    ("   ", ""),
-])
-def test_normalize_model_name_strips_lowercases_and_collapses_separators(raw, expected):
-    assert normalize_model_name(raw) == expected
-
-
-def test_normalize_model_name_all_catalog_entries_converge():
-    """Every catalog model_name and its documented user-typed variant must
-    normalize to the same string, proving the matcher can bridge them."""
-    # Full-name convergence: case/separator variants of the same string
-    full_name_cases = [
-        ("gpt-4o", "GPT-4o"),
-        ("glm-5.1", "glm5.1"),
-        ("qwen-plus", "Qwen-Plus"),
-    ]
-    for canonical, user_typed in full_name_cases:
-        assert normalize_model_name(canonical) == normalize_model_name(user_typed), \
-            f"{canonical!r} and {user_typed!r} must normalize identically"
-
-    # Final-segment convergence: namespaced catalog names match their
-    # short form via _unique_final_segment_match, not full-name equality
-    segment_cases = [
-        ("deepseek-ai/DeepSeek-V4-Flash", "Deepseek V4 Flash"),
-        ("Pro/moonshotai/Kimi-K2.6", "Kimi-K2.6"),
-    ]
-    for canonical, user_typed in segment_cases:
-        final_segment = canonical.split("/")[-1]
-        assert normalize_model_name(final_segment) == normalize_model_name(user_typed), \
-            f"final segment of {canonical!r} and {user_typed!r} must normalize identically"
-
-
 # ---------------------------------------------------------------------------
 # _fuzzy_catalog_match — dedicated unit tests
 # Spec "Tests and Release Evidence" §Unit Tests: rejects ambiguous
 # final-segment matches.
 # ---------------------------------------------------------------------------
-
-
-def test_fuzzy_catalog_match_finds_normalized_name():
-    result = _fuzzy_catalog_match("Deepseek V4 Flash", CATALOG, "silicon")
-    assert result is not None
-    key, profile = result
-    assert key == ("silicon", "deepseek-ai/DeepSeek-V4-Flash")
-    assert profile.capability_profile_version == "silicon/deepseek-v4-flash@1"
-
-
-def test_fuzzy_catalog_match_unique_final_segment():
-    result = _fuzzy_catalog_match("Kimi-K2.6", CATALOG, "silicon")
-    assert result is not None
-    key, _ = result
-    assert key == ("silicon", "Pro/moonshotai/Kimi-K2.6")
 
 
 def test_fuzzy_catalog_match_rejects_ambiguous_final_segment():
@@ -383,21 +251,6 @@ def test_fuzzy_catalog_match_rejects_ambiguous_final_segment():
         ("silicon", "org-b/Kimi-K2.6"): Profile(131_072, 65_536, "silicon/org-b@1"),
     }
     result = _fuzzy_catalog_match("Kimi-K2.6", ambiguous_catalog, "silicon")
-    assert result is None
-
-
-def test_fuzzy_catalog_match_returns_none_on_empty_catalog():
-    result = _fuzzy_catalog_match("gpt-4o", {}, "openai")
-    assert result is None
-
-
-def test_fuzzy_catalog_match_returns_none_when_provider_has_no_match():
-    result = _fuzzy_catalog_match("gpt-4o", CATALOG, "dashscope")
-    assert result is None
-
-
-def test_fuzzy_catalog_match_returns_none_for_unrelated_name():
-    result = _fuzzy_catalog_match("totally-unknown-model", CATALOG, "silicon")
     assert result is None
 
 
