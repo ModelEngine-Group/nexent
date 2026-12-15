@@ -17,9 +17,6 @@ from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from starlette.background import BackgroundTask
 from management.utils.knowledge_permission import require_knowledge_base_edit_permission
-from contracts.errors.exceptions import AppException, FileTooLargeException, NotFoundException, QuotaExceededError, UnauthorizedError, UnsupportedFileTypeException
-from contracts.knowledge import ProcessParams
-from contracts.constants.constants import CONFIG_SERVICE_NAME
 from management.services.file.service import (
     check_file_access,
     delete_file_impl,

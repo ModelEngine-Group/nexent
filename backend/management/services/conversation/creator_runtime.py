@@ -2,7 +2,6 @@
 """Creator worker ownership and recoverable subscriptions, independent of HTTP."""
 
 import asyncio
-import json
 import logging
 import time
 import uuid

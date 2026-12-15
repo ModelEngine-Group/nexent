@@ -423,10 +423,9 @@ import jsonref
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.constants.environment import NEXENT_MCP_INTERNAL_TOKEN
 from contracts.errors.exceptions import MCPConnectionError
-from contracts.tool import ToolInfo, ToolSourceEnum
+from contracts.tool import ToolInfo
 from management.db.mcp.remote import get_mcp_authorization_token_by_name_and_url, get_mcp_custom_headers_by_name_and_url
 from fastmcp import Client
-from management.services.tool.common import logger
 from mcpadapt.smolagents_adapter import _sanitize_function_name
 
 

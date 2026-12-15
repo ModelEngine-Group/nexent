@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
 Volcano Engine TTS model implementation using proprietary protocol.
 """
@@ -8,7 +10,7 @@ import json
 import logging
 import uuid
 from dataclasses import dataclass
-from typing import Any, AsyncGenerator, Dict, Optional, Union
+from typing import AsyncGenerator, Dict, Optional, Union
 
 import websockets
 

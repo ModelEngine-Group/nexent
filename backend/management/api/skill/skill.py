@@ -22,14 +22,11 @@ from management.services.conversation.creation_history import (
     prepare_creation_history,
     persist_creation_stream,
 )
-from contracts.skill import InstallSkillsRequest, SkillCreateRequest, SkillInstanceInfoRequest, SkillUpdateRequest
+from contracts.skill import InstallSkillsRequest
 from management.services.permission.identity.session import get_current_user_id
-from management.services.agent.authorization import require_agent_draft_edit
-from management.services.monitor.audit import AUDIT_DETAIL_LIST_LIMIT, record_security_event
-from management.services.permission.asset_owner import can_view_skill
 from management.services.skill.service import SkillService, UnsupportedSkillFilePreview
 from management.services.skill.transfer import get_official_skills_with_status, install_skills_from_zip_for_tenant, update_skill_list
-from management.services.permission.identity.session import get_current_user_id, get_current_user_info
+from management.services.permission.identity.session import get_current_user_info
 from management.utils.managed_read import managed_read
 from permissions.resource_access import resource_read_tenant
 
@@ -644,7 +641,7 @@ async def get_skill_by_id(skill_id: int, authorization: Optional[str] = Header(N
         raise
     except SkillException as e:
         raise HTTPException(status_code=500, detail=str(e))
-    except Exception as e:
+    except Exception:
         logger.exception("Error getting skill by ID %s", skill_id)
         raise HTTPException(status_code=500, detail="Internal server error")
 
@@ -697,7 +694,7 @@ async def update_skill_by_id(
         raise HTTPException(status_code=400, detail=str(e))
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         logger.exception("Error updating skill by ID %s", skill_id)
         raise HTTPException(status_code=500, detail="Internal server error")
 

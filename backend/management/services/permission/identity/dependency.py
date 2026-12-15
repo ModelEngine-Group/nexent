@@ -15,7 +15,6 @@ from typing import Optional
 from fastapi import Header, Request
 
 from contracts.authentication import AuthenticatedIdentity, CredentialKind
-from contracts.constants.constants import NORTHBOUND_PATH_PREFIX
 from contracts.errors.exceptions import UnauthorizedError
 from management.utils.request_context import get_request_id
 

@@ -490,7 +490,6 @@ def get_current_user_info(
 
 def validate_token(token: str) -> Tuple[bool, Optional[Any]]:
     """Apply gateway identity policy and return the existing user response shape."""
-    from types import SimpleNamespace
 
     try:
         identity = _gateway_identity()

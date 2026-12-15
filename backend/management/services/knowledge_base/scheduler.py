@@ -6,8 +6,7 @@ auto-summary enabled and regenerates summaries as needed.
 """
 import logging
 import threading
-import time
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Optional
 
 from contracts.constants.constants import FREQUENCY_MAP, SCHEDULER_CHECK_INTERVAL_SECONDS

@@ -6,7 +6,6 @@ import json
 import logging
 import time
 from contextlib import aclosing
-from http import HTTPStatus
 from os.path import basename
 from typing import Any, Dict, List, Literal, Optional
 
@@ -24,11 +23,10 @@ from contracts.agentos import AgentResume
 from contracts.tool import ToolParamsRequest
 from management.db.knowledge_base.repository import get_knowledge_info_by_tenant_id
 from management.db.conversation.repository import get_conversation_list, get_conversation_messages
-from management.db.identity.token import get_latest_usage_metadata, log_token_usage
+from management.db.identity.token import log_token_usage
 from management.services.agent.management import get_agent_by_name_impl
 from management.services.agent.runtime_client import forward_agent_stop, forward_conversation_resume, forward_northbound_run
 from management.thread_management import config_thread_manager
-from infrastructure.agent_output.northbound import SSE_HEARTBEAT as _SSE_HEARTBEAT
 from infrastructure.agent_output.northbound import announce_chat_creation, finish_chat_response, with_sse_heartbeat
 from infrastructure.redis.run_state import runtime_state_service
 from management.services.agent.versions import list_published_agents_impl

@@ -1,5 +1,4 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import asyncio
 import logging
 from typing import Any, Dict, Optional
 
@@ -16,7 +15,7 @@ from nexent.core.models.ali_stt_model import AliSTTConfig, AliSTTModel
 from nexent.core.models.volc_tts_model import VolcTTSConfig, VolcTTSModel
 from nexent.core.models.ali_tts_model import AliTTSConfig, AliTTSModel
 
-from contracts.constants.constants import TEST_VOICE_PATH, TEST_PCM_PATH
+from contracts.constants.constants import TEST_PCM_PATH
 from contracts.errors.exceptions import VoiceServiceException, STTConnectionException, TTSConnectionException
 from infrastructure.rdb.model_records import get_model_records
 from infrastructure.rdb.model_bindings import get_bound_model

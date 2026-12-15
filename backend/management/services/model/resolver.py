@@ -118,8 +118,6 @@ def get_rerank_model(tenant_id: str, model_name: Optional[str] = None):
         return None
 
 from typing import Optional
-from management.db.model.repository import get_model_by_model_id
-from management.services.configuration.tenant.settings import tenant_config_manager
 
 
 
@@ -133,5 +131,3 @@ from management.services.configuration.tenant.settings import tenant_config_mana
 
 
 from typing import Optional
-from management.db.model.repository import get_model_by_model_id
-from management.services.configuration.tenant.settings import tenant_config_manager

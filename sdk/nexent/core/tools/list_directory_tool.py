@@ -1,7 +1,9 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 import logging
 import os
-from typing import Optional, List, Dict, Any
+from typing import List, Dict, Any
 from pydantic import Field
 from smolagents.tools import Tool
 

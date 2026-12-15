@@ -7,7 +7,6 @@ import ssl
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import Optional
-from pydantic import Field
 from smolagents.tools import Tool
 
 from ..utils.tools_common_message import ToolCategory

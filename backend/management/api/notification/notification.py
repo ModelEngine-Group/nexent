@@ -9,7 +9,6 @@ from typing import Annotated, Optional
 from fastapi import APIRouter, Body, Header, HTTPException, Query
 from starlette.responses import JSONResponse
 
-from contracts.errors.exceptions import NotFoundException, UnauthorizedError
 from management.services.notification.service import list_notifications, mark_notifications_read
 from management.services.permission.identity.session import get_current_user_id
 

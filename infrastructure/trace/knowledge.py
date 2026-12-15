@@ -10,7 +10,7 @@ import logging
 import os
 import time
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, Mapping, Optional
+from typing import Any, Dict, Iterator, Mapping
 
 logger = logging.getLogger(__name__)
 BYTES_PER_MB = 1024 * 1024

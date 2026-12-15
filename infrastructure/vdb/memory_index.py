@@ -3,9 +3,8 @@
 
 from __future__ import annotations
 
-import json
 import logging
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from nexent.memory.embedding_model import EmbeddingModelInfo
 from nexent.memory.models import MemoryLayer

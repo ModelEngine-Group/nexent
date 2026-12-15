@@ -2,16 +2,13 @@
 from contracts.conversation import CreateConversationShareRequest
 from contracts.errors.exceptions import FileTooLargeException, NotFoundException, UnsupportedFileTypeException, TokenExpiredError
 import logging
-from datetime import datetime
 from http import HTTPStatus
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Optional, Tuple
 
-from fastapi import APIRouter, Header, HTTPException, Path as PathParam, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from contracts.errors.exceptions import FileTooLargeException, NotFoundException, UnsupportedFileTypeException, TokenExpiredError
 from management.services.conversation.sharing import (
     create_share_snapshot_service,
     get_share_asset_service,

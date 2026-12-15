@@ -6,7 +6,7 @@ This adapter layer converts between A2A protocol format and internal Nexent agen
 """
 import logging
 from datetime import datetime, timezone
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from contracts.a2a import A2AExecutionContext
@@ -167,7 +167,6 @@ class A2AAgentAdapter:
         Returns:
             A2A Task response dict wrapped in {"task": {...}}.
         """
-        from datetime import datetime
 
         # Map internal status to A2A TASK_STATE format (handle both short and full format)
         state_map = {

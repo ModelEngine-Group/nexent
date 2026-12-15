@@ -1,6 +1,8 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 import logging
-from typing import Dict, List, Optional, Any
+from typing import Dict, Any
 import httpx
 from urllib.parse import urlencode
 

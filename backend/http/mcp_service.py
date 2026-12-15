@@ -4,7 +4,6 @@ import logging
 import re
 from contextlib import asynccontextmanager
 from copy import deepcopy
-from threading import Thread
 from threading import RLock
 from typing import Any, Callable, Dict, List, Optional
 

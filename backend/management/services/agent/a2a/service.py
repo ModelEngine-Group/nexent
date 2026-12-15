@@ -5,7 +5,6 @@ A2A Server Service.
 This service manages A2A Server endpoints - exposing local Nexent agents as A2A endpoints
 for external callers.
 """
-import asyncio
 import json
 import logging
 from dataclasses import dataclass
@@ -23,7 +22,6 @@ from infrastructure.agent_output.a2a import (
     extract_final_answer,
 )
 from infrastructure.rdb.client import get_db_session
-from contracts.a2a import A2AAgentCard, A2AAgentCapabilities, A2AAgentProvider
 from contracts.constants.environment import CONFIGURED_NORTHBOUND_EXTERNAL_URL
 from contracts.errors.exceptions import RuntimeUpstreamError
 from contracts.agent import AgentRequest
@@ -56,11 +54,6 @@ class TaskNotFoundError(A2AServerServiceError):
 
 class UnsupportedOperationError(A2AServerServiceError):
     """Raised when A2A operation is not supported (e.g., task already terminated)."""
-    pass
-
-
-class TaskNotFoundError(A2AServerServiceError):
-    """Raised when task is not found."""
     pass
 
 
@@ -304,7 +297,6 @@ class A2AServerService:
                 return {**current, "is_enabled": False}
 
         # Update card overrides without changing enabled state
-        from datetime import datetime, timezone
         with get_db_session() as session:
             from management.db.models import A2AServerAgent
             agent = session.query(A2AServerAgent).filter(
@@ -1003,7 +995,6 @@ class A2AServerService:
         Returns:
             Tuple of (tasks list, next_page_token or None).
         """
-        import base64
         tasks, next_token = a2a_agent_db.list_tasks_paginated(
             endpoint_id=endpoint_id,
             caller_user_id=user_id,

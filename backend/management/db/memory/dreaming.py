@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, List, Optional
 
-from sqlalchemy import func, text
+from sqlalchemy import text
 
 from infrastructure.rdb.client import get_db_session
 from management.db.models import (

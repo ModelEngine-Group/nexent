@@ -4,7 +4,6 @@
 import asyncio
 import json
 import re
-from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
 from contracts.errors.codes import ErrorCode

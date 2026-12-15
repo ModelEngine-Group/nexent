@@ -3,7 +3,6 @@
 """Read-only profile discovery for LLM onboarding from the pinned local catalog."""
 
 from functools import lru_cache
-import re
 
 from contracts.errors.exceptions import DuplicateError, ModelOutletConflictError, ModelOutletValidationError
 

@@ -10,7 +10,6 @@ import urllib.request
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlencode
 
-import jwt
 from pydantic import EmailStr, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
@@ -36,18 +35,15 @@ from contracts.constants.environment import (
 from contracts.errors.exceptions import (
     OAuthLinkError,
     OAuthProviderError,
-    TenantResourceLimitError,
 )
 from contracts.roles import (
     has_any_role,
     invitation_roles,
     primary_role,
-    roles_from_record,
 )
 from management.services.permission.identity.session import calculate_expires_at, generate_session_jwt
 from management.utils.account_passwords import hash_password
-from infrastructure.rdb.client import get_db_session
-from management.db.identity.account import create_account, get_account_by_email
+from management.db.identity.account import get_account_by_email
 from management.db.identity.oauth_account import (
     delete_oauth_account,
     get_oauth_account_by_provider,
@@ -65,12 +61,10 @@ from management.services.permission.asset_owner import require_asset_owner_enabl
 from management.services.permission.identity.authentication import (
     validate_password_strength,
 )
-from management.services.permission.identity.groups import add_user_to_groups
 from management.services.permission.identity.invitations import (
     check_invitation_available,
     get_invitation_by_code,
     is_invitation_enabled,
-    use_invitation_code,
 )
 from management.services.permission.identity.registration import (
     register_invited_account,

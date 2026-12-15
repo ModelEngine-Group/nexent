@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """HistoryProjector: projects conversation history from database into ContextItem instances."""
 
 import json
@@ -10,7 +12,6 @@ from nexent.monitor import (
     OPENINFERENCE_SPAN_KIND_CHAIN,
     OPENINFERENCE_SPAN_KIND_RETRIEVER,
     OPENINFERENCE_INPUT_VALUE,
-    OPENINFERENCE_OUTPUT_VALUE,
 )
 
 

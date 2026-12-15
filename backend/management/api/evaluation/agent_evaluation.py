@@ -3,11 +3,10 @@ from contracts.evaluation import CreateEvaluationRequest, AgentEvaluationTrialRu
 from contracts.constants.constants import _AUTH_REQUIRED_MSG, _UNKNOWN_ID
 import logging
 from http import HTTPStatus
-from typing import Any
 
 from fastapi import APIRouter, Body, Header, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, Field, StrictInt, TypeAdapter, ValidationError
+from pydantic import StrictInt, TypeAdapter, ValidationError
 
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (

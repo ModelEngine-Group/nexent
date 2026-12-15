@@ -10,7 +10,6 @@ from fastapi import APIRouter, Body, Header, HTTPException, Path
 from fastapi.responses import JSONResponse
 from pydantic import StrictBool
 
-from contracts.errors.exceptions import ConversationNotFoundError, TokenExpiredError, UnauthorizedError, ValidationError
 from management.services.conversation.pins import get_workbench_pins, update_workbench_pin
 from management.services.permission.identity.session import get_current_user_id
 

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
 Analyze Video Tool
 
@@ -14,7 +16,7 @@ from pydantic import Field
 from smolagents.tools import Tool
 
 from ...core.gateway.modality import VLMRequest
-from ...core.utils.observer import MessageObserver, ProcessType
+from ...core.utils.observer import MessageObserver
 from ..prompts import load_prompt
 from ...core.utils.tools_common_message import ToolCategory, ToolSign
 from ...multi_modal.load_save_object import LoadSaveObjectManager

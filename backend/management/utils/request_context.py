@@ -3,7 +3,6 @@
 
 import logging
 from contracts.constants.constants import LANGUAGE
-from typing import Optional
 from fastapi import Request
 
 # ``get_request_id`` and ``get_client_ip`` are pure HTTP plumbing and the

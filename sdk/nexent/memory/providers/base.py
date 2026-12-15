@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Base protocols for external memory providers.
 
 This module defines the contracts that external memory providers must implement
@@ -11,7 +13,6 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
 
 from ..models import (
-    ExternalMemoryItem,
     MemoryIngestRequest,
     MemoryIngestResult,
     MemorySearchRequest,

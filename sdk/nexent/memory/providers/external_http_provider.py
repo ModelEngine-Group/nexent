@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """HTTP-based external memory provider.
 
 This module provides an HTTP client for interacting with external memory
@@ -25,7 +27,6 @@ from .retry import (
     execute_with_retry,
     NonRetryableProviderError,
     DegradableProviderError,
-    RetryableProviderError,
     ProviderError,
     ProviderErrorCode,
     ProviderErrorSeverity,

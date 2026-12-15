@@ -19,7 +19,6 @@ from infrastructure.nl2agent_tool_config import (
     SEARCH_INSTALLED_RESOURCES_NAME,
     SEARCH_UNINSTALLED_RESOURCES_NAME,
     VALIDATE_AGENT_GENERATION_COMPLETE_NAME,
-    create_nl2agent_mcp_tool_configs,
 )
 
 NL2AGENT_NAME = "nl2agent_main"

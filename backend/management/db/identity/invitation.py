@@ -5,7 +5,7 @@ Database operations for invitation code management
 
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import func, outerjoin
+from sqlalchemy import func
 
 from contracts.roles import invitation_roles
 from infrastructure.rdb.client import get_db_session

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Token estimation utilities.
 
 Provides tiktoken-accurate estimation when available, with a CJK-aware
@@ -6,7 +8,7 @@ heuristic fallback. Extracted from agent_context for reuse across core.
 
 from typing import Any, List, Optional, Union
 
-from smolagents.memory import ActionStep, AgentMemory, MemoryStep
+from smolagents.memory import AgentMemory, MemoryStep
 from smolagents.models import ChatMessage
 
 _tiktoken_available = False

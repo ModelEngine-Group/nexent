@@ -10,11 +10,9 @@ import logging
 from http import HTTPStatus
 from typing import Annotated, Optional
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Header, Query
 from fastapi.responses import JSONResponse
 
-from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException
 from management.services.knowledge_base.providers.ragflow import fetch_ragflow_datasets_impl
 
 router = APIRouter(prefix="/ragflow")

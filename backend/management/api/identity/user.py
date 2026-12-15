@@ -26,7 +26,6 @@ from management.services.permission.identity.session import (
     get_current_user_id,
 )
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.services.permission.identity.session import extract_session_id_from_authorization, get_current_user_context, get_current_user_id
 from management.services.monitor.audit import record_security_event
 from management.services.permission.identity.roles import assignable_roles
 from management.services.permission.identity.users import delete_user_and_cleanup, get_users_for_requester, update_user_for_requester

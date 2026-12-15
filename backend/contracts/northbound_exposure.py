@@ -14,7 +14,7 @@ Fields:
     auth           ``key`` (default) or ``public`` (anonymous, e.g. agent-card).
 """
 
-from typing import Any, Callable, Optional
+from typing import Any, Callable
 
 VALID_AUTH = ("key", "public")
 
