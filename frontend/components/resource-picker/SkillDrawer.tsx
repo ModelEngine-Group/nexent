@@ -20,8 +20,9 @@ import { useConfirmModal } from "@/hooks/useConfirmModal";
 import log from "@/lib/logger";
 import { ResourceCollection, ResourceItem } from "./ResourceItem";
 import { SkillConfigButton } from "./SkillConfigButton";
-import { fetchSkillInstances } from "@/services/agentConfigService";
-import type { Skill, SkillGroup, SkillParam } from "@/types/agentConfig";
+import { fetchSkillInstanceConfig, fetchSkillInstances } from "@/services/agentConfigService";
+import { pruneMailEdits } from "@/lib/mailConfig";
+import type { SharedSkillConfigEdits, Skill, SkillGroup, SkillParam } from "@/types/agentConfig";
 import SkillConfigModal from "@/components/skill-config/SkillConfigModal";
 
 import { useResourceTagFilter } from "@/hooks/useResourceTagFilter";
@@ -75,6 +76,7 @@ const hasMissingRequiredSkillConfig = (skill: Skill): boolean => {
   return (skill.config_schemas || []).some(
     (param) =>
       param.required &&
+      !param.configured &&
       isMissingRequiredValue(getEffectiveParamValue(param, configValues))
   );
 };
@@ -86,7 +88,7 @@ export interface SkillDrawerProps {
   open: boolean;
   onClose: () => void;
   selectedSkills: Skill[];
-  onConfirm: (skills: Skill[]) => void | Promise<void>;
+  onConfirm: (skills: Skill[], configEdits?: SharedSkillConfigEdits) => void | Promise<void>;
   groups?: SkillGroup[];
   onRefresh?: () => void;
   onEditSkill?: (skill: Skill) => void;
@@ -139,6 +141,9 @@ export function SkillDrawer({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [configSkill, setConfigSkill] = useState<Skill | null>(null);
+  const [sharedConfigEdits, setSharedConfigEdits] = useState<SharedSkillConfigEdits>({});
+  const configRequest = useRef(0);
+  const originalSharedConfig = useRef<Skill | null>(null);
   const [skillInstanceMap, setSkillInstanceMap] = useState<
     Record<string, Record<string, unknown>>
   >({});
@@ -154,8 +159,10 @@ export function SkillDrawer({
   useEffect(() => {
     if (open && !sessionOpen.current) {
       setDraftSkills(selectedSkills);
+      setSharedConfigEdits({});
       setConfirmError(undefined);
     }
+    if (!open) configRequest.current += 1;
     sessionOpen.current = open;
   }, [open, selectedSkills]);
 
@@ -298,6 +305,28 @@ export function SkillDrawer({
     };
   }, [currentAgentId, open]);
 
+  const showSkillConfig = useCallback(async (skill: Skill) => {
+    if (skill.config_source !== "tool" || !currentAgentId) {
+      configRequest.current += 1;
+      setConfigSkill(skill);
+      return;
+    }
+
+    const request = ++configRequest.current;
+    setConfirmError(undefined);
+    try {
+      const config = await fetchSkillInstanceConfig(skill.skill_id, currentAgentId);
+      if (request !== configRequest.current) return;
+      const original = { ...skill, ...config };
+      originalSharedConfig.current = original;
+      setConfigSkill(withEffectiveSkillConfig(original, sharedConfigEdits[skill.skill_id]));
+    } catch {
+      if (request === configRequest.current) {
+        setConfirmError(t("nl2agent.resourceBinding.loadExistingConfigFailed"));
+      }
+    }
+  }, [currentAgentId, sharedConfigEdits, t]);
+
   const toggleSkill = useCallback(
     (skill: Skill) => {
       if (isReadOnly) return;
@@ -326,13 +355,13 @@ export function SkillDrawer({
         requiresSkillConfigOnSelection(configuredSkill) ||
         hasMissingRequiredSkillConfig(configuredSkill)
       ) {
-        setConfigSkill(configuredSkill);
+        void showSkillConfig(configuredSkill);
         return;
       }
 
       setDraftSkills((current) => [...current, configuredSkill]);
     },
-    [isReadOnly, skillInstanceMap, draftSkills]
+    [isReadOnly, skillInstanceMap, draftSkills, showSkillConfig]
   );
 
   const removeSkill = useCallback(
@@ -400,14 +429,36 @@ export function SkillDrawer({
   const openSkillConfig = useCallback(
     (skill: Skill, event: React.MouseEvent<HTMLButtonElement>) => {
       event.stopPropagation();
-      setConfigSkill(
+      void showSkillConfig(
         withEffectiveSkillConfig(skill, skillInstanceMap[skill.skill_id])
       );
     },
-    [skillInstanceMap]
+    [showSkillConfig, skillInstanceMap]
   );
 
   const saveSkillConfig = useCallback((skill: Skill, params: SkillParam[]) => {
+    const original = originalSharedConfig.current;
+    if (skill.config_source === "tool" && original?.skill_id === skill.skill_id) {
+      setSharedConfigEdits((current) => {
+        const edits = { ...current[skill.skill_id] };
+        for (const param of params) {
+          if (!param.changed) continue;
+          const originalField = original.config_schemas?.find((field) => field.name === param.name);
+          const originalValue = original.config_values && Object.hasOwn(original.config_values, param.name)
+            ? original.config_values[param.name]
+            : originalField?.value;
+          if (JSON.stringify(param.value) === JSON.stringify(originalValue)) delete edits[param.name];
+          else edits[param.name] = param.value;
+        }
+        const values = Object.fromEntries(params.map(({ name, value }) => [name, value]));
+        return { ...current, [skill.skill_id]: pruneMailEdits(edits, values) };
+      });
+      setDraftSkills((current) => current.some((item) => item.skill_id === skill.skill_id)
+        ? current
+        : [...current, original]);
+      return;
+    }
+
     const configValues = Object.fromEntries(
       params.map((param) => [param.name, param.value])
     );
@@ -435,6 +486,10 @@ export function SkillDrawer({
 
   const onCloseDialog = useCallback(() => {
     removalEpoch.current += 1;
+    configRequest.current += 1;
+    originalSharedConfig.current = null;
+    setConfigSkill(null);
+    setSharedConfigEdits({});
     setSearch("");
     setActiveTab("");
     setPage(1);
@@ -447,7 +502,11 @@ export function SkillDrawer({
     setSaving(true);
     setConfirmError(undefined);
     try {
-      await onConfirm(draftSkills);
+      if (Object.keys(sharedConfigEdits).length > 0) {
+        await onConfirm(draftSkills, sharedConfigEdits);
+      } else {
+        await onConfirm(draftSkills);
+      }
       onCloseDialog();
     } catch (error) {
       setConfirmError(
