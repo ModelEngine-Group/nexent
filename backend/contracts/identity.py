@@ -278,6 +278,25 @@ class GroupBatchDeleteRequest(BaseModel):
     group_ids: List[int] = Field(
         ..., min_length=1, description="Group IDs to delete; whole active subtrees are removed"
     )
+    expected_group_ids: Optional[List[int]] = Field(
+        None,
+        description="Optional confirmed deletion scope (whole subtree, roots included); "
+        "when provided and it differs from the collected targets the delete is refused",
+    )
+    expected_member_binding_count: Optional[int] = Field(
+        None,
+        ge=0,
+        description="Optional confirmed member binding count; when provided and it differs "
+        "from the actual count the delete is refused",
+    )
+
+
+class GroupDeleteImpactRequest(BaseModel):
+    """Request model for previewing the cascade impact of deleting several groups"""
+
+    group_ids: List[int] = Field(
+        ..., min_length=1, description="Group IDs to preview; whole active subtrees are counted"
+    )
 
 
 class GroupBatchMoveRequest(BaseModel):
