@@ -173,7 +173,7 @@ export const PROVIDER_LINKS: Record<string, string> = {
   google: "https://ai.google.dev/gemini-api/docs/openai",
   mistral: "https://docs.mistral.ai/",
   xai: "https://docs.x.ai/",
-  atlascloud: "https://www.atlascloud.ai/",
+  atlascloud: "https://www.atlascloud.ai/?utm_source=github&utm_medium=link&utm_campaign=nexent",
 };
 
 // User role constants
