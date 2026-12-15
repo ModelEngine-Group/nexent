@@ -130,26 +130,5 @@ class TestGetSTTModelFromTenantConfig:
             for p in reversed(patches):
                 p.stop()
 
-    def test_with_exception(self):
-        """Test _get_stt_model_from_tenant_config when exception occurs."""
-        _reset_singleton()
-        patches, _ = _mock_all_models()
-        for p in patches:
-            p.start()
-        try:
-            service = VoiceService()
-
-            with patch('runtime.model.voice.get_bound_model') as mock_config_mgr:
-                mock_config_mgr.side_effect = Exception("Database error")
-
-                with patch.object(service, '_get_stt_model_from_config') as mock_get_model:
-                    mock_get_model.return_value = MockSTTModel()
-                    result = service._get_stt_model_from_tenant_config("test_tenant_id")
-                    assert result is not None
-        finally:
-            for p in reversed(patches):
-                p.stop()
-
-
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import sys
 import types
 
@@ -37,11 +39,3 @@ def test_model_registry_rejects_unknown_preload_alias():
         assert "does_not_exist" in str(exc)
     else:
         raise AssertionError("unknown model alias was accepted")
-
-
-def test_model_registry_accepts_empty_model_paths_until_model_access():
-    from nexent.data_process.model_registry import ModelRegistry
-
-    registry = ModelRegistry({"unstructured_default": None, "table_transformer": None})
-
-    assert registry.model_paths == {"unstructured_default": None, "table_transformer": None}

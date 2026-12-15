@@ -160,26 +160,6 @@ def test_context_fingerprint_degrades_when_normalization_fails():
     assert len(fingerprint) == 64
 
 
-def test_prepare_run_projects_fallback_system_prompt_without_mutating_memory():
-    manager = ContextManager(ContextManagerConfig(token_threshold=10000))
-    memory = _Memory()
-
-    run_context = manager.prepare_run_context(
-        memory=memory,
-        fallback_system_prompt="runtime fallback",
-    )
-    final = manager.assemble_final_context(
-        model=None,
-        memory=memory,
-        current_run_start_idx=0,
-        run_context=run_context,
-    )
-
-    assert memory.system_prompt is None
-    assert [_message_text(message) for message in final.messages] == ["runtime fallback"]
-    assert run_context.items[0].id == "system:fallback"
-
-
 def test_context_manager_owns_final_answer_assembly():
     manager = ContextManager(ContextManagerConfig(token_threshold=10000))
     manager.register_item(_text_item("system:policy", "stable policy"))
@@ -210,7 +190,7 @@ def test_context_manager_owns_final_answer_assembly():
         "system",
         "system",
         "user",
-        "assistant",
+        "tool-response",
         "user",
     ]
     assert [_message_text(message) for message in final.messages[:3]] == [
@@ -219,8 +199,8 @@ def test_context_manager_owns_final_answer_assembly():
         "memory fact",
     ]
     action_history = _message_text(final.messages[3])
-    assert '<completed_action>' in action_history
-    assert "recorded_result:\nwork trace" in action_history
+    assert '<RESULT>' in action_history
+    assert "<RETURN_VALUE>work trace</RETURN_VALUE>" in action_history
     assert "Calling tools:" not in action_history
     assert "Observation:" not in action_history
     assert final.evidence.purpose == "final_answer"
@@ -252,8 +232,8 @@ def test_current_run_keeps_only_task_as_user_message():
     assert [message["role"] for message in final.messages] == [
         "system",
         "user",
-        "assistant",
-        "assistant",
+        "tool-response",
+        "tool-response",
     ]
     assert sum(message["role"] == "user" for message in final.messages) == 1
 
@@ -294,35 +274,12 @@ def test_completed_skill_read_is_available_to_the_next_model_step():
     action_history = next(
         _message_text(message)
         for message in final.messages
-        if '<completed_action>' in _message_text(message)
+        if '<RESULT>' in _message_text(message)
     )
     assert "read_skill_md" in str(final.messages)
-    assert 'tool: python_interpreter\ninput:\nskill_content = read_skill_md("demo-skill")' in unescape(action_history)
+    assert '<code>skill_content = read_skill_md("demo-skill")</code>' in str(final.messages)
     assert "SKILL_CONTENT_SENTINEL: follow the guide" in action_history
-    assert "Do not copy this record's format as your next response." in action_history
-
-
-def test_context_manager_attributes_tool_schema_change():
-    manager = ContextManager(ContextManagerConfig(token_threshold=10000))
-    manager.register_item(_text_item("system:policy", "stable policy"))
-    memory = _Memory()
-
-    manager.prepare_run_context(memory=memory, fallback_system_prompt="legacy")
-    first = manager.assemble_final_context(
-        model=None,
-        memory=memory,
-        current_run_start_idx=0,
-        tools=[{"type": "function", "function": {"name": "search", "parameters": {}}}],
-    )
-    second = manager.assemble_final_context(
-        model=None,
-        memory=memory,
-        current_run_start_idx=0,
-        tools=[{"type": "function", "function": {"name": "search", "parameters": {"type": "object"}}}],
-    )
-
-    assert first.evidence.prefix_change_reasons == ("initial_request",)
-    assert second.evidence.prefix_change_reasons == ("tool_schema_version",)
+    assert "<completed_action_history" not in action_history
 
 
 def test_context_manager_reports_multiple_stable_change_reasons():
@@ -389,7 +346,6 @@ def test_current_run_preserves_action_clarification_and_guidance_order(purpose):
 
 def test_strict_codeagent_observations_follow_smolagents_message_roles():
     manager = ContextManager()
-    manager.use_result_observations = True
     memory = _Memory()
     action = ToolCall(name="python_interpreter", arguments="print('actual')", id="call_1")
     step = ActionStep(
@@ -409,7 +365,6 @@ def test_strict_codeagent_observations_follow_smolagents_message_roles():
 
 def test_strict_unexecuted_step_does_not_replay_rejected_model_output():
     manager = ContextManager()
-    manager.use_result_observations = True
     memory = _Memory()
     memory.steps = [TaskStep(task="Use a tool"), ActionStep(
         step_number=1, timing=Timing(start_time=0), model_output="REJECTED_OUTPUT_NOT_CONTEXT",

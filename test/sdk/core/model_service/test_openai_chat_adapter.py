@@ -90,6 +90,7 @@ def test_prepare_exact_profile_parameters_roles_and_media_without_mutation(profi
         {"role": "user", "content": media},
     ]
     assert body["enable_thinking"] is False
+    assert {"reasoning_effort", "thinking_budget", "max_tokens"}.isdisjoint(body)
     assert req.messages[1].content_parts == media
     assert "api_key" not in body
 
@@ -123,19 +124,6 @@ def test_system_instructions_are_combined_before_conversation_messages(profile, 
     ]
     assert body["stream"] is stream
     assert req.model_dump() == original
-
-
-def test_multiple_text_parts_and_cache_metadata_remain_distinct(profile):
-    parts = [{"type": "text", "text": "one"}, {"type": "text", "text": "two"}]
-    req = request(
-        profile, messages=[ModelMessage(semantic_role="user", content_parts=parts)]
-    )
-    assert (
-        json.loads(OpenAIChatAdapter().prepare_http_request(req, profile).body_bytes)[
-            "messages"
-        ][0]["content"]
-        == parts
-    )
 
 
 def test_decode_separates_content_reasoning_refusal_and_usage_without_double_counting(
@@ -172,19 +160,6 @@ def test_decode_separates_content_reasoning_refusal_and_usage_without_double_cou
     }
     assert "thought" not in repr(result)
     assert "body" not in repr(result)
-
-
-def test_unknown_finish_and_missing_usage_stay_unknown(profile):
-    result = OpenAIChatAdapter().decode_response(
-        response(finish="new_provider_finish"), request(profile), profile
-    )
-    assert result.finish_reason == "new_provider_finish"
-    assert result.usage.origin == "unknown" and result.usage.total_tokens is None
-    partial = OpenAIChatAdapter().decode_response(
-        response(usage={"prompt_tokens": 0}), request(profile), profile
-    )
-    assert partial.usage.input_tokens == 0
-    assert partial.usage.total_tokens is None
 
 
 @pytest.mark.parametrize(

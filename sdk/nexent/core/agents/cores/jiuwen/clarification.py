@@ -41,6 +41,7 @@ _FORM_FIELDS = frozenset(
     {"questions", "id", "type", "title", "required", "options", "allow_other", "placeholder", "creation_request", "label"}
 )
 _FORM_REASONS = {
+    "clarification_text_has_choices": "clarification_text_has_choices",
     "clarification_too_few_choices": "clarification_too_few_choices",
     "clarification_duplicate_option_id": "clarification_duplicate_ids",
     "clarification_duplicate_question_id": "clarification_duplicate_ids",

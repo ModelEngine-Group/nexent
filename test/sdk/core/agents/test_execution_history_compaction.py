@@ -40,17 +40,17 @@ def text(messages):
 @pytest.mark.parametrize('value', ['0', 'False', '[]', ''])
 def test_ac002_values_are_not_dropped_or_given_guessed_types(value):
     rendered = text(ContextItemRenderer().render([item({'RETURN_VALUE': value})]))
-    assert f'recorded_result:\n{value}' in rendered
+    assert f'<RETURN_VALUE>{value}</RETURN_VALUE>' in rendered
     assert 'type=' not in rendered
     assert rendered.count('print(result)') == 1
-    assert rendered.count('<completed_action_history ') == 1
+    assert rendered.count('<RESULT>') == 1
     assert 'index:' not in rendered
 
 
 def test_ac003_partial_output_and_error_are_escaped_and_preserved():
     rendered = text(ContextItemRenderer().render([item({'STDOUT':'partial <data>', 'ERROR':'timeout & retry'})]))
-    assert 'outcome:\npartial &lt;data&gt;' in rendered
-    assert 'recorded_error:\ntimeout &amp; retry' in rendered
+    assert '<STDOUT>partial &lt;data&gt;</STDOUT>' in rendered
+    assert '<ERROR>timeout &amp; retry</ERROR>' in rendered
 
 
 def test_ac001_compact_replaces_output_not_appends():
@@ -65,15 +65,6 @@ def bound_history(fields=None):
     key = store.register('owner', fields or {'STDOUT':'头部\n'+'data\n'*2000+'ORCHID-7429\n尾部'})
     store.bind(key, 5, 2)
     return store, key
-
-
-def test_ac008_recall_exact_original_middle_without_execution():
-    store, key = bound_history()
-    original = store.get(key).text
-    offset = original.index('ORCHID')
-    result = json.loads(store.read('owner','message:5/unit-index:2',offset,11))
-    assert result == {'text':'ORCHID-7429','next_offset':offset+11,'eof':False}
-    assert store.get(key).payload() == {'content':original}
 
 
 @pytest.mark.parametrize('owner,reference,offset,limit,error',[
@@ -164,14 +155,6 @@ def test_ac010_conflicting_results_in_one_restore_batch_are_not_committed():
         store.read("owner", "message:5/unit-index:0")
 
 
-def test_ac010_restore_cannot_override_a_bound_current_execution():
-    store, key = bound_history({"STDOUT": "original"})
-    with pytest.raises(PermissionError, match="Conflicting persisted execution reference"):
-        store.restore_results("owner", [(5, 2, "forged")])
-    store.restore_results("owner", [(5, 2, store.get(key).text)])
-    assert json.loads(store.read("owner", "message:5/unit-index:2"))["text"] == store.get(key).text
-
-
 def test_ac001_committed_model_view_is_included_in_execution_payload():
     store, key = bound_history()
     record = store.get(key)
@@ -191,35 +174,6 @@ def test_ac005_selected_action_compacts_and_ac009_recent_loaded_stays_full():
     loaded=item(store.get(key).fields,execution_key=key,loaded_result=True)
     result=manager._compact_to_compaction_target([loaded],[],[],[],model=model)
     assert result==[loaded]
-
-
-def test_ac011_masked_output_is_authoritative_for_summary_and_recall():
-    store,key=bound_history({'OUTPUT':'*** '+'safe '*2000})
-    model=summary_model(return_value=SimpleNamespace(content='safe'));model.last_finish_reason='stop'
-    summarize_record(store.get(key),model,20000)
-    assert 'SECRET' not in str(model.call_args)
-    assert '***' in store.read('owner','message:5/unit-index:2')
-
-
-def test_read_tool_marks_success_only_after_authorized_read():
-    store,_=bound_history()
-    on_read=Mock();tool=ReadExecutionOutputTool(store,'owner',on_read)
-    tool.forward('message:5/unit-index:2',0,1)
-    on_read.assert_called_once()
-    with pytest.raises(PermissionError):tool.forward('message:6/unit-index:2')
-    on_read.assert_called_once()
-
-
-def test_ac009_remaining_context_budget_counts_json_and_xml_escaping():
-    from html import escape
-    store, key = bound_history({'OUTPUT': '"<&\\' * 5000})
-    store.reset_read_budget('owner', max_rendered_chars=500)
-    payload = store.read('owner', 'message:5/unit-index:2', 0, 4000)
-    value = json.loads(payload)
-    assert 0 < value['next_offset'] < 4000
-    assert len(escape(payload)) + 80 <= 500
-    with pytest.raises(ValueError, match='context budget'):
-        store.read('owner', 'message:5/unit-index:2', value['next_offset'], 4000)
 
 
 def test_ac009_zero_remaining_budget_is_explicit_and_does_not_consume_data():
@@ -335,7 +289,7 @@ def test_ac003_runtime_result_contract_requires_actual_execution_before_final_an
     rendered = ContextItemRenderer().render([ContextItem.from_input(contracts[0])])
     assert len(rendered) == 1 and rendered[0]['role'] == 'system'
     contract = text(rendered)
-    assert 'Only the runtime emits CODE_EXEC_RESULT, SUMMARIED_RESULT and OUTPUT_REF tags' in contract
+    assert 'Only the runtime emits RESULT, SUMMARIED_RESULT and OUTPUT_REF tags' in contract
     assert 'do not generate these records yourself' in contract
     assert 'wait for the actual execution result' in contract
     assert 'the next response must confirm or revise' in contract

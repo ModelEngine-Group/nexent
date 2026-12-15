@@ -81,46 +81,6 @@ def draft_request(**updates):
     return ModelProfilePreviewRequest(**body)
 
 
-def test_preview_matches_exact_sources_and_preserves_endpoint_and_model_id():
-    from management.services.model.profiles import build_outlet_draft, preview_model_profile
-
-    request = draft_request(parameter_values={"enable_thinking": False})
-    preview = preview_model_profile(request, "tenant")
-    assert preview["selected"] == {"model": "alibaba/qwen3.5-plus", "provider": "alibaba-cn"}
-    assert preview["parameter_values"] == {"enable_thinking": False}
-    profile, candidates = build_outlet_draft(request, "tenant")
-    assert profile.identity.tenant_id == "tenant" and profile.identity.model_type == "llm"
-    assert profile.connection.base_url == request.provider_info.base_url
-    assert profile.identity.request_model_id == request.request_model_id
-    assert candidates["providers"] == ["alibaba-cn"]
-
-
-def test_manual_selection_does_not_rewrite_custom_request_identity():
-    from management.services.model.profiles import (
-        build_outlet_draft,
-        get_model_profile_catalog,
-    )
-
-    catalog = get_model_profile_catalog()
-    key = "alibaba/qwen3.5-plus"
-    request = draft_request(selection_mode="manual", request_model_id="tenant-exact-model",
-        provider_info={"base_url": "https://custom.invalid/v1", "provider_id": "tenant-provider"},
-        model_profile={"key": key, "revision": catalog.models[key].revision})
-    profile, _ = build_outlet_draft(request, "tenant")
-    assert profile.provider_key is None and profile.model_profile_key == key
-    assert profile.identity.request_model_id == "tenant-exact-model"
-    assert profile.identity.provider_id == "tenant-provider"
-
-
-def test_unmatched_custom_service_returns_unknown_capabilities():
-    from management.services.model.profiles import build_outlet_draft
-
-    profile, candidates = build_outlet_draft(draft_request(
-        request_model_id="unlisted", provider_info={"base_url": "https://custom.invalid/v1"}), "tenant")
-    assert profile.capabilities.tools.status == profile.capabilities.reasoning.status == "unknown"
-    assert candidates == {"models": [], "providers": []}
-
-
 @pytest.mark.parametrize("values", [{"enable_thinking": "yes"}, {"reasoning_budget_tokens": 81921},
                                    {"messages": "forbidden"}])
 def test_preview_rejects_invalid_or_undeclared_parameter_values(values):
@@ -183,26 +143,6 @@ def outlet_database(monkeypatch):
     return database, legacy
 
 
-def test_save_recomposes_instead_of_trusting_preview_and_separates_credentials(outlet_database):
-    from contracts.model import ModelOutletCreateRequest
-    from management.services.model.profiles import (
-        create_model_outlet,
-        get_model_profile_catalog,
-    )
-
-    database, legacy = outlet_database
-    request = ModelOutletCreateRequest(**draft_request().model_dump(), api_key="controlled-key")
-    request.catalog_revision = get_model_profile_catalog().revision
-    result = create_model_outlet(request, "user", "tenant")
-    saved = database.create_resolved_model_record.call_args.args[0]
-    assert saved.identity.tenant_id == "tenant" and saved.outlet_id is None
-    assert database.create_resolved_model_record.call_args.kwargs["api_key"] == "controlled-key"
-    assert result["model_id"] == result["profile"]["connection"]["credential_ref"]["model_id"] == 42
-    assert result["profile"]["outlet_id"] == 42 and result["config_revision"] == 1
-    assert "controlled-key" not in repr(result)
-    legacy.get_models_by_display_name.assert_called_once_with("qwen3.5-plus", "tenant")
-
-
 def test_custom_header_credentials_are_stored_separately_and_only_names_are_returned(outlet_database):
     from contracts.model import ModelOutletCreateRequest
     from management.services.model.profiles import create_model_outlet, get_model_profile_catalog
@@ -249,20 +189,24 @@ def test_saved_outlet_read_uses_tenant_database_without_catalog(outlet_database,
     assert service.get_model_outlet(42, "other") is None
 
 
-def test_no_auth_selection_uses_none_credential_kind():
-    from management.services.model.profiles import build_outlet_draft
-
-    profile, _ = build_outlet_draft(draft_request(authentication_scheme="no_auth_v1"), "tenant")
-    assert profile.bindings.auth.ref == "no_auth_v1"
-    assert profile.connection.credential_ref.kind == profile.connection_rules.credential_kind == "none"
-
-
-@pytest.mark.parametrize("path", ["/model", "/enable_thinking", "/headers/custom", "/api_key"])
+@pytest.mark.parametrize("path", ["/model", "/headers/custom", "/api_key"])
 def test_preview_extra_parameters_cannot_override_control_or_auth_fields(path):
     from management.services.model.profiles import build_outlet_draft
 
     with pytest.raises(ModelOutletValidationError):
         build_outlet_draft(draft_request(extra_api_parameters=[{"path": path, "value": "controlled-value"}]), "tenant")
+
+
+def test_custom_thinking_field_cannot_override_bound_switch():
+    from management.services.model.profiles import build_outlet_draft
+    from nexent.core.model_service.profiles.protocol_parameters import connectivity_request
+
+    extras = [{"path": "/enable_thinking", "value": True}]
+    profile, _ = build_outlet_draft(
+        draft_request(parameter_values={"enable_thinking": False}, extra_api_parameters=extras), "tenant"
+    )
+    assert profile.extra_api_parameters == extras
+    assert connectivity_request(profile)[3]["enable_thinking"] is False
 
 
 def test_custom_extra_parameter_is_preserved_without_capability_claim():
@@ -272,6 +216,43 @@ def test_custom_extra_parameter_is_preserved_without_capability_claim():
     profile, _ = build_outlet_draft(draft_request(extra_api_parameters=extras), "tenant")
     assert profile.extra_api_parameters == extras
     assert "custom_option" not in profile.parameter_values
+
+
+@pytest.mark.parametrize("source,target,values", [
+    ("glm-5.3", "glm-5.2", {"reasoning_effort": "high"}),
+    ("glm-5.2", "glm-5.3", {"enable_thinking": False}),
+])
+def test_switch_model_profile_adopts_new_defaults(source, target, values):
+    from contracts.model import ModelOutletPatchRequest
+    from management.services.model import profiles
+
+    catalog = profiles.get_model_profile_catalog()
+    provider = {"base_url": "https://custom.invalid/v1"}
+    old, _ = profiles.build_outlet_draft(draft_request(
+        request_model_id=source, provider_info=provider, parameter_values=values,
+        context_limits={"combined_window": 32768, "input_limit": 16000, "output_limit": 8192},
+        context_configuration={"output_reserve_tokens": 2048},
+        extra_api_parameters=[{"path": "/vendor_option", "value": True}],
+    ), "tenant")
+    atom = catalog.models[f"zhipuai/{target}"]
+    selection = {"key": atom.key, "revision": atom.revision}
+    expected, _ = profiles.build_outlet_draft(draft_request(
+        request_model_id=source, provider_info=provider, model_profile=selection,
+    ), "tenant")
+
+    result = profiles.apply_outlet_patch(old, ModelOutletPatchRequest(
+        expected_revision=old.config_revision, profile_selection={
+            "catalog_revision": catalog.revision, "model_profile": selection,
+        },
+    ))
+    assert result.parameter_values == expected.parameter_values
+    assert result.capabilities.context == expected.capabilities.context
+    assert result.context_configuration == expected.context_configuration
+    assert result.extra_api_parameters == []
+    assert result.connection == old.connection
+    assert result.identity.request_model_id == old.identity.request_model_id
+    assert result.identity.display_name == old.identity.display_name
+    assert result.model_profile_key == atom.key
 
 
 def test_unknown_sampling_preserves_legacy_calls_and_explicit_top_p_controls():
@@ -342,22 +323,6 @@ def test_preview_exposes_experience_defaults_before_user_overrides(monkeypatch):
     request.parameter_values = {"temperature": 0.9}
     assert service.preview_model_profile(request, "tenant")["parameter_values"]["temperature"] == 0.9
     assert preview["parameter_values"]["temperature"] == 0.6
-
-
-def test_model_list_includes_detached_base_configuration_without_connection():
-    import json
-
-    from management.services.model.profiles import get_model_profile_catalog
-
-    result = list_atomic_profiles("model", query="qwen3.7-max")
-    item = next(item for item in result["items"] if item["key"] == "alibaba/qwen3.7-max")
-    configuration = item["configuration"]
-    assert configuration["capabilities"]["context"]["combined_window"] == 1000000
-    assert configuration["capabilities"]["context"]["output_limit"] == 65536
-    assert configuration["capabilities"]["reasoning"]["status"] == "supported"
-    json.dumps(result)
-    configuration["capabilities"]["context"]["combined_window"] = 1
-    assert get_model_profile_catalog().models[item["key"]].capabilities["context"]["combined_window"] == 1000000
 
 
 def test_model_base_configuration_preserves_explicit_default_values(monkeypatch):

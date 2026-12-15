@@ -22,6 +22,7 @@ from contracts.conversation import (
     MESSAGE_ANNOTATIONS_UNIT_TYPE,
     MessageRequest,
     MessageUnit,
+    encode_history_cursor,
     normalize_message_annotations,
     parse_message_annotation_unit,
 )
@@ -439,6 +440,7 @@ def branch_conversation_service(
     user_id: str,
     source_message_id: Optional[int] = None,
     answer_index: Optional[int] = None,
+    first_user_message_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Branch a conversation into a new one up to and including the given turn
@@ -464,6 +466,8 @@ def branch_conversation_service(
             target["source_message_id"] = source_message_id
         if answer_index is not None:
             target["answer_index"] = answer_index
+        if first_user_message_id is not None:
+            target["first_user_message_id"] = first_user_message_id
         conversation_data = branch_conversation(
             conversation_id, turn_index, user_id=user_id, **target
         )
@@ -667,6 +671,11 @@ def update_conversation_knowledge_scope_service(
                 "disabled": resolved.aidp_disabled,
                 "kds_ids": resolved.aidp_kds_ids,
                 "display_names": resolved.aidp_display_names,
+                **(
+                    {"metadata_filter": resolved.aidp_metadata_filter}
+                    if resolved.aidp_metadata_filter.get("enabled")
+                    else {}
+                ),
             },
         }
     elif knowledge_scope is not None:
@@ -835,7 +844,16 @@ def _build_streaming_message(message_records: List[Dict[str, Any]]) -> Optional[
     return None
 
 
-def get_conversation_history_service(conversation_id: int, user_id: str) -> List[Dict[str, Any]]:
+def get_conversation_history_service(
+    conversation_id: int,
+    user_id: str,
+    *,
+    turn_limit: int | None = None,
+    before_turn: int | None = None,
+    after_turn: int | None = None,
+    assistant_message_id: int | None = None,
+    around_message_id: int | None = None,
+) -> List[Dict[str, Any]]:
     """
     Get complete history of specified conversation
 
@@ -848,7 +866,16 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
     """
     try:
         # Get original conversation history data
-        history_data = get_conversation_history(conversation_id, user_id)
+        scope = {}
+        if turn_limit is not None:
+            scope.update(turn_limit=turn_limit, before_turn=before_turn)
+        if after_turn is not None:
+            scope["after_turn"] = after_turn
+        if assistant_message_id is not None:
+            scope["assistant_message_id"] = assistant_message_id
+        if around_message_id is not None:
+            scope["around_message_id"] = around_message_id
+        history_data = get_conversation_history(conversation_id, user_id, **scope)
 
         if not history_data:
             logging.debug(
@@ -963,10 +990,22 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                     message_content, message_units
                 )
                 processed_units = []
+                turn_metrics = None
                 for unit in message_units:
                     unit_id = unit.get('unit_id')
                     unit_type = unit.get('unit_type')
+                    if unit_type == 'history_summary_pending':
+                        continue
                     unit_content = unit.get('unit_content')
+
+                    if unit_type == "turn_metrics_pending":
+                        continue
+                    if unit_type == "turn_metrics":
+                        try:
+                            turn_metrics = json.loads(unit_content)
+                        except (TypeError, ValueError):
+                            logger.warning("Invalid turn metrics unit_id=%s", unit_id)
+                        continue
 
                     if unit_type == 'history_summary':
                         try:
@@ -978,6 +1017,9 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                                 "Skipping invalid history summary unit_id=%s",
                                 unit_id,
                             )
+                            continue
+                        if summary_payload.get("trigger") in {"deferred_completed_turn", "provider_overflow_recovery"}:
+                            # The adopting reply owns the visible history_summary_display unit.
                             continue
                         if covered_message_id != int(message_id):
                             logger.warning(
@@ -1045,6 +1087,9 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                     'opinion_flag': msg['opinion_flag']
                 }
 
+                if isinstance(turn_metrics, dict):
+                    message_item["turn_metrics"] = turn_metrics
+
                 # Add minio_files field (if any, e.g., skill-generated attachments)
                 if 'minio_files' in msg and msg['minio_files']:
                     message_item['minio_files'] = msg['minio_files']
@@ -1102,6 +1147,16 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
         streaming_message = _build_streaming_message(history_data['message_records'])
         if streaming_message:
             formatted_history['streaming_message'] = streaming_message
+        if around_message_id is not None or (turn_limit is not None and after_turn is None):
+            next_turn = history_data.get("next_before_turn")
+            formatted_history["next_cursor"] = (
+                encode_history_cursor(conversation_id, next_turn) if next_turn is not None else None
+            )
+        if around_message_id is not None or after_turn is not None:
+            next_turn = history_data.get("next_after_turn")
+            formatted_history["newer_cursor"] = (
+                encode_history_cursor(conversation_id, next_turn) if next_turn is not None else None
+            )
 
         return [formatted_history]
 

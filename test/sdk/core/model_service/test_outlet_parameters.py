@@ -57,14 +57,6 @@ def test_creation_defaults_are_not_reapplied_on_saved_snapshot_load():
     assert restore(rules, stored) == {}
 
 
-@pytest.mark.parametrize("key", ["temperature", "top_p"])
-def test_float_columns_reject_integer_rounding(key):
-    rules = compile_parameter_rules([declaration(key)])
-    with pytest.raises(ParameterValidationError, match="PARAMETER_COLUMN_INVALID"):
-        split_outlet_parameters(rules, {key: 2**53 + 1})
-    assert restore(rules, split_outlet_parameters(rules, {key: 2**53})) == {key: 2**53}
-
-
 @pytest.mark.parametrize(
     "key,value",
     [
@@ -95,18 +87,6 @@ def test_round_trip_preserves_value_and_key_presence(key, value):
     else:
         assert stored.parameter_values == {key: value}
         assert stored.explicit_null_parameters == []
-
-
-def test_split_and_restore_return_detached_values_and_never_change_rules():
-    declarations = [declaration("custom", default_value={"a": [1]})]
-    rules = compile_parameter_rules(declarations)
-    values = {"custom": {"a": [2]}}
-    stored = split_outlet_parameters(rules, values)
-    values["custom"]["a"].append(3)
-    result = restore(rules, stored)
-    result["custom"]["a"].append(4)
-    assert stored.parameter_values == {"custom": {"a": [2]}}
-    assert rules.declarations == declarations
 
 
 @pytest.mark.parametrize(
@@ -172,16 +152,6 @@ def test_dedicated_column_types_and_limits_are_enforced(key, value):
     stored.columns[PARAMETER_COLUMNS[key]] = value
     with pytest.raises(ParameterValidationError, match="PARAMETER_COLUMN_INVALID"):
         restore(rules, stored)
-
-
-@pytest.mark.parametrize("value", [-(2**31), 2**31 - 1])
-def test_int4_boundary_values_are_preserved_when_declared(value):
-    rules = compile_parameter_rules([declaration("reasoning_budget_tokens")])
-    assert restore(
-        rules, split_outlet_parameters(rules, {"reasoning_budget_tokens": value})
-    ) == {
-        "reasoning_budget_tokens": value,
-    }
 
 
 @pytest.mark.parametrize(

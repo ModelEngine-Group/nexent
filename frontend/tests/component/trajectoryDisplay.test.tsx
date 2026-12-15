@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { MemoryRouter } from "react-router";
 import { App } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -55,7 +56,9 @@ const tenant = vi.mocked(getTenant);
 function wrapper({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={new QueryClient()}>
-      <App>{children}</App>
+      <MemoryRouter>
+        <App>{children}</App>
+      </MemoryRouter>
     </QueryClientProvider>
   );
 }

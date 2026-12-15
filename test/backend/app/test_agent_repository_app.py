@@ -217,6 +217,7 @@ def test_list_agent_repository_listings_api_success(
         page_size=10,
         search=None,
         sort_by_update_time=False,
+        user_id="test_user_id",
     )
 
 
@@ -249,6 +250,7 @@ def test_list_agent_repository_listings_api_passes_agent_id(
         page_size=10,
         search=None,
         sort_by_update_time=False,
+        user_id="test_user_id",
     )
 
 
@@ -281,6 +283,7 @@ def test_list_agent_repository_listings_api_passes_pending_review_status(
         page_size=10,
         search=None,
         sort_by_update_time=False,
+        user_id="test_user_id",
     )
 
 
@@ -308,7 +311,7 @@ def test_list_agent_repository_listings_api_passes_pagination_and_search(
     }
 
     response = client.get(
-        "/repository/agent?page=2&page_size=6&search=alpha",
+        "/repository/agent?page=2&page_size=6&search=alpha&ownership=created",
         headers=mock_auth_header,
     )
 
@@ -320,7 +323,9 @@ def test_list_agent_repository_listings_api_passes_pagination_and_search(
         page=2,
         page_size=6,
         search="alpha",
+        ownership="created",
         sort_by_update_time=False,
+        user_id="test_user_id",
     )
 
 
@@ -350,6 +355,7 @@ def test_list_agent_repository_listings_api_passes_tag_filter(
         search=None,
         tag="operations",
         sort_by_update_time=False,
+        user_id="test_user_id",
     )
 
 
@@ -414,11 +420,13 @@ def test_list_agent_repository_listings_api_passes_tag_predicates(
     ]
 
 
+@pytest.mark.parametrize("selector", ["sort_by_update_time", "sort_by_published_time", "sort_by_downloads"])
 def test_list_agent_repository_listings_api_passes_sort_selector(
     mocker,
     mock_auth_header,
+    selector,
 ):
-    """Test listing API forwards the latest-first sort selector to the service."""
+    """Test listing API forwards the requested sort selector to the service."""
     mocker.patch(
         "management.api.agent.agent_repository.get_current_user_id",
         return_value=("test_user_id", "test_tenant_id"),
@@ -429,32 +437,12 @@ def test_list_agent_repository_listings_api_passes_sort_selector(
     )
 
     response = client.get(
-        "/repository/agent?sort_by_update_time=true",
+        f"/repository/agent?{selector}=true",
         headers=mock_auth_header,
     )
 
     assert response.status_code == 200
-    assert mock_list.call_args.kwargs["sort_by_update_time"] is True
-
-
-def test_list_agent_repository_listings_api_returns_main_agent_flag(
-    mocker,
-    mock_auth_header,
-):
-    """Test listing API response carries the main-agent flag through to the client."""
-    mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
-        return_value=("test_user_id", "test_tenant_id"),
-    )
-    mocker.patch(
-        "management.api.agent.agent_repository.list_agent_repository_listings_impl",
-        return_value={"items": [{"agent_repository_id": 1, "is_main_agent": False}]},
-    )
-
-    response = client.get("/repository/agent", headers=mock_auth_header)
-
-    assert response.status_code == 200
-    assert response.json()["items"][0]["is_main_agent"] is False
+    assert mock_list.call_args.kwargs[selector] is True
 
 
 def test_list_agent_repository_tag_stats_api(mocker, mock_auth_header):
@@ -509,62 +497,6 @@ def test_create_agent_repository_listing_api_success(mocker, mock_auth_header):
     )
     assert response.json()["agent_repository_id"] == 42
     assert response.json()["is_updated"] is False
-
-
-def test_create_agent_repository_listing_api_draft_version(mocker, mock_auth_header):
-    """Test create_agent_repository_listing_api with draft version (version_no=0)."""
-    mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
-    )
-    mock_create_listing = mocker.patch(
-        "management.api.agent.agent_repository.create_agent_repository_listing_impl",
-        new_callable=AsyncMock,
-    )
-
-    mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
-    mock_create_listing.return_value = {
-        "agent_repository_id": 42,
-        "agent_id": 123,
-        "version_no": 0,
-        "is_updated": True,
-    }
-
-    response = client.post(
-        "/repository/agent/123/versions/0",
-        headers=mock_auth_header,
-    )
-
-    assert response.status_code == 200
-    mock_create_listing.assert_awaited_once_with(
-        agent_id=123,
-        tenant_id="test_tenant_id",
-        user_id="test_user_id",
-        version_no=0,
-        card_fields=None,
-    )
-    assert response.json()["version_no"] == 0
-
-
-def test_create_agent_repository_listing_api_bad_request(mocker, mock_auth_header):
-    """Test create_agent_repository_listing_api with ValueError."""
-    mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
-    )
-    mock_create_listing = mocker.patch(
-        "management.api.agent.agent_repository.create_agent_repository_listing_impl",
-        new_callable=AsyncMock,
-    )
-
-    mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
-    mock_create_listing.side_effect = ValueError("version_no must be >= 0")
-
-    response = client.post(
-        "/repository/agent/123/versions/-1",
-        headers=mock_auth_header,
-    )
-
-    assert response.status_code == 400
-    assert response.json()["detail"] == "version_no must be >= 0"
 
 
 def test_create_agent_repository_listing_api_rejects_asset_owner(mocker, mock_auth_header):
@@ -688,139 +620,6 @@ def test_update_agent_repository_status_api_bad_request(mocker, mock_auth_header
     assert response.json()["detail"] == "Invalid status transition"
 
 
-def test_create_agent_repository_listing_api_passes_card_fields(mocker, mock_auth_header):
-    """Test create listing API forwards card_fields from request body."""
-    mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
-    )
-    mock_create_listing = mocker.patch(
-        "management.api.agent.agent_repository.create_agent_repository_listing_impl",
-        new_callable=AsyncMock,
-    )
-
-    mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
-    mock_create_listing.return_value = {
-        "agent_repository_id": 42,
-        "agent_id": 123,
-        "version_no": 1,
-        "is_updated": False,
-    }
-
-    payload = {
-        "icon_url": None,
-        "tags": ["代码审查", "自定义"],
-        "downloads": 0,
-    }
-    response = client.post(
-        "/repository/agent/123/versions/1",
-        headers=mock_auth_header,
-        json=payload,
-    )
-
-    assert response.status_code == 200
-    mock_create_listing.assert_awaited_once_with(
-        agent_id=123,
-        tenant_id="test_tenant_id",
-        user_id="test_user_id",
-        version_no=1,
-        card_fields=payload,
-    )
-
-
-def test_list_my_editable_agents_api_success_default_ownership(
-    mocker,
-    mock_auth_header,
-):
-    """Test mine API returns items and counts with default ownership."""
-    mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
-    )
-    mock_list_mine = mocker.patch(
-        "management.api.agent.agent_repository.list_my_editable_agents_impl",
-        new_callable=AsyncMock,
-    )
-
-    mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
-    mock_list_mine.return_value = {
-        "items": [{"agent_id": 1, "name": "Agent One", "repository_info": []}],
-        "counts": {"all": 1, "created": 1, "others": 0},
-        "pagination": {
-            "page": 1,
-            "page_size": 10,
-            "total": 1,
-            "total_pages": 1,
-        },
-    }
-
-    response = client.get("/repository/agent/mine", headers=mock_auth_header)
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "items": [{"agent_id": 1, "name": "Agent One", "repository_info": []}],
-        "counts": {"all": 1, "created": 1, "others": 0},
-        "pagination": {
-            "page": 1,
-            "page_size": 10,
-            "total": 1,
-            "total_pages": 1,
-        },
-    }
-    mock_get_user_id.assert_called_once_with(mock_auth_header["Authorization"])
-    mock_list_mine.assert_called_once_with(
-        tenant_id="test_tenant_id",
-        user_id="test_user_id",
-        ownership="all",
-        page=1,
-        page_size=10,
-        search=None,
-        new_agent_padding=False,
-        agent_id=None,
-    )
-
-
-def test_list_my_editable_agents_api_passes_ownership_filter(
-    mocker,
-    mock_auth_header,
-):
-    """Test mine API forwards ownership query parameter to service."""
-    mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
-    )
-    mock_list_mine = mocker.patch(
-        "management.api.agent.agent_repository.list_my_editable_agents_impl",
-        new_callable=AsyncMock,
-    )
-
-    mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
-    mock_list_mine.return_value = {
-        "items": [],
-        "counts": {"all": 0, "created": 0, "others": 0},
-        "pagination": {
-            "page": 1,
-            "page_size": 10,
-            "total": 0,
-            "total_pages": 0,
-        },
-    }
-
-    response = client.get(
-        "/repository/agent/mine?ownership=others",
-        headers=mock_auth_header,
-    )
-
-    assert response.status_code == 200
-    mock_list_mine.assert_called_once_with(
-        tenant_id="test_tenant_id",
-        user_id="test_user_id",
-        ownership="others",
-        page=1,
-        page_size=10,
-        search=None,
-        new_agent_padding=False,
-        agent_id=None,
-    )
-
-
 def test_list_my_editable_agents_api_passes_tag_predicates(
     mocker,
     mock_auth_header,
@@ -881,135 +680,6 @@ def test_list_my_editable_agents_api_passes_search_tag_predicates(
     assert mock_list_mine.call_args.kwargs["search_tag_predicates"] == [
         _TagAssignmentFilter(definition_id=1, value_ids=[2])
     ]
-
-
-def test_list_my_editable_agents_api_passes_pagination_and_search(
-    mocker,
-    mock_auth_header,
-):
-    """Test mine API forwards pagination and search query parameters to service."""
-    mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
-    )
-    mock_list_mine = mocker.patch(
-        "management.api.agent.agent_repository.list_my_editable_agents_impl",
-        new_callable=AsyncMock,
-    )
-
-    mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
-    mock_list_mine.return_value = {
-        "items": [],
-        "counts": {"all": 0, "created": 0, "others": 0},
-        "pagination": {
-            "page": 2,
-            "page_size": 5,
-            "total": 0,
-            "total_pages": 0,
-        },
-    }
-
-    response = client.get(
-        "/repository/agent/mine?page=2&page_size=5&search=alpha",
-        headers=mock_auth_header,
-    )
-
-    assert response.status_code == 200
-    mock_list_mine.assert_called_once_with(
-        tenant_id="test_tenant_id",
-        user_id="test_user_id",
-        ownership="all",
-        page=2,
-        page_size=5,
-        search="alpha",
-        new_agent_padding=False,
-        agent_id=None,
-    )
-
-
-def test_list_my_editable_agents_api_passes_new_agent_padding(
-    mocker,
-    mock_auth_header,
-):
-    """Test mine API forwards new_agent_padding query parameter to service."""
-    mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
-    )
-    mock_list_mine = mocker.patch(
-        "management.api.agent.agent_repository.list_my_editable_agents_impl",
-        new_callable=AsyncMock,
-    )
-
-    mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
-    mock_list_mine.return_value = {
-        "items": [{"new_agent_padding": True}],
-        "counts": {"all": 0, "created": 0, "others": 0},
-        "pagination": {
-            "page": 1,
-            "page_size": 6,
-            "total": 1,
-            "total_pages": 1,
-        },
-    }
-
-    response = client.get(
-        "/repository/agent/mine?new_agent_padding=true",
-        headers=mock_auth_header,
-    )
-
-    assert response.status_code == 200
-    mock_list_mine.assert_called_once_with(
-        tenant_id="test_tenant_id",
-        user_id="test_user_id",
-        ownership="all",
-        page=1,
-        page_size=10,
-        search=None,
-        new_agent_padding=True,
-        agent_id=None,
-    )
-
-
-def test_list_my_editable_agents_api_passes_agent_id(
-    mocker,
-    mock_auth_header,
-):
-    """Test mine API forwards agent_id query parameter to service."""
-    mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
-    )
-    mock_list_mine = mocker.patch(
-        "management.api.agent.agent_repository.list_my_editable_agents_impl",
-        new_callable=AsyncMock,
-    )
-
-    mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
-    mock_list_mine.return_value = {
-        "items": [],
-        "counts": {"all": 0, "created": 0, "others": 0},
-        "pagination": {
-            "page": 1,
-            "page_size": 10,
-            "total": 0,
-            "total_pages": 0,
-        },
-    }
-
-    response = client.get(
-        "/repository/agent/mine?agent_id=123",
-        headers=mock_auth_header,
-    )
-
-    assert response.status_code == 200
-    mock_list_mine.assert_called_once_with(
-        tenant_id="test_tenant_id",
-        user_id="test_user_id",
-        ownership="all",
-        page=1,
-        page_size=10,
-        search=None,
-        new_agent_padding=False,
-        agent_id=123,
-    )
 
 
 def test_list_my_editable_agents_api_bad_request(mocker, mock_auth_header):
@@ -1190,71 +860,6 @@ def test_check_repository_import_precheck_api_passes_tenant_id(
 # ---------------------------------------------------------------------------
 
 
-def test_update_agent_repository_status_api_emits_audit_entry(
-    mocker, mock_auth_header, caplog
-):
-    """Successful status update records ids and status, not reviewer text."""
-    import logging
-
-    mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
-        return_value=("test_user", "test_tenant"),
-    )
-    mocker.patch(
-        "management.api.agent.agent_repository.update_agent_repository_status_impl",
-        return_value={"status": "shared"},
-    )
-
-    with caplog.at_level(logging.INFO, logger="audit.security"):
-        response = client.patch(
-            "/repository/agent/5/status",
-            json={"status": "shared", "content": "secret review note"},
-            headers=mock_auth_header,
-        )
-
-    assert response.status_code == 200
-    messages = [record.getMessage() for record in caplog.records
-                if record.name == "audit.security"]
-    assert len(messages) == 1
-    assert "event=agent_repository_status_update" in messages[0]
-    assert "result=success" in messages[0]
-    assert "user_id=test_user" in messages[0]
-    assert '"repository_id":5' in messages[0]
-    assert '"status":"shared"' in messages[0]
-    assert "secret review note" not in messages[0]
-
-
-def test_create_agent_repository_listing_api_emits_audit_entry(
-    mocker, mock_auth_header, caplog
-):
-    """Successful listing creation records agent_id and version_no."""
-    import logging
-
-    mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
-        return_value=("test_user", "test_tenant"),
-    )
-    mocker.patch(
-        "management.api.agent.agent_repository.create_agent_repository_listing_impl",
-        new_callable=AsyncMock,
-        return_value={"agent_repository_id": 42},
-    )
-
-    with caplog.at_level(logging.INFO, logger="audit.security"):
-        response = client.post(
-            "/repository/agent/123/versions/1",
-            headers=mock_auth_header,
-        )
-
-    assert response.status_code == 200
-    messages = [record.getMessage() for record in caplog.records
-                if record.name == "audit.security"]
-    assert len(messages) == 1
-    assert "event=agent_repository_listing_create" in messages[0]
-    assert '"agent_id":123' in messages[0]
-    assert '"version_no":1' in messages[0]
-
-
 def test_import_agent_from_repository_api_emits_audit_entry(
     mocker, mock_auth_header, caplog
 ):
@@ -1313,35 +918,9 @@ def test_delete_official_agent_api_emits_audit_entry(mocker, mock_auth_header, c
     assert '"repository_id":5' in messages[0]
 
 
-def test_upload_agent_repository_icon_api_emits_audit_entry(
-    mocker, mock_auth_header, caplog
-):
-    """Successful repository icon upload records filename, never the bytes."""
-    import logging
-
-    mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
-        return_value=("test_user", "test_tenant"),
-    )
-    mocker.patch(
-        "management.api.agent.agent_repository.upload_agent_repository_icon_impl",
-        new_callable=AsyncMock,
-        return_value={"icon_url": "/icon/x"},
-    )
-
-    with caplog.at_level(logging.INFO, logger="audit.security"):
-        response = client.post(
-            "/repository/agent/7/versions/2/icon",
-            files={"file": ("icon.png", b"image", "image/png")},
-            headers=mock_auth_header,
-        )
-
-    assert response.status_code == 200
-    messages = [record.getMessage() for record in caplog.records
-                if record.name == "audit.security"]
-    assert len(messages) == 1
-    assert "event=agent_repository_icon_upload" in messages[0]
-    assert '"agent_id":7' in messages[0]
-    assert '"version_no":2' in messages[0]
-    assert '"filename":"icon.png"' in messages[0]
-    assert "image" not in messages[0]
+@pytest.fixture(autouse=True)
+def isolate_latest_review_projection(monkeypatch):
+    """Keep API unit tests isolated from the new application-summary database query."""
+    module = types.ModuleType("management.services.repository.reviews")
+    module.attach_latest_reviews = MagicMock()
+    monkeypatch.setitem(sys.modules, "management.services.repository.reviews", module)

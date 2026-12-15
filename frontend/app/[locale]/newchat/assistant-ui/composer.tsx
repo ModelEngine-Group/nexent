@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
   type FC,
   type ReactNode,
+  useContext,
 } from "react";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -72,6 +73,7 @@ import {
 } from "@/types/knowledgeScope";
 import { ConversationKnowledgeScopeModal } from "./conversation-knowledge-scope-modal";
 import { useDeployment } from "@/components/providers/deploymentProvider";
+import { HistoryThreadSelectionContext } from "./history-thread-trigger";
 import type { SkillFileContent } from "@/types/skill";
 import { SkillFileMentionPopover } from "../ui/skill-file-mention";
 import { DirectiveChip } from "../ui/directive-text";
@@ -162,6 +164,7 @@ export interface ComposerInputTools {
 
 export interface ComposerProps {
   conversationId?: number;
+  onSendSubmitting?: () => void;
   models: readonly ModelOption[];
   selectedModelId?: string;
   onModelChange?: (modelId: string) => void;
@@ -322,6 +325,7 @@ const SkillComposerDirectiveChip: FC<LexicalDirectiveChipProps> = ({
 
 export const Composer: FC<ComposerProps> = ({
   conversationId,
+  onSendSubmitting,
   models,
   selectedModelId,
   onModelChange,
@@ -352,13 +356,21 @@ export const Composer: FC<ComposerProps> = ({
 }) => {
   const { t, i18n } = useTranslation();
   const aui = useAui();
+  const historySelection = useContext(HistoryThreadSelectionContext);
   const modelParameterScope = useAuiState(
     (state) => state.threads?.mainThreadId
   );
   const runtime = aui.threads().__internal_getAssistantRuntime?.();
   const [sendError, setSendError] = useState("");
+  const [pendingHistorySend, setPendingHistorySend] = useState<{
+    threadId: string;
+  } | null>(null);
   const [removingResource, setRemovingResource] = useState(false);
   const prepareSend = (event?: { preventDefault: () => void }) => {
+    if (historySelection?.blocksSubmit()) {
+      event?.preventDefault();
+      return;
+    }
     if (!runtime || runtime.thread.getState().isRunning) return;
     const threadId = runtime.threads.getState().mainThreadId;
     const thread = runtime.threads.getById(threadId);
@@ -377,18 +389,39 @@ export const Composer: FC<ComposerProps> = ({
     const config = composerState.runConfig;
     setSendError("");
     const pendingAnnotations = annotations?.annotations ?? [];
+    const historySend = onSendSubmitting ? { threadId } : null;
+    let stopWatchingHistorySend: (() => void) | undefined;
+    const clearPendingHistorySend = () => {
+      if (!stopWatchingHistorySend) return;
+      stopWatchingHistorySend();
+      stopWatchingHistorySend = undefined;
+      setPendingHistorySend((current) =>
+        current === historySend ? null : current
+      );
+    };
     const feedback = protectOrdinarySend(thread, {
       restoreDraft: true,
+      onSubmitting:
+        historySend && onSendSubmitting
+          ? () => {
+              if (runtime.threads.getState().mainThreadId !== threadId) return;
+              stopWatchingHistorySend = thread.unstable_on("runEnd", clearPendingHistorySend);
+              setPendingHistorySend(historySend);
+              onSendSubmitting();
+            }
+          : undefined,
       // Annotations attach to exactly one outgoing message: consume them
       // once the run accepts them. A rejected send keeps them (together
       // with the restored draft) so the user can retry.
-      onStarted: pendingAnnotations.length
-        ? () => {
-            annotations?.consumeAnnotations();
-            clearComposerMessageAnnotations(thread);
-          }
-        : undefined,
+      onStarted: () => {
+        clearPendingHistorySend();
+        if (pendingAnnotations.length) {
+          annotations?.consumeAnnotations();
+          clearComposerMessageAnnotations(thread);
+        }
+      },
       onRejected: (error) => {
+        clearPendingHistorySend();
         clearComposerMessageAnnotations(thread);
         if (runtime.threads.getState().mainThreadId === threadId) {
           setSendError(
@@ -486,8 +519,7 @@ export const Composer: FC<ComposerProps> = ({
     isDeploymentReady && !creationMode && onKnowledgeScopeChange
   );
   const usesAgentKnowledge = !allowsSessionKnowledge && !!knowledgeAgent;
-  const inheritsAgentKnowledge =
-    usesAgentKnowledge && sourceMode === "inherit";
+  const inheritsAgentKnowledge = usesAgentKnowledge && sourceMode === "inherit";
   const configuredKnowledgeSource =
     knowledgeAgent?.sources?.[knowledgeSource] === true;
   const { user } = useAuthorizationContext();
@@ -589,6 +621,10 @@ export const Composer: FC<ComposerProps> = ({
   }, [knowledgeModalOpen, onKnowledgeOpenChange]);
   const isThreadRunning = useAuiState((state) => state.thread.isRunning);
   const isRunning = submission?.isRunning ?? isThreadRunning;
+  const isSendingFromHistory =
+    isThreadRunning &&
+    pendingHistorySend !== null &&
+    pendingHistorySend.threadId === modelParameterScope;
   const hasAttachments = useAuiState(
     (state) => state.composer.attachments.length > 0
   );
@@ -624,7 +660,8 @@ export const Composer: FC<ComposerProps> = ({
     knowledgeEntryEnabled &&
       (knowledgeIds?.some(
         (id) => inheritsAgentKnowledge || !knowledgeNamesById.has(id)
-      ) ?? false),
+      ) ??
+        false),
     enableAidpKnowledge
   );
   const knowledgeResources = useMemo(() => {
@@ -652,6 +689,7 @@ export const Composer: FC<ComposerProps> = ({
     const display_names = remaining.map((item) => item.name);
     const mode = ids.length > 0 ? "override" : "disabled";
     const local = knowledgeSource === "local";
+    const existingFilter = scope.aidp.metadata_filter;
     const nextScope: ConversationKnowledgeScope = {
       ...scope,
       local: local
@@ -660,7 +698,13 @@ export const Composer: FC<ComposerProps> = ({
           ? { mode: "disabled", knowledge_ids: [] }
           : scope.local,
       aidp: !local
-        ? { mode, kds_ids: ids }
+        ? {
+            mode,
+            kds_ids: ids,
+            ...(mode !== "disabled" && existingFilter
+              ? { metadata_filter: existingFilter }
+              : {}),
+          }
         : inheritsAgentKnowledge
           ? { mode: "disabled", kds_ids: [] }
           : scope.aidp,
@@ -890,7 +934,7 @@ export const Composer: FC<ComposerProps> = ({
                 event.preventDefault();
             }}
             onSubmitCapture={(event) => {
-              if (disabled) {
+              if (disabled || historySelection?.blocksSubmit()) {
                 event.preventDefault();
                 event.stopPropagation();
               }
@@ -1050,6 +1094,14 @@ export const Composer: FC<ComposerProps> = ({
                   />
                 )}
                 {children}
+                {isSendingFromHistory && (
+                  <span
+                    role="status"
+                    className="shrink-0 text-xs text-muted-foreground"
+                  >
+                    {t("chat.composer.sending")}
+                  </span>
+                )}
                 <ComposerSendOrCancel
                   onSend={prepareSend}
                   onCancel={submission?.cancel}

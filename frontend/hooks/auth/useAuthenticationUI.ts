@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useContext } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { App } from "antd";
 import { useTranslation } from "react-i18next";
@@ -15,6 +15,7 @@ import {
 import { authEvents, authEventUtils } from "@/lib/authEvents";
 import { forcedLoginService } from "@/services/forcedLoginService";
 import { AuthenticationUIReturn, RegisterModalOptions } from "@/types/auth";
+import { NotFoundRouteContext } from "@/lib/notFoundRoute";
 
 /**
  * Custom hook for authentication UI management
@@ -32,6 +33,7 @@ export function useAuthenticationUI({
 }): AuthenticationUIReturn {
   const router = useRouter();
   const pathname = usePathname();
+  const isNotFound = useContext(NotFoundRouteContext);
   const searchParams = useSearchParams();
   const { t } = useTranslation("common");
   const { message } = App.useApp();
@@ -185,7 +187,7 @@ export function useAuthenticationUI({
     const handleSessionExpired = () => {
       // Prevent showing session expired modal when login/register modal is already open.
       // This avoids race conditions while the user is filling in an auth form.
-      if (isLoginModalOpen || isRegisterModalOpen) {
+      if (isNotFound || isLoginModalOpen || isRegisterModalOpen) {
         return;
       }
 
@@ -214,6 +216,7 @@ export function useAuthenticationUI({
     };
   }, [
     effectivePath,
+    isNotFound,
     isAnonymousConversationSharePage,
     openSessionExpiredModal,
     isLoginModalOpen,
@@ -222,6 +225,7 @@ export function useAuthenticationUI({
 
   // Auto-open login modal when returning from a failed OAuth redirect
   useEffect(() => {
+    if (isNotFound) return;
     if (isOAuthCompletePage) return;
     if (isAnonymousConversationSharePage) return;
     if (isAuthChecking) return;
@@ -241,6 +245,7 @@ export function useAuthenticationUI({
     }
   }, [
     searchParams,
+    isNotFound,
     isAuthChecking,
     isAuthenticated,
     isLoginModalOpen,
@@ -260,6 +265,11 @@ export function useAuthenticationUI({
 
   // Route guard for unauthenticated users - check when pathname changes
   useEffect(() => {
+    if (isNotFound) {
+      setIsAuthPromptModalOpen(false);
+      setIsSessionExpiredModalOpen(false);
+      return;
+    }
     if (isOAuthCompletePage) return;
     if (isAnonymousConversationSharePage) return;
     // Skip while checking auth state
@@ -283,6 +293,7 @@ export function useAuthenticationUI({
     };
   }, [
     effectivePath,
+    isNotFound,
     authenticationReturnPath,
     isAuthenticated,
     isAuthChecking,

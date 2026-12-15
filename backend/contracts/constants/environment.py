@@ -16,6 +16,10 @@ _CONFIG_DIRECTORY = Path(__file__).resolve().parents[2] / 'configs'
 # One deployment owns the execution Core; persisted Agent fields are legacy metadata.
 NEXENT_AGENT_CORE = parse_agent_core(os.getenv('NEXENT_AGENT_CORE', 'smolagents'))
 
+# Shared repository listings can be visible across tenants when enabled.
+# Install operations still create a copy owned by the caller tenant.
+ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY = os.getenv('ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY', 'false').lower() in ('true', '1', 'yes', 'on')
+
 # Operations service configuration
 OPS_PORT = parse_port(os.getenv('OPS_PORT'), 'OPS_PORT', 5016)
 OPS_MONITORING_ENABLED = (os.getenv('OPS_MONITORING_ENABLED') or 'true').lower() == 'true'
@@ -49,6 +53,8 @@ UNSTRUCTURED_DEFAULT_MODEL_INITIALIZE_PARAMS_JSON_PATH = os.getenv('UNSTRUCTURED
 MAX_KNOWLEDGE_FILE_SIZE_MB = parse_positive_int(os.getenv('MAX_KNOWLEDGE_FILE_SIZE_MB'), 'MAX_KNOWLEDGE_FILE_SIZE_MB', 100)
 MAX_KNOWLEDGE_FILE_SIZE_BYTES = MAX_KNOWLEDGE_FILE_SIZE_MB * 1024 * 1024
 UPLOAD_FOLDER = os.getenv('UPLOAD_FOLDER', 'uploads')
+PROJECT_CONFIG_DIR = Path(os.getenv('PROJECT_CONFIG_DIR') or Path(UPLOAD_FOLDER) / 'project-config')
+FILE_UPLOAD_SIZE_LIMIT = os.getenv('FILE_UPLOAD_SIZE_LIMIT', '10')
 AGENT_WORKSPACE_ROOT = os.getenv('AGENT_WORKSPACE_ROOT', '/mnt/nexent/workdir')
 NEXENT_SANDBOX_PROVIDER = os.getenv('NEXENT_SANDBOX_PROVIDER', 'docker').strip().lower()
 NEXENT_SANDBOX_ENABLED = os.getenv('NEXENT_SANDBOX_ENABLED', 'true').strip().lower() == 'true'
@@ -188,6 +194,7 @@ IMAGE_FILTER = os.getenv('IMAGE_FILTER', 'false').lower() == 'true'
 MAX_TENANT_COUNT = parse_positive_int(os.getenv('MAX_TENANT_COUNT'), 'MAX_TENANT_COUNT', 100)
 MAX_USERS_PER_TENANT = parse_positive_int(os.getenv('MAX_USERS_PER_TENANT'), 'MAX_USERS_PER_TENANT', 10000)
 MAX_GROUPS_PER_TENANT = parse_positive_int(os.getenv('MAX_GROUPS_PER_TENANT'), 'MAX_GROUPS_PER_TENANT', 1000)
+MAX_GROUP_MEMBERS = parse_positive_int(os.getenv('MAX_GROUP_MEMBERS'), 'MAX_GROUP_MEMBERS', 1000)
 MAX_SUPER_ADMIN_COUNT = parse_positive_int(os.getenv('MAX_SUPER_ADMIN_COUNT'), 'MAX_SUPER_ADMIN_COUNT', 1)
 MAX_ADMINS_PER_TENANT = parse_positive_int(os.getenv('MAX_ADMINS_PER_TENANT'), 'MAX_ADMINS_PER_TENANT', 1000)
 MAX_KNOWLEDGE_BASES_PER_TENANT = parse_positive_int(os.getenv('MAX_KNOWLEDGE_BASES_PER_TENANT'), 'MAX_KNOWLEDGE_BASES_PER_TENANT', 10000)
@@ -488,8 +495,11 @@ MODEL_ENGINE_ENABLED = os.getenv('MODEL_ENGINE_ENABLED')
 IS_DEPLOYED_BY_KUBERNETES = os.getenv('IS_DEPLOYED_BY_KUBERNETES', 'false').lower() == 'true'
 KUBERNETES_NAMESPACE = os.getenv('KUBERNETES_NAMESPACE', 'nexent')
 
-# Northbound API public base URL (used for A2A agent cards and external file proxy links)
-NORTHBOUND_EXTERNAL_URL = os.getenv('NORTHBOUND_EXTERNAL_URL', 'http://localhost:5013/api').rstrip('/')
+# Agent Cards use the request entry point unless an external URL is configured.
+_northbound_external_url = os.getenv('NORTHBOUND_EXTERNAL_URL')
+CONFIGURED_NORTHBOUND_EXTERNAL_URL = (_northbound_external_url or '').strip().rstrip('/')
+# File links retain their existing local default and support an explicitly empty base.
+NORTHBOUND_EXTERNAL_URL = 'http://localhost:5013/api' if _northbound_external_url is None else _northbound_external_url.rstrip('/')
 APP_VERSION = _resolve_app_version(version_file=os.getenv("APP_VERSION_FILE"))
 
 # =============================================================================

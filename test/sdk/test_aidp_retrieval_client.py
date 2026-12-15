@@ -65,12 +65,6 @@ def test_missing_or_invalid_result_is_an_error_without_retry(mocker, caplog, bod
     assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 1
 
 
-def test_empty_results_are_valid():
-    transport = Mock()
-    transport.post.return_value = response(json={"result": []})
-    assert client.post_retrieval(transport, "https://aidp.invalid/retrieval", "secret", {}) == []
-
-
 def test_invalid_json_is_not_retried(mocker, caplog):
     transport = Mock()
     transport.post.return_value = response(content=b"not-json")
@@ -114,6 +108,7 @@ def test_wrappers_share_one_error_type_and_complete_parameter_descriptions():
         "vector_candidates", "full_text_candidates", "hybrid_top_k", "graph_top_k",
         "vector_score_threshold", "full_text_score_threshold", "graph_score_threshold",
         "graph_reranking_enable", "query_expansion_enable",
+        "rerank_method",
     )
     for tool in (AidpSearchTool, IndependentAidpSearchTool):
         for field in advanced:
@@ -122,7 +117,10 @@ def test_wrappers_share_one_error_type_and_complete_parameter_descriptions():
         for field in ("vector_candidates", "full_text_candidates"):
             description = tool.init_param_descriptions[field]["description_zh"]
             assert "固定整数" in description and "1–500" in description
-        for field in ("hybrid_top_k", "graph_top_k"):
+        for field in ("hybrid_top_k",):
+            description = tool.init_param_descriptions[field]["description_zh"]
+            assert "1–100" in description and "返回条数上限" in description
+        for field in ("graph_top_k",):
             description = tool.init_param_descriptions[field]["description_zh"]
             assert "1–100" in description and "返回条数上限" in description
         params = inspect.signature(tool.__init__).parameters

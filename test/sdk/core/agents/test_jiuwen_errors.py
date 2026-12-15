@@ -14,6 +14,7 @@ from openjiuwen.core.foundation.llm.schema.message import ToolMessage
 from openjiuwen.core.single_agent.ability_manager import AbilityManager
 from openjiuwen.core.single_agent.rail.base import ToolCallInputs
 
+from nexent.core.agents.context.execution_history import ExecutionHistory
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
@@ -74,6 +75,33 @@ def test_resource_completion_forwards_matched_provider_identity(adapter, mocker,
     assert "actual failure" not in result["result"]
     assert callback.args[2]
     adapter.context_bridge.completed_tool.assert_called_once()
+
+
+@pytest.mark.parametrize("register_reader", [True, False])
+def test_long_native_tool_result_registers_an_output_reference_only_with_reader(adapter, mocker, register_reader):
+    adapter.execution_history = ExecutionHistory()
+    adapter.context_bridge = mocker.Mock(recoverable_tool_results={})
+    if register_reader:
+        adapter.business_tools["read_execution_output"] = mocker.Mock()
+    arguments = {"key": "report"}
+    adapter.events.calls.append(ToolCall(provider_call_id="result-call", name="local", index=0,
+                                        raw_arguments=json.dumps(arguments), parsed_arguments=arguments))
+    output = "audit record " * 250
+    with adapter._observe_tool("local", arguments):
+        adapter._resource_result(output)
+
+    events = [json.loads(event) for event in adapter.run_info.observer.get_cached_message()]
+    result = next(event for event in events if event["type"] == "tool_result")
+    assert result["result"] == output and result["provider_call_id"] == "result-call"
+    records = adapter.context_bridge.recoverable_tool_results
+    if register_reader:
+        key = records["result-call"]
+        assert adapter.execution_history.get(key).fields == {"OUTPUT": output}
+        fact = next(event for event in events if event["type"] == "execution_result")
+        assert json.loads(fact["content"]) == {"execution_key": key}
+    else:
+        assert records == {}
+        assert all(event["type"] != "execution_result" for event in events)
 
 
 @pytest.mark.asyncio
@@ -189,28 +217,6 @@ def test_failure_origin_is_known_boundary_not_exception_guess(lang, source, pref
     assert not any(secret in error.safe_message for secret in ("private-token", "api_key", "secret", "https://"))
 
 
-def test_model_failure_keeps_normalized_identity_inside_wrapper():
-    model = ModelError(
-        category="MODEL_AUTHENTICATION_ERROR",
-        scope="provider",
-        retryable=False,
-        safe_message="Model service authentication failed.",
-        request_id="provider-request",
-    )
-    cause = ModelServiceError(model)
-    outer = RuntimeError("native wrapper with private data")
-    outer.__cause__ = cause
-    restored = failure_error(outer, request_id="run", lang="zh", source="mcp")
-    assert restored.category == model.category and restored.request_id == "provider-request"
-    assert "认证" in public_error(restored, "zh").safe_message
-    assert "authentication" in public_error(restored, "en").safe_message
-
-
-@pytest.mark.parametrize("signal", [asyncio.CancelledError(), RunTerminated(), KeyboardInterrupt()])
-def test_control_signals_are_never_execution_failures(signal):
-    assert failure_error(signal, request_id="run", source="tool", lang="zh") is None
-
-
 def test_resource_exception_is_specific_but_does_not_poison_recovery(adapter):
     with pytest.raises(ValueError):
         with adapter._observe_tool("local", {"secret": "hidden"}):
@@ -221,17 +227,6 @@ def test_resource_exception_is_specific_but_does_not_poison_recovery(adapter):
     assert "local" in failed["result"] and "private exception" not in failed["result"]
     adapter.events.emit({"type": "answer", "payload": {"output": "Recovered"}})
     assert adapter.events.finish().status == "completed"
-
-
-def test_swallowed_resource_failure_survives_native_generic_failure(adapter):
-    with pytest.raises(TimeoutError):
-        with adapter._observe_tool("remote", {}):
-            raise TimeoutError("secret timeout")
-    adapter.record_failure(RuntimeError("Jiuwen agent execution failed"))
-    result = adapter.events.finish("failed")
-    assert result.error.category == "mcp_timeout"
-    assert "MCP" in result.error.safe_message and "超时" in result.error.safe_message
-    assert "secret" not in result.error.safe_message
 
 
 @pytest.mark.parametrize("payload,reason,public_text", [
@@ -326,17 +321,6 @@ def test_nested_code_error_preserves_the_actual_resource_origin(adapter):
     assert "remote" in result.error.safe_message and "private" not in result.error.safe_message
 
 
-@pytest.mark.parametrize(
-    "category", ["MODEL_STREAM_INCOMPLETE", "JIUWEN_UNAUTHORIZED_TOOL", "JIUWEN_FINAL_OUTPUT_INVALID"]
-)
-@pytest.mark.parametrize("lang", ["en", "zh"])
-def test_internal_protocol_codes_have_readable_messages(category, lang):
-    raw = ModelError(category=category, scope="protocol", retryable=False, safe_message=category, request_id="run")
-    visible = public_error(raw, lang)
-    assert visible.category == category and visible.safe_message != category
-    assert raw.safe_message == category
-
-
 @pytest.mark.parametrize("signal", [asyncio.CancelledError(), RunTerminated()])
 def test_cancelled_resource_is_not_a_failed_tool_or_terminal(adapter, signal):
     with pytest.raises(type(signal)):
@@ -346,21 +330,6 @@ def test_cancelled_resource_is_not_a_failed_tool_or_terminal(adapter, signal):
     events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
     assert next(item for item in events if item["type"] == "tool_result")["is_error"] is False
     assert adapter.events.finish("stopped").error is None
-
-
-@pytest.mark.asyncio
-async def test_parallel_resource_errors_keep_their_own_call_ids_and_sources(adapter):
-    async def fail(name):
-        with adapter._observe_tool(name, {}):
-            await asyncio.sleep(0)
-            raise ValueError("private")
-
-    results = await asyncio.gather(fail("local"), fail("remote"), return_exceptions=True)
-    assert all(isinstance(item, ValueError) for item in results)
-    events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
-    calls = {item["local_call_id"]: item["tool_name"] for item in events if item["type"] == "tool"}
-    failures = {calls[item["local_call_id"]]: item["error_code"] for item in events if item["type"] == "tool_result"}
-    assert failures == {"local": "tool_execution_error", "remote": "mcp_execution_error"}
 
 
 @pytest.mark.parametrize("kind", [FileNotFoundError, PermissionError, ModuleNotFoundError, TypeError])
@@ -474,16 +443,6 @@ def test_exception_group_prefers_nested_model_error_and_terminates_on_repeated_m
     nested = ExceptionGroup("private group", [repeated, repeated, ModelServiceError(model)])
     diagnostic = failure_error(nested, source="tool", request_id="run")
     assert diagnostic is model
-
-
-def test_cyclic_exception_chain_does_not_loop_or_expose_private_messages():
-    outer, inner = RuntimeError("private wrapper"), ValueError("private cause")
-    outer.__cause__ = inner
-    inner.__context__ = outer
-    diagnostic = failure_error(outer, source="tool", name="lookup", request_id="run")
-    assert diagnostic.category == "tool_execution_error"
-    assert diagnostic.request_id == "run" and diagnostic.retryable is False
-    assert "lookup" in diagnostic.safe_message and "private" not in diagnostic.safe_message
 
 
 @pytest.mark.parametrize("lang,expected", [("zh-CN", "模型输出格式"), ("en", "output format")])

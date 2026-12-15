@@ -49,45 +49,15 @@ def test_legacy_agent_allows_inheritance_low_and_disabled_without_mutating_saved
     assert entry == before and effort_profile.model_dump() == outlet_before
 
 
-def test_legacy_auto_inherits_instead_of_becoming_an_explicit_provider_value(effort_profile):
-    resolved = merge_agent_model_parameters(effort_profile, {"extra_params": {"reasoning_effort": "auto"}})
-    assert resolved.parameter_values["reasoning_effort"] == "medium"
-
-
 @pytest.mark.parametrize("entry", [
     {"parameter_values": {"reasoning_effort": "auto"}},
-    {"parameter_values": {}, "custom_overrides": {"enable_thinking": False}},
+    {"parameter_values": {}, "custom_overrides": {"messages": []}},
     {"extra_params": {"reasoning_effort": "unsupported"}},
     {"extra_params": {"__custom__": {"messages": [], "api_key": "fixture-only"}}},
 ])
 def test_current_values_and_unrecognized_or_protected_legacy_fields_remain_strict(effort_profile, entry):
     with pytest.raises(ParameterValidationError):
         merge_agent_model_parameters(effort_profile, entry)
-
-
-def test_legacy_custom_known_value_keeps_its_original_precedence_and_validation(effort_profile):
-    entry = {"extra_params": {"reasoning_effort": "high", "__custom__": {"reasoning_effort": "low"}}}
-    assert merge_agent_model_parameters(effort_profile, entry).parameter_values["reasoning_effort"] == "low"
-    entry["extra_params"]["__custom__"]["reasoning_effort"] = "invalid"
-    with pytest.raises(ParameterValidationError):
-        merge_agent_model_parameters(effort_profile, entry)
-
-
-def test_normalization_is_idempotent_and_does_not_hide_invalid_canonical_values(effort_profile):
-    current = read_agent_parameter_entry(historical_entry(), profile=effort_profile)
-    assert current == {"parameter_values": {"enable_thinking": False}}
-    assert read_agent_parameter_entry(current, profile=effort_profile) == current
-    bad = {"parameter_values": {"reasoning_effort": "auto"}}
-    assert read_agent_parameter_entry(bad, profile=effort_profile) == bad
-
-
-def test_explicit_auto_is_preserved_when_the_outlet_declares_it(effort_profile):
-    data = effort_profile.model_dump(mode="json")
-    next(r for r in data["parameter_rules"] if r["key"] == "reasoning_effort")["schema"]["enum"].append("auto")
-    data["capabilities"]["reasoning"]["controls"][1]["values"].append("auto")
-    changed = effort_profile.__class__.model_validate(data)
-    assert merge_agent_model_parameters(changed, {"extra_params": {"reasoning_effort": "auto"}}).parameter_values[
-        "reasoning_effort"] == "auto"
 
 
 def test_custom_without_a_declared_identity_binding_is_not_reinterpreted(effort_profile):

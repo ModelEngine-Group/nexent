@@ -29,17 +29,6 @@ vi.mock("react-i18next", () => ({
 vi.mock("@/components/quota/PlatformQuotaPanel", () => ({
   PlatformQuotaPanel: () => null,
 }));
-vi.mock("@/services/api", () => ({
-  API_ENDPOINTS: { config: { projectConfig: "/api/config/project-config" } },
-  ApiError: class extends Error {
-    constructor(
-      public status: number,
-      message: string
-    ) {
-      super(message);
-    }
-  },
-}));
 vi.mock("@/lib/logger", () => ({ default: { error: vi.fn() } }));
 
 beforeEach(() => {
@@ -157,7 +146,11 @@ it("saves optional localized homepage titles and explicit empty system names", a
   );
   fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-  const body = vi.mocked(fetch).mock.calls[0][1]!.body as FormData;
+  const [url, request] = vi.mocked(fetch).mock.calls[0];
+  expect(url).toBe("/api/config/project-config");
+  expect(request?.method).toBe("POST");
+  expect(new Headers(request?.headers).has("If-Match")).toBe(false);
+  const body = request!.body as FormData;
   expect(JSON.parse(body.get("configZh") as string)).toMatchObject({
     productName: "",
     homeTitle: "独立首页",
@@ -174,7 +167,7 @@ it("explicitly resets an existing homepage logo without uploading the system log
   fireEvent.click(screen.getByRole("button", { name: "使用应用 Logo" }));
   expect(screen.getByRole("img", { name: "导航栏 Logo" })).toHaveAttribute(
     "src",
-    "/modelengine-logo.png"
+    "/api/web_branding/assets/modelengine-logo.png"
   );
   fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
@@ -211,16 +204,22 @@ it("uploads a separate image and keeps errors recoverable", async () => {
       "blob:home-preview"
     )
   );
-  vi.mocked(fetch).mockResolvedValueOnce({
-    ok: false,
-    status: 400,
-    json: async () => ({ message: "invalid image" }),
-  } as Response);
+  vi.mocked(fetch).mockResolvedValueOnce(
+    Response.json({ message: "invalid image" }, { status: 400 })
+  );
   fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
-  await waitFor(() => expect(message.error).toHaveBeenCalled());
+  await waitFor(() =>
+    expect(message.error).toHaveBeenCalledWith(zh["errorCode.990202"])
+  );
   const body = vi.mocked(fetch).mock.calls[0][1]!.body as FormData;
   expect(body.get("homeLogo")).toBe(file);
   expect(screen.getByRole("button", { name: /保\s*存/ })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
+  await waitFor(() =>
+    expect(message.success).toHaveBeenCalledWith(zh["project.config.update.success"])
+  );
+  const retry = vi.mocked(fetch).mock.calls[1][1]!.body as FormData;
+  expect(retry.get("homeLogo")).toBe(file);
 });
 
 it("rejects unsupported and oversized images without sending them", async () => {

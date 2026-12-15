@@ -12,7 +12,8 @@ from starlette.responses import StreamingResponse
 from contracts.agentos import AgentResume, CompatibilityConversationRun
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from management.services.agent import agentos_events as public_events
-from management.services.agent import runtime_client
+from management.services.agent import prepared_turn, runtime_client
+from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 
 
 CURSOR = AgentResume(conversation_id=42, run_id="a" * 32, after_event_id=f"{'a' * 32}:1")
@@ -37,6 +38,61 @@ def native(kind, sequence, **fields):
 
 def terminal(index, status="completed"):
     return f"id: {CURSOR.run_id}:{index}\nevent: agentos_terminal\ndata: {json.dumps({'status': status})}\n\n".encode()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("include_journal_controls", [True, False])
+async def test_public_redis_connection_error_prompts_reconnect_without_terminating_run(include_journal_controls):
+    confirmed = AsyncMock()
+    frame = b'event: agentos_error\ndata: {"code": "AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE"}\n\n'
+    output = public_events.present_public_resume(
+        response(frame), CURSOR, "actor", on_terminal=confirmed, include_journal_controls=include_journal_controls,
+    )
+    frames = [part async for part in output.body_iterator]
+
+    error = json.loads(frames[0].removeprefix(b"data: "))
+    assert error["code"] == "AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE"
+    assert error["retryable"] is True and "asynchronous Redis connection" in error["content"]
+    assert (frame in frames) == include_journal_controls
+    confirmed.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("include_journal_controls", [True, False])
+@pytest.mark.parametrize("code,message", [
+    ("THREAD_POOL_CAPACITY_FULL", "terminated because the thread pool was full"),
+    ("THREAD_POOL_QUEUE_TIMEOUT", "terminated because its thread pool queue wait timed out"),
+])
+async def test_public_stream_shows_overload_termination(include_journal_controls, code, message):
+    payload = json.dumps({"status": "failed", "error_code": code})
+    frame = f"id: {CURSOR.run_id}:2\nevent: agentos_terminal\ndata: {payload}\n\n".encode()
+    confirmed = AsyncMock(return_value=True)
+    output = public_events.present_public_resume(
+        response(frame), CURSOR, "actor", on_terminal=confirmed, include_journal_controls=include_journal_controls,
+    )
+    body = b"".join([part async for part in output.body_iterator])
+
+    errors = [json.loads(line[6:]) for line in body.splitlines() if line.startswith(b'data: {"type": "error"')]
+    assert len(errors) == 1
+    assert errors[0]["code"] == code
+    assert message in errors[0]["content"]
+    confirmed.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error,code", [
+    (ThreadCapacityExceeded("control-io", 48, 32), "THREAD_POOL_CAPACITY_FULL"),
+    (ThreadQueueTimedOut("control-io", 3), "THREAD_POOL_QUEUE_TIMEOUT"),
+])
+async def test_terminal_projection_overload_is_retryable_without_termination_message(error, code):
+    confirmed = AsyncMock(side_effect=error)
+    output = public_events.present_public_resume(response(terminal(2)), CURSOR, "actor", on_terminal=confirmed)
+    body = b"".join([part async for part in output.body_iterator])
+
+    errors = [json.loads(line[6:]) for line in body.splitlines() if line.startswith(b'data: {"type": "error"')]
+    assert len(errors) == 1
+    assert errors[0]["code"] == code and errors[0]["retryable"] is True
+    assert b'"status": "completed"' in body
 
 
 @pytest.mark.asyncio
@@ -91,6 +147,7 @@ async def test_prepared_native_clarification_keeps_the_persisted_unit_identity()
 
 @pytest.mark.asyncio
 async def test_native_cursor_resume_restores_tool_pairing_without_republishing_prefix(mocker):
+    mocker.patch.object(prepared_turn, "read_turn_metrics", return_value=True)
     mocker.patch.object(runtime_client, "NEXENT_AGENT_CORE", "jiuwen")
     source = response(
         observer(2, native("tool_result", 2, content="", local_call_id="call", result="found")),
@@ -172,6 +229,7 @@ async def test_interrupted_native_stream_keeps_derived_step_and_thinking_at_one_
 
 @pytest.mark.asyncio
 async def test_public_resume_adapts_only_prepared_frames_and_retains_the_cursor(mocker):
+    read_metrics = mocker.patch.object(prepared_turn, "read_turn_metrics", return_value=True)
     mocker.patch.object(runtime_client, "NEXENT_AGENT_CORE", "smolagents")
     legacy = b"event: stream_status\ndata: old\n\n"
     event = observer(2, {"type": "final_answer", "content": "answer"})
@@ -188,6 +246,7 @@ async def test_public_resume_adapts_only_prepared_frames_and_retains_the_cursor(
     )
     assert [call.args for call in resume.await_args_list] == [
         (CURSOR, "actor", "tenant")]
+    read_metrics.assert_called_once_with(CURSOR, "actor", "tenant")
 
 
 @pytest.mark.asyncio
@@ -500,3 +559,24 @@ async def test_background_recovers_only_matching_completed_run_after_lost_respon
     client.inspect_run.assert_awaited_once_with(
         AgentRunLookup(run_id=CURSOR.run_id, conversation_id=CURSOR.conversation_id), "actor", "tenant",
     )
+
+
+@pytest.mark.asyncio
+async def test_ready_summary_uses_legacy_card_status_before_model_output():
+    request = CURSOR.model_copy(update={"after_event_id": None})
+    summary = {"status": "ready", "display_id": "recovery:a", "display_scope": "run",
+               "summary": {"markdown": "Earlier messages"}}
+    source = response(
+        observer(1, {"type": "history_summary", "content": json.dumps(summary)}),
+        observer(2, {"type": "model_output_thinking", "content": "Answering"}),
+        observer(3, {"type": "history_summary", "content": json.dumps({**summary, "status": "idle"})}),
+        terminal(4, "failed"),
+    )
+
+    output = public_events.present_public_resume(source, request, "actor")
+    messages = [json.loads(line[6:]) for frame in [frame async for frame in output.body_iterator]
+                for line in frame.splitlines() if line.startswith(b"data: ")][:-1]
+
+    assert [item["type"] for item in messages] == ["history_summary", "model_output_thinking", "history_summary"]
+    assert json.loads(messages[0]["content"]) == {**summary, "status": "accepted", "provisional": True}
+    assert json.loads(messages[2]["content"])["status"] == "idle"

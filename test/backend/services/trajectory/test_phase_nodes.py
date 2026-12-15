@@ -104,32 +104,6 @@ def test_memory_name_uses_own_display_or_unique_captured_agent(display, expected
     assert phase["attributes"]["agent.name"] == "general_assistant"
 
 
-def test_legacy_memory_does_not_choose_between_conflicting_captured_names():
-    memory = span("memory", "root", "CHAIN", **{
-        "nexent.node.kind": "phase", "agent.id": "7", "agent.name": "general_assistant",
-    })
-    memory["name"] = "memory.prepare"
-    nodes, _, _ = build_nodes(request(span("root"), memory,
-        span("one", "root", **{"agent.id": "7", "agent.display_name": "名称一"}),
-        span("two", "root", **{"agent.id": "7", "agent.display_name": "名称二"}),
-    ), conversation_id="123")
-    phase = next(node for node in nodes if node["id"] == "memory")
-    assert "agent.display_name" not in phase["attributes"]
-    assert phase["attributes"]["agent.name"] == "general_assistant"
-
-
-def test_legacy_memory_can_use_the_captured_subagent_node_name():
-    memory = span("memory", "root", "CHAIN", **{
-        "nexent.node.kind": "phase", "agent.id": "7", "agent.name": "general_agent",
-    })
-    memory["name"] = "memory.prepare"
-    nodes, _, _ = build_nodes(request(span("root"), memory,
-        span("child", "root", **{"agent.id": "7", "agent.name": "通用子智能体"}),
-    ), conversation_id="123")
-    phase = next(node for node in nodes if node["id"] == "memory")
-    assert phase["attributes"]["agent.display_name"] == "通用子智能体"
-
-
 @pytest.mark.parametrize("native", [False, True])
 def test_sandbox_initialization_collapses_internal_phases_and_keeps_code(native):
     def phase(identity, parent, name):

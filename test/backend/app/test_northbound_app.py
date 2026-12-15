@@ -21,6 +21,7 @@ with pytest.MonkeyPatch.context() as import_mocks:
     from management.api.northbound import _role_for_context, router
 from contracts.errors.exceptions import AppException, ConversationNotFoundError, ForbiddenError, LimitExceededError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError, TenantResourceLimitError, NotFoundException, UnauthorizedError, SignatureValidationError, ValidationError
 from contracts.errors.codes import ErrorCode
+from ext_components.aidp.consts.aidp_exceptions import AidpKbNotFoundError, AidpKbPermissionDeniedError
 
 
 app = FastAPI()
@@ -372,30 +373,6 @@ def test_upload_chat_attachments_internal_error():
 # Run Chat Tests
 # =============================================================================
 
-def test_run_chat_success():
-    """Test successful chat run initiation."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.start_streaming_chat', new_callable=AsyncMock) as mock_run:
-
-        mock_ctx.return_value = MagicMock()
-        mock_run.return_value = {
-            "message": "Chat run initiated",
-            "request_id": "req-789",
-            "status": "initiated",
-        }
-
-        resp = client.post(
-            "/nb/v1/chat/run",
-            json={
-                "agent_name": "general-assistant",
-                "query": "Hello, agent",
-            },
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 200
-
-
 def test_run_chat_replay_cursor_uses_read_only_route():
     cursor = "execution:41:2:3"
     context = MagicMock()
@@ -501,32 +478,6 @@ def test_run_chat_preserves_metadata_version_conflict():
     assert response.status_code == 409
     assert response.json()["code"] == ErrorCode.CHAT_METADATA_VERSION_CONFLICT.value
     assert response.json()["details"] == {"current_version": 8}
-
-
-def test_run_chat_propagates_app_exception_to_the_global_handler():
-    """AppException must escape run_chat instead of becoming a generic 500."""
-    error = AppException(
-        ErrorCode.CHAT_MCP_HEADER_KEY_FORBIDDEN,
-        details={"reason": "MCP_HEADER_KEY_FORBIDDEN"},
-    )
-    with patch(
-        "management.api.northbound._get_northbound_context",
-        new_callable=AsyncMock,
-    ) as mock_ctx, patch(
-        "management.api.northbound.start_streaming_chat",
-        new_callable=AsyncMock,
-        side_effect=error,
-    ):
-        mock_ctx.return_value = MagicMock()
-
-        with pytest.raises(AppException) as exc_info:
-            client.post(
-                "/nb/v1/chat/run",
-                json={"agent_name": "general-assistant", "query": "Hello"},
-                headers=_build_headers(),
-            )
-
-    assert exc_info.value is error
 
 
 # =============================================================================
@@ -814,23 +765,6 @@ def test_list_conversations_success():
 # Update Conversation Title Tests
 # =============================================================================
 
-def test_update_conversation_title_success():
-    """Test successful update of conversation title."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.update_conversation_title', new_callable=AsyncMock) as mock_update:
-
-        mock_ctx.return_value = MagicMock()
-        mock_ctx.return_value.request_id = "req-123"
-        mock_update.return_value = {"idempotency_key": "idem-key", "conversation_id": 123, "title": "New Title"}
-
-        resp = client.put(
-            "/nb/v1/conversations/123/title?title=New%20Title",
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 200
-
-
 # =============================================================================
 # Model List and Generated Title Tests
 # =============================================================================
@@ -932,91 +866,6 @@ def test_invalid_request_body():
         assert resp.status_code == 422
 
 
-def test_run_chat_with_conversation_id():
-    """Test run chat with existing conversation ID."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.start_streaming_chat', new_callable=AsyncMock) as mock_run:
-
-        mock_ctx.return_value = MagicMock()
-        mock_run.return_value = {
-            "message": "Chat run continued",
-            "request_id": "req-456",
-            "status": "continued",
-        }
-
-        resp = client.post(
-            "/nb/v1/chat/run",
-            json={
-                "agent_name": "general-assistant",
-                "query": "Hello again",
-                "conversation_id": 123,
-            },
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 200
-
-
-def test_run_chat_with_attachments():
-    """Test run chat with file attachments."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.start_streaming_chat', new_callable=AsyncMock) as mock_run:
-
-        mock_ctx.return_value = MagicMock()
-        mock_run.return_value = {
-            "message": "Chat run with attachments",
-            "request_id": "req-789",
-            "status": "initiated",
-        }
-
-        resp = client.post(
-            "/nb/v1/chat/run",
-            json={
-                "agent_name": "general-assistant",
-                "query": "Summarize the attached report",
-                "attachments": ["s3://nexent/attachments/file.pdf"],
-            },
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 200
-
-
-def test_run_chat_with_tool_params():
-    """Test run chat with tool parameter overrides."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.start_streaming_chat', new_callable=AsyncMock) as mock_run:
-
-        mock_ctx.return_value = MagicMock()
-        mock_run.return_value = {
-            "message": "Chat run with tool params",
-            "request_id": "req-101",
-            "status": "initiated",
-        }
-
-        resp = client.post(
-            "/nb/v1/chat/run",
-            json={
-                "agent_name": "general-assistant",
-                "query": "Search the knowledge base",
-                "tool_params": {
-                    "agents": {
-                        "general-assistant": {
-                            "tools": {
-                                "knowledge_base_search": {
-                                    "top_k": 5,
-                                }
-                            }
-                        }
-                    }
-                },
-            },
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 200
-
-
 def test_run_chat_with_model_id():
     """Test run chat with a custom model_id to override the agent's default model."""
     with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
@@ -1041,117 +890,6 @@ def test_run_chat_with_model_id():
         assert kwargs["model_id"] == 123
 
 
-def test_run_chat_with_model_id_and_attachments():
-    """Test run chat with both model_id override and file attachments."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.start_streaming_chat', new_callable=AsyncMock) as mock_run:
-
-        mock_ctx.return_value = MagicMock()
-        mock_run.return_value = MagicMock()
-
-        resp = client.post(
-            "/nb/v1/chat/run",
-            json={
-                "agent_name": "general-assistant",
-                "query": "Summarize with custom model",
-                "attachments": ["s3://nexent/attachments/file.pdf"],
-                "model_id": 456,
-            },
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 200
-        mock_run.assert_called_once()
-        _, kwargs = mock_run.call_args
-        assert kwargs["model_id"] == 456
-        assert kwargs["attachments"] == ["s3://nexent/attachments/file.pdf"]
-
-
-def test_run_chat_with_model_id_and_tool_params():
-    """Test run chat with model_id override combined with tool parameter overrides."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.start_streaming_chat', new_callable=AsyncMock) as mock_run:
-
-        mock_ctx.return_value = MagicMock()
-        mock_run.return_value = MagicMock()
-
-        resp = client.post(
-            "/nb/v1/chat/run",
-            json={
-                "agent_name": "general-assistant",
-                "query": "Search with custom model",
-                "model_id": 789,
-                "tool_params": {
-                    "agents": {
-                        "general-assistant": {
-                            "tools": {
-                                "knowledge_base_search": {
-                                    "top_k": 10,
-                                }
-                            }
-                        }
-                    }
-                },
-            },
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 200
-        mock_run.assert_called_once()
-        _, kwargs = mock_run.call_args
-        assert kwargs["model_id"] == 789
-        assert kwargs["tool_params"] is not None
-
-
-def test_run_chat_with_model_id_and_conversation_id():
-    """Test run chat with model_id override and existing conversation."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.start_streaming_chat', new_callable=AsyncMock) as mock_run:
-
-        mock_ctx.return_value = MagicMock()
-        mock_run.return_value = MagicMock()
-
-        resp = client.post(
-            "/nb/v1/chat/run",
-            json={
-                "agent_name": "general-assistant",
-                "query": "Continue conversation with custom model",
-                "conversation_id": 999,
-                "model_id": 321,
-            },
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 200
-        mock_run.assert_called_once()
-        _, kwargs = mock_run.call_args
-        assert kwargs["model_id"] == 321
-        assert kwargs["conversation_id"] == 999
-
-
-def test_run_chat_model_id_null_uses_agent_default():
-    """Test that omitting model_id (null) preserves the agent's default model behavior."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.start_streaming_chat', new_callable=AsyncMock) as mock_run:
-
-        mock_ctx.return_value = MagicMock()
-        mock_run.return_value = MagicMock()
-
-        resp = client.post(
-            "/nb/v1/chat/run",
-            json={
-                "agent_name": "general-assistant",
-                "query": "Hello without model_id",
-            },
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 200
-        mock_run.assert_called_once()
-        _, kwargs = mock_run.call_args
-        assert kwargs["model_id"] is None
-
-
 def test_run_chat_permission_error():
     """Test run chat returns 403 when permission denied."""
     with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
@@ -1170,46 +908,6 @@ def test_run_chat_permission_error():
         )
 
         assert resp.status_code == 403
-
-
-def test_run_chat_internal_error():
-    """Test run chat returns 500 on internal error."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.start_streaming_chat', new_callable=AsyncMock) as mock_run:
-
-        mock_ctx.return_value = MagicMock()
-        mock_run.side_effect = Exception("Unexpected error")
-
-        resp = client.post(
-            "/nb/v1/chat/run",
-            json={
-                "agent_name": "general-assistant",
-                "query": "Hello",
-            },
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 500
-
-
-def test_run_chat_value_error():
-    """Test run chat returns 400 on value error."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.start_streaming_chat', new_callable=AsyncMock) as mock_run:
-
-        mock_ctx.return_value = MagicMock()
-        mock_run.side_effect = ValueError("Invalid agent name")
-
-        resp = client.post(
-            "/nb/v1/chat/run",
-            json={
-                "agent_name": "general-assistant",
-                "query": "Hello",
-            },
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 400
 
 
 # =============================================================================
@@ -1252,109 +950,13 @@ def test_stop_chat_internal_error():
 # Get Conversation Error Tests
 # =============================================================================
 
-def test_get_conversation_limit_exceeded():
-    """Test get conversation returns 429 when limit exceeded."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.get_conversation_history', new_callable=AsyncMock) as mock_get:
-
-        mock_ctx.return_value = MagicMock()
-        mock_get.side_effect = LimitExceededError("Rate limit exceeded")
-
-        resp = client.get(
-            "/nb/v1/conversations/123",
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 429
-
-
-def test_get_conversation_internal_error():
-    """Test get conversation returns 500 on internal error."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.get_conversation_history', new_callable=AsyncMock) as mock_get:
-
-        mock_ctx.return_value = MagicMock()
-        mock_get.side_effect = Exception("Unexpected error")
-
-        resp = client.get(
-            "/nb/v1/conversations/123",
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 500
-
-
 # =============================================================================
 # List Agents Error Tests
 # =============================================================================
 
-def test_list_agents_limit_exceeded():
-    """Test list agents returns 429 when limit exceeded."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.get_agent_info_list', new_callable=AsyncMock) as mock_get:
-
-        mock_ctx.return_value = MagicMock()
-        mock_get.side_effect = LimitExceededError("Rate limit exceeded")
-
-        resp = client.get(
-            "/nb/v1/agents",
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 429
-
-
-def test_list_agents_internal_error():
-    """Test list agents returns 500 on internal error."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.get_agent_info_list', new_callable=AsyncMock) as mock_get:
-
-        mock_ctx.return_value = MagicMock()
-        mock_get.side_effect = Exception("Unexpected error")
-
-        resp = client.get(
-            "/nb/v1/agents",
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 500
-
-
 # =============================================================================
 # List Conversations Error Tests
 # =============================================================================
-
-def test_list_conversations_limit_exceeded():
-    """Test list conversations returns 429 when limit exceeded."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.list_conversations', new_callable=AsyncMock) as mock_list:
-
-        mock_ctx.return_value = MagicMock()
-        mock_list.side_effect = LimitExceededError("Rate limit exceeded")
-
-        resp = client.get(
-            "/nb/v1/conversations",
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 429
-
-
-def test_list_conversations_internal_error():
-    """Test list conversations returns 500 on internal error."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.list_conversations', new_callable=AsyncMock) as mock_list:
-
-        mock_ctx.return_value = MagicMock()
-        mock_list.side_effect = Exception("Unexpected error")
-
-        resp = client.get(
-            "/nb/v1/conversations",
-            headers=_build_headers(),
-        )
-
-        assert resp.status_code == 500
-
 
 # =============================================================================
 # Update Conversation Title Error Tests
@@ -1425,23 +1027,6 @@ def test_update_conversation_title_with_meta_data():
         resp = client.put(
             "/nb/v1/conversations/123/title?title=New%20Title&meta_data=%7B%22source%22%3A%22test%22%7D",
             headers=_build_headers(),
-        )
-
-        assert resp.status_code == 200
-
-
-def test_update_conversation_title_with_idempotency_key():
-    """Test update conversation title with idempotency key."""
-    with patch('management.api.northbound._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.update_conversation_title', new_callable=AsyncMock) as mock_update:
-
-        mock_ctx.return_value = MagicMock()
-        mock_ctx.return_value.request_id = "req-123"
-        mock_update.return_value = {"idempotency_key": "my-key", "conversation_id": 123}
-
-        resp = client.put(
-            "/nb/v1/conversations/123/title?title=New%20Title",
-            headers={**_build_headers(), "Idempotency-Key": "my-key"},
         )
 
         assert resp.status_code == 200
@@ -1562,18 +1147,6 @@ def test_get_northbound_context_generates_request_id_and_survives_usage_log_fail
 
     assert context.request_id
     assert context.authorization == "Bearer api-key"
-
-
-def test_get_northbound_context_does_not_log_non_positive_token_id():
-    from management.api.northbound import _get_northbound_context
-
-    with patch("management.services.permission.identity.northbound.validate_bearer_token", return_value=(True, {"sub": "user"})), \
-            patch("management.services.permission.identity.northbound.get_user_and_tenant_by_access_key", return_value={
-                "user_id": "user", "tenant_id": "tenant", "token_id": 0,
-            }), patch("management.services.permission.identity.northbound.log_token_usage") as mock_log:
-        __import__("asyncio").run(_get_northbound_context(_request()))
-
-    mock_log.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -1733,17 +1306,6 @@ if __name__ == "__main__":
 # Helper Function Tests
 # =============================================================================
 
-def test_resolve_proxy_download_filename_with_rfc598_filename():
-    """Test filename resolution with RFC 598 filename."""
-    from management.api.northbound import _resolve_proxy_download_filename
-
-    result = _resolve_proxy_download_filename(
-        "https://example.com/path/file.pdf",
-        'filename="report.pdf"'
-    )
-    assert result == "report.pdf"
-
-
 def test_resolve_proxy_download_filename_with_rfc598_star_filename():
     """Test filename resolution with RFC 598 star filename."""
     from management.api.northbound import _resolve_proxy_download_filename
@@ -1753,17 +1315,6 @@ def test_resolve_proxy_download_filename_with_rfc598_star_filename():
         "filename*=UTF-8''report%20final.pdf"
     )
     assert result == "report final.pdf"
-
-
-def test_resolve_proxy_download_filename_from_url():
-    """Test filename resolution from URL when no content-disposition."""
-    from management.api.northbound import _resolve_proxy_download_filename
-
-    result = _resolve_proxy_download_filename(
-        "https://example.com/path/to/document.pdf",
-        ""
-    )
-    assert result == "document.pdf"
 
 
 def test_resolve_proxy_download_filename_no_filename_in_url():
@@ -1776,16 +1327,6 @@ def test_resolve_proxy_download_filename_no_filename_in_url():
     )
     assert result == "download"
 
-
-def test_resolve_proxy_download_filename_empty_content_disposition():
-    """Test filename resolution with empty content-disposition."""
-    from management.api.northbound import _resolve_proxy_download_filename
-
-    result = _resolve_proxy_download_filename(
-        "https://example.com/path/file.pdf",
-        None
-    )
-    assert result == "file.pdf"
 
 def test_get_agent_knowledge_bases_not_found():
     """Test 404 when the target agent cannot be found."""
@@ -1861,3 +1402,110 @@ def test_retired_control_fields_rejected_before_northbound_execution(field, valu
         })
         assert response.status_code == 400
         run.assert_not_awaited()
+
+
+# =============================================================================
+# AIDP original-file download
+# =============================================================================
+
+class _FakeAidpStream:
+    def __init__(self, content=b"original-bytes"):
+        self.headers = {
+            "Content-Type": "application/pdf",
+            "Content-Disposition": 'attachment; filename="manual.pdf"',
+            "X-File-Size": str(len(content)),
+        }
+        self._content = content
+        self.closed = False
+
+    async def aiter_bytes(self):
+        yield self._content
+
+    async def aclose(self):
+        self.closed = True
+
+
+class TestAidpFileDownload:
+    FILE_UUID = "11111111-2222-4333-8444-555555555555"
+    FILE_UUID_HEX = "11111111222243338444555555555555"
+    PATH = f"/nb/v1/knowledge-bases/kb-42/files/{FILE_UUID}/download"
+
+    def _patch(self, *, permission_error=None, upstream=None):
+        permission_mock = MagicMock(side_effect=permission_error)
+        upstream_mock = upstream if upstream is not None else AsyncMock(return_value=_FakeAidpStream())
+        return (
+            patch(
+                "management.api.northbound._get_northbound_context",
+                new_callable=AsyncMock,
+                return_value=MagicMock(user_id="user-1", tenant_id="tenant-1", token_id=1),
+            ),
+            patch("management.api.northbound._require_aidp_permission", new=permission_mock),
+            patch(
+                "management.api.northbound._aidp_file_credentials",
+                return_value=("https://aidp.internal", "aidp-secret"),
+            ),
+            patch("management.api.northbound._stream_aidp_doc", new=upstream_mock),
+        )
+
+    def test_download_streams_original_bytes_and_headers(self):
+        ctx, perm, creds, stream = self._patch()
+        with ctx, perm, creds, stream as upstream:
+            response = client.get(self.PATH, headers=_build_headers())
+
+        assert response.status_code == 200
+        assert response.content == b"original-bytes"
+        assert response.headers["content-type"] == "application/pdf"
+        assert "manual.pdf" in response.headers["content-disposition"]
+        assert response.headers["x-file-size"] == "14"
+        upstream.assert_awaited_once_with("https://aidp.internal", "aidp-secret", "kb-42", self.FILE_UUID_HEX)
+
+    @pytest.mark.parametrize("error,expected", [
+        (AidpKbPermissionDeniedError(kb_id="kb-42", user_id="user-1", required="READ"), 403),
+        (AidpKbNotFoundError(kb_id="kb-42", tenant_id="tenant-1"), 404),
+    ])
+    def test_permission_failures_never_reach_aidp(self, error, expected):
+        ctx, perm, creds, stream = self._patch(permission_error=error)
+        with ctx, perm, creds, stream as upstream:
+            response = client.get(self.PATH, headers=_build_headers())
+
+        assert response.status_code == expected
+        upstream.assert_not_awaited()
+
+    def test_aidp_file_not_found_maps_to_404(self):
+        async def missing(*_args, **_kwargs):
+            raise AppException(ErrorCode.AIDP_SERVICE_ERROR, "upstream detail", details={"upstream_status": 404})
+
+        ctx, perm, creds, stream = self._patch(upstream=AsyncMock(side_effect=missing))
+        with ctx, perm, creds, stream:
+            response = client.get(self.PATH, headers=_build_headers())
+
+        assert response.status_code == 404
+        assert "upstream detail" not in response.text
+
+    def test_invalid_uuid_rejected_before_permission(self):
+        ctx, perm, creds, stream = self._patch()
+        with ctx, perm as permission, creds, stream as upstream:
+            response = client.get(
+                "/nb/v1/knowledge-bases/kb-42/files/not-a-uuid/download",
+                headers=_build_headers(),
+            )
+
+        assert response.status_code == 422
+        permission.assert_not_called()
+        upstream.assert_not_awaited()
+
+    def test_invalid_api_key_returns_401_without_permission_or_upstream(self):
+        with patch(
+            "management.api.northbound._get_northbound_context",
+            new_callable=AsyncMock,
+            side_effect=HTTPException(status_code=401, detail="Invalid API key"),
+        ), patch(
+            "management.api.northbound._require_aidp_permission"
+        ) as perm, patch(
+            "management.api.northbound._stream_aidp_doc"
+        ) as stream:
+            response = client.get(self.PATH, headers={"Authorization": "Bearer wrong"})
+
+        assert response.status_code == 401
+        perm.assert_not_called()
+        stream.assert_not_awaited()

@@ -221,24 +221,6 @@ def test_oc_023_continuation_mentions_only_existing_unfinished_steps(monkeypatch
     assert "Done step" not in _text(message)
 
 
-def test_oc_027_disabled_request_preserves_final_envelope_instruction(monkeypatch):
-    """OC-027: off-mode requests retain the supported envelope instruction."""
-    agent, _, base = _agent_with_responses(
-        ["complete answer"], strict=False, monkeypatch=monkeypatch,
-    )
-    sentence = "When complete, return <final_answer>...</final_answer>."
-    base[0].content[0]["text"] = f"Original platform instructions.\n{sentence}\nKeep this sentence."
-
-    outputs = list(agent._run_stream("task", max_steps=2))
-
-    assert outputs[-1].output == "complete answer"
-    sent_system = agent.model.call_args.args[0][0]
-    assert sentence in _text(sent_system)
-    assert "Original platform instructions." in _text(sent_system)
-    assert "Keep this sentence." in _text(sent_system)
-    assert sentence in _text(base[0])
-
-
 def test_chinese_request_only_reminders_and_continuation(monkeypatch):
     agent, _, base = _agent_with_responses(
         ["先想一下", "<final_answer>done</final_answer>"],

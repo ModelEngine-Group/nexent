@@ -86,7 +86,7 @@ bash deploy.sh k8s --release-scope nexent
 
 **端口策略**
 
-默认的 `development` 策略通过 NodePort 暴露 Web、Gateway、Ops 及部分内部服务，方便调试。`production` 策略将配置管理、Runtime 和基础设施等内部服务改为 ClusterIP。Web、Gateway 和 Ops 仍有 NodePort，访问地址见下文的端口表。
+两种端口策略都将 Web 公开在节点的 TCP 30000 端口。默认的 `development` 策略另通过 NodePort 暴露 Gateway、Ops 和部分内部服务，方便调试。`production` 策略保留 Gateway 和 Ops 的 NodePort，内部服务使用 ClusterIP。
 
 **镜像来源**
 
@@ -147,20 +147,21 @@ bash deploy.sh \
 
 ### 访问您的安装
 
-从部署机检查 release、应用和实际分配的 NodePort。默认安装完成后，两个 release 均应为 `deployed`，所选应用的 `READY` 列应达到期望副本数。
+在部署机上检查 Helm release、工作负载和服务地址。默认安装完成后，两个 release 均应为 `deployed`，所选应用的 `READY` 列应达到期望副本数。
 
 ```bash
 helm list -n nexent
 kubectl get deployments,svc -n nexent
 ```
 
-Web 默认通过 `http://节点地址:30000` 提供服务。本机临时验证时，可以运行以下命令，并在同一台机器上打开 `http://localhost:3000`。
+HTTP 部署使用 `http://<节点IP>:30000`。运行以下命令，选一个浏览器能访问的节点 IP。Web Service 的类型应为 `NodePort`，端口映射应为 `3000:30000/TCP`。
 
 ```bash
-kubectl -n nexent port-forward svc/nexent-web 3000:3000
+kubectl get nodes -o wide
+kubectl -n nexent get svc nexent-web
 ```
 
-**从其他机器登录时请使用 HTTPS**。Web 默认使用带 `Secure` 属性的登录 Cookie，浏览器通过普通 HTTP 访问远端节点时，可能无法保持登录状态。已有 HTTPS 入口时可直接使用其域名。也可以在部署时启用内置 Nginx，默认 HTTPS NodePort 为 `31000`。以下示例使用已有证书，将两个路径替换为部署机上的 PEM 证书和私钥文件，再访问 `https://证书中的域名:31000`。
+HTTPS 也使用节点端口 30000，由监听 3000 的 Web Pod 内的 Nginx 终止 TLS。选择 `--https-mode self-signed` 可生成证书。使用已有证书时，将以下路径替换为部署机上的 PEM 证书和私钥，再通过指向节点且与证书匹配的域名访问 `https://<域名>:30000`。
 
 ```bash
 bash deploy.sh k8s --defaults --https-mode custom \
@@ -169,13 +170,32 @@ bash deploy.sh k8s --defaults --https-mode custom \
 
 使用 `suadmin@nexent.com` 和首次部署时设置的密码登录，在 **租户资源** 中创建租户和租户管理员。再使用租户管理员账号登录并配置模型或智能体，详见[用户指南](../user-guide/home-page)。
 
+### 自定义 Web 转发
+
+部署支持自定义路由的 Web 镜像和 Helm Chart 后，在 Web 所在命名空间创建 `nexent-web-routes` ConfigMap。每份 `.conf` 文件对应一个键，并只读挂载到 Web Pod 中的 `/etc/nexent-web/routes.d/`。片段使用和 [Docker 安装](installation.md#自定义-web-转发) 相同的语法。`proxy_pass` 的上游可以填写 Web Pod 能访问的 Kubernetes Service 地址。
+
+把所有片段放在本地 `routes.d/`，将示例中的 `nexent` 替换为实际命名空间。
+
+```bash
+kubectl -n nexent create configmap nexent-web-routes \
+  --from-file=./routes.d --dry-run=client -o yaml | kubectl -n nexent apply -f -
+```
+
+等配置同步到各 Web Pod 后，逐个校验并重载。可以先用 `kubectl exec` 查看 Pod 中的文件，确认内容与 ConfigMap 一致。某个 Pod 校验失败时，该 Pod 继续使用已加载的配置。
+
+```bash
+for pod in $(kubectl -n nexent get pods -l app=nexent-web -o name); do
+  kubectl -n nexent exec "$pod" -- sh -ec 'nginx -t && nginx -s reload' || break
+done
+```
+
 ## 🏗️ 服务架构
 
 Nexent 采用微服务架构，通过 Helm Chart 进行部署：
 
 **应用服务**
 
-| 服务 | 描述 | 默认端口 |
+| 服务 | 描述 | 集群内端口 |
 |---------|-------------|--------------|
 | nexent-config | 配置与管理 API | 5010 |
 | nexent-runtime | 智能体运行时 API | 5014 |
@@ -200,14 +220,12 @@ Nexent 采用微服务架构，通过 Helm Chart 进行部署：
 |---------|-------------|
 | nexent-openssh-server | AI 智能体 SSH 终端 |
 | nexent-otel-collector | 启用 `monitoring` 时部署的 OpenTelemetry Collector |
-| nexent-nginx | 启用内置 HTTPS 时部署的反向代理 |
 
 ## 🔌 端口映射
 
-| 服务 | 内部端口 | NodePort | 描述 |
+| 服务 | 内部端口 | 外部端口 | 描述 |
 |---------|---------------|----------|-------------|
-| Web 界面 | 3000 | 30000 | 主应用程序访问 |
-| HTTPS 入口 | 3000 | 31000 | 启用内置 HTTPS 时，由 Nginx 接收 TLS 请求 |
+| Web 界面 | 3000 | 30000 | NodePort，使用部署时选定的 HTTP 或 HTTPS |
 | Gateway | 5013 | 30013 | 北向 API |
 | Ops | 5016 | 30016 | 运维服务 |
 | SSH 服务器 | 22 | 30022 | 启用终端组件时使用 |
@@ -265,6 +283,12 @@ kubectl -n nexent get deployment nexent-runtime
 已有部署调整副本数时，沿用原存储配置，在没有运行中任务的维护窗口执行 `bash deploy.sh k8s --defaults --release-scope nexent --runtime-replicas 3`。常规部署会暂停原有业务 Pod，完成初始化后再按新配置启动。Runtime 使用 `Recreate` 更新策略，更新期间可能短暂不可用。要改回单副本，将数值设为 `1`。
 
 已初始化且正常运行的应用，如果本次仅调整副本数，可在同一命令中添加 `--direct-upgrade`。该方式跳过整体暂停和初始化 Job。首次安装、已暂停的应用、需要重新初始化系统智能体或包含不兼容数据库变更的升级，请使用常规部署流程。
+
+### 部署多个 Web 副本
+
+在 Helm values 中将 `nexent-web.replicaCount` 设为所需数量，默认为 1。各副本运行相同镜像，使用相同协议和路径前缀。直接通过 Helm 调整副本数时，只要 Pod 模板未变，已有副本可继续服务。常规部署脚本会先暂停业务。
+
+Web 使用 `Recreate` 更新 Pod 模板。请预留维护窗口，从旧 Pod 停止到新 Pod 就绪，Web 入口不可用，已有 SSE 和 WebSocket 连接会断开。每个副本的日志位置见[查看日志](#查看日志)。
 
 ### 使用 Kubernetes SYSTEM 沙箱
 
@@ -368,7 +392,7 @@ bash deploy.sh k8s --components infrastructure,application,data-process,monitori
 OAuth 登录使用 Nexent 本地账号。通过安装脚本部署时，在 `deploy/env/.env` 中填写服务商提供的凭据，并将回调地址设为用户浏览器可访问的 Web 地址。以下是 GitHub 登录示例。
 
 ```dotenv
-OAUTH_CALLBACK_BASE_URL=https://nexent.example.com
+OAUTH_CALLBACK_BASE_URL=https://nexent.example.com:30000
 GITHUB_OAUTH_CLIENT_ID=your_github_client_id
 GITHUB_OAUTH_CLIENT_SECRET=your_github_client_secret
 OAUTH_LOGIN_MODE=button
@@ -401,7 +425,7 @@ Provider 回调地址：
 | GDE | `{OAUTH_CALLBACK_BASE_URL}/api/user/oauth/callback?provider=gde` |
 | WeChat | `{OAUTH_CALLBACK_BASE_URL}/api/user/oauth/callback?provider=wechat` |
 
-本地 NodePort 默认回调示例为 `http://localhost:30000/api/user/oauth/callback?provider=github`。生产环境应改为公网 HTTPS 域名，并在 OAuth provider 控制台中登记相同地址。
+通过节点访问时，HTTP 回调地址示例为 `http://<节点IP>:30000/api/user/oauth/callback?provider=github`。生产环境应改为公网 HTTPS 域名，并在 OAuth provider 控制台中登记相同地址。
 
 ### CAS 登录配置
 
@@ -410,7 +434,7 @@ CAS 单点登录使用 Nexent 本地账号。通过安装脚本部署时，在 `
 ```dotenv
 CAS_ENABLED=true
 CAS_SERVER_URL=https://cas.example.com/cas
-CAS_CALLBACK_BASE_URL=https://nexent.example.com
+CAS_CALLBACK_BASE_URL=https://nexent.example.com:30000
 CAS_LOGIN_MODE=force
 CAS_LOGOUT_URL=/logout
 ```
@@ -454,18 +478,18 @@ CAS 心跳仅在 CAS 用户本地会话有效、页面可见且发生用户活�
 | CAS 无感续期回调 | `{CAS_CALLBACK_BASE_URL}/api/user/cas/renew_callback` |
 | CAS 单点登出回调 | `POST {CAS_CALLBACK_BASE_URL}/api/user/cas/logout_callback` |
 
-Apereo CAS 使用 JSON Service Registry 时，可以新增一个服务注册文件，例如 `Nexent-10001.json`。文件需要放到 CAS 部署配置的 service registry 目录中，`id` 必须全局唯一。本地 NodePort 示例：
+Apereo CAS 使用 JSON Service Registry 时，可以新增一个服务注册文件，例如 `Nexent-10001.json`。文件需要放到 CAS 部署配置的 service registry 目录中，`id` 必须全局唯一。下面的 HTTP 示例使用可访问的节点主机名 `nexent-node`。
 
 ```json
 {
   "@class": "org.apereo.cas.services.RegexRegisteredService",
-  "serviceId": "http://localhost:30000.*",
+  "serviceId": "http://nexent-node:30000(/.*)?",
   "name": "Nexent CAS Client",
   "id": 10001,
   "description": "Nexent CAS SSO client",
   "evaluationOrder": 1,
   "logoutType": "BACK_CHANNEL",
-  "logoutUrl": "http://localhost:30000/api/user/cas/logout_callback"
+  "logoutUrl": "http://nexent-node:30000/api/user/cas/logout_callback"
 }
 ```
 
@@ -484,7 +508,7 @@ nexent-common:
       enabled: true
       serverUrl: "https://<ModelEngine IP>:5443/SSOSvr"
       validatePath: "/p3/serviceValidate"
-      callbackBaseUrl: "http://<Nexent IP>:30000"
+      callbackBaseUrl: "http://<节点IP>:30000"
       loginMode: "force"
       userAttribute: "userName"
       emailAttribute: "email"
@@ -501,7 +525,7 @@ nexent-common:
       renewBeforeSeconds: 300
       renewTimeoutSeconds: 10
       syntheticEmailDomain: "cas.local"
-      logoutUrl: "/logout?service=http://<Nexent IP>:30000"
+      logoutUrl: "/logout?service=http://<节点IP>:30000"
       sslVerify: false
       caBundle: ""
 ```
@@ -513,13 +537,13 @@ nexent-common:
 vim Nexent-10000001.json
 {
   "@class": "org.apereo.cas.services.CasRegisteredService",
-  "serviceId": "http://<Nexent IP>:30000.*",
+  "serviceId": "http://<节点IP>:30000(/.*)?",
   "name": "Nexent CAS Client",
   "id": 1000001,
   "description": "Nexent CAS SSO client",
   "evaluationOrder": 1,
   "logoutType": "BACK_CHANNEL",
-  "logoutUrl": "http://<Nexent IP>:30000/api/user/cas/logout_callback"
+  "logoutUrl": "http://<节点IP>:30000/api/user/cas/logout_callback"
 }
 
 # 执行如下命令，将配置文件拷贝到容器中
@@ -537,6 +561,12 @@ kubectl describe pod <pod-name> -n nexent
 ```
 
 ### 查看日志
+
+用 `kubectl logs` 查看 Web 访问日志和错误输出。每个 Web Pod 在 `/mnt/nexent-data/logs/web/` 下保存 `nexent_web.log`、`nexent_web_error.log` 和 `nexent_web_crond.log`。crond 诊断和轮转任务输出写入 crond 日志。三个文件在日志 PVC（默认 `nexent-logs`）上对应 `web/<Pod UID>/` 目录，由该 Pod 独立轮转。
+
+Pod 替换后，可在任一 Web Pod 的只读目录 `/mnt/nexent-data/logs/web-history/<旧 Pod UID>/` 查看旧日志和归档。旧版本直接写在 `web/` 下的日志可在此只读挂载的根目录查看。已删除 Pod 的目录由运维按保留期限清理。跨节点部署需要支持多节点读写的 RWX 存储，本地存储模式仅适用于单节点。
+
+Web 访问日志以本地时间开头（`YYYY/MM/DD HH:MM:SS`），随后是相对于站点根目录的请求路径。路径中的分享令牌和邀请码使用占位符，例如 `/api/share/{share_token}/assets/123/download`。会话 ID、资产 ID、附件名及其他普通路径值保留原样，包括返回 304 的静态文件和返回 404 的未知路径。日志省略查询参数。错误日志也以相同格式记录返回 4xx 或 5xx 的请求。
 
 安装命令会在终端显示当前阶段和本次日志文件的路径。Helm 操作、Pod 就绪等待以及可取得的初始化 Job 输出写入部署目录下的 `logs/deploy/deploy-YYYYMMDD-HHMMSS.log`。部署失败时，可根据终端给出的退出码和日志路径定位失败步骤。需要排查服务启动后的问题时，再查看对应 Pod 的日志。
 

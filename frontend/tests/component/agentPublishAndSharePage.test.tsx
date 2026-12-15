@@ -9,10 +9,13 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import AgentVersionPubulishModal from "../../app/[locale]/agents/versions/AgentVersionPubulishModal";
+import AgentEditorPage from "../../app/[locale]/agents/[agentId]/page";
+import { searchAgentInfo } from "@/services/agentConfigService";
 import { publishVersion } from "@/services/agentVersionService";
 
 vi.mock("next/navigation", () => ({
-  useParams: () => ({}),
+  useParams: () => ({ agentId: "41", locale: "zh" }),
+  useSearchParams: () => new URLSearchParams(),
   // Routed pages reach these through the shared shell / publish flow.
   usePathname: () => "/zh/agents",
   useRouter: () => ({
@@ -26,7 +29,8 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, fallback?: string) => fallback ?? key,
+    t: (key: string, fallback?: string) =>
+      typeof fallback === "string" ? fallback : key,
   }),
 }));
 vi.mock("@/components/providers/AuthenticationProvider", () => ({
@@ -42,6 +46,69 @@ vi.mock("@/components/ui/textarea", () => ({
 }));
 vi.mock("@/hooks/agent/useAgentVersionList", () => ({
   useAgentVersionList: () => ({ agentVersionList: [] }),
+}));
+vi.mock("@/hooks/agent/useAgentEditorDraft", () => ({
+  useAgentEditorDraft: () => ({ isLoading: false }),
+}));
+vi.mock("@/hooks/agent/useAgentVersionDetail", () => ({
+  useAgentVersionDetail: () => ({}),
+}));
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({}),
+}));
+vi.mock("@/stores/agentStore", () => ({
+  useAgentStore: (select: (state: { currentAgentId: number }) => unknown) =>
+    select({ currentAgentId: 41 }),
+}));
+vi.mock("@/services/agentConfigService", () => ({ searchAgentInfo: vi.fn() }));
+vi.mock(
+  "../../app/[locale]/agents/[agentId]/components/agent-creation-guide",
+  () => ({ AgentCreationGuide: () => null })
+);
+vi.mock(
+  "../../app/[locale]/agents/[agentId]/components/debug/agent-debug",
+  () => ({ default: () => null })
+);
+vi.mock("../../app/[locale]/agents/components/agent-avatar", () => ({
+  default: () => null,
+}));
+vi.mock("../../app/[locale]/newchat/assistant-ui/nl2agent-chat-panel", () => ({
+  Nl2AgentChatPanel: () => null,
+}));
+vi.mock("../../app/[locale]/agents/agent-version", () => ({
+  default: ({
+    open,
+    currentVersionNo,
+  }: {
+    open: boolean;
+    currentVersionNo?: number;
+  }) =>
+    open ? (
+      <div>Current version: {currentVersionNo ?? "unpublished"}</div>
+    ) : null,
+}));
+vi.mock("../../app/[locale]/agents/[agentId]/agent-config", () => ({
+  default: ({
+    onPublished,
+    versionAction,
+  }: {
+    onPublished: () => void;
+    versionAction: React.ReactNode;
+  }) => {
+    const [open, setOpen] = React.useState(false);
+    return (
+      <>
+        {versionAction}
+        <button onClick={() => setOpen(true)}>Open publish dialog</button>
+        <AgentVersionPubulishModal
+          open={open}
+          onClose={() => setOpen(false)}
+          agentId={41}
+          onPublished={onPublished}
+        />
+      </>
+    );
+  },
 }));
 vi.mock("@/services/agentVersionService", () => ({
   publishVersion: vi.fn(),
@@ -60,7 +127,11 @@ function renderApp(node: React.ReactNode) {
 }
 
 async function submitPublish(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByLabelText("agent.version.versionName"), "v1");
+  const versionName = screen.getByPlaceholderText(
+    "agent.version.versionNamePlaceholder"
+  );
+  await user.clear(versionName);
+  await user.type(versionName, "v1");
   await user.click(
     screen.getByRole("button", { name: "agent.version.publish" })
   );
@@ -74,6 +145,38 @@ beforeEach(() => {
 });
 
 describe("publish navigation component contract", () => {
+  it("updates the current version in version management after publishing from the editor", async () => {
+    const user = userEvent.setup();
+    let currentVersionNo: number | undefined;
+    vi.mocked(searchAgentInfo).mockImplementation(
+      async () =>
+        ({
+          success: true,
+          data: { id: "41", current_version_no: currentVersionNo },
+        }) as Awaited<ReturnType<typeof searchAgentInfo>>
+    );
+    vi.mocked(publishVersion).mockImplementationOnce(async () => {
+      currentVersionNo = 1;
+      return { success: true, data: { version_no: 1 } } as Awaited<
+        ReturnType<typeof publishVersion>
+      >;
+    });
+    renderApp(<AgentEditorPage />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Open publish dialog" })
+    );
+    await submitPublish(user);
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    );
+    await user.click(
+      screen.getByRole("button", { name: "agent.version.manage" })
+    );
+
+    expect(await screen.findByText("Current version: 1")).toBeInTheDocument();
+  });
+
   it("UT-FE-AGUG-001 closes a successful normal publish and invokes navigation callback once", async () => {
     const user = userEvent.setup();
     const onPublished = vi.fn();
@@ -132,7 +235,7 @@ describe("publish navigation component contract", () => {
 
     await waitFor(() =>
       expect(invalidateSpy).toHaveBeenCalledWith({
-        queryKey: ["myEditableAgents"],
+        queryKey: ["agents"],
       })
     );
   });
@@ -173,8 +276,7 @@ describe("Agent publish version name default", () => {
     );
 
     expect(
-      (screen.getByLabelText("agent.version.versionName") as HTMLInputElement)
-        .value
-    ).toBe("Medic 2-2609220930");
+      screen.getByPlaceholderText("agent.version.versionNamePlaceholder")
+    ).toHaveValue("Medic 2-2609220930");
   });
 });

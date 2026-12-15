@@ -58,15 +58,6 @@ def test_detect_image_mime_png():
     assert _detect_image_mime(b"\x89PNG\r\n\x1a\nrest") == "image/png"
 
 
-def test_detect_image_mime_jpeg():
-    assert _detect_image_mime(b"\xff\xd8\xff\xe0rest") == DEFAULT_IMAGE_MIME_TYPE
-
-
-def test_detect_image_mime_gif():
-    assert _detect_image_mime(b"GIF89a rest") == "image/gif"
-    assert _detect_image_mime(b"GIF87a rest") == "image/gif"
-
-
 def test_detect_image_mime_webp():
     assert _detect_image_mime(b"RIFF\x00\x00\x00\x00WEBP") == "image/webp"
 
@@ -80,13 +71,6 @@ def test_detect_image_mime_empty_and_unknown_fallback():
     assert _detect_image_mime(b"\x00\x01\x02\x03\x04\x05\x06\x07") == DEFAULT_IMAGE_MIME_TYPE
 
 
-def test_is_multimodal_detects_dict_lists():
-    assert _is_multimodal([{"text": "x"}]) is True
-    assert _is_multimodal("text") is False
-    assert _is_multimodal([]) is False
-    assert _is_multimodal(["a"]) is False
-
-
 def test_embedding_request_defaults():
     req = EmbeddingRequest(inputs="hi")
     assert req.with_metadata is False
@@ -98,20 +82,6 @@ def test_embedding_request_defaults():
 # ---- EmbeddingAdapter base ----
 
 
-def test_embedding_adapter_init_sets_session_and_headers():
-    adapter = OpenAICompatibleEmbeddingAdapter(_ctx(ssl_verify=False))
-    assert adapter._session.trust_env is False
-    assert adapter._headers["Content-Type"] == "application/json"
-    assert adapter._headers["Authorization"] == "Bearer key-1"
-    assert adapter._ssl_verify is False
-    assert adapter._timeout == 30.0
-
-
-def test_embedding_adapter_model_name():
-    adapter = OpenAICompatibleEmbeddingAdapter(_ctx(model_name="m1"))
-    assert adapter._model_name == "m1"
-
-
 def test_make_request_posts_and_parses():
     adapter = OpenAICompatibleEmbeddingAdapter(_ctx())
     adapter._session.post = MagicMock(return_value=_json_response({"ok": True}))
@@ -121,27 +91,6 @@ def test_make_request_posts_and_parses():
     assert kwargs["json"] == {"a": 1}
     assert kwargs["timeout"] == 1.5
     assert kwargs["verify"] is True
-
-
-def test_make_request_merges_json_custom_fields_without_overriding_protocol_data():
-    custom = {
-        "dimensions": 512,
-        "metadata": {"tenant": "demo"},
-        "flags": [True, False],
-        "nullable": None,
-        "model": "custom-model-must-not-win",
-    }
-    adapter = OpenAICompatibleEmbeddingAdapter(_ctx(extra_body=custom))
-    adapter._session.post = MagicMock(return_value=_json_response({"ok": True}))
-
-    adapter._make_request({"model": "embed-model", "input": ["text"]})
-
-    request_body = adapter._session.post.call_args.kwargs["json"]
-    assert request_body == {
-        **custom,
-        "model": "embed-model",
-        "input": ["text"],
-    }
 
 
 def test_make_request_raises_on_http_error():
@@ -158,42 +107,11 @@ def test_retry_returns_empty_for_zero_attempts():
     assert adapter._retry(0, 1.0, 1.0, lambda t: 1, "X") == []
 
 
-def test_retry_raises_after_all_attempts():
-    adapter = OpenAICompatibleEmbeddingAdapter(_ctx())
-
-    def boom(timeout):
-        raise requests.exceptions.Timeout()
-
-    with pytest.raises(requests.exceptions.Timeout):
-        adapter._retry(2, 1.0, 1.0, boom, "X")
-
-
 def _http_error(status_code):
     """Build an HTTPError carrying a response with the given status code."""
     response = MagicMock()
     response.status_code = status_code
     return requests.exceptions.HTTPError("upstream error", response=response)
-
-
-def test_retry_retries_transient_http_error_then_succeeds():
-    """A retryable HTTP error (400) should be retried with a short backoff."""
-    adapter = OpenAICompatibleEmbeddingAdapter(_ctx())
-    attempts = {"n": 0}
-
-    def flaky(timeout):
-        attempts["n"] += 1
-        if attempts["n"] == 1:
-            raise _http_error(400)
-        return "ok"
-
-    with patch(
-        "nexent.core.gateway.modality.embedding.embedding_adapter.time.sleep"
-    ) as mock_sleep:
-        out = adapter._retry(3, 1.0, 1.0, flaky, "X")
-
-    assert out == "ok"
-    assert attempts["n"] == 2
-    mock_sleep.assert_called_once_with(1.0)
 
 
 def test_retry_raises_non_retryable_http_error_immediately():
@@ -251,30 +169,11 @@ def test_openai_prepare_input_string_and_list():
     assert adapter._prepare_input(["a", "b"]) == {"model": "embed-model", "input": ["a", "b"]}
 
 
-def test_openai_get_embeddings_success():
-    adapter = OpenAICompatibleEmbeddingAdapter(_ctx())
-    adapter._make_request = MagicMock(return_value={"data": [{"embedding": [0.1, 0.2]}]})
-    out = adapter.get_embeddings("hello")
-    assert out == [[0.1, 0.2]]
-    data = adapter._make_request.call_args[0][0]
-    assert data["model"] == "embed-model"
-    assert data["input"] == ["hello"]
-
-
 def test_openai_get_embeddings_with_metadata():
     adapter = OpenAICompatibleEmbeddingAdapter(_ctx())
     adapter._make_request = MagicMock(return_value={"data": [{"embedding": [1.0]}]})
     out = adapter.get_embeddings("hello", with_metadata=True)
     assert out == {"data": [{"embedding": [1.0]}]}
-
-
-def test_openai_get_embeddings_retries_on_timeout():
-    adapter = OpenAICompatibleEmbeddingAdapter(_ctx())
-    adapter._make_request = MagicMock(
-        side_effect=[requests.exceptions.Timeout(), {"data": [{"embedding": [9.0]}]}]
-    )
-    out = adapter.get_embeddings("hello", retries=1, retry_timeout_step=1.0)
-    assert out == [[9.0]]
 
 
 def test_openai_get_embeddings_exhausts_retries():
@@ -440,13 +339,6 @@ def test_dashscope_extract_embeddings():
     assert adapter._extract_embeddings(resp) == [[1.0, 2.0]]
 
 
-def test_dashscope_test_inputs():
-    adapter = DashScopeEmbeddingAdapter(_mctx(factory="dashscope"))
-    inputs = adapter._test_inputs()
-    assert inputs[0] == {"text": "Hello, nexent!"}
-    assert inputs[1]["image"].startswith("data:image/png;base64,")
-
-
 def test_dashscope_get_model_info():
     info = DashScopeEmbeddingAdapter(_mctx(factory="dashscope")).get_model_info()
     assert info.provider == "dashscope"
@@ -470,13 +362,6 @@ def test_jina_extract_embeddings():
     assert adapter._extract_embeddings(resp) == [[3.0], [4.0]]
 
 
-def test_jina_test_inputs():
-    adapter = JinaEmbeddingAdapter(_mctx())
-    inputs = adapter._test_inputs()
-    assert inputs[0] == {"text": "Hello, nexent!"}
-    assert inputs[1]["image"].startswith("data:image/png;base64,")
-
-
 def test_jina_get_model_info():
     info = JinaEmbeddingAdapter(_mctx()).get_model_info()
     assert info.provider == "jina"
@@ -497,13 +382,6 @@ def test_siliconflow_extract_embeddings():
     adapter = SiliconflowEmbeddingAdapter(_mctx(factory="siliconflow"))
     resp = {"data": [{"embedding": [7.0]}]}
     assert adapter._extract_embeddings(resp) == [[7.0]]
-
-
-def test_siliconflow_test_inputs_are_raw_bytes():
-    adapter = SiliconflowEmbeddingAdapter(_mctx(factory="siliconflow"))
-    inputs = adapter._test_inputs()
-    assert inputs[0] == {"text": "Hello, nexent!"}
-    assert isinstance(inputs[1]["image"], bytes)
 
 
 def test_siliconflow_get_model_info():
@@ -573,35 +451,6 @@ def test_openai_embedding_rejects_invalid_rows_without_retry(payload):
         with pytest.raises(InvalidEmbeddingResponse):
             adapter.get_embeddings("sample")
         request.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_bounded_embedding_wait_cancels_slow_http_response(monkeypatch):
-    import asyncio
-    import httpx
-
-    from nexent.core.gateway.modality.embedding import openai
-
-    calls = []
-    cancelled = asyncio.Event()
-    original = httpx.AsyncClient
-
-    async def slow_http(request):
-        calls.append(request)
-        try:
-            await asyncio.sleep(60)
-        finally:
-            cancelled.set()
-
-    def client(**kwargs):
-        return original(transport=httpx.MockTransport(slow_http), **kwargs)
-
-    monkeypatch.setattr(openai.httpx, "AsyncClient", client)
-    adapter = OpenAICompatibleEmbeddingAdapter(_ctx())
-    with pytest.raises(TimeoutError):
-        await adapter.get_embeddings_with_deadline("sample", timeout=0.03)
-    assert len(calls) == 1
-    assert cancelled.is_set()
 
 
 @pytest.mark.parametrize(

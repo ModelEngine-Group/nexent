@@ -80,7 +80,9 @@ async def test_background_pins_source_configuration_and_projection_before_agent_
     assert request.model_id == 7 and request.tool_params.agents["root"].tools == {"search": {"top_k": 5}}
     assert request.query == "hello" and request.enable_automation_tool is False
     assert (reference, user, tenant) == (REFERENCE, "actor", "tenant")
-    assert dispatch.compile.await_args.kwargs == {"current_user_message_id": 23}
+    assert dispatch.compile.await_args.kwargs == {
+        "current_user_message_id": 23, "automation_execution": True,
+    }
     dispatch.source.assert_called_once_with(42, "actor", "tenant", 23, "hello", None)
     dispatch.lookup.assert_called_once_with(REFERENCE.run_id, "tenant", "actor", conversation_id=42)
     dispatch.project.assert_awaited_once_with(dispatch.client, REFERENCE, dispatch.record)

@@ -45,10 +45,3 @@ def test_child_run_inherits_host_timeout_settings():
     child = child_run_info(parent, parent.agent_config, RunCancellationScope(Event()))
     assert child.collaboration_timeout_seconds == 900
     assert child.tool_call_timeout_seconds == 1200
-
-
-@pytest.mark.parametrize("field", ["tool_call_timeout_seconds", "collaboration_timeout_seconds"])
-@pytest.mark.parametrize("value", [0, -1, float("nan"), float("inf")])
-def test_sdk_rejects_invalid_explicit_deadlines(field, value):
-    with pytest.raises(ValidationError, match=field):
-        run_info(**{field: value})

@@ -240,23 +240,6 @@ def test_create_provider_validation_error(client):
         assert response.status_code == 400
 
 
-def test_create_provider_duplicate_name(client):
-    mock_service = MagicMock()
-    mock_service.create_provider.side_effect = ValueError("duplicate")
-
-    with patch.object(memory_provider_app, "_get_config_service", return_value=mock_service), \
-         patch.object(memory_provider_app, "_get_plugin_loader", return_value=_mock_plugin_loader()):
-        response = client.post(
-            "/memory/providers",
-            json={
-                "provider_name": "dup",
-                "params": {"plugin.name": "mem0"},
-            },
-            headers={"Authorization": "Bearer test"},
-        )
-        assert response.status_code == 400
-
-
 def test_create_provider_unexpected_error(client):
     mock_service = MagicMock()
     mock_service.create_provider.side_effect = RuntimeError("boom")

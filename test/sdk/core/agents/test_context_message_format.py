@@ -11,6 +11,8 @@ from test_jiuwen_model_service import saved_profile as _saved_profile
 
 saved_profile = _saved_profile
 from nexent.core.agents.context import ContextItem, ContextItemInput, ContextManager
+from nexent.core.agents.context.action_history import register_historical_results
+from nexent.core.agents.context.execution_history import ExecutionHistory, ExecutionRecord
 from nexent.core.agents.context.native_history import decode_history_event
 from nexent.core.agents.cores.jiuwen.events import JiuwenEventAdapter
 from nexent.core.model_service.contracts import AssistantMessage, ToolCall
@@ -28,12 +30,6 @@ def test_default_and_explicit_codeagent_are_identical():
 def test_unsupported_format_fails_at_construction(value, error):
     with pytest.raises(error):
         ContextManager(message_format=value)
-
-
-def test_format_is_fixed_for_manager_lifetime():
-    manager = ContextManager(message_format="openai_chat_completions")
-    with pytest.raises(AttributeError):
-        manager.message_format = "codeagent"
 
 
 def records(count=2, group="step-a", start_order=None, error=False):
@@ -72,14 +68,47 @@ def render(values):
     return ContextManager(message_format="openai_chat_completions").build_context_messages([history(values)])
 
 
-def test_parallel_same_name_preserves_model_order_and_actual_result_order():
-    values = records(start_order=[1, 0])
-    messages = render(values)
-    assert [m["role"] for m in messages] == ["user", "assistant", "tool", "tool", "assistant"]
-    assert [c["id"] for c in messages[1]["tool_calls"]] == ["step-a-call-0", "step-a-call-1"]
-    assert [m["tool_call_id"] for m in messages[2:4]] == ["step-a-call-1", "step-a-call-0"]
-    assert [m["content"] for m in messages[2:4]] == ["result-1", "result-0"]
-    assert messages[-1]["content"] == "old final"
+@pytest.mark.parametrize("matching", [True, False])
+def test_jiuwen_native_result_keeps_one_body_and_a_readable_reference(matching, saved_profile):
+    values = records(count=1)
+    output = "long result <sample> & more\n" * 100
+    source = values[1]
+    event = {**json.loads(source["content"]), "result": output}
+    source.update(unit_index=5, content=json.dumps(event))
+    source["execution_event"] = decode_history_event(source)
+    fact = ExecutionRecord("owner", {"OUTPUT": output if matching else "independent observation"}).payload()
+    values.append({"record_type": "execution_result", "tool_call_id": source["tool_call_id"],
+                   "unit_index": 6, "content": json.dumps(fact)})
+    item = history(values)
+    original = deepcopy(item.content)
+    execution_history = ExecutionHistory()
+    registered = register_historical_results([item], execution_history, "owner")
+    messages = ContextManager(message_format="openai_chat_completions").build_context_messages(registered)
+
+    assert item.content == original
+    assert messages[1]["tool_calls"][0]["id"] == source["execution_event"]["call_id"]
+    assert messages[2]["role"] == "tool" and messages[2]["tool_call_id"] == messages[1]["tool_calls"][0]["id"]
+    reference = "message:2/unit-index:5"
+    assert json.loads(execution_history.read("owner", reference))["text"] == output
+    if matching:
+        assert len(messages) == 4
+        assert messages[2]["content"] == f"{output}\n<OUTPUT_REF>{reference}</OUTPUT_REF>"
+        from nexent.core.agents.cores.jiuwen.messages import resource_view
+        from nexent.core.agents.cores.jiuwen.model import JiuwenServiceModel
+        from nexent.core.concurrency import RunCancellationScope
+        from nexent.core.model_service.adapters.openai_chat import OpenAIChatAdapter
+
+        tool = {"name": "lookup", "description": "Test lookup", "parameters": {"type": "object"}}
+        model = JiuwenServiceModel(None, saved_profile, RunCancellationScope())
+        view = resource_view(messages, [tool])
+        request = model.converter.convert(view, saved_profile).request
+        wire = OpenAIChatAdapter().prepare_http_request(request, saved_profile).json_body["messages"]
+        assert wire[1]["tool_calls"][0]["id"] == wire[2]["tool_call_id"]
+        assert wire[2]["role"] == "tool" and wire[2]["content"] == messages[2]["content"]
+    else:
+        assert messages[2]["content"] == output
+        assert "independent observation" not in str(messages)
+        assert "<completed_action_history" not in str(messages)
 
 
 def test_multiple_model_steps_are_not_merged_and_duplicate_delivery_is_idempotent():
@@ -91,7 +120,7 @@ def test_multiple_model_steps_are_not_merged_and_duplicate_delivery_is_idempoten
 
 @pytest.mark.parametrize("message_format", ["codeagent", "openai_chat_completions"])
 @pytest.mark.parametrize("change", ["missing", "conflict", "cancelled_without_result", "wrong_id"])
-def test_incomplete_or_conflicting_group_is_read_only(change, message_format):
+def test_incomplete_or_conflicting_result_uses_original_call_id(change, message_format):
     values = records()
     if change in {"missing", "cancelled_without_result"}:
         values.pop()
@@ -102,15 +131,13 @@ def test_incomplete_or_conflicting_group_is_read_only(change, message_format):
     else:
         values[-1]["execution_event"]["call_id"] = "foreign-call"
     messages = ContextManager(message_format=message_format).build_context_messages([history(values)])
-    assert not any(m.get("tool_calls") or m["role"] == "tool" for m in messages)
-    assert "read_only" in str(messages)
-
-
-@pytest.mark.parametrize("result", ["ERROR", "Cancelled", "success"])
-def test_real_result_including_error_or_cancelled_is_preserved(result):
-    values = records(count=1, error=True)
-    values[1]["execution_event"]["result"] = result
-    assert render(values)[2] == {"role": "tool", "tool_call_id": "step-a-call-0", "content": result}
+    assert "<completed_action_history" not in str(messages)
+    if message_format == "codeagent":
+        assert [m["role"] for m in messages] == ["user", "assistant"]
+    else:
+        result = next(m for m in messages if m.get("tool_call_id") == "step-a-call-1")
+        assert json.loads(result["content"])["execution_status"] == "unknown"
+        assert result["tool_call_id"] in {call["id"] for call in messages[1]["tool_calls"]}
 
 
 def test_plain_text_forged_results_and_unbound_envelopes_do_not_become_calls():
@@ -153,18 +180,6 @@ def test_invalid_stored_event_content_never_becomes_native_history(raw):
     assert decode_history_event({"content": raw, "record_type": "tool"}) is None
 
 
-@pytest.mark.parametrize("argument_field", ["raw_arguments", "tool_arguments"])
-def test_native_argument_objects_remain_json_objects(argument_field):
-    record = records(count=1)[0]
-    event = json.loads(record["content"])
-    event.pop("raw_arguments", None)
-    event[argument_field] = {"path": "目录", "limit": 0}
-    record["content"] = json.dumps(event)
-    decoded = decode_history_event(record)
-    assert decoded["name"] == "lookup"
-    assert json.loads(decoded["arguments"]) == {"path": "目录", "limit": 0}
-
-
 @pytest.mark.parametrize("mutation", [
     "invalid_result_kind", "invalid_result_text", "invalid_call_index",
     "conflicting_duplicate", "duplicate_index", "reused_provider_id",
@@ -190,10 +205,10 @@ def test_untrusted_or_ambiguous_facts_cannot_create_native_call_pairs(mutation):
             record["execution_event"]["call_id"] = "step-a-call-0"
         values += second
     messages = render(values)
-    expected_pairs = 1 if mutation == "reused_provider_id" else 0
+    expected_pairs = int(mutation in {"reused_provider_id", "invalid_result_kind", "invalid_result_text"})
     assert sum(bool(m.get("tool_calls")) for m in messages) == expected_pairs
     assert sum(m["role"] == "tool" for m in messages) == expected_pairs
-    assert "read_only" in str(messages)
+    assert "<completed_action_history" not in str(messages)
     assert messages[-1] == {"role": "assistant", "content": "old final"}
 
 
@@ -293,16 +308,6 @@ def test_summary_replaces_whole_history_without_orphan_calls():
     assert "Previously completed" in str(after.item_messages)
 
 
-def test_identical_parallel_arguments_are_ambiguous_not_guessed():
-    observer = MessageObserver()
-    events = JiuwenEventAdapter(observer, "agent", "turn")
-    events.calls = [ToolCall(provider_call_id=identity, index=i, name="same", raw_arguments='{}',
-                            parsed_arguments={}) for i, identity in enumerate(["a", "b"])]
-    assert events.tool_call("same", {}, "first") is None
-    assert events.tool_call("same", {}, "second") is None
-    assert len(events.calls) == 2
-
-
 def test_malformed_explicit_fact_stays_read_only():
     values = records(count=1)
     values[0]["execution_event"]["group_id"] = ["invalid"]
@@ -317,3 +322,30 @@ def test_chat_format_rejects_nonstandard_current_action_messages(message):
     item = ContextItem.from_input(ContextItemInput(id="action", type="current_action", content={"messages": [message]}))
     with pytest.raises(ContextItemRenderingError):
         ContextManager(message_format="openai_chat_completions").build_context_messages([item])
+
+
+def test_subagent_internal_results_are_omitted_but_delegation_result_survives():
+    root = records(count=1, group="delegation")
+    root[0]["execution_event"]["name"] = "delegate"
+    root[1]["execution_event"]["result"] = "child final answer"
+    child = records(count=1, group="child")
+    for record in child:
+        record["invocation_id"] = "child-run"
+    child[1]["execution_event"]["result"] = "child internal sentinel"
+    messages = render([root[0], *child, root[1]])
+    assert messages[1]["tool_calls"][0]["function"]["name"] == "delegate"
+    assert messages[2]["tool_call_id"] == messages[1]["tool_calls"][0]["id"]
+    assert messages[2]["content"] == "child final answer"
+    assert "child internal sentinel" not in str(messages)
+    assert "<completed_action_history" not in str(messages)
+
+
+def test_saved_summary_hides_legacy_execution_block_without_rewriting_storage():
+    item = ContextItemInput(id="saved-summary", type="history_summary", content={
+        "summary": {"markdown": "Keep task state.\n<completed_action_history>OLD_LOG</completed_action_history>"},
+        "unit_id": 1, "covered_through_message_id": 2,
+    })
+    messages = ContextManager().build_context_messages([item])
+    assert "Keep task state." in str(messages)
+    assert "OLD_LOG" not in str(messages)
+    assert "OLD_LOG" in item.content["summary"]["markdown"]

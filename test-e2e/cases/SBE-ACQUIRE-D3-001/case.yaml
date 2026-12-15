@@ -58,6 +58,11 @@
         "order": 7,
         "action": "Ask to reuse an existing Docker SYSTEM owner without a legacy workspace mount using a request with a legacy workspace.",
         "expected": "The mismatched reuse is refused and the existing owner and kernel list are unchanged."
+      },
+      {
+        "order": 8,
+        "action": "Use a new pool against an existing SYSTEM container. Request a different workspace, image, memory or CPU while a kernel holds state. Also request a conflicting workspace during a direct exec without kernels. Finally recover a compatible container.",
+        "expected": "Both acquisition paths reject conflicts before publishing the owner. The original generation, kernel state and direct process survive. A matching request recovers the same generation."
       }
     ],
     "expected_results": [
@@ -66,7 +71,8 @@
       "Metadata conflicts and actual network policy mismatches never return an executable environment.",
       "Cancellation or a disconnected output stream does not release a running command's SESSION reference.",
       "Permanent pool shutdown reclaims outstanding SESSION owners and kernels.",
-      "A changed legacy workspace requirement cannot reuse the original filesystem."
+      "A changed legacy workspace requirement cannot reuse the original filesystem.",
+      "A fresh pool preserves live work and recovers only the matching SYSTEM configuration."
     ],
     "forbidden_side_effects": [
       "No local execution, new kernel during environment-only use, or deletion of another fixture's resources.",
@@ -178,6 +184,13 @@
           1,
           2
         ]
+      },
+      {
+        "id": "AC-07",
+        "description": "New pools verify the actual Docker configuration without terminating live kernels or direct processes.",
+        "steps": [8],
+        "expected_results": [7],
+        "forbidden_side_effects": [1, 2]
       }
     ]
   }

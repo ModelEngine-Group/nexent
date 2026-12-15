@@ -38,6 +38,7 @@ class AgentRunInfo(BaseModel):
     tool_call_timeout_seconds: float = Field(default=300.0, gt=0, allow_inf_nan=False,
         description="Jiuwen outer tool.invoke deadline in seconds, independent of collaboration/A2A/MCP limits")
     model_service: Optional[Any] = Field(default=None, exclude=True, repr=False)
+    turn_metrics: Optional[Any] = Field(default=None, exclude=True, repr=False)
     model_deadline: Optional[float] = Field(default=None, exclude=True)
     run_result: Optional[Any] = Field(default=None, exclude=True, description="Explicit public runtime result")
     attempt_outcome: Optional[str] = Field(default=None, description="Typed worker outcome for the application host")

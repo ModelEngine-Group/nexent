@@ -4,7 +4,10 @@ implementations:
 - framework: pytest
   file: test.py
   selector: API-AUTO-95BBFF3CC39D73F0
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: Isolated ASGI clients and thread managers are closed by the case. The deployed Gateway is probed read-only.
+acceptance_bindings:
+  AC-01: [test_thread_capacity_returns_process_local_snapshot_and_stays_out_of_openapi]
+  AC-02: [test_thread_capacity_returns_process_local_snapshot_and_stays_out_of_openapi]
 preparation:
   families: []
   anchors: true

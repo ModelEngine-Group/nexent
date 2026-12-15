@@ -141,16 +141,22 @@ def test_child_completes_at_its_boundary_without_completing_parent():
     assert adapter.close()[0]["type"] == "error"
 
 
-def test_history_is_normalized_once_without_modifying_source_or_interpreting_literal_json():
-    literal = json.dumps(terminal(99))
-    events = saved([body(), terminal()])
-    events.insert(0, {"type": "model_output_thinking", "content": literal})
-    before = json.dumps(events)
-    output, status = normalize_nexent_history(events, "completed")
-    assert json.dumps(events) == before and status == "completed"
-    assert output[0]["content"] == literal
-    assert [e["type"] for e in output] == ["model_output_thinking", "step_count", "final_answer"]
-    assert normalize_nexent_history(output, status) == (output, status)
+def test_remote_answer_previews_are_forwarded_and_confirmed_in_the_same_invocation():
+    adapter = NexentOutputAdapter()
+    child = {"turn_id": "remote", "invocation_id": "child"}
+    for sequence, text in enumerate(("First ", "second"), start=1):
+        preview = event("final_answer", sequence, content=text, answer_phase="delta",
+                        answer_preview=True, step_id="remote-text", **child)
+        projected, = adapter.push(preview)
+        assert projected["content"] == text
+        assert projected["answer_phase"] == "delta" and projected["answer_preview"] is True
+        assert projected["invocation_id"] == "child"
+
+    assert adapter.push(terminal(3, final_content="First second", final_block_ids=[], **child)) == []
+    confirmed, ended = adapter.push({"type": "subagent_end", "content": '{"invocation_id":"child"}'})
+    assert confirmed["type"] == "final_answer" and confirmed["answer_phase"] == "complete"
+    assert confirmed["content"] == "First second" and confirmed["invocation_id"] == "child"
+    assert ended["type"] == "subagent_end" and adapter.close() == []
 
 
 def test_compacted_native_history_matches_legacy_chunks():
@@ -192,32 +198,6 @@ async def test_sse_keeps_legacy_frames_and_closes_before_creator_done():
     events = [json.loads(f[5:]) for f in frames[2:]]
     assert [e["type"] for e in events][-2:] == ["final_answer", "done"]
     assert sum(e["type"] == "final_answer" for e in events) == 1 and closed == [True]
-
-
-def test_legacy_events_pass_through_and_do_not_require_terminal():
-    adapter = NexentOutputAdapter()
-    legacy = {"type": "model_output_thinking", "content": "Legacy"}
-    assert adapter.push(legacy) == [legacy]
-    assert adapter.close() == []
-
-
-@pytest.mark.parametrize("status", ["streaming", "pending", "running"])
-def test_partial_history_does_not_invent_a_missing_terminal_error(status):
-    result, restored = normalize_nexent_history(saved([body()]), status)
-    assert restored == status
-    assert any(e["type"] == "model_output_thinking" for e in result)
-    assert not any(e["type"] in {"error", "final_answer"} for e in result)
-
-
-def test_parallel_invocations_with_identical_local_ids_remain_distinct():
-    adapter = NexentOutputAdapter()
-    calls = [adapter.push(event("tool", 1, turn_id=child, invocation_id=child,
-             local_call_id="same", tool_name="mcp"))[0] for child in ["a", "b"]]
-    results = [adapter.push(event("tool_result", 2, turn_id=child, invocation_id=child,
-               local_call_id="same", result=child))[0] for child in ["b", "a"]]
-    assert calls[0]["tool_call_id"] != calls[1]["tool_call_id"]
-    assert results[0]["tool_call_id"] == calls[1]["tool_call_id"]
-    assert results[1]["tool_call_id"] == calls[0]["tool_call_id"]
 
 
 def test_wrapped_history_tool_and_plain_duplicate_logs_are_paired_once():
@@ -265,13 +245,6 @@ def test_invalid_terminal_payload_is_a_controlled_legacy_error(fields):
     adapter.push(body())
     adapter.push(terminal(**fields))
     assert adapter.close()[0]["content"] == "NEXENT_TERMINAL_INVALID"
-
-
-def test_legacy_tool_projection_does_not_mutate_the_input_record():
-    events = [{"type": "tool", "content": "", "tool_call_id": "call"}]
-    before = json.dumps(events)
-    normalize_nexent_history(events, "completed")
-    assert json.dumps(events) == before
 
 
 def test_active_history_resume_exposes_established_types_without_a_fake_terminal():

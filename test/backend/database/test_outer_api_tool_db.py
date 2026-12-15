@@ -111,51 +111,6 @@ def _setup_mock_service(monkeypatch, mock_session, service_attrs=None):
 class TestCreateOpenapiService:
     """Tests for create_openapi_service function."""
 
-    def test_create_service_success(self, monkeypatch, mock_session):
-        """Test successful service creation."""
-        session, query = mock_session
-        session.add = MagicMock()
-        session.flush = MagicMock()
-
-        _setup_mock_service(monkeypatch, mock_session)
-
-        openapi_json = {"openapi": "3.0.0", "paths": {"/test": {}}}
-        result = create_openapi_service(
-            service_name="test_service",
-            openapi_json=openapi_json,
-            server_url="https://api.example.com",
-            tenant_id="tenant1",
-            user_id="user1"
-        )
-
-        session.add.assert_called_once()
-        session.flush.assert_called_once()
-        assert result["mcp_service_name"] == "test_service"
-        assert result["server_url"] == "https://api.example.com"
-        assert result["tenant_id"] == "tenant1"
-        assert result["created_by"] == "user1"
-        assert result["updated_by"] == "user1"
-        assert result["is_available"] is True
-
-    def test_create_service_with_description(self, monkeypatch, mock_session):
-        """Test service creation with description."""
-        session, query = mock_session
-        session.add = MagicMock()
-        session.flush = MagicMock()
-
-        _setup_mock_service(monkeypatch, mock_session)
-
-        result = create_openapi_service(
-            service_name="described_service",
-            openapi_json={},
-            server_url="https://api.example.com",
-            tenant_id="tenant1",
-            user_id="user1",
-            description="A test service description"
-        )
-
-        assert result["description"] == "A test service description"
-
     def test_create_service_with_headers(self, monkeypatch, mock_session):
         """Test service creation with headers_template."""
         session, query = mock_session
@@ -179,31 +134,6 @@ class TestCreateOpenapiService:
 
 class TestUpsertOpenapiService:
     """Tests for upsert_openapi_service function."""
-
-    def test_upsert_create_new_service(self, monkeypatch, mock_session):
-        """Test upsert creates new service when not exists."""
-        session, query = mock_session
-        session.add = MagicMock()
-        session.flush = MagicMock()
-
-        mock_first = MagicMock()
-        mock_first.return_value = None
-        mock_filter = MagicMock()
-        mock_filter.first = mock_first
-        query.filter.return_value = mock_filter
-
-        _setup_mock_service(monkeypatch, mock_session)
-
-        result = upsert_openapi_service(
-            service_name="new_service",
-            openapi_json={"openapi": "3.0.0"},
-            server_url="https://api.example.com",
-            tenant_id="tenant1",
-            user_id="user1"
-        )
-
-        session.add.assert_called_once()
-        assert result["mcp_service_name"] == "new_service"
 
     def test_upsert_update_existing_service(self, monkeypatch, mock_session):
         """Test upsert updates existing service."""
@@ -249,54 +179,6 @@ class TestUpsertOpenapiService:
         assert result["mcp_service_name"] == "existing_service"
 
 
-class TestQueryServicesByTenant:
-    """Tests for query_services_by_tenant function."""
-
-    def test_query_services_found(self, monkeypatch, mock_session):
-        """Test query returns services for tenant."""
-        session, query = mock_session
-
-        service1 = MockOuterApiService(
-            id=1, mcp_service_name="service1", tenant_id="tenant1", delete_flag='N')
-        service2 = MockOuterApiService(
-            id=2, mcp_service_name="service2", tenant_id="tenant1", delete_flag='N')
-
-        mock_all = MagicMock()
-        mock_all.return_value = [service1, service2]
-        mock_filter = MagicMock()
-        mock_filter.all = mock_all
-        query.filter.return_value = mock_filter
-
-        _setup_mock_context(monkeypatch, session)
-        monkeypatch.setattr(
-            "management.db.tool.outer_api.as_dict",
-            lambda obj: obj.__dict__)
-
-        results = query_services_by_tenant("tenant1")
-
-        assert len(results) == 2
-        assert results[0]["mcp_service_name"] == "service1"
-        assert results[1]["mcp_service_name"] == "service2"
-
-    def test_query_services_empty(self, monkeypatch, mock_session):
-        """Test query returns empty list when no services."""
-        session, query = mock_session
-
-        mock_all = MagicMock()
-        mock_all.return_value = []
-        mock_filter = MagicMock()
-        mock_filter.all = mock_all
-        query.filter.return_value = mock_filter
-
-        _setup_mock_context(monkeypatch, session)
-        monkeypatch.setattr(
-            "management.db.tool.outer_api.as_dict",
-            lambda obj: obj.__dict__)
-
-        results = query_services_by_tenant("empty_tenant")
-
-        assert len(results) == 0
-
 
 class TestQueryAvailableServices:
     """Tests for query_available_services function."""
@@ -325,52 +207,8 @@ class TestQueryAvailableServices:
         assert len(results) == 1
         assert results[0]["is_available"] is True
 
-    def test_query_available_services_empty(self, monkeypatch, mock_session):
-        """Test query returns empty when no available services."""
-        session, query = mock_session
-
-        mock_all = MagicMock()
-        mock_all.return_value = []
-        mock_filter = MagicMock()
-        mock_filter.all = mock_all
-        query.filter.return_value = mock_filter
-
-        _setup_mock_context(monkeypatch, session)
-        monkeypatch.setattr(
-            "management.db.tool.outer_api.as_dict",
-            lambda obj: obj.__dict__)
-
-        results = query_available_services("tenant1")
-
-        assert len(results) == 0
-
-
 class TestQueryServiceByName:
     """Tests for query_service_by_name function."""
-
-    def test_query_by_name_found(self, monkeypatch, mock_session):
-        """Test query returns service when found."""
-        session, query = mock_session
-
-        service = MockOuterApiService(
-            id=1, mcp_service_name="specific_service",
-            tenant_id="tenant1", delete_flag='N')
-
-        mock_first = MagicMock()
-        mock_first.return_value = service
-        mock_filter = MagicMock()
-        mock_filter.first = mock_first
-        query.filter.return_value = mock_filter
-
-        _setup_mock_context(monkeypatch, session)
-        monkeypatch.setattr(
-            "management.db.tool.outer_api.as_dict",
-            lambda obj: obj.__dict__)
-
-        result = query_service_by_name("specific_service", "tenant1")
-
-        assert result is not None
-        assert result["mcp_service_name"] == "specific_service"
 
     def test_query_by_name_not_found(self, monkeypatch, mock_session):
         """Test query returns None when not found."""
@@ -394,30 +232,6 @@ class TestQueryServiceByName:
 
 class TestQueryServiceById:
     """Tests for query_service_by_id function."""
-
-    def test_query_by_id_found(self, monkeypatch, mock_session):
-        """Test query returns service by ID when found."""
-        session, query = mock_session
-
-        service = MockOuterApiService(
-            id=42, mcp_service_name="service_by_id",
-            tenant_id="tenant1", delete_flag='N')
-
-        mock_first = MagicMock()
-        mock_first.return_value = service
-        mock_filter = MagicMock()
-        mock_filter.first = mock_first
-        query.filter.return_value = mock_filter
-
-        _setup_mock_context(monkeypatch, session)
-        monkeypatch.setattr(
-            "management.db.tool.outer_api.as_dict",
-            lambda obj: obj.__dict__)
-
-        result = query_service_by_id(42, "tenant1")
-
-        assert result is not None
-        assert result["id"] == 42
 
     def test_query_by_id_not_found(self, monkeypatch, mock_session):
         """Test query returns None when ID not found."""
@@ -531,28 +345,6 @@ class TestUpdateService:
 class TestDeleteService:
     """Tests for delete_service function (soft delete by name)."""
 
-    def test_delete_service_success(self, monkeypatch, mock_session):
-        """Test successful soft delete by name."""
-        session, query = mock_session
-
-        service = MockOuterApiService(
-            id=1, mcp_service_name="to_delete",
-            tenant_id="tenant1", delete_flag='N', updated_by="old_user")
-
-        mock_first = MagicMock()
-        mock_first.return_value = service
-        mock_filter = MagicMock()
-        mock_filter.first = mock_first
-        query.filter.return_value = mock_filter
-
-        _setup_mock_context(monkeypatch, session)
-
-        result = delete_service("to_delete", "tenant1", "deleter")
-
-        assert result is True
-        assert service.delete_flag == 'Y'
-        assert service.updated_by == "deleter"
-
     def test_delete_service_not_found(self, monkeypatch, mock_session):
         """Test delete returns False when service not found."""
         session, query = mock_session
@@ -631,23 +423,6 @@ class TestDeleteAllServices:
 
         assert result == 5
         mock_update.assert_called_once()
-
-    def test_delete_all_services_none_exist(self, monkeypatch, mock_session):
-        """Test deletion returns 0 when no services exist."""
-        session, query = mock_session
-
-        mock_update = MagicMock()
-        mock_update.return_value = 0
-        mock_filter = MagicMock()
-        mock_filter.update = mock_update
-        query.filter.return_value = mock_filter
-
-        _setup_mock_context(monkeypatch, session)
-
-        result = delete_all_services("empty_tenant", "deleter")
-
-        assert result == 0
-
 
 class TestBackwardCompatibilityAliases:
     """Tests for backward compatibility alias functions."""

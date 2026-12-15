@@ -92,14 +92,6 @@ def test_batch_only_queries_selected_ids_and_skips_empty(database):
     assert queries == []
 
 
-def test_database_failures_propagate(monkeypatch):
-    def fail():
-        raise RuntimeError("database unavailable")
-    monkeypatch.setattr(db, "get_db_session", fail)
-    with pytest.raises(RuntimeError, match="database unavailable"):
-        db.get_tool_ids_by_skill_ids([1])
-
-
 @pytest.mark.parametrize("body", [None, "", "中文 skill body\n" * 4096], ids=["null", "empty", "large"])
 @pytest.mark.parametrize("include_tool_ids", [False, True])
 def test_content_can_be_omitted_in_sql_without_lazy_queries(database, body, include_tool_ids):

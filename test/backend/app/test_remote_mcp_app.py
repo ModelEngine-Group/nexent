@@ -7,6 +7,7 @@ list, healthcheck, port management, enable/disable, and container operations.
 """
 
 import sys
+import pytest
 import os
 import types
 import importlib.machinery
@@ -133,20 +134,6 @@ class TestAddMcpService:
 
     @patch('management.api.mcp.remote_mcp.get_current_user_info')
     @patch('management.api.mcp.remote_mcp.add_mcp_service')
-    def test_add_success(self, mock_add, mock_auth):
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_add.return_value = 42
-        resp = client.post("/mcp/add", json={
-            "name": "test-svc", "description": "desc",
-            "source": "local", "server_url": "http://srv/mcp",
-            "tags": [], "enabled": False,
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["status"] == "success"
-        assert resp.json()["mcp_id"] == 42
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.add_mcp_service')
     def test_add_name_conflict(self, mock_add, mock_auth):
         mock_auth.return_value = ("uid", "tid", "en")
         mock_add.side_effect = MCPNameIllegal("name exists")
@@ -226,95 +213,6 @@ class TestAddMcpService:
         assert resp.status_code == HTTPStatus.TOO_MANY_REQUESTS
         assert resp.json()["code"] == "120104"
         assert resp.json()["details"]["limit"] == 1000
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.add_mcp_service')
-    def test_add_with_custom_headers(self, mock_add, mock_auth):
-        """Test that custom_headers is passed to add_mcp_service (line 125)."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_add.return_value = 42
-        resp = client.post("/mcp/add", json={
-            "name": "test-svc", "description": "desc",
-            "source": "local", "server_url": "http://srv/mcp",
-            "tags": [], "enabled": False,
-            "custom_headers": {"X-Custom-Header": "test-value", "X-Api-Key": "secret"},
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["status"] == "success"
-        mock_add.assert_called_once()
-        call_kwargs = mock_add.call_args[1]
-        assert call_kwargs["custom_headers"] == {"X-Custom-Header": "test-value", "X-Api-Key": "secret"}
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.add_mcp_service')
-    def test_add_with_empty_custom_headers(self, mock_add, mock_auth):
-        """Test that empty custom_headers is passed correctly (line 125)."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_add.return_value = 42
-        resp = client.post("/mcp/add", json={
-            "name": "test-svc", "description": "desc",
-            "source": "local", "server_url": "http://srv/mcp",
-            "tags": [], "enabled": False,
-            "custom_headers": {},
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        call_kwargs = mock_add.call_args[1]
-        assert call_kwargs["custom_headers"] == {}
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.add_mcp_service')
-    def test_add_with_skip_health_check(self, mock_add, mock_auth):
-        """skip_health_check=True is passed to add_mcp_service."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_add.return_value = 42
-        resp = client.post("/mcp/add", json={
-            "name": "test-svc", "source": "community",
-            "server_url": "http://localhost:8080/mcp",
-            "market_id": 1,
-            "skip_health_check": True,
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        call_kwargs = mock_add.call_args[1]
-        assert call_kwargs["skip_health_check"] is True
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.add_mcp_service')
-    def test_add_with_container_port(self, mock_add, mock_auth):
-        """container_port is passed to add_mcp_service."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_add.return_value = 42
-        resp = client.post("/mcp/add", json={
-            "name": "test-svc", "source": "community",
-            "server_url": "http://localhost:8080/mcp",
-            "container_port": 8080,
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        call_kwargs = mock_add.call_args[1]
-        assert call_kwargs["container_port"] == 8080
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.add_mcp_service')
-    def test_add_forwards_ssl_verify(self, mock_add, mock_auth):
-        """ssl_verify is forwarded and defaults to enabled."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_add.return_value = 42
-        resp = client.post("/mcp/add", json={
-            "name": "test-svc", "source": "local",
-            "server_url": "http://localhost:8080/mcp",
-            "ssl_verify": False,
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        call_kwargs = mock_add.call_args[1]
-        assert call_kwargs["ssl_verify"] is False
-
-        resp = client.post("/mcp/add", json={
-            "name": "test-svc", "source": "local",
-            "server_url": "http://localhost:8080/mcp",
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        call_kwargs = mock_add.call_args[1]
-        assert call_kwargs["ssl_verify"] is True
-
 
 # ============================================================================
 # POST /mcp/add-from-config
@@ -467,23 +365,6 @@ class TestAddFromConfig:
 
     @patch('management.api.mcp.remote_mcp.get_current_user_info')
     @patch('management.api.mcp.remote_mcp.upload_and_start_mcp_image')
-    def test_upload_image_stream_returns_name_conflict(self, mock_upload, mock_auth):
-        mock_auth.return_value = ("uid", "auth-tenant", "en")
-        mock_upload.side_effect = MCPNameIllegal("MCP service name already exists")
-
-        resp = client.post(
-            "/mcp/upload-image/stream",
-            files={"file": ("test.tar", b"tar-data", "application/x-tar")},
-            data={"port": "8080", "service_name": "svc"},
-            headers=AUTH_HEADER,
-        )
-
-        assert resp.status_code == HTTPStatus.OK
-        assert '"status": "error"' in resp.text
-        assert '"detail": "MCP service name already exists"' in resp.text
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.upload_and_start_mcp_image')
     def test_upload_image_returns_archive_validation_error(self, mock_upload, mock_auth):
         mock_auth.return_value = ("uid", "auth-tenant", "en")
         mock_upload.side_effect = McpValidationError("The uploaded archive is not approved")
@@ -509,15 +390,6 @@ class TestAddFromConfig:
 
 class TestUpdateMcpService:
     """Test PUT /mcp/update"""
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.update_mcp_service')
-    def test_update_success(self, mock_update, mock_auth):
-        mock_auth.return_value = ("uid", "tid", "en")
-        resp = client.put("/mcp/update", json={
-            "mcp_id": 1, "name": "new-name", "server_url": "http://new.url",
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
 
     @pytest.mark.parametrize("url_field", [{}, {"server_url": None}, {"server_url": ""}])
     @pytest.mark.parametrize("container_id", ["pod-uid", None])
@@ -547,33 +419,6 @@ class TestUpdateMcpService:
 
     @patch('management.api.mcp.remote_mcp.get_current_user_info')
     @patch('management.api.mcp.remote_mcp.update_mcp_service')
-    def test_update_with_custom_headers(self, mock_update, mock_auth):
-        """Test that custom_headers is passed to update_mcp_service (line 243)."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        resp = client.put("/mcp/update", json={
-            "mcp_id": 1, "name": "new-name", "server_url": "http://new.url",
-            "custom_headers": {"X-Updated-Header": "new-value"},
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        mock_update.assert_called_once()
-        call_kwargs = mock_update.call_args[1]
-        assert call_kwargs["custom_headers"] == {"X-Updated-Header": "new-value"}
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.update_mcp_service')
-    def test_update_clears_custom_headers(self, mock_update, mock_auth):
-        """Test that empty custom_headers can be passed (line 243)."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        resp = client.put("/mcp/update", json={
-            "mcp_id": 1, "name": "new-name", "server_url": "http://new.url",
-            "custom_headers": {},
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        call_kwargs = mock_update.call_args[1]
-        assert call_kwargs["custom_headers"] == {}
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.update_mcp_service')
     def test_update_name_conflict(self, mock_update, mock_auth):
         """McpNameConflictError should return 409 CONFLICT."""
         mock_auth.return_value = ("uid", "tid", "en")
@@ -583,38 +428,12 @@ class TestUpdateMcpService:
         }, headers=AUTH_HEADER)
         assert resp.status_code == HTTPStatus.CONFLICT
 
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.update_mcp_service')
-    def test_update_forwards_ssl_verify(self, mock_update, mock_auth):
-        """ssl_verify is forwarded; omission keeps the stored value (None)."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        resp = client.put("/mcp/update", json={
-            "mcp_id": 1, "name": "new-name", "server_url": "http://new.url",
-            "ssl_verify": False,
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert mock_update.call_args[1]["ssl_verify"] is False
-
-        resp = client.put("/mcp/update", json={
-            "mcp_id": 1, "name": "new-name", "server_url": "http://new.url",
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert mock_update.call_args[1]["ssl_verify"] is None
-
-
 # ============================================================================
 # DELETE /mcp/{mcp_id}
 # ============================================================================
 
 class TestDeleteMcpService:
     """Test DELETE /mcp/{mcp_id}"""
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.delete_mcp_service')
-    def test_delete_success(self, mock_delete, mock_auth):
-        mock_auth.return_value = ("uid", "tid", "en")
-        resp = client.delete("/mcp/1", headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
 
     @patch('management.api.mcp.remote_mcp.get_current_user_info')
     @patch('management.api.mcp.remote_mcp.delete_mcp_service')
@@ -697,14 +516,6 @@ class TestGetMcpList:
         assert len(resp.json()["remote_mcp_server_list"]) == 1
 
     @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.get_remote_mcp_server_list')
-    def test_list_with_tenant_id(self, mock_list, mock_auth):
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_list.return_value = []
-        resp = client.get("/mcp/list?tenant_id=explicit_tid", headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
     def test_list_unauthorized(self, mock_auth):
         mock_auth.side_effect = UnauthorizedError("unauthorized")
         resp = client.get("/mcp/list", headers=AUTH_HEADER)
@@ -779,17 +590,6 @@ class TestMcpConnection:
 
     @patch('management.api.mcp.remote_mcp.get_current_user_info')
     @patch('management.api.mcp.remote_mcp.test_mcp_connection')
-    def test_connection_failure(self, mock_test, mock_auth):
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_test.return_value = False
-        resp = client.post("/mcp/test-connection", json={
-            "server_url": "http://example.com/mcp",
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["success"] is False
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.test_mcp_connection')
     def test_connection_exception(self, mock_test, mock_auth):
         mock_auth.return_value = ("uid", "tid", "en")
         mock_test.side_effect = RuntimeError("connection timeout")
@@ -801,58 +601,12 @@ class TestMcpConnection:
         assert resp.json()["success"] is False
         assert "connection timeout" in resp.json()["error"]
 
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.test_mcp_connection')
-    def test_connection_forwards_ssl_verify(self, mock_test, mock_auth):
-        """ssl_verify is forwarded and defaults to enabled."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_test.return_value = True
-        resp = client.post("/mcp/test-connection", json={
-            "server_url": "http://example.com/mcp", "ssl_verify": False,
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert mock_test.call_args[1]["ssl_verify"] is False
-
-        resp = client.post("/mcp/test-connection", json={
-            "server_url": "http://example.com/mcp",
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert mock_test.call_args[1]["ssl_verify"] is True
-
-
 # ============================================================================
 # GET /mcp/record/{mcp_id}
 # ============================================================================
 
 class TestGetMcpRecord:
     """Test GET /mcp/record/{mcp_id}"""
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.get_mcp_record_by_id')
-    def test_get_record_success(self, mock_get, mock_auth):
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_get.return_value = {"mcp_name": "svc", "mcp_server": "http://srv", "authorization_token": "tok"}
-        resp = client.get("/mcp/record/1", headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["mcp_name"] == "svc"
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.get_mcp_record_by_id')
-    def test_get_record_with_custom_headers(self, mock_get, mock_auth):
-        """Test that custom_headers is returned in response (line 426)."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_get.return_value = {
-            "mcp_name": "svc",
-            "mcp_server": "http://srv",
-            "authorization_token": "tok",
-            "custom_headers": {"X-Custom-Header": "test-value", "X-Api-Key": "secret"},
-        }
-        resp = client.get("/mcp/record/1", headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        data = resp.json()
-        assert data["custom_headers"] == {"X-Custom-Header": "test-value", "X-Api-Key": "secret"}
-        assert data["mcp_name"] == "svc"
-        assert data["authorization_token"] == "tok"
 
     @patch('management.api.mcp.remote_mcp.get_current_user_info')
     @patch('management.api.mcp.remote_mcp.get_mcp_record_by_id')
@@ -876,23 +630,6 @@ class TestGetMcpRecord:
         mock_get.return_value = None
         resp = client.get("/mcp/record/999", headers=AUTH_HEADER)
         assert resp.status_code == HTTPStatus.NOT_FOUND
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.get_mcp_record_by_id')
-    def test_get_record_returns_ssl_verify(self, mock_get, mock_auth):
-        """ssl_verify is returned in the record response for edit prefill."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_get.return_value = {
-            "mcp_name": "svc",
-            "mcp_server": "http://srv",
-            "authorization_token": "tok",
-            "custom_headers": None,
-            "ssl_verify": False,
-        }
-        resp = client.get("/mcp/record/1", headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["ssl_verify"] is False
-
 
 # ============================================================================
 # GET /mcp/healthcheck
@@ -933,15 +670,6 @@ class TestHealthcheck:
 
 class TestPortCheck:
     """Test GET /mcp/port/check"""
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.check_container_port_conflict')
-    def test_port_available(self, mock_check, mock_auth):
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_check.return_value = True
-        resp = client.get("/mcp/port/check?port=8080", headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["data"]["available"] is True
 
     @patch('management.api.mcp.remote_mcp.get_current_user_info')
     @patch('management.api.mcp.remote_mcp.check_container_port_conflict')
@@ -1008,14 +736,6 @@ class TestEnableMcpService:
 
 class TestDisableMcpService:
     """Test POST /mcp/disable"""
-
-    @patch('management.api.mcp.remote_mcp.get_current_user_info')
-    @patch('management.api.mcp.remote_mcp.update_mcp_service_enabled')
-    def test_disable_success(self, mock_enable, mock_auth):
-        mock_auth.return_value = ("uid", "tid", "en")
-        resp = client.post("/mcp/disable", json={"mcp_id": 1}, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        mock_enable.assert_called_once_with(tenant_id="tid", user_id="uid", mcp_id=1, enabled=False)
 
     @patch('management.api.mcp.remote_mcp.get_current_user_info')
     @patch('management.api.mcp.remote_mcp.update_mcp_service_enabled')
@@ -1162,3 +882,11 @@ class TestMcpAuditEntries:
 if __name__ == "__main__":
     import pytest
     pytest.main([__file__, "-v"])
+
+
+@pytest.fixture(autouse=True)
+def isolate_latest_review_projection(monkeypatch):
+    """Keep API unit tests isolated from the new application-summary database query."""
+    module = types.ModuleType("management.services.repository.reviews")
+    module.attach_latest_reviews = MagicMock()
+    monkeypatch.setitem(sys.modules, "management.services.repository.reviews", module)

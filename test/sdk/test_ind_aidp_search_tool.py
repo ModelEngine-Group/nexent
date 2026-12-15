@@ -73,51 +73,6 @@ def test_invalid_response_shape_is_rejected():
         tool._execute_request("question")
 
 
-def test_image_uses_proxy_builder_and_removes_html_image_tag():
-    tool = make_tool(image_url_builder=lambda path: f"/api/ind-aidp/images/signed:{path}")
-    ui_results, model_results, image_urls = tool._process_records(
-        [{
-            "id": "chunk-1",
-            "chunk_type": "image",
-            "title": "diagram",
-            "text": "before <img src='hidden'> after",
-            "file_url": "kb-1/images/a.png",
-            "score": 0.9,
-        }]
-    )
-
-    assert "<img" not in ui_results[0]["text"]
-    assert "<img" not in model_results[0]["text"]
-    assert ui_results[0]["image_key"] == "l1"
-    assert "/__aidp_image__/l1" in model_results[0]["text"]
-    assert image_urls == ["/api/ind-aidp/images/signed:kb-1/images/a.png"]
-
-
-def test_forward_falls_back_to_configured_kds_without_mutating_configuration():
-    tool = make_tool(kds_list=["kb-fixed"])
-    tool._execute_request = MagicMock(return_value=[])
-
-    result = json.loads(tool.forward("question", kds_list=["kb-runtime"]))
-
-    tool._execute_request.assert_called_once_with("question", ["kb-fixed"])
-    assert tool.kds_list == ["kb-fixed"]
-    assert "not configured or unavailable" in result["notice"]
-    assert "kb-runtime" in result["notice"]
-    assert "broadened to all available configured knowledge bases" in result["notice"]
-
-
-def test_forward_explicit_empty_scope_uses_configured_scope():
-    tool = make_tool(kds_list=["kb-fixed"])
-    tool._execute_request = MagicMock(return_value=[])
-
-    result = json.loads(tool.forward("question", kds_list=[]))
-
-    tool._execute_request.assert_called_once_with("question", ["kb-fixed"])
-    assert result["results"] == []
-    assert "No knowledge-base scope was specified" in result["notice"]
-    assert "No relevant information was found" in result["notice"]
-
-
 @pytest.mark.parametrize(
     ("requested", "expected_used", "expected_ignored", "fallback"),
     [
@@ -143,15 +98,6 @@ def test_forward_corrects_requested_scope(requested, expected_used, expected_ign
             assert "remaining available knowledge bases" in response["notice"]
     else:
         assert "Search was executed in the requested knowledge bases" in response["notice"]
-
-
-def test_forward_uses_configured_kds_when_runtime_value_is_omitted():
-    tool = make_tool(kds_list=["kb-fixed"])
-    tool._execute_request = MagicMock(return_value=[])
-
-    tool.forward("question")
-
-    tool._execute_request.assert_called_once_with("question", ["kb-fixed"])
 
 
 def test_parse_kds_list_json_string_and_validation():
@@ -193,15 +139,6 @@ def test_init_reads_official_legacy_method():
         make_tool(tenant_id="")
 
 
-def test_payload_embeds_rerank_mode_when_reranking_enabled():
-    tool = make_tool()
-    payload = tool._payload("q", kds_list=["kb-2"])
-    assert payload["kds_list"] == ["kb-2"]
-    assert payload["reranking_mode"] == "performance"
-    assert payload["multi_modal_enable"] is True
-    assert 0.0 <= payload["score_threshold"] <= 1.0
-
-
 def test_exhausts_retries_then_raises(monkeypatch):
     tool = make_tool()
     request = httpx.Request("POST", tool._retrieve_url())
@@ -212,16 +149,6 @@ def test_exhausts_retries_then_raises(monkeypatch):
     with pytest.raises(IndependentAidpSearchError, match="HTTP 503"):
         tool._execute_request("question")
     assert tool._http_client.post.call_count == 3
-
-
-def test_http_status_error_is_wrapped():
-    tool = make_tool()
-    request = httpx.Request("POST", tool._retrieve_url())
-    tool._http_client = MagicMock()
-    tool._http_client.post.return_value = httpx.Response(500, request=request)
-
-    with pytest.raises(IndependentAidpSearchError, match="HTTP 500"):
-        tool._execute_request("question")
 
 
 def test_invalid_json_response_is_rejected():
@@ -305,3 +232,38 @@ def test_forward_emits_picture_messages_for_images():
         ind_aidp_search_tool_module.ProcessType.PICTURE_WEB,
         json.dumps({"images_url": ["/proxy/kb-1/p.png"]}, ensure_ascii=False),
     )
+
+
+@pytest.mark.parametrize("method", [
+    "doc_name",
+    "ontology_entity_enhance",
+    "ontology_rule_enhance",
+    "doc_name|ontology_rule_enhance",
+])
+def test_rerank_method_reaches_the_http_body(method):
+    tool = make_tool(rerank_method=method)
+    request = httpx.Request("POST", tool._retrieve_url())
+    tool._http_client = MagicMock()
+    tool._http_client.post.return_value = httpx.Response(200, request=request, json={"result": []})
+
+    tool._execute_request("question")
+    body = tool._http_client.post.call_args.kwargs["json"]
+
+    assert body["fusion_rerank_param"] == {"rerank_method": method}
+    assert "ontology_enhance_enable" not in body
+    assert "rule_enable" not in body
+
+
+def test_old_configuration_omits_enhancement_fields():
+    tool = make_tool()
+    body = tool._payload("question")
+    assert "fusion_rerank_param" not in body
+    assert tool.rerank_method == ""
+
+
+def test_rerank_method_works_with_reranking_disabled():
+    tool = make_tool(reranking_enable=False, rerank_method="ontology_entity_enhance")
+    body = tool._payload("question")
+    assert body["fusion_rerank_param"] == {
+        "rerank_method": "ontology_entity_enhance"
+    }

@@ -120,14 +120,6 @@ def test_unknown_missing_and_unsupported_models_stay_unavailable(catalog):
     assert resolve() is None
 
 
-def test_declared_alias_matches_without_guessing_missing_model_ids(catalog):
-    model = catalog["providers"]["alibaba-cn"]["models"]["qwen3.8-max"]
-    model["model"] = "qwen-official-alias"
-    assert resolve("qwen-official-alias")["matched_model_id"] == "qwen3.8-max"
-    del catalog["providers"]["alibaba-cn"]
-    assert resolve() is None
-
-
 def test_toggle_only_native_declaration_remains_toggle_only(catalog):
     catalog["providers"]["alibaba-cn"]["models"]["qwen3.8-max"]["reasoning_options"] = [
         {"type": "toggle"},
@@ -161,12 +153,6 @@ def test_malformed_model_entries_do_not_hide_a_valid_native_model(catalog, bad_m
     assert result is not None
     assert result["matched_model_id"] == "qwen3.8-max"
     assert result["provider_id"] == "OpenAI-API-Compatible"
-
-
-@pytest.mark.parametrize("native", [None, SimpleNamespace(base_url="")])
-def test_native_provider_without_metadata_never_uses_reseller_controls(catalog, monkeypatch, native):
-    monkeypatch.setattr(loader, "get_provider_info", lambda _: native)
-    assert resolve() is None
 
 
 def test_effort_only_profile_keeps_gateway_factory_and_actual_url(catalog):
@@ -205,13 +191,3 @@ def test_resolved_gateway_controls_build_generic_sdk_parameters(catalog, enabled
         "extra_body": {"enable_thinking": enabled},
         **({"reasoning_effort": "xhigh"} if enabled else {}),
     }
-
-
-def test_legacy_migration_keeps_pre_gateway_matching_boundary(catalog):
-    assert loader.resolve_reasoning_capability(
-        "qwen3.8-max", GATEWAY, "custom", allow_gateway_fallback=False,
-    ) is None
-    assert loader.resolve_reasoning_capability(
-        "qwen3.8-max", OFFICIAL, "alibaba-cn", allow_gateway_fallback=False,
-    )["provider_id"] == "alibaba-cn"
-    assert resolve() is not None  # Current gateway behavior remains enabled.

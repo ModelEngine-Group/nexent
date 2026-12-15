@@ -92,6 +92,12 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     )
     manager = RuntimeThreadManager()
     shutdown_streams = AsyncMock(return_value=[])
+    close_journal_follower = AsyncMock()
+    monkeypatch.setitem(
+        sys.modules,
+        "infrastructure.redis.agent_events",
+        _module("infrastructure.redis.agent_events", journal_follower=SimpleNamespace(close=close_journal_follower)),
+    )
     monkeypatch.setitem(
         sys.modules,
         "runtime.thread_management",
@@ -178,8 +184,16 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         ),
     )
 
+    first_turn_events = []
     memory_events = []
     automation_events = []
+
+    async def recover_first_turns():
+        first_turn_events.append("started")
+        try:
+            await asyncio.Future()
+        finally:
+            first_turn_events.append("stopped")
 
     async def recover_memory_jobs():
         memory_events.append("started")
@@ -206,6 +220,10 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     monkeypatch.setitem(
         sys.modules, "runtime.agentos.conversation_projection",
         _module("runtime.agentos.conversation_projection", recover_pending_turns=AsyncMock()),
+    )
+    monkeypatch.setitem(
+        sys.modules, "runtime.agentos.first_conversation",
+        _module("runtime.agentos.first_conversation", recover_first_turns=recover_first_turns),
     )
     recover = MagicMock()
     watch = AsyncMock()
@@ -237,6 +255,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     shutdown_order.attach_mock(shutdown_streams, "agents")
     shutdown_order.attach_mock(trajectory_processor.shutdown, "trajectory")
     shutdown_order.attach_mock(stop_configuration, "configuration")
+    shutdown_order.attach_mock(close_journal_follower, "journal_follower")
     shutdown_order.attach_mock(manager.shutdown, "thread_manager")
 
     async def exercise():
@@ -247,6 +266,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
                 ("control-io", "agent-core-warmup"),
             ]
             await asyncio.sleep(0)
+            assert first_turn_events == ["started"]
             assert memory_events == ["started"]
             assert automation_events == ["started"]
 
@@ -262,6 +282,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
 
     assert manager.started
     expected_recovery_events = [] if warmup_fails else ["started", "stopped"]
+    assert first_turn_events == expected_recovery_events
     assert memory_events == expected_recovery_events
     assert automation_events == expected_recovery_events
     set_default.assert_called_once_with(manager)
@@ -284,9 +305,10 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     shutdown_streams.assert_awaited_once()
     assert 0 <= shutdown_streams.await_args.kwargs["timeout"] <= 1
     stop_configuration.assert_awaited_once_with()
+    close_journal_follower.assert_awaited_once_with()
     manager.shutdown.assert_awaited_once()
     assert 0 <= manager.shutdown.await_args.kwargs["timeout"] <= 1
     assert [call[0] for call in shutdown_order.mock_calls] == [
-        "agents", "trajectory", "configuration", "thread_manager",
+        "agents", "trajectory", "configuration", "journal_follower", "thread_manager",
     ]
     clear_default.assert_called_once_with(manager)

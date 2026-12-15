@@ -178,7 +178,9 @@ async def forward_a2a_run(agent_request: AgentRequest, user_id: str, tenant_id: 
 async def forward_northbound_run(
     agent_request: AgentRequest, user_id: str, tenant_id: str, *, final_answer_mode: str = "complete",
 ):
-    payload = CompatibilityConversationRun(request=agent_request.model_dump(mode="json"))
+    payload = CompatibilityConversationRun(
+        request=agent_request.model_dump(mode="json"),
+    )
     try:
         response = await forward_conversation_run(
             payload, user_id, tenant_id, northbound=True, complete_answer=final_answer_mode == "complete",
@@ -199,7 +201,7 @@ async def forward_northbound_run(
 
 async def forward_conversation_run(
     payload: CompatibilityConversationRun, user_id: str, tenant_id: str, *,
-    northbound: bool = False, complete_answer: bool = False,
+    northbound: bool = False, complete_answer: bool = False, metrics_started_ns: int | None = None,
 ):
     request = AgentRequest.model_validate(payload.request)
     if payload.resume and (request.is_debug or (request.conversation_id or 0) <= 0):
@@ -260,11 +262,14 @@ async def forward_conversation_run(
     async def dispatch(claimed, owner, tenant):
         if candidate:
             presentation_options = {"complete_answer": True} if complete_answer else {}
+            if metrics_started_ns is not None:
+                presentation_options["metrics_started_ns"] = metrics_started_ns
             if saved_user is not None:
                 presentation_options["saved_user"] = saved_user
             response = await prepared_turn.start_turn(
                 claimed, request, owner, tenant, client, include_journal_controls=not northbound or request.stream_cursor,
                 metadata_from_northbound=northbound and request.metadata is not None,
+                northbound_run=northbound,
                 **presentation_options,
             )
             if response is not None:
@@ -291,12 +296,16 @@ async def forward_conversation_run(
 
 
 async def forward_conversation_resume(payload: AgentResume, user_id: str, tenant_id: str):
+    from management.services.agent.prepared_turn import terminal_metrics_for_resume
+
     client = _agentos_client()
     response = await client.resume(payload, user_id, tenant_id)
+    on_terminal = partial(terminal_metrics_for_resume, payload, user_id, tenant_id, client)
+    replay = None
     if payload.after_event_id is not None and NEXENT_AGENT_CORE == "jiuwen":
         start = payload.model_copy(update={"after_event_id": None})
-        return present_public_resume(response, payload, user_id, replay_from_start=partial(client.resume, start, user_id, tenant_id))
-    return present_public_resume(response, payload, user_id)
+        replay = partial(client.resume, start, user_id, tenant_id)
+    return present_public_resume(response, payload, user_id, replay_from_start=replay, on_terminal=on_terminal)
 
 
 async def forward_agent_stop(

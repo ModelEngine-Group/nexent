@@ -510,7 +510,7 @@ build_one() {
     cmd+=(--platform "$PLATFORM")
   fi
   cmd+=(--pull=false)
-  if [ "$NO_CACHE" = true ] || { [ "$REGISTRY" = "mainland" ] && [ "$name" = "nexent-web" ]; }; then
+  if [ "$NO_CACHE" = true ]; then
     cmd+=(--no-cache)
   fi
   cmd+=(-t "$tag" -f "$dockerfile")

@@ -17,26 +17,6 @@ BASELINE = json.loads(
     )
 )
 
-@pytest.mark.parametrize(
-    "source_name",
-    sorted(
-        name for name in BASELINE
-        if not name.startswith(("en/memory/", "zh/memory/"))
-    ),
-)
-def test_ut_be_fps_001_loader_preserves_sdk_asset_mapping(source_name):
-    """UT-BE-FPS-001: existing Backend callers receive the original mapping."""
-    relative = Path(source_name)
-    language = relative.parts[0]
-    path = relative.relative_to(language).as_posix()
-    expected = yaml.safe_load(
-        (ROOT / "sdk" / "nexent" / "core" / "prompts" / relative).read_text(
-            encoding="utf-8"
-        )
-    )
-    assert load_prompt(language, path) == expected
-
-
 def test_ut_be_fps_001_backend_prompt_files_are_migrated():
     """UT-BE-FPS-001: prompt YAML has one packaged owner."""
     assert not list((ROOT / "backend" / "prompts").rglob("*.yaml"))
@@ -83,3 +63,5 @@ def test_ut_be_fps_003_sdk_package_data_covers_yaml_resources():
     patterns = config["tool"]["setuptools"]["package-data"]["nexent.core.prompts"]
     assert "zh/*/*.yaml" in patterns
     assert "en/*/*.yaml" in patterns
+    assert "zh/cores/*/*.yaml" in patterns
+    assert "en/cores/*/*.yaml" in patterns

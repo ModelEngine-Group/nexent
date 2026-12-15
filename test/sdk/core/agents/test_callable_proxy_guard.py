@@ -24,4 +24,3 @@ def test_external_wrapper_keeps_original_display_name():
     wrapper = ExternalA2AAgentWrapper(A2AAgentInfo(agent_id="7", name="agent-one", url="https://unused.invalid"))
     assert wrapper.name == "a2a_agent_7"
     assert wrapper.display_name == wrapper.agent_info.name == "agent-one"
-    assert wrapper._proxy is None

@@ -87,6 +87,7 @@ The defaults below come from the current system parameter catalog. The **Current
 | `MAX_TENANT_COUNT` | Maximum tenants that can be created on the platform; lowering it does not affect existing tenants | 100 tenants | Next tenant creation |
 | `MAX_USERS_PER_TENANT` | Maximum users allowed in one tenant | 10,000 users | Next user addition |
 | `MAX_GROUPS_PER_TENANT` | Maximum user groups that can be created in one tenant | 1,000 groups | Next user group creation |
+| `MAX_GROUP_MEMBERS` | Maximum direct members of one user group; lowering it does not remove existing members | 1,000 users | Next time a member is added to a group |
 | `MAX_ADMINS_PER_TENANT` | Maximum administrator role seats in one tenant | 1,000 people | Next role change |
 
 ### Resource capacity
@@ -123,7 +124,10 @@ Increasing an application file-size limit does not automatically raise external 
 ## Change considerations
 
 - The System Parameters tab manages only the 18 non-secret settings listed above. It does not manage passwords, keys, or other deployment environment variables.
-- Versioned database migrations seed built-in defaults for missing parameters without overwriting saved values or importing existing `.env` customizations. After an upgrade, review important parameters on this page.
+- Versioned database migrations seed built-in defaults for missing parameters without overwriting saved values.
+- An upgrade writes these parameters before the initialization SQL runs: a parameter explicitly set in `.env` takes the environment value, an unset one takes the built-in default, and the later SQL never overwrites them. Each parameter is imported at most once, a value already changed on the page always wins, and the import never rewrites `.env` or Secrets. Parameters added by a later batch join the import on the next upgrade start.
+- An invalid `.env` value for one parameter, such as a decimal or a non-numeric string for an integer parameter, falls back to the built-in default for that parameter only, and the other parameters are imported normally. The startup log names the parameter; correct it on the page.
+- After the import these parameters are owned by this page and the environment variables of the same name no longer apply; unmanaged parameters stay environment driven. A failed import never blocks startup and is retried on the next start.
 - Before changing resource limits, file sizes, or timeouts, assess current resource counts, upstream gateway limits, downstream service capacity, and network conditions. Avoid unnecessarily large changes.
 - The page currently provides neither automatic parameter recommendations nor per-service application acknowledgements. Use relevant service logs and subsequent operation results to verify actual runtime behavior.
 

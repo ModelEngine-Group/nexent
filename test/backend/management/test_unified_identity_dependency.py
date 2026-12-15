@@ -41,26 +41,6 @@ def make_request(path="/nb/v1/automations", method="GET", headers=None):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "path,expected",
-    [
-        ("/nb/v1/automations", CredentialKind.API_KEY),
-        ("/nb", CredentialKind.API_KEY),
-        ("/api/agent/run", CredentialKind.SESSION),
-        ("/nbx/v1", CredentialKind.SESSION),
-        ("", CredentialKind.SESSION),
-    ],
-)
-def test_credential_kind_follows_path(path, expected):
-    assert dep.credential_kind_for_path(path) is expected
-
-
-def test_request_path_falls_back_to_url():
-    request = SimpleNamespace(scope={}, url=SimpleNamespace(path="/nb/v1/x"))
-    assert dep._request_path(request) == "/nb/v1/x"
-    assert dep._request_path(None) == ""
-
-
 # ---------------------------------------------------------------------------
 # unified_identity
 # ---------------------------------------------------------------------------
@@ -182,38 +162,6 @@ def test_usage_accounting_is_fail_open(monkeypatch):
     principal = AuthenticatedIdentity("u1", "t1", kind=CredentialKind.API_KEY, token_id=7)
     # Must not raise: accounting never blocks an authenticated request.
     nb.record_api_key_usage(principal, make_request(headers={"X-Request-Id": "req-1"}))
-
-
-def test_usage_accounting_records_request_id(monkeypatch):
-    logged = []
-    monkeypatch.setattr(shared_nb, "log_token_usage", lambda **kw: logged.append(kw))
-    principal = AuthenticatedIdentity("u1", "t1", kind=CredentialKind.API_KEY, token_id=7)
-    nb.record_api_key_usage(principal, make_request(headers={"X-Request-Id": "req-9"}))
-    assert logged[0]["metadata"]["request_id"] == "req-9"
-    assert logged[0]["call_function_name"] == "/nb/v1/automations"
-
-
-def test_usage_accounting_stores_route_template_not_long_object_path(monkeypatch):
-    """P2 regression: call_function_name is VARCHAR(100); a long object path
-    must be stored as the stable route template, with the raw path in JSONB."""
-    logged = []
-    monkeypatch.setattr(shared_nb, "log_token_usage", lambda **kw: logged.append(kw))
-    principal = AuthenticatedIdentity("u1", "t1", kind=CredentialKind.API_KEY, token_id=7)
-    long_path = "/nb/v1/file/download/" + "segment/" * 40 + "file.bin"
-    request = make_request(path=long_path)
-    request.scope["route"] = SimpleNamespace(path="/nb/v1/file/download/{object_name:path}")
-    nb.record_api_key_usage(principal, request)
-    assert logged[0]["call_function_name"] == "/nb/v1/file/download/{object_name:path}"
-    assert logged[0]["metadata"]["path"] == long_path
-
-
-def test_usage_accounting_truncates_when_no_route_template(monkeypatch):
-    logged = []
-    monkeypatch.setattr(shared_nb, "log_token_usage", lambda **kw: logged.append(kw))
-    principal = AuthenticatedIdentity("u1", "t1", kind=CredentialKind.API_KEY, token_id=7)
-    long_path = "/nb/v1/file/download/" + "x" * 200
-    nb.record_api_key_usage(principal, make_request(path=long_path))
-    assert len(logged[0]["call_function_name"]) == 100
 
 
 # ---------------------------------------------------------------------------

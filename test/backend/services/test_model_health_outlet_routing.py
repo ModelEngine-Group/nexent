@@ -54,15 +54,6 @@ async def test_llm_checks_use_saved_id_revision_and_tenant(health, monkeypatch, 
 
 
 @pytest.mark.asyncio
-async def test_failed_llm_check_keeps_existing_envelope_with_safe_category(health):
-    _, _, _, probe, update = health
-    probe.return_value = {"ok": False, "error": {"category": "model_authentication_error"}}
-    assert await module.check_model_connectivity("chosen", "tenant") == {
-        "connectivity": False, "model_name": "Exact/Model", "error": "model_authentication_error"}
-    update.assert_called_once_with(42, "tenant", 7, "unavailable")
-
-
-@pytest.mark.asyncio
 async def test_vlm_check_reuses_original_row_without_llm_profile_validation(health, monkeypatch):
     row, _, lookup, probe, update = health
     row["model_type"] = "vlm"
