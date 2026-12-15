@@ -1,43 +1,62 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Group preparation in the read view without adding spans to the original trace."""
+"""Project the intervals before and after physical calls without changing the original trace."""
 
 from .primitives import finite_number
+from .runtime_preparation import group_runtime
 
 PRE_CALL = "agent.before_first_call"
+POST_CALL = "agent.after_last_call"
 
 
-def group_pre_call(nodes, root_id, spans, aliases, check):
-    """Use physical starts before simplified wrappers or pagination can hide the first call."""
+def _phase(root, name, status, started, finished, duration):
+    identity = f"{root['id']}:{name.removeprefix('agent.')}"
+    return {
+        "id": identity, "parent_id": root["id"], "display_trace_id": identity,
+        "kind": "phase", "name": name, "status": status,
+        "started_at": started, "finished_at": finished, "duration_ms": duration,
+        "agent_version_no": None, "agent_version_name": None, "model": None,
+        "model_call_count": None, "tool_call_count": None, "direct_child_count": 0,
+        "usage": None, "ttft_ms": None, "throughput": None,
+        "attributes": {}, "source": root["source"], "_agent_id": None, "_bodies": {}, "_availability": {},
+    }
+
+
+def group_call_phases(nodes, root_id, spans, aliases, check, runtime_details):
+    """Use complete physical boundaries before simplification or pagination can hide calls."""
     root = nodes[root_id]
     if root["kind"] != "agent" or not root["started_at"] or not root["finished_at"]:
         return nodes
-    identity = f"{root_id}:before_first_call"
-    if identity in nodes or (root.get("tool_argument_rejection") and not root["_models"]):
+    if root.get("tool_argument_rejection") and not root["_models"]:
         return nodes
 
-    start = end = first = None
-    setup = []
+    start = end = first = last = None
+    valid_ends = True
+    recorded, setup = set(), []
     for key, (span, attrs) in spans.items():
         node = nodes.get(aliases[key])
         if node is None:
             continue
         check()
+        begin = finite_number(span.get("startTimeUnixNano"), integer=True)
+        finish = finite_number(span.get("endTimeUnixNano"), integer=True)
         if node is root:
             if span.get("name") != "agent.run" and not attrs.get("nexent.trajectory.root"):
                 return nodes
-            start = finite_number(span.get("startTimeUnixNano"), integer=True)
-            end = finite_number(span.get("endTimeUnixNano"), integer=True)
+            start, end = begin, finish
         elif node["kind"] in ("model", "tool"):
-            stamp = finite_number(span.get("startTimeUnixNano"), integer=True)
-            if not stamp or not node["started_at"]:
+            if not begin or not node["started_at"]:
                 return nodes
-            if first is None or stamp < first[0]:
-                first = (stamp, node["started_at"])
-        elif node["kind"] == "phase" and node["parent_id"] == root_id:
-            if node["name"] == PRE_CALL:
-                return nodes
-            if not node["_models"] and not node["_tools"]:
-                setup.append((node, span))
+            if first is None or begin < first[0]:
+                first = (begin, node["started_at"])
+            if finish is None or finish < begin or not node["finished_at"]:
+                valid_ends = False
+            elif last is None or finish > last[0]:
+                last = (finish, node["finished_at"])
+        elif node["kind"] == "phase":
+            if node["parent_id"] == root_id and node["name"] in (PRE_CALL, POST_CALL):
+                recorded.add(node["name"])
+            elif not node["_models"] and not node["_tools"] and begin is not None and finish is not None:
+                setup.append((node, begin, finish))
 
     if start is None or end is None or end < start:
         return nodes
@@ -51,27 +70,27 @@ def group_pre_call(nodes, root_id, spans, aliases, check):
         if not start <= stop <= end:
             return nodes
         duration = (stop - start) / 1_000_000
-        # The root uses a monotonic clock truncated to milliseconds. Reject larger wall clock jumps.
         if root["duration_ms"] is not None and duration >= root["duration_ms"] + 1:
             return nodes
         status = "completed"
 
-    step = {
-        "id": identity, "parent_id": root_id, "display_trace_id": identity,
-        "kind": "phase", "name": PRE_CALL, "status": status,
-        "started_at": root["started_at"], "finished_at": finished, "duration_ms": duration,
-        "agent_version_no": None, "agent_version_name": None, "model": None,
-        "model_call_count": None, "tool_call_count": None, "direct_child_count": 0,
-        "usage": None, "ttft_ms": None, "throughput": None,
-        "attributes": {}, "source": root["source"], "_agent_id": None, "_bodies": {}, "_availability": {},
-    }
-    if first is None and root.get("failure_reason"):
-        step["failure_reason"] = root["failure_reason"]
-        if run_id := root["attributes"].get("nexent.agent_run_id"):
-            step["attributes"]["nexent.agent_run_id"] = run_id
-    for child, span in setup:
-        begin = finite_number(span.get("startTimeUnixNano"), integer=True)
-        finish = finite_number(span.get("endTimeUnixNano"), integer=True)
-        if begin is not None and finish is not None and start <= begin <= finish <= stop:
-            child["parent_id"] = identity
-    return {root_id: root, identity: step, **nodes}
+    step = _phase(root, PRE_CALL, status, root["started_at"], finished, duration)
+    if PRE_CALL not in recorded and step["id"] not in nodes:
+        if first is None and root.get("failure_reason"):
+            step["failure_reason"] = root["failure_reason"]
+            if run_id := root["attributes"].get("nexent.agent_run_id"):
+                step["attributes"]["nexent.agent_run_id"] = run_id
+        contained = [item for item in setup if start <= item[1] <= item[2] <= stop]
+        group_runtime(nodes, step, start, stop, contained, runtime_details)
+        nodes = {root_id: root, step["id"]: step, **nodes}
+
+    if not valid_ends or last is None or last[0] >= end or POST_CALL in recorded:
+        return nodes
+    # Root durations are truncated to milliseconds. A larger clock jump makes the tail unreliable.
+    if root["duration_ms"] is not None and (end - start) / 1e6 >= root["duration_ms"] + 1:
+        return nodes
+    # A failed model or tool does not imply that resource cleanup failed.
+    status = "completed" if root["status"] in ("completed", "success") else "ended"
+    tail = _phase(root, POST_CALL, status, last[1], root["finished_at"], (end - last[0]) / 1e6)
+    nodes.setdefault(tail["id"], tail)
+    return nodes

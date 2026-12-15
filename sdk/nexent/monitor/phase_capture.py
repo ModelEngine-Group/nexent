@@ -117,7 +117,9 @@ def trace_phase(name, *, input_value=None, attributes=None):
     if input_value is not None:
         phase._body("input", input_value)
     try:
-        with trace.use_span(span, record_exception=False, set_status_on_exception=False) if span else nullcontext():
+        # Timing-only spans must not take ownership of existing agent events or child calls.
+        active = span if values["nexent.node.kind"] == "phase" else None
+        with trace.use_span(active, record_exception=False, set_status_on_exception=False) if active else nullcontext():
             try:
                 yield phase
             except BaseException as error:
@@ -148,6 +150,11 @@ def trace_phase(name, *, input_value=None, attributes=None):
                 span.end(end_time=max(started_ns, finished_ns))
             except Exception:
                 _gap(trace.get_current_span())
+
+
+def runtime_detail(name):
+    """Keep internal timing spans in the archive without creating standalone timeline rows."""
+    return trace_phase(name, attributes={"nexent.node.kind": "context"})
 
 
 def capture_preparation(function):

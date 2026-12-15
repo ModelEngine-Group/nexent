@@ -44,6 +44,133 @@ const phase = traceNode({
 });
 
 describe("trajectory preparation phases", () => {
+  it("shows the entire pre-call interval with its timings directly on the selected row", () => {
+    const runtime = {
+      ...phase,
+      name: "agent.before_first_call",
+      duration_ms: 100,
+      direct_child_count: 0,
+      attributes: {
+        "nexent.runtime.timings_ms": {
+          initialize: 3,
+          build: 5,
+          context: 10,
+          request: 20,
+          separate: 35,
+          other: 27,
+        },
+      },
+    };
+    const root = traceNode({ duration_ms: 100, direct_child_count: 1 });
+    const select = vi.fn();
+    const view = render(
+      <App>
+        <TrajectoryTimeline
+          nodes={[root, runtime]}
+          root={root}
+          complete
+          cache={new BodyCache()}
+          onSelect={select}
+        />
+      </App>
+    );
+    const row = screen.getByRole("button", {
+      name: "agent.before_first_call: 100 ms",
+    });
+    const bars = row.querySelectorAll<HTMLElement>(".trajectory-time-bar");
+    expect(bars).toHaveLength(1);
+    expect(bars[0]).toHaveStyle({ left: "0%", width: "100%" });
+    expect(screen.getAllByRole("treeitem")).toHaveLength(2);
+    fireEvent.click(row);
+    expect(select).toHaveBeenCalledWith(runtime);
+    view.unmount();
+    render(
+      <App>
+        <TrajectoryNodeDetail
+          node={runtime}
+          conversationId="123"
+          cache={new BodyCache()}
+          onParent={vi.fn()}
+          onLoaded={vi.fn()}
+        />
+      </App>
+    );
+    for (const [key, duration] of Object.entries(
+      runtime.attributes["nexent.runtime.timings_ms"]
+    )) {
+      const label = "trajectory.runtimeTiming." + key;
+      expect(screen.getByText(label).nextElementSibling).toHaveTextContent(
+        duration + " ms"
+      );
+      expect(zh[label as keyof typeof zh]).toBeTruthy();
+      expect(en[label as keyof typeof en]).toBeTruthy();
+    }
+  });
+
+  it("labels the final interval and shows its boundaries without empty bodies or a false failure", () => {
+    const tail = {
+      ...phase,
+      name: "agent.after_last_call",
+      duration_ms: 5.76,
+      status: "ended",
+    };
+    for (const [dictionary, label] of [
+      [zh, "结果处理与资源清理"],
+      [en, "Result processing and cleanup"],
+    ] as const) {
+      const translate = ((key: string) =>
+        dictionary[key as keyof typeof dictionary] ?? key) as TFunction;
+      expect(trajectoryNodeName(tail, translate)).toBe(label);
+      expect(dictionary["trajectory.cleanupBoundary"]).toBeTruthy();
+      expect(dictionary["trajectory.availability.ended"]).toBeTruthy();
+    }
+    render(
+      <App>
+        <TrajectoryNodeDetail
+          node={tail}
+          conversationId="123"
+          cache={new BodyCache()}
+          onParent={vi.fn()}
+          onLoaded={vi.fn()}
+        />
+      </App>
+    );
+    expect(screen.getByText("5.76 ms")).toBeInTheDocument();
+    expect(screen.getByText("trajectory.cleanupBoundary")).toBeInTheDocument();
+    expect(screen.queryByText("trajectory.input")).toBeNull();
+    expect(screen.queryByText("trajectory.output")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows only available runtime timings, including zero", () => {
+    render(
+      <App>
+        <TrajectoryNodeDetail
+          node={{
+            ...phase,
+            name: "agent.before_first_call",
+            attributes: {
+              "nexent.runtime.timings_ms": {
+                build: 0,
+                context: -1,
+                request: null,
+                initialize: "unknown",
+              },
+            },
+          }}
+          conversationId="123"
+          cache={new BodyCache()}
+          onParent={vi.fn()}
+          onLoaded={vi.fn()}
+        />
+      </App>
+    );
+    expect(
+      screen.getByText("trajectory.runtimeTiming.build").nextElementSibling
+    ).toHaveTextContent("0 ms");
+    expect(screen.getAllByText(/^trajectory\.runtimeTiming\./)).toHaveLength(1);
+  });
+
   it.each(["completed", "failed", "cancelled"])(
     "shows a %s pre-call phase with its own boundary and no empty bodies",
     (status) => {

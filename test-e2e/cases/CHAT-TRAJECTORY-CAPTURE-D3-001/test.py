@@ -293,9 +293,28 @@ def test_capture_core_parity_directory_recovery(runtime, tmp_path):
         root, = [node for node in nodes if node["parent_id"] is None]
         assert root["business_tool_call_count"] == root["executor_call_count"] == 2
         assert root["tool_call_count"] == 4 and root["model_call_count"] == 3
-        prepare, = [node for node in nodes if node["name"] == "agent.runtime.prepare"]
+        assert not any(node["name"] == "agent.runtime.prepare" for node in nodes)
+        tail, = [node for node in nodes if node["name"] == "agent.after_last_call"]
+        assert tail["parent_id"] == root["id"] and tail["finished_at"] == root["finished_at"]
+        assert tail["started_at"] == max(n["finished_at"] for n in nodes if n["kind"] in ("model", "tool"))
+        assert tail["duration_ms"] > 0 and tail["usage"] is None
         before, = [node for node in nodes if node["name"] == "agent.before_first_call"]
-        assert prepare["parent_id"] == before["id"] and prepare["status"] == "completed"
+        assert before["parent_id"] == root["id"] and before["status"] == "completed"
+        timings = before["attributes"]["nexent.runtime.timings_ms"]
+        assert sum(timings.values()) == pytest.approx(before["duration_ms"])
+        raw = portable_spans(runtime)
+        first = min(int(span["startTimeUnixNano"]) for span in raw if span["name"] == "model.attempt")
+        children = {n["source"]["span_id"] for n in nodes if n["parent_id"] == before["id"]}
+        separate = [(int(s["startTimeUnixNano"]), int(s["endTimeUnixNano"])) for s in raw if s["spanId"] in children]
+        assert timings.get("separate", 0) == pytest.approx(sum(end - begin for begin, end in separate) / 1e6)
+        for label, name in (("initialize", "agent.execution.initialize"), ("context", "context.assemble"),
+                            ("request", "model.request.prepare"), ("build", "agent.runtime.prepare")):
+            source, = [s for s in raw if s["name"] == name and int(s["endTimeUnixNano"]) <= first]
+            begin, end = int(source["startTimeUnixNano"]), int(source["endTimeUnixNano"])
+            # A sandbox allocated inside agent construction is already a separate child.
+            overlap = sum(max(0, min(end, right) - max(begin, left)) for left, right in separate)
+            assert timings[label] == pytest.approx((end - begin - overlap) / 1e6)
+            assert not any(n["name"] == name for n in nodes)
         failed, recovered = [n for n in nodes if n["name"] == "list_directory"]
         models = [n for n in nodes if n["kind"] == "model"]
         for call, model in zip((failed, recovered), models[:2], strict=True):

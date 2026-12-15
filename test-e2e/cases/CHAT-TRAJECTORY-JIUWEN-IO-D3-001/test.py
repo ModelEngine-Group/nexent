@@ -235,18 +235,39 @@ def test_jiuwen_root_and_local_tool(archive, monkeypatch, sandbox):
         assert json.loads(body(client, add, "input")) == {"a": 2, "b": 3}
         assert body(client, add, "output") == "5"
         assert body(client, root, "output") == answer
-        prepare, = [node for node in nodes if node["name"] == "agent.runtime.prepare"]
+        assert not any(node["name"] == "agent.runtime.prepare" for node in nodes)
+        tail, = [node for node in nodes if node["name"] == "agent.after_last_call"]
+        assert tail["parent_id"] == root["id"] and tail["finished_at"] == root["finished_at"]
+        assert tail["started_at"] == max(n["finished_at"] for n in nodes if n["kind"] in ("model", "tool"))
+        assert tail["duration_ms"] > 0 and tail["usage"] is None
         initialize, = [node for node in nodes if node["name"] == "agent.sandbox.initialize"]
         before, = [node for node in nodes if node["name"] == "agent.before_first_call"]
         first = min(node["started_at"] for node in nodes if node["kind"] in ("model", "tool"))
         assert before["parent_id"] == root["id"] and before["status"] == "completed"
         assert before["started_at"] == root["started_at"] and before["finished_at"] == first
         assert before["usage"] is None and root["model_call_count"] == 2 and root["tool_call_count"] == 1
-        assert prepare["kind"] == "phase" and prepare["parent_id"] == initialize["parent_id"] == before["id"]
-        assert root["started_at"] <= prepare["started_at"] <= prepare["finished_at"] <= initialize["started_at"]
+        assert before["kind"] == "phase" and initialize["parent_id"] == before["id"]
+        assert before["started_at"] <= initialize["started_at"] < before["finished_at"]
         manifest = json.loads(next(archive.root.rglob("meta.json")).read_bytes())
         saved = {span["spanId"]: span for span in assert_ended_spans(archive, manifest["runs"][0]["trajectory_id"])}
-        phases = [(prepare, tool_setup)]
+        timings = before["attributes"]["nexent.runtime.timings_ms"]
+        assert sum(timings.values()) == pytest.approx(before["duration_ms"])
+        first_ns = min(int(s["startTimeUnixNano"]) for s in saved.values() if s["name"] == "model.attempt")
+        for label, name in (("initialize", "agent.execution.initialize"), ("context", "context.assemble"),
+                            ("request", "model.request.prepare"), ("build", "agent.runtime.prepare")):
+            source, = [s for s in saved.values() if s["name"] == name and int(s["endTimeUnixNano"]) <= first_ns]
+            elapsed = int(source["endTimeUnixNano"]) - int(source["startTimeUnixNano"])
+            assert timings[label] == pytest.approx(elapsed / 1e6)
+            assert not any(n["name"] == name for n in nodes)
+        build, = [span for span in saved.values() if span["name"] == "agent.runtime.prepare"]
+        created, = tool_setup
+        assert int(build["startTimeUnixNano"]) <= created <= int(build["endTimeUnixNano"])
+        assert int(build["endTimeUnixNano"]) <= int(saved[initialize["source"]["span_id"]]["startTimeUnixNano"])
+        siblings = [saved[n["source"]["span_id"]] for n in nodes
+                    if n["parent_id"] == before["id"]]
+        excluded = sum(int(s["endTimeUnixNano"]) - int(s["startTimeUnixNano"]) for s in siblings)
+        assert timings["separate"] == pytest.approx(excluded / 1e6)
+        phases = []
         if not sandbox:
             assert not any(node["name"] == "agent.sandbox.workspace" for node in nodes)
             assert json.loads(body(client, initialize, "output")) == {"backend": "local", "fallback": False}

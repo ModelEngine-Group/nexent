@@ -32,6 +32,7 @@ from nexent.core.model_service.profiles.resolved_profile import ResolvedModelPro
 from nexent.core.model_service.resource_conversion import ResourceConverterRegistry
 from nexent.core.model_service.service import ModelServiceError
 from nexent.core.prompts import load_prompt
+from nexent.monitor.phase_capture import runtime_detail
 from nexent.monitor.tool_arguments import MAX_MISSING_FIELDS, TOOL_ARGUMENT_REJECTION_SPAN, rejection_phase
 
 
@@ -104,6 +105,7 @@ class JiuwenServiceModel(Model):
             raise ModelServiceError(ModelError(category="MODEL_RUN_DEADLINE", scope="transport",
                 retryable=False, safe_message="Model deadline exceeded", request_id=self.run_id or "jiuwen"))
 
+    @runtime_detail("model.request.prepare")
     def _request(self, messages, tools, streaming, kwargs):
         self._check_cancelled()
         if self._delegation_failure is not None:

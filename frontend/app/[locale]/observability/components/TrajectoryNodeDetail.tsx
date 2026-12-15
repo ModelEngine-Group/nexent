@@ -63,6 +63,25 @@ function isPreparation(node: TrajectoryNode) {
   return node.kind === "phase" && node.name === "agent.before_first_call";
 }
 
+function runtimeTimings(node: TrajectoryNode) {
+  const timings = node.attributes["nexent.runtime.timings_ms"];
+  if (!isPreparation(node) || !timings || typeof timings !== "object")
+    return [];
+  return [
+    "initialize",
+    "build",
+    "context",
+    "request",
+    "separate",
+    "other",
+  ].flatMap((key) => {
+    const value = (timings as Record<string, unknown>)[key];
+    return typeof value === "number" && Number.isFinite(value) && value >= 0
+      ? [{ key, value }]
+      : [];
+  });
+}
+
 function FailureDescription({ node }: { node: TrajectoryNode }) {
   const { t } = useTranslation();
   const preparation = isPreparation(node);
@@ -129,6 +148,7 @@ export function TrajectoryNodeDetail({
     container.current?.style.removeProperty("--trajectory-mode-scroll-padding");
     container.current?.scrollTo?.(0, 0);
   }, [node.id]);
+  const timings = runtimeTimings(node);
   const metrics = [
     ...(node.kind === "agent" || node.kind === "model"
       ? [
@@ -184,6 +204,8 @@ export function TrajectoryNodeDetail({
     ],
   ] as const;
   const preparation = isPreparation(node);
+  const cleanup =
+    node.kind === "phase" && node.name === "agent.after_last_call";
   const showFailure =
     failed &&
     (node.kind === "tool" ||
@@ -272,6 +294,20 @@ export function TrajectoryNodeDetail({
             </div>
           ))}
         </div>
+        {timings.length > 0 && (
+          <dl className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-3">
+            {timings.map(({ key, value }) => (
+              <div key={key}>
+                <dt className="text-xs text-[var(--color-text-secondary)]">
+                  {t(`trajectory.runtimeTiming.${key}`)}
+                </dt>
+                <dd className="mt-1 text-sm font-medium tabular-nums">
+                  {nodeDuration(value)}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
         {node.usage && !node.usage.complete && (
           <p className="text-xs text-amber-700">
             {t("trajectory.partialUsage")}
@@ -391,12 +427,14 @@ export function TrajectoryNodeDetail({
           </dl>
         )}
       </section>
-      {preparation ? (
+      {preparation || cleanup ? (
         <p className="mx-[18px] mt-3 text-sm text-[var(--color-text-secondary)]">
           {t(
-            node.status === "completed"
-              ? "trajectory.preparationBoundary"
-              : "trajectory.preparationStopped"
+            cleanup
+              ? "trajectory.cleanupBoundary"
+              : node.status === "completed"
+                ? "trajectory.preparationBoundary"
+                : "trajectory.preparationStopped"
           )}
         </p>
       ) : (

@@ -18,8 +18,9 @@ from nexent.monitor.tool_arguments import valid_diagnostic_name
 
 from .argument_rejections import attach_argument_rejections
 from .code_nodes import simplify_code_nodes
-from .pre_call import group_pre_call
+from .pre_call import group_call_phases
 from .primitives import finite_number
+from .runtime_preparation import DETAILS
 
 BODY_FIELDS = {
     "input": "input.value",
@@ -303,7 +304,7 @@ def build_nodes(
             display_name = legacy_name.strip()
         if agent_id is not None and display_name:
             captured_names.setdefault(str(agent_id), set()).add(display_name)
-    nodes = {}
+    nodes, runtime_details = {}, []
     for key, (span, attrs) in spans.items():
         identity = str(attrs.get("nexent.record_id") or key)
         if identity in nodes:
@@ -486,6 +487,9 @@ def build_nodes(
             node["attributes"]["nexent.core_type"] = core
         node["attributes"].update(version_availability)
         nodes[identity] = node
+        if kind == "context" and node["name"] in DETAILS:
+            # Parent IDs are resolved below, before technical nodes leave the public tree.
+            runtime_details.append((node, span))
     attach_argument_rejections(spans, nodes, aliases)
     # Fold sandbox implementation phases only when an initialization ancestor exists.
     for node in nodes.values():
@@ -593,7 +597,7 @@ def build_nodes(
     if root_id:
         nodes[root_id]["display_trace_id"] = conversation_id
         if complete and not missing:
-            nodes = group_pre_call(nodes, root_id, spans, aliases, check)
+            nodes = group_call_phases(nodes, root_id, spans, aliases, check, runtime_details)
         # Earlier SDK snapshots wrote smolagents even for Jiuwen roots.
         if nodes[root_id]["kind"] == "agent" and (core := recorded_core(run_core_type)):
             nodes[root_id]["attributes"]["nexent.core_type"] = core

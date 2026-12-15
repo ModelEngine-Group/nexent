@@ -180,9 +180,14 @@ def test_pre_call_uses_earliest_actual_call_and_groups_only_contained_setup(firs
     assert stage["started_at"] == indexed[root_id]["started_at"]
     assert stage["finished_at"] == indexed["first"]["started_at"] and stage["duration_ms"] == 100
     assert stage["status"] == "completed" and "failure_reason" not in stage
-    assert indexed["agent.runtime.prepare"]["parent_id"] == stage["id"]
+    assert "agent.runtime.prepare" not in indexed
+    assert stage["attributes"]["nexent.runtime.timings_ms"] == {"build": 40, "other": 60}
+    after = indexed["root:after_last_call"]
+    assert after["started_at"] == indexed["first"]["finished_at"] and after["duration_ms"] == 300
+    assert after["finished_at"] == indexed[root_id]["finished_at"] and after["parent_id"] == root_id
+    assert after["status"] != "failed" and "failure_reason" not in after
     assert indexed["agent.sandbox.initialize"]["parent_id"] == root_id
-    assert stage["direct_child_count"] == 1 and stage["usage"] is None
+    assert stage["direct_child_count"] == 0 and stage["usage"] is None
     assert indexed["first"]["parent_id"] == indexed["second"]["parent_id"] == root_id
     assert indexed[root_id]["usage"]["total"] == 3
     assert indexed[root_id]["tool_call_count"] == indexed[root_id]["model_call_count"] == 1
@@ -228,4 +233,121 @@ def test_pre_call_skips_wall_clock_jump_and_duplicate_phase():
     recorded = _timed("agent.before_first_call", "CHAIN", 1000, 1500, "agent.run", **{"nexent.node.kind": "phase"})
     root = _timed("agent.run", "AGENT", 1000, 2000, None)
     nodes, _, _ = build_nodes(request(root, recorded, first), conversation_id="30")
-    assert len(nodes) == 3 and nodes[1]["id"] == "agent.before_first_call"
+    assert [n["name"] for n in nodes] == ["agent.run", "agent.before_first_call", "first", "agent.after_last_call"]
+
+
+def test_runtime_preparation_combines_only_first_call_work_and_excludes_sibling_ranges():
+    root = _timed("root", "AGENT", 1000, 2000, None, **{"nexent.trajectory.root": True})
+    phase = {"nexent.node.kind": "phase"}
+    items = [
+        root, _timed("agent.prepare", "CHAIN", 1000, 1010, **phase),
+        _timed("agent.execution.initialize", "CHAIN", 1011, 1014),
+        _timed("agent.runtime.prepare", "CHAIN", 1015, 1020, **phase),
+        _timed("agent.sandbox.initialize", "CHAIN", 1020, 1040, **phase),
+        _timed("agent.sandbox.workspace", "CHAIN", 1038, 1045, **phase),
+        _timed("loop", "CHAIN", 1045, 1900),
+        _timed("context.assemble", "CHAIN", 1050, 1060, "loop", **{"input.value": "private"}),
+        _timed("model.request.prepare", "CHAIN", 1060, 1080, "loop"),
+        _timed("model", "LLM", 1100, 1200, "loop"),
+        _timed("child", "AGENT", 1050, 1090),
+    ]
+    for name, parent, start, end in [
+        ("later", "loop", 1201, 1310), ("nested", "child", 1050, 1090), ("crossing", "loop", 1080, 1101),
+    ]:
+        other = _timed(name, "CHAIN", start, end, parent)
+        other["name"] = "context.assemble"
+        items.append(other)
+    result, _, coverage = build_nodes(request(*reversed(items)), conversation_id="123")
+    assert coverage["complete"]
+    nodes = {node["name"]: node for node in result}
+    assert "agent.runtime.prepare" not in nodes
+    runtime = nodes["agent.before_first_call"]
+    assert runtime["duration_ms"] == 100
+    assert runtime["attributes"]["nexent.runtime.timings_ms"] == {
+        "initialize": 3, "build": 5, "context": 10, "request": 20, "other": 27, "separate": 35,
+    }
+    assert runtime["direct_child_count"] == 3
+    assert nodes["root"]["model_call_count"] == 1
+    assert nodes["model"]["parent_id"] == "root"
+    assert not {"agent.execution.initialize", "model.request.prepare", "context.assemble"} & nodes.keys()
+    assert "private" not in str(runtime)
+
+
+@pytest.mark.parametrize("terminal", ["failed", "cancelled", "completed"])
+def test_runtime_preparation_legacy_context_and_early_stop(terminal):
+    root = _timed("root", "AGENT", 1000, 1200, None, **{
+        "nexent.trajectory.root": True, "nexent.business_status": terminal,
+    })
+    setup = _timed("agent.runtime.prepare", "CHAIN", 1010, 1020, **{"nexent.node.kind": "phase"})
+    context = _timed("context.assemble", "CHAIN", 1040, 1060)
+    calls = [_timed("first", "TOOL", 1100, 1120)] if terminal == "completed" else []
+    result, _, _ = build_nodes(request(root, setup, context, *calls), conversation_id="123")
+    runtime, = [n for n in result if n["name"] == "agent.before_first_call"]
+    assert runtime["duration_ms"] == (100 if calls else 200)
+    assert sum(n["name"] == "agent.after_last_call" for n in result) == len(calls)
+    assert runtime["attributes"]["nexent.runtime.timings_ms"] == {
+        "build": 10, "context": 20, "other": 70 if calls else 170,
+    }
+    assert "nexent.runtime.segments_ms" not in runtime["attributes"]
+
+
+@pytest.mark.parametrize("status", ["failed", "cancelled"])
+def test_initialization_failure_before_build_retains_one_runtime_row(status):
+    root = _timed("root", "AGENT", 1000, 1100, None, **{
+        "nexent.trajectory.root": True, "nexent.business_status": status,
+    })
+    init = _timed("agent.execution.initialize", "CHAIN", 1010, 1020, **{"nexent.business_status": status})
+    nodes, _, _ = build_nodes(request(root, init), conversation_id="123")
+    agent, step = nodes
+    assert step["name"] == "agent.before_first_call" and step["status"] == status
+    assert step["attributes"]["nexent.runtime.timings_ms"] == {"initialize": 10, "other": 90}
+    assert step["parent_id"] == agent["id"] and step["direct_child_count"] == 0
+    assert agent["model_call_count"] == agent["tool_call_count"] == 0
+
+
+@pytest.mark.parametrize("end", [None, 0, 1019, 1100, 1101])
+def test_after_last_call_requires_all_calls_to_have_reliable_ends_and_a_positive_tail(end):
+    root = _timed("agent.run", "AGENT", 1000, 1100, None)
+    model = _timed("model", "LLM", 1010, 1040, "agent.run")
+    tool = _timed("tool", "TOOL", 1020, end or 0, "agent.run")
+    if end is None:
+        tool.pop("endTimeUnixNano")
+    nodes, _, _ = build_nodes(request(root, model, tool), conversation_id="123")
+    assert [node["name"] for node in nodes] == ["agent.run", "agent.before_first_call", "model", "tool"]
+
+
+def test_after_last_call_uses_span_end_not_request_duration_and_does_not_duplicate_recorded_phase():
+    root = _timed("agent.run", "AGENT", 1000, 1043, None)
+    model = _timed("model", "LLM", 1030, 1038, "agent.run", **{"nexent.duration_ms": 3})
+    for extra in ([], [_timed("agent.after_last_call", "CHAIN", 1038, 1043, "agent.run",
+                              **{"nexent.node.kind": "phase"})]):
+        nodes, _, _ = build_nodes(request(root, model, *extra), conversation_id="123")
+        after, = [node for node in nodes if node["name"] == "agent.after_last_call"]
+        assert after["duration_ms"] == 5 and after["usage"] is None
+        assert after["parent_id"] == "agent.run" and nodes[0]["direct_child_count"] == 3
+        assert nodes[0]["model_call_count"] == 1 and nodes[0]["tool_call_count"] == 0
+
+
+def test_folded_runtime_preserves_nested_sandbox_and_counts_its_time_once():
+    phase = {"nexent.node.kind": "phase"}
+    nodes, _, _ = build_nodes(request(
+        _timed("agent.run", "AGENT", 1000, 1100, None),
+        _timed("agent.runtime.prepare", "CHAIN", 1010, 1050, "agent.run", **phase),
+        _timed("agent.sandbox.initialize", "CHAIN", 1020, 1030, "agent.runtime.prepare", **phase),
+        _timed("model", "LLM", 1060, 1090, "agent.run"),
+    ), conversation_id="123")
+    root, before, sandbox, model, after = nodes
+    assert sandbox["parent_id"] == before["id"] and before["direct_child_count"] == 1
+    assert before["attributes"]["nexent.runtime.timings_ms"] == {"build": 30, "separate": 10, "other": 20}
+    assert after["started_at"] == model["finished_at"] and root["direct_child_count"] == 3
+
+
+def test_cleanup_starts_after_the_full_executor_even_if_the_tree_hides_it():
+    nodes, _, _ = build_nodes(request(
+        _timed("agent.run", "AGENT", 1000, 1200, None),
+        _timed("python", "TOOL", 1050, 1190, "agent.run", **{"tool.name": "python_interpreter"}),
+        _timed("read", "TOOL", 1060, 1170, "python", **{"tool.name": "read_file"}),
+    ), conversation_id="123")
+    assert [n["name"] for n in nodes] == ["agent.run", "agent.before_first_call", "read_file", "agent.after_last_call"]
+    assert nodes[-1]["duration_ms"] == 10
+    assert nodes[0]["tool_call_count"] == 2 and nodes[0]["business_tool_call_count"] == 1
