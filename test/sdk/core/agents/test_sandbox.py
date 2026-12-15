@@ -3991,12 +3991,16 @@ class TestBuildSessionDockerExecutor:
             SimpleNamespace(get=MagicMock(side_effect=RuntimeError("not ready"))),
         )
         monkeypatch.setattr(sandbox_module, "_is_containerized_runtime", lambda: False)
-        monkeypatch.setattr(
-            sandbox_module.time,
-            "monotonic",
-            MagicMock(side_effect=[0, 0, 11]),
-        )
-        monkeypatch.setattr(sandbox_module.time, "sleep", MagicMock())
+        # Keep the deadline local to the sandbox. Other threads also read the
+        # process-wide monotonic clock, so a fixed sequence of ticks is racy.
+        now = 0.0
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        clock = SimpleNamespace(monotonic=lambda: now, sleep=advance)
+        monkeypatch.setattr(sandbox_module, "time", clock)
 
         with pytest.raises(RuntimeError, match="did not become ready"):
             pm._build_session_docker_executor(
@@ -4008,6 +4012,8 @@ class TestBuildSessionDockerExecutor:
                 MagicMock(),
                 {},
             )
+        assert now >= 10
+        container.remove.assert_called_once_with(force=True)
 
     def test_owner_cleanup_runs_when_group_construction_fails(self, monkeypatch):
         pm = SandboxPoolManager.get_instance()
