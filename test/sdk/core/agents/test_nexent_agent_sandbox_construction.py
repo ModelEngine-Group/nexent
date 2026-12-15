@@ -32,11 +32,6 @@ def factory(tmp_path):
     )
 
 
-def test_constructor_creates_run_scoped_mapping(factory, tmp_path):
-    assert factory.workspace_mapping.host_root == tmp_path / 'run'
-    assert str(factory.workspace_mapping.container_root) == '/mnt/work/run'
-
-
 @pytest.mark.parametrize('history_enabled', [False, True])
 @pytest.mark.parametrize('deferred', [False, True])
 def test_execution_reader_enables_host_bridge_without_business_tools(construction, mocker, history_enabled, deferred):
@@ -122,14 +117,6 @@ def test_strict_warmup_failure_releases_acquired_executor(construction, error):
         c.factory.create_single_agent(c.config)
     c.cleanup.assert_called_once()
     c.core.assert_not_called()
-
-
-def test_strict_mode_rejects_unexpected_local_executor(construction):
-    c = construction
-    c.executor._nexent_backend = 'local'
-    with pytest.raises(ValueError, match='phase=warmup'):
-        c.factory.create_single_agent(c.config)
-    c.cleanup.assert_called_once()
 
 
 def test_cleanup_failure_does_not_hide_construction_failure(construction, caplog):

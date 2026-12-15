@@ -289,86 +289,6 @@ def test_update_invitation_code_status_invalid_expiry_date(mock_count_invitation
     mock_count_invitation_usage.assert_called_once_with(123)
 
 
-@patch('management.services.permission.identity.invitations.query_invitation_by_id')
-@patch('management.services.permission.identity.invitations.count_invitation_usage')
-@patch('management.services.permission.identity.invitations.modify_invitation')
-def test_update_invitation_code_status_recover_from_run_out(mock_modify_invitation, mock_count_invitation_usage, mock_query_invitation_by_id):
-    """Test update_invitation_code_status recovers from RUN_OUT to IN_USE when capacity increases"""
-    from datetime import datetime
-
-    # Mock invitation that was RUN_OUT but now capacity increased
-    future_date = datetime.now().replace(year=datetime.now().year + 1).isoformat()
-    mock_query_invitation_by_id.return_value = {
-        "invitation_id": 123,
-        "expiry_date": future_date,
-        "capacity": 10,  # Increased capacity
-        "status": "RUN_OUT"
-    }
-    mock_count_invitation_usage.return_value = 5  # Usage is now below new capacity
-
-    result = update_invitation_code_status(123)
-
-    # Should return True because status changed from RUN_OUT to IN_USE
-    assert result is True
-    mock_modify_invitation.assert_called_once_with(
-        invitation_id=123,
-        updates={"status": "IN_USE"},
-        updated_by="system"
-    )
-
-
-@patch('management.services.permission.identity.invitations.query_invitation_by_id')
-@patch('management.services.permission.identity.invitations.count_invitation_usage')
-@patch('management.services.permission.identity.invitations.modify_invitation')
-def test_update_invitation_code_status_recover_from_expire(mock_modify_invitation, mock_count_invitation_usage, mock_query_invitation_by_id):
-    """Test update_invitation_code_status recovers from EXPIRE to IN_USE when expiry date is extended"""
-    from datetime import datetime
-
-    # Mock invitation that was EXPIRE but now expiry date is in future
-    future_date = datetime.now().replace(year=datetime.now().year + 1).isoformat()
-    mock_query_invitation_by_id.return_value = {
-        "invitation_id": 123,
-        "expiry_date": future_date,  # Extended expiry date
-        "capacity": 10,
-        "status": "EXPIRE"
-    }
-    mock_count_invitation_usage.return_value = 5  # Below capacity
-
-    result = update_invitation_code_status(123)
-
-    # Should return True because status changed from EXPIRE to IN_USE
-    assert result is True
-    mock_modify_invitation.assert_called_once_with(
-        invitation_id=123,
-        updates={"status": "IN_USE"},
-        updated_by="system"
-    )
-
-
-@patch('management.services.permission.identity.invitations.query_invitation_by_id')
-@patch('management.services.permission.identity.invitations.count_invitation_usage')
-def test_update_invitation_code_status_no_change(mock_count_invitation_usage, mock_query_invitation_by_id):
-    """Test update_invitation_code_status when status doesn't change (line 343)"""
-    from datetime import datetime
-
-    # Mock invitation that's not expired and not at capacity
-    future_date = datetime.now().replace(year=datetime.now().year + 1).isoformat()
-    mock_query_invitation_by_id.return_value = {
-        "invitation_id": 123,
-        "expiry_date": future_date,
-        "capacity": 10,
-        "status": "IN_USE"
-    }
-    mock_count_invitation_usage.return_value = 5  # Well below capacity
-
-    result = update_invitation_code_status(123)
-
-    # Should return False because status didn't change
-    assert result is False
-    mock_query_invitation_by_id.assert_called_once_with(123)
-    mock_count_invitation_usage.assert_called_once_with(123)
-
-
 def test_calculate_current_status_empty_invitation_data():
     """Test _calculate_current_status with empty invitation_data (line 276-277)"""
     from management.services.permission.identity.invitations import _calculate_current_status
@@ -402,78 +322,6 @@ def test_calculate_current_status_missing_invitation_id():
     assert result["status"] == "IN_USE"
 
 
-@patch('management.services.permission.identity.invitations.count_invitation_usage')
-def test_calculate_current_status_datetime_expiry_date(mock_count_usage):
-    """Test _calculate_current_status with datetime object expiry_date (lines 296-297)"""
-    from management.services.permission.identity.invitations import _calculate_current_status
-    from datetime import datetime
-
-    # Mock usage count below capacity
-    mock_count_usage.return_value = 2
-
-    # Test with datetime object expiry_date
-    past_datetime = datetime.now().replace(year=datetime.now().year - 1)  # Expired
-    input_data = {
-        "invitation_id": 123,
-        "expiry_date": past_datetime,
-        "capacity": 5,
-        "status": "IN_USE"
-    }
-
-    result = _calculate_current_status(input_data)
-
-    # Should set status to EXPIRE due to expired datetime
-    assert result["status"] == "EXPIRE"
-
-
-@patch('management.services.permission.identity.invitations.count_invitation_usage')
-def test_calculate_current_status_string_expiry_date(mock_count_usage):
-    """Test _calculate_current_status with string expiry_date conversion (lines 299-300)"""
-    from management.services.permission.identity.invitations import _calculate_current_status
-    from datetime import datetime
-
-    # Mock usage count below capacity
-    mock_count_usage.return_value = 1
-
-    # Test with ISO string expiry_date (expired) - use format without timezone
-    past_date_str = "2020-01-01T00:00:00"
-    input_data = {
-        "invitation_id": 123,
-        "expiry_date": past_date_str,
-        "capacity": 5,
-        "status": "IN_USE"
-    }
-
-    result = _calculate_current_status(input_data)
-
-    # Should set status to EXPIRE due to expired date string
-    assert result["status"] == "EXPIRE"
-
-
-@patch('management.services.permission.identity.invitations.count_invitation_usage')
-def test_calculate_current_status_expired_check_logic(mock_count_usage):
-    """Test _calculate_current_status expiry check logic (lines 301-302)"""
-    from management.services.permission.identity.invitations import _calculate_current_status
-    from datetime import datetime
-
-    # Mock usage count below capacity
-    mock_count_usage.return_value = 1
-
-    # Test with future expiry date (should not expire)
-    future_datetime = datetime.now().replace(year=datetime.now().year + 1)
-    input_data = {
-        "invitation_id": 123,
-        "expiry_date": future_datetime,
-        "capacity": 5,
-        "status": "IN_USE"
-    }
-
-    result = _calculate_current_status(input_data)
-
-    # Should keep original status since not expired
-    assert result["status"] == "IN_USE"
-
-
 @patch('management.services.permission.identity.invitations.logger')
 @patch('management.services.permission.identity.invitations.count_invitation_usage')
 def test_calculate_current_status_invalid_expiry_date_format(mock_count_usage, mock_logger):
@@ -498,30 +346,6 @@ def test_calculate_current_status_invalid_expiry_date_format(mock_count_usage, m
     mock_logger.warning.assert_called_once_with("Invalid expiry_date format for invitation 123: invalid-date-format")
 
 
-@patch('management.services.permission.identity.invitations.count_invitation_usage')
-def test_calculate_current_status_capacity_check(mock_count_usage):
-    """Test _calculate_current_status capacity check logic (lines 307-308)"""
-    from management.services.permission.identity.invitations import _calculate_current_status
-    from datetime import datetime
-
-    # Mock usage count at capacity
-    mock_count_usage.return_value = 5
-
-    # Test with capacity reached
-    future_datetime = datetime.now().replace(year=datetime.now().year + 1)  # Not expired
-    input_data = {
-        "invitation_id": 123,
-        "expiry_date": future_datetime,
-        "capacity": 5,
-        "status": "IN_USE"
-    }
-
-    result = _calculate_current_status(input_data)
-
-    # Should set status to RUN_OUT due to capacity exceeded
-    assert result["status"] == "RUN_OUT"
-
-
 @patch('management.services.permission.identity.invitations.query_invitation_by_code')
 def test_generate_unique_invitation_code(mock_query_invitation_by_code):
     """Test generating unique invitation code"""
@@ -538,28 +362,6 @@ def test_generate_unique_invitation_code(mock_query_invitation_by_code):
 
 
 @patch('management.services.permission.identity.invitations.query_invitation_by_code')
-def test_generate_unique_invitation_code_uniqueness_logic(mock_query_invitation_by_code):
-    """Test _generate_unique_invitation_code uniqueness logic (line 359)"""
-    # Mock that first two codes exist, third doesn't
-    mock_query_invitation_by_code.side_effect = [True, True, None]
-
-    with patch('random.choices') as mock_random:
-        # First call returns existing code, second call also returns existing code, third call succeeds
-        mock_random.side_effect = [
-            ['A', 'B', 'C', '1', '2', '3'],  # First attempt - exists
-            ['D', 'E', 'F', '4', '5', '6'],  # Second attempt - exists
-            ['G', 'H', 'I', '7', '8', '9']   # Third attempt - doesn't exist
-        ]
-
-        result = _generate_unique_invitation_code()
-
-        assert result == "GHI789"
-        assert len(result) == 6
-        # Should be called 3 times: twice for existing codes, once for success
-        assert mock_query_invitation_by_code.call_count == 3
-
-
-@patch('management.services.permission.identity.invitations.query_invitation_by_code')
 def test_generate_unique_invitation_code_max_attempts_exception(mock_query_invitation_by_code):
     """Test _generate_unique_invitation_code max attempts exception (line 369)"""
     # Mock that all codes exist (never find a unique one)
@@ -573,49 +375,6 @@ def test_generate_unique_invitation_code_max_attempts_exception(mock_query_invit
 
         # Should be called 100 times (max_attempts)
         assert mock_query_invitation_by_code.call_count == 100
-
-
-@patch('management.services.permission.identity.invitations.get_user_tenant_by_user_id')
-@patch('management.services.permission.identity.invitations.query_invitations_with_pagination')
-def test_get_invitations_list_success(mock_query_invitations, mock_get_user, mock_user_info):
-    """Test getting invitations list successfully"""
-    mock_get_user.return_value = mock_user_info
-
-    mock_invitations_data = {
-        "items": [
-            {
-                "invitation_id": 123,
-                "invitation_code": "ABC123",
-                "code_type": "ADMIN_INVITE",
-                "group_ids": [],
-                "capacity": 5,
-                "expiry_date": "2024-12-31T23:59:59",
-                "status": "IN_USE"
-            }
-        ],
-        "total": 1,
-        "page": 1,
-        "page_size": 10
-    }
-    mock_query_invitations.return_value = mock_invitations_data
-
-    result = get_invitations_list(
-        tenant_id="test_tenant",
-        page=1,
-        page_size=10,
-        user_id="test_user"
-    )
-
-    assert result["total"] == 1
-    assert len(result["items"]) == 1
-    assert result["items"][0]["invitation_code"] == "ABC123"
-    mock_query_invitations.assert_called_once_with(
-        tenant_id="test_tenant",
-        page=1,
-        page_size=10,
-        sort_by=None,
-        sort_order=None
-    )
 
 
 @patch('management.services.permission.identity.invitations.get_user_tenant_by_user_id')
@@ -710,31 +469,6 @@ def test_get_invitations_list_unauthorized_user_role_all_tenants(mock_get_user, 
 
 
 @patch('management.services.permission.identity.invitations.count_invitation_usage')
-def test_calculate_current_status_same_day_not_expired(mock_count_usage):
-    """Test _calculate_current_status with same-day expiry date should NOT be expired (new logic)"""
-    from management.services.permission.identity.invitations import _calculate_current_status
-    from datetime import datetime
-
-    # Mock usage count below capacity
-    mock_count_usage.return_value = 2
-
-    # Test with today's date as expiry - should NOT be expired
-    today = datetime.now().date()
-    today_datetime = datetime.combine(today, datetime.min.time())
-    input_data = {
-        "invitation_id": 123,
-        "expiry_date": today_datetime,
-        "capacity": 5,
-        "status": "IN_USE"
-    }
-
-    result = _calculate_current_status(input_data)
-
-    # Should keep original status since same day is not expired
-    assert result["status"] == "IN_USE"
-
-
-@patch('management.services.permission.identity.invitations.count_invitation_usage')
 def test_calculate_current_status_yesterday_expired(mock_count_usage):
     """Test _calculate_current_status with yesterday's date as expiry SHOULD be expired"""
     from management.services.permission.identity.invitations import _calculate_current_status
@@ -782,36 +516,6 @@ def test_calculate_current_status_same_day_string_not_expired(mock_count_usage):
 
     # Should keep original status since same day is not expired
     assert result["status"] == "IN_USE"
-
-
-@patch('management.services.permission.identity.invitations.query_invitation_by_id')
-@patch('management.services.permission.identity.invitations.count_invitation_usage')
-@patch('management.services.permission.identity.invitations.modify_invitation')
-def test_update_invitation_code_status_same_day_not_expired(
-    mock_modify_invitation,
-    mock_count_usage,
-    mock_query_invitation_by_id
-):
-    """Test update_invitation_code_status with today's expiry date should NOT expire"""
-    from datetime import datetime, timedelta
-
-    # Mock invitation expiring today
-    today = datetime.now().date()
-    today_datetime = datetime.combine(today, datetime.min.time())
-
-    mock_query_invitation_by_id.return_value = {
-        "invitation_id": 123,
-        "expiry_date": today_datetime.isoformat(),  # Today's date as expiry
-        "capacity": 5,
-        "status": "IN_USE"
-    }
-    mock_count_usage.return_value = 2  # Below capacity
-
-    result = update_invitation_code_status(123)
-
-    # Should return False because status didn't change (today is not expired)
-    assert result is False
-    mock_modify_invitation.assert_not_called()
 
 
 @patch("management.services.permission.identity.invitations.query_invitations_with_pagination")

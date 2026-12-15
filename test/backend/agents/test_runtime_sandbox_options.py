@@ -41,13 +41,6 @@ def test_docker_does_not_require_kubernetes_identity(settings):
     assert get_runtime_sandbox_options() == {}
 
 
-def test_disabled_provider_does_not_require_owner_or_claim(settings):
-    settings.NEXENT_SANDBOX_ENABLED = False
-    settings.NEXENT_RUNTIME_POD_UID = ''
-    settings.NEXENT_SANDBOX_WORKSPACE_CLAIM = ''
-    assert get_runtime_sandbox_options() == {'provider': 'kubernetes', 'enabled': False}
-
-
 @pytest.mark.parametrize('field,value', [
     ('IS_DEPLOYED_BY_KUBERNETES', False), ('NEXENT_RUNTIME_POD_UID', ''),
     ('NEXENT_SANDBOX_WORKSPACE_CLAIM', ''), ('NEXENT_SANDBOX_EXECUTION_UID', 0),

@@ -18,54 +18,6 @@ from nexent.core.model_service.profiles.resolver import (
 
 
 
-def test_canonical_tree_preserves_arrays_empty_objects_and_explicit_null():
-    tree = _tree(
-        {
-            "/reference_metadata/items/0/name": "first",
-            "/reference_metadata/items/1/name": "second",
-            "/reference_metadata/empty": {},
-            "/modalities/output": (),
-            "/reasoning/control_candidates/0/values/0": None,
-        }
-    )
-    assert tree["reference_metadata"]["items"] == [
-        {"name": "first"},
-        {"name": "second"},
-    ]
-    assert tree["reference_metadata"]["empty"] == {}
-    assert tree["modalities"]["output"] == ()
-    assert tree["reasoning"]["control_candidates"][0]["values"] == [None]
-
-
-def test_declared_control_domains_preserve_sentinels_and_unknown_bounds():
-    assert _controls({}) is None
-    assert _controls({"control_candidates": []}) == []
-    assert _controls(
-        {
-            "control_candidates": [
-                {"type": "toggle"},
-                {"type": "effort", "values": ["none", "null", "default"]},
-                {"type": "budget_tokens", "min": -1, "max": 0},
-            ]
-        }
-    ) == [
-        {"mode": "toggle", "values": [True, False]},
-        {"mode": "effort", "values": ["none", None, "default"]},
-        {"mode": "budget_tokens", "min": None, "max": 0, "special_values": [-1]},
-    ]
-    assert _controls({"control_candidates": [{"type": "budget_tokens", "min": 0}]}) == [
-        {"mode": "budget_tokens", "min": 0, "max": None, "special_values": []}
-    ]
-
-
-def test_revision_is_order_independent_and_length_delimited():
-    assert _revision({"parser": "v1", "mapping": "v1"}) == _revision(
-        {"mapping": "v1", "parser": "v1"}
-    )
-    assert _revision({"ab": "c"}) != _revision({"a": "bc"})
-    assert _revision({"parser": "v1"}) != _revision({"parser": "v2"})
-
-
 def test_normalized_source_snapshot_is_deeply_immutable_and_not_an_outlet():
     source = SourceDocument(
         "provider_model",

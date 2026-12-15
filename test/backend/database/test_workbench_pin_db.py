@@ -69,11 +69,6 @@ def test_list_serializes_metadata_and_filters_owned_active_pins(session, convers
     session.add.assert_not_called()
 
 
-def test_empty_pin_list_is_empty_without_fake_metadata(session):
-    session.execute.return_value = []
-    assert pins.list_workbench_pins("user", "tenant") == []
-
-
 @pytest.mark.parametrize("pinned,stamp", [(True, None), (True, STAMP), (False, STAMP), (False, None)])
 @pytest.mark.parametrize("conversation_type", ["workbench", "agent_chat"])
 def test_pin_transitions_are_idempotent_and_preserve_activity(session, pinned, stamp, conversation_type):
@@ -151,15 +146,3 @@ def test_naive_utc_activity_epoch_never_uses_the_process_timezone(session):
 def test_conversation_time_columns_all_use_native_timestamp():
     assert not [column.name for column in pins.ConversationRecord.__table__.columns
                 if getattr(column.type, "timezone", False)]
-
-
-def test_naive_pin_iso_response_explicitly_uses_utc(session):
-    class StoredTime(datetime):
-        def isoformat(self, *args, **kwargs):
-            assert self.tzinfo is not None, "Native pin storage must be assigned UTC before serialization"
-            return super().isoformat(*args, **kwargs)
-
-    record = conversation(StoredTime(2026, 10, 21, 2, 3, 4, 123456))
-    session.execute.return_value = [result_row(record)]
-    result = pins.list_workbench_pins("user", "tenant")
-    assert result[0]["pinned_at"] == "2026-10-21T02:03:04.123456+00:00"

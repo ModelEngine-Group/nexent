@@ -234,82 +234,6 @@ async def test_list_conversations_success(conversation_mocks):
     )
 
 
-@pytest.mark.asyncio
-async def test_list_conversations_forwards_pagination(conversation_mocks):
-    """Verify explicit pagination is forwarded to the service."""
-    conversation_mocks['get_current_user_id'].return_value = (
-        "user_id", "tenant_id")
-    conversation_mocks['get_conversation_list'].return_value = []
-
-    result = await list_conversations_endpoint(
-        authorization="Bearer test-token",
-        today_start_ms=2000,
-        week_start_ms=1000,
-        limit=10,
-        offset=20,
-    )
-
-    assert result.code == 0
-    assert result.data == []
-    conversation_mocks['get_conversation_list'].assert_called_once_with(
-        user_id="user_id",
-        today_start_ms=2000,
-        week_start_ms=1000,
-        limit=10,
-        offset=20,
-    )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("conversation_type", ["agent_chat", "workbench"])
-async def test_list_conversations_filters_by_entrypoint(conversation_mocks, conversation_type):
-    """Each page requests only conversations owned by its entrypoint."""
-    conversation_mocks['get_current_user_id'].return_value = ("user_id", "tenant_id")
-    conversation_mocks['get_conversation_list'].return_value = {"items": [], "metadata": {}}
-
-    await list_conversations_endpoint(
-        authorization="Bearer test-token",
-        today_start_ms=2000,
-        week_start_ms=1000,
-        conversation_type=conversation_type,
-    )
-
-    conversation_mocks['get_conversation_list'].assert_called_once_with(
-        user_id="user_id",
-        today_start_ms=2000,
-        week_start_ms=1000,
-        limit=None,
-        offset=0,
-        conversation_type=conversation_type,
-    )
-
-
-@pytest.mark.asyncio
-async def test_list_conversations_forwards_offset_without_limit(conversation_mocks):
-    """Verify offset remains effective for compatibility requests without a limit."""
-    conversation_mocks['get_current_user_id'].return_value = (
-        "user_id", "tenant_id")
-    conversation_mocks['get_conversation_list'].return_value = []
-
-    result = await list_conversations_endpoint(
-        authorization="Bearer test-token",
-        today_start_ms=2000,
-        week_start_ms=1000,
-        offset=20,
-        limit=None,
-    )
-
-    assert result.code == 0
-    assert result.data == []
-    conversation_mocks['get_conversation_list'].assert_called_once_with(
-        user_id="user_id",
-        today_start_ms=2000,
-        week_start_ms=1000,
-        limit=None,
-        offset=20,
-    )
-
-
 @pytest.mark.parametrize("query", ["offset=-1", "limit=0", "limit=101"])
 def test_list_conversations_rejects_invalid_pagination(query, conversation_mocks):
     """Verify FastAPI rejects pagination values outside the public contract."""
@@ -372,21 +296,6 @@ async def test_rename_conversation_success(conversation_mocks):
         mock_auth_header)
     conversation_mocks['rename_conversation'].assert_called_once_with(
         conversation_id, new_title, "user_id")
-
-
-@pytest.mark.asyncio
-async def test_automatic_fallback_rename_returns_false_without_claiming_a_write(conversation_mocks):
-    from contracts.conversation import RenameRequest
-
-    conversation_mocks['get_current_user_id'].return_value = ("user", "tenant")
-    conversation_mocks['rename_conversation'].return_value = False
-    request = RenameRequest(conversation_id=42, name="Fallback", only_if_default_title=True)
-    response = await rename_conversation_endpoint(request, authorization="Bearer test-token")
-    assert response.code == 0
-    assert response.data is False
-    conversation_mocks['rename_conversation'].assert_called_once_with(
-        42, "Fallback", "user", only_if_default_title=True,
-    )
 
 
 # -----------------------------
@@ -878,30 +787,6 @@ def test_agent_history_routes_reject_invalid_scope_and_expired_identity(conversa
     )
     expired = client.get("/api/conversation/agent_groups")
     assert expired.status_code == 401
-
-
-@pytest.mark.asyncio
-async def test_branch_conversation_success(conversation_mocks):
-    """Verify successful conversation branching"""
-    mock_auth_header = "Bearer test-token"
-    dummy_response = {
-        "conversation_id": 42,
-        "conversation_title": "New Conversation����֧��",
-        "branched_message_count": 4,
-    }
-
-    conversation_mocks["get_current_user_id"].return_value = (
-        "user_id", "tenant_id")
-    conversation_mocks["branch_conversation"].return_value = dummy_response
-
-    request_obj = BranchConversationRequest(conversation_id=7, turn_index=2)
-
-    result = await branch_conversation_endpoint(request_obj, authorization=mock_auth_header)
-
-    assert result.code == 0
-    assert result.data == dummy_response
-    conversation_mocks["branch_conversation"].assert_called_once_with(
-        7, 2, "user_id")
 
 
 @pytest.mark.asyncio

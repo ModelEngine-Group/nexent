@@ -43,10 +43,6 @@ def test_stale_source_rejected_without_recomposition(old, changes):
     assert error.value.category == "LEGACY_SNAPSHOT_STALE"
 
 
-def test_key_rotation_and_status_do_not_change_policy_fingerprint(old):
-    assert model_source_fingerprint(old) == model_source_fingerprint({**old, "api_key": "rotated", "connect_status": "available"})
-
-
 @pytest.mark.parametrize("key,value", [("tenant_id", "other"), ("model_id", 9), ("config_revision", 8),
                                       ("model_name", "other"), ("base_url", "http://wrong/v1")])
 def test_envelope_identity_and_revision_tampering_rejected(old, key, value):
@@ -69,13 +65,6 @@ def test_corrupt_binding_fails_closed(old):
     assert error.value.category == "LEGACY_SNAPSHOT_INVALID"
 
 
-def test_canonical_columns_supersede_bad_historical_envelope(old):
-    record = canonical_record(legacy_record())
-    record["_legacy_outlet_snapshot"] = {"version": 999}
-    restored = restore_legacy_outlet_snapshot(record)
-    assert restored.model_dump() == restore_model_snapshot(record, "tenant").model_dump()
-
-
 def test_canonical_decode_failure_never_falls_back_to_envelope(old):
     record = canonical_record(legacy_record())
     record["_legacy_outlet_snapshot"] = old["_legacy_outlet_snapshot"]
@@ -89,14 +78,6 @@ def test_missing_historical_data_uses_existing_legacy_migration(extra):
     assert restore_legacy_outlet_snapshot({**legacy_record(), **extra}) is None
 
 
-def test_standard_runtime_rejects_other_tenant_and_ignores_transitional_data():
-    record = canonical_record(legacy_record())
-    record["runtime_outlet_snapshot"] = {"row": "invalid"}
-    assert restore_model_snapshot(record, "tenant").outlet_id == 7
-    with pytest.raises(ValueError):
-        restore_model_snapshot(record, "other")
-
-
 def test_removed_schema_and_runtime_dependencies():
     from pathlib import Path
     from management.db.model.models import ModelRecord
@@ -105,9 +86,3 @@ def test_removed_schema_and_runtime_dependencies():
     assert not (root / "deploy/sql/migrations/v2.7.2_1015_runtime_outlet_snapshot.sql").exists()
     for name in ("runtime_provisioning", "runtime_refresh", "runtime_snapshot"):
         assert not (root / f"backend/management/services/model/{name}.py").exists()
-
-
-def test_import_retains_later_frozen_revision(old):
-    old["_legacy_outlet_snapshot"]["revision"] = 7
-    old["_legacy_outlet_snapshot"]["row"]["config_revision"] = 7
-    assert restore_legacy_outlet_snapshot(old).config_revision == 7

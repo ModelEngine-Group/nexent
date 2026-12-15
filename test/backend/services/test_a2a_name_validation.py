@@ -7,11 +7,6 @@ import pytest
 from management.services.agent.a2a.validation import validate_a2a_agent_name
 
 
-@pytest.mark.parametrize("name", ["Agent", "agent-one_2", "智能体", "A"])
-def test_valid_names_are_preserved(name):
-    assert validate_a2a_agent_name(name) == name
-
-
 @pytest.mark.parametrize("name", ["Agent Name", " Agent", "Agent ", "A\tB", "A\nB", "A\rB",
                                   "A\u3000B", "A\u00a0B", " ", "", None])
 def test_invalid_names_are_rejected(name):

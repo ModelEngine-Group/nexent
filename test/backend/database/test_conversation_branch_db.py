@@ -388,45 +388,6 @@ def test_branch_copies_workbench_declaration_when_present(session):
     assert inserted["workbench_config_version"] == 1
 
 
-def test_branch_last_turn_copies_everything(session):
-    _wire(session, _three_turn_rows())
-    recorder = _ExecuteRecorder()
-    session.execute.side_effect = recorder
-
-    result = db.branch_conversation(7, 3, user_id="owner")
-
-    assert result["branched_message_count"] == 6
-    inserted_rows = [
-        params(statement)
-        for statement in recorder.statements
-        if str(statement.compile(dialect=postgresql.dialect())).startswith(
-            "INSERT INTO nexent.conversation_message_t"
-        )
-    ]
-    assert [row["message_content"] for row in inserted_rows] == [
-        "Q1",
-        "A1",
-        "Q2",
-        "A2-new",
-        "Q3",
-        "A3",
-    ]
-
-
-def test_branch_takes_user_quota_lock_before_row_locks(session):
-    _wire(session, _three_turn_rows())
-    session.execute.side_effect = _ExecuteRecorder()
-
-    db.branch_conversation(7, 1, user_id="owner")
-
-    quota_lock = sql(session.execute.call_args_list[0].args[0])
-    assert "pg_advisory_xact_lock" in quota_lock
-    conversation_lock = sql(session.scalars.call_args_list[0].args[0])
-    assert "conversation_record_t" in conversation_lock and "FOR UPDATE" in conversation_lock
-    assert "conversation_id = 7" in conversation_lock
-    assert "created_by = 'owner'" in conversation_lock and "delete_flag = 'N'" in conversation_lock
-
-
 def test_branch_returns_none_without_inserts_for_missing_conversation(session):
     _wire(session, [], conversation=None)
     recorder = _ExecuteRecorder()

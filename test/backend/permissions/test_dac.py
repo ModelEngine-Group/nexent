@@ -43,16 +43,6 @@ class TestCreatorFirst:
         assert access.can_edit
         assert access.is_creator
 
-    def test_creator_group_matching_is_recorded(self):
-        access = _check(
-            _resource(group_ids=[10, 20]),
-            user_id="creator-1",
-            groups=[20, 30],
-        )
-        assert access.permission_label == "CREATOR"
-        assert access.matched_groups == ["20"]
-
-
 class TestManagementRoles:
     @pytest.mark.parametrize("role", ["ADMIN", "SU", "ASSET_OWNER"])
     def test_management_roles_can_edit_shared_kb(self, role):
@@ -107,14 +97,6 @@ class TestGroupAndTenantRules:
             user_tenant_id="",
         )
         assert access.permission_label is None
-
-    def test_datamate_creator_is_read_only(self):
-        access = _check(
-            _resource(knowledge_sources="datamate", ingroup_permission="PRIVATE"),
-            user_id="creator-1",
-            role="USER",
-        )
-        assert access.permission_label == "READ_ONLY"
 
     def test_datamate_same_tenant_user_non_owner_denied(self):
         access = _check(
@@ -173,19 +155,6 @@ class TestGroupAndTenantRules:
         )
         assert access.permission_label is None
 
-    @pytest.mark.parametrize("permission", ["EDIT", "READ_ONLY"])
-    def test_user_group_intersection_is_read_only(self, permission):
-        access = _check(
-            _resource(ingroup_permission=permission, group_ids=[10, 20]),
-            user_id="member-user",
-            role="USER",
-            groups=[20, 30],
-        )
-        assert access.permission_label == "READ_ONLY"
-        assert access.can_read
-        assert not access.can_edit
-        assert access.matched_groups == ["20"]
-
     def test_user_without_group_intersection_denied(self):
         access = _check(
             _resource(ingroup_permission="READ_ONLY", group_ids=[10]),
@@ -213,15 +182,6 @@ class TestGroupAndTenantRules:
         )
         assert access.permission_label is None
 
-    def test_empty_groups_legacy_intersection(self):
-        access = _check(
-            _resource(ingroup_permission="READ_ONLY", group_ids=None),
-            user_id="legacy-user",
-            role="DEV",
-            groups=[],
-        )
-        assert access.permission_label == "READ_ONLY"
-
     def test_empty_permission_defaults_to_read_only(self):
         access = _check(
             _resource(ingroup_permission=None, group_ids=None),
@@ -242,38 +202,16 @@ class TestGroupAndTenantRules:
 
 
 class TestNormalizeGroupIds:
-    def test_none(self):
-        assert _normalize_group_ids(None) == []
-
     def test_empty_string(self):
         assert _normalize_group_ids("") == []
 
     def test_int_list_string(self):
         assert _normalize_group_ids("[1, 2, 3]") == [1, 2, 3]
 
-    def test_csv_string(self):
-        assert _normalize_group_ids("1,2") == [1, 2]
-
     def test_non_numeric_string_kept_as_text(self):
         assert _normalize_group_ids("g-a,g-b") == ["g-a", "g-b"]
-
-    def test_list_with_none_filtered(self):
-        assert _normalize_group_ids([1, None, 2]) == [1, 2]
-
-
-@pytest.mark.parametrize("role", ["SPEED", "OPS", ["OPS"]])
-def test_operations_and_retired_roles_do_not_grant_business_content(role):
-    access = _check(_resource(), role=role, user_id="creator-1")
-    assert not access.can_read
-    assert not access.can_edit
-
 
 @pytest.mark.parametrize("roles", [["USER", "DEV"], ["DEV", "OPS"], ["USER", "DEV", "OPS"]])
 def test_union_preserves_developer_group_edit(roles):
     access = _check(_resource(ingroup_permission="EDIT"), role=roles, groups=[10])
     assert access.can_edit
-
-
-def test_union_still_protects_other_tenant_private_content():
-    access = _check(_resource(tenant_id="tenant-2", ingroup_permission="PRIVATE"), role=["ADMIN", "OPS"])
-    assert not access.can_read

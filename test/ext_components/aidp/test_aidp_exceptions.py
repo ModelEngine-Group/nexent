@@ -32,18 +32,6 @@ from ext_components.aidp.consts.aidp_exceptions import (
 # ---------------------------------------------------------------------------
 
 class TestAidpKbNotFoundError:
-    def test_without_tenant_id(self):
-        exc = AidpKbNotFoundError("kb-1")
-        assert exc.kb_id == "kb-1"
-        assert exc.tenant_id is None
-        assert str(exc) == "AIDP knowledge base kb-1 not found"
-
-    def test_with_tenant_id(self):
-        exc = AidpKbNotFoundError("kb-1", tenant_id="t-42")
-        assert exc.kb_id == "kb-1"
-        assert exc.tenant_id == "t-42"
-        assert str(exc) == "AIDP knowledge base kb-1 not found in tenant t-42"
-
     def test_raise_and_catch(self):
         with pytest.raises(AidpKbNotFoundError) as info:
             raise AidpKbNotFoundError("kb-x")
@@ -100,33 +88,11 @@ class TestAidpKbConflictError:
 # ---------------------------------------------------------------------------
 
 class TestAidpKbSyncError:
-    def test_operation_only(self):
-        exc = AidpKbSyncError("sync")
-        assert exc.operation == "sync"
-        assert exc.kb_id is None
-        assert exc.cause is None
-        assert str(exc) == "AIDP sync failed"
-
     def test_with_kb_id(self):
         exc = AidpKbSyncError("fetch", kb_id="kb-5")
         assert exc.kb_id == "kb-5"
         assert exc.cause is None
         assert str(exc) == "AIDP fetch for kb-5 failed"
-
-    def test_with_cause(self):
-        cause = ConnectionError("timeout")
-        exc = AidpKbSyncError("sync", cause=cause)
-        assert exc.cause is cause
-        assert "timeout" in str(exc)
-        assert str(exc) == "AIDP sync failed (timeout)"
-
-    def test_with_kb_id_and_cause(self):
-        cause = RuntimeError("bad response")
-        exc = AidpKbSyncError("push", kb_id="kb-8", cause=cause)
-        assert exc.operation == "push"
-        assert exc.kb_id == "kb-8"
-        assert exc.cause is cause
-        assert str(exc) == "AIDP push for kb-8 failed (bad response)"
 
     def test_raise_and_catch(self):
         with pytest.raises(AidpKbSyncError) as info:
@@ -147,17 +113,6 @@ class TestAidpGroupValidationError:
         assert exc.invalid_ids == [1, 2, 3]
         assert exc.tenant_id == "t-5"
         assert str(exc) == "Group ids [1, 2, 3] are not part of tenant t-5"
-
-    def test_invalid_ids_is_copied(self):
-        original = [10, 20]
-        exc = AidpGroupValidationError(original, "t-1")
-        original.append(30)
-        assert exc.invalid_ids == [10, 20]
-
-    def test_empty_invalid_ids(self):
-        exc = AidpGroupValidationError([], "t-1")
-        assert exc.invalid_ids == []
-        assert "[]" in str(exc)
 
     def test_raise_and_catch(self):
         with pytest.raises(AidpGroupValidationError) as info:

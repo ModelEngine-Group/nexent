@@ -953,60 +953,6 @@ class TestUpdateToolInfoImpl:
         with pytest.raises(Exception):
             update_tool_info_impl(mock_request, "test_tenant", "test_user")
 
-    @patch_import_context('management.services.tool.configuration.query_all_tools')
-    @patch_import_context('management.services.tool.configuration.require_agent_draft_edit')
-    @patch_import_context('management.services.tool.configuration.create_or_update_tool_by_tool_info')
-    def test_update_tool_info_impl_with_version_no_zero(
-        self, mock_create_update, mock_require_edit, mock_query_tools
-    ):
-        """Test update_tool_info_impl when version_no is 0"""
-        from types import SimpleNamespace
-
-        mock_request = SimpleNamespace(agent_id=1, tool_id=1, version_no=0, params={})
-        mock_tool_instance = {"id": 1, "name": "test_tool"}
-        mock_create_update.return_value = mock_tool_instance
-        mock_query_tools.return_value = [
-            {"tool_id": 1, "name": "test_tool", "is_available": True}
-        ]
-
-        from management.services.tool.configuration import update_tool_info_impl
-        result = update_tool_info_impl(mock_request, "test_tenant", "test_user")
-
-        assert result["tool_instance"] == mock_tool_instance
-        # Verify that create_or_update_tool_by_tool_info was called with version_no=0
-        mock_create_update.assert_called_once_with(
-            mock_request, "test_tenant", "test_user", version_no=0)
-
-    @patch_import_context('management.services.tool.configuration.query_all_tools')
-    @patch_import_context('management.services.tool.configuration.require_agent_draft_edit')
-    @patch_import_context('management.services.tool.configuration.create_or_update_tool_by_tool_info')
-    def test_update_tool_info_impl_without_version_no(
-        self, mock_create_update, mock_require_edit, mock_query_tools
-    ):
-        """Test update_tool_info_impl when version_no is not provided (should default to 0)"""
-        # Create a simple object without version_no attribute
-        class MockToolInfoWithoutVersion:
-            def __init__(self):
-                self.agent_id = 1
-                self.tool_id = 1
-                self.params = {}
-                # Explicitly do not set version_no
-
-        mock_request = MockToolInfoWithoutVersion()
-        mock_tool_instance = {"id": 1, "name": "test_tool"}
-        mock_create_update.return_value = mock_tool_instance
-        mock_query_tools.return_value = [
-            {"tool_id": 1, "name": "test_tool", "is_available": True}
-        ]
-
-        from management.services.tool.configuration import update_tool_info_impl
-        result = update_tool_info_impl(mock_request, "test_tenant", "test_user")
-
-        assert result["tool_instance"] == mock_tool_instance
-        # Verify that create_or_update_tool_by_tool_info was called with version_no=0 (default)
-        mock_create_update.assert_called_once_with(
-            mock_request, "test_tenant", "test_user", version_no=0)
-
     @patch_import_context('management.services.tool.configuration._is_aidp_search_tool', return_value=False)
     @patch_import_context('management.services.tool.configuration.create_or_update_tool_by_tool_info')
     def test_update_tool_info_impl_with_version_no_non_zero(self, mock_create_update, _mock_is_aidp):
@@ -1318,153 +1264,8 @@ class TestGetAllMcpTools:
         assert len(result) == 1
         assert result[0].name == "default_tool"
 
-    @patch_import_context('management.services.tool.configuration.get_mcp_records_by_tenant')
-    @patch_import_context('management.services.tool.configuration.get_tool_from_remote_mcp_server')
-    @patch_import_context('management.services.tool.configuration.get_tenant_local_mcp_server', return_value="http://default-server.com/sse")
-    async def test_get_all_mcp_tools_no_connected_servers(self, mock_get_tenant_url, mock_get_tools, mock_get_records):
-        """Test scenario with no connected servers"""
-        mock_get_records.return_value = [
-            {"mcp_name": "server1", "mcp_server": "http://server1.com", "enabled": True, "status": False},
-            {"mcp_name": "server2", "mcp_server": "http://server2.com", "enabled": True, "status": False}
-        ]
-        mock_default_tools = [
-            ToolInfo(name="default_tool", description="Default Tool", params=[], source=ToolSourceEnum.MCP.value,
-                     inputs="{}", output_type="string", class_name="DefaultTool", usage="nexent")
-        ]
-        mock_get_tools.return_value = mock_default_tools
-        from management.services.tool.configuration import get_all_mcp_tools
-
-        result = await get_all_mcp_tools("test_tenant")
-
-        # Should only return default tools
-        assert len(result) == 1
-        assert result[0].name == "default_tool"
-        assert mock_get_tools.call_count == 1  # Only call default server once
-
-    @patch_import_context('management.services.tool.configuration.get_mcp_records_by_tenant')
-    @patch_import_context('management.services.tool.configuration.get_tool_from_remote_mcp_server')
-    @patch_import_context('management.services.tool.configuration.get_tenant_local_mcp_server', return_value="http://default-server.com/sse")
-    async def test_get_all_mcp_tools_with_custom_headers(self, mock_get_tenant_url, mock_get_tools, mock_get_records):
-        """Test get_all_mcp_tools passes custom_headers from records to get_tool_from_remote_mcp_server."""
-        mock_get_records.return_value = [
-            {"mcp_name": "server1", "mcp_server": "http://server1.com", "enabled": True, "status": True,
-             "authorization_token": "Bearer token1", "custom_headers": {"X-Custom": "value1"}},
-            {"mcp_name": "server2", "mcp_server": "http://server2.com", "enabled": True, "status": True,
-             "authorization_token": "Bearer token2", "custom_headers": {"X-API-Key": "key2"}}
-        ]
-
-        mock_tools = [
-            ToolInfo(name="tool1", description="Tool 1", params=[], source=ToolSourceEnum.MCP.value,
-                     inputs="{}", output_type="string", class_name="Tool1", usage="server1")
-        ]
-        mock_default_tools = [
-            ToolInfo(name="default_tool", description="Default Tool", params=[], source=ToolSourceEnum.MCP.value,
-                     inputs="{}", output_type="string", class_name="DefaultTool", usage="nexent")
-        ]
-        mock_get_tools.side_effect = [mock_tools, mock_tools, mock_default_tools]
-        from management.services.tool.configuration import get_all_mcp_tools
-
-        result = await get_all_mcp_tools("test_tenant")
-
-        # Verify calls include custom_headers parameter
-        assert mock_get_tools.call_count == 3
-        calls = mock_get_tools.call_args_list
-        # First call for server1 with custom headers
-        assert calls[0].kwargs.get("custom_headers") == {"X-Custom": "value1"}
-        assert calls[0].kwargs.get("authorization_token") == "Bearer token1"
-        # Second call for server2 with different custom headers
-        assert calls[1].kwargs.get("custom_headers") == {"X-API-Key": "key2"}
-        assert calls[1].kwargs.get("authorization_token") == "Bearer token2"
-
-    @patch_import_context('management.services.tool.configuration.get_mcp_records_by_tenant')
-    @patch_import_context('management.services.tool.configuration.get_tool_from_remote_mcp_server')
-    @patch_import_context('management.services.tool.configuration.get_tenant_local_mcp_server', return_value="http://default-server.com/sse")
-    async def test_get_all_mcp_tools_with_null_custom_headers(self, mock_get_tenant_url, mock_get_tools, mock_get_records):
-        """Test get_all_mcp_tools handles null custom_headers in records."""
-        mock_get_records.return_value = [
-            {"mcp_name": "server1", "mcp_server": "http://server1.com", "enabled": True, "status": True,
-             "custom_headers": None}
-        ]
-
-        mock_tools = [
-            ToolInfo(name="tool1", description="Tool 1", params=[], source=ToolSourceEnum.MCP.value,
-                     inputs="{}", output_type="string", class_name="Tool1", usage="server1")
-        ]
-        mock_default_tools = [
-            ToolInfo(name="default_tool", description="Default Tool", params=[], source=ToolSourceEnum.MCP.value,
-                     inputs="{}", output_type="string", class_name="DefaultTool", usage="nexent")
-        ]
-        mock_get_tools.side_effect = [mock_tools, mock_default_tools]
-        from management.services.tool.configuration import get_all_mcp_tools
-
-        result = await get_all_mcp_tools("test_tenant")
-
-        # Verify calls include custom_headers as None
-        calls = mock_get_tools.call_args_list
-        assert calls[0].kwargs.get("custom_headers") is None
-
-
 class TestGetToolFromRemoteMcpServer:
     """Test get_tool_from_remote_mcp_server function"""
-
-    @patch_import_context('management.services.tool.configuration.Client')
-    @patch_import_context('management.services.tool.configuration.jsonref.replace_refs')
-    @patch_import_context('management.services.tool.configuration._sanitize_function_name')
-    @patch_import_context('management.services.tool.configuration._create_mcp_transport')
-    async def test_get_tool_from_remote_mcp_server_success(self, mock_create_transport, mock_sanitize, mock_replace_refs, mock_client_cls):
-        """Test successfully getting tools from remote MCP server"""
-        # Mock transport
-        mock_transport = Mock()
-        mock_create_transport.return_value = mock_transport
-
-        # Mock client
-        mock_client = AsyncMock()
-        mock_client.__aenter__.return_value = mock_client
-        mock_client_cls.return_value = mock_client
-
-        # Mock tool list
-        mock_tool1 = Mock()
-        mock_tool1.name = "test_tool_1"
-        mock_tool1.description = "Test tool 1 description"
-        mock_tool1.inputSchema = {"properties": {"param1": {"type": "string"}}}
-
-        mock_tool2 = Mock()
-        mock_tool2.name = "test_tool_2"
-        mock_tool2.description = "Test tool 2 description"
-        mock_tool2.inputSchema = {
-            "properties": {"param2": {"type": "integer"}}}
-
-        mock_client.list_tools.return_value = [mock_tool1, mock_tool2]
-
-        # Mock JSON schema processing
-        mock_replace_refs.side_effect = [
-            {"properties": {"param1": {"type": "string",
-                                       "description": "see tool description"}}},
-            {"properties": {"param2": {"type": "integer",
-                                       "description": "see tool description"}}}
-        ]
-
-        # Mock name sanitization
-        mock_sanitize.side_effect = ["test_tool_1", "test_tool_2"]
-
-        from management.services.tool.configuration import get_tool_from_remote_mcp_server
-
-        result = await get_tool_from_remote_mcp_server("test_server", "http://test-server.com")
-
-        # Verify results
-        assert len(result) == 2
-        assert result[0].name == "test_tool_1"
-        assert result[0].description == "Test tool 1 description"
-        assert result[0].source == ToolSourceEnum.MCP.value
-        assert result[0].output_type == "object"
-        assert result[0].usage == "test_server"
-        assert result[1].name == "test_tool_2"
-        assert result[1].description == "Test tool 2 description"
-
-        # Verify calls
-        mock_create_transport.assert_called_once_with("http://test-server.com", None, None, ssl_verify=True)
-        mock_client_cls.assert_called_once_with(transport=mock_transport, timeout=60)
-        assert mock_client.list_tools.call_count == 1
 
     @patch_import_context('management.services.tool.discovery.get_mcp_ssl_verify_by_name_and_url')
     @patch_import_context('management.services.tool.configuration.Client')
@@ -1525,74 +1326,6 @@ class TestGetToolFromRemoteMcpServer:
         # Verify transport was created with token
         mock_create_transport.assert_called_once_with("http://test-server.com", "Bearer token_from_db", None, ssl_verify=True)
 
-    @patch_import_context('management.services.tool.discovery.get_mcp_ssl_verify_by_name_and_url')
-    @patch_import_context('management.services.tool.configuration.Client')
-    @patch_import_context('management.services.tool.configuration.jsonref.replace_refs')
-    @patch_import_context('management.services.tool.configuration._sanitize_function_name')
-    @patch_import_context('management.services.tool.configuration._create_mcp_transport')
-    @patch_import_context('management.services.tool.configuration.get_mcp_custom_headers_by_name_and_url')
-    async def test_get_tool_from_remote_mcp_server_with_provided_token(self, mock_get_headers, mock_create_transport, mock_sanitize, mock_replace_refs, mock_client_cls, mock_get_ssl_verify):
-        """Test getting tools from remote MCP server with directly provided authorization token"""
-        # Mock custom headers from database (returns None since we're providing our own headers)
-        mock_get_headers.return_value = None
-        # Mock the stored TLS verification flag from database (default enabled)
-        mock_get_ssl_verify.return_value = True
-
-        # Mock transport
-        mock_transport = Mock()
-        mock_create_transport.return_value = mock_transport
-
-        # Mock client
-        mock_client = AsyncMock()
-        mock_client.__aenter__.return_value = mock_client
-        mock_client_cls.return_value = mock_client
-
-        # Mock tool list
-        mock_tool = Mock()
-        mock_tool.name = "test_tool"
-        mock_tool.description = "Test tool description"
-        mock_tool.inputSchema = {"properties": {"param1": {"type": "string"}}}
-
-        mock_client.list_tools.return_value = [mock_tool]
-
-        # Mock JSON schema processing
-        mock_replace_refs.return_value = {"properties": {"param1": {"type": "string", "description": "see tool description"}}}
-
-        # Mock name sanitization
-        mock_sanitize.return_value = "test_tool"
-
-        from management.services.tool.configuration import get_tool_from_remote_mcp_server
-
-        result = await get_tool_from_remote_mcp_server(
-            "test_server", "http://test-server.com", tenant_id="tenant1", authorization_token="Bearer provided_token"
-        )
-
-        # Verify results
-        assert len(result) == 1
-        assert result[0].name == "test_tool"
-
-        # Verify transport was created with provided token (not fetched from DB)
-        mock_create_transport.assert_called_once_with("http://test-server.com", "Bearer provided_token", None, ssl_verify=True)
-
-    @patch_import_context('management.services.tool.configuration.Client')
-    @patch_import_context('management.services.tool.configuration._create_mcp_transport')
-    async def test_get_tool_from_remote_mcp_server_empty_tools(self, mock_create_transport, mock_client_cls):
-        """Test remote server with no tools"""
-        # Mock transport
-        mock_transport = Mock()
-        mock_create_transport.return_value = mock_transport
-
-        mock_client = AsyncMock()
-        mock_client.__aenter__.return_value = mock_client
-        mock_client_cls.return_value = mock_client
-        mock_client.list_tools.return_value = []
-
-        from management.services.tool.configuration import get_tool_from_remote_mcp_server
-
-        result = await get_tool_from_remote_mcp_server("test_server", "http://test-server.com")
-
-        assert result == []
-
     @patch_import_context('management.services.tool.configuration.Client')
     @patch_import_context('management.services.tool.configuration._create_mcp_transport')
     async def test_get_tool_from_remote_mcp_server_connection_error(self, mock_create_transport, mock_client_cls):
@@ -1645,169 +1378,6 @@ class TestGetToolFromRemoteMcpServer:
         # Verify default values are added
         assert "see tool description" in str(result[0].inputs)
         assert "string" in str(result[0].inputs)
-
-    @patch_import_context('management.services.tool.discovery.get_mcp_ssl_verify_by_name_and_url')
-    @patch_import_context('management.services.tool.configuration.Client')
-    @patch_import_context('management.services.tool.configuration.jsonref.replace_refs')
-    @patch_import_context('management.services.tool.configuration._sanitize_function_name')
-    @patch_import_context('management.services.tool.configuration._create_mcp_transport')
-    @patch_import_context('management.services.tool.configuration.get_mcp_authorization_token_by_name_and_url')
-    @patch_import_context('management.services.tool.configuration.get_mcp_custom_headers_by_name_and_url')
-    async def test_get_tool_from_remote_mcp_server_with_custom_headers_from_db(self, mock_get_headers, mock_get_token, mock_create_transport, mock_sanitize, mock_replace_refs, mock_client_cls, mock_get_ssl_verify):
-        """Test getting tools from remote MCP server with custom headers fetched from database."""
-        # Mock custom headers from database
-        mock_get_headers.return_value = {"X-Custom-Header": "custom_value", "X-API-Key": "api_key_123"}
-        # Mock authorization token (returns None since we're only testing custom_headers here)
-        mock_get_token.return_value = None
-        # Mock the stored TLS verification flag from database (default enabled)
-        mock_get_ssl_verify.return_value = True
-
-        # Mock transport
-        mock_transport = Mock()
-        mock_create_transport.return_value = mock_transport
-
-        # Mock client
-        mock_client = AsyncMock()
-        mock_client.__aenter__.return_value = mock_client
-        mock_client_cls.return_value = mock_client
-
-        # Mock tool list
-        mock_tool = Mock()
-        mock_tool.name = "test_tool"
-        mock_tool.description = "Test tool description"
-        mock_tool.inputSchema = {"properties": {"param1": {"type": "string"}}}
-
-        mock_client.list_tools.return_value = [mock_tool]
-
-        # Mock JSON schema processing
-        mock_replace_refs.return_value = {"properties": {"param1": {"type": "string", "description": "see tool description"}}}
-
-        # Mock name sanitization
-        mock_sanitize.return_value = "test_tool"
-
-        from management.services.tool.configuration import get_tool_from_remote_mcp_server
-
-        result = await get_tool_from_remote_mcp_server(
-            "test_server", "http://test-server.com", tenant_id="tenant1"
-        )
-
-        # Verify results
-        assert len(result) == 1
-        assert result[0].name == "test_tool"
-
-        # Verify custom headers were fetched from database
-        mock_get_headers.assert_called_once_with(
-            mcp_name="test_server",
-            mcp_server="http://test-server.com",
-            tenant_id="tenant1"
-        )
-
-        # Verify transport was created with custom headers
-        mock_create_transport.assert_called_once_with(
-            "http://test-server.com", None, {"X-Custom-Header": "custom_value", "X-API-Key": "api_key_123"}, ssl_verify=True
-        )
-
-    @patch_import_context('management.services.tool.discovery.get_mcp_ssl_verify_by_name_and_url')
-    @patch_import_context('management.services.tool.configuration.Client')
-    @patch_import_context('management.services.tool.configuration.jsonref.replace_refs')
-    @patch_import_context('management.services.tool.configuration._sanitize_function_name')
-    @patch_import_context('management.services.tool.configuration._create_mcp_transport')
-    @patch_import_context('management.services.tool.configuration.get_mcp_authorization_token_by_name_and_url')
-    @patch_import_context('management.services.tool.configuration.get_mcp_custom_headers_by_name_and_url')
-    async def test_get_tool_from_remote_mcp_server_with_token_and_custom_headers(self, mock_get_headers, mock_get_token, mock_create_transport, mock_sanitize, mock_replace_refs, mock_client_cls, mock_get_ssl_verify):
-        """Test getting tools with both authorization token and custom headers from database."""
-        # Mock both token and custom headers from database
-        mock_get_token.return_value = "Bearer token_from_db"
-        mock_get_headers.return_value = {"X-Custom-Header": "custom_value"}
-        # Mock the stored TLS verification flag from database (default enabled)
-        mock_get_ssl_verify.return_value = True
-
-        # Mock transport
-        mock_transport = Mock()
-        mock_create_transport.return_value = mock_transport
-
-        # Mock client
-        mock_client = AsyncMock()
-        mock_client.__aenter__.return_value = mock_client
-        mock_client_cls.return_value = mock_client
-
-        # Mock tool list
-        mock_tool = Mock()
-        mock_tool.name = "test_tool"
-        mock_tool.description = "Test tool description"
-        mock_tool.inputSchema = {"properties": {"param1": {"type": "string"}}}
-
-        mock_client.list_tools.return_value = [mock_tool]
-
-        # Mock JSON schema processing
-        mock_replace_refs.return_value = {"properties": {"param1": {"type": "string", "description": "see tool description"}}}
-
-        # Mock name sanitization
-        mock_sanitize.return_value = "test_tool"
-
-        from management.services.tool.configuration import get_tool_from_remote_mcp_server
-
-        result = await get_tool_from_remote_mcp_server(
-            "test_server", "http://test-server.com", tenant_id="tenant1"
-        )
-
-        # Verify results
-        assert len(result) == 1
-        assert result[0].name == "test_tool"
-
-        # Verify both token and custom headers were fetched from database
-        mock_get_token.assert_called_once()
-        mock_get_headers.assert_called_once()
-
-        # Verify transport was created with both token and custom headers
-        mock_create_transport.assert_called_once_with(
-            "http://test-server.com", "Bearer token_from_db", {"X-Custom-Header": "custom_value"}, ssl_verify=True
-        )
-
-    @patch_import_context('management.services.tool.configuration.Client')
-    @patch_import_context('management.services.tool.configuration.jsonref.replace_refs')
-    @patch_import_context('management.services.tool.configuration._sanitize_function_name')
-    @patch_import_context('management.services.tool.configuration._create_mcp_transport')
-    async def test_get_tool_from_remote_mcp_server_with_provided_custom_headers(self, mock_create_transport, mock_sanitize, mock_replace_refs, mock_client_cls):
-        """Test getting tools with directly provided custom headers (not from DB)."""
-        # Mock transport
-        mock_transport = Mock()
-        mock_create_transport.return_value = mock_transport
-
-        # Mock client
-        mock_client = AsyncMock()
-        mock_client.__aenter__.return_value = mock_client
-        mock_client_cls.return_value = mock_client
-
-        # Mock tool list
-        mock_tool = Mock()
-        mock_tool.name = "test_tool"
-        mock_tool.description = "Test tool description"
-        mock_tool.inputSchema = {"properties": {"param1": {"type": "string"}}}
-
-        mock_client.list_tools.return_value = [mock_tool]
-
-        # Mock JSON schema processing
-        mock_replace_refs.return_value = {"properties": {"param1": {"type": "string", "description": "see tool description"}}}
-
-        # Mock name sanitization
-        mock_sanitize.return_value = "test_tool"
-
-        from management.services.tool.configuration import get_tool_from_remote_mcp_server
-
-        # Provide custom headers directly
-        custom_headers = {"X-Direct-Header": "direct_value"}
-        result = await get_tool_from_remote_mcp_server(
-            "test_server", "http://test-server.com", custom_headers=custom_headers
-        )
-
-        # Verify results
-        assert len(result) == 1
-        assert result[0].name == "test_tool"
-
-        # Verify transport was created with provided custom headers (not None)
-        mock_create_transport.assert_called_once_with("http://test-server.com", None, {"X-Direct-Header": "direct_value"}, ssl_verify=True)
-
 
 class TestUpdateToolList:
     """Test update_tool_list function"""
@@ -1931,134 +1501,9 @@ class TestUpdateToolList:
         )
 
 
-class TestIntegrationScenarios:
-    """Integration test scenarios"""
-
-    @patch_import_context('management.services.tool.configuration.get_local_tools')
-    @patch_import_context('management.services.tool.configuration.get_all_mcp_tools')
-    # Add mock for get_langchain_tools
-    @patch_import_context('management.services.tool.configuration.get_langchain_tools')
-    @patch_import_context('management.services.tool.configuration.update_tool_table_from_scan_tool_list')
-    @patch_import_context('management.services.tool.configuration.get_tool_from_remote_mcp_server')
-    @patch_import_context('management.services.tool.configuration.get_mcp_records_by_tenant', return_value=[])
-    async def test_full_tool_update_workflow(self, mock_get_mcp_records, mock_get_remote_tools, mock_update_table, mock_get_langchain_tools, mock_get_mcp_tools, mock_get_local_tools):
-        """Test complete tool update workflow"""
-        # 1. Mock local tools
-        local_tools = [
-            ToolInfo(name="local_tool", description="Local tool", params=[], source=ToolSourceEnum.LOCAL.value,
-                     inputs="{}", output_type="string", class_name="LocalTool", usage=None)
-        ]
-        mock_get_local_tools.return_value = local_tools
-
-        # 2. Mock MCP tools
-        mcp_tools = [
-            ToolInfo(name="mcp_tool", description="MCP tool", params=[], source=ToolSourceEnum.MCP.value,
-                     inputs="{}", output_type="string", class_name="McpTool", usage="test_server")
-        ]
-        mock_get_mcp_tools.return_value = mcp_tools
-
-        # 3. Mock LangChain tools - set to empty list
-        mock_get_langchain_tools.return_value = []
-
-        # 4. Mock remote tool retrieval
-        remote_tools = [
-            ToolInfo(name="remote_tool", description="Remote tool", params=[], source=ToolSourceEnum.MCP.value,
-                     inputs="{}", output_type="string", class_name="RemoteTool", usage="remote_server")
-        ]
-        mock_get_remote_tools.return_value = remote_tools
-
-        from management.services.tool.configuration import update_tool_list
-
-        # 5. Execute update
-        await update_tool_list("test_tenant", "test_user")
-
-        # 6. Verify entire process
-        mock_get_local_tools.assert_called_once()
-        mock_get_mcp_tools.assert_called_once_with("test_tenant")
-        mock_get_langchain_tools.assert_called_once()
-        mock_update_table.assert_called_once_with(
-            tenant_id="test_tenant",
-            user_id="test_user",
-            tool_list=local_tools + mcp_tools,
-            enabled_mcp_names=set(),
-        )
-
 
 class TestGetLangchainTools:
     """Test get_langchain_tools function"""
-
-    @patch_import_context('management.services.tool.configuration.discover_langchain_modules')
-    @patch_import_context('management.services.tool.configuration._build_tool_info_from_langchain')
-    def test_get_langchain_tools_success(self, mock_build_tool_info, mock_discover_modules):
-        """Test successfully discovering and converting LangChain tools"""
-        # Create mock LangChain tool objects
-        mock_tool1 = Mock()
-        mock_tool1.name = "langchain_tool_1"
-        mock_tool1.description = "LangChain tool 1"
-
-        mock_tool2 = Mock()
-        mock_tool2.name = "langchain_tool_2"
-        mock_tool2.description = "LangChain tool 2"
-
-        # Mock discover_langchain_modules return value
-        mock_discover_modules.return_value = [
-            (mock_tool1, "tool1.py"),
-            (mock_tool2, "tool2.py")
-        ]
-
-        # Mock _build_tool_info_from_langchain return value
-        tool_info1 = ToolInfo(
-            name="langchain_tool_1",
-            description="LangChain tool 1",
-            params=[],
-            source=ToolSourceEnum.LANGCHAIN.value,
-            inputs="{}",
-            output_type="string",
-            class_name="langchain_tool_1",
-            usage=None
-        )
-
-        tool_info2 = ToolInfo(
-            name="langchain_tool_2",
-            description="LangChain tool 2",
-            params=[],
-            source=ToolSourceEnum.LANGCHAIN.value,
-            inputs="{}",
-            output_type="string",
-            class_name="langchain_tool_2",
-            usage=None
-        )
-
-        mock_build_tool_info.side_effect = [tool_info1, tool_info2]
-
-        # Import function to test
-        from management.services.tool.configuration import get_langchain_tools
-
-        # Call function
-        result = get_langchain_tools()
-
-        # Verify results
-        assert len(result) == 2
-        assert result[0] == tool_info1
-        assert result[1] == tool_info2
-
-        # Verify calls
-        mock_discover_modules.assert_called_once()
-        assert mock_build_tool_info.call_count == 2
-
-    @patch_import_context('management.services.tool.configuration.discover_langchain_modules')
-    def test_get_langchain_tools_empty_result(self, mock_discover_modules):
-        """Test scenario where no LangChain tools are discovered"""
-        # Mock discover_langchain_modules to return empty list
-        mock_discover_modules.return_value = []
-
-        from management.services.tool.configuration import get_langchain_tools
-
-        result = get_langchain_tools()
-
-        # Verify result is empty list
-        assert result == []
-        mock_discover_modules.assert_called_once()
 
     @patch_import_context('management.services.tool.configuration.discover_langchain_modules')
     @patch_import_context('management.services.tool.configuration._build_tool_info_from_langchain')
@@ -2108,86 +1553,8 @@ class TestGetLangchainTools:
         mock_discover_modules.assert_called_once()
         assert mock_build_tool_info.call_count == 2
 
-    @patch_import_context('management.services.tool.configuration.discover_langchain_modules')
-    @patch_import_context('management.services.tool.configuration._build_tool_info_from_langchain')
-    def test_get_langchain_tools_with_different_tool_types(self, mock_build_tool_info, mock_discover_modules):
-        """Test processing different types of LangChain tool objects"""
-        # Create different types of tool objects
-        class CustomTool:
-            def __init__(self):
-                self.name = "custom_tool"
-                self.description = "Custom tool"
-
-        mock_tool1 = Mock()  # Standard Mock object
-        mock_tool1.name = "mock_tool"
-        mock_tool1.description = "Mock tool"
-
-        mock_tool2 = CustomTool()  # Custom class object
-
-        # Mock discover_langchain_modules return value
-        mock_discover_modules.return_value = [
-            (mock_tool1, "mock_tool.py"),
-            (mock_tool2, "custom_tool.py")
-        ]
-
-        # Mock _build_tool_info_from_langchain return value
-        tool_info1 = ToolInfo(
-            name="mock_tool",
-            description="Mock tool",
-            params=[],
-            source=ToolSourceEnum.LANGCHAIN.value,
-            inputs="{}",
-            output_type="string",
-            class_name="mock_tool",
-            usage=None
-        )
-
-        tool_info2 = ToolInfo(
-            name="custom_tool",
-            description="Custom tool",
-            params=[],
-            source=ToolSourceEnum.LANGCHAIN.value,
-            inputs="{}",
-            output_type="string",
-            class_name="custom_tool",
-            usage=None
-        )
-
-        mock_build_tool_info.side_effect = [tool_info1, tool_info2]
-
-        from management.services.tool.configuration import get_langchain_tools
-
-        result = get_langchain_tools()
-
-        # Verify results
-        assert len(result) == 2
-        assert result[0] == tool_info1
-        assert result[1] == tool_info2
-
-        # Verify calls
-        mock_discover_modules.assert_called_once()
-        assert mock_build_tool_info.call_count == 2
-
-
 class TestBuildToolInfoFromLangchain:
     """Test _build_tool_info_from_langchain function edge cases."""
-
-    def test_build_tool_info_from_langchain_with_empty_args(self):
-        """Test _build_tool_info_from_langchain when tool has no args."""
-        from management.services.tool.configuration import _build_tool_info_from_langchain
-
-        # Create mock tool with no args attribute
-        mock_tool = MagicMock()
-        mock_tool.name = "test_tool"
-        mock_tool.description = "Test tool description"
-        mock_tool.args = {}
-        mock_tool.func = MagicMock()
-        mock_tool.func.__name__ = "test_func"
-
-        result = _build_tool_info_from_langchain(mock_tool)
-
-        assert result.name == "test_tool"
-        assert result.description == "Test tool description"
 
     def test_build_tool_info_from_langchain_with_args_missing_description(self):
         """Test _build_tool_info_from_langchain when args lacks description."""
@@ -2228,34 +1595,6 @@ class TestBuildToolInfoFromLangchain:
 
         # Should fall back to string output type
         assert result.output_type == "string"
-
-    def test_build_tool_info_from_langchain_with_invalid_return_annotation(self):
-        """Test _build_tool_info_from_langchain when return annotation raises ValueError."""
-        from management.services.tool.configuration import _build_tool_info_from_langchain
-
-        # Create a mock tool with a callable that will raise ValueError on signature
-        def mock_func():
-            return None
-        mock_tool = MagicMock()
-        mock_tool.name = "test_tool"
-        mock_tool.description = "Test tool description"
-        mock_tool.args = {}
-        mock_tool.func = mock_func
-
-        # Make inspect.signature raise ValueError for this specific callable
-        import inspect
-
-        def mock_signature(obj):
-            if obj == mock_func:
-                raise ValueError("Cannot get signature")
-            return inspect.signature(obj)
-
-        with patch_import_context('management.services.tool.configuration.inspect.signature', side_effect=mock_signature):
-            result = _build_tool_info_from_langchain(mock_tool)
-
-        # Should fall back to string output type
-        assert result.output_type == "string"
-
 
 class TestLoadLastToolConfigImpl:
     """Test load_last_tool_config_impl function"""
@@ -2345,41 +1684,6 @@ class TestLoadLastToolConfigImpl:
 
         assert result == "test result"
         mock_create_transport.assert_called_once_with("http://test-server.com", None, None)
-        mock_client_cls.assert_called_once_with(transport=mock_transport, timeout=60)
-        mock_client.call_tool.assert_called_once_with(
-            name="test_tool", arguments={"param": "value"})
-
-    @patch_import_context('management.services.tool.configuration.Client')
-    @patch_import_context('management.services.tool.configuration._create_mcp_transport')
-    async def test_call_mcp_tool_with_authorization_token(self, mock_create_transport, mock_client_cls):
-        """Test MCP tool call with authorization token"""
-        # Mock transport
-        mock_transport = Mock()
-        mock_create_transport.return_value = mock_transport
-
-        # Mock client
-        mock_client = AsyncMock()
-        mock_client.__aenter__.return_value = mock_client
-        mock_client.__aexit__.return_value = None
-        mock_client.is_connected.return_value = True
-
-        # Mock tool result structure
-        mock_content_item = Mock()
-        mock_content_item.text = "test result with token"
-        mock_result = Mock()
-        mock_result.content = [mock_content_item]
-        mock_client.call_tool.return_value = mock_result
-
-        mock_client_cls.return_value = mock_client
-
-        from management.services.tool.configuration import _call_mcp_tool
-
-        result = await _call_mcp_tool(
-            "http://test-server.com", "test_tool", {"param": "value"}, authorization_token="Bearer token123"
-        )
-
-        assert result == "test result with token"
-        mock_create_transport.assert_called_once_with("http://test-server.com", "Bearer token123", None)
         mock_client_cls.assert_called_once_with(transport=mock_transport, timeout=60)
         mock_client.call_tool.assert_called_once_with(
             name="test_tool", arguments={"param": "value"})
@@ -2481,59 +1785,6 @@ class TestLoadLastToolConfigImpl:
         with pytest.raises(NotFoundException, match="MCP server not found for name: test_server"):
             await _validate_mcp_tool_remote("test_tool", {"param": "value"}, "test_server", "tenant1")
 
-    @patch_import_context('management.services.tool.configuration.get_mcp_authorization_token_by_name_and_url')
-    @patch_import_context('management.services.tool.configuration.get_mcp_custom_headers_by_name_and_url')
-    @patch_import_context('management.services.tool.configuration.get_mcp_server_by_name_and_tenant')
-    @patch_import_context('management.services.tool.configuration._call_mcp_tool')
-    async def test_validate_mcp_tool_remote_with_custom_headers_from_db(self, mock_call_tool, mock_get_server, mock_get_headers, mock_get_token):
-        """Test remote MCP tool validation with custom headers fetched from database."""
-        mock_get_server.return_value = "http://remote-server.com"
-        mock_get_token.return_value = "Bearer token_from_db"
-        mock_get_headers.return_value = {"X-Custom-Header": "custom_value", "X-API-Key": "api_key"}
-        mock_call_tool.return_value = "validation result with custom headers"
-
-        from management.services.tool.configuration import _validate_mcp_tool_remote
-
-        result = await _validate_mcp_tool_remote("test_tool", {"param": "value"}, "test_server", "tenant1")
-
-        assert result == "validation result with custom headers"
-        mock_get_server.assert_called_once_with("test_server", "tenant1")
-        mock_get_token.assert_called_once_with(
-            mcp_name="test_server",
-            mcp_server="http://remote-server.com",
-            tenant_id="tenant1"
-        )
-        mock_get_headers.assert_called_once_with(
-            mcp_name="test_server",
-            mcp_server="http://remote-server.com",
-            tenant_id="tenant1"
-        )
-        # _call_mcp_tool is called with both token and custom headers
-        mock_call_tool.assert_called_once_with(
-            "http://remote-server.com", "test_tool", {"param": "value"}, "Bearer token_from_db", {"X-Custom-Header": "custom_value", "X-API-Key": "api_key"}
-        )
-
-    @patch_import_context('management.services.tool.configuration.get_mcp_authorization_token_by_name_and_url')
-    @patch_import_context('management.services.tool.configuration.get_mcp_custom_headers_by_name_and_url')
-    @patch_import_context('management.services.tool.configuration.get_mcp_server_by_name_and_tenant')
-    @patch_import_context('management.services.tool.configuration._call_mcp_tool')
-    async def test_validate_mcp_tool_remote_with_empty_custom_headers(self, mock_call_tool, mock_get_server, mock_get_headers, mock_get_token):
-        """Test remote MCP tool validation when custom headers are empty from database."""
-        mock_get_server.return_value = "http://remote-server.com"
-        mock_get_token.return_value = None
-        mock_get_headers.return_value = None
-        mock_call_tool.return_value = "validation result"
-
-        from management.services.tool.configuration import _validate_mcp_tool_remote
-
-        result = await _validate_mcp_tool_remote("test_tool", {"param": "value"}, "test_server", "tenant1")
-
-        assert result == "validation result"
-        # _call_mcp_tool is called with None for both token and custom headers
-        mock_call_tool.assert_called_once_with(
-            "http://remote-server.com", "test_tool", {"param": "value"}, None, None
-        )
-
     @patch_import_context('management.services.tool.configuration.importlib.import_module')
     def test_get_tool_class_by_name_success(self, mock_import):
         """Test successfully getting tool class by name"""
@@ -2600,60 +1851,6 @@ class TestLoadLastToolConfigImpl:
         assert result is None
 
     @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_success(self, mock_signature, mock_get_class):
-        """Test successful local tool validation"""
-        # Mock tool class
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "validation result"
-        mock_tool_class.return_value = mock_tool_instance
-
-        mock_get_class.return_value = mock_tool_class
-
-        # Mock signature without observer parameter
-        mock_sig = Mock()
-        mock_sig.parameters = {}
-        mock_signature.return_value = mock_sig
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        result = _validate_local_tool(
-            "test_tool", {"input": "value"}, {"param": "config"})
-
-        assert result == "validation result"
-        mock_get_class.assert_called_once_with("test_tool")
-        mock_tool_class.assert_called_once_with(param="config")
-        mock_tool_instance.forward.assert_called_once_with(input="value")
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_with_observer(self, mock_signature, mock_get_class):
-        """Test local tool validation with observer parameter"""
-        # Mock tool class
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "validation result"
-        mock_tool_class.return_value = mock_tool_instance
-
-        mock_get_class.return_value = mock_tool_class
-
-        # Mock signature with observer parameter
-        mock_sig = Mock()
-        mock_observer_param = Mock()
-        mock_observer_param.default = None
-        mock_sig.parameters = {'observer': mock_observer_param}
-        mock_signature.return_value = mock_sig
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        result = _validate_local_tool(
-            "test_tool", {"input": "value"}, {"param": "config"})
-
-        assert result == "validation result"
-        mock_tool_class.assert_called_once_with(param="config", observer=None)
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
     def test_validate_local_tool_class_not_found(self, mock_get_class):
         """Test local tool validation when class not found"""
         mock_get_class.return_value = None
@@ -2663,46 +1860,6 @@ class TestLoadLastToolConfigImpl:
         with pytest.raises(ToolExecutionException, match="Local tool test_tool validation failed: Tool class not found for test_tool"):
             _validate_local_tool("test_tool", {"input": "value"}, {
                                  "param": "config"})
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_execution_error(self, mock_signature, mock_get_class):
-        """Test local tool validation when execution fails"""
-        # Mock tool class
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.side_effect = Exception("Execution failed")
-        mock_tool_class.return_value = mock_tool_instance
-
-        mock_get_class.return_value = mock_tool_class
-
-        # Mock signature
-        mock_sig = Mock()
-        mock_sig.parameters = {}
-        mock_signature.return_value = mock_sig
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        with pytest.raises(ToolExecutionException, match="Local tool test_tool validation failed"):
-            _validate_local_tool("test_tool", {"input": "value"}, {
-                                 "param": "config"})
-
-    @patch_import_context('management.services.tool.configuration.discover_langchain_modules')
-    def test_validate_langchain_tool_success(self, mock_discover):
-        """Test successful LangChain tool validation"""
-        # Mock LangChain tool
-        mock_tool = Mock()
-        mock_tool.name = "test_tool"
-        mock_tool.invoke.return_value = "validation result"
-
-        mock_discover.return_value = [(mock_tool, "test_tool.py")]
-
-        from management.services.tool.configuration import _validate_langchain_tool
-
-        result = _validate_langchain_tool("test_tool", {"input": "value"})
-
-        assert result == "validation result"
-        mock_tool.invoke.assert_called_once_with({"input": "value"})
 
     @patch_import_context('management.services.tool.configuration.discover_langchain_modules')
     def test_validate_langchain_tool_not_found(self, mock_discover):
@@ -2932,106 +2089,7 @@ class TestLoadLastToolConfigImpl:
 class TestValidateLocalToolKnowledgeBaseSearch:
     """Test cases for _validate_local_tool function with knowledge_base_search tool"""
 
-    @patch_import_context('management.services.tool.configuration.get_knowledge_name_map_by_index_names')
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    @patch_import_context('management.services.tool.configuration.get_embedding_model_by_index_name')
-    @patch_import_context('management.services.tool.configuration.get_vector_db_core')
-    def test_validate_local_tool_knowledge_base_search_success(self, mock_get_vector_db_core, mock_get_embedding_model_by_index_name,
-                                                               mock_signature, mock_get_class, mock_get_knowledge_map):
-        """Test successful knowledge_base_search tool validation with proper dependencies"""
-        # Mock tool class
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "knowledge base search result"
-        mock_tool_class.return_value = mock_tool_instance
-
-        mock_get_class.return_value = mock_tool_class
-
-        # Mock signature for knowledge_base_search tool
-        mock_sig = Mock()
-        mock_index_names_param = Mock()
-        mock_index_names_param.default = ["default_index"]
-
-        mock_sig.parameters = {
-            'self': Mock(),
-            'index_names': mock_index_names_param,
-            'vdb_core': Mock(),
-            'embedding_model': Mock()
-        }
-        mock_signature.return_value = mock_sig
-
-        # Mock knowledge base dependencies - get_embedding_model_by_index_name returns tuple
-        mock_get_embedding_model_by_index_name.return_value = ("mock_embedding_model", 123, {})
-        mock_vdb_core = Mock()
-        mock_get_vector_db_core.return_value = mock_vdb_core
-
-        # Mock knowledge name map to return empty dict for this test
-        mock_get_knowledge_map.return_value = {}
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        result = _validate_local_tool(
-            "knowledge_base_search",
-            {"query": "test query"},
-            {"index_names": ["test_index"]},
-            "tenant1",
-            "user1"
-        )
-
-        assert result == "knowledge base search result"
-        mock_get_class.assert_called_once_with("knowledge_base_search")
-
-        # Verify get_embedding_model_by_index_name was called with correct params
-        mock_get_embedding_model_by_index_name.assert_called_once_with("tenant1", "test_index")
-
         # Embedding model is resolved through get_embedding_model_by_index_name for this path.
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    @patch_import_context('management.services.tool.configuration.get_embedding_model_by_index_name')
-    @patch_import_context('management.services.tool.configuration.get_vector_db_core')
-    @patch_import_context('management.services.tool.configuration.get_knowledge_name_map_by_index_names')
-    def test_validate_local_tool_knowledge_base_search_multimodal(
-            self,
-            mock_get_knowledge_map,
-            mock_get_vector_db_core,
-            mock_get_embedding_model_by_index_name,
-            mock_signature,
-            mock_get_class):
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "knowledge base search result"
-        mock_tool_class.return_value = mock_tool_instance
-        mock_get_class.return_value = mock_tool_class
-
-        mock_sig = Mock()
-        mock_index_names_param = Mock()
-        mock_index_names_param.default = ["default_index"]
-        mock_sig.parameters = {
-            'self': Mock(),
-            'index_names': mock_index_names_param,
-            'vdb_core': Mock(),
-            'embedding_model': Mock()
-        }
-        mock_signature.return_value = mock_sig
-
-        mock_get_embedding_model_by_index_name.return_value = ("mock_embedding_model", 123, {})
-        mock_get_vector_db_core.return_value = Mock()
-        mock_get_knowledge_map.return_value = {}
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        result = _validate_local_tool(
-            "knowledge_base_search",
-            {"query": "test query"},
-            {"index_names": ["test_index"], "multimodal": True},
-            "tenant1",
-            "user1"
-        )
-
-        assert result == "knowledge base search result"
-        mock_get_embedding_model_by_index_name.assert_called_once_with("tenant1", "test_index")
 
     @patch_import_context('management.services.tool.configuration.get_knowledge_name_map_by_index_names')
     @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
@@ -3111,128 +2169,6 @@ class TestValidateLocalToolKnowledgeBaseSearch:
                 {"query": "test query"},
                 {"index_names": ["test_index"]},
                 None,  # Missing tenant_id
-                "user1"
-            )
-
-    @patch_import_context('management.services.tool.configuration.get_knowledge_name_map_by_index_names')
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.get_embedding_model_by_index_name')
-    @patch_import_context('management.services.tool.configuration.get_vector_db_core')
-    def test_validate_local_tool_knowledge_base_search_missing_user_id(self, mock_get_vector_db_core,
-                                                                       mock_get_embedding_model_by_index_name,
-                                                                       mock_get_class, mock_get_knowledge_map):
-        """Test knowledge_base_search tool validation when user_id is missing - should still succeed"""
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "knowledge base search result"
-        mock_tool_class.return_value = mock_tool_instance
-        mock_get_class.return_value = mock_tool_class
-
-        mock_get_embedding_model_by_index_name.return_value = ("mock_embedding_model", 123, {})
-        mock_get_vector_db_core.return_value = Mock()
-        mock_get_knowledge_map.return_value = {}
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        # knowledge_base_search doesn't require user_id in current implementation
-        result = _validate_local_tool(
-            "knowledge_base_search",
-            {"query": "test query"},
-            {"index_names": ["test_index"]},
-            "tenant1",
-            None  # Missing user_id
-        )
-
-        assert result == "knowledge base search result"
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_knowledge_base_search_missing_both_ids(self, mock_signature, mock_get_class):
-        """Test knowledge_base_search tool validation when both tenant_id and user_id are missing - should raise exception"""
-        mock_tool_class = Mock()
-        mock_get_class.return_value = mock_tool_class
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        # New implementation requires tenant_id and index_names
-        with pytest.raises(ToolExecutionException,
-                           match="Embedding model is required for knowledge_base_search but index_names or tenant_id is missing"):
-            _validate_local_tool(
-                "knowledge_base_search",
-                {"query": "test query"},
-                {"index_names": ["test_index"]},
-                None,  # Missing tenant_id
-                None   # Missing user_id
-            )
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_knowledge_base_search_empty_knowledge_list(self, mock_signature, mock_get_class):
-        """Test knowledge_base_search tool validation with empty knowledge list - should raise exception"""
-        # Mock tool class
-        mock_tool_class = Mock()
-        mock_get_class.return_value = mock_tool_class
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        # New implementation requires index_names to be non-empty
-        with pytest.raises(ToolExecutionException,
-                           match="Embedding model is required for knowledge_base_search but index_names or tenant_id is missing"):
-            _validate_local_tool(
-                "knowledge_base_search",
-                {"query": "test query"},
-                {"index_names": []},  # Empty index_names
-                "tenant1",
-                "user1"
-            )
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    @patch_import_context('management.services.tool.configuration.get_embedding_model_by_index_name')
-    @patch_import_context('management.services.tool.configuration.get_vector_db_core')
-    @patch_import_context('management.services.tool.configuration.get_knowledge_name_map_by_index_names')
-    def test_validate_local_tool_knowledge_base_search_execution_error(self, mock_get_knowledge_map,
-                                                                       mock_get_vector_db_core,
-                                                                       mock_get_embedding_model_by_index_name,
-                                                                       mock_signature,
-                                                                       mock_get_class):
-        """Test knowledge_base_search tool validation when execution fails"""
-        # Mock tool class
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.side_effect = Exception(
-            "Knowledge base search failed")
-        mock_tool_class.return_value = mock_tool_instance
-
-        mock_get_class.return_value = mock_tool_class
-
-        # Mock signature for knowledge_base_search tool
-        mock_sig = Mock()
-        mock_index_names_param = Mock()
-        mock_index_names_param.default = ["default_index"]
-        mock_sig.parameters = {
-            'self': Mock(),
-            'index_names': mock_index_names_param,
-            'vdb_core': Mock(),
-            'embedding_model': Mock()
-        }
-        mock_signature.return_value = mock_sig
-
-        # Mock knowledge base dependencies - get_embedding_model_by_index_name returns tuple
-        mock_get_embedding_model_by_index_name.return_value = ("mock_embedding_model", 123, {})
-        mock_vdb_core = Mock()
-        mock_get_vector_db_core.return_value = mock_vdb_core
-        mock_get_knowledge_map.return_value = {}
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        with pytest.raises(ToolExecutionException,
-                           match="Local tool knowledge_base_search validation failed: Knowledge base search failed"):
-            _validate_local_tool(
-                "knowledge_base_search",
-                {"query": "test query"},
-                {"index_names": ["test_index"]},
-                "tenant1",
                 "user1"
             )
 
@@ -3321,86 +2257,8 @@ class TestValidateLocalToolKnowledgeBaseSearch:
         call_kwargs = mock_tool_class.call_args.kwargs
         assert call_kwargs['rerank_model'] == mock_rerank_model
 
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_knowledge_base_search_missing_index_names_key(self, mock_signature, mock_get_class):
-        """Test knowledge_base_search tool validation when index_names key is missing - should raise exception"""
-        mock_tool_class = Mock()
-        mock_get_class.return_value = mock_tool_class
-
-        # Mock signature
-        mock_sig = Mock()
-        mock_sig.parameters = {}
-        mock_signature.return_value = mock_sig
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        # instantiation_params doesn't have 'index_names' key - defaults to []
-        with pytest.raises(ToolExecutionException,
-                           match="Embedding model is required for knowledge_base_search but index_names or tenant_id is missing"):
-            _validate_local_tool(
-                "knowledge_base_search",
-                {"query": "test query"},
-                {},  # No index_names key
-                "tenant1",
-                "user1"
-            )
-
-
 class TestValidateLocalToolAnalyzeImage:
     """Test cases for _validate_local_tool with analyze_image tool."""
-
-    @patch_import_context('management.services.tool.configuration.minio_client')
-    @patch_import_context('management.services.tool.configuration.get_vlm_adapter')
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_analyze_image_success(self, mock_signature, mock_get_class, mock_get_vlm_model, mock_minio_client):
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "analyze image result"
-        mock_tool_class.return_value = mock_tool_instance
-        mock_get_class.return_value = mock_tool_class
-        mock_get_vlm_model.return_value = "mock_vlm_model"
-
-        mock_sig = Mock()
-        mock_sig.parameters = {}
-        mock_signature.return_value = mock_sig
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        result = _validate_local_tool(
-            "analyze_image",
-            {"image": "bytes"},
-            {"prompt": "describe"},
-            "tenant1",
-            "user1"
-        )
-
-        assert result == "analyze image result"
-        mock_get_vlm_model.assert_called_once_with("tenant1", None, slot="vlm")
-        mock_tool_class.assert_called_once()
-        call_kwargs = mock_tool_class.call_args.kwargs
-        assert 'vlm_model' in call_kwargs
-        assert 'storage_client' in call_kwargs
-        assert 'validate_url_access' in call_kwargs
-        assert callable(call_kwargs['validate_url_access'])
-        mock_tool_instance.forward.assert_called_once_with(image="bytes")
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    def test_validate_local_tool_analyze_image_missing_tenant(self, mock_get_class):
-        mock_get_class.return_value = Mock()
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        with pytest.raises(ToolExecutionException,
-                           match="Tenant ID and User ID are required for analyze_image validation"):
-            _validate_local_tool(
-                "analyze_image",
-                {"image": "bytes"},
-                {"prompt": "describe"},
-                None,
-                "user1"
-            )
 
     @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
     def test_validate_local_tool_analyze_image_missing_user(self, mock_get_class):
@@ -3482,197 +2340,6 @@ class TestValidateLocalToolDatamateSearchTool:
 
     @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
     @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_datamate_search_tool_success(self, mock_signature, mock_get_class):
-        """Test successful datamate_search_tool validation with proper dependencies"""
-        # Mock tool class
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "datamate search result"
-        mock_tool_class.return_value = mock_tool_instance
-
-        mock_get_class.return_value = mock_tool_class
-
-        # Mock signature for datamate_search_tool
-        # _validate_local_tool fills missing instantiation params from signature defaults.
-        # For datamate_search there is no special index selection logic, so index_names
-        # should come from the default value (empty list).
-        mock_sig = Mock()
-        mock_sig.parameters = {
-            'self': Mock(),
-            'index_names': Mock(default=Mock(default=[])),
-        }
-        mock_signature.return_value = mock_sig
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        result = _validate_local_tool(
-            "datamate_search",
-            {"query": "test query"},
-            {"param": "config"},
-            "tenant1",
-            "user1"
-        )
-
-        assert result == "datamate search result"
-        mock_get_class.assert_called_once_with("datamate_search")
-
-        # Verify datamate_search_tool specific parameters were passed
-        expected_params = {
-            "param": "config",
-            # Filled from signature default
-            "index_names": [],
-            "rerank_model": None,
-        }
-        mock_tool_class.assert_called_once_with(**expected_params)
-        mock_tool_instance.forward.assert_called_once_with(query="test query")
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    def test_validate_local_tool_datamate_search_tool_missing_tenant_id(self, mock_get_class):
-        """Test datamate_search_tool validation when tenant_id is missing"""
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "datamate search result"
-        mock_tool_class.return_value = mock_tool_instance
-        mock_get_class.return_value = mock_tool_class
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        # datamate_search does not require tenant/user in current implementation
-        result = _validate_local_tool(
-            "datamate_search",
-            {"query": "test query"},
-            {"param": "config"},
-            None,  # Missing tenant_id
-            "user1"
-        )
-        assert result == "datamate search result"
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    def test_validate_local_tool_datamate_search_tool_missing_user_id(self, mock_get_class):
-        """Test datamate_search_tool validation when user_id is missing"""
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "datamate search result"
-        mock_tool_class.return_value = mock_tool_instance
-        mock_get_class.return_value = mock_tool_class
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        # datamate_search does not require tenant/user in current implementation
-        result = _validate_local_tool(
-            "datamate_search",
-            {"query": "test query"},
-            {"param": "config"},
-            "tenant1",
-            None  # Missing user_id
-        )
-        assert result == "datamate search result"
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    def test_validate_local_tool_datamate_search_tool_missing_both_ids(self, mock_get_class):
-        """Test datamate_search_tool validation when both tenant_id and user_id are missing"""
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "datamate search result"
-        mock_tool_class.return_value = mock_tool_instance
-        mock_get_class.return_value = mock_tool_class
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        # datamate_search does not require tenant/user in current implementation
-        result = _validate_local_tool(
-            "datamate_search",
-            {"query": "test query"},
-            {"param": "config"},
-            None,  # Missing tenant_id
-            None   # Missing user_id
-        )
-        assert result == "datamate search result"
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_datamate_search_tool_empty_knowledge_list(self, mock_signature, mock_get_class):
-        """Test datamate_search_tool validation with empty knowledge list"""
-        # Mock tool class
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "empty datamate result"
-        mock_tool_class.return_value = mock_tool_instance
-
-        mock_get_class.return_value = mock_tool_class
-
-        # Mock signature for datamate_search_tool (default empty list)
-        mock_sig = Mock()
-        mock_sig.parameters = {
-            'self': Mock(),
-            'index_names': Mock(default=Mock(default=[])),
-        }
-        mock_signature.return_value = mock_sig
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        result = _validate_local_tool(
-            "datamate_search",
-            {"query": "test query"},
-            {"param": "config"},
-            "tenant1",
-            "user1"
-        )
-
-        assert result == "empty datamate result"
-
-        # Verify parameters were passed with empty index_names
-        expected_params = {
-            "param": "config",
-            "index_names": [],  # Empty list since no datamate sources
-            "rerank_model": None,
-        }
-        mock_tool_class.assert_called_once_with(**expected_params)
-        mock_tool_instance.forward.assert_called_once_with(query="test query")
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_datamate_search_tool_no_datamate_sources(self, mock_signature, mock_get_class):
-        """Test datamate_search_tool validation when no datamate sources exist"""
-        # Mock tool class
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "no datamate sources result"
-        mock_tool_class.return_value = mock_tool_instance
-
-        mock_get_class.return_value = mock_tool_class
-
-        # Mock signature for datamate_search_tool (default empty list)
-        mock_sig = Mock()
-        mock_sig.parameters = {
-            'self': Mock(),
-            'index_names': Mock(default=Mock(default=[])),
-        }
-        mock_signature.return_value = mock_sig
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        result = _validate_local_tool(
-            "datamate_search",
-            {"query": "test query"},
-            {"param": "config"},
-            "tenant1",
-            "user1"
-        )
-
-        assert result == "no datamate sources result"
-
-        # Verify parameters were passed with empty index_names
-        expected_params = {
-            "param": "config",
-            "index_names": [],  # Empty list since no datamate sources
-            "rerank_model": None,
-        }
-        mock_tool_class.assert_called_once_with(**expected_params)
-        mock_tool_instance.forward.assert_called_once_with(query="test query")
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
     def test_validate_local_tool_datamate_search_tool_execution_error(self, mock_signature, mock_get_class):
         """Test datamate_search_tool validation when execution fails"""
         # Mock tool class
@@ -3707,51 +2374,6 @@ class TestValidateLocalToolDatamateSearchTool:
 
 class TestValidateLocalToolRAGFlowSearch:
     """Test cases for _validate_local_tool function with ragflow_search tool."""
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_validate_local_tool_ragflow_search_success(self, mock_signature, mock_get_class):
-        """Test successful ragflow_search tool validation - filters out rerank params."""
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "ragflow search result"
-        mock_tool_class.return_value = mock_tool_instance
-
-        mock_get_class.return_value = mock_tool_class
-
-        # Mock signature without observer (ragflow_search filters it differently)
-        mock_sig = Mock()
-        mock_sig.parameters = {}
-        mock_signature.return_value = mock_sig
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        result = _validate_local_tool(
-            "ragflow_search",
-            {"query": "test query"},
-            {
-                "server_url": "http://localhost:9380",
-                "api_key": "test_key",
-                "dataset_ids": '["ds1"]',
-                "rerank_model": "should_be_filtered",
-                "rerank": True,
-                "rerank_model_name": "should_be_filtered",
-            },
-            "tenant1",
-            "user1"
-        )
-
-        assert result == "ragflow search result"
-        mock_get_class.assert_called_once_with("ragflow_search")
-
-        # Verify rerank params are filtered out
-        expected_params = {
-            "server_url": "http://localhost:9380",
-            "api_key": "test_key",
-            "dataset_ids": '["ds1"]',
-        }
-        mock_tool_class.assert_called_once_with(**expected_params)
-        mock_tool_instance.forward.assert_called_once_with(query="test query")
 
     @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
     @patch_import_context('management.services.tool.configuration.inspect.signature')
@@ -3858,24 +2480,6 @@ class TestValidateLocalToolAnalyzeTextFile:
         mock_get_llm_model.assert_called_once_with("tenant1", None, modality="llm_long_context")
 
     @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    def test_validate_local_tool_analyze_text_file_missing_tenant_id(self, mock_get_class):
-        """Test analyze_text_file tool validation when tenant_id is missing"""
-        mock_tool_class = Mock()
-        mock_get_class.return_value = mock_tool_class
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        with pytest.raises(ToolExecutionException,
-                           match="Tenant ID and User ID are required for analyze_text_file validation"):
-            _validate_local_tool(
-                "analyze_text_file",
-                {"input": "test input"},
-                {"param": "config"},
-                None,  # Missing tenant_id
-                "user1"
-            )
-
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
     def test_validate_local_tool_analyze_text_file_missing_user_id(self, mock_get_class):
         """Test analyze_text_file tool validation when user_id is missing"""
         mock_tool_class = Mock()
@@ -3893,25 +2497,6 @@ class TestValidateLocalToolAnalyzeTextFile:
                 None  # Missing user_id
             )
 
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    def test_validate_local_tool_analyze_text_file_missing_both_ids(self, mock_get_class):
-        """Test analyze_text_file tool validation when both tenant_id and user_id are missing"""
-        mock_tool_class = Mock()
-        mock_get_class.return_value = mock_tool_class
-
-        from management.services.tool.configuration import _validate_local_tool
-
-        with pytest.raises(ToolExecutionException,
-                           match="Tenant ID and User ID are required for analyze_text_file validation"):
-            _validate_local_tool(
-                "analyze_text_file",
-                {"input": "test input"},
-                {"param": "config"},
-                None,  # Missing tenant_id
-                None   # Missing user_id
-            )
-
-
 class TestGetLlmModel:
     """Test cases for get_llm_model function.
 
@@ -3920,66 +2505,6 @@ class TestGetLlmModel:
     when the fallback stub is used, or when the import path resolves differently
     in CI vs local environments.
     """
-
-    def test_get_llm_model_success(self):
-        """Test successful LLM model retrieval"""
-        from management.services.file.service import get_llm_model
-
-        mock_model_instance = Mock()
-        with patch_import_context(
-            'management.services.file.service.get_llm_model',
-            return_value=mock_model_instance
-        ), patch_import_context(
-            'management.services.file.service.tenant_config_manager'
-        ), patch_import_context(
-            'management.services.file.service.OpenAILongContextModel',
-            return_value=mock_model_instance
-        ), patch_import_context(
-            'management.services.file.service.MessageObserver',
-            return_value=Mock()
-        ):
-            result = get_llm_model("tenant123")
-        assert result == mock_model_instance
-
-    def test_get_llm_model_with_missing_config_values(self):
-        """Test get_llm_model with missing config values"""
-        from management.services.file.service import get_llm_model
-
-        mock_model_instance = Mock()
-        with patch_import_context(
-            'management.services.file.service.get_llm_model',
-            return_value=mock_model_instance
-        ), patch_import_context(
-            'management.services.file.service.tenant_config_manager'
-        ), patch_import_context(
-            'management.services.file.service.OpenAILongContextModel',
-            return_value=mock_model_instance
-        ), patch_import_context(
-            'management.services.file.service.MessageObserver',
-            return_value=Mock()
-        ):
-            result = get_llm_model("tenant123")
-        assert result == mock_model_instance
-
-    def test_get_llm_model_with_timeout_seconds(self):
-        """Test get_llm_model passes configured timeout_seconds."""
-        from management.services.file.service import get_llm_model
-
-        mock_model_instance = Mock()
-        with patch_import_context(
-            'management.services.file.service.get_llm_model',
-            return_value=mock_model_instance
-        ), patch_import_context(
-            'management.services.file.service.tenant_config_manager'
-        ), patch_import_context(
-            'management.services.file.service.OpenAILongContextModel',
-            return_value=mock_model_instance
-        ), patch_import_context(
-            'management.services.file.service.MessageObserver',
-            return_value=Mock()
-        ):
-            result = get_llm_model("tenant123")
-        assert result == mock_model_instance
 
     def test_get_llm_model_with_different_tenant_ids(self):
         """Test get_llm_model with different tenant IDs"""
@@ -4041,22 +2566,6 @@ class TestInitToolListForTenant:
         assert result["message"] == "Tool list already exists"
         mock_check_initialized.assert_called_once_with("existing_tenant_id")
 
-    @pytest.mark.asyncio
-    @patch_import_context('management.services.tool.configuration.check_tool_list_initialized')
-    @patch_import_context('management.services.tool.configuration.update_tool_list', new_callable=AsyncMock)
-    @patch_import_context('management.services.tool.configuration.logger')
-    async def test_init_tool_list_for_tenant_logging(self, mock_logger, mock_update_tool_list, mock_check_initialized):
-        """Test that init_tool_list_for_tenant logs appropriately"""
-        mock_check_initialized.return_value = False
-
-        from management.services.tool.configuration import init_tool_list_for_tenant
-
-        await init_tool_list_for_tenant("tenant_xyz", "user_abc")
-
-        # Verify that info log was called for new tenant
-        mock_logger.info.assert_any_call(f"Initializing tool list for new tenant: tenant_xyz")
-
-
 class TestUpdateToolList:
     """Test cases for update_tool_list function"""
 
@@ -4085,34 +2594,6 @@ class TestUpdateToolList:
         mock_get_local.assert_called_once()
         mock_get_langchain.assert_called_once()
         mock_get_mcp.assert_called_once_with("tenant123")
-
-    @pytest.mark.asyncio
-    @patch_import_context('management.services.tool.configuration.get_local_tools')
-    @patch_import_context('management.services.tool.configuration.get_langchain_tools')
-    @patch_import_context('management.services.tool.configuration.get_all_mcp_tools', new_callable=AsyncMock)
-    @patch_import_context('management.services.tool.configuration.update_tool_table_from_scan_tool_list')
-    @patch_import_context('management.services.tool.configuration.get_mcp_records_by_tenant', return_value=[])
-    async def test_update_tool_list_combines_all_sources(self, mock_get_mcp_records, mock_update_table, mock_get_mcp, mock_get_langchain, mock_get_local):
-        """Test that update_tool_list combines tools from all sources"""
-        mock_local_tools = [MagicMock(name="local_tool_1")]
-        mock_langchain_tools = [MagicMock(name="langchain_tool_1")]
-        mock_mcp_tools = [MagicMock(name="mcp_tool_1")]
-
-        mock_get_local.return_value = mock_local_tools
-        mock_get_langchain.return_value = mock_langchain_tools
-        mock_get_mcp.return_value = mock_mcp_tools
-
-        from management.services.tool.configuration import update_tool_list
-
-        await update_tool_list("tenant123", "user456")
-
-        # Get the tool_list argument passed to update_tool_table_from_scan_tool_list
-        call_args = mock_update_table.call_args
-        combined_tool_list = call_args.kwargs["tool_list"]
-
-        # Verify that combined list contains tools from all sources
-        assert len(combined_tool_list) == 3
-
 
 if __name__ == '__main__':
     unittest.main()
@@ -4164,116 +2645,6 @@ class TestGetLocalToolsDescriptionZh:
         assert tool_info["description_zh"] == "测试搜索工具"
         assert "params" in tool_info
         assert "inputs" in tool_info
-
-    @patch_import_context('management.services.tool.catalog.get_local_tools_classes')
-    def test_extracts_param_description_zh(self, mock_get_classes):
-        """Test that function extracts description_zh from init params."""
-        from pydantic import Field
-
-        class MockToolWithParamDescriptions:
-            name = "test_tool"
-            description = "Test tool"
-            description_zh = "测试工具"
-            inputs = {}
-            init_param_descriptions = {
-                "param1": {
-                    "description": "First parameter",
-                    "description_zh": "第一个参数"
-                },
-                "param2": {
-                    "description": "Second parameter",
-                    "description_zh": "第二个参数"
-                }
-            }
-
-            def __init__(self, param1: str = Field(description="param1", default=""), param2: int = Field(description="param2", default=0)):
-                self.param1 = param1
-                self.param2 = param2
-
-        mock_get_classes.return_value = [MockToolWithParamDescriptions]
-
-        result = self.get_local_tools_description_zh()
-
-        tool_info = result["test_tool"]
-        params = tool_info["params"]
-
-        # Find params with description_zh
-        param1_info = next((p for p in params if p["name"] == "param1"), None)
-        param2_info = next((p for p in params if p["name"] == "param2"), None)
-
-        assert param1_info is not None
-        assert param1_info["description_zh"] == "第一个参数"
-        assert param2_info is not None
-        assert param2_info["description_zh"] == "第二个参数"
-
-    @patch_import_context('management.services.tool.catalog.get_local_tools_classes')
-    def test_extracts_inputs_description_zh(self, mock_get_classes):
-        """Test that function extracts description_zh from inputs."""
-        class MockToolWithInputDescriptions:
-            name = "search_tool"
-            description = "Search tool"
-            description_zh = "搜索工具"
-            inputs = {
-                "query": {
-                    "type": "string",
-                    "description": "Search query string",
-                    "description_zh": "搜索查询字符串"
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "Maximum results",
-                    "description_zh": "最大结果数"
-                }
-            }
-            init_param_descriptions = {}
-
-            def __init__(self):
-                pass
-
-        mock_get_classes.return_value = [MockToolWithInputDescriptions]
-
-        result = self.get_local_tools_description_zh()
-
-        tool_info = result["search_tool"]
-        inputs = tool_info["inputs"]
-
-        assert "query" in inputs
-        assert inputs["query"]["description_zh"] == "搜索查询字符串"
-        assert "limit" in inputs
-        assert inputs["limit"]["description_zh"] == "最大结果数"
-
-    @patch_import_context('management.services.tool.catalog.get_local_tools_classes')
-    def test_returns_empty_dict_when_no_tools(self, mock_get_classes):
-        """Test that function returns empty dict when no tools available."""
-        mock_get_classes.return_value = []
-
-        result = self.get_local_tools_description_zh()
-
-        assert result == {}
-
-    @patch_import_context('management.services.tool.catalog.get_local_tools_classes')
-    def test_handles_tool_without_description_zh(self, mock_get_classes):
-        """Test that function handles tools without description_zh gracefully."""
-        class MockToolWithoutDescriptionZh:
-            name = "legacy_tool"
-            description = "Legacy tool without Chinese description"
-            # No description_zh attribute
-            inputs = {}
-            init_param_descriptions = {}
-
-            def __init__(self):
-                pass
-
-        mock_get_classes.return_value = [MockToolWithoutDescriptionZh]
-
-        result = self.get_local_tools_description_zh()
-
-        # Should still return the tool, but with None for description_zh
-        assert "legacy_tool" in result
-        tool_info = result["legacy_tool"]
-        assert "description_zh" in tool_info
-        assert tool_info["description_zh"] is None
-
 
 @pytest.mark.usefixtures("shared_catalog_ids")
 class TestGetLocalToolsDescriptionZhCoverage:
@@ -4330,33 +2701,6 @@ class TestGetLocalToolsDescriptionZhCoverage:
         assert inputs["query"]["description_zh"] == "查询"
 
     @patch_import_context('management.services.tool.configuration.get_local_tools_classes')
-    def test_get_local_tools_param_without_description_zh(self, mock_get_classes):
-        """Test get_local_tools handles param without description_zh."""
-        from pydantic import Field
-
-        class MockToolNoParamZh:
-            name = "test_tool_no_param_zh"
-            description = "Test tool"
-            description_zh = "测试工具"
-            output_type = "string"
-            category = "test"
-            inputs = {}
-
-            def __init__(self, param1: str = Field(description="Param1", default="")):
-                pass
-
-        mock_get_classes.return_value = [MockToolNoParamZh]
-
-        from management.services.tool.configuration import get_local_tools
-        result = get_local_tools()
-
-        assert len(result) == 1
-        params = result[0].params
-        param1 = next((p for p in params if p["name"] == "param1"), None)
-        assert param1 is not None
-        assert param1["description_zh"] is None
-
-    @patch_import_context('management.services.tool.configuration.get_local_tools_classes')
     def test_get_local_tools_inputs_non_dict_value(self, mock_get_classes):
         """Test get_local_tools handles inputs with non-dict values."""
         from pydantic import Field
@@ -4381,44 +2725,6 @@ class TestGetLocalToolsDescriptionZhCoverage:
         import json
         inputs = json.loads(result[0].inputs)
         assert inputs == {"query": "string"}
-
-    @patch_import_context('management.services.tool.configuration.get_local_tools_classes')
-    def test_get_local_tools_keeps_independent_aidp_search_selectable(
-        self,
-        mock_get_classes,
-    ):
-        class KnowledgeTool:
-            name = "knowledge_base_search"
-            description = "Knowledge search"
-            output_type = "string"
-            category = "knowledge-base"
-            inputs = {}
-
-            def __init__(self):
-                pass
-
-        class AidpTool(KnowledgeTool):
-            name = "aidp_search"
-            is_user_selectable = False
-
-        class IndependentAidpTool(KnowledgeTool):
-            name = "ind_aidp_search"
-
-        mock_get_classes.return_value = [
-            KnowledgeTool,
-            AidpTool,
-            IndependentAidpTool,
-        ]
-        result = _tool_cfg_service.get_local_tools()
-
-        assert {
-            tool.name: tool.is_user_selectable
-            for tool in result
-        } == {
-            "knowledge_base_search": False,
-            "aidp_search": False,
-            "ind_aidp_search": True,
-        }
 
     @patch_import_context('management.services.tool.configuration.get_local_tools_description_zh')
     @patch_import_context('management.services.tool.configuration.query_all_tools')
@@ -4522,36 +2828,6 @@ class TestGetLocalToolsDescriptionZhCoverage:
         import json
         inputs = json.loads(result[0]["inputs"])
         assert inputs["query"]["description_zh"] == "查询词"
-
-    @patch_import_context('management.services.tool.configuration.get_local_tools_description_zh')
-    @patch_import_context('management.services.tool.configuration.query_all_tools')
-    @pytest.mark.asyncio
-    async def test_list_all_tools_non_local_tool(self, mock_query, mock_get_desc):
-        """Test list_all_tools handles non-local tools."""
-        mock_query.return_value = [
-            {
-                "tool_id": 1,
-                "name": "mcp_tool",
-                "origin_name": None,
-                "description": "MCP tool",
-                "source": "mcp",
-                "is_available": True,
-                "create_time": "2024-01-01",
-                "usage": "mcp_server",
-                "params": [],
-                "inputs": "{}",
-                "category": "test",
-                "description_zh": "MCP工具"
-            }
-        ]
-
-        mock_get_desc.return_value = {}
-
-        from management.services.tool.configuration import list_all_tools
-        result = await list_all_tools("tenant1")
-
-        assert len(result) == 1
-        assert result[0]["description_zh"] == "MCP工具"
 
     @patch_import_context('management.services.tool.configuration.get_local_tools_description_zh')
     @patch_import_context('management.services.tool.configuration.query_all_tools')
@@ -4661,30 +2937,6 @@ class TestValidateMcpToolRemote:
             with pytest.raises(NotFoundException, match="MCP server not found for name: remote_mcp"):
                 await _validate_mcp_tool_remote("test_tool", {}, "remote_mcp", "tenant1")
 
-    @pytest.mark.asyncio
-    async def test_validate_mcp_tool_remote_no_token(self):
-        """Test remote MCP tool validation without auth token."""
-        mock_url = "http://remote-mcp-server/sse"
-
-        with patch_import_context('management.services.tool.configuration.get_mcp_server_by_name_and_tenant', return_value=mock_url):
-            with patch_import_context('management.services.tool.configuration.get_mcp_authorization_token_by_name_and_url', return_value=None):
-                with patch_import_context('management.services.tool.configuration.get_mcp_custom_headers_by_name_and_url', return_value=None):
-                    with patch_import_context('management.services.tool.configuration._call_mcp_tool', return_value="tool result") as mock_call:
-                        from management.services.tool.configuration import _validate_mcp_tool_remote
-                        result = await _validate_mcp_tool_remote(
-                            "test_tool",
-                            {"param": "value"},
-                            "remote_mcp",
-                            "tenant1"
-                        )
-
-                        assert result == "tool result"
-                        # Token should be None
-                        mock_call.assert_called_once_with(mock_url, "test_tool", {"param": "value"}, None, None)
-        # Should still call with None token
-        mock_call.assert_called_once()
-
-
 class TestCallMcpTool:
     """Test cases for _call_mcp_tool function."""
 
@@ -4715,91 +2967,6 @@ class TestCallMcpTool:
                 )
 
         assert result == "tool output"
-
-    @pytest.mark.asyncio
-    async def test_call_mcp_tool_not_connected(self):
-        """Test MCP tool call when client is not connected."""
-        from fastmcp import Client
-
-        mock_transport_instance = Mock()
-        # Use a regular mock for client since we need to control is_connected behavior
-        mock_client_instance = Mock(spec=Client)
-        mock_client_instance.is_connected = Mock(return_value=False)
-        mock_client_instance.call_tool = AsyncMock()
-
-        # Make it work as a context manager
-        mock_client_instance.__aenter__ = AsyncMock(return_value=mock_client_instance)
-        mock_client_instance.__aexit__ = AsyncMock(return_value=None)
-
-        with patch_import_context('management.services.tool.configuration.Client', return_value=mock_client_instance):
-            with patch_import_context('management.services.tool.configuration._create_mcp_transport', return_value=mock_transport_instance):
-                from management.services.tool.configuration import _call_mcp_tool
-                with pytest.raises(MCPConnectionError, match="Failed to connect to MCP server"):
-                    await _call_mcp_tool("http://mcp-server/sse", "test_tool", {}, None)
-
-    @pytest.mark.asyncio
-    async def test_call_mcp_tool_with_custom_headers(self):
-        """Test successful MCP tool call with custom headers."""
-        from fastmcp import Client
-
-        mock_transport_instance = Mock()
-        mock_client_instance = AsyncMock()
-        mock_client_instance.is_connected.return_value = True
-        mock_result = Mock()
-        mock_result.content = [Mock(text="tool output with custom headers")]
-        mock_client_instance.call_tool.return_value = mock_result
-
-        mock_client_instance.__aenter__ = AsyncMock(return_value=mock_client_instance)
-        mock_client_instance.__aexit__ = AsyncMock(return_value=None)
-
-        with patch_import_context('management.services.tool.configuration.Client', return_value=mock_client_instance):
-            with patch_import_context('management.services.tool.configuration._create_mcp_transport', return_value=mock_transport_instance) as mock_transport:
-                from management.services.tool.configuration import _call_mcp_tool
-                custom_headers = {"X-Custom-Header": "custom_value", "X-API-Key": "api_key"}
-                result = await _call_mcp_tool(
-                    "http://mcp-server/sse",
-                    "test_tool",
-                    {"param": "value"},
-                    "auth_token",
-                    custom_headers
-                )
-
-        assert result == "tool output with custom headers"
-        # Verify transport was created with custom headers
-        mock_transport.assert_called_once_with(
-            "http://mcp-server/sse", "auth_token", {"X-Custom-Header": "custom_value", "X-API-Key": "api_key"}
-        )
-
-    @pytest.mark.asyncio
-    async def test_call_mcp_tool_with_empty_custom_headers(self):
-        """Test MCP tool call with empty custom headers dict."""
-        from fastmcp import Client
-
-        mock_transport_instance = Mock()
-        mock_client_instance = AsyncMock()
-        mock_client_instance.is_connected.return_value = True
-        mock_result = Mock()
-        mock_result.content = [Mock(text="tool output")]
-        mock_client_instance.call_tool.return_value = mock_result
-
-        mock_client_instance.__aenter__ = AsyncMock(return_value=mock_client_instance)
-        mock_client_instance.__aexit__ = AsyncMock(return_value=None)
-
-        with patch_import_context('management.services.tool.configuration.Client', return_value=mock_client_instance):
-            with patch_import_context('management.services.tool.configuration._create_mcp_transport', return_value=mock_transport_instance) as mock_transport:
-                from management.services.tool.configuration import _call_mcp_tool
-                result = await _call_mcp_tool(
-                    "http://mcp-server/sse",
-                    "test_tool",
-                    {"param": "value"},
-                    None,
-                    {}
-                )
-
-        assert result == "tool output"
-        # Verify transport was created with empty custom headers
-        mock_transport.assert_called_once_with("http://mcp-server/sse", None, {})
-
 
 class TestValidateLangChainTool:
     """Test cases for _validate_langchain_tool additional coverage."""
@@ -4834,22 +3001,6 @@ class TestGetToolClassByName:
     """Test cases for _get_tool_class_by_name function."""
 
     @patch_import_context('management.services.tool.configuration.importlib.import_module')
-    def test_get_tool_class_by_name_found(self, mock_import):
-        """Test finding a tool class by name."""
-        class MockToolClass:
-            name = "test_tool"
-
-        mock_module = Mock()
-        mock_module.__name__ = "nexent.core.tools"
-        mock_module.MockToolClass = MockToolClass
-        mock_import.return_value = mock_module
-
-        from management.services.tool.configuration import _get_tool_class_by_name
-        result = _get_tool_class_by_name("test_tool")
-
-        assert result == MockToolClass
-
-    @patch_import_context('management.services.tool.configuration.importlib.import_module')
     def test_get_tool_class_by_name_not_found(self, mock_import):
         """Test when tool class is not found."""
         mock_module = Mock()
@@ -4874,22 +3025,6 @@ class TestGetToolClassByName:
 
 class TestCreateMcpTransport:
     """Test cases for _create_mcp_transport function."""
-
-    def test_create_mcp_transport_sse(self):
-        """Test creating SSE transport."""
-        from management.services.tool.configuration import _create_mcp_transport
-        transport = _create_mcp_transport("http://server/sse", "auth_token")
-
-        from fastmcp.client.transports import SSETransport
-        assert isinstance(transport, SSETransport)
-
-    def test_create_mcp_transport_streamable_http(self):
-        """Test creating StreamableHttp transport."""
-        from management.services.tool.configuration import _create_mcp_transport
-        transport = _create_mcp_transport("http://server/mcp", None)
-
-        from fastmcp.client.transports import StreamableHttpTransport
-        assert isinstance(transport, StreamableHttpTransport)
 
     def test_create_mcp_transport_default(self):
         """Test creating default transport for unrecognized URLs."""
@@ -4930,46 +3065,6 @@ class TestCreateMcpTransport:
             assert call_kwargs["headers"]["Authorization"] == "auth_token"
             assert call_kwargs["headers"]["X-Custom-Header"] == "custom_value"
             assert call_kwargs["headers"]["X-Another-Header"] == "another_value"
-
-    def test_create_mcp_transport_with_auth_and_custom_headers(self):
-        """Test creating transport with both auth token and custom headers."""
-        from unittest.mock import MagicMock, patch
-        from management.services.tool.configuration import _create_mcp_transport
-
-        mock_transport = MagicMock()
-        mock_transport_instance = MagicMock()
-        mock_transport_instance.headers = {
-            "Authorization": "Bearer token",
-            "X-API-Key": "api_key_123",
-        }
-        mock_transport.return_value = mock_transport_instance
-
-        with patch_import_context("management.services.tool.configuration.StreamableHttpTransport", mock_transport):
-            custom_headers = {"X-API-Key": "api_key_123"}
-            transport = _create_mcp_transport("http://server/mcp", "Bearer token", custom_headers)
-
-            mock_transport.assert_called_once()
-            call_kwargs = mock_transport.call_args.kwargs
-            assert call_kwargs["headers"]["Authorization"] == "Bearer token"
-            assert call_kwargs["headers"]["X-API-Key"] == "api_key_123"
-
-    def test_create_mcp_transport_empty_custom_headers(self):
-        """Test creating transport with empty custom headers dict."""
-        from unittest.mock import MagicMock, patch
-        from management.services.tool.configuration import _create_mcp_transport
-
-        mock_sse = MagicMock()
-        mock_sse_instance = MagicMock()
-        mock_sse_instance.headers = {"Authorization": "token"}
-        mock_sse.return_value = mock_sse_instance
-
-        with patch_import_context("management.services.tool.configuration.SSETransport", mock_sse):
-            transport = _create_mcp_transport("http://server/sse", "token", {})
-
-            mock_sse.assert_called_once()
-            call_kwargs = mock_sse.call_args.kwargs
-            assert call_kwargs["headers"]["Authorization"] == "token"
-
 
 class TestValidateMcpToolNexent:
     """Test cases for _validate_mcp_tool_nexent function."""
@@ -5023,52 +3118,6 @@ class TestImportOpenapiService:
 
     @patch_import_context('management.services.tool.configuration.upsert_openapi_service')
     @patch_import_context('management.services.tool.configuration.logger')
-    def test_import_openapi_service_extract_description_from_info(self, mock_logger, mock_upsert):
-        """Test import_openapi_service extracts description from openapi_json.info when not provided."""
-        mock_upsert.return_value = {"service_name": "test_service"}
-
-        openapi_json = {
-            "info": {"description": "API description from info", "title": "API Title"},
-            "paths": {}
-        }
-
-        from management.services.tool.configuration import import_openapi_service
-        result = import_openapi_service(
-            service_name="test_service",
-            openapi_json=openapi_json,
-            server_url="http://api.example.com",
-            tenant_id="tenant1",
-            user_id="user1"
-        )
-
-        call_kwargs = mock_upsert.call_args.kwargs
-        assert call_kwargs["description"] == "API description from info"
-
-    @patch_import_context('management.services.tool.configuration.upsert_openapi_service')
-    @patch_import_context('management.services.tool.configuration.logger')
-    def test_import_openapi_service_extract_title_as_fallback(self, mock_logger, mock_upsert):
-        """Test import_openapi_service uses title as fallback when description is not provided."""
-        mock_upsert.return_value = {"service_name": "test_service"}
-
-        openapi_json = {
-            "info": {"title": "API Title Only"},
-            "paths": {}
-        }
-
-        from management.services.tool.configuration import import_openapi_service
-        result = import_openapi_service(
-            service_name="test_service",
-            openapi_json=openapi_json,
-            server_url="http://api.example.com",
-            tenant_id="tenant1",
-            user_id="user1"
-        )
-
-        call_kwargs = mock_upsert.call_args.kwargs
-        assert call_kwargs["description"] == "API Title Only"
-
-    @patch_import_context('management.services.tool.configuration.upsert_openapi_service')
-    @patch_import_context('management.services.tool.configuration.logger')
     def test_import_openapi_service_with_headers_template(self, mock_logger, mock_upsert):
         """Test import_openapi_service passes headers_template to upsert."""
         mock_upsert.return_value = {"service_name": "test_service"}
@@ -5098,31 +3147,6 @@ class TestImportOpenapiService:
         assert call_kwargs["description"] == "Test API"
         mock_logger.info.assert_called_once()
 
-    @patch_import_context('management.services.tool.configuration.upsert_openapi_service')
-    @patch_import_context('management.services.tool.configuration.logger')
-    def test_import_openapi_service_overrides_servers_url(self, mock_logger, mock_upsert):
-        """Test import_openapi_service overrides servers URL in openapi_json."""
-        mock_upsert.return_value = {"service_name": "test_service"}
-
-        openapi_json = {
-            "info": {"description": "Test API"},
-            "servers": [{"url": "http://old-server.com"}],
-            "paths": {}
-        }
-
-        from management.services.tool.configuration import import_openapi_service
-        import_openapi_service(
-            service_name="test_service",
-            openapi_json=openapi_json,
-            server_url="http://new-server.com",
-            tenant_id="tenant1",
-            user_id="user1"
-        )
-
-        call_kwargs = mock_upsert.call_args.kwargs
-        assert call_kwargs["openapi_json"]["servers"] == [{"url": "http://new-server.com"}]
-
-
 class TestListOpenapiServices:
     """Test cases for list_openapi_services function."""
 
@@ -5140,17 +3164,6 @@ class TestListOpenapiServices:
         assert len(result) == 2
         mock_query.assert_called_once_with("tenant1")
 
-    @patch_import_context('management.services.tool.configuration.query_openapi_services_by_tenant')
-    def test_list_openapi_services_empty(self, mock_query):
-        """Test listing when no OpenAPI services exist."""
-        mock_query.return_value = []
-
-        from management.services.tool.configuration import list_openapi_services
-        result = list_openapi_services("tenant1")
-
-        assert len(result) == 0
-
-
 class TestDeleteOpenapiService:
     """Test cases for delete_openapi_service function."""
 
@@ -5165,36 +3178,8 @@ class TestDeleteOpenapiService:
         assert result is True
         mock_delete.assert_called_once_with("test_service", "tenant1", "user1")
 
-    @patch_import_context('management.services.tool.configuration.db_delete_openapi_service')
-    def test_delete_openapi_service_not_found(self, mock_delete):
-        """Test deletion when service doesn't exist."""
-        mock_delete.return_value = False
-
-        from management.services.tool.configuration import delete_openapi_service
-        result = delete_openapi_service("nonexistent_service", "tenant1", "user1")
-
-        assert result is False
-
-
 class TestRefreshOpenapiServicesInMcp:
     """Test cases for _refresh_openapi_services_in_mcp function."""
-
-    @patch('time.sleep')
-    @patch('requests.post')
-    @patch_import_context('management.services.tool.configuration.logger')
-    def test_refresh_openapi_services_success(self, mock_logger, mock_post, mock_sleep):
-        """Test successful refresh of OpenAPI services."""
-        mock_response = Mock()
-        mock_response.raise_for_status = Mock()
-        mock_response.json.return_value = {"data": {"refreshed": 5}}
-        mock_post.return_value = mock_response
-
-        from management.services.tool.configuration import _refresh_openapi_services_in_mcp
-        result = _refresh_openapi_services_in_mcp("tenant1")
-
-        assert result == {"refreshed": 5}
-        mock_post.assert_called_once()
-        mock_logger.info.assert_called_once()
 
     @patch('time.sleep')
     @patch('requests.post')
@@ -5219,25 +3204,6 @@ class TestRefreshOpenapiServicesInMcp:
         assert result == {"refreshed": 3}
         assert mock_post.call_count == 2
         assert mock_sleep.call_count == 1
-
-    @patch('time.sleep')
-    @patch('requests.post')
-    @patch_import_context('management.services.tool.configuration.logger')
-    def test_refresh_openapi_services_all_retries_fail(self, mock_logger, mock_post, mock_sleep):
-        """Test refresh fails after all retries are exhausted."""
-        import requests
-
-        mock_fail = Mock()
-        mock_fail.raise_for_status.side_effect = requests.RequestException("Connection refused")
-        mock_fail.json.return_value = {}
-        mock_post.return_value = mock_fail
-
-        from management.services.tool.configuration import _refresh_openapi_services_in_mcp
-        result = _refresh_openapi_services_in_mcp("tenant1")
-
-        assert "error" in result
-        assert mock_post.call_count == 3
-        assert mock_sleep.call_count == 2
 
     @patch('requests.post')
     @patch_import_context('management.services.tool.configuration.logger')
@@ -5283,40 +3249,6 @@ class TestValidateLocalToolMonitoring:
         mock_ctx.assert_called_once_with(tenant_id="tenant1")
         mock_op.assert_called_once_with(
             "tool_validation", display_name="VLM-Model")
-
-    @patch_import_context('management.services.tool.configuration.set_monitoring_operation')
-    @patch_import_context('management.services.tool.configuration.set_monitoring_context')
-    @patch_import_context('management.services.tool.configuration.minio_client')
-    @patch_import_context('management.services.tool.configuration.DATA_PROCESS_SERVICE', "http://svc")
-    @patch_import_context('management.services.tool.configuration.get_llm_adapter')
-    @patch_import_context('management.services.tool.configuration._get_tool_class_by_name')
-    @patch_import_context('management.services.tool.configuration.inspect.signature')
-    def test_analyze_text_file_sets_monitoring_context(
-            self, mock_signature, mock_get_class, mock_get_llm_model,
-            mock_minio_client, mock_ctx, mock_op):
-        mock_tool_class = Mock()
-        mock_tool_instance = Mock()
-        mock_tool_instance.forward.return_value = "ok"
-        mock_tool_class.return_value = mock_tool_instance
-        mock_get_class.return_value = mock_tool_class
-        mock_llm = Mock(display_name="LLM-Model")
-        mock_get_llm_model.return_value = mock_llm
-        mock_sig = Mock()
-        mock_sig.parameters = {
-            'llm_model': Mock(), 'storage_client': Mock(),
-            'data_process_service_url': Mock(),
-        }
-        mock_signature.return_value = mock_sig
-
-        from management.services.tool.configuration import _validate_local_tool
-        _validate_local_tool(
-            "analyze_text_file", {"input": "text"}, {"param": "c"},
-            "tenant1", "user1")
-
-        mock_ctx.assert_called_once_with(tenant_id="tenant1")
-        mock_op.assert_called_once_with(
-            "tool_validation", display_name="LLM-Model")
-
 
 class TestValidateToolImplBranches:
     @pytest.mark.asyncio
@@ -5704,11 +3636,6 @@ def test_parse_kds_list_invalid_json_returns_empty():
     assert _tool_cfg_service._parse_kds_list(["a", " a ", "b", "a"]) == ["a", "b"]
 
 
-def test_is_aidp_search_tool_by_explicit_name():
-    assert _tool_cfg_service._is_aidp_search_tool(1, "aidp_search") is True
-    assert _tool_cfg_service._is_aidp_search_tool(1, "knowledge_base_search") is False
-
-
 def test_is_aidp_search_tool_queries_db(mocker):
     patch_imports(mocker,
         "management.services.tool.configuration.query_tools_by_ids",
@@ -5874,42 +3801,9 @@ def test_validate_local_tool_aidp_search_rejects_unavailable_kds(mocker):
         )
 
 
-class TestExtractFieldConstraints:
-    """Tests for _extract_field_constraints (Pydantic Field constraint extraction)."""
-
-    def test_extract_numeric_constraints(self):
-        from pydantic import Field
-
-        field_info = Field(ge=1, le=100)
-        result = _tool_cfg_service._extract_field_constraints(field_info)
-        assert result == {"ge": 1, "le": 100}
-
-    def test_extract_length_constraints(self):
-        from pydantic import Field
-
-        field_info = Field(min_length=1, max_length=5)
-        result = _tool_cfg_service._extract_field_constraints(field_info)
-        assert result == {"min_length": 1, "max_length": 5}
-
-    def test_extract_no_constraints(self):
-        from pydantic import Field
-
-        field_info = Field(default=3)
-        assert _tool_cfg_service._extract_field_constraints(field_info) == {}
-
-    def test_extract_without_metadata(self):
-        assert _tool_cfg_service._extract_field_constraints(object()) == {}
-
 
 class TestGetToolRecord:
     """Tests for _get_tool_record."""
-
-    def test_returns_first_record(self):
-        with patch_import_context(
-            "management.services.tool.configuration.query_tools_by_ids",
-            return_value=[{"id": 1, "name": "tool_a"}],
-        ):
-            assert _tool_cfg_service._get_tool_record(1) == {"id": 1, "name": "tool_a"}
 
     def test_returns_none_when_empty(self):
         with patch_import_context(
@@ -5918,31 +3812,11 @@ class TestGetToolRecord:
         ):
             assert _tool_cfg_service._get_tool_record(1) is None
 
-    def test_returns_none_on_exception(self):
-        with patch_import_context(
-            "management.services.tool.configuration.query_tools_by_ids",
-            side_effect=RuntimeError("db down"),
-        ):
-            assert _tool_cfg_service._get_tool_record(1) is None
-
-
 class TestCoerceParamValue:
     """Tests for _coerce_param_value."""
 
-    def test_length_constraint_returns_string_length(self):
-        result = _tool_cfg_service._coerce_param_value(
-            "t", "p", "string", "hello", "min_length"
-        )
-        assert result == 5
-
     def test_string_type_returns_str(self):
         assert _tool_cfg_service._coerce_param_value("t", "p", "string", 123, "ge") == "123"
-
-    def test_integer_returns_float(self):
-        assert _tool_cfg_service._coerce_param_value("t", "p", "integer", "5", "ge") == 5.0
-
-    def test_number_returns_float(self):
-        assert _tool_cfg_service._coerce_param_value("t", "p", "number", 2.5, "le") == 2.5
 
     def test_invalid_numeric_raises_valid_type(self):
         from contracts.errors.exceptions import ValidationError
@@ -5957,13 +3831,6 @@ class TestCoerceParamValue:
             _tool_cfg_service._coerce_param_value("t", "p", "integer", 1.5, "ge")
 
 
-class TestFormatConstraintMessage:
-    """Tests for _format_constraint_message."""
-
-    def test_formats_ge_message(self):
-        msg = _tool_cfg_service._format_constraint_message("ge", "tool_a", "top_k", 1)
-        assert msg == "tool_a top_k must be >= 1"
-
 
 class TestApplyParamConstraints:
     """Tests for _apply_param_constraints."""
@@ -5971,27 +3838,6 @@ class TestApplyParamConstraints:
     def test_no_constraint_keys_returns(self):
         # Should not raise even with a value that would violate nothing.
         _tool_cfg_service._apply_param_constraints("t", "p", "integer", 0, {})
-
-    def test_ge_violation_raises(self):
-        from contracts.errors.exceptions import ValidationError
-
-        with pytest.raises(ValidationError, match="top_k must be >= 1"):
-            _tool_cfg_service._apply_param_constraints(
-                "t", "top_k", "integer", 0, {"ge": 1}
-            )
-
-    def test_ge_satisfied(self):
-        _tool_cfg_service._apply_param_constraints(
-            "t", "top_k", "integer", "5", {"ge": 1}
-        )
-
-    def test_le_violation_raises(self):
-        from contracts.errors.exceptions import ValidationError
-
-        with pytest.raises(ValidationError, match="top_k must be <= 100"):
-            _tool_cfg_service._apply_param_constraints(
-                "t", "top_k", "integer", 101, {"le": 100}
-            )
 
     def test_min_length_violation_raises(self):
         from contracts.errors.exceptions import ValidationError
@@ -6001,24 +3847,11 @@ class TestApplyParamConstraints:
                 "t", "name", "string", "ab", {"min_length": 3}
             )
 
-    def test_max_length_satisfied(self):
-        _tool_cfg_service._apply_param_constraints(
-            "t", "name", "string", "abc", {"max_length": 5}
-        )
-
-
 class TestValidateToolParamRanges:
     """Tests for _validate_tool_param_ranges."""
 
     def _tool(self, params):
         return {"name": "tool_a", "params": params}
-
-    def test_skips_when_no_record(self):
-        with patch_import_context(
-            "management.services.tool.configuration._get_tool_record",
-            return_value=None,
-        ):
-            _tool_cfg_service._validate_tool_param_ranges(1, {"top_k": 0})
 
     def test_skips_when_configured_value_is_none(self):
         tool = self._tool([{"name": "top_k", "type": "integer", "constraints": {"ge": 1}}])

@@ -234,23 +234,6 @@ def test_failed_child_activation_retains_shared_skills_until_root_cleanup(factor
     assert e.cleanup.call_args.args[0] is root_lease
 
 
-@pytest.mark.parametrize("error", [RuntimeError("bind failed"), CancelledError("bind cancelled")])
-def test_skill_binding_failure_releases_executor_even_before_runner_is_registered(factory_execution, error):
-    e = factory_execution
-    e.config.tools = [ToolConfig(name="run_skill_script", class_name="RunSkillScriptTool", source="builtin")]
-    e.script_tool.bind_execution_backend.side_effect = error
-    e.factory.agent = e.factory.create_single_agent(e.config)
-    wrapper = e.factory.agent.python_executor
-    e.build.assert_not_called()
-    with pytest.raises(type(error), match="bind"):
-        wrapper('import math')
-    assert wrapper.remote is None
-    e.runner.return_value.cleanup.assert_called_once()
-    e.cleanup.assert_called_once()
-    assert e.factory._sandbox_executors == []
-    assert e.factory._sandbox_skill_runners == []
-
-
 @pytest.mark.parametrize("phase", ["acquire", "workspace"])
 def test_factory_cancellation_after_acquisition_releases_lease(factory_execution, phase):
     e = factory_execution

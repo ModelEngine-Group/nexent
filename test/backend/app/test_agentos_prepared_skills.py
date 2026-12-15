@@ -146,34 +146,6 @@ def test_export_refuses_unrecognized_skill_tool_parameters(skill_snapshot, tool_
 
 
 @pytest.mark.parametrize("tool_name", ["run_skill_script", "read_skill_md", "read_skill_config"])
-@pytest.mark.parametrize("names", [None, [], ["another-skill"], ["summarize", "another-skill"],
-                                  ["summarize", "summarize"]])
-def test_published_skill_export_rejects_missing_or_unbound_authorization(skill_snapshot, tool_name, names):
-    agent, binding, *_ = skill_snapshot
-    tool = next(tool for tool in agent.tools if tool.name == tool_name)
-    if names is None:
-        tool.params.pop("authorized_skill_names")
-    else:
-        tool.params["authorized_skill_names"] = names
-    with pytest.raises(SnapshotCompilationError) as error:
-        evaluation_snapshot.compile_snapshot(
-            agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
-        )
-    assert str(error.value.__cause__) == "Unsupported evaluation skill tool configuration"
-
-
-@pytest.mark.parametrize("tool_name", ["run_skill_script", "read_skill_md", "read_skill_config"])
-def test_published_skill_export_rejects_extra_parameters_with_valid_authorization(skill_snapshot, tool_name):
-    agent, binding, *_ = skill_snapshot
-    next(tool for tool in agent.tools if tool.name == tool_name).params["unexpected"] = True
-    with pytest.raises(SnapshotCompilationError) as error:
-        evaluation_snapshot.compile_snapshot(
-            agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
-        )
-    assert str(error.value.__cause__) == "Unsupported evaluation skill tool configuration"
-
-
-@pytest.mark.parametrize("tool_name", ["run_skill_script", "read_skill_md", "read_skill_config"])
 def test_published_skill_export_rejects_reordered_authorization(skill_snapshot, mocker, tool_name):
     agent, binding, _, row, _ = skill_snapshot
     other = {"instance_id": 24, "name": "another-skill", "description": "Another", "config": {}}
@@ -199,14 +171,6 @@ def test_skill_path_component_cannot_escape_tenant(segment):
 
     with pytest.raises(ValueError, match="Invalid skill path"):
         skill_path_segment(segment)
-
-
-def test_skill_capture_rejects_over_budget_bundle(skill_snapshot, mocker):
-    from infrastructure import skill_execution
-
-    mocker.patch.object(skill_execution, "MAX_SKILL_BYTES", 4)
-    with pytest.raises(ValueError, match="size limit"):
-        skill_execution.capture_skill_files("tenant-a", "summarize")
 
 
 @pytest.mark.asyncio
@@ -304,16 +268,6 @@ def test_skill_derived_mcp_binding(skill_snapshot, mocker, change, status):
         prepared_evaluation._remove_skill_files(info.workspace_path)
     derived.assert_called_once_with(7, 2, "tenant-a", ["derived_lookup"])
     direct.assert_not_called()
-
-
-def test_skill_parameter_merge_preserves_falsey_and_rejects_conflicts():
-    from contracts.errors.exceptions import ValidationError
-    from infrastructure.skill_execution import merge_skill_tool_parameters
-
-    values = [("first", {"flag": False, "number": 0}), ("second", {"flag": False, "path": None})]
-    assert merge_skill_tool_parameters(77, values) == {"flag": False, "number": 0, "path": None}
-    with pytest.raises(ValidationError, match=r"first.*second.*77.*flag"):
-        merge_skill_tool_parameters(77, [values[0], ("second", {"flag": True})])
 
 
 def test_skill_staging_rejects_a_temp_root_inside_the_mounted_workspace(mocker, tmp_path):

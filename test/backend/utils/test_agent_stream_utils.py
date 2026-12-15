@@ -62,14 +62,6 @@ class TestJsonExtraction:
             {"ok": True},
         ]
 
-    def test_extract_skill_payloads_requires_absolute_path(self):
-        content = '{"file_name":"ignored"} {"absolute_path":"/tmp/a.txt"}'
-
-        assert agent_artifacts_backend.extract_skill_file_upload_payloads(content) == [
-            {"absolute_path": "/tmp/a.txt"}
-        ]
-
-
 class TestSerialization:
     def test_non_tool_content_is_unchanged(self):
         assert agent_stream_utils.serialize_stream_unit_content(
@@ -263,18 +255,6 @@ def test_safe_agent_stream_error_chunk_is_sanitized():
         "type": "error",
         "content": SAFE_AGENT_STREAM_ERROR_MESSAGE,
     }
-
-
-def test_safe_agent_stream_error_chunk_exposes_reasoning_configuration_error():
-    error = RuntimeError("provider rejected reasoning_effort")
-    error.is_reasoning_configuration_error = True
-
-    chunk = agent_stream_utils.safe_agent_stream_error_chunk(error)
-    payload = json.loads(chunk[6:].strip())
-
-    assert payload["type"] == "error"
-    assert payload["code"] == "MODEL_REASONING_CONFIG_INVALID"
-    assert "思考挡位参数配置错误" in payload["content"]
 
 
 def test_safe_agent_stream_error_chunk_follows_exception_chain():

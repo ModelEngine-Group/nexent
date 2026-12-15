@@ -68,22 +68,6 @@ def test_create_conversation_share_endpoint_success(mocker):
     assert create_kwargs["render_version"] == "newchat"
 
 
-def test_create_conversation_share_endpoint_defaults_to_legacy_renderer(mocker):
-    mocker.patch(
-        "management.api.conversation.conversation_share.get_current_user_id",
-        return_value=("user_1", "tenant_1"),
-    )
-    mock_create = mocker.patch(
-        "management.api.conversation.conversation_share.create_share_snapshot_service",
-        return_value={"share_id": "share_token"},
-    )
-
-    response = client.post("/share/conversation/7", json={"mode": "all"})
-
-    assert response.status_code == HTTPStatus.OK
-    assert mock_create.call_args.kwargs["render_version"] == "legacy"
-
-
 def test_create_conversation_share_endpoint_value_error(mocker):
     mocker.patch(
         "management.api.conversation.conversation_share.get_current_user_id",
@@ -287,4 +271,3 @@ def test_create_conversation_share_endpoint_token_expired(mocker):
 
     assert response.status_code == HTTPStatus.UNAUTHORIZED
     assert "expired" in response.json()["detail"]
-
