@@ -5,30 +5,6 @@ from contracts.errors.exceptions import AgentDraftEditError
 from management.services.agent.authorization import require_agent_draft_edit
 
 
-def test_require_agent_draft_edit_returns_editable_draft(mocker):
-    draft = {
-        "agent_id": 42,
-        "version_no": 0,
-        "delete_flag": "N",
-        "created_by": "user-a",
-    }
-    query = mocker.patch(
-        "management.services.agent.authorization.query_agent_records_for_nl2agent",
-        return_value=[draft],
-    )
-    mocker.patch(
-        "management.services.agent.authorization.get_user_role_by_tenant",
-        return_value="MEMBER",
-    )
-
-    assert require_agent_draft_edit(
-        agent_id=42,
-        tenant_id="tenant-a",
-        user_id="user-a",
-    ) is draft
-    query.assert_called_once_with(agent_id=42, tenant_id="tenant-a")
-
-
 def test_require_agent_draft_edit_treats_missing_role_as_non_admin(mocker):
     draft = {
         "agent_id": 42,

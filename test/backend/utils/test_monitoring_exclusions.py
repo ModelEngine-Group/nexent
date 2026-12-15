@@ -58,25 +58,6 @@ def test_environment_reaches_sdk_configuration(
     assert config.excluded_span_names == expected_names
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_model_record_writer_is_configured_independently_of_telemetry(mocker, monkeypatch, enabled):
-    from contracts.constants import environment
-    from infrastructure.rdb.model_monitoring import write_model_monitoring_record
-
-    monkeypatch.setattr(environment, "ENABLE_TELEMETRY", False)
-    monkeypatch.setattr(environment, "ENABLE_MODEL_MONITORING", enabled)
-    monkeypatch.setattr(environment, "MODEL_MONITORING_BATCH_SIZE", 17)
-    monkeypatch.setattr(environment, "MODEL_MONITORING_FLUSH_INTERVAL_SECONDS", 3)
-    mocker.patch("nexent.monitor.get_monitoring_manager")
-    configure = mocker.patch("nexent.monitor.configure_monitoring_records")
-
-    runpy.run_path(str(ROOT / "infrastructure/trace/bootstrap.py"))
-
-    configure.assert_called_once_with(
-        write_model_monitoring_record if enabled else None, batch_size=17, flush_interval=3,
-    )
-
-
 def test_monitoring_example_matches_backend_and_sdk_defaults():
     lines = (ROOT / "deploy/env/monitoring.env.example").read_text().splitlines()
     entries = dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))

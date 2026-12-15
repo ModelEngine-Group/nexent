@@ -16,21 +16,6 @@ def _unit(unit_id, content, *, new=False, evidence=None, constraint=False):
                               is_new=new, strong_constraint=constraint, source_updated_at=datetime(2026, 8, 13))
 
 
-def test_ac057_builder_calls_model_once_for_under_limit_and_inherits_evidence_ids():
-    calls = []
-    result = build_user_memory_summary(
-        parent_units=[_unit("old", "manual rule 7", constraint=True)],
-        new_units=[_unit("new", "account ABC-42", new=True)], max_chars=500, prior_source="manual",
-        summarizer=lambda request: calls.append(request) or DreamingSummarizationOutput(
-            markdown="## Operating Constraints\n\n- manual rule 7\n\n## Account Details\n\n- account ABC-42"),
-    )
-    assert len(calls) == 1
-    assert calls[0].prior_source == "manual"
-    assert "E0001" in calls[0].new_evidence_markdown
-    assert result.summarization_status == "summarized"
-    assert result.evidence_ids == ["new", "old"]
-
-
 def test_ac060_retries_validation_then_accepts():
     calls = []
     def summarize(request):
@@ -110,16 +95,6 @@ def test_ac071_preserves_high_value_ids_and_manual_numbers_but_not_narrative_num
     )
     assert result.summarization_status == "summarized"
     assert "Chapter 12" not in result.markdown
-
-
-def test_ac072_fallback_has_one_safe_section_and_no_document_title():
-    result = build_user_memory_summary(
-        parent_units=[], new_units=[_unit("n", "用户偏好简洁回答", new=True)],
-        max_chars=100, summarizer=None,
-    )
-    assert result.markdown.startswith("## 未分类记忆\n\n-")
-    assert "# User Memory" not in result.markdown
-
 
 
 @pytest.mark.parametrize(

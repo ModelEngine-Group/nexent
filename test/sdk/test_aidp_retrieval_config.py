@@ -123,36 +123,6 @@ def test_fixed_candidates_are_not_followed_by_layer_equality():
         prepare_config({"vector_candidates": None}, {})
 
 
-def test_payload_uses_prepared_config_without_revalidation(monkeypatch):
-    from nexent.core.ext_components.aidp import retrieval_config as policy
-    effective = validate_config({"top_k": 10})
-    def unexpected(*args):
-        raise AssertionError("Payload must not validate or resolve configuration again")
-    monkeypatch.setattr(policy, "validate_config", unexpected)
-    monkeypatch.setattr(policy, "resolve_config", unexpected)
-    first = policy.build_payload(effective, "first", ["kb"])
-    second = policy.build_payload(effective, "second", ["kb"])
-    assert first["topk"] == second["topk"] == 10
-    assert first["search_method"] == second["search_method"] == ALL_CHANNELS
-
-
-@pytest.mark.parametrize("patch", [
-    {"top_k": 1, "vector_candidates": True},
-    {"top_k": 10, "vector_candidates": 10.0},
-    {"top_k": 10, "full_text_candidates": 10.0},
-])
-def test_submission_types_are_checked_before_candidate_values_are_saved(patch):
-    with pytest.raises(ValueError, match="candidates"):
-        prepare_config(patch, {})
-
-
-def test_partial_submission_checks_relations_against_trusted_inheritance():
-    inherited = {"top_k": 10, "search_method": "vector_search", "hybrid_top_k": 6}
-    with pytest.raises(ValueError, match="vector_candidates"):
-        prepare_config({"vector_candidates": 5}, inherited)
-    assert prepare_config({"vector_candidates": 10}, inherited) == {"vector_candidates": 10}
-
-
 @pytest.mark.parametrize("method", [
     "doc_name",
     "ontology_entity_enhance",

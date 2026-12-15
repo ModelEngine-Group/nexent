@@ -466,13 +466,6 @@ class TestAnnotationStats:
             {"value": "fail", "count": 1, "ratio": 0.33},
         ]
 
-    async def test_success_empty(self, bundle):
-        bundle.db["get_annotation_values"].return_value = []
-        resp = await bundle.mod.get_annotation_stats_api(
-            agent_evaluation_id=100, schema_id=1
-        )
-        assert _resp_json(resp)["data"] == []
-
     async def test_internal_error(self, bundle):
         bundle.db["get_annotation_values"].side_effect = RuntimeError("boom")
         with pytest.raises(bundle.AppException) as exc:

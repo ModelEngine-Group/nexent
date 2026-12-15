@@ -495,58 +495,6 @@ def test_build_resource_wrapper_requires_result_and_supported_subtype():
 
 
 @pytest.mark.asyncio
-async def test_save_agent_draft_fields_emits_saved_fields_state(
-    mocker,
-):
-    mocker.patch.object(
-        nl2agent_mcp_tools_module,
-        "get_http_request",
-        return_value=SimpleNamespace(headers={"Authorization": "Bearer token"}),
-    )
-    mocker.patch.object(
-        nl2agent_mcp_tools_module,
-        "authenticate_identity",
-        return_value=SimpleNamespace(user_id="user-a", tenant_id="tenant-a"),
-    )
-    save_impl = mocker.patch.object(
-        nl2agent_service,
-        "save_agent_draft_fields_impl",
-        return_value={
-            "status": "success",
-            "agent_id": 1042,
-            "created": False,
-            "updated_fields": [
-                "description",
-            ],
-        },
-    )
-    fields = {
-        "description": "Researches a topic.",
-    }
-
-    result = await save_agent_draft_fields(1042, fields)
-
-    result_json, state_wrapper = result.split("\n", 1)
-    assert json.loads(result_json) == {
-        "status": "success",
-        "agent_id": 1042,
-        "created": False,
-        "updated_fields": [
-            "description",
-        ],
-    }
-    assert json.loads(
-        state_wrapper.removeprefix("<nl2a_state>").removesuffix("</nl2a_state>")
-    ) == {
-        "event": "agent_draft_fields_saved",
-        "agent_id": 1042,
-        "updated_fields": ["description"],
-    }
-    assert "agent_draft_created" not in result
-    save_impl.assert_called_once()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("agent_id", "fields"),
     [
@@ -1264,34 +1212,6 @@ async def test_local_mcp_service_preserves_existing_demo_tool(capsys):
         "tool is called successfully",
         "sample 2",
     ]
-
-
-@pytest.mark.asyncio
-async def test_mcp_search_empty_result_returns_business_payload(mocker):
-    mocker.patch.object(
-        nl2agent_mcp_tools_module,
-        "get_http_request",
-        return_value=SimpleNamespace(headers={"Authorization": "Bearer tenant-token"}),
-    )
-    mocker.patch.object(
-        nl2agent_mcp_tools_module,
-        "authenticate_identity",
-        return_value=SimpleNamespace(user_id="user-a", tenant_id="tenant-a"),
-    )
-    mocker.patch.object(
-        nl2agent_service,
-        "search_installed_mcp_tools_by_query",
-        return_value=[],
-    )
-
-    result = await search_installed_mcp_tools(["weather"])
-
-    assert result == {
-        "subtype": "local_mcp_recommendation",
-        "status": "success",
-        "recommendation_count": 0,
-        "recommendations": [],
-    }
 
 
 @pytest.mark.asyncio

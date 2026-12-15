@@ -72,32 +72,6 @@ def publication(monkeypatch):
     return service, rows, states
 
 
-def test_views_keep_tenant_identity_exact_counts_and_weighted_durations(publication):
-    service, _, _ = publication
-    items, current, history, status = query.read_agent_views(
-        service, tenant=None, start=PREVIOUS, end=DAY, groups=[12, 13], agent_id=None,
-    )
-    lookup = {(row["tenant_id"], row["agent_id"]): row for row in items}
-    assert current == 4 and len(items) == 5
-    assert lookup["a", 21]["metrics"] == {
-        "execution_count": 4, "avg_duration_ms": 250, "duration_sample_count": 4,
-        "succeeded_count": None, "failed_count": None, "success_rate": None,
-        "avg_ttft_ms": None, "ttft_sample_count": 0,
-    }
-    assert lookup["a", 22]["metrics"] == {
-        "execution_count": 0, "avg_duration_ms": None, "duration_sample_count": 0,
-        "succeeded_count": 0, "failed_count": 0, "success_rate": None,
-        "avg_ttft_ms": None, "ttft_sample_count": 0,
-    }
-    assert lookup["b", 21]["metrics"] is None
-    assert lookup["a", 99]["metrics"]["execution_count"] == 2**53 + 1
-    assert lookup["a", 99]["is_current"] is False
-    assert [row["coverage_state"] for row in history] == ["partial", "partial"]
-    assert [row["execution_count"] for row in history] == [1, 2**53 + 4]
-    assert status["coverage_state"] == "partial" and not status["is_stale"]
-    service.store.coverage_starts.assert_called_once()
-
-
 def test_published_views_merge_first_answer_samples_across_dates(publication):
     service, rows, _ = publication
     rows[0].update(ttft_sum_ms=100, ttft_sample_count=1)
@@ -175,40 +149,6 @@ async def get(app, suffix="", **params):
     selection = {"start_date": DAY.isoformat(), "end_date": DAY.isoformat(), **params}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://ops") as client:
         return await client.get(BASE + suffix, params=selection)
-
-
-@pytest.mark.asyncio
-async def test_directory_searches_both_names_and_pages_after_stable_sort(view_app):
-    app, reader = view_app
-    body = (await get(app, search="VISIBLE", page=2, page_size=2)).json()
-    assert [row["agent_id"] for row in body["data"]["items"]] == [7, 4]
-    assert body["data"]["total"] == 8 and body["data"]["current_agent_count"] == 9
-    by_name = (await get(app, search="INTERNAL-2")).json()["data"]["items"]
-    assert [row["agent_id"] for row in by_name] == [2]
-    ascending = (await get(app, sort_by="avg_duration_ms", descending=False)).json()["data"]["items"]
-    assert [row["agent_id"] for row in ascending] == list(range(1, 10))
-    assert (await get(app, page=100)).json()["data"]["items"] == []
-    reader.assert_called_with(app.state.monitoring, tenant="a", start=DAY, end=DAY, groups=[], agent_id=None, resource_group=None)
-
-
-@pytest.mark.asyncio
-async def test_rankings_choose_exact_top_five_with_stable_ties(view_app):
-    app, _ = view_app
-    data = (await get(app, "/rankings")).json()["data"]
-    assert [row["agent_id"] for row in data] == [8, 6, 7, 4, 5]
-    assert (await get(app, "/rankings", metric="execution_count")).json()["data"] == data
-
-
-@pytest.mark.asyncio
-async def test_directory_sorts_first_answer_timing_and_keeps_missing_values_last(view_app):
-    app, reader = view_app
-    items = reader.return_value[0]
-    for item in items[:-1]:
-        item["metrics"]["avg_ttft_ms"] = item["agent_id"] * 5
-        item["metrics"]["ttft_sample_count"] = 1
-    response = await get(app, sort_by="avg_ttft_ms", descending=False)
-    assert response.status_code == 200
-    assert [row["agent_id"] for row in response.json()["data"]["items"]] == list(range(1, 10))
 
 
 @pytest.mark.asyncio

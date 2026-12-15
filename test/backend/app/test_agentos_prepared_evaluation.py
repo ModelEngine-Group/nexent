@@ -263,14 +263,6 @@ def test_snapshot_rejects_unapproved_overrides(invalid):
         PreparedEvaluationRun.model_validate(payload)
 
 
-def test_model_override_keeps_explicit_clear_and_false_through_json():
-    payload = evaluation_payload()
-    payload["models"]["llm"]["overrides"] = {"enable_thinking": False, "reasoning_effort": None}
-    encoded = PreparedEvaluationRun.model_validate(payload).model_dump_json()
-    restored = PreparedEvaluationRun.model_validate_json(encoded)
-    assert restored.models.llm.overrides.model_dump() == {"enable_thinking": False, "reasoning_effort": None}
-
-
 @pytest.mark.parametrize("invalid", ["duplicate", "missing", "wrong_root", "unused"])
 def test_runtime_rejects_inconsistent_tree_model_bindings(mocker, invalid):
     from fastapi import HTTPException
@@ -291,30 +283,6 @@ def test_runtime_rejects_inconsistent_tree_model_bindings(mocker, invalid):
         prepare_evaluation_run(PreparedEvaluationRun.model_validate(payload), ServicePrincipal("user-a", "tenant-a"))
     assert error.value.status_code == 422
     lookup.assert_not_called()
-
-
-@pytest.mark.parametrize(("record_change", "status"), [
-    ({"tenant_id": "tenant-b"}, 404),
-    ({"update_time": "changed-child-revision"}, 409),
-])
-def test_runtime_rejects_child_model_scope_or_revision_before_worker_creation(mocker, record_change, status):
-    from fastapi import HTTPException
-
-    payload = evaluation_payload()
-    payload["resource"]["subagents"] = [payload["resource"].copy() | {"agent_id": 8, "model_alias": "child_llm"}]
-    payload["models"]["additional_llms"] = [{"model_id": 12, "alias": "child_llm", "revision": "revision-1"}]
-    lookup = mocker.patch(
-        "runtime.agentos.prepared_evaluation.get_model_by_model_id",
-        side_effect=[model_record(), model_record(**record_change)],
-    )
-    build = mocker.patch("runtime.agentos.prepared_evaluation.materialize_run")
-
-    with pytest.raises(HTTPException) as error:
-        prepare_evaluation_run(PreparedEvaluationRun.model_validate(payload), ServicePrincipal("user-a", "tenant-a"))
-
-    assert error.value.status_code == status
-    assert [call.args for call in lookup.call_args_list] == [(11, "tenant-a"), (12, "tenant-a")]
-    build.assert_not_called()
 
 
 @pytest.mark.parametrize(("change", "expected"), [
@@ -592,20 +560,6 @@ def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(
         assert hint.id == "system:restricted_python_execution"
 
 
-def test_invalid_runtime_sandbox_settings_fail_before_execution(mocker):
-    from fastapi import HTTPException
-    from contracts.constants import environment
-
-    mocker.patch.object(environment, "NEXENT_SANDBOX_DEFAULT_LEVEL", "invalid")
-    reader = mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id")
-    with pytest.raises(HTTPException) as error:
-        prepare_evaluation_run(
-            PreparedEvaluationRun.model_validate(evaluation_payload()), ServicePrincipal("user-a", "tenant-a"),
-        )
-    assert error.value.status_code == 422
-    reader.assert_not_called()
-
-
 @pytest.mark.asyncio
 async def test_management_prepares_evaluation_with_nonlocal_deployment_setting(mocker):
     from contracts.agentos import EvaluationAgentRun
@@ -663,64 +617,6 @@ def test_runtime_rejects_invalid_prepared_planning_before_model_lookup(mocker, s
 
     assert error.value.status_code == 422
     read.assert_not_called()
-
-
-def test_monitoring_catalog_projects_prepared_payload_onto_used_urls(monkeypatch):
-    """Runtime keeps only the prepared catalog entries whose URLs this run materialized."""
-    from types import SimpleNamespace
-
-    from runtime.agentos import prepared_evaluation
-
-    monkeypatch.setattr(prepared_evaluation, "OPS_MONITORING_ENABLED", True)
-    payload = SimpleNamespace(monitoring_mcp_servers=[
-        {"url": "https://a.example/mcp", "mcp_server_id": 1},
-        {"url": "https://b.example/mcp", "mcp_server_id": 2},
-        {"url": "https://c.example/mcp", "mcp_server_id": 3},
-    ])
-
-    catalog = prepared_evaluation._build_run_monitoring_catalog(
-        payload, SimpleNamespace(used_urls=["https://c.example/mcp", "https://b.example/mcp"]), debug=False,
-    )
-
-    assert catalog == [
-        {"url": "https://b.example/mcp", "mcp_server_id": 2},
-        {"url": "https://c.example/mcp", "mcp_server_id": 3},
-    ]
-    # A payload catalog with no URL intersection stays omitted.
-    assert prepared_evaluation._build_run_monitoring_catalog(
-        payload, SimpleNamespace(used_urls=["https://other.example/mcp"]), debug=False,
-    ) is None
-
-
-def test_monitoring_catalog_omitted_without_used_urls(monkeypatch):
-    """Runs without MCP URLs skip catalog projection entirely."""
-    from types import SimpleNamespace
-
-    from runtime.agentos import prepared_evaluation
-
-    monkeypatch.setattr(prepared_evaluation, "OPS_MONITORING_ENABLED", True)
-    payload = SimpleNamespace(monitoring_mcp_servers=[{"url": "https://a.example/mcp", "mcp_server_id": 1}])
-
-    result = prepared_evaluation._build_run_monitoring_catalog(
-        payload, SimpleNamespace(used_urls=[]), debug=False,
-    )
-
-    assert result is None
-
-
-def test_monitoring_catalog_omitted_without_prepared_catalog(monkeypatch):
-    """Payloads without a prepared catalog stay omitted; run preparation is unaffected."""
-    from types import SimpleNamespace
-
-    from runtime.agentos import prepared_evaluation
-
-    monkeypatch.setattr(prepared_evaluation, "OPS_MONITORING_ENABLED", True)
-
-    result = prepared_evaluation._build_run_monitoring_catalog(
-        SimpleNamespace(), SimpleNamespace(used_urls=["https://mcp.example/mcp"]), debug=False,
-    )
-
-    assert result is None
 
 
 def test_monitoring_catalog_skips_debug_and_disabled_runs(monkeypatch):

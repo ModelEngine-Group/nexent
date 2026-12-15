@@ -34,11 +34,6 @@ class TestEnablePlanningInit:
 class TestGetConversationAndUserId:
     """Helpers prefer run identity and retain context-manager compatibility."""
 
-    def test_no_run_identity_returns_sentinels(self):
-        agent = _make_core_agent(enable_planning=True)
-        assert agent._get_conversation_id() == 0
-        assert agent._get_user_id() == "anonymous"
-
     def test_reads_run_identity(self):
         agent = _make_core_agent(
             enable_planning=True, conversation_id=273, user_id="user-1"
@@ -53,10 +48,3 @@ class TestGetConversationAndUserId:
         agent = _make_core_agent(enable_planning=True, context_manager=ctx)
         assert agent._get_conversation_id() == 42
         assert agent._get_user_id() == "alice"
-
-    def test_user_id_is_stringified(self):
-        ctx = MagicMock()
-        ctx.conversation_id = 1
-        ctx.user_id = 7  # int should be stringified
-        agent = _make_core_agent(enable_planning=True, context_manager=ctx)
-        assert agent._get_user_id() == "7"

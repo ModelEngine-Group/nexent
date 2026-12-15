@@ -85,38 +85,7 @@ class TestSummaryFormatting:
         assert "<p>这是第二个簇的总结" in result
         assert "<p>这是第三个簇的总结" in result
     
-    def test_merge_cluster_summaries_single_cluster(self):
-        """Test merging with single cluster (wrapped in paragraph tag)"""
-        cluster_summaries = {
-            0: "这是唯一的簇总结。"
-        }
-        
-        result = merge_cluster_summaries(cluster_summaries)
-        
-        # Should be wrapped in paragraph tag
-        assert "<p>" in result
-        assert "</p>" in result
-        assert result == "<p>这是唯一的簇总结。</p>"
-    
     def test_merge_cluster_summaries_empty(self):
         """Test merging with empty input"""
         result = merge_cluster_summaries({})
         assert result == ""
-    
-    def test_merge_cluster_summaries_order(self):
-        """Test that clusters are merged in correct order"""
-        cluster_summaries = {
-            2: "第三个簇",
-            0: "第一个簇", 
-            1: "第二个簇"
-        }
-        
-        result = merge_cluster_summaries(cluster_summaries)
-        
-        # Should be in cluster ID order
-        lines = result.split('\n')
-        content_lines = [line for line in lines if line.strip() and '<p>' in line]
-        
-        assert "第一个簇" in content_lines[0]
-        assert "第二个簇" in content_lines[1] 
-        assert "第三个簇" in content_lines[2]

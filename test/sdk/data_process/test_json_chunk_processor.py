@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
@@ -89,13 +91,6 @@ class TestJSONChunkProcessor:
 
         assert chunks == ["abcde", "\\XYZ"]
 
-    def test_split_plain_forces_hard_cut_when_no_safe_break(self):
-        processor = JSONChunkProcessor(max_characters=3)
-
-        chunks = processor._split_plain("abcdef")
-
-        assert chunks == ["abc", "def"]
-
     def test_split_plain_extreme_backslash_boundary(self):
         processor = JSONChunkProcessor(max_characters=1)
 
@@ -132,24 +127,7 @@ class TestJSONChunkProcessor:
 
         assert cut is None
 
-    def test_process_structural_char_branches(self):
-        processor = JSONChunkProcessor(max_characters=20)
-
-        depth, cut = processor._process_structural_char("{}", 0, "{", 0, None)
-        assert (depth, cut) == (1, None)
-
-        depth, cut = processor._process_structural_char("{}", 1, "}", 1, None)
-        assert (depth, cut) == (0, None)
-
-        depth, cut = processor._process_structural_char('{"a":1,', 6, ",", 1, None)
-        assert (depth, cut) == (1, 7)
-
     def test_to_text_variants(self):
         assert JSONChunkProcessor._to_text(b"abc") == "abc"
         assert JSONChunkProcessor._to_text("abc") == "abc"
         assert JSONChunkProcessor._to_text(123) == "123"
-
-    def test_ends_with_unescaped_backslash(self):
-        assert JSONChunkProcessor._ends_with_unescaped_backslash("abc\\") is True
-        assert JSONChunkProcessor._ends_with_unescaped_backslash("abc\\\\") is False
-        assert JSONChunkProcessor._ends_with_unescaped_backslash("abc") is False

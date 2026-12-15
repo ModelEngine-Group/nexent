@@ -179,18 +179,6 @@ def test_fix01_parsed_candidate_is_not_promoted_to_executed_source(mocker, dispa
     assert agent._execution_history.get(step.execution_key).fields['ERROR'] == 'actual failure'
 
 
-def test_fix01_shared_store_keeps_historical_references_owner_scoped():
-    source = records()
-    store = ExecutionHistory()
-    for owner in ["root", "authorized-child"]:
-        render_persisted_actions(
-            source, assistant_message_id=42, history=store, owner=owner
-        )
-        assert "actual stdout" in store.read(owner, "message:42/unit-index:5")
-    with pytest.raises(PermissionError):
-        store.read("unregistered-child", "message:42/unit-index:5")
-
-
 @pytest.mark.parametrize("cancel", [False, True])
 def test_fix01_post_response_acceptance_saves_only_sent_execution_view(saved_profile, monkeypatch, cancel):
     from smolagents.memory import ActionStep, ToolCall

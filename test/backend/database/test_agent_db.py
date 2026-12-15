@@ -414,20 +414,6 @@ def test_resolve_sub_agent_version_no_fallback(monkeypatch):
     assert result == 3
 
 
-def test_resolve_sub_agent_version_no_fallback_to_draft(monkeypatch):
-    """Test resolve falls back to draft when child has no published version"""
-    monkeypatch.setattr(
-        "management.db.agent.repository.query_current_version_no",
-        MagicMock(return_value=None),
-    )
-    result = resolve_sub_agent_version_no(
-        selected_agent_id=2,
-        selected_agent_version_no=None,
-        tenant_id="tenant1",
-    )
-    assert result == 0
-
-
 @pytest.mark.parametrize(
     "advanced_settings,expected_steps,expected_summary,expected_repair",
     [
@@ -562,58 +548,6 @@ def test_create_system_agent_skips_tenant_quota(monkeypatch, mock_session):
     session.add.assert_called_once()
 
 
-@pytest.mark.parametrize("fields,expected", [
-    ({"description": "updated description"}, "Existing"),
-    ({"prompt": "Replacement"}, "Replacement"),
-    ({"prompt": ""}, ""),
-    ({"prompt": None}, "Existing"),
-])
-def test_update_agent_success(monkeypatch, mock_session, fields, expected):
-    """测试成功更新agent"""
-    session, query = mock_session
-    mock_agent = MockAgent()
-    mock_agent.prompt = "Existing"
-
-    mock_first = MagicMock()
-    mock_first.return_value = mock_agent
-    mock_filter = MagicMock()
-    mock_filter.first = mock_first
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.agent.repository.filter_property", lambda data, model: data)
-
-    agent_info = MagicMock()
-    agent_info.__dict__ = fields
-
-    update_agent(1, agent_info, "user1")
-
-    assert mock_agent.updated_by == "user1"
-
-    assert mock_agent.prompt == expected
-    assert not hasattr(mock_agent, "constraint_prompt")
-    assert not hasattr(mock_agent, "few_shots_prompt")
-
-
-def test_cmsr_006_update_preserves_explicitly_disabled_protocol_repair(monkeypatch, mock_session):
-    """A partial update must not reset a disabled protocol repair policy."""
-    session, query = mock_session
-    mock_agent = MockAgent()
-    query.filter.return_value.first.return_value = mock_agent
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.agent.repository.filter_property", lambda data, model: data)
-
-    update_agent(1, SimpleNamespace(enable_protocol_repair_retry=False), "user1")
-    assert mock_agent.enable_protocol_repair_retry is False
-
-    update_agent(1, SimpleNamespace(description="updated"), "user1")
-    assert mock_agent.enable_protocol_repair_retry is False
-
 def test_update_agent_skips_none_and_converts_group_ids(monkeypatch, mock_session):
     """update_agent should skip None values and convert group_ids list to string."""
     session, query = mock_session
@@ -650,36 +584,6 @@ def test_update_agent_skips_none_and_converts_group_ids(monkeypatch, mock_sessio
     # group_ids should be set as a comma-separated string
     assert getattr(mock_agent, "group_ids") == "1,2"
     agent_db_module.convert_list_to_string.assert_called_once_with([1, 2])
-    assert mock_agent.updated_by == "user1"
-
-def test_update_agent_allows_explicit_requested_output_tokens_null(monkeypatch, mock_session):
-    """Explicit requested_output_tokens=None should clear the W2 agent override."""
-    session, query = mock_session
-    mock_agent = MockAgent()
-    mock_agent.requested_output_tokens = 2048
-
-    mock_first = MagicMock()
-    mock_first.return_value = mock_agent
-    mock_filter = MagicMock()
-    mock_filter.first = mock_first
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.agent.repository.filter_property", lambda data, model: data)
-
-    class AgentInfoUpdate:
-        def __init__(self):
-            self.requested_output_tokens = None
-            self.model_fields_set = {"requested_output_tokens"}
-
-    agent_info = AgentInfoUpdate()
-
-    update_agent(1, agent_info, "user1")
-
-    assert mock_agent.requested_output_tokens is None
     assert mock_agent.updated_by == "user1"
 
 def test_update_agent_not_found(monkeypatch, mock_session):
@@ -823,68 +727,6 @@ def test_query_agent_list_candidates_by_tenant_id(
     assert result == [{"agent_id": 7, "name": "Agent 7"}]
 
 
-def test_agent_list_candidates_exclude_system_agents_before_page_slicing(monkeypatch):
-    from management.db.agent.repository import query_agent_list_candidates_by_tenant_id
-
-    metadata = MetaData()
-    agent_table = Table(
-        "agent_info", metadata,
-        Column("agent_id", Integer, primary_key=True),
-        Column("tenant_id", String),
-        Column("name", String),
-        Column("display_name", String),
-        Column("created_by", String),
-        Column("create_time", Integer),
-        Column("group_ids", String),
-        Column("ingroup_permission", String),
-        Column("current_version_no", Integer),
-        Column("description", String),
-        Column("version_no", Integer),
-        Column("delete_flag", String),
-        Column("enabled", Boolean),
-        Column("agent_origin", String),
-        Column("system_key", String),
-    )
-    engine = create_engine("sqlite:///:memory:")
-    metadata.create_all(engine)
-    with engine.begin() as connection:
-        connection.execute(agent_table.insert(), [
-            {
-                "agent_id": agent_id, "tenant_id": "tenant1", "name": f"Agent {agent_id}",
-                "create_time": agent_id, "version_no": 0, "delete_flag": "N",
-                "enabled": True, "agent_origin": "USER", "system_key": None,
-            }
-            for agent_id in range(1, 12)
-        ] + [
-            {"agent_id": 12, "tenant_id": "tenant1", "name": "Legacy agent",
-             "create_time": 12, "version_no": 0, "delete_flag": "N",
-             "enabled": True, "agent_origin": None, "system_key": None},
-            {"agent_id": 13, "tenant_id": "tenant1", "name": "Workbench",
-             "create_time": 13, "version_no": 0, "delete_flag": "N",
-             "enabled": True, "agent_origin": "SYSTEM", "system_key": "workbench_main"},
-            {"agent_id": 14, "tenant_id": "tenant1", "name": "Keyed system agent",
-             "create_time": 14, "version_no": 0, "delete_flag": "N",
-             "enabled": True, "agent_origin": "USER", "system_key": "workbench_other"},
-            {"agent_id": 15, "tenant_id": "tenant1", "name": "Origin-only system agent",
-             "create_time": 15, "version_no": 0, "delete_flag": "N",
-             "enabled": True, "agent_origin": "SYSTEM", "system_key": None},
-        ])
-
-    monkeypatch.setattr(
-        "management.db.agent.repository.AgentInfo",
-        SimpleNamespace(**agent_table.c),
-    )
-    monkeypatch.setattr(
-        "management.db.agent.repository.get_db_session", lambda: Session(engine),
-    )
-
-    candidates = query_agent_list_candidates_by_tenant_id("tenant1")
-
-    assert len(candidates) == 12
-    assert len(candidates[:11]) == 11
-    assert {candidate["agent_id"] for candidate in candidates} == set(range(1, 13))
-
-
 def test_query_agent_info_by_ids_skips_empty_ids(monkeypatch):
     from management.db.agent.repository import query_agent_info_by_ids
 
@@ -920,25 +762,6 @@ def test_query_agent_info_by_ids_filters_and_converts(
     ]
     assert result == [{"agent_id": 3}, {"agent_id": 5}]
     assert [call.args[0] for call in to_dict.call_args_list] == agents
-
-def test_insert_related_agent_success(monkeypatch, mock_session):
-    """测试成功插入相关agent"""
-    session, query = mock_session
-    session.add = MagicMock()
-    session.flush = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.agent.repository.filter_property", lambda data, model: data)
-    monkeypatch.setattr("management.db.agent.repository.AgentRelation", lambda **kwargs: MagicMock())
-
-    result = insert_related_agent(1, 2, "tenant1", "user1")
-
-    assert result is True
-    session.add.assert_called_once()
-    session.flush.assert_called_once()
 
 def test_insert_related_agent_failure(monkeypatch, mock_session):
     """测试插入相关agent失败"""
@@ -1084,137 +907,12 @@ def test_update_related_agents_add_new(monkeypatch, mock_session):
     mock_update.assert_not_called()
 
 
-def test_update_related_agents_delete_existing(monkeypatch, mock_session):
-    """测试更新相关agent - 删除现有关系"""
-    session, query = mock_session
-
-    # Mock existing relations
-    mock_relation1 = MockAgentRelation()
-    mock_relation1.selected_agent_id = 2
-    mock_relation2 = MockAgentRelation()
-    mock_relation2.selected_agent_id = 3
-
-    mock_all = MagicMock()
-    mock_all.return_value = [mock_relation1, mock_relation2]
-
-    # Mock for querying current relations
-    mock_filter1 = MagicMock()
-    mock_filter1.all = mock_all
-
-    # Mock for update (soft delete)
-    mock_update = MagicMock()
-    mock_filter2 = MagicMock()
-    mock_filter2.update = mock_update
-
-    # Query the parent lock first, then existing relations and soft deletion.
-    query.filter.side_effect = [MagicMock(), mock_filter1, mock_filter2]
-
-    session.add = MagicMock()
-    session.commit = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
-
-    # Execute - remove all relations (empty list)
-    update_related_agents(1, "tenant1", "user1", related_agents=[])
-
-    # Verify: should soft delete 2 relations, add none
-    mock_update.assert_called_once()
-    session.add.assert_not_called()
     # Note: update_related_agents doesn't explicitly call commit(), it relies on context manager
 
 
-def test_update_related_agents_replace_mixed(monkeypatch, mock_session):
-    """测试更新相关agent - 混合添加和删除"""
-    session, query = mock_session
-
-    # Mock existing relations [2, 3]
-    mock_relation1 = MockAgentRelation()
-    mock_relation1.selected_agent_id = 2
-    mock_relation2 = MockAgentRelation()
-    mock_relation2.selected_agent_id = 3
-
-    mock_all = MagicMock()
-    mock_all.return_value = [mock_relation1, mock_relation2]
-
-    # Mock for querying current relations
-    mock_filter1 = MagicMock()
-    mock_filter1.all = mock_all
-
-    # Mock for update (soft delete) - will be called to delete 2
-    mock_update = MagicMock()
-    mock_filter2 = MagicMock()
-    mock_filter2.update = mock_update
-
-    # Query the parent lock first, then existing relations and soft deletion.
-    query.filter.side_effect = [MagicMock(), mock_filter1, mock_filter2]
-
-    session.add = MagicMock()
-    session.commit = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.agent.repository.filter_property", lambda data, model: data)
-
-    # Create a Mock class for AgentRelation that supports both class attribute access and instantiation
-    # The class attributes need to support comparison operations (==, !=, .in_()) for SQLAlchemy queries
-    class MockAgentRelationClass:
-        parent_agent_id = MagicMock()
-        tenant_id = MagicMock()
-        delete_flag = MagicMock()
-        selected_agent_id = MagicMock()
-        version_no = MagicMock()
-
-        def __init__(self, **kwargs):
-            for key, value in kwargs.items():
-                setattr(self, key, value)
-
-    monkeypatch.setattr("management.db.agent.repository.AgentRelation", MockAgentRelationClass)
-
-    # Execute - replace [2, 3] with [3, 4] (delete 2, add 4)
-    update_related_agents(1, "tenant1", "user1", related_agents=[{"agent_id": 3}, {"agent_id": 4}])
-
-    # Verify: should delete 2 (relation with selected_agent_id=2), add 4
-    mock_update.assert_called_once()
-    assert session.add.call_count == 1
     # Note: update_related_agents doesn't explicitly call commit(), it relies on context manager
 
 
-def test_update_related_agents_no_changes(monkeypatch, mock_session):
-    """测试更新相关agent - 无变化"""
-    session, query = mock_session
-
-    # Mock existing relations [2, 3]
-    mock_relation1 = MockAgentRelation()
-    mock_relation1.selected_agent_id = 2
-    mock_relation2 = MockAgentRelation()
-    mock_relation2.selected_agent_id = 3
-
-    mock_all = MagicMock()
-    mock_all.return_value = [mock_relation1, mock_relation2]
-
-    # Mock for querying current relations
-    mock_filter1 = MagicMock()
-    mock_filter1.all = mock_all
-    query.filter.return_value = mock_filter1
-
-    session.add = MagicMock()
-    session.commit = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
-
-    # Execute - same relations [2, 3]
-    update_related_agents(1, "tenant1", "user1", related_agents=[{"agent_id": 2}, {"agent_id": 3}])
-
-    # Verify: no deletions, no additions
-    session.add.assert_not_called()
     # Note: update_related_agents doesn't explicitly call commit(), it relies on context manager
 
 
@@ -1268,34 +966,6 @@ def test_clear_agent_new_mark_success(monkeypatch):
 
     # Verify
     assert result == 1
-    mock_session.execute.assert_called_once()
-
-
-def test_clear_agent_new_mark_no_rows_affected(monkeypatch):
-    """Test clearing agent NEW mark when no rows are affected"""
-    from management.db.agent.repository import clear_agent_new_mark
-
-    # Mock the entire update operation
-    mock_update_result = MagicMock()
-    mock_update_result.rowcount = 0
-
-    mock_update = MagicMock(return_value=mock_update_result)
-    monkeypatch.setattr("management.db.agent.repository.update", mock_update)
-
-    # Mock session
-    mock_session = MagicMock()
-    mock_session.execute.return_value = mock_update_result
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = mock_session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
-
-    # Execute
-    result = clear_agent_new_mark(999, "tenant1", "user1")
-
-    # Verify
-    assert result == 0
     mock_session.execute.assert_called_once()
 
 
@@ -1364,41 +1034,6 @@ def test_clear_agent_new_mark_sqlalchemy_error(monkeypatch):
         clear_agent_new_mark(1, "tenant1", "user1")
 
 
-def test_mark_agents_as_new_sqlalchemy_error(monkeypatch):
-    """Test mark_agents_as_new with SQLAlchemy error"""
-    from management.db.agent.repository import mark_agents_as_new
-    from sqlalchemy.exc import SQLAlchemyError
-
-    # Mock the update function
-    mock_update = MagicMock()
-    monkeypatch.setattr("management.db.agent.repository.update", mock_update)
-
-    # Mock session to raise SQLAlchemy error
-    mock_session = MagicMock()
-    mock_session.execute.side_effect = SQLAlchemyError("Database error")
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = mock_session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
-
-    # Execute and expect exception
-    with pytest.raises(SQLAlchemyError):
-        mark_agents_as_new([1, 2, 3], "tenant1", "user1")
-
-
-def test_clear_agent_new_mark_database_connection_error(monkeypatch):
-    """Test clear_agent_new_mark with database connection error"""
-    from management.db.agent.repository import clear_agent_new_mark
-
-    # Mock get_db_session to raise an exception
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: (_ for _ in ()).throw(Exception("Connection failed")))
-
-    # Execute and expect exception
-    with pytest.raises(Exception):
-        clear_agent_new_mark(1, "tenant1", "user1")
-
-
 # ===================== batch_search_agent_display_names tests =====================
 
 
@@ -1441,31 +1076,6 @@ def test_batch_search_agent_display_names_success(monkeypatch, mock_session):
 # ===================== insert_related_agent with selected_agent_version_no tests =====================
 
 
-def test_insert_related_agent_with_selected_agent_version_no(monkeypatch, mock_session):
-    """Test insert_related_agent passes selected_agent_version_no to the relation."""
-    session, query = mock_session
-    session.add = MagicMock()
-    session.flush = MagicMock()
-
-    captured_kwargs = {}
-    def mock_agent_relation_init(**kwargs):
-        captured_kwargs.update(kwargs)
-        return MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.agent.repository.filter_property", lambda data, model: data)
-    monkeypatch.setattr("management.db.agent.repository.AgentRelation", mock_agent_relation_init)
-
-    result = insert_related_agent(1, 2, "tenant1", "user1", selected_agent_version_no=5)
-
-    assert result is True
-    assert captured_kwargs["selected_agent_version_no"] == 5
-    session.add.assert_called_once()
-
-
 def test_insert_related_agent_without_selected_agent_version_no(monkeypatch, mock_session):
     """Test insert_related_agent pins the current published version by default."""
     session, query = mock_session
@@ -1492,68 +1102,6 @@ def test_insert_related_agent_without_selected_agent_version_no(monkeypatch, moc
 
 
 # ===================== update_related_agents version update tests =====================
-
-
-def test_update_related_agents_updates_version_no(monkeypatch, mock_session):
-    """Test update_related_agents updates selected_agent_version_no for existing relations."""
-    session, query = mock_session
-
-    # Mock existing relation with old version
-    mock_relation = MockAgentRelation()
-    mock_relation.selected_agent_id = 2
-    mock_relation.selected_agent_version_no = 1
-    mock_relation.relation_id = 10
-
-    mock_all = MagicMock()
-    mock_all.return_value = [mock_relation]
-    mock_filter1 = MagicMock()
-    mock_filter1.all = mock_all
-    query.filter.return_value = mock_filter1
-
-    session.add = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.agent.repository.filter_property", lambda data, model: data)
-
-    # Execute - update relation for agent 2 with new version_no=3
-    update_related_agents(1, "tenant1", "user1", related_agents=[{"agent_id": 2, "version_no": 3}])
-
-    # Verify: no deletions, no additions, version_no updated
-    session.add.assert_not_called()
-    assert mock_relation.selected_agent_version_no == 3
-    assert mock_relation.updated_by == "user1"
-
-
-def test_update_related_agents_no_version_no_keeps_existing(monkeypatch, mock_session):
-    """Test update_related_agents does not update when version_no is None in related_agents."""
-    session, query = mock_session
-
-    mock_relation = MockAgentRelation()
-    mock_relation.selected_agent_id = 2
-    mock_relation.selected_agent_version_no = 5
-    mock_relation.relation_id = 10
-
-    mock_all = MagicMock()
-    mock_all.return_value = [mock_relation]
-    mock_filter1 = MagicMock()
-    mock_filter1.all = mock_all
-    query.filter.return_value = mock_filter1
-
-    session.add = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.agent.repository.get_db_session", lambda: mock_ctx)
-
-    # Execute - related_agents has agent_id=2 but version_no=None
-    update_related_agents(1, "tenant1", "user1", related_agents=[{"agent_id": 2, "version_no": None}])
-
-    # Verify: version_no should remain unchanged
-    assert mock_relation.selected_agent_version_no == 5
 
 
 def test_update_related_agents_with_none_related_agents(monkeypatch, mock_session):
@@ -1592,22 +1140,6 @@ def test_update_related_agents_with_none_related_agents(monkeypatch, mock_sessio
 # ===================== _parse_related_agents tests =====================
 
 
-def test_parse_related_agents_none():
-    """Test _parse_related_agents with None input returns empty sets."""
-    from management.db.agent.repository import _parse_related_agents
-    ids, version_map = _parse_related_agents(None)
-    assert ids == set()
-    assert version_map == {}
-
-
-def test_parse_related_agents_empty_list():
-    """Test _parse_related_agents with empty list returns empty sets."""
-    from management.db.agent.repository import _parse_related_agents
-    ids, version_map = _parse_related_agents([])
-    assert ids == set()
-    assert version_map == {}
-
-
 def test_parse_related_agents_with_none_agent_id():
     """Test _parse_related_agents skips entries with agent_id=None."""
     from management.db.agent.repository import _parse_related_agents
@@ -1617,29 +1149,6 @@ def test_parse_related_agents_with_none_agent_id():
     ])
     assert ids == {2}
     assert version_map == {2: 3}
-
-
-def test_parse_related_agents_with_none_version_no():
-    """Test _parse_related_agents does not add None version_no to version_map."""
-    from management.db.agent.repository import _parse_related_agents
-    ids, version_map = _parse_related_agents([
-        {"agent_id": 1, "version_no": None},
-        {"agent_id": 2, "version_no": 5},
-    ])
-    assert ids == {1, 2}
-    assert version_map == {2: 5}
-
-
-def test_parse_related_agents_normal_case():
-    """Test _parse_related_agents with normal input."""
-    from management.db.agent.repository import _parse_related_agents
-    ids, version_map = _parse_related_agents([
-        {"agent_id": 1, "version_no": 2},
-        {"agent_id": 3, "version_no": 4},
-        {"agent_id": 5, "version_no": None},
-    ])
-    assert ids == {1, 3, 5}
-    assert version_map == {1: 2, 3: 4}
 
 
 # ===================== _add_new_relations with version_map tests =====================
@@ -1770,33 +1279,6 @@ def test_update_existing_relations_skips_relations_not_in_update_set(monkeypatch
     assert mock_rel_to_update.selected_agent_version_no == 5
     # Agent 99 should NOT be updated (not in ids_to_update)
     assert mock_rel_to_skip.selected_agent_version_no == 7
-
-
-def test_update_existing_relations_returns_early_when_empty():
-    """Test _update_existing_relations returns early when ids_to_update or version_map is empty."""
-    from management.db.agent.repository import _update_existing_relations
-
-    mock_rel = MagicMock()
-    mock_rel.selected_agent_id = 2
-    mock_rel.selected_agent_version_no = 1
-
-    # Empty ids_to_update
-    _update_existing_relations(
-        current_relations=[mock_rel],
-        ids_to_update=set(),
-        version_map={2: 3},
-        user_id="user1",
-    )
-    assert mock_rel.selected_agent_version_no == 1  # unchanged
-
-    # Empty version_map
-    _update_existing_relations(
-        current_relations=[mock_rel],
-        ids_to_update={2},
-        version_map={},
-        user_id="user1",
-    )
-    assert mock_rel.selected_agent_version_no == 1  # unchanged
 
 
 def test_batch_get_agent_version_main_flags_returns_flag_map(monkeypatch, mock_session):

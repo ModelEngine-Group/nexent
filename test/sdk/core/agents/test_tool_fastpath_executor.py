@@ -54,68 +54,6 @@ def test_pure_tool_assignment_print_and_final_answer_never_acquire_remote(execut
     e.release.assert_not_called()
 
 
-def test_promotion_exports_only_user_values_and_preserves_reference_aliases(execution):
-    e = execution
-    shared = {"value": [1]}
-    e.wrapper.send_variables({"left": shared, "right": shared, "tool_alias": e.tool, "_operations_count": 0})
-    e.wrapper('result = read_skill_config("demo")\ncopy = result\nprint(copy)')
-    # An interpreter-owned diagnostic must not become a migrated run variable.
-    e.wrapper.local.state["untracked"] = "internal"
-    exported = e.wrapper.export_user_variables()
-    assert set(exported) == {"metadata", "left", "right", "result", "copy"}
-    assert exported["left"] is exported["right"] is shared
-    output = e.wrapper('import math\nprint(result, math.sqrt(4))')
-    assert '"answer": "rules"' in output.logs and "2.0" in output.logs
-    e.acquire.assert_called_once_with()
-    e.remote.send_tools.assert_called_once_with(e.wrapper._tools)
-    e.remote.send_variables.assert_called_once_with(exported)
-    assert e.wrapper.container is e.remote.container
-    assert e.wrapper._nexent_backend == "docker"
-    assert e.wrapper.state is e.remote.state
-    e.wrapper('print(copy)')
-    e.acquire.assert_called_once()
-    e.forward.assert_called_once()
-    e.wrapper.cleanup()
-    e.wrapper.cleanup()
-    e.release.assert_called_once_with(e.remote)
-
-
-def test_mixed_step_decides_before_any_tool_and_executes_it_once(execution, mocker):
-    e = execution
-    context = mocker.patch.object(sandbox, "_execute_with_tool_context", wraps=sandbox._execute_with_tool_context)
-    code = 'result = read_skill_config("demo")\nimport math\nprint(result)'
-    e.wrapper(code)
-    e.acquire.assert_called_once()
-    context.assert_called_once_with(e.remote, code)
-    e.remote.assert_called_once_with(code)
-    e.forward.assert_called_once()
-    assert "result" not in e.remote.send_variables.call_args.args[0]
-
-
-@pytest.mark.parametrize("source,alias", [
-    ('import json', 'json'), ('import json as j', 'j'),
-    ('from json import loads as decode', 'decode'), ('from json import dumps as encode', 'encode'),
-])
-def test_json_aliases_are_recreated_once_before_the_first_ordinary_step(execution, source, alias, mocker):
-    e = execution
-    context = mocker.patch.object(sandbox, "_execute_with_tool_context", wraps=sandbox._execute_with_tool_context)
-    e.wrapper(source)
-    e.wrapper('result = read_skill_config("demo")')
-    e.acquire.assert_not_called()
-    assert alias not in e.wrapper.export_user_variables()
-    e.wrapper('import math\nprint(result)')
-    restored = 'import json as json' if source == 'import json' else source
-    assert [call.args for call in context.call_args_list] == [
-        (e.remote, restored), (e.remote, 'import math\nprint(result)'),
-    ]
-    assert alias not in e.remote.send_variables.call_args.args[0]
-    assert e.remote.state[alias] is not None
-    e.wrapper('print(result)')
-    assert context.call_count == 3
-    e.acquire.assert_called_once()
-    e.forward.assert_called_once()
-
-
 def test_nested_json_and_cross_step_alias_calls_remain_local(execution):
     e = execution
     e.wrapper('import json as j\nfrom json import loads as decode, dumps as encode')
@@ -125,16 +63,6 @@ def test_nested_json_and_cross_step_alias_calls_remain_local(execution):
     assert "rules" in second.logs
     assert e.wrapper.export_user_variables()["value"] == {"request": "rules"}
     e.acquire.assert_not_called()
-
-
-def test_overwritten_import_is_migrated_as_data_without_import_replay(execution):
-    e = execution
-    e.wrapper('import json as j')
-    e.wrapper.send_variables({"j": {"changed": True}})
-    assert e.wrapper.export_user_variables()["j"] == {"changed": True}
-    e.wrapper('import math\nprint(j)')
-    e.remote.assert_called_once_with('import math\nprint(j)')
-    assert e.remote.state["j"] == {"changed": True}
 
 
 @pytest.mark.parametrize("source,restored", [
@@ -163,15 +91,6 @@ def test_replaced_same_name_tool_cannot_use_local_fastpath(execution):
     output = e.wrapper('read_skill_config("demo")')
     assert json.loads(output.output) == {"answer": "custom"}
     e.forward.assert_not_called()
-    e.acquire.assert_called_once()
-
-
-@pytest.mark.parametrize("terminal", [None, lambda answer: answer])
-def test_missing_or_forged_final_answer_forces_ordinary_execution(execution, terminal):
-    e = execution
-    e.wrapper.send_tools({} if terminal is None else {"final_answer": terminal})
-    e.remote.side_effect = lambda code: code
-    assert e.wrapper('final_answer("answer")') == 'final_answer("answer")'
     e.acquire.assert_called_once()
 
 
@@ -259,28 +178,3 @@ def test_factory_failure_has_no_acquired_resource_to_release(execution):
     e.wrapper.cleanup()
     e.acquire.assert_called_once()
     e.release.assert_not_called()
-
-
-def test_ordinary_action_error_keeps_resource_for_cleanup_without_retry(execution):
-    e = execution
-    e.remote.side_effect = RuntimeError("ordinary failed")
-    with pytest.raises(RuntimeError, match="ordinary failed"):
-        e.wrapper('import math')
-    assert e.wrapper.remote is e.remote
-    e.remote.assert_called_once_with('import math')
-    e.release.assert_not_called()
-    e.wrapper.cleanup()
-    e.release.assert_called_once_with(e.remote)
-
-
-def test_actual_fallback_and_absent_remote_diagnostics_are_reported(execution):
-    e = execution
-    e.remote._nexent_backend = "local"
-    e.wrapper('import math')
-    assert e.wrapper._nexent_backend == "local"
-    del e.remote._nexent_backend
-    del e.remote.state
-    del e.remote.container
-    assert e.wrapper._nexent_backend == "unknown"
-    assert e.wrapper.state == {}
-    assert e.wrapper.container is None

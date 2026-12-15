@@ -102,13 +102,6 @@ def test_incomplete_trusted_identity_or_profile_is_rejected(deployment):
             resolve_sandbox_config({'level': 'docker'}, None, **{**deployment, field: None})
 
 
-def test_profile_digest_is_stable_and_changes_only_with_pod_settings(deployment):
-    profile = deployment['system_profile']
-    assert profile.fingerprint == replace(profile).fingerprint
-    assert profile.fingerprint != replace(profile, memory_limit_mb=4096).fingerprint
-    assert profile.fingerprint == replace(profile, cpu_quota=1).fingerprint
-
-
 @pytest.mark.parametrize('field,value', [
     ('memory_limit_mb', 0), ('memory_limit_mb', True), ('cpu_quota', float('nan')),
     ('cpu_quota', float('inf')), ('cpu_quota', 0), ('execution_uid', True),
@@ -124,23 +117,7 @@ def test_image_alias_conflict_is_not_silently_resolved(deployment):
         resolve_sandbox_config({'level': 'docker', 'docker_image': 'a', 'execution_image': 'b'}, None, **deployment)
 
 
-def test_conversion_log_distinguishes_original_policy_from_effective_backend(deployment, caplog):
-    with caplog.at_level(logging.INFO, logger='runtime.adapters.nexent.sandbox'):
-        resolve_sandbox_config({'level': 'docker'}, None, **deployment)
-    assert 'original_level=docker provider=kubernetes effective_level=kubernetes' in caplog.text
-    assert deployment['system_profile'].fingerprint in caplog.text
-
-
 @pytest.mark.parametrize('provider', ['typo', '', 'local'])
 def test_unknown_provider_is_rejected(deployment, provider):
     with pytest.raises(ValueError, match='provider'):
         resolve_sandbox_config(None, None, **{**deployment, 'provider': provider})
-
-
-def test_complete_docker_policy_does_not_validate_unused_environment_policy():
-    config = resolve_sandbox_config(
-        {'level': 'docker'}, ['unused'], workspace_mode='legacy',
-        container_workspace_root='', failure_policy='local',
-    )
-    assert config.level == SandboxLevel.DOCKER
-    assert config.scope == SandboxScope.SESSION

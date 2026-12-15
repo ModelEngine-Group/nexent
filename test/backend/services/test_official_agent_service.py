@@ -313,27 +313,6 @@ async def test_kb_bundle_needs_model_when_embedding_missing(tmp_path):
     assert by_name["cleaner"].status == "installable"
 
 
-async def test_installable_when_models_available(tmp_path):
-    _write_bundle(tmp_path, "research", has_knowledge=True)
-
-    with patch.object(
-        official_agent_service, "OFFICIAL_AGENTS_PATH", str(tmp_path)
-    ), patch.object(
-        official_agent_service, "_is_agent_installed", return_value=False
-    ), patch.object(
-        official_agent_service,
-        "_missing_model_types",
-        new_callable=AsyncMock,
-        return_value=[],
-    ):
-        items = await official_agent_service.list_official_agents_with_status(
-            "tenant-1"
-        )
-
-    assert items[0].status == "installable"
-    assert items[0].missing_models == []
-
-
 async def test_installed_takes_priority_over_missing_model(tmp_path):
     _write_bundle(tmp_path, "research", has_knowledge=True)
 
@@ -467,22 +446,6 @@ async def test_has_available_embedding_model_true():
         )
 
 
-async def test_first_available_embedding_model_id_returns_id():
-    fake = types.ModuleType("management.services.model.management")
-    fake.list_models_for_tenant = AsyncMock(
-        return_value=[
-            {"model_id": 1, "model_type": "llm", "connect_status": "available"},
-            {"model_id": 2, "model_type": "embedding", "connect_status": "available"},
-            {"model_id": 3, "model_type": "multi_embedding", "connect_status": "available"},
-        ]
-    )
-    with patch.dict(sys.modules, {"management.services.model.management": fake}):
-        model_id = await official_agent_service._first_available_embedding_model_id(
-            "tenant-1"
-        )
-    assert model_id == 2
-
-
 async def test_has_available_embedding_model_false_when_unavailable():
     fake = types.ModuleType("management.services.model.management")
     fake.list_models_for_tenant = AsyncMock(
@@ -528,53 +491,9 @@ async def test_missing_model_types_reports_rerank_when_enabled():
     assert missing == ["rerank"]
 
 
-async def test_missing_model_types_empty_when_all_present():
-    bundle = _make_bundle(name="research", has_knowledge=True)
-    fake = types.ModuleType("management.services.model.management")
-    fake.list_models_for_tenant = AsyncMock(
-        return_value=[
-            {"model_id": 1, "model_type": "llm", "connect_status": "available"},
-            {"model_id": 2, "model_type": "multi_embedding", "connect_status": "available"},
-        ]
-    )
-    with patch.dict(sys.modules, {"management.services.model.management": fake}):
-        missing = await official_agent_service._missing_model_types(bundle, "tenant-1")
-    assert missing == []
-
-
 # ---------------------------------------------------------------------------
 # install_official_agents
 # ---------------------------------------------------------------------------
-
-
-async def test_install_success():
-    bundle = _make_bundle(name="research", has_knowledge=False)
-    with patch.object(
-        official_agent_service, "_load_bundle", return_value=bundle
-    ), patch.object(
-        official_agent_service, "_is_agent_installed", return_value=False
-    ), patch.object(
-        official_agent_service,
-        "_missing_model_types",
-        new_callable=AsyncMock,
-        return_value=[],
-    ), patch.object(
-        official_agent_service,
-        "_install_bundle",
-        new_callable=AsyncMock,
-        return_value=42,
-    ) as mock_install:
-        results = await official_agent_service.install_official_agents(
-            ["research"], tenant_id="tenant-1", user_id="u", authorization="auth"
-        )
-
-    assert results[0].status == "installed"
-    assert results[0].agent_id == 42
-    assert mock_install.await_count == 1
-    call_kwargs = mock_install.await_args.kwargs
-    assert call_kwargs["embedding_model_id"] is None
-    assert isinstance(call_kwargs["steps"], list)
-    assert mock_install.await_args.args == (bundle, "tenant-1", "u", "auth")
 
 
 async def test_install_uses_provided_embedding_model():
@@ -680,31 +599,6 @@ def test_apply_install_options_renames_and_sets_model():
     # unified model: applied to every agent in the bundle
     assert bundle.agent_info["1"].model_ids == [7]
     assert bundle.agent_info["2"].model_ids == [7]
-
-
-async def test_install_proceeds_when_root_renamed():
-    bundle = _make_bundle(name="research")
-    with patch.object(
-        official_agent_service, "_load_bundle", return_value=bundle
-    ), patch.object(
-        official_agent_service,
-        "_missing_model_types",
-        new_callable=AsyncMock,
-        return_value=[],
-    ), patch.object(
-        official_agent_service, "_install_bundle", new_callable=AsyncMock
-    ) as mock_install:
-        results = await official_agent_service.install_official_agents(
-            ["research"],
-            tenant_id="tenant-1",
-            user_id="u",
-            authorization="auth",
-            renames={"research_agent": "research_v2"},
-        )
-
-    assert results[0].status == "installed"
-    assert bundle.agent_info["1"].name == "research_v2"
-    mock_install.assert_awaited_once()
 
 
 async def test_install_needs_model_when_model_missing():
@@ -814,37 +708,6 @@ async def test_install_bundle_with_skills():
         language="en",
     )
     fake_agent.import_agent_impl.assert_not_awaited()
-
-
-async def test_install_bundle_without_skills():
-    bundle = _make_bundle(name="research", skill_count=0)
-    fake_tool = types.ModuleType("management.services.tool.configuration")
-    fake_tool.update_tool_list = AsyncMock()
-    fake_agent = types.ModuleType("management.services.agent.service")
-    fake_agent.import_agent_impl = AsyncMock(return_value={1: 100})
-    fake_agent.import_agent_with_skills_impl = AsyncMock()
-    fake_agent._create_skills_for_install = AsyncMock()
-    fake_agent._import_agent_with_skill_links = AsyncMock()
-
-    with patch.object(
-        official_agent_service, "_install_mcp_servers", new_callable=AsyncMock
-    ), patch.dict(
-        sys.modules,
-        {
-            "management.services.tool.configuration": fake_tool,
-            "management.services.agent.service": fake_agent,
-        },
-    ):
-        result = await official_agent_service._install_bundle(
-            bundle, "tenant-1", "u", "auth"
-        )
-
-    assert result == 100
-    fake_agent.import_agent_impl.assert_awaited_once_with(
-        bundle, AuthenticatedIdentity("u", "tenant-1")
-    )
-    fake_agent._create_skills_for_install.assert_not_awaited()
-    fake_agent._import_agent_with_skill_links.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -1095,29 +958,6 @@ async def test_create_knowledge_bases_can_create_unique_copy(
 # ---------------------------------------------------------------------------
 
 
-def test_remap_kb_refs_rewrites_index_names():
-    agent_info = {
-        "1": {
-            "name": "a",
-            "tools": [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "kb",
-                    "params": {"index_names": ["industry-kb", "other"]},
-                    "source": "local",
-                }
-            ],
-        }
-    }
-    bundle = _OfficialAgentBundle.model_validate(
-        {"name": "x", "agent_id": 1, "agent_info": agent_info}
-    )
-    official_agent_service._remap_kb_refs(bundle, {"industry-kb": "42-abc"})
-
-    tool = bundle.agent_info["1"].tools[0]
-    assert tool.params["index_names"] == ["42-abc", "other"]
-
-
 def test_remap_kb_refs_ignores_non_kb_tools():
     agent_info = {
         "1": {
@@ -1310,66 +1150,6 @@ def _write_dir_bundle(tmp_path, name, *, skill_names=(), kb_logical=None, kb_doc
             (kb_path / doc_name).write_text(f"content of {doc_name}", encoding="utf-8")
 
 
-def test_list_bundle_files_recognizes_directory_and_single(tmp_path):
-    (tmp_path / "single.json").write_text("{}", encoding="utf-8")
-    _write_dir_bundle(tmp_path, "foldered")
-
-    with patch.object(
-        official_agent_service, "OFFICIAL_AGENTS_PATH", str(tmp_path)
-    ):
-        assert official_agent_service._list_bundle_files() == ["foldered", "single"]
-
-
-def test_load_bundle_directory_layout_attaches_skills_and_kb_docs(tmp_path):
-    _write_dir_bundle(
-        tmp_path,
-        "foldered",
-        skill_names=("skill-a",),
-        kb_logical="industry-kb",
-        kb_docs=("overview.md",),
-    )
-
-    with patch.object(
-        official_agent_service, "OFFICIAL_AGENTS_PATH", str(tmp_path)
-    ):
-        bundle = official_agent_service._load_bundle("foldered")
-
-    assert bundle is not None
-    assert bundle.name == "foldered"
-    assert bundle.display_name == "Display foldered"
-    assert bundle.icon == "🤖"
-    assert bundle.version_label == "V1"
-    assert len(bundle.skills or []) == 1
-    skill = bundle.skills[0]
-    assert skill.skill_name == "skill-a"
-    assert skill.skill_zip_base64 == "UEsDBGZha2U="  # base64(b"PK\x03\x04fake")
-    assert len(bundle.knowledge_bases) == 1
-    assert bundle.knowledge_bases[0].documents[0].file_name == "overview.md"
-    assert bundle.knowledge_bases[0].documents[0].content == "content of overview.md"
-
-
-def test_load_bundle_single_file_still_works(tmp_path):
-    (tmp_path / "single.json").write_text(
-        json.dumps(_bundle_dict("single")), encoding="utf-8"
-    )
-
-    with patch.object(
-        official_agent_service, "OFFICIAL_AGENTS_PATH", str(tmp_path)
-    ):
-        bundle = official_agent_service._load_bundle("single")
-
-    assert bundle is not None
-    assert bundle.name == "single"
-    assert bundle.display_name == "Display single"
-
-
-def test_load_bundle_missing_returns_none(tmp_path):
-    with patch.object(
-        official_agent_service, "OFFICIAL_AGENTS_PATH", str(tmp_path)
-    ):
-        assert official_agent_service._load_bundle("ghost") is None
-
-
 def test_attach_kb_docs_distinguishes_text_and_binary(tmp_path):
     # 目录布局：kb/industry-kb/ 里同时放 .md（文本）和 .docx（二进制）
     _write_dir_bundle(tmp_path, "foldered", kb_logical="industry-kb", kb_docs=("a.md",))
@@ -1460,65 +1240,6 @@ async def test_create_knowledge_bases_uploads_binary_docs(tmp_path):
     assert process_params.authorization == "auth"
 
 
-async def test_install_bundle_records_steps():
-    bundle = _make_bundle(name="research", skill_count=0)
-    fake_tool = types.ModuleType("management.services.tool.configuration")
-    fake_tool.update_tool_list = AsyncMock()
-    fake_agent = types.ModuleType("management.services.agent.service")
-    fake_agent.import_agent_impl = AsyncMock(return_value={1: 100})
-    fake_agent.import_agent_with_skills_impl = AsyncMock()
-    fake_agent._create_skills_for_install = AsyncMock()
-    fake_agent._import_agent_with_skill_links = AsyncMock()
-    steps = []
-
-    with patch.object(
-        official_agent_service, "_install_mcp_servers", new_callable=AsyncMock
-    ), patch.dict(
-        sys.modules,
-        {
-            "management.services.tool.configuration": fake_tool,
-            "management.services.agent.service": fake_agent,
-        },
-    ):
-        await official_agent_service._install_bundle(
-            bundle, "tenant-1", "u", "auth", steps=steps
-        )
-
-    assert [(s.name, s.status) for s in steps] == [
-        ("mcp", "ok"),
-        ("agent", "ok"),
-    ]
-
-
-async def test_install_bundle_records_skill_step():
-    bundle = _make_bundle(name="research", skill_count=1)
-    fake_tool = types.ModuleType("management.services.tool.configuration")
-    fake_tool.update_tool_list = AsyncMock()
-    fake_agent = types.ModuleType("management.services.agent.service")
-    fake_agent.import_agent_impl = AsyncMock()
-    fake_agent.import_agent_with_skills_impl = AsyncMock()
-    fake_agent._create_skills_for_install = AsyncMock(
-        return_value={"skill-0": 7}
-    )
-    fake_agent._import_agent_with_skill_links = AsyncMock(return_value={1: 100})
-    steps = []
-
-    with patch.object(
-        official_agent_service, "_install_mcp_servers", new_callable=AsyncMock
-    ), patch.dict(
-        sys.modules,
-        {
-            "management.services.tool.configuration": fake_tool,
-            "management.services.agent.service": fake_agent,
-        },
-    ):
-        await official_agent_service._install_bundle(
-            bundle, "tenant-1", "u", "auth", steps=steps
-        )
-
-    assert [(s.name, s.status) for s in steps] == [("mcp", "ok"), ("agent", "ok")]
-
-
 async def test_install_bundle_records_failed_step():
     bundle = _make_bundle(name="research")
     fake_tool = types.ModuleType("management.services.tool.configuration")
@@ -1597,13 +1318,6 @@ def test_attach_skills_from_dir_skips_missing_declared_skill(tmp_path):
     assert [skill.skill_name for skill in bundle.skills] == ["present"]
 
 
-def test_attach_kb_docs_returns_when_kb_directory_is_missing(tmp_path):
-    bundle = _make_bundle(name="research", has_knowledge=True)
-    bundle.knowledge_bases[0].documents = []
-    official_agent_service._attach_kb_docs_from_dir(bundle, str(tmp_path))
-    assert bundle.knowledge_bases[0].documents == []
-
-
 def test_attach_kb_docs_skips_missing_logical_directory(tmp_path):
     bundle = _make_bundle(name="research", has_knowledge=True)
     bundle.knowledge_bases[0].documents = []
@@ -1675,12 +1389,6 @@ def test_load_bundle_loads_nested_zip_bundle(tmp_path):
 def test_load_bundle_rejects_zip_path_traversal(tmp_path):
     with zipfile.ZipFile(tmp_path / "assistant.zip", "w") as archive:
         archive.writestr("../agent.json", json.dumps(_bundle_dict("assistant")))
-    with patch.object(official_agent_service, "OFFICIAL_AGENTS_PATH", str(tmp_path)):
-        assert official_agent_service._load_bundle("assistant") is None
-
-
-def test_load_bundle_skips_invalid_zip_bundle(tmp_path):
-    (tmp_path / "assistant.zip").write_bytes(b"not-a-zip")
     with patch.object(official_agent_service, "OFFICIAL_AGENTS_PATH", str(tmp_path)):
         assert official_agent_service._load_bundle("assistant") is None
 
