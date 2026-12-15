@@ -42,6 +42,7 @@ from infrastructure.agent_tool_config import STORE_MEMORY_TOOL, build_store_memo
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.memory_io import memory_deadline, optional_memory_io, remaining_time
 from infrastructure.rdb.memory_prompt import (
+    read_active_agent_memory_ids,
     read_prompt_memory_hits,
     read_prompt_memory_settings,
     record_prompt_memory_hits,
@@ -102,10 +103,14 @@ async def _vector_search(request: MemorySearchRequest, actor: ServicePrincipal, 
         return None
 
     def lookup():
+        eligible_ids = read_active_agent_memory_ids(request)
+        remaining = remaining_time(deadline)
+        if not eligible_ids or remaining <= 0:
+            return []
         hits = service.index_service.search_similar(
             index_name=model.get_index_name(), embedding=vector, tenant_id=request.tenant_id, user_id=request.user_id,
             agent_id=request.agent_id, conversation_id=request.conversation_id, top_k=request.top_k,
-            request_timeout=remaining_time(deadline),
+            eligible_ids=eligible_ids, request_timeout=remaining,
         )
         return _authorized_search_results(request, hits)
 

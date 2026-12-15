@@ -4,9 +4,9 @@ change:
   change_type: bugfix
   bug_id: BUG-MEMORY-RECORD-LIFECYCLE
   title: Enforce Agent memory status across vector search
-  description: Synchronize status metadata and verify indexed candidates against the current database record.
+  description: Synchronize status metadata and apply database eligibility before ranking and again after retrieval.
   observed_behavior: Memory search can return disabled or deleted records still present in Elasticsearch.
-  expected_behavior: Search returns current active records in scope despite stale index hits. A later write may create a new record for the same content.
+  expected_behavior: Only current active records in scope are eligible for Top K despite stale index state. A later write may create a new record for the same content.
   escaped_stage: D3
   coverage_gap:
     type: missing_assertion
@@ -19,12 +19,13 @@ change:
     retired: []
   affected_cases:
     existing: [API-120, API-121, AGT-051]
-    added: [MEM-RECORD-D3-001]
+    added: [MEM-RECORD-D3-001, MEM-RECORD-D3-002]
     modified: []
     retired: []
   traditional_ut:
     decision: strengthen
     behaviors:
+    - Apply the active record IDs as an Elasticsearch prefilter.
     - Discard stale hits when PostgreSQL does not confirm an active, scoped memory.
     - Synchronize status-only edits without embedding the content again.
     - Use the new status when a content and status edit rebuilds the document.

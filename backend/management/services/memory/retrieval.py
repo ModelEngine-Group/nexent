@@ -26,7 +26,7 @@ from nexent.memory.models import MemoryLayer, MemorySearchRequest, MemorySearchR
 from nexent.memory.policy import MemoryRetrievalPolicy
 
 from management.db.memory import long_term as memory_long_term_db
-from infrastructure.rdb.memory_prompt import read_prompt_memory_hits
+from infrastructure.rdb.memory_prompt import read_active_agent_memory_ids, read_prompt_memory_hits
 from management.db.memory import retrieval_hit as memory_retrieval_hit_db
 from management.services.memory.index import (
     MemoryIndexService,
@@ -265,6 +265,14 @@ class MemoryRetrievalService:
         search_options = {}
         if deadline is not None:
             from infrastructure.memory_io import remaining_time
+            if remaining_time(deadline) <= 0:
+                return []
+
+        eligible_ids = read_active_agent_memory_ids(request, allow_any_agent=True)
+        if not eligible_ids:
+            return []
+
+        if deadline is not None:
             remaining = remaining_time(deadline)
             if remaining <= 0:
                 return []
@@ -276,6 +284,7 @@ class MemoryRetrievalService:
             user_id=request.user_id,
             agent_id=request.agent_id,
             conversation_id=request.conversation_id,
+            eligible_ids=eligible_ids,
             top_k=top_k,
             hybrid=getattr(request, "hybrid", False),
             query_text=request.query if getattr(request, "hybrid", False) else None,

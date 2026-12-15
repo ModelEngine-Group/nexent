@@ -1,5 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 from contracts.agentos import (
     AgentResource,
@@ -82,3 +85,34 @@ async def test_snapshot_binds_memory_to_authorized_agent_versions_only(mocker):
     assert contextual["tool:store_memory"]["type"] == "tool"
     assert enriched.resource.subagents == [child]
     assert snapshot.resource.tools == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("eligible_ids", [[], [7]])
+async def test_runtime_prefilters_vector_search_to_eligible_ids(mocker, eligible_ids):
+    request = MemorySearchRequest(
+        query="question", tenant_id="tenant", user_id="actor", agent_id="7", top_k=1,
+    )
+    model = MagicMock()
+    store = SimpleNamespace(embed_text=AsyncMock(return_value=[1.0]), index_service=MagicMock())
+
+    async def optional(name, fn, *args, deadline):
+        if name == "prompt-memory-embedding-binding":
+            return model
+        return fn(*args)
+
+    mocker.patch.object(preparation, "optional_memory_io", side_effect=optional)
+    mocker.patch.object(preparation, "remaining_time", return_value=0.5)
+    mocker.patch.object(preparation, "get_memory_store_service", return_value=store)
+    eligible = mocker.patch.object(preparation, "read_active_agent_memory_ids", return_value=eligible_ids)
+    authorize = mocker.patch.object(preparation, "_authorized_search_results", return_value=[])
+
+    assert await preparation._vector_search(request, ACTOR, 10.0) == []
+    eligible.assert_called_once_with(request)
+    if eligible_ids:
+        assert store.index_service.search_similar.call_args.kwargs["eligible_ids"] == eligible_ids
+        assert store.index_service.search_similar.call_args.kwargs["request_timeout"] == 0.5
+        authorize.assert_called_once_with(request, store.index_service.search_similar.return_value)
+    else:
+        store.index_service.search_similar.assert_not_called()
+        authorize.assert_not_called()

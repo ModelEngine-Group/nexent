@@ -62,21 +62,35 @@ def read_prompt_memory_settings(
         return PromptMemorySettings([items[scope] for scope in ("tenant", "user") if scope in items], top_k)
 
 
+def _active_agent_memory_query(request: MemorySearchRequest, allow_any_agent: bool):
+    row = MemoryRecord
+    query = select(row).where(
+        row.tenant_id == request.tenant_id, row.user_id == request.user_id,
+        row.layer == "agent", row.memory_type == "short_term",
+        row.status == "active", row.delete_flag == "N",
+    )
+    if request.agent_id is not None or not allow_any_agent:
+        query = query.where(row.agent_id == request.agent_id)
+    return query
+
+
+def read_active_agent_memory_ids(
+    request: MemorySearchRequest, *, allow_any_agent: bool = False,
+) -> list[int]:
+    """Read eligible IDs so vector ranking cannot be crowded out by stale documents."""
+    query = _active_agent_memory_query(request, allow_any_agent).with_only_columns(MemoryRecord.memory_id)
+    with get_db_session() as session:
+        return list(session.scalars(query).all())
+
+
 def read_prompt_memory_hits(
     request: MemorySearchRequest, ids: list[int], *, allow_any_agent: bool = False,
 ) -> dict[int, dict]:
     """Recheck current ownership and status of vector hits against PostgreSQL."""
     if not ids:
         return {}
-    row = MemoryRecord
+    query = _active_agent_memory_query(request, allow_any_agent).where(MemoryRecord.memory_id.in_(ids))
     with get_db_session() as session:
-        query = select(row).where(
-            row.memory_id.in_(ids), row.tenant_id == request.tenant_id, row.user_id == request.user_id,
-            row.layer == "agent", row.memory_type == "short_term",
-            row.status == "active", row.delete_flag == "N",
-        )
-        if request.agent_id is not None or not allow_any_agent:
-            query = query.where(row.agent_id == request.agent_id)
         records = session.scalars(query).all()
         return {record.memory_id: {
             "content": record.content,

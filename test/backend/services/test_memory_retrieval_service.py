@@ -162,6 +162,7 @@ sys.modules["management.services.memory.records"] = memory_record_service_mod
 
 
 sys.modules["infrastructure.rdb.memory_prompt"] = types.SimpleNamespace(
+    read_active_agent_memory_ids=MagicMock(return_value=[1]),
     read_prompt_memory_hits=MagicMock(),
 )
 
@@ -211,6 +212,9 @@ def fake_index_service():
 
 @pytest.fixture
 def service(fake_record_service, fake_index_service, monkeypatch):
+    monkeypatch.setattr(
+        memory_retrieval_service, "read_active_agent_memory_ids", MagicMock(return_value=[1, 3, 4]),
+    )
     monkeypatch.setattr(memory_retrieval_service, "read_prompt_memory_hits", MagicMock(
         return_value={
             1: {"content": "Agent memory", "status": "active", "memory_type": "short_term", "concept_tags": []},
@@ -439,6 +443,8 @@ def test_vector_search_filters_stale_hits_and_uses_current_records(service):
         request=request, layer="agent", top_k=5, embedding_model_info=model_info
     )
 
+    assert service.index_service.search_similar.call_args.kwargs["eligible_ids"] == [1, 3, 4]
+    memory_retrieval_service.read_active_agent_memory_ids.assert_called_once_with(request, allow_any_agent=True)
     assert [result.memory_id for result in results] == [4]
     assert results[0].content == "Latest content"
     assert results[0].layer == memory_retrieval_service.MemoryLayer.AGENT
@@ -469,6 +475,18 @@ def test_vector_search_drops_all_hits_if_the_database_has_no_current_record(serv
     memory_retrieval_service.read_prompt_memory_hits.assert_called_once_with(
         request, [1], allow_any_agent=True,
     )
+
+
+def test_vector_search_skips_es_when_no_records_are_eligible(service):
+    memory_retrieval_service.read_active_agent_memory_ids.return_value = []
+    request = memory_retrieval_service.MemorySearchRequest(
+        tenant_id="tn", user_id="u1", embedding=[0.1], agent_id=None,
+    )
+    model_info = MagicMock(get_index_name=MagicMock(return_value="index"))
+
+    assert service._vector_search(request=request, layer="agent", top_k=1, embedding_model_info=model_info) == []
+    service.index_service.search_similar.assert_not_called()
+    memory_retrieval_service.read_prompt_memory_hits.assert_not_called()
 
 
 def test_vector_search_hybrid_reuses_the_query_embedding(service, monkeypatch):
