@@ -447,12 +447,19 @@ export class UploadCenterStore {
       }));
 
     try {
+      const startedAt = performance.now();
       const result = await transport.uploadBatch(
         batchFiles,
         job.context,
         context,
         controller.signal,
-        (loaded, total) => this.updateBatchProgress(batchId, loaded, total)
+        (loaded, total) =>
+          this.updateBatchProgress(
+            batchId,
+            loaded,
+            total,
+            performance.now() - startedAt
+          )
       );
       this.applyBatchResult(batchId, result, mode);
     } catch (error) {
@@ -501,17 +508,24 @@ export class UploadCenterStore {
   private updateBatchProgress(
     batchId: string,
     loadedBytes: number,
-    totalBytes: number
+    totalBytes: number,
+    elapsedMs: number
   ): void {
     const batch = this.snapshot.batches[batchId];
-    if (!batch) return;
-    this.updateBatch(batchId, (current) => ({
-      ...current,
-      loadedBytes,
-      totalBytes: totalBytes > 0 ? totalBytes : current.totalBytes,
-    }));
+    if (batch?.status !== "uploading") return;
+    const total = totalBytes > 0 ? totalBytes : batch.totalBytes;
+    const loaded = Math.min(total, Math.max(batch.loadedBytes, loadedBytes));
+    this.updateBatch(batchId, {
+      loadedBytes: loaded,
+      totalBytes: total,
+      bytesPerSecond: elapsedMs >= 3000 ? (loaded * 1000) / elapsedMs : 0,
+    });
+    // Never throttle the transition to waiting for the server.
     const now = Date.now();
-    if (now - this.lastProgressNotify >= PROGRESS_NOTIFY_INTERVAL_MS) {
+    if (
+      loaded === total ||
+      now - this.lastProgressNotify >= PROGRESS_NOTIFY_INTERVAL_MS
+    ) {
       this.lastProgressNotify = now;
       this.notify();
     }

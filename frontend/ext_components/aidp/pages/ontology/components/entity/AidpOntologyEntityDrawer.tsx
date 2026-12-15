@@ -4,7 +4,6 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
 import {
   App,
   Button,
@@ -24,11 +23,9 @@ import {
 } from "@ant-design/icons";
 import type { Dayjs } from "dayjs";
 
-import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import {
   aidpRelationId,
   aidpRelationLinkId,
-  aidpRelationName,
 } from "@/ext_components/aidp/shared/utils/aidpRelationDisplay";
 import { parseAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
@@ -50,6 +47,7 @@ import type {
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
 import AidpOntologyFieldLabel from "@/ext_components/aidp/shared/components/AidpOntologyFieldLabel";
 import drawerStyles from "@/ext_components/aidp/shared/styles/AidpOntologyDrawer.module.css";
+import AidpEntityRelationSelect from "./AidpEntityRelationSelect";
 import styles from "./AidpOntologyEntityDrawer.module.css";
 
 interface AidpOntologyEntityDrawerProps {
@@ -247,26 +245,14 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [form] = Form.useForm<EntityFormValues>();
-  const scope = useAidpQueryScope();
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
-  const [relationSearch, setRelationSearch] = useState("");
-  const [relationKeyword, setRelationKeyword] = useState("");
   const [apiNameTouched, setApiNameTouched] = useState(!!entity);
   const editing = !!entity;
 
   const kind = (Form.useWatch("kind", form) as "entity" | "type") ?? "entity";
   const displayName = Form.useWatch("display_name", form) as string | undefined;
-  const assignedTypeId = entity?.type_id ?? undefined;
-
-  useEffect(() => {
-    const timer = window.setTimeout(
-      () => setRelationKeyword(relationSearch.trim()),
-      300
-    );
-    return () => window.clearTimeout(timer);
-  }, [relationSearch]);
 
   const handleClose = () => {
     setErrorMessage(null);
@@ -275,66 +261,6 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
     setApiNameTouched(false);
     onClose();
   };
-
-  const allEntitiesQuery = useQuery({
-    queryKey: [
-      ...scope.key,
-      "ontology-entity-options",
-      domainId,
-      relationKeyword,
-    ],
-    queryFn: () =>
-      aidpOntologyService.listEntities(
-        domainId,
-        1,
-        100,
-        relationKeyword || undefined
-      ),
-    enabled: scope.enabled && open,
-    staleTime: 30_000,
-    retry: false,
-  });
-
-  const relationOptions = useMemo(
-    () =>
-      (allEntitiesQuery.data?.value ?? [])
-        .filter(
-          (item) =>
-            item.kind !== "type" &&
-            (item.api_name !== entity?.api_name || item.kind !== entity?.kind)
-        )
-        .map((item) => ({
-          value: aidpRelationId(item.entity_id),
-          label: item.display_name || item.api_name,
-        }))
-        .filter((item) => item.value),
-    [allEntitiesQuery.data?.value, entity?.api_name, entity?.kind]
-  );
-
-  const parentOptions = useMemo(
-    () => relationOptions.filter((option) => option.value !== assignedTypeId),
-    [assignedTypeId, relationOptions]
-  );
-
-  const synonymOptions = useMemo(() => {
-    const options = new Map<string, string>();
-    for (const item of entity?.synonym_entities ?? []) {
-      const value = aidpRelationId(item);
-      if (value) options.set(value, aidpRelationName(item));
-    }
-    for (const item of allEntitiesQuery.data?.value ?? []) {
-      if (item.kind === "type") continue;
-      if (
-        entity?.entity_id &&
-        String(item.entity_id) === String(entity.entity_id)
-      ) {
-        continue;
-      }
-      const value = aidpRelationId(item.entity_id);
-      if (value) options.set(value, item.display_name || item.api_name);
-    }
-    return Array.from(options, ([value, label]) => ({ value, label }));
-  }, [allEntitiesQuery.data?.value, entity]);
 
   const initialParentLinks = useMemo(
     () => buildRelationLinkMap(entity?.parent_entities),
@@ -728,19 +654,12 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
               }
               rules={[relationConflictRule("demo_children")]}
             >
-              <Select
-                mode="multiple"
-                allowClear
+              <AidpEntityRelationSelect
+                domainId={domainId}
+                entity={entity}
+                initialRelations={entity?.parent_entities}
                 maxCount={RELATION_LIMIT.parent}
-                options={parentOptions}
-                filterOption={false}
-                loading={allEntitiesQuery.isLoading}
-                notFoundContent={
-                  allEntitiesQuery.isError
-                    ? t("aidpKnowledge.ontologyEntityLoadFailed")
-                    : undefined
-                }
-                onSearch={setRelationSearch}
+                excludeId={entity?.type_id}
               />
             </Form.Item>
             <Form.Item
@@ -752,19 +671,11 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
                 />
               }
             >
-              <Select
-                mode="multiple"
-                allowClear
+              <AidpEntityRelationSelect
+                domainId={domainId}
+                entity={entity}
+                initialRelations={entity?.synonym_entities}
                 maxCount={RELATION_LIMIT.synonym}
-                options={synonymOptions}
-                filterOption={false}
-                loading={allEntitiesQuery.isLoading}
-                notFoundContent={
-                  allEntitiesQuery.isError
-                    ? t("aidpKnowledge.ontologyEntityLoadFailed")
-                    : undefined
-                }
-                onSearch={setRelationSearch}
               />
             </Form.Item>
             <Form.Item
@@ -777,19 +688,11 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
               }
               rules={[relationConflictRule("demo_parents")]}
             >
-              <Select
-                mode="multiple"
-                allowClear
+              <AidpEntityRelationSelect
+                domainId={domainId}
+                entity={entity}
+                initialRelations={entity?.child_entities}
                 maxCount={RELATION_LIMIT.child}
-                options={relationOptions}
-                filterOption={false}
-                loading={allEntitiesQuery.isLoading}
-                notFoundContent={
-                  allEntitiesQuery.isError
-                    ? t("aidpKnowledge.ontologyEntityLoadFailed")
-                    : undefined
-                }
-                onSearch={setRelationSearch}
               />
             </Form.Item>
           </section>

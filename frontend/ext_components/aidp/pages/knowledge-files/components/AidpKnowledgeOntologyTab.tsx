@@ -17,7 +17,7 @@ import {
 import { ApartmentOutlined, SearchOutlined } from "@ant-design/icons";
 
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
-import { aidpRelationName } from "@/ext_components/aidp/shared/utils/aidpRelationDisplay";
+import AidpRelationTags from "@/ext_components/aidp/shared/components/AidpRelationTags";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
 import type {
@@ -55,10 +55,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
   const pageSize = 10;
 
   useEffect(() => {
-    const timer = window.setTimeout(
-      () => setSearch(searchInput.trim()),
-      300
-    );
+    const timer = window.setTimeout(() => setSearch(searchInput.trim()), 300);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
@@ -145,7 +142,16 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       title: t("aidpKnowledge.ontologyEntityColumnDisplayName"),
       key: "name",
       width: 160,
+      ellipsis: true,
       render: (_value, record) => record.display_name || record.api_name,
+    },
+    {
+      title: t("aidpKnowledge.ontologyEntityApiName"),
+      dataIndex: "api_name",
+      key: "api_name",
+      width: 160,
+      ellipsis: true,
+      render: (value: string) => value || "—",
     },
     {
       title: t("aidpKnowledge.ontologyEntityDescription"),
@@ -158,22 +164,25 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       title: t("aidpKnowledge.ontologyEntityParent"),
       key: "parent",
       width: 140,
-      render: (_value, record) =>
-        (record.parent_entities ?? []).map((item) => aidpRelationName(item)).join("、") || "—",
+      render: (_value, record) => (
+        <AidpRelationTags relations={record.parent_entities} />
+      ),
     },
     {
       title: t("aidpKnowledge.ontologyEntitySynonym"),
       key: "synonym",
       width: 140,
-      render: (_value, record) =>
-        (record.synonym_entities ?? []).map((item) => aidpRelationName(item)).join("、") || "—",
+      render: (_value, record) => (
+        <AidpRelationTags relations={record.synonym_entities} />
+      ),
     },
     {
       title: t("aidpKnowledge.ontologyEntityChild"),
       key: "child",
       width: 140,
-      render: (_value, record) =>
-        (record.child_entities ?? []).map((item) => aidpRelationName(item)).join("、") || "—",
+      render: (_value, record) => (
+        <AidpRelationTags relations={record.child_entities} />
+      ),
     },
   ];
 
@@ -254,10 +263,11 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
           rowKey={(record) => record.entity_id ?? record.api_name}
           size="middle"
           className={tableStyles.table}
+          tableLayout="fixed"
           columns={entityColumns}
           dataSource={entityRows}
           pagination={false}
-          scroll={{ x: 760 }}
+          scroll={{ x: 920 }}
         />
       );
     }
@@ -269,10 +279,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
         size="middle"
         className={tableStyles.table}
         columns={ruleColumns}
-        dataSource={ruleRows.slice(
-          (page - 1) * pageSize,
-          page * pageSize
-        )}
+        dataSource={ruleRows.slice((page - 1) * pageSize, page * pageSize)}
         pagination={false}
         scroll={{ x: 760 }}
       />

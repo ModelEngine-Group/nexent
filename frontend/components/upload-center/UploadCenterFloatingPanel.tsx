@@ -76,11 +76,6 @@ interface DragState {
   moved: boolean;
 }
 
-interface ProgressSample {
-  time: number;
-  bytes: number;
-}
-
 const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
   store,
 }) => {
@@ -95,14 +90,12 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
   const [tab, setTab] = useState<FileTab>("all");
   const [warningDismissed, setWarningDismissed] = useState(false);
   const [finishedDismissed, setFinishedDismissed] = useState(false);
-  const [etaMinutes, setEtaMinutes] = useState<number | null>(null);
   const [expandedPosition, setExpandedPosition] =
     useState<FloatingPosition | null>(null);
   const [collapsedPosition, setCollapsedPosition] =
     useState<FloatingPosition | null>(null);
   const [dragging, setDragging] = useState(false);
   const previousTotalRef = useRef(0);
-  const progressSamplesRef = useRef<ProgressSample[]>([]);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const suppressPillClickRef = useRef(false);
@@ -140,53 +133,15 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
       setWarningDismissed(false);
       setFinishedDismissed(false);
       setMinimized(false);
-      progressSamplesRef.current = [];
-      setEtaMinutes(null);
     } else if (summary.total > previousTotalRef.current) {
       setMinimized(false);
       setTab("all");
       setWarningDismissed(false);
       setFinishedDismissed(false);
-      progressSamplesRef.current = [];
-      setEtaMinutes(null);
     }
     /* eslint-enable react-hooks/set-state-in-effect */
     previousTotalRef.current = summary.total;
   }, [summary.total]);
-
-  useEffect(() => {
-    /* eslint-disable react-hooks/set-state-in-effect -- ETA samples are updated only when progress changes. */
-    if (activeCount === 0) {
-      progressSamplesRef.current = [];
-      setEtaMinutes(null);
-      return;
-    }
-
-    const now = Date.now();
-    const samples = progressSamplesRef.current;
-    samples.push({ time: now, bytes: summary.processedBytes });
-    while (samples.length > 2 && now - samples[0].time > 10_000) {
-      samples.shift();
-    }
-
-    const first = samples[0];
-    const last = samples[samples.length - 1];
-    const elapsedSeconds = (last.time - first.time) / 1000;
-    if (samples.length < 2 || elapsedSeconds < 3) return;
-
-    const bytesPerSecond = (last.bytes - first.bytes) / elapsedSeconds;
-    const remainingBytes = Math.max(
-      0,
-      summary.totalBytes - summary.processedBytes
-    );
-    if (remainingBytes <= 0) {
-      setEtaMinutes(0);
-      return;
-    }
-    if (bytesPerSecond <= 0) return;
-    setEtaMinutes(Math.max(1, Math.ceil(remainingBytes / bytesPerSecond / 60)));
-    /* eslint-enable react-hooks/set-state-in-effect */
-  }, [activeCount, summary.processedBytes, summary.totalBytes]);
 
   const clampPosition = useCallback(
     (left: number, top: number): FloatingPosition => {
@@ -351,14 +306,16 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
     return "";
   };
 
-  const etaText =
-    etaMinutes === null
+  const processing =
+    summary.uploading > 0 &&
+    summary.processingFileIds.size === summary.uploading;
+  const etaText = processing
+    ? t("uploadCenter.processing")
+    : summary.etaMinutes === null
       ? t("uploadCenter.etaCalculating")
-      : etaMinutes <= 0
-        ? t("uploadCenter.etaAlmostDone")
-        : etaMinutes <= 1
-          ? t("uploadCenter.etaLessThanMinute")
-          : t("uploadCenter.etaMinutes", { minutes: etaMinutes });
+      : summary.etaMinutes <= 1
+        ? t("uploadCenter.etaLessThanMinute")
+        : t("uploadCenter.etaMinutes", { minutes: summary.etaMinutes });
   const headline =
     panelState === "active"
       ? t("uploadCenter.importingHeadline", {
@@ -660,7 +617,12 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
               const failed = isFailedStatus(file.status);
               const retryable = file.retryable !== false;
               const error = errorText(file);
-              const statusLabel = t(STATUS_LABEL_KEY[file.status]);
+              const isProcessing = summary.processingFileIds.has(file.id);
+              const statusLabel = t(
+                isProcessing
+                  ? "uploadCenter.processing"
+                  : STATUS_LABEL_KEY[file.status]
+              );
               return (
                 <div className={styles.fileRow} key={file.id}>
                   <UploadFileIcon />
@@ -680,7 +642,9 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
                         {error}
                       </div>
                     )}
-                    <span className={styles.srOnly}>{statusLabel}</span>
+                    {!isProcessing && (
+                      <span className={styles.srOnly}>{statusLabel}</span>
+                    )}
                   </div>
                   <div className={styles.fileAction}>
                     {failed ? (
@@ -708,6 +672,10 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
                           <ReloadOutlined />
                         </button>
                       </>
+                    ) : isProcessing ? (
+                      <span className="text-sm" role="status">
+                        {statusLabel}
+                      </span>
                     ) : file.status === "uploading" ? (
                       <span
                         className={styles.spinner}

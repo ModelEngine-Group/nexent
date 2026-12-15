@@ -125,12 +125,7 @@ export const statusCode = (
     : null;
 };
 
-/**
- * Status presentation for the upload-task history tab.
- *
- * Kept separate from the folder-tree contract below: the history view still
- * uses its older 1–6 vocabulary, where 4 means queued.
- */
+/** Rows and filters share the upload history vocabulary. */
 export interface AidpDocumentStatusMeta {
   code: number;
   labelKey: string | null;
@@ -145,15 +140,15 @@ const DOCUMENT_STATUS_META: Record<
     labelKey: "aidpKnowledge.fileStatusNothingToDo",
     dotClass: "bg-gray-400",
   },
-  1: { labelKey: "aidpKnowledge.fileStatusIngested", dotClass: "bg-green-500" },
+  1: { labelKey: "aidpKnowledge.taskSuccess", dotClass: "bg-green-500" },
   2: {
-    labelKey: "aidpKnowledge.fileStatusExtracting",
+    labelKey: "aidpKnowledge.taskExtracting",
     dotClass: "bg-blue-500",
   },
-  3: { labelKey: "aidpKnowledge.fileStatusFailed", dotClass: "bg-red-500" },
+  3: { labelKey: "aidpKnowledge.taskFailed", dotClass: "bg-red-500" },
   4: { labelKey: "aidpKnowledge.fileStatusUploading", dotClass: "bg-gray-400" },
   5: {
-    labelKey: "aidpKnowledge.fileStatusGraphFailed",
+    labelKey: "aidpKnowledge.taskGraphFailed",
     dotClass: "bg-orange-500",
   },
   6: { labelKey: "aidpKnowledge.fileStatusRemoving", dotClass: "bg-gray-400" },
@@ -162,6 +157,12 @@ const DOCUMENT_STATUS_META: Record<
     dotClass: "bg-red-500",
   },
 };
+
+// The history API accepts 1–5 as filters. Zero means all tasks.
+export const TASK_STATUS_FILTERS = ([1, 2, 3, 4, 5] as const).map((value) => ({
+  value,
+  labelKey: DOCUMENT_STATUS_META[value].labelKey,
+}));
 
 export const documentStatusMeta = (
   status: AidpDocumentItem["status"]

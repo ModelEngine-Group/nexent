@@ -95,6 +95,8 @@ export interface UploadCenterSummary {
   active: number;
   totalBytes: number;
   processedBytes: number;
+  processingFileIds: Set<string>;
+  etaMinutes: number | null;
   percent: number;
   canClose: boolean;
 }
@@ -116,6 +118,8 @@ export const summarizeUploadFiles = (
     active: 0,
     totalBytes: 0,
     processedBytes: 0,
+    processingFileIds: new Set(),
+    etaMinutes: null,
     percent: 0,
     canClose: true,
   };
@@ -157,13 +161,23 @@ export const summarizeUploadFiles = (
     }
   }
 
+  let bytesPerSecond = 0;
   for (const batch of Object.values(batches)) {
-    if (batch.status === "uploading") {
-      summary.processedBytes += Math.min(
-        batch.totalBytes,
-        Math.max(0, batch.loadedBytes)
-      );
+    if (batch.status !== "uploading") continue;
+    summary.processedBytes += Math.min(
+      batch.totalBytes,
+      Math.max(0, batch.loadedBytes)
+    );
+    if (batch.loadedBytes >= batch.totalBytes) {
+      for (const id of batch.fileIds) summary.processingFileIds.add(id);
+    } else {
+      bytesPerSecond += batch.bytesPerSecond ?? 0;
     }
+  }
+
+  const remainingBytes = summary.totalBytes - summary.processedBytes;
+  if (bytesPerSecond > 0 && remainingBytes > 0) {
+    summary.etaMinutes = Math.ceil(remainingBytes / bytesPerSecond / 60);
   }
 
   summary.active = summary.queued + summary.uploading;

@@ -26,6 +26,7 @@ import AidpResizableTitle from "@/ext_components/aidp/pages/knowledge-list/AidpR
 import {
   AIDP_DETAIL_PAGE_SIZE,
   TASK_COLUMN_MIN_WIDTHS,
+  TASK_STATUS_FILTERS,
   documentStatusMeta,
   formatDetailDateTime,
   formatFailureTaskDateTime,
@@ -36,7 +37,7 @@ import {
   withResizableHeaders,
 } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpKnowledgeDetailUtils";
 
-type TaskFilter = 0 | 1 | 2 | 3 | 4 | 5;
+type TaskFilter = 0 | (typeof TASK_STATUS_FILTERS)[number]["value"];
 
 interface AidpKnowledgeTasksTabProps {
   knowledgeBaseId: string;
@@ -209,11 +210,10 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
 
   const taskStatusOptions = [
     { value: 0, label: t("aidpKnowledge.taskAll") },
-    { value: 1, label: t("aidpKnowledge.taskSuccess") },
-    { value: 2, label: t("aidpKnowledge.taskExtracting") },
-    { value: 3, label: t("aidpKnowledge.taskFailed") },
-    { value: 4, label: t("aidpKnowledge.taskQueued") },
-    { value: 5, label: t("aidpKnowledge.taskGraphFailed") },
+    ...TASK_STATUS_FILTERS.map(({ value, labelKey }) => ({
+      value,
+      label: t(labelKey),
+    })),
   ];
 
   const baseTaskColumns: ColumnsType<AidpDocumentItem> = [
@@ -383,13 +383,11 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
             loading={loadingTasks}
             onChange={(_pagination, filters) => {
               const selectedStatus = filters.status?.[0];
-              const nextStatus =
-                typeof selectedStatus === "number" &&
-                selectedStatus >= 1 &&
-                selectedStatus <= 5
-                  ? (selectedStatus as TaskFilter)
-                  : 0;
-              setTaskStatus(nextStatus);
+              setTaskStatus(
+                TASK_STATUS_FILTERS.find(
+                  ({ value }) => value === selectedStatus
+                )?.value ?? 0
+              );
               setTaskParams((current) => ({ ...current, page: 1 }));
             }}
             pagination={false}

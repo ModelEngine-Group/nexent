@@ -2,7 +2,7 @@
 
 import React from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   base,
   chooseFiles,
@@ -490,24 +490,65 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     importFiles();
     const files = Array.from(
       { length: 51 },
-      (_, index) => new File(["x"], `file-${index}.txt`),
+      (_, index) => new File(["x".repeat(1024)], `file-${index}.txt`),
     );
     await chooseFiles(files);
-    fireEvent.click(
-      screen.getByRole("button", { name: t("aidpKnowledge.importAction") }),
-    );
-    await waitFor(() => expect(UploadTransport.sent).toHaveLength(1));
-    expect(UploadTransport.sent[0].body.getAll("files")).toHaveLength(50);
-    await act(async () =>
-      UploadTransport.sent[0].complete({
-        summary: { total: 50, success: 50, failed: 0 },
-        success_list: files
-          .slice(0, 50)
-          .map((file) => ({ file_name: file.name })),
-        failed_list: [],
-      }),
-    );
-    await waitFor(() => expect(UploadTransport.sent).toHaveLength(2));
-    expect(UploadTransport.sent[1].body.getAll("files")).toHaveLength(1);
+    const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+    const headline = (processed: number, eta: string) =>
+      t("uploadCenter.importingHeadline", { processed, total: 51, eta });
+    try {
+      fireEvent.click(
+        screen.getByRole("button", { name: t("aidpKnowledge.importAction") }),
+      );
+      await waitFor(() => expect(UploadTransport.sent).toHaveLength(1));
+      const first = UploadTransport.sent[0];
+      expect(first.body.getAll("files")).toHaveLength(50);
+
+      // One fiftieth of the multipart body takes four seconds. There are
+      // 50 KiB left including the next request, or 200 seconds at this rate.
+      clock.mockReturnValue(5000);
+      await act(async () => first.progress(1200, 60000));
+      expect(
+        screen.getByText(headline(0, t("uploadCenter.etaMinutes", { minutes: 4 }))),
+      ).toBeInTheDocument();
+      await act(async () => first.upload.onload?.());
+      expect(
+        screen.getByText(headline(0, t("uploadCenter.processing"))),
+      ).toBeInTheDocument();
+
+      clock.mockReturnValue(125000);
+      await act(async () =>
+        first.complete({
+          summary: { total: 50, success: 50, failed: 0 },
+          success_list: files
+            .slice(0, 50)
+            .map((file) => ({ file_name: file.name })),
+          failed_list: [],
+        }),
+      );
+      await waitFor(() => expect(UploadTransport.sent).toHaveLength(2));
+      const second = UploadTransport.sent[1];
+      expect(second.body.getAll("files")).toHaveLength(1);
+      expect(
+        screen.getByText(headline(50, t("uploadCenter.etaCalculating"))),
+      ).toBeInTheDocument();
+      // The browser can finish the request without a final progress event.
+      await act(async () => second.upload.onload?.());
+      expect(
+        screen.getByText(headline(50, t("uploadCenter.processing"))),
+      ).toBeInTheDocument();
+      await act(async () =>
+        second.complete({
+          summary: { total: 1, success: 1, failed: 0 },
+          success_list: [{ file_name: files[50].name }],
+          failed_list: [],
+        }),
+      );
+      expect(
+        screen.getByText(t("uploadCenter.successHeadline", { success: 51, total: 51 })),
+      ).toBeInTheDocument();
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
