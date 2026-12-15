@@ -1901,7 +1901,7 @@ export default function EvaluationDetailPage() {
             schemas.map((s: any) => {
               const active = activeSchemaIds.includes(s.schema_id);
               const typeLabelMap: Record<string, string> = {
-                classification: t("分类"),
+                classification: t("agentEvaluation.classificationLabel"),
                 boolean: t("agentEvaluation.booleanLabel"),
                 number: t("agentEvaluation.numberLabel"),
                 text: t("agentEvaluation.textLabel"),

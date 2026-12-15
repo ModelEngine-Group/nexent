@@ -978,6 +978,11 @@ class SkillService(SkillArchiveOperations):
                 "files": data.get("files", []),
             }
             self.skill_manager.save_skill(local_skill, tenant_id=tenant_id)
+            self._delete_explicitly_removed_skill_files(
+                local_name,
+                local_dir,
+                data.get("deleted_files") or [],
+            )
             old_name = previous_name.strip()
             if rename and old_name and old_name != local_name:
                 self.skill_manager.delete_skill(old_name, tenant_id=tenant_id)

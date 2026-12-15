@@ -168,6 +168,17 @@ export interface ModelParamsOverrideEntry {
   extra_params?: Record<string, unknown> | null;
 }
 
+export type CollaboratorCandidate = Pick<
+  Agent,
+  | "id"
+  | "name"
+  | "display_name"
+  | "description"
+  | "tags"
+  | "current_version_no"
+  | "version_name"
+>;
+
 export interface Agent {
   id: string;
   name: string;

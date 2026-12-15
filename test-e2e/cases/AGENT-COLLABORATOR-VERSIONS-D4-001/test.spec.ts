@@ -18,7 +18,15 @@ journey(caseId, async (context) => {
   const owned: number[] = [];
   const editors: { id: number; url: string; name: string }[] = [];
   const relationWrites: unknown[] = [];
+  const collaboratorReads: string[] = [];
   page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (
+      path === "/api/agent/published_list" ||
+      path === "/api/agent/collaborator_candidates"
+    ) {
+      collaboratorReads.push(path);
+    }
     if (
       request.method() !== "POST" ||
       new URL(request.url()).pathname !== "/api/agent/update"
@@ -94,7 +102,25 @@ journey(caseId, async (context) => {
           await openEditor(child.url);
           await agents.publishVersion("Initial", "");
         }
+        collaboratorReads.length = 0;
         await openEditor(parent.url);
+        expect(collaboratorReads).toEqual([]);
+        const [candidates] = await Promise.all([
+          page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname === "/api/agent/collaborator_candidates",
+          ),
+          openDrawer(),
+        ]);
+        expect(candidates.ok()).toBe(true);
+        const rows = await candidates.json();
+        expect(rows).toEqual(expect.arrayContaining([
+          expect.objectContaining({ agent_id: first.id, current_version_no: 1 }),
+          expect.objectContaining({ agent_id: second.id, current_version_no: 1 }),
+        ]));
+        for (const row of rows) expect(row).not.toHaveProperty("knowledge_sources");
+        expect(collaboratorReads).toEqual(["/api/agent/collaborator_candidates"]);
+        await draft().getByRole("button", { name: "取消", exact: true }).click();
         await agents.bindInternalCollaborator(first.name);
         await agents.bindInternalCollaborator(second.name);
         await openDrawer();
@@ -177,6 +203,7 @@ journey(caseId, async (context) => {
             [second.id]: 1,
           });
         }
+        expect(collaboratorReads).not.toContain("/api/agent/published_list");
         return "Only the second collaborator changed after confirmation.";
       },
     ],

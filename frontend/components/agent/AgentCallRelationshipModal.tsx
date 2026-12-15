@@ -271,13 +271,13 @@ export default function AgentCallRelationshipModal({
       if (result.success) {
         setRelationshipData(result.data);
       } else {
-        message.error(result.message || "Failed to fetch call relationship");
+        message.error(
+          t(result.message || "agentConfig.agents.callRelationshipFetchFailed")
+        );
       }
     } catch (error) {
       log.error("Failed to fetch Agent call relationship:", error);
-      message.error(
-        "Failed to fetch Agent call relationship, please try again later"
-      );
+      message.error(t("agentConfig.agents.callRelationshipFetchFailed"));
     } finally {
       setLoading(false);
     }

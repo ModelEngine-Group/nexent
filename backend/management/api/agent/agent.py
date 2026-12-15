@@ -72,6 +72,7 @@ from management.services.agent.versions import (
     compare_versions_impl,
     get_published_agent_for_chat,
     list_published_agents_impl,
+    list_collaborator_candidates,
     list_published_discovery_page,
     list_agent_monitoring_statuses,
 )
@@ -1097,6 +1098,19 @@ async def list_published_agents_api(
     except Exception as e:
         logger.error(f"Published agents list error: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Published agents list error.")
+
+
+@agent_config_router.get("/collaborator_candidates")
+async def list_collaborator_candidates_api(
+    request: Request,
+    authorization: Optional[str] = Header(None),
+):
+    """List visible published candidates for the configuration editor."""
+    user_id, tenant_id, _ = await run_management_read(
+        "agent-list-identity", get_current_user_info, authorization, request,
+    )
+    tenant_ids = list(dict.fromkeys([tenant_id, ASSET_OWNER_TENANT_ID]))
+    return await list_collaborator_candidates(tenant_ids, user_id)
 
 
 @agent_config_router.get("/published_list/page")

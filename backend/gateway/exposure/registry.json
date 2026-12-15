@@ -586,6 +586,17 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/agent/collaborator_candidates",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/agent.py",
+      "route_id": "route-92270f4c2923ba2d",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "POST",
       "path": "/api/agent/export",
       "transport": "http",

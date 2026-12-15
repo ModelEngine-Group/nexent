@@ -21,7 +21,6 @@ from infrastructure.rdb.conversation_admission_state import (
     reject_unconfirmed_turn,
 )
 from nexent.core.concurrency import run_blocking
-from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.resume import stop_run
 
 
@@ -42,7 +41,7 @@ async def confirm_conversation(reference: AgentRunReference, actor: ServicePrinc
         return await _confirm(reference, actor)
     except AdmissionScopeError as exc:
         raise HTTPException(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"}) from exc
-    except (SQLAlchemyError, ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+    except SQLAlchemyError as exc:
         raise HTTPException(status_code=503, detail={"code": "AGENTOS_ADMISSION_UNAVAILABLE"}) from exc
 
 

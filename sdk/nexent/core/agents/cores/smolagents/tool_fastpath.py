@@ -7,20 +7,21 @@ from __future__ import annotations
 import ast
 import json
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from types import ModuleType
 from typing import Any
 
 from smolagents.default_tools import FinalAnswerTool
 from smolagents.local_python_executor import LocalPythonExecutor
 
-
-OFFICIAL_FASTPATH_TOOL_CLASSES = (
-    "KnowledgeBaseSearchTool",
-    "ReadSkillMdTool",
-    "ReadSkillConfigTool",
-    "AidpSearchTool",
+from nexent.core.agents.sandbox.execution_policy import (
+    OFFICIAL_FASTPATH_TOOL_CLASSES as OFFICIAL_FASTPATH_TOOL_CLASSES,
 )
+from nexent.core.agents.sandbox.execution_policy import (
+    official_fastpath_tools as official_fastpath_tools,
+)
+
+
 _INTERNAL_VARIABLES = frozenset({"__name__", "_operations_count", "_print_outputs"})
 _JSON_FUNCTIONS = {"loads": json.loads, "dumps": json.dumps}
 
@@ -50,30 +51,6 @@ def _json_import_bindings(statement: ast.AST) -> dict[str, str]:
     ):
         return {alias.asname or alias.name: f"json.{alias.name}" for alias in statement.names}
     return {}
-
-
-def official_fastpath_tools(
-    configurations: Sequence[Any], tools: Sequence[Any], allowed_classes: Sequence[str],
-) -> dict[str, Any]:
-    """Bind exact official implementations created through trusted factory sources."""
-    from nexent.core.ext_components.aidp.aidp_search_tool import AidpSearchTool
-    from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
-    from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
-    from nexent.core.tools.read_skill_md_tool import ReadSkillMdTool
-
-    implementations = {
-        cls.__name__: cls for cls in (KnowledgeBaseSearchTool, ReadSkillMdTool, ReadSkillConfigTool, AidpSearchTool)
-    }
-    unknown = set(allowed_classes) - implementations.keys()
-    if unknown:
-        raise ValueError(f"Unknown official fast-path tool classes: {', '.join(sorted(unknown))}")
-    return {
-        tool.name: tool
-        for config, tool in zip(configurations, tools, strict=True)
-        if config.source in {"local", "builtin"}
-        and config.class_name in allowed_classes
-        and type(tool) is implementations[config.class_name]
-    }
 
 
 def is_simple_whitelisted_action(

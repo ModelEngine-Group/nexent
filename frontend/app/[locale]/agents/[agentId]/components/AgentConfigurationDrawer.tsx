@@ -11,7 +11,7 @@ import {
   toLocalCard,
   toExternalCard,
 } from "@/components/resource-picker/AgentDrawer";
-import { usePublishedAgentList } from "@/hooks/agent/usePublishedAgentList";
+import { useCollaboratorCandidates } from "@/hooks/agent/useCollaboratorCandidates";
 import { useExternalAgents } from "@/hooks/agent/useExternalAgents";
 import { useAgentStore } from "@/stores/agentStore";
 import { synchronizeExternalAgentRelations } from "@/lib/externalAgentRelations";
@@ -40,11 +40,10 @@ export function AgentConfigurationDrawer({
   const { t } = useTranslation("common");
   const agentId = useAgentStore((state) => state.agentId);
   const editedAgent = useAgentStore((state) => state.editedAgent);
-  const internal = usePublishedAgentList();
+  const internal = useCollaboratorCandidates(open);
   const external = useExternalAgents();
   const [pending, setPending] = useState<Record<number, Version>>({});
   const [original, setOriginal] = useState<Relation[]>([]);
-  const refreshInternal = internal.invalidate;
   const synchronizedIds = useRef<number[]>([]);
   const session = useRef<{ open: boolean; agentId: number | null }>({
     open: false,
@@ -65,11 +64,10 @@ export function AgentConfigurationDrawer({
         }))
       );
       setPending({});
-      void refreshInternal();
     }
     session.current = { open, agentId };
-  }, [open, agentId, editedAgent, refreshInternal]);
-  const internalAgents = internal.availableAgents.filter(
+  }, [open, agentId, editedAgent]);
+  const internalAgents = (internal.data ?? []).filter(
     (agent) => Number(agent.id) !== agentId
   );
   const published = new Map(
@@ -96,15 +94,16 @@ export function AgentConfigurationDrawer({
       : undefined;
   };
   const selected = [
-    ...(editedAgent?.sub_agent_id_list ?? []).map((id) => ({
-      id: `internal-${id}`,
-      label:
-        internal.availableAgents.find((agent) => Number(agent.id) === id)
-          ?.display_name ||
-        internal.availableAgents.find((agent) => Number(agent.id) === id)
-          ?.name ||
-        String(id),
-    })),
+    ...(editedAgent?.sub_agent_id_list ?? []).map((id) => {
+      const candidate = internalAgents.find((agent) => Number(agent.id) === id);
+      const savedName = editedAgent?.sub_agent_relations?.find(
+        (relation) => relation.agent_id === id
+      )?.agent_name;
+      return {
+        id: `internal-${id}`,
+        label: candidate?.display_name || candidate?.name || savedName || String(id),
+      };
+    }),
     ...(editedAgent?.external_sub_agent_id_list ?? []).map((id) => ({
       id: `external-${id}`,
       label:
@@ -283,7 +282,7 @@ export function AgentConfigurationDrawer({
         },
       ]}
       onRefresh={() => {
-        void internal.invalidate();
+        void internal.refetch();
         void external.invalidate();
       }}
       onConfirm={async (selection) => {
@@ -369,7 +368,7 @@ export function AgentConfigurationDrawer({
               (error.code === "collaborator_version_changed" ||
                 error.code === "collaborator_binding_changed")
             ) {
-              void internal.invalidate();
+              void internal.refetch();
               throw new Error(t("agent.collaborative.version.changed"));
             }
             throw error;

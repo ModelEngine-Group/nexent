@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-COLLABORATOR-LOADING-20261214
+  change_type: bugfix
+  bug_id: AGENT-COLLABORATOR-LOADING-20261214
+  title: Load collaborator candidates when the configuration drawer opens
+  description: Use a dedicated published candidate read for collaborator selection.
+  observed_behavior: Configuration startup loads the full published list and computes knowledge source metadata for every entry.
+  expected_behavior: The configuration drawer requests eligible candidate cards with published versions on open. Chat retains its knowledge source flags.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: The editor journey only checked visible collaborator interactions and missed which requests occurred before the drawer opened.
+  feature_contract_changed: true
+  traditional_ut:
+    decision: strengthen
+    reason: Assert on-demand requests, candidate eligibility and compatibility with chat knowledge controls.
+    behaviors:
+    - Keep the candidate query disabled until the collaborator drawer opens.
+    - Use authenticated tenant and shared asset scopes, preserve eligibility and published-version fallback, and omit knowledge metadata.
+    - Preserve the published chat response knowledge flags and the composer knowledge entry.
+    test_selectors:
+    - frontend/tests/component/collaboratorVersionDrawer.test.tsx
+    - frontend/tests/component/publishedKnowledgeSources.test.tsx
+    - test/backend/app/test_agent_discovery.py
+    - test/backend/services/test_management_list_contracts.py
+  affected_features:
+    existing: []
+    added: []
+    modified: [AGENT-COLLABORATOR-VERSIONS]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AGENT-COLLABORATOR-VERSIONS-D4-001]
+    retired: []
+  notes: See nexent-doc/docs/Developing/dev-agent-collaboration-version-binding/design.md.
