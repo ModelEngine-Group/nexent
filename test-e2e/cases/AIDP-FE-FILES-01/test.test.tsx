@@ -20,11 +20,13 @@ import {
   matching,
   mount,
   reply,
+  requests,
   server,
   settle,
   t,
   UploadTransport,
 } from "../../infra/automation/d1/frontend/aidp-fixtures";
+import AidpKnowledgeTasksTab from "@/ext_components/aidp/pages/knowledge-files/AidpKnowledgeTasksTab";
 import FileDetail from "@/ext_components/aidp/pages/knowledge-file-detail/AidpFileDetailView";
 import AidpKnowledgeFilesPage from "@/ext_components/aidp/pages/knowledge-files/AidpKnowledgeFilesPage";
 
@@ -57,6 +59,162 @@ const rowDelete = () =>
   });
 
 describe("AIDP-FE-FILES-01", () => {
+  it("tracks graph progress and failure from History in release mode", async () => {
+    vi.useFakeTimers();
+    identity.aidpPocMode = false;
+    const history = detailPath + "/upload-tasks";
+    let failed = false;
+    server.handler = (request) => {
+      if (request.url.pathname !== history)
+        throw new Error("Unexpected detail request");
+      const completed = ["ocr", "chunker", "embedding", "vdb"].map(
+        (stage_name) => ({
+          stage_name,
+          stage_progress_percent: 100,
+          stage_status: "COMPLETED",
+        }),
+      );
+      return reply({
+        value: [
+          {
+            file_name: "graph.pdf",
+            file_uuid: "file-a",
+            file_size: "763337",
+            status: failed ? "GRAPHFAILED" : "EXTRACTING",
+            finished_at: 1797317698,
+            extraction_failure_reason: failed
+              ? '{"error_code":60001,"msg":"Extraction failed"}'
+              : undefined,
+            stages: [
+              ...completed,
+              {
+                stage_name: "graph",
+                stage_status: failed ? "FAILED" : "RUNNING",
+                progress_total: 190,
+                start_time: "1797324694",
+              },
+            ],
+            stage_progresses: '{"graph":0.0}',
+            stage_durations: '{"graph":19817.86}',
+            total_duration: 19835,
+          },
+        ],
+        stats: {
+          total: 345,
+          extracting: failed ? 0 : 266,
+          failed: failed ? 67 : 0,
+          success: 12,
+          queued: 0,
+        },
+        total_count: 345,
+        total_reliable: true,
+        has_more: true,
+      });
+    };
+    mount(
+      <AidpKnowledgeTasksTab
+        knowledgeBaseId="kb-a"
+        canEdit={false}
+        pollingPaused={false}
+      />,
+    );
+    await advance(5);
+    const row = within(screen.getByText("graph.pdf").closest("tr")!);
+    expect(row.getByText("80%")).toBeInTheDocument();
+    fireEvent.click(
+      row.getByRole("button", { name: t("aidpKnowledge.taskDetails") }),
+    );
+    await advance(5);
+    const details = within(screen.getByRole("dialog"));
+    expect(details.getAllByRole("columnheader")).toHaveLength(4);
+    expect(details.getAllByRole("progressbar")).toHaveLength(6);
+    const toggle = details.getByRole("button", {
+      name: t("aidpKnowledge.taskTotalTask"),
+    });
+    fireEvent.click(toggle);
+    expect(details.getAllByRole("progressbar")).toHaveLength(1);
+    fireEvent.click(toggle);
+    expect(details.getAllByRole("progressbar")).toHaveLength(6);
+    failed = true;
+    await advance(10000);
+    await advance(5);
+    expect(details.getByText("60001")).toBeInTheDocument();
+    expect(details.getByText("Extraction failed")).toBeInTheDocument();
+    expect(details.getByText("5h 30m 18s")).toBeInTheDocument();
+    expect(details.getAllByRole("progressbar")).toHaveLength(6);
+    expect(details.queryByText(t("aidpKnowledge.retryTask"))).toBeNull();
+    expect(requests.filter((r) => r.url.pathname !== history)).toHaveLength(0);
+  });
+
+  it("keeps non-graph progress, legacy rows and mixed failure retries separate", async () => {
+    identity.aidpPocMode = false;
+    const history = detailPath + "/upload-tasks";
+    const stages = ["chunker", "embedding", "vdb"].map((stage_name) => ({
+      stage_name,
+      stage_progress_percent: 100,
+      stage_status: "COMPLETED",
+    }));
+    server.handler = (request) => {
+      if (request.url.pathname === history)
+        return reply({
+          value: [
+            {
+              file_name: "done.txt",
+              file_uuid: "a",
+              status: "COMPLETED",
+              stages,
+            },
+            {
+              file_name: "legacy.txt",
+              file_uuid: "b",
+              status: "EXTRACTING",
+              stage_progresses: "invalid",
+            },
+            { file_name: "failed.txt", file_uuid: "c", status: "FAILED" },
+            { file_name: "graph.pdf", file_uuid: "d", status: "GRAPHFAILED" },
+          ],
+          total_count: 4,
+          total_reliable: true,
+          stats: { total: 4, success: 1, extracting: 1, queued: 0, failed: 2 },
+        });
+      if (request.url.pathname === history + "/retry")
+        return reply({
+          summary: { total: 2, success: 2, failed: 0 },
+          failed_list: [],
+        });
+      throw new Error("Unexpected request");
+    };
+    mount(
+      <AidpKnowledgeTasksTab
+        knowledgeBaseId="kb-a"
+        canEdit
+        pollingPaused={false}
+      />,
+    );
+    await screen.findByText("done.txt");
+    const row = (name: string) => within(screen.getByText(name).closest("tr")!);
+    expect(row("done.txt").getByText("100%")).toBeInTheDocument();
+    expect(row("legacy.txt").getByRole("progressbar")).not.toHaveAttribute(
+      "aria-valuenow",
+    );
+    fireEvent.click(row("done.txt").getByRole("checkbox"));
+    fireEvent.click(row("legacy.txt").getByRole("checkbox"));
+    expect(screen.getByTestId("task-batch-retry")).toBeDisabled();
+    fireEvent.click(row("failed.txt").getByRole("checkbox"));
+    fireEvent.click(row("graph.pdf").getByRole("checkbox"));
+    fireEvent.click(screen.getByTestId("task-batch-retry"));
+    await waitFor(() =>
+      expect(
+        requests.find((r) => r.url.pathname === history + "/retry")?.body,
+      ).toEqual({
+        retry_file_info: [
+          { file_uuid: "c", only_retry_graph: false },
+          { file_uuid: "d", only_retry_graph: true },
+        ],
+      }),
+    );
+  });
+
   it("uses flat files and uploads without directory fields in release mode", async () => {
     vi.useFakeTimers();
     identity.aidpPocMode = undefined;

@@ -2,7 +2,8 @@
 
 "use client";
 
-import React, { useEffect, useState } from "react";
+import { useAidpPagedSearch } from "@/ext_components/aidp/shared/hooks/useAidpPagedSearch";
+import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -49,15 +50,9 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
   const { t } = useTranslation();
   const scope = useAidpQueryScope();
   const [view, setView] = useState<ReadonlyView>("metadata");
-  const [searchInput, setSearchInput] = useState("");
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
+  const { searchInput, setSearchInput, search, page, setPage, resetSearch } =
+    useAidpPagedSearch();
   const pageSize = 10;
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSearch(searchInput.trim()), 300);
-    return () => window.clearTimeout(timer);
-  }, [searchInput]);
 
   const domainId =
     bindingType === "ontology" && bindingId ? String(bindingId) : null;
@@ -104,8 +99,9 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
     retry: false,
   });
   const rulesQuery = useQuery({
+    // AIDP allows at most 100 rules per ontology. Filter and page this list locally.
     queryKey: [...scope.key, "kb-ontology-rules", domainId],
-    queryFn: () => aidpOntologyService.listRules(domainId as string, 1, 200),
+    queryFn: () => aidpOntologyService.listRules(domainId as string, 1, 100),
     enabled: scope.enabled && !!domainId && view === "rules",
     staleTime: 0,
     retry: false,
@@ -223,8 +219,9 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
 
   const metadataRows = metadataQuery.data?.value ?? [];
   const entityRows = entitiesQuery.data?.value ?? [];
-  const ruleRows = (rulesQuery.data?.value ?? []).filter((item) =>
-    (item.name ?? "").toLowerCase().includes(search.toLowerCase())
+  const ruleKeyword = search.toLowerCase();
+  const ruleRows = (rulesQuery.data?.value ?? []).filter((rule) =>
+    (rule.name ?? "").toLowerCase().includes(ruleKeyword)
   );
   const total =
     view === "metadata"
@@ -271,6 +268,10 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
         />
       );
     }
+    if (rulesQuery.isError)
+      return (
+        <div role="alert">{t("aidpKnowledge.ontologyRulesLoadFailed")}</div>
+      );
     if (rulesQuery.isLoading)
       return <Skeleton active paragraph={{ rows: 4 }} />;
     return (
@@ -344,9 +345,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
         value={view}
         onChange={(next) => {
           setView(next);
-          setPage(1);
-          setSearchInput("");
-          setSearch("");
+          resetSearch();
         }}
         options={[
           {
@@ -368,7 +367,6 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
           value={searchInput}
           onChange={(event) => {
             setSearchInput(event.target.value);
-            setPage(1);
           }}
           placeholder={
             view === "metadata"

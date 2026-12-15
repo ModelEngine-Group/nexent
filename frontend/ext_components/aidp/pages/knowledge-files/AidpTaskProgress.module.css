@@ -1,0 +1,195 @@
+/* Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved. */
+
+.statusCell,
+.progressLane {
+  --progress-color: #92979e;
+}
+[data-state="running"].statusCell,
+[data-state="running"].progressLane {
+  --progress-color: #1677e8;
+}
+[data-state="success"].statusCell,
+[data-state="success"].progressLane {
+  --progress-color: #08a678;
+}
+[data-state="failed"].statusCell,
+[data-state="failed"].progressLane {
+  --progress-color: #ed394b;
+}
+
+.statusCell {
+  display: grid;
+  width: 100%;
+  gap: 6px;
+  padding: 3px 0;
+}
+.statusLine,
+.drawerTitle,
+.failure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.statusLine {
+  font-size: 13px;
+  line-height: 19px;
+  font-variant-numeric: tabular-nums;
+}
+.statusLabel,
+.actions,
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.statusLabel::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: var(--progress-color);
+  border-radius: 50%;
+}
+.track {
+  height: 4px;
+  overflow: hidden;
+  background: #e1e3e6;
+  border-radius: 8px;
+}
+.track > span {
+  display: block;
+  height: 100%;
+  background: var(--progress-color);
+  border-radius: inherit;
+}
+.actions {
+  gap: 14px;
+}
+.actions :global(.ant-btn) {
+  padding-inline: 0;
+}
+.taskTable :global(.ant-table-thead) > tr > th {
+  background: #f4f5f6;
+}
+.taskTable :global(.ant-table-tbody) > tr:global(.ant-table-row-selected) > td {
+  background: #edf6ff;
+}
+.taskTable
+  :global(.ant-table-tbody)
+  > tr:global(.ant-table-row-selected):hover
+  > td {
+  background: #e7f2ff;
+}
+.drawerTitle {
+  font-size: 18px;
+  font-weight: 500;
+}
+.tableWrap {
+  overflow-x: auto;
+}
+.detailTable {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: #24282f;
+  min-width: 880px;
+  font-variant-numeric: tabular-nums;
+}
+.taskName {
+  width: 120px;
+}
+.duration {
+  width: 100px;
+}
+.timeRange {
+  width: 304px;
+}
+.detailTable th,
+.detailTable td {
+  text-align: left;
+  vertical-align: middle;
+  padding: 10px 12px;
+  border-bottom: 1px solid #edf0f3;
+  overflow-wrap: anywhere;
+}
+.detailTable td {
+  height: 44px;
+}
+.detailTable th {
+  font-weight: 500;
+  background: #f2f3f5;
+  position: relative;
+}
+.detailTable th:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 30%;
+  height: 40%;
+  width: 1px;
+  background: #d8dce1;
+}
+.detailTable :is(th, td):last-child {
+  white-space: nowrap;
+}
+.toggle {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  gap: 10px;
+}
+.toggle :global(.anticon) {
+  font-size: 11px;
+}
+.indent {
+  display: block;
+  padding-left: 21px;
+}
+.progressLane {
+  margin-right: 46px;
+}
+.segment {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.segment .track {
+  width: 100%;
+  height: 10px;
+  background: #dedfe2;
+}
+.percent {
+  white-space: nowrap;
+  width: max-content;
+  position: absolute;
+  left: 100%;
+  padding-left: 5px;
+  font-size: 12px;
+  line-height: 1;
+}
+.empty {
+  text-align: center;
+  color: #737b89;
+  margin-block: 24px;
+}
+.failure {
+  background: #fff4f3;
+  color: #b42318;
+  margin-top: 20px;
+  padding: 12px 16px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.failure > div {
+  min-width: 0;
+}
+.failure > button {
+  flex-shrink: 0;
+}

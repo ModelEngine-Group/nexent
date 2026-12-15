@@ -2,15 +2,16 @@
 
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, App, Button, Modal, Select } from "antd";
+import { App, Button, Modal } from "antd";
 
+import AidpOntologyOptionSelect from "@/ext_components/aidp/shared/components/AidpOntologyOptionSelect";
 import styles from "./AidpSemanticChunks.module.css";
 
 interface AidpBatchTagModalProps {
   open: boolean;
-  tagOptions: string[];
+  odId: string | number | null;
   count: number;
   mode: "file" | "chunk";
   submitting: boolean;
@@ -26,7 +27,7 @@ interface AidpBatchTagModalProps {
  */
 const AidpBatchTagModal: React.FC<AidpBatchTagModalProps> = ({
   open,
-  tagOptions,
+  odId,
   count,
   mode,
   submitting,
@@ -36,11 +37,6 @@ const AidpBatchTagModal: React.FC<AidpBatchTagModalProps> = ({
   const { t } = useTranslation();
   const { modal } = App.useApp();
   const [selected, setSelected] = useState<string[]>([]);
-
-  const options = useMemo(
-    () => tagOptions.map((tag) => ({ value: tag, label: tag })),
-    [tagOptions]
-  );
 
   const submit = async (tags: string[]) => {
     try {
@@ -90,25 +86,18 @@ const AidpBatchTagModal: React.FC<AidpBatchTagModalProps> = ({
             ? t("aidpKnowledge.batchTagsFileHint", { count })
             : t("aidpKnowledge.batchTagsChunkHint", { count })}
         </p>
-        {tagOptions.length === 0 ? (
-          <Alert
-            type="info"
-            showIcon
-            title={t("aidpKnowledge.batchTagsEmpty")}
-          />
-        ) : (
-          <Select
-            mode="multiple"
-            allowClear
-            showSearch
-            className={styles.batchTagSelect}
-            value={selected}
-            options={options}
-            maxTagCount="responsive"
-            placeholder={t("aidpKnowledge.batchTagsPlaceholder")}
-            onChange={(values: string[]) => setSelected(values)}
-          />
-        )}
+        <AidpOntologyOptionSelect<string[]>
+          kind="tag"
+          domainId={odId}
+          mode="multiple"
+          allowClear
+          disabled={submitting}
+          className={styles.batchTagSelect}
+          value={selected}
+          maxTagCount="responsive"
+          placeholder={t("aidpKnowledge.batchTagsPlaceholder")}
+          onChange={setSelected}
+        />
         <p className={styles.deleteImpact}>
           {t("aidpKnowledge.batchTagsOverwriteHint")}
         </p>

@@ -46,7 +46,6 @@ import {
 } from "./hooks/useAidpFileChunks";
 import {
   useKbOntologyBinding,
-  useOntologyEntityOptions,
   useOntologyMetadataSchema,
   type AidpKbBindingInput,
 } from "./hooks/useAidpChunkMetadata";
@@ -116,14 +115,9 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
   const bindingQuery = useKbOntologyBinding(kdsId, binding);
   const odId = bindingQuery.data?.binding?.od_id ?? null;
   const metadataSchemaQuery = useOntologyMetadataSchema(odId);
-  const entityOptionsQuery = useOntologyEntityOptions(odId);
   const metadataFields = useMemo(
     () => metadataSchemaQuery.data ?? [],
     [metadataSchemaQuery.data]
-  );
-  const tagOptions = useMemo(
-    () => entityOptionsQuery.data ?? [],
-    [entityOptionsQuery.data]
   );
   const chunks = useMemo(
     () => chunksQuery.data?.value ?? [],
@@ -489,7 +483,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
             key: "batch-tags",
             label: t("aidpKnowledge.batchTagsTitle"),
             icon: <TagsOutlined />,
-            disabled: selectedIds.length === 0 || tagOptions.length === 0,
+            disabled: selectedIds.length === 0 || odId === null,
           },
         ]
       : []),
@@ -730,7 +724,6 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
         submitting={submitting}
         odId={odId}
         metadataFields={metadataFields}
-        tagOptions={tagOptions}
         onClose={closeDrawer}
         onSubmit={handleSave}
       />
@@ -782,7 +775,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
 
       <AidpBatchTagModal
         open={batchTagsOpen}
-        tagOptions={tagOptions}
+        odId={odId}
         count={selectedIds.length}
         mode="chunk"
         submitting={batchMetadataSubmitting}

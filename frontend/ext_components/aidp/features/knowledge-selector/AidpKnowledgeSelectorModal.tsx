@@ -2,7 +2,13 @@
 
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import { Empty, Spin, message } from "antd";
 import { useTranslation } from "react-i18next";
 
@@ -37,8 +43,13 @@ interface AidpKnowledgeSelectorModalProps {
    */
   readonly itemsProvider?: (
     page: number,
-    pageSize: number
-  ) => Promise<{ value: AidpKnowledgeBaseItem[]; total_count?: number }>;
+    pageSize: number,
+    keyword?: string
+  ) => Promise<{
+    value: AidpKnowledgeBaseItem[];
+    total_count?: number;
+    has_more?: boolean;
+  }>;
   /**
    * Optional hook fired when the user clicks Sync. Defaults to reloading the
    * current page through itemsProvider / the managed fetch.
@@ -60,6 +71,7 @@ export default function AidpKnowledgeSelectorModal({
 }: AidpKnowledgeSelectorModalProps) {
   const { t } = useTranslation("common");
 
+  const requests = useRef({ id: 0 });
   const [currentPage, setCurrentPage] = useState(1);
   const [pageItems, setPageItems] = useState<AidpKnowledgeBaseItem[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -122,18 +134,19 @@ export default function AidpKnowledgeSelectorModal({
   // Fetch a single page (page 1 on open; arbitrary page via antd Pagination)
   // ------------------------------------------------------------------
   const loadPage = useCallback(
-    async (pageNum: number) => {
+    async (pageNum: number, query: string) => {
+      const id = ++requests.current.id;
       setLoading(true);
       try {
         // Prefer the injected provider (independent AIDP), otherwise fall
         // back to the managed AIDP fetch used by aidp_search.
+        const args: [number, number, string?] = query
+          ? [pageNum, DEFAULT_PAGE_SIZE, query]
+          : [pageNum, DEFAULT_PAGE_SIZE];
         const result = itemsProvider
-          ? await itemsProvider(pageNum, DEFAULT_PAGE_SIZE)
-          : await knowledgeBaseService.getAidpKnowledgeBases(
-              pageNum,
-              DEFAULT_PAGE_SIZE
-            );
-
+          ? await itemsProvider(...args)
+          : await knowledgeBaseService.getAidpKnowledgeBases(...args);
+        if (id !== requests.current.id) return;
         const items: AidpKnowledgeBaseItem[] = result.value || [];
 
         // Total count reflects only KBs the caller can actually see
@@ -141,7 +154,9 @@ export default function AidpKnowledgeSelectorModal({
         setTotalCount(
           typeof result.total_count === "number"
             ? result.total_count
-            : items.length
+            : (pageNum - 1) * DEFAULT_PAGE_SIZE +
+                items.length +
+                (result.has_more ? 1 : 0)
         );
 
         for (const item of items) {
@@ -154,52 +169,41 @@ export default function AidpKnowledgeSelectorModal({
         setPageItems(items);
         setCurrentPage(pageNum);
       } catch (error) {
+        if (id !== requests.current.id) return;
         log.error("Failed to load AIDP knowledge bases:", error);
         message.error(t("toolConfig.aidp.selector.loadFailed"));
         setPageItems([]);
         setTotalCount(0);
       } finally {
-        setLoading(false);
+        if (id === requests.current.id) setLoading(false);
       }
     },
     [t, itemsProvider]
   );
 
   // ------------------------------------------------------------------
-  // Load first page when modal opens
-  // ------------------------------------------------------------------
+  // Invalidate older pages immediately, including during the debounce interval.
+  const search = keyword.trim();
+  const loadFirstPage = useEffectEvent((query: string) => loadPage(1, query));
   useEffect(() => {
     if (!isOpen) return;
-    loadPage(1);
-  }, [isOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+    const pending = requests.current;
+    const timer = window.setTimeout(
+      () => void loadFirstPage(search),
+      search ? 300 : 0
+    );
+    return () => {
+      window.clearTimeout(timer);
+      pending.id++;
+    };
+  }, [isOpen, search, itemsProvider]);
 
-  // ------------------------------------------------------------------
-  // Keyword filter (client-side on current page)
-  // ------------------------------------------------------------------
-  const filteredItems = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
-    if (!kw) return pageItems;
-    return pageItems.filter((item) => {
-      const n = String(item.kds_name || "").toLowerCase();
-      const i = String(item.kds_id || "").toLowerCase();
-      const d = String(item.description || "").toLowerCase();
-      return n.includes(kw) || i.includes(kw) || d.includes(kw);
-    });
-  }, [pageItems, keyword]);
-
-  // ------------------------------------------------------------------
-  // Sync / Reload current page
-  // ------------------------------------------------------------------
   const handleSync = async () => {
-    if (onSync) {
-      await onSync();
-      await loadPage(currentPage);
-      return;
-    }
-    loadPage(currentPage);
+    const id = requests.current.id;
+    await onSync?.();
+    if (id === requests.current.id) await loadPage(currentPage, search);
   };
 
-  // ------------------------------------------------------------------
   // Toggle selection
   // ------------------------------------------------------------------
   const handleToggle = (item: AidpKnowledgeBaseItem, checked: boolean) => {
@@ -263,7 +267,7 @@ export default function AidpKnowledgeSelectorModal({
           current={currentPage}
           pageSize={DEFAULT_PAGE_SIZE}
           disabled={loading}
-          onPageChange={(page) => void loadPage(page)}
+          onPageChange={(page) => void loadPage(page, search)}
         />
       }
     >
@@ -271,11 +275,11 @@ export default function AidpKnowledgeSelectorModal({
         <div className="flex justify-center py-12">
           <Spin />
         </div>
-      ) : filteredItems.length === 0 ? (
+      ) : pageItems.length === 0 ? (
         <Empty description={t("toolConfig.aidp.selector.empty")} />
       ) : (
         <ResourceCollection>
-          {filteredItems.map((item) => {
+          {pageItems.map((item) => {
             const id = String(item.kds_id);
             const checked = selectedIds.has(id);
             return (

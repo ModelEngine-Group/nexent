@@ -1845,6 +1845,7 @@ def _doc_effective_status(doc: Dict[str, Any]) -> int | str:
         "UPLOADING": 4,
         "QUEUED": 4,
         "GRAPH_INGESTION_FAILED": 5,
+        "GRAPHFAILED": 5,
     }
     if normalized in aliases:
         return aliases[normalized]
@@ -3939,7 +3940,8 @@ def knowledge_file_history(
         "total_record_count": len(keyword_items),
         "success_record_count": sum(1 for item in items if item["status"] == 1),
         "processing_record_count": sum(1 for item in items if item["status"] == 2),
-        "failed_record_count": sum(1 for item in items if item["status"] in (3, 5)),
+        "failed_record_count": sum(1 for item in items if item["status"] == 3),
+        "graph_failed_record_count": sum(1 for item in items if item["status"] == 5),
         "waiting_record_count": sum(1 for item in items if item["status"] == 4),
     }
     page = body.page if isinstance(body.page, int) and body.page > 0 else 1

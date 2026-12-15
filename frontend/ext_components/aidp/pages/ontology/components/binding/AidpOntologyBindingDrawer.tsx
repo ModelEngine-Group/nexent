@@ -2,13 +2,15 @@
 
 "use client";
 
-import React, { useMemo, useState } from "react";
+import { useAidpPagedSearch } from "@/ext_components/aidp/shared/hooks/useAidpPagedSearch";
+import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import {
   App,
   Button,
   Drawer,
+  Input,
   Skeleton,
   Table,
   type TableColumnsType,
@@ -43,34 +45,24 @@ const AidpOntologyBindingDrawer: React.FC<AidpOntologyBindingDrawerProps> = ({
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const { searchInput, setSearchInput, search, page, setPage, resetSearch } =
+    useAidpPagedSearch();
   const kbQuery = useQuery({
-    queryKey: [...scope.key, "ontology-binding-kb-options"],
-    queryFn: () => aidpKnowledgeService.listKbs(1, 100),
+    queryKey: [
+      ...scope.key,
+      "ontology-binding-kb-options",
+      domainId,
+      page,
+      search,
+    ],
+    queryFn: ({ signal }) =>
+      aidpKnowledgeService.listKbs(page, 10, search, true, signal),
     enabled: scope.enabled && open,
-    staleTime: 30_000,
     retry: false,
   });
 
-  // One KB can bind to only one ontology/jargon library. The KB list already
-  // carries that binding, so candidates need no all-bindings scan. AIDP uses
-  // 0 (or "0") for "unbound", so only a real non-zero id means already bound.
-  const candidates = useMemo(
-    () =>
-      (kbQuery.data?.value ?? []).filter((kb) => {
-        const type = kb.bind_lib_type;
-        const boundId = kb.bind_lib_id;
-        const hasBinding =
-          type === "ontology" ||
-          type === "jargon" ||
-          (boundId !== null &&
-            boundId !== undefined &&
-            String(boundId).trim() !== "0");
-        return !hasBinding;
-      }),
-    [kbQuery.data?.value]
-  );
-
   const handleClose = () => {
+    resetSearch();
     setSelectedKeys([]);
     setErrorMessage(null);
     setSaving(false);
@@ -171,6 +163,12 @@ const AidpOntologyBindingDrawer: React.FC<AidpOntologyBindingDrawerProps> = ({
             required
           />
         </div>
+        <Input
+          allowClear
+          placeholder={t("aidpKnowledge.ontologyBindingSearchPlaceholder")}
+          value={searchInput}
+          onChange={(event) => setSearchInput(event.target.value)}
+        />
         {kbQuery.isLoading ? (
           <Skeleton active paragraph={{ rows: 6 }} />
         ) : (
@@ -178,9 +176,16 @@ const AidpOntologyBindingDrawer: React.FC<AidpOntologyBindingDrawerProps> = ({
             rowKey="kds_id"
             size="middle"
             columns={columns}
-            dataSource={candidates}
-            pagination={{ pageSize: 10, showSizeChanger: false }}
+            dataSource={kbQuery.data?.value ?? []}
+            pagination={{
+              current: page,
+              total: kbQuery.data?.total_count,
+              onChange: setPage,
+              pageSize: 10,
+              showSizeChanger: false,
+            }}
             rowSelection={{
+              preserveSelectedRowKeys: true,
               selectedRowKeys: selectedKeys,
               onChange: setSelectedKeys,
             }}

@@ -4,7 +4,9 @@
 
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Drawer, Input, Select } from "antd";
+import { Alert, Button, Drawer, Input } from "antd";
+import AidpOntologyOptionSelect from "@/ext_components/aidp/shared/components/AidpOntologyOptionSelect";
+
 import {
   CloseOutlined,
   DeleteOutlined,
@@ -48,7 +50,6 @@ interface AidpChunkDrawerProps {
   odId?: number | string | null;
   metadataFields: AidpOntologyMetadataField[];
   /** Entity display names of the bound domain, offered as tag choices. */
-  tagOptions: string[];
   onClose: () => void;
   /** Rejecting keeps the drawer open with the entered values intact. */
   onSubmit: (payload: AidpChunkFormPayload) => Promise<void>;
@@ -85,7 +86,6 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
   submitting,
   odId,
   metadataFields,
-  tagOptions,
   onClose,
   onSubmit,
 }) => {
@@ -491,16 +491,12 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
               </div>
               {tagRows.map((tag, index) => (
                 <div key={`tag-${index}`} className={styles.tagTableRow}>
-                  <Select
+                  <AidpOntologyOptionSelect<string>
+                    kind="tag"
+                    domainId={odId}
                     className={styles.metadataFieldControl}
                     value={tag || undefined}
-                    showSearch
                     allowClear
-                    optionFilterProp="label"
-                    options={tagOptions.map((name) => ({
-                      value: name,
-                      label: name,
-                    }))}
                     placeholder={t("aidpKnowledge.chunkTagsSelectPlaceholder")}
                     onChange={(value?: string) =>
                       setTagRows((current) =>
@@ -572,7 +568,6 @@ const AidpChunkDrawer: React.FC<AidpChunkDrawerProps> = ({
   submitting,
   odId,
   metadataFields,
-  tagOptions,
   onClose,
   onSubmit,
 }) => (
@@ -594,7 +589,6 @@ const AidpChunkDrawer: React.FC<AidpChunkDrawerProps> = ({
         submitting={submitting}
         odId={odId}
         metadataFields={metadataFields}
-        tagOptions={tagOptions}
         onClose={onClose}
         onSubmit={onSubmit}
       />

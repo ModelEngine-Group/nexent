@@ -2,6 +2,7 @@
 
 "use client";
 
+import { useAidpPagedSearch } from "@/ext_components/aidp/shared/hooks/useAidpPagedSearch";
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Input, Popover, Table, type TableColumnsType } from "antd";
@@ -85,13 +86,46 @@ const STATUS_COLOR: Record<TaskStatus, string> = {
 const AidpOntologyTasksTab: React.FC = () => {
   const { t } = useTranslation();
   const scope = useAidpQueryScope();
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
+  const { searchInput, setSearchInput, search, page, setPage } =
+    useAidpPagedSearch();
+  const matchingTypes = search
+    ? [
+        "kg_chunk_orthogonal",
+        "metadata_edit",
+        "metadata_index_create",
+        "metadata_unbind",
+        "ontology_auto_extract",
+        "ontology_batch_import",
+        "ontology_import",
+        "ontology_tag_clear",
+      ]
+        .filter((type) =>
+          localizedTaskType(t, type)
+            .toLowerCase()
+            .includes(search.toLowerCase())
+        )
+        .join(",")
+    : "";
   const [pageSize, setPageSize] = useState(10);
 
   const tasksQuery = useQuery({
-    queryKey: [...scope.key, "ontology-tasks", page, pageSize],
-    queryFn: () => aidpOntologyService.listTasks(page, pageSize),
+    queryKey: [
+      ...scope.key,
+      "ontology-tasks",
+      page,
+      pageSize,
+      search,
+      matchingTypes,
+    ],
+    queryFn: ({ signal }) =>
+      aidpOntologyService.listTasks(
+        page,
+        pageSize,
+        undefined,
+        search,
+        matchingTypes,
+        signal
+      ),
     enabled: scope.enabled,
     retry: false,
   });
@@ -104,17 +138,6 @@ const AidpOntologyTasksTab: React.FC = () => {
     t(`aidpKnowledge.ontologyTaskStatus.${status}`);
 
   const taskNameLabel = (raw: string) => localizedTaskType(t, raw);
-
-  const filteredRows = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    if (!needle) return rows;
-    return rows.filter(
-      (task) =>
-        task.name.toLowerCase().includes(needle) ||
-        localizedTaskType(t, task.name).toLowerCase().includes(needle) ||
-        task.id.toLowerCase().includes(needle)
-    );
-  }, [rows, search, t]);
 
   const columns: TableColumnsType<TaskRow> = [
     {
@@ -253,8 +276,8 @@ const AidpOntologyTasksTab: React.FC = () => {
           className={tableStyles.searchInput}
           prefix={<SearchOutlined />}
           placeholder={t("aidpKnowledge.ontologyTaskSearchPlaceholder")}
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          value={searchInput}
+          onChange={(event) => setSearchInput(event.target.value)}
         />
         <div className={tableStyles.toolbarActions}>
           <Button
@@ -271,16 +294,18 @@ const AidpOntologyTasksTab: React.FC = () => {
           size="middle"
           className={tableStyles.table}
           columns={resizableColumns}
-          dataSource={filteredRows}
+          dataSource={rows}
           loading={tasksQuery.isLoading}
           pagination={false}
           tableLayout="fixed"
           components={{ header: { cell: AidpResizableTitle } }}
           scroll={{ x: totalWidth }}
           locale={{
-            emptyText: search
-              ? t("aidpKnowledge.ontologyTaskSearchEmpty")
-              : t("aidpKnowledge.ontologyTaskEmpty"),
+            emptyText: tasksQuery.isError
+              ? t("aidpKnowledge.ontologyTaskLoadFailed")
+              : search
+                ? t("aidpKnowledge.ontologyTaskSearchEmpty")
+                : t("aidpKnowledge.ontologyTaskEmpty"),
           }}
         />
       </div>
@@ -290,7 +315,7 @@ const AidpOntologyTasksTab: React.FC = () => {
           pageSize={pageSize}
           pageSizeOptions={[10, 20, 50, 100]}
           total={tasksQuery.data?.total_count ?? rows.length}
-          totalReliable
+          totalReliable={tasksQuery.data?.total_reliable !== false}
           hasMore={Boolean(tasksQuery.data?.has_more)}
           onPageChange={(nextPage) => setPage(nextPage)}
           onPageSizeChange={(nextSize) => {

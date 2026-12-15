@@ -218,14 +218,20 @@ class AidpOntologyService {
   listTasks(
     page = 1,
     pageSize = 20,
-    taskType?: string
+    taskType?: string,
+    search?: string,
+    matchingTypes?: string,
+    signal?: AbortSignal
   ): Promise<AidpOntologyTaskListResponse> {
     return jsonRequest<AidpOntologyTaskListResponse>(
       buildUrl(API_ENDPOINTS.aidpMgmt.ontology.tasks, {
         page,
         page_size: pageSize,
         task_type: taskType || undefined,
-      })
+        search: search || undefined,
+        matching_types: matchingTypes || undefined,
+      }),
+      { signal }
     );
   }
 
@@ -234,10 +240,12 @@ class AidpOntologyService {
     page = 1,
     pageSize = 10,
     search?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    scaleOnly = false
   ): Promise<AidpOntologyMetadataFieldListResponse> {
     return jsonRequest<AidpOntologyMetadataFieldListResponse>(
       buildUrl(API_ENDPOINTS.aidpMgmt.ontology.metadataFields(domainId), {
+        scale_only: scaleOnly || undefined,
         page,
         page_size: pageSize,
         search: search?.trim() || undefined,

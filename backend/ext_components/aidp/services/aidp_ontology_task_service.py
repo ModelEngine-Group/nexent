@@ -68,7 +68,7 @@ def _extract_tasks(
     return items, total, count
 
 
-def list_tasks_impl(
+def _task_page(
     server_url: str,
     api_key: str,
     *,
@@ -110,8 +110,63 @@ def list_tasks_impl(
         "value": normalized,
         "total_count": total_count,
         "task_count": task_count,
-        "has_more": page * page_size < total_count,
+        "has_more": (page * page_size < total if total is not None
+                     else source.get("has_more", len(items) >= page_size)),
         "total_reliable": total is not None,
+    }
+
+
+def list_tasks_impl(
+    server_url: str,
+    api_key: str,
+    *,
+    page: int = 1,
+    page_size: int = 20,
+    task_type: str | None = None,
+    tenant_id: str | None = None,
+    search: str | None = None,
+    matching_types: set[str] | None = None,
+) -> dict[str, Any]:
+    """AIDP filters by exact type only. Keep its ordering and retain just the requested matches."""
+    needle = (search or "").strip().casefold()
+    if not needle:
+        return _task_page(server_url, api_key, page=page, page_size=page_size,
+                          task_type=task_type, tenant_id=tenant_id)
+
+    start = (page - 1) * page_size
+    values = []
+    total = 0
+    upstream_page = 1
+    seen = set()
+    while True:
+        result = _task_page(server_url, api_key, page=upstream_page, page_size=100,
+                            task_type=task_type, tenant_id=tenant_id)
+        items = result["value"]
+        if not items:
+            break
+        # Ignore duplicates if tasks are inserted between page reads.
+        before = len(seen)
+        for item in items:
+            task_id = item["task_id"] or ""
+            if task_id and task_id in seen:
+                continue
+            if task_id:
+                seen.add(task_id)
+            kind = item["task_type"] or ""
+            if (needle in task_id.casefold() or needle in kind.casefold()
+                    or kind in (matching_types or ())):
+                if start <= total < start + page_size:
+                    values.append(item)
+                total += 1
+        if not result["has_more"] or len(seen) == before:
+            break
+        upstream_page += 1
+    return {
+        "value": values,
+        "total_count": total,
+        "task_count": total,
+        "has_more": start + page_size < total,
+        "total_reliable": True,
     }
 
 

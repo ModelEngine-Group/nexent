@@ -7,31 +7,34 @@ from typing import Any, Dict, Tuple
 from urllib.parse import quote, urljoin, urlparse, urlunparse
 
 import httpx
-from pydantic import ValidationError as PayloadValidationError
-from redis.exceptions import RedisError
-from sqlalchemy.exc import SQLAlchemyError
-
-from contracts.agentos import WorkbenchDebugSkillLookup, WorkbenchSkillLookup
-
-from contracts.errors.exceptions import ValidationError
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.ind_aidp_images import (
     IndependentAidpServiceError as IndependentAidpServiceError,
+)
+from infrastructure.ind_aidp_images import (
     _decode_image_ref,
     _normalize_image_path,
     _validate_tenant_id,
-    create_ind_aidp_image_url_builder as create_ind_aidp_image_url_builder,
     ind_aidp_skill_revision,
     ind_aidp_workbench_revision,
+)
+from infrastructure.ind_aidp_images import (
+    create_ind_aidp_image_url_builder as create_ind_aidp_image_url_builder,
 )
 from infrastructure.local_tool_execution import catalog_tool_parameters
 from infrastructure.rdb.local_tool_records import read_skill_derived_local_tools
 from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools, read_workbench_skill_rows
 from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavailable, read_workbench_debug_grant
+from nexent.core.concurrency import run_blocking
+from pydantic import ValidationError as PayloadValidationError
+from redis.exceptions import RedisError
+from sqlalchemy.exc import SQLAlchemyError
+
+from contracts.agentos import WorkbenchDebugSkillLookup, WorkbenchSkillLookup
+from contracts.errors.exceptions import ValidationError
 from management.db.conversation.prepared_turn import read_workbench_image_mounts
 from management.db.tool.repository import query_tool_instances_by_id, query_tools_by_ids
 
-from nexent.core.concurrency import run_blocking
 
 logger = logging.getLogger("ind_aidp_service")
 
@@ -57,6 +60,7 @@ async def fetch_ind_aidp_knowledge_bases_impl(
     tenant_id: str = "aidp",
     page: int = 1,
     page_size: int = 100,
+    keyword: str | None = None,
 ) -> Dict[str, Any]:
     """Return a page of knowledge bases using caller-supplied AIDP credentials."""
     base_url = _normalize_base_url(server_url)
@@ -74,13 +78,50 @@ async def fetch_ind_aidp_knowledge_bases_impl(
             trust_env=False,
             verify=False,
         ) as client:
-            response = await client.get(
-                list_url,
-                params={"page": page, "page_size": page_size},
-                headers={"Authorization": f"Bearer {api_key.strip()}"},
-            )
-            response.raise_for_status()
-            result = response.json()
+            async def fetch_page(number: int, size: int) -> Dict[str, Any]:
+                response = await client.get(
+                    list_url,
+                    params={"page": number, "page_size": size},
+                    headers={"Authorization": f"Bearer {api_key.strip()}"},
+                )
+                response.raise_for_status()
+                result = response.json()
+                if not isinstance(result, dict):
+                    raise IndependentAidpServiceError("AIDP knowledge-base response must be an object")
+                return result
+
+            needle = (keyword or "").strip().casefold()
+            if not needle:
+                return await fetch_page(page, page_size)
+
+            # The picker also searches ids and descriptions, which the
+            # upstream name filter does not cover.
+            offset = (page - 1) * page_size
+            matches = []
+            total = 0
+            current = 1
+            seen = set()
+            while True:
+                result = await fetch_page(current, 100)
+                rows = result.get("value") or []
+                previous = len(seen)
+                for row in rows:
+                    if not isinstance(row, dict) or row.get("kds_id") in seen:
+                        continue
+                    seen.add(row.get("kds_id"))
+                    if any(needle in str(row.get(key) or "").casefold()
+                           for key in ("kds_id", "kds_name", "description")):
+                        if offset <= total < offset + page_size:
+                            matches.append(row)
+                        total += 1
+                count = result.get("total_count")
+                more = result.get("has_more")
+                if more is None:
+                    more = current * 100 < count if isinstance(count, int) else len(rows) >= 100
+                if not more or len(seen) == previous:
+                    break
+                current += 1
+            return {"value": matches, "total_count": total, "has_more": offset + page_size < total}
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
         if status in {401, 403}:
@@ -90,9 +131,6 @@ async def fetch_ind_aidp_knowledge_bases_impl(
         raise IndependentAidpServiceError(f"AIDP connection failed: {exc}") from exc
     except ValueError as exc:
         raise IndependentAidpServiceError("AIDP knowledge-base API returned invalid JSON") from exc
-    if not isinstance(result, dict):
-        raise IndependentAidpServiceError("AIDP knowledge-base response must be an object")
-    return result
 
 
 def _read_skill_image_params(payload: dict) -> dict:

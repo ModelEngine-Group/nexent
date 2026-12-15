@@ -165,6 +165,17 @@ it.each(["managed", "independent"] as const)(
       expect(independentFetch).toHaveBeenCalledTimes(
         provider === "independent" ? 3 : 0
       );
+      fireEvent.change(
+        screen.getByPlaceholderText(
+          "toolConfig.aidp.selector.searchPlaceholder"
+        ),
+        { target: { value: "Manual 11" } }
+      );
+      await waitFor(() =>
+        expect(
+          provider === "independent" ? independentFetch : fetchPage
+        ).toHaveBeenLastCalledWith(1, 10, "Manual 11")
+      );
       fireEvent.click(confirmButton);
       expect(confirm).toHaveBeenCalledWith({
         datasetIds: ["id-1"],

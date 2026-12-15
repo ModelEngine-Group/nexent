@@ -5,7 +5,7 @@
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useConfirmModal } from "@/ext_components/aidp/shared/hooks/useConfirmModal";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   App,
   Button,
@@ -64,44 +64,43 @@ const AidpOntologyBindingsTab: React.FC<AidpOntologyBindingsTabProps> = ({
   });
 
   const bindings = useMemo(() => query.data?.value ?? [], [query.data?.value]);
-  const detailQuery = useQuery({
-    queryKey: [
-      ...scope.key,
-      "ontology-binding-kb-details",
-      domainId,
-      bindings
-        .map((binding) => binding.kds_id)
-        .sort()
-        .join(","),
-    ],
-    queryFn: () =>
-      aidpKnowledgeService.batchGetKbs(
-        bindings.map((binding) => binding.kds_id)
-      ),
-    enabled: scope.enabled && bindings.length > 0,
-    staleTime: 30_000,
-    retry: false,
+  const batches = useMemo(() => {
+    const ids = [...new Set(bindings.map(({ kds_id }) => kds_id))].sort();
+    const groups = [];
+    const batchSize = 100;
+    for (let offset = 0; offset < ids.length; offset += batchSize) {
+      groups.push(ids.slice(offset, offset + batchSize));
+    }
+    return groups;
+  }, [bindings]);
+  const detailQueries = useQueries({
+    queries: batches.map((ids) => ({
+      queryKey: [...scope.key, "ontology-binding-kb-details", domainId, ids],
+      queryFn: () => aidpKnowledgeService.batchGetKbs(ids),
+      enabled: scope.enabled,
+      staleTime: 30_000,
+      retry: false,
+    })),
   });
-  const displayBindings = useMemo(() => {
-    const details = new Map(
-      (detailQuery.data?.value ?? []).map((item) => [item.kds_id, item])
-    );
-    return bindings.map((binding) => {
-      const detail = details.get(binding.kds_id);
-      return {
-        ...binding,
-        kds_name: detail?.kds_name || binding.kds_name,
-        description: detail?.description || "",
-      };
-    });
-  }, [bindings, detailQuery.data?.value]);
-  const filteredBindings = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    if (!needle) return displayBindings;
-    return displayBindings.filter((binding) =>
-      (binding.kds_name ?? "").toLowerCase().includes(needle)
-    );
-  }, [displayBindings, search]);
+  const details = new Map(
+    detailQueries
+      .flatMap(({ data }) => data?.value ?? [])
+      .map((item) => [item.kds_id, item])
+  );
+  const displayBindings = bindings.map((binding) => {
+    const detail = details.get(binding.kds_id);
+    return {
+      ...binding,
+      kds_name: detail?.kds_name || binding.kds_name,
+      description: detail?.description || "",
+    };
+  });
+  const needle = search.trim().toLowerCase();
+  const filteredBindings = needle
+    ? displayBindings.filter((binding) =>
+        (binding.kds_name ?? "").toLowerCase().includes(needle)
+      )
+    : displayBindings;
   const total = query.data?.total_count ?? boundKbCount ?? bindings.length;
   const pagedBindings = filteredBindings.slice(
     (page - 1) * pageSize,
@@ -334,6 +333,21 @@ const AidpOntologyBindingsTab: React.FC<AidpOntologyBindingsTabProps> = ({
       {query.isError && bindings.length > 0 && (
         <div className={styles.inlineError} role="alert">
           {errorMessage}
+        </div>
+      )}
+      {detailQueries.some((query) => query.isError) && (
+        <div className={styles.inlineError} role="alert">
+          {t("aidpKnowledge.ontologyBindingDetailsFailed")}
+          <Button
+            type="link"
+            onClick={() =>
+              detailQueries.forEach((query) => {
+                if (query.isError) void query.refetch();
+              })
+            }
+          >
+            {t("common.retry")}
+          </Button>
         </div>
       )}
       {renderBody()}

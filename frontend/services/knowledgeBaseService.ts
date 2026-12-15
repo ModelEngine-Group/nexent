@@ -611,6 +611,40 @@ class KnowledgeBaseService {
     }
   }
 
+  async getIndependentAidpKnowledgeBasesPage(
+    serverUrl: string,
+    apiKey: string,
+    tenantId: string,
+    page: number,
+    pageSize: number,
+    keyword?: string
+  ): Promise<AidpKnowledgeBaseListResponse> {
+    const response = await fetch(API_ENDPOINTS.independentAidp.knowledgeBases, {
+      method: "POST",
+      headers: {
+        ...getAuthHeaders(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        server_url: serverUrl,
+        api_key: apiKey,
+        tenant_id: tenantId || "aidp",
+        page,
+        page_size: pageSize,
+        keyword: keyword?.trim() || undefined,
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      throw new ApiError(
+        response.status,
+        result?.detail || "Failed to fetch independent AIDP knowledge bases"
+      );
+    }
+
+    return result;
+  }
+
   async getIndependentAidpKnowledgeBasesAll(
     serverUrl: string,
     apiKey: string,
@@ -622,31 +656,13 @@ class KnowledgeBaseService {
     let hasMore = true;
 
     while (hasMore && allItems.length < itemCap) {
-      const response = await fetch(
-        API_ENDPOINTS.independentAidp.knowledgeBases,
-        {
-          method: "POST",
-          headers: {
-            ...getAuthHeaders(),
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            server_url: serverUrl,
-            api_key: apiKey,
-            tenant_id: tenantId || "aidp",
-            page,
-            page_size: 100,
-          }),
-        }
+      const result = await this.getIndependentAidpKnowledgeBasesPage(
+        serverUrl,
+        apiKey,
+        tenantId,
+        page,
+        100
       );
-      const result = await response.json();
-      if (!response.ok) {
-        throw new ApiError(
-          response.status,
-          result?.detail || "Failed to fetch independent AIDP knowledge bases"
-        );
-      }
-
       const pageItems: AidpKnowledgeBaseItem[] = Array.isArray(result?.value)
         ? result.value
         : [];
@@ -665,7 +681,8 @@ class KnowledgeBaseService {
 
   async getAidpKnowledgeBases(
     page: number = 1,
-    pageSize: number = 20
+    pageSize: number = 20,
+    keyword?: string
   ): Promise<AidpKnowledgeBaseListResponse> {
     try {
       // Use the permission-filtered mgmt endpoint instead of the legacy
@@ -678,6 +695,10 @@ class KnowledgeBaseService {
       );
       url.searchParams.set("page", String(page));
       url.searchParams.set("page_size", String(pageSize));
+      if (keyword?.trim()) {
+        url.searchParams.set("keyword", keyword.trim());
+        url.searchParams.set("selector_search", "true");
+      }
 
       const response = await fetch(url.toString(), {
         method: "GET",
@@ -1245,10 +1266,13 @@ class KnowledgeBaseService {
         permission: "",
         tokenNum: 0,
         source: params.source || "elasticsearch",
-        ingroup_permission: result.ingroup_permission ?? params.ingroup_permission,
-        group_ids: result.group_ids ??
+        ingroup_permission:
+          result.ingroup_permission ?? params.ingroup_permission,
+        group_ids:
+          result.group_ids ??
           (params.ingroup_permission === "PRIVATE" ? [] : params.group_ids),
-        preserve_source_file: result.preserve_source_file ?? params.preserve_source_file,
+        preserve_source_file:
+          result.preserve_source_file ?? params.preserve_source_file,
       };
     } catch (error) {
       log.error("Failed to create knowledge base:", error);

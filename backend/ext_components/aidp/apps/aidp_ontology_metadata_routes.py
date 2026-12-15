@@ -55,6 +55,7 @@ async def list_metadata_fields(
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 100,
     search: Annotated[str | None, Query(max_length=128)] = None,
+    scale_only: bool = False,
 ) -> JSONResponse:
     """List metadata fields with Nexent-side search and pagination.
 
@@ -76,6 +77,8 @@ async def list_metadata_fields(
     )
     fields = envelope["value"]
     all_count = len(fields)
+    if scale_only:
+        fields = [field for field in fields if field.get("field_type") in ("number", "date")]
     needle = (search or "").strip().lower()
     if needle:
         fields = [

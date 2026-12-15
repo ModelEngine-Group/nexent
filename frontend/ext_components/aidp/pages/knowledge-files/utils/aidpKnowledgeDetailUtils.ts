@@ -432,8 +432,9 @@ export const TASK_COLUMN_MIN_WIDTHS: Record<string, number> = {
   file_type: 60,
   file_size: 70,
   updated_at: 100,
-  status: 90,
-  actions: 175,
+  uploaded_at: 110,
+  status: 210,
+  actions: 92,
 };
 
 // Attach the resizable header cell to every column; the declared column width

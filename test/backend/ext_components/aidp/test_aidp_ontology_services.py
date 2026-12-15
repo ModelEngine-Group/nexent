@@ -163,3 +163,23 @@ def test_metadata_operations(transport):
     )
     module.batch_unbind_metadata_sync_impl(SERVER, KEY, "1", metadata_ids=[2])
     assert len(transport) >= 7
+
+
+def test_tasks_search_all_pages_before_slicing(monkeypatch):
+    service = importlib.import_module("ext_components.aidp.services.aidp_ontology_task_service")
+    pages = []
+
+    def request(*args, params, **kwargs):
+        pages.append(params["page"])
+        if params["page"] == 1:
+            return {"task_list": [{"id": str(i), "type": "sync"} for i in range(1, 101)], "total": 102}
+        return {"task_list": [{"id": "101", "type": "import"}, {"id": "102", "type": "import"}], "total": 102}
+
+    monkeypatch.setattr(service, "_ontology_request", request)
+    result = service.list_tasks_impl(SERVER, KEY, page=2, page_size=1, search="导入", matching_types={"import"})
+    assert pages == [1, 2]
+    assert result["total_count"] == 2
+    assert result["has_more"] is False
+    assert [row["task_id"] for row in result["value"]] == ["102"]
+    assert service.list_tasks_impl(SERVER, KEY, search="101")["total_count"] == 1
+    assert service.list_tasks_impl(SERVER, KEY, search="IMPORT")["total_count"] == 2

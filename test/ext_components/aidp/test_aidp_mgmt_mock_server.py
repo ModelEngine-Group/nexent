@@ -489,6 +489,25 @@ def test_history_total_count_is_page_local(mock_aidp_server):
     assert first["next_link"] is not None and second["next_link"] is not None
 
 
+def test_history_separates_ingestion_and_graph_failure_counts(mock_aidp_server):
+    server = mock_aidp_server
+    server._KNOWLEDGE_BASES["kb-1"] = {"kds_name": "Demo"}
+    server._DOCUMENTS_BY_KB["kb-1"] = [
+        {"file_uuid": str(index), "status": status, "first_upload_time": time.time()}
+        for index, status in enumerate([3, 5, "GRAPHFAILED"])
+    ]
+    response = TestClient(server.app).post(
+        "/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/KnowledgeFiles/History",
+        headers={"Authorization": "Bearer mock-aidp-key"},
+        json={"dir_path": "/aidp/knowledge/kb-1", "page": 1, "page_size": 1},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["value"]) == 1
+    assert body["failed_record_count"] == 1
+    assert body["graph_failed_record_count"] == 2
+
+
 def test_history_total_record_count_is_computed_before_status_filter(mock_aidp_server):
     server = mock_aidp_server
     server._KNOWLEDGE_BASES["kb-1"] = {"kds_name": "测试知识库"}

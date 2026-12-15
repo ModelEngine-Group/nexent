@@ -114,16 +114,20 @@ class AidpKnowledgeService {
   async listKbs(
     page: number = 1,
     pageSize: number = 10,
-    keyword?: string
+    keyword?: string,
+    unboundOnly = false,
+    signal?: AbortSignal
   ): Promise<AidpKnowledgeBaseListResponse> {
     const url = buildUrl(API_ENDPOINTS.aidpMgmt.knowledgeBases, {
       page,
       page_size: pageSize,
+      unbound_only: unboundOnly ? "true" : undefined,
       keyword: keyword?.trim() || undefined,
     });
 
     const response = await fetchWithErrorHandling(url, {
       method: "GET",
+      signal,
       headers: getAuthHeaders(),
     });
     const result = await response.json();

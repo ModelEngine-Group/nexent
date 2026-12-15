@@ -17,6 +17,7 @@ export const ENTITY_DESCRIPTION_MAX_CHARS = 512;
 export const ENTITY_DESCRIPTION_MAX_BYTES = 512;
 export const RULE_NAME_MAX_BYTES = 128;
 export const RULE_DESCRIPTION_MAX_BYTES = 512;
+const RULE_DESCRIPTION_FORBIDDEN_CHARS = "`%*\\[{]}|'\"<>?";
 
 export const utf8ByteLength = (value: string): number =>
   new TextEncoder().encode(value).length;
@@ -123,6 +124,15 @@ export const validateRuleDescription = (
   t: TFunction
 ): string | null => {
   const description = value.trim();
+  if (
+    Array.from(description).some((char) =>
+      RULE_DESCRIPTION_FORBIDDEN_CHARS.includes(char)
+    )
+  ) {
+    return t("aidpKnowledge.ontologyRuleDescriptionInvalidChars", {
+      chars: RULE_DESCRIPTION_FORBIDDEN_CHARS.split("").join(" "),
+    });
+  }
   const bytes = utf8ByteLength(description);
   if (bytes > RULE_DESCRIPTION_MAX_BYTES) {
     return t("aidpKnowledge.ontologyRuleDescriptionTooLongBytes", {

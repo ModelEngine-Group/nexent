@@ -76,7 +76,6 @@ export const useAidpFileMenus = (
     setMetadataSubmitting,
     odId,
     metadataFields,
-    tagOptions,
     breadcrumbDropPath,
     setBreadcrumbDropPath,
     refreshAll,
@@ -220,7 +219,7 @@ export const useAidpFileMenus = (
             key: "metadata-tag",
             icon: <TagsOutlined />,
             label: t("aidpKnowledge.batchTagsTitle"),
-            disabled: tagOptions.length === 0,
+            disabled: odId === null,
           }
         );
       }
@@ -258,7 +257,6 @@ export const useAidpFileMenus = (
       permissionsForFile,
       retryingFileUuid,
       t,
-      tagOptions.length,
     ]
   );
 

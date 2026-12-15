@@ -15,7 +15,6 @@ import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQue
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import {
   useKbOntologyBinding,
-  useOntologyEntityOptions,
   useOntologyMetadataSchema,
 } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpChunkMetadata";
 import { useAidpFolderTree } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpFolderTree";
@@ -124,8 +123,6 @@ export const useAidpFilesPanelState = ({
   const odId = bindingQuery.data?.binding?.od_id ?? null;
   const metadataSchemaQuery = useOntologyMetadataSchema(odId);
   const metadataFields = metadataSchemaQuery.data ?? [];
-  const entityOptionsQuery = useOntologyEntityOptions(odId);
-  const tagOptions = entityOptionsQuery.data ?? [];
   const [moveFailures, setMoveFailures] = useState<FileMoveFailure | null>(
     null
   );
@@ -439,7 +436,6 @@ export const useAidpFilesPanelState = ({
     odId,
     metadataSchemaQuery,
     metadataFields,
-    tagOptions,
     moveFailures,
     setMoveFailures,
     deleteFailures,

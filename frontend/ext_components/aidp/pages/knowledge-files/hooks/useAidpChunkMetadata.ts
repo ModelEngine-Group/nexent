@@ -20,7 +20,12 @@ const bindingFromInput = (
   kdsId: string,
   input: AidpKbBindingInput | null
 ): AidpOntologyBinding | null => {
-  if (!input || input.type !== "ontology" || input.id === null || input.id === undefined) {
+  if (
+    !input ||
+    input.type !== "ontology" ||
+    input.id === null ||
+    input.id === undefined
+  ) {
     return null;
   }
   return {
@@ -87,37 +92,6 @@ export const useOntologyMetadataSchema = (
         signal
       );
       return response.value;
-    },
-    enabled: scope.enabled && odId !== null && odId !== undefined,
-    staleTime: 60_000,
-    refetchOnWindowFocus: false,
-    retry: false,
-  });
-};
-
-/** Entity display names usable as chunk tags (first page, up to 100). */
-export const useOntologyEntityOptions = (
-  odId: number | string | null | undefined
-) => {
-  const scope = useAidpQueryScope();
-  return useQuery<string[]>({
-    queryKey: [...scope.key, "ontology-entity-options", odId],
-    queryFn: async ({ signal }) => {
-      const response = await aidpOntologyService.listEntities(
-        String(odId),
-        1,
-        100,
-        undefined,
-        "entity",
-        signal
-      );
-      return Array.from(
-        new Set(
-          response.value
-            .map((entity) => (entity.display_name || "").trim())
-            .filter(Boolean)
-        )
-      );
     },
     enabled: scope.enabled && odId !== null && odId !== undefined,
     staleTime: 60_000,

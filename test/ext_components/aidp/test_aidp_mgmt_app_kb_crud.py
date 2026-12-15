@@ -260,6 +260,29 @@ class TestListKnowledgeBases:
             "kb-2",
         )
 
+    def test_picker_filters_accessible_kbs_before_paging(self):
+        from ext_components.aidp.apps import aidp_mgmt_app
+
+        rows = [
+            {"kb_id": str(i), "kds_name": f"kb{i}", "description": "", "permission": "EDIT",
+             "bind_lib_type": "ontology", "bind_lib_id": 2}
+            for i in range(100)
+        ]
+        rows.append({"kb_id": "101", "permission": "EDIT", "kds_name": "Other"})
+        detail = {"description": "Needle", "bind_lib_id": "0", "bind_lib_type": None}
+        with patch.object(aidp_mgmt_app, "_current_accessible_rows", return_value=rows), patch.object(
+            aidp_mgmt_app, "_load_cached_kb_detail", return_value=detail
+        ) as load:
+            client = _client()
+            url = "/aidp-mgmt/knowledge-bases"
+            result = client.get(url + "?unbound_only=true&page_size=1", headers=_bearer()).json()
+            assert result["total_count"] == 1
+            assert result["value"][0]["kds_id"] == "101"
+            assert load.call_count == 1
+            for query in ("needle", "101", "OTHER"):
+                result = client.get(url, params={"selector_search": True, "keyword": query}, headers=_bearer()).json()
+                assert [item["kds_id"] for item in result["value"]] == ["101"]
+
     def test_list_forwards_trimmed_keyword_to_aidp(self):
         """A keyword is trimmed before it reaches AIDP."""
         client = _client()

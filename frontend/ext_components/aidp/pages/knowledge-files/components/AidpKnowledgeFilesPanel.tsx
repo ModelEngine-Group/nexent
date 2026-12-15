@@ -76,7 +76,6 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
     metadataSubmitting,
     odId,
     metadataFields,
-    tagOptions,
     moveFailures,
     setMoveFailures,
     deleteFailures,
@@ -142,7 +141,7 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
         toolbarNoSelection ||
         toolbarSelectionInvalid ||
         toolbarOverLimit ||
-        tagOptions.length === 0,
+        odId === null,
     },
   ];
   const handleBatchMetadataMenuClick = ({ key }: { key: string }) => {
@@ -436,7 +435,7 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
 
       <AidpBatchTagModal
         open={tagEditFiles !== null}
-        tagOptions={tagOptions}
+        odId={odId}
         count={tagEditFiles?.length ?? 0}
         mode="file"
         submitting={metadataSubmitting}

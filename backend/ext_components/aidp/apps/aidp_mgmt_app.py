@@ -739,17 +739,15 @@ async def list_knowledge_bases(
         str | None,
         Query(max_length=200, description="Optional name filter forwarded to AIDP"),
     ] = None,
+    unbound_only: bool = False,
+    selector_search: bool = False,
 ) -> JSONResponse:
-    """List KBs the caller can access, optionally filtered by name.
+    """List accessible KBs with optional pre-pagination filters for pickers.
 
-    Resolution order:
-    1. Fetch the AIDP catalog visible to the configured credentials, narrowed
-       server-side by ``keyword`` when one is supplied.
-    2. Intersect that catalog with the caller's effective Nexent permissions.
-    3. Paginate the intersection, then fetch details for the visible page.
-
-    A non-blank ``keyword`` therefore narrows both the fetched set and the
-    reported ``total_count``: both describe the filtered, permission-scoped set.
+    Name-only searches are forwarded to AIDP. Selector searches also match
+    the id and description, so they run after intersecting the catalog with
+    the caller's permissions. Resolve missing binding/filter fields before
+    counting and paging and load the remaining details on the visible page.
     """
     user_id, tenant_id = await _auth(request)
 
@@ -761,7 +759,7 @@ async def list_knowledge_bases(
         _current_accessible_rows,
         user_id,
         tenant_id,
-        normalized_keyword,
+        None if selector_search else normalized_keyword,
         lane="control-io",
         owner="config",
     )
@@ -774,8 +772,6 @@ async def list_knowledge_bases(
         )
 
     start = (page - 1) * page_size
-    page_rows = rows[start:start + page_size]
-
     detail_semaphore = asyncio.Semaphore(5)
 
     async def resolve_detail(row: dict) -> tuple[dict, str]:
@@ -803,7 +799,49 @@ async def list_knowledge_bases(
                 return {}, "UNAVAILABLE"
 
     detail_started_at = time.perf_counter()
-    detail_results = await asyncio.gather(*(resolve_detail(row) for row in page_rows))
+    # Only load missing filter fields. Reuse any details on the visible page.
+    selector_keyword = normalized_keyword.casefold() if selector_search and normalized_keyword else ""
+    details: dict[str, tuple[dict, str]] = {}
+    if selector_keyword or unbound_only:
+        missing = [
+            row for row in rows
+            if (unbound_only and ("bind_lib_type" not in row or "bind_lib_id" not in row))
+            or (selector_keyword and (
+                "description" not in row or not (row.get("name") or row.get("kds_name"))
+            ))
+        ]
+        for offset in range(0, len(missing), 20):
+            batch = missing[offset:offset + 20]
+            resolved = await asyncio.gather(*(resolve_detail(row) for row in batch))
+            details.update((row["kb_id"], result) for row, result in zip(batch, resolved))
+
+        candidates = []
+        for row in rows:
+            detail, status = details.get(row["kb_id"], ({}, "ACTIVE"))
+            if unbound_only:
+                bound_type = detail.get("bind_lib_type", row.get("bind_lib_type"))
+                bound_id = detail.get("bind_lib_id", row.get("bind_lib_id"))
+                if (status != "ACTIVE" or bound_type in ("ontology", "jargon")
+                        or str(bound_id or "").strip() not in ("", "0")):
+                    continue
+            if selector_keyword:
+                fields = (
+                    row["kb_id"],
+                    detail.get("kds_name") or detail.get("name") or row.get("kds_name") or row.get("name"),
+                    detail.get("description") or row.get("description"),
+                )
+                if not any(selector_keyword in str(value or "").casefold() for value in fields):
+                    continue
+            candidates.append(row)
+        rows = candidates
+
+    total_count = len(rows)
+    page_rows = rows[start:start + page_size]
+
+    async def visible_detail(row: dict) -> tuple[dict, str]:
+        return details.get(row["kb_id"]) or await resolve_detail(row)
+
+    detail_results = await asyncio.gather(*(visible_detail(row) for row in page_rows))
     detail_fetch_ms = (time.perf_counter() - detail_started_at) * 1000
 
     items: list[dict] = []
@@ -1634,7 +1672,8 @@ async def list_upload_tasks(
     stats = {
         "total": _history_count("total_record_count", total),
         "extracting": _history_count("processing_record_count"),
-        "failed": _history_count("failed_record_count"),
+        # History reports ingestion and graph failures as separate counts.
+        "failed": _history_count("failed_record_count") + _history_count("graph_failed_record_count"),
         "success": _history_count("success_record_count"),
         "queued": _history_count("waiting_record_count"),
     }

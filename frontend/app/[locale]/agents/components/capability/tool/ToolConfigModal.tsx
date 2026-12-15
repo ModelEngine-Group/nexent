@@ -1384,6 +1384,9 @@ export default function ToolConfigModal({
   // Show sync message when knowledge base selector modal opens
   // This provides immediate feedback on sync status to the user
   useEffect(() => {
+    // The AIDP selector fetches its own page, including on refresh.
+    if (toolKbType === "aidp_search" || toolKbType === "ind_aidp_search")
+      return;
     // Only trigger when KB selector opens and tool requires KB selection
     if (
       kbSelectorVisible &&
@@ -1819,33 +1822,22 @@ export default function ToolConfigModal({
     }
   };
 
-  // Page provider for the independent AIDP knowledge-base selector. The
-  // independent endpoint exposes no server-side pagination, so slice the
-  // already-loaded list (useKnowledgeBasesForToolConfig) into pages and map
-  // onto the AidpKnowledgeBaseItem shape expected by the selector.
   const independentAidpItemsProvider = useCallback(
-    async (page: number, pageSize: number) => {
-      const list = Array.isArray(knowledgeBases) ? knowledgeBases : [];
-      const start = (page - 1) * pageSize;
-      const pageItems = list.slice(start, start + pageSize).map((kb) => ({
-        kds_id: String(kb.id),
-        kds_name: kb.name || String(kb.id),
-        description:
-          typeof kb.description === "string" ? kb.description : undefined,
-      }));
-      return { value: pageItems, total_count: list.length };
+    async (page: number, pageSize: number, keyword?: string) => {
+      if (!independentAidpConfig?.serverUrl || !independentAidpConfig.apiKey)
+        return { value: [], total_count: 0 };
+      const { serverUrl, apiKey, tenantId } = independentAidpConfig;
+      return knowledgeBaseService.getIndependentAidpKnowledgeBasesPage(
+        serverUrl,
+        apiKey,
+        tenantId,
+        page,
+        pageSize,
+        keyword
+      );
     },
-    [knowledgeBases]
+    [independentAidpConfig]
   );
-
-  // Re-fetch the independent AIDP list when the selector's Sync button is hit.
-  const handleIndependentAidpSync = useCallback(async () => {
-    const result = await refetchKnowledgeBases();
-    if (result.isError || result.error) {
-      clearKnowledgeBases();
-      message.error(t("knowledgeBase.message.syncError"));
-    }
-  }, [refetchKnowledgeBases, clearKnowledgeBases, t]);
 
   // Remove a single knowledge base from selection
   const removeKbFromSelection = (indexToRemove: number, paramIndex: number) => {
@@ -2729,11 +2721,6 @@ export default function ToolConfigModal({
           itemsProvider={
             toolKbType === "ind_aidp_search"
               ? independentAidpItemsProvider
-              : undefined
-          }
-          onSync={
-            toolKbType === "ind_aidp_search"
-              ? handleIndependentAidpSync
               : undefined
           }
         />

@@ -941,6 +941,24 @@ class TestNormalizeAidpDoc:
         assert result["created_at"] == "2024-06-10T06:20:00Z"
         assert result["status"] == "UPLOADING"
 
+    def test_history_preserves_progress_and_prefers_task_update(self, aidp_service_module):
+        row = {
+            "status": "EXTRACTING",
+            "update_time": 1797317698,
+            "updated_at": "1797324694",
+            "finished_at": 1797317698,
+            "stages": [{"stage_name": "graph", "stage_status": "RUNNING"}],
+            "stage_progresses": '{"graph":0.0}',
+            "stage_durations": '{"graph":12821.6}',
+        }
+        normalize = aidp_service_module._normalize_history_doc
+        result = normalize(row)
+        assert result["updated_at"] == aidp_service_module._timestamp_or_iso("1797324694")
+        assert result["updated_at"] != result["created_at"]
+        for key in ("status", "stages", "stage_progresses", "stage_durations"):
+            assert result[key] == row[key]
+        assert normalize({**row, "updated_at": ""})["updated_at"] == result["created_at"]
+
     def test_history_item_keeps_an_integer_status(self, aidp_service_module):
         """Regression: AIDP deployments also report the numeric 1-5 contract as
         plain integers; the integer used to be dropped during normalization,

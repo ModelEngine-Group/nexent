@@ -482,3 +482,27 @@ async def test_image_fetch_request_error(monkeypatch):
 
     with pytest.raises(ind_aidp_service.IndependentAidpServiceError, match="image request failed"):
         await ind_aidp_service.fetch_ind_aidp_image_impl(image_ref)
+
+
+@pytest.mark.asyncio
+async def test_independent_search_matches_later_descriptions_before_paging(monkeypatch):
+    pages = []
+
+    async def handler(request):
+        page = int(request.url.params["page"])
+        pages.append(page)
+        return httpx.Response(200, json={
+            "value": [{"kds_id": str(page), "description": "Target" if page > 1 else "Other"}],
+            "has_more": page < 3,
+        })
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(ind_aidp_service.httpx, "AsyncClient",
+                        lambda **kwargs: client(transport=httpx.MockTransport(handler), **kwargs))
+    result = await ind_aidp_service.fetch_ind_aidp_knowledge_bases_impl(
+        server_url="https://independent-aidp.example", api_key="test", keyword="target", page=2, page_size=1,
+    )
+    assert pages == [1, 2, 3]
+    assert result["total_count"] == 2
+    assert result["value"][0]["kds_id"] == "3"
+    assert result["has_more"] is False
