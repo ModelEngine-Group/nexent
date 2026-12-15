@@ -439,7 +439,10 @@ def _write_shard(output: Path, current_dir: Path, project_root: Path, results: l
         files.extend(result["files"])
         for key, value in _parse_test_counts(result).items():
             counts[key] += value
-    receipt = {"files": sorted(files), "processes": len(results), "counts": counts}
+    receipt = {
+        "files": sorted(files), "processes": len(results), "counts": counts,
+        "coverage_version": coverage.__version__,
+    }
     (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
 
 
@@ -455,6 +458,9 @@ def _merge_shards(artifacts: Path, current_dir: Path, project_root: Path) -> boo
     for index in range(2):
         shard = artifacts / f"ut-shard-{index}"
         receipt = json.loads((shard / "receipt.json").read_text(encoding="utf-8"))
+        if receipt["coverage_version"] != coverage.__version__:
+            logger.error("Coverage version differs from shard %s", index + 1)
+            return False
         files.extend(receipt["files"])
         processes += receipt["processes"]
         for key in counts:

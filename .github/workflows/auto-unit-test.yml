@@ -256,12 +256,23 @@ jobs:
       - name: Merge branch coverage and verify the full suite ran
         run: |
           if [[ "$SHARDED" == true ]]; then
-            coverage_version=$(python3 - <<'PYTHON'
-          import tomllib
+            coverage_version=$(python3 - "$RUNNER_TEMP/ut-shards" <<'PYTHON'
+          import json
+          import re
+          import sys
+          from pathlib import Path
 
-          with open("backend/uv.lock", "rb") as stream:
-              packages = tomllib.load(stream)["package"]
-          print(next(package["version"] for package in packages if package["name"] == "coverage"))
+          root = Path(sys.argv[1])
+          versions = {
+              json.loads((root / f"ut-shard-{index}" / "receipt.json").read_text())["coverage_version"]
+              for index in range(2)
+          }
+          if len(versions) != 1:
+              raise SystemExit("UT shards used different coverage versions")
+          version = versions.pop()
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise SystemExit("UT shard coverage version has an unexpected format")
+          print(version)
           PYTHON
             )
             uv run --no-project --python 3.11.15 --with "coverage==$coverage_version" \
