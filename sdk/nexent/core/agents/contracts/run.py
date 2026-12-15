@@ -21,6 +21,7 @@ class AgentHistory(BaseModel):
 
 class AgentRunInfo(BaseModel):
     _parallel_workspace_parent: AgentRunInfo | None = PrivateAttr(default=None)
+    _parallel_workspace_containers: dict[str, Any] = PrivateAttr(default_factory=dict)
     _sandbox_run_session: Any = PrivateAttr(default=None)
     _retain_workspace: bool = PrivateAttr(default=False)
 

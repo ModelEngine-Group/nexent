@@ -1058,6 +1058,10 @@ class JiuwenAdapter(AgentCoreAdapter):
             except BaseException:
                 release_python_executor(executor, logger)
                 raise
+            parent = getattr(self.run_info, "_parallel_workspace_parent", None)
+            if parent is not None and getattr(executor, "container", None) is not None:
+                # The parent publishes the shared workspace even when it never needs its own kernel.
+                parent._parallel_workspace_containers.setdefault(executor.container.id, executor.container)
             self.resources._sandbox_scope = config.scope.value
             self.resources._sandbox_executors.append(executor)
             self.resources.agent.python_executor = executor

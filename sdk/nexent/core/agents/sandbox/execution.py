@@ -215,7 +215,8 @@ class SandboxSkillScriptRunner:
                 finish()
                 return
             time.sleep(0.25)
-        logger.warning("Sandbox script execution state could not be confirmed; execution reference retained")
+        self._environment_lease.defer_docker_execution(exec_id, finish)
+        logger.warning("Sandbox script execution state unconfirmed; pool will recheck the execution")
 
     def _skills_root(self, workspace_path: str) -> str:
         root = f"{workspace_path}/skills"
@@ -2374,6 +2375,7 @@ class SandboxEnvironmentLease:
         self._release: Callable[[SandboxEnvironmentLease], None] | None = release
         self._session_container_group = session_container_group
         self._executions = 0
+        self._pending_docker_execs: dict[str, Callable[[], None]] = {}
         self._closed = False
         self._lock = threading.Lock()
 
@@ -2427,11 +2429,51 @@ class SandboxEnvironmentLease:
 
         return finish
 
+    def defer_docker_execution(self, exec_id: str, finish: Callable[[], None]) -> None:
+        """Hand an unconfirmed exec to pool maintenance, even if the caller closed its lease."""
+        with self._lock:
+            if self._release is not None:
+                self._pending_docker_execs[exec_id] = finish
+
+    def _reconcile_docker_executions(self) -> None:
+        with self._lock:
+            pending = tuple(self._pending_docker_execs)
+        for exec_id in pending:
+            if self._docker_execution_stopped(exec_id):
+                with self._lock:
+                    finish = self._pending_docker_execs.pop(exec_id, None)
+                if finish is not None:
+                    finish()
+
+    def _docker_execution_stopped(self, exec_id: str) -> bool:
+        from docker.errors import NotFound
+
+        api = self._owner.container.client.api
+        try:
+            state = api.exec_inspect(exec_id)
+            if state.get("Running") is False and isinstance(state.get("ExitCode"), int):
+                return True
+        except Exception:
+            # Even a missing exec alone cannot confirm that the process exited.
+            pass
+
+        container_id, started_at = self._generation
+        try:
+            state = api.inspect_container(container_id)["State"]
+        except NotFound:
+            return True
+        except Exception:
+            return False
+        return state.get("Status") in {"exited", "dead"} or (
+            bool(state.get("StartedAt")) and state["StartedAt"] != started_at
+        )
+
     def _release_if_ready(self, *, shutdown: bool = False) -> None:
         with self._lock:
             if not self._closed or (self._executions and not shutdown):
                 return
             release, self._release = self._release, None
+            self._pending_docker_execs.clear()
         if release is not None:
             release(self)
 
@@ -2733,7 +2775,19 @@ class SandboxPoolManager:
         ):
             raise FuturesCancelledError("System sandbox startup cancelled")
 
+    def _reconcile_docker_executions(self, owner=None) -> None:
+        # Docker calls and finish callbacks must run outside the pool lock.
+        with self._lock:
+            leases = [lease for lease in self._environment_leases.values()
+                      if owner is None or lease._owner is owner]
+        for lease in leases:
+            try:
+                lease._reconcile_docker_executions()
+            except Exception as error:
+                logger.warning("Sandbox execution reconciliation failed: %s", type(error).__name__)
+
     def _discard_docker_owner(self, pool_key, owner, logger_):
+        self._reconcile_docker_executions(owner)
         with self._lock:
             if self._system_containers.get(pool_key) is not owner:
                 return
@@ -3841,6 +3895,7 @@ class SandboxPoolManager:
 
     def _clean_stale(self, logger_: logging.Logger) -> None:
         """Remove dead containers from all pools."""
+        self._reconcile_docker_executions()
         with self._lock:
             for image, pool in list(self._pools.items()):
                 survivors = []

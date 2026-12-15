@@ -306,7 +306,9 @@ class AgentResources(ToolResources, WorkspaceResources, SubagentResources):
             return
         self._close_subagent_invocations()
         if not publish_outputs:
-            containers = self._sandbox_containers() if getattr(self, "_sandbox_scope", None) == "system" else []
+            # A delegation-only parent has no local executor to set its scope.
+            scope = getattr(self, "_sandbox_scope", None) or getattr(self.sandbox_config, "scope", None)
+            containers = self._sandbox_containers() if scope == "system" else []
             self._cleanup_sandbox()
             self._cleanup_file_workspace(containers=containers)
             self._resources_closed = True

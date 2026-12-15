@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+from concurrent.futures import CancelledError
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -340,11 +341,19 @@ class RunSkillScriptTool(Tool):
                     observe_skill_usage(skill_id, skill_name, "script_started")
                 except Exception as error:
                     logger.warning("Skill monitoring failed after script start error=%s", type(error).__name__)
+            synced = True
             if self.on_complete is not None:
-                self.on_complete(result)
+                try:
+                    self.on_complete(result)
+                except CancelledError:
+                    raise
+                except Exception as error:
+                    # A later workspace pull may recover the files. Do not publish stale host copies.
+                    synced = False
+                    logger.warning("Skill completed but output synchronization failed: %s", type(error).__name__)
             artifacts = (
                 self._extract_file_artifacts(manager, skill_name, script_path, result)
-                if normalized_source == "skill"
+                if synced and normalized_source == "skill"
                 else []
             )
             if self.artifact_uploader is not None:

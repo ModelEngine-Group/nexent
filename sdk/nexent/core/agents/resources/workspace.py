@@ -189,6 +189,15 @@ _WORKSPACE_UPLOAD_EXCLUDED_DIRS = {
 }
 
 
+def _is_workspace_output(relative: Path) -> bool:
+    """Keep run-private directories out of both automatic and explicit Skill uploads."""
+    return (
+        bool(relative.parts)
+        and relative.parts[0] not in {"inputs", "skills", "tmp"}
+        and not _WORKSPACE_UPLOAD_EXCLUDED_DIRS.intersection(relative.parts[:-1])
+    )
+
+
 class WorkspaceResources:
     """Own workspace and executor cleanup for one run."""
 
@@ -215,10 +224,7 @@ class WorkspaceResources:
                 raise ValueError("Skill artifact path must be absolute")
             path = path.resolve(strict=True)
         relative = path.relative_to(workspace)
-        if (
-            not relative.parts or relative.parts[0] in {"inputs", "skills"}
-            or any(part in _WORKSPACE_UPLOAD_EXCLUDED_DIRS for part in relative.parts[:-1])
-        ):
+        if not _is_workspace_output(relative):
             raise ValueError("Skill artifact path is not a run output")
         return str(path)
 
@@ -315,6 +321,9 @@ class WorkspaceResources:
         seen_keys = set()
         active_containers = [getattr(executor, "container", None) for executor in executors]
         active_containers.append(getattr(self, "_sandbox_script_container", None))
+        run = getattr(self, "core_run_info", None)
+        if run is not None:
+            active_containers.extend(getattr(run, "_parallel_workspace_containers", {}).copy().values())
         for container in active_containers:
             if container is None:
                 continue
@@ -574,6 +583,9 @@ class WorkspaceResources:
                     members = []
                     extraction_root = workspace.parent.resolve()
                     for member in tar.getmembers():
+                        # Dependency trees may contain links. Never materialize or follow them.
+                        if member.type == tarfile.SYMTYPE:
+                            continue
                         if not (member.isfile() or member.isdir()):
                             raise RuntimeError("Sandbox workspace archive contains an unsupported entry")
                         target = (extraction_root / member.name).resolve()
@@ -606,10 +618,13 @@ class WorkspaceResources:
             if not path.is_file():
                 continue
             relative = path.relative_to(workspace)
-            if relative.parts and relative.parts[0] in {"inputs", "skills"}:
+            if not _is_workspace_output(relative):
                 continue
-            if any(part in _WORKSPACE_UPLOAD_EXCLUDED_DIRS for part in relative.parts[:-1]):
-                continue
+            if path.is_symlink():
+                try:
+                    self._resolve_skill_artifact_path(str(path.absolute()))
+                except (OSError, ValueError):
+                    continue
             normalized = os.path.normcase(os.path.abspath(str(path)))
             if normalized in uploaded_paths:
                 continue

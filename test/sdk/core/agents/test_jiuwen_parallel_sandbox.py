@@ -3,6 +3,8 @@
 """Keep each native Python delegation's resources and cancellation local to the call."""
 
 import asyncio
+import io
+import tarfile
 from threading import Event, Lock
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -86,6 +88,60 @@ def test_child_factory_captures_current_dispatch_policy(tmp_path, mocker, mode):
     assert task == "Child task" and child.parallel_child_mode == mode
     assert child.cancellation_scope is scope and child.run_role == "subagent"
     assert child.workspace_path == parent.workspace_path
+
+
+@pytest.mark.parametrize("scope", [SandboxScope.SESSION, SandboxScope.SYSTEM])
+@pytest.mark.parametrize("publish", [True, False])
+def test_delegation_only_parent_owns_shared_child_archive(tmp_path, mocker, scope, publish):
+    if tmp_path.drive:
+        pytest.skip("Docker archive transfer requires a POSIX workspace")
+    root = tmp_path / "run"
+    root.mkdir()
+    config = SandboxConfig(level=SandboxLevel.DOCKER, scope=scope)
+    parent = run_info(workspace_path=str(root), workspace_run_id="run", sandbox_config=config)
+    uploader = Mock(uploaded_paths=set())
+    owner = AgentResources(parent.observer, [], parent.stop_event, workspace_path=str(root),
+                           sandbox_config=config, workspace_run_id="run")
+    owner.core_run_info = parent
+    owner.agent = SimpleNamespace(python_executor=None, tools={"upload_to_s3": uploader})
+    container = Mock(id="shared")
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as tar:
+        entry = tarfile.TarInfo("run/outputs/child.csv")
+        entry.size = 3
+        tar.addfile(entry, io.BytesIO(b"800"))
+    container.get_archive.return_value = ([archive.getvalue()], {})
+    container.exec_run.return_value.exit_code = 0
+    executor = Mock(container=container, _nexent_backend="docker", _nexent_kernel_lease=True)
+    build = mocker.patch("nexent.core.agents.sandbox.execution.build_python_executor", return_value=executor)
+    mocker.patch("nexent.core.agents.sandbox.execution.release_python_executor")
+    for _ in range(2):
+        child = child_run_info(parent, parent.agent_config, RunCancellationScope(), parallel_mode="sandbox")
+        adapter = JiuwenAdapter(child)
+        adapter.scope = child.cancellation_scope
+        adapter.resources = AgentResources(child.observer, [], child.stop_event, sandbox_config=child.sandbox_config,
+                                           workspace_path=str(root))
+        adapter.resources.core_run_info = child
+        adapter.resources.agent = SimpleNamespace(python_executor=None, tools={"upload_to_s3": uploader})
+        mocker.patch.object(adapter.resources, "_push_file_workspace_to_sandbox")
+        mocker.patch.object(adapter.resources, "_initialize_sandbox_workspaces")
+        adapter._allocate_python_executor(config)
+        adapter._close_resources()
+    uploader.forward.assert_not_called()
+    container.get_archive.assert_not_called()
+    owner.close(publish_outputs=publish)
+    assert build.call_count == 2
+    if publish:
+        container.get_archive.assert_called_once_with(str(root))
+        uploader.forward.assert_called_once_with(str(root / "outputs/child.csv"), "outputs/child.csv")
+    else:
+        container.get_archive.assert_not_called()
+        uploader.forward.assert_not_called()
+    if publish or scope == SandboxScope.SYSTEM:
+        container.exec_run.assert_called_once_with(["rm", "-rf", "--", str(root)], user="0")
+    else:
+        container.exec_run.assert_not_called()
+    assert not root.exists()
 
 
 def test_child_initializes_kernel_without_recopying_parent_workspace(tmp_path, mocker):
