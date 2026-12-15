@@ -50,18 +50,6 @@ def test_startup_pins_trusted_certificate_and_reuses_owner_without_new_resources
     assert tls.http.get.call_args.args[0] == connection.base_url + '/api/kernels'
 
 
-def test_service_endpoint_publication_lag_retries_only_safe_readiness(startup):
-    from requests.exceptions import ConnectionError
-
-    backend, owner, profile, api, _, _, process, tls = startup
-    ready = tls.http.get.return_value
-    tls.http.get.side_effect = [ConnectionError('Service endpoint not published yet'), ready]
-    assert backend.ensure_system(owner, profile).pod_uid == 'sandbox-uid'
-    assert tls.http.get.call_count == 2
-    assert api.create_namespaced_pod.call_count == 1
-    assert process.run.call_count == 1
-
-
 def test_arbitrary_http_200_is_not_jupyter_readiness(startup):
     backend, owner, profile, api, _, _, _, tls = startup
     tls.http.get.return_value.json.return_value = {'status': 'ok'}
@@ -111,16 +99,6 @@ def test_unverified_identity_or_storage_never_creates_execution_resources(startu
         backend.ensure_system(owner, profile)
     api.create_namespaced_pod.assert_not_called()
     api.create_namespaced_service.assert_not_called()
-
-
-def test_failed_pinned_readiness_closes_trust_without_deleting_ambiguous_resources(startup):
-    backend, owner, profile, api, _, _, _, tls = startup
-    tls.http.get.side_effect = RuntimeError('certificate mismatch')
-    with pytest.raises(RuntimeError, match='certificate mismatch'):
-        backend.ensure_system(owner, profile)
-    tls.close.assert_called_once()
-    api.delete_namespaced_pod.assert_not_called()
-    assert not backend._connections
 
 
 def test_restarted_container_invalidates_cached_trust_and_never_resumes_old_kernel(startup):

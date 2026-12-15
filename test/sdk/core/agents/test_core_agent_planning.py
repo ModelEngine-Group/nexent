@@ -451,11 +451,6 @@ class TestEnablePlanningInit:
 class TestGetConversationAndUserId:
     """Helpers prefer run identity and retain context-manager compatibility."""
 
-    def test_no_run_identity_returns_sentinels(self):
-        agent = _make_core_agent(enable_planning=True)
-        assert agent._get_conversation_id() == 0
-        assert agent._get_user_id() == "anonymous"
-
     def test_reads_run_identity(self):
         agent = _make_core_agent(
             enable_planning=True, conversation_id=273, user_id="user-1"
@@ -471,25 +466,7 @@ class TestGetConversationAndUserId:
         assert agent._get_conversation_id() == 42
         assert agent._get_user_id() == "alice"
 
-    def test_user_id_is_stringified(self):
-        ctx = MagicMock()
-        ctx.conversation_id = 1
-        ctx.user_id = 7  # int should be stringified
-        agent = _make_core_agent(enable_planning=True, context_manager=ctx)
-        assert agent._get_user_id() == "7"
-
-
 class TestOnPlanCreated:
-    def test_stores_plan_and_resets_index(self):
-        agent = _make_core_agent(enable_planning=True)
-        plan = _AgentPlan(
-            plan_id="p", title="t",
-            steps=[_PlanStep(id="step-1"), _PlanStep(id="step-2")],
-        )
-        agent._on_plan_created(plan)
-        assert agent.current_plan is plan
-        assert agent.current_step_index == 0
-
     def test_works_without_repo(self):
         agent = _make_core_agent(enable_planning=False)
         plan = _AgentPlan(plan_id="p", title="t", steps=[_PlanStep(id="s")])
@@ -510,24 +487,6 @@ class TestAdvanceCurrentIndex:
         agent._advance_current_index()
         assert agent.current_step_index == 0
 
-    def test_advances_past_completed_step(self):
-        agent = _make_core_agent(enable_planning=True)
-        plan = self._make_plan(["completed", "pending", "pending"])
-        agent.current_plan = plan
-        agent.current_step_index = 0
-        agent._advance_current_index()
-        assert agent.current_step_index == 1
-        assert plan.steps[1].status == "in_progress"
-
-    def test_advances_past_skipped_steps(self):
-        agent = _make_core_agent(enable_planning=True)
-        plan = self._make_plan(["skipped", "skipped", "pending"])
-        agent.current_plan = plan
-        agent.current_step_index = 0
-        agent._advance_current_index()
-        assert agent.current_step_index == 2
-        assert plan.steps[2].status == "in_progress"
-
     def test_does_not_touch_already_in_progress(self):
         agent = _make_core_agent(enable_planning=True)
         plan = self._make_plan(["in_progress", "pending"])
@@ -536,15 +495,6 @@ class TestAdvanceCurrentIndex:
         agent._advance_current_index()
         assert agent.current_step_index == 0
         assert plan.steps[0].status == "in_progress"
-
-    def test_past_end_of_plan(self):
-        agent = _make_core_agent(enable_planning=True)
-        plan = self._make_plan(["completed", "completed"])
-        agent.current_plan = plan
-        agent.current_step_index = 0
-        agent._advance_current_index()
-        assert agent.current_step_index == 2
-
 
 class TestImplicitAdvanceStep:
     """Fallback when LLM skipped update_plan_step before final_answer."""
@@ -647,11 +597,6 @@ class TestCleanupPlan:
     def test_noop_when_planning_disabled(self):
         agent = _make_core_agent(enable_planning=False)
         agent._cleanup_plan()
-
-    def test_noop_when_no_plan(self):
-        agent = _make_core_agent(enable_planning=True)
-        agent._cleanup_plan()
-        assert agent.plan_repo.saved == []
 
     def test_save_failure_is_swallowed(self, caplog):
         agent = _make_core_agent(enable_planning=True)

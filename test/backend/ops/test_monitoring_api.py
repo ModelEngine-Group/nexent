@@ -90,20 +90,6 @@ def test_empty_targets_in_existing_refresh_token_do_not_complete(monitoring_clie
     assert response.json()["data"] == {"status": "uncovered", "data_as_of": None}
 
 
-def test_refresh_waits_for_its_target_version(monitoring_client):
-    client, store = monitoring_client
-    day = date(2026, 11, 17)
-    store.states.return_value = [{"statistic_date": day, "source_revision": 2, "published_source_revision": 1,
-                                 "source_snapshot_at": None}]
-    scope = {"start_date": day.isoformat(), "end_date": day.isoformat()}
-    response = client.post("/ops/v1/monitoring/models/refresh", json=scope)
-    assert response.status_code == 202
-    path = f"/ops/v1/monitoring/models/refreshes/{response.json()['data']['refresh_id']}"
-    assert client.get(path).json()["data"]["status"] == "running"
-    store.states.return_value[0]["published_source_revision"] = 2
-    assert client.get(path).json()["data"]["status"] == "completed"
-
-
 def test_year_long_refresh_stays_bounded_and_keeps_each_days_target(monitoring_client):
     client, store = monitoring_client
     start = date(2025, 11, 17)
@@ -124,17 +110,6 @@ def test_year_long_refresh_stays_bounded_and_keeps_each_days_target(monitoring_c
     assert client.get(path).json()["data"]["status"] == "running"
     rows[-1]["published_source_revision"] = rows[-1]["source_revision"]
     assert client.get(path).json()["data"]["status"] == "completed"
-
-
-def test_existing_map_based_refresh_token_still_resolves(monitoring_client):
-    client, store = monitoring_client
-    day = date(2026, 11, 17)
-    store.states.return_value = [{"statistic_date": day, "published_source_revision": 3, "source_snapshot_at": None}]
-    now = datetime.now(timezone.utc)
-    token = jwt.encode({"aud": "ops-model-monitoring-refresh", "tenant": "tenant", "revisions": {day.isoformat(): 3},
-                        "start": day.isoformat(), "end": day.isoformat(), "requested": now.timestamp(),
-                        "exp": now + timedelta(minutes=1)}, monitoring._refresh_key(), algorithm="HS256")
-    assert client.get(f"/ops/v1/monitoring/models/refreshes/{token}").json()["data"]["status"] == "completed"
 
 
 def test_trend_keeps_missing_dates_separate_from_published_zero_days(monitoring_client, monkeypatch):

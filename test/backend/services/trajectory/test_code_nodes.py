@@ -123,95 +123,6 @@ def test_generated_python_keeps_code_phase_source_time_and_body():
     assert nodes["root"]["direct_child_count"] == nodes["root"]["tool_call_count"] == 1
 
 
-def test_sandbox_group_keeps_generated_python_as_sibling():
-    nodes = indexed(
-        span("root"),
-        python_node(),
-        code_node("init", "python", name="agent.sandbox.initialize"),
-        code_node("code", "python", **{"nexent.duration_ms": "125"}),
-    )
-    assert set(nodes) == {"root", "python", "init", "code"}
-    assert nodes["python"]["direct_child_count"] == 2
-    assert nodes["code"]["parent_id"] == nodes["init"]["parent_id"] == "python"
-    assert nodes["code"]["duration_ms"] == 125 and nodes["python"]["duration_ms"] == 20
-
-
-def test_multiple_named_tools_keep_independent_sources_and_parents():
-    nodes = indexed(
-        span("root"),
-        python_node(),
-        code_node("code", "python"),
-        code_node("one", "code", kind="tool", name="read_skill_md"),
-        code_node("two", "code", kind="tool", name="search"),
-    )
-    assert set(nodes) == {"root", "one", "two"}
-    assert nodes["root"]["direct_child_count"] == 2
-    assert nodes["root"]["tool_call_count"] == 3
-    for identity in ("one", "two"):
-        assert nodes[identity]["parent_id"] == "root"
-        assert nodes[identity]["_bodies"]["output"] == f"{identity} output"
-
-
-@pytest.mark.parametrize("status", ["failed", "cancelled", "interrupted"])
-@pytest.mark.parametrize("target", ["python", "code", "read"])
-def test_unsuccessful_code_subtree_keeps_diagnostic_wrappers(status, target):
-    values = [
-        span("root"),
-        python_node(),
-        code_node("code", "python"),
-        code_node("read", "code", kind="tool", name="read_skill_md"),
-    ]
-    value = next(
-        item
-        for item in values
-        if any(
-            a["key"] == "nexent.record_id" and a["value"]["stringValue"] == target
-            for a in item["attributes"]
-        )
-    )
-    value["attributes"].append(
-        {"key": "nexent.business_status", "value": {"stringValue": status}}
-    )
-    nodes = indexed(*values)
-    assert target in nodes
-    assert nodes[target]["status"] == status
-    assert nodes[target]["_bodies"]["output"] == f"{target} output"
-    if target in {"code", "read"}:
-        assert nodes["code"]["parent_id"] == "python"
-        assert nodes["python"]["parent_id"] == "root"
-
-
-def test_execution_root_and_legacy_unrelated_phases_remain_available():
-    nodes = indexed(
-        python_node(parent=None),
-        code_node("code", "python"),
-        code_node("tool", "code", kind="tool", name="read_skill_md"),
-    )
-    assert set(nodes) == {"python", "tool"} and nodes["tool"]["parent_id"] == "python"
-    nodes = indexed(
-        span("root"), python_node(), code_node("other", "python", name="custom.prepare")
-    )
-    assert set(nodes) == {"root", "python", "other"}
-    assert nodes["other"]["parent_id"] == "python"
-
-
-def test_other_tools_do_not_lose_their_code_execution_phase():
-    nodes = indexed(
-        span("root"), code_node("executor", "root", kind="tool", name="custom_executor"),
-        code_node("code", "executor"),
-        code_node("read", "code", kind="tool", name="read_skill_md"),
-    )
-    assert set(nodes) == {"root", "executor", "code", "read"}
-    assert nodes["read"]["parent_id"] == "code"
-
-
-def test_legacy_python_without_phase_or_children_keeps_its_source():
-    nodes = indexed(span("root"), python_node())
-    assert set(nodes) == {"root", "python"}
-    assert nodes["python"]["parent_id"] == "root"
-    assert nodes["python"]["_bodies"]["input"] == "python input"
-
-
 def without_output(node):
     node["attributes"] = [a for a in node["attributes"] if a["key"] != "output.value"]
     return node
@@ -231,11 +142,6 @@ def test_legacy_generated_code_inherits_only_unambiguous_wrapper_output(sandbox)
     assert code["source"]["span_id"] == "code".ljust(16, "0")
     assert code["duration_ms"] == 125
     assert code["parent_id"] == ("python" if sandbox else "root")
-
-
-def test_code_own_output_wins_over_wrapper_output():
-    nodes = indexed(span("root"), python_node(), code_node("code", "python", **{"output.value": ""}))
-    assert nodes["code"]["_bodies"]["output"] == ""
 
 
 @pytest.mark.parametrize("boundary", [

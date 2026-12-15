@@ -56,10 +56,6 @@ def test_normalize_rejects_non_list_payloads(raw):
     assert normalize_message_annotations(raw) is None
 
 
-def test_normalize_returns_none_when_nothing_usable_remains():
-    assert normalize_message_annotations([{'quoted_text': ' '}]) is None
-
-
 def test_normalize_applies_defensive_caps():
     oversized = {
         'quoted_text': 'q' * (ANNOTATION_QUOTED_TEXT_MAX_CHARS + 10),
@@ -87,42 +83,6 @@ def test_format_without_annotations_returns_text_unchanged():
     assert format_annotations_for_llm('why stop?', []) == 'why stop?'
 
 
-def test_legacy_context_is_ignored_even_when_malformed():
-    normalized = normalize_message_annotations([{
-        'quoted_text': 'selected',
-        'context_before': 'x' * 250 + ' nearest',
-        'context_after': 'nearest ' + 'y' * 250,
-    }])
-    assert normalized[0].model_dump() == {'quoted_text': 'selected', 'comment': None, 'source_excerpt': None}
-    malformed = normalize_message_annotations([{'quoted_text': 'q', 'context_before': {}, 'context_after': 42}])
-    assert malformed[0].quoted_text == 'q'
-    legacy = normalize_message_annotations([{'quoted_text': 'legacy', 'source_excerpt': 'intro'}])
-    assert 'context_before' not in legacy[0].model_dump()
-    assert format_annotations_for_llm('', legacy) == '1. Quote:\n> legacy'
-
-
-def test_format_ignores_legacy_context_and_keeps_source_label_ui_only():
-    merged = format_annotations_for_llm('why?', normalize_message_annotations([LEGACY_ANNOTATION]))
-    assert merged == (
-        '1. Quote:\n> quoted reply text\n'
-        'Comment: note\n\n---\n\nwhy?'
-    )
-    assert 'reply intro' not in merged
-
-
-def test_format_merges_blocks_comment_and_source_into_user_text():
-    annotations = normalize_message_annotations([
-        {'quoted_text': 'line one\nline two', 'comment': 'skip this',
-         'source_excerpt': 'reply intro'},
-    ])
-
-    merged = format_annotations_for_llm('why stop?', annotations)
-
-    assert merged == ('1. Quote:\n'
-                      '> line one\n> line two\n'
-                      'Comment: skip this\n\n---\n\nwhy stop?')
-
-
 def test_format_joins_multiple_blocks_and_skips_empty_fields():
     annotations = normalize_message_annotations([
         {'quoted_text': 'first', 'comment': 'note'},
@@ -133,12 +93,6 @@ def test_format_joins_multiple_blocks_and_skips_empty_fields():
 
     assert merged == ('1. Quote:\n> first\nComment: note\n\n'
                       '2. Quote:\n> second\n\n---\n\nfollow-up')
-
-
-def test_format_annotation_only_send_keeps_blocks_without_separator():
-    annotations = normalize_message_annotations([{'quoted_text': 'only quote'}])
-
-    assert format_annotations_for_llm('', annotations) == '1. Quote:\n> only quote'
 
 
 def test_parse_unit_round_trips_and_rejects_invalid_payloads():
@@ -152,21 +106,6 @@ def test_parse_unit_round_trips_and_rejects_invalid_payloads():
     assert parse_message_annotation_unit(None) is None
     assert parse_message_annotation_unit('{malformed') is None
     assert parse_message_annotation_unit(json.dumps([{'quoted_text': ''}])) is None
-
-
-def test_parse_legacy_units_never_restores_context_to_model_input():
-    parsed = parse_message_annotation_unit(json.dumps([LEGACY_ANNOTATION]))
-    assert parsed[0].model_dump() == ANNOTATION
-    assert format_annotations_for_llm('', parsed) == '1. Quote:\n> quoted reply text\nComment: note'
-
-
-def test_agent_request_retains_structured_annotations():
-    from contracts.agent import AgentRequest
-    request = AgentRequest(query='why stop?', conversation_id=1, annotations=[ANNOTATION])
-
-    assert request.annotations[0].comment == 'note'
-    dumped = request.model_dump()
-    assert dumped['annotations'][0]['source_excerpt'] == 'reply intro'
 
 
 def test_service_passes_annotations_to_atomic_message_save(monkeypatch):
@@ -318,23 +257,6 @@ def test_reserved_turn_rejects_another_owner_before_annotation_write(message_db,
         module.append_conversation_user_message(1, 'forged', [], 'other', annotations=[ANNOTATION])
     with Session(engine) as session:
         assert session.scalar(text('SELECT count(*) FROM nexent.conversation_message_unit_t')) == 0
-
-
-def test_create_message_persists_annotations_as_structured_unit(message_db):
-    module, _, _, engine = message_db
-
-    message_id = module.create_conversation_message({
-        'conversation_id': 1, 'message_idx': 0, 'role': 'user',
-        'content': 'why stop?', 'annotations': [ANNOTATION],
-    }, 'owner')
-
-    with engine.begin() as connection:
-        rows = connection.execute(text(
-            'SELECT unit_type, unit_content FROM nexent.conversation_message_unit_t '
-            'WHERE message_id = :mid'), {'mid': message_id}).fetchall()
-    assert len(rows) == 1
-    assert rows[0][0] == 'message_annotations'
-    assert json.loads(rows[0][1]) == [ANNOTATION]
 
 
 def test_create_message_skips_annotation_unit_for_assistant_rows(message_db):

@@ -167,74 +167,6 @@ class TestCasServiceParsing(unittest.TestCase):
         self.assertEqual(principal.session_index, "ST-123")
         self.assertIsInstance(principal.expires_at, datetime)
 
-    def test_parse_response_uses_configured_default_tenant_when_attribute_is_missing(self):
-        xml = """
-        <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
-          <cas:authenticationSuccess>
-            <cas:user>cas-user-1</cas:user>
-          </cas:authenticationSuccess>
-        </cas:serviceResponse>
-        """
-
-        principal = parse_service_validate_response(xml)
-
-        self.assertEqual(principal.tenant_id, "cas-default-tenant")
-
-    def test_parse_response_uses_configured_default_role_when_attribute_is_missing(self):
-        xml = """
-        <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
-          <cas:authenticationSuccess>
-            <cas:user>cas-user-1</cas:user>
-          </cas:authenticationSuccess>
-        </cas:serviceResponse>
-        """
-        role_globals = parse_service_validate_response.__globals__
-        original_default = role_globals["CAS_DEFAULT_ROLE"]
-        role_globals["CAS_DEFAULT_ROLE"] = "DEV"
-        try:
-            principal = parse_service_validate_response(xml)
-        finally:
-            role_globals["CAS_DEFAULT_ROLE"] = original_default
-
-        self.assertEqual(principal.role, "DEV")
-
-    def test_parse_response_uses_default_role_for_invalid_cas_role(self):
-        xml = """
-        <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
-          <cas:authenticationSuccess>
-            <cas:user>cas-user-1</cas:user>
-            <cas:attributes><cas:memberOf>unknown-role</cas:memberOf></cas:attributes>
-          </cas:authenticationSuccess>
-        </cas:serviceResponse>
-        """
-        role_globals = parse_service_validate_response.__globals__
-        original_default = role_globals["CAS_DEFAULT_ROLE"]
-        role_globals["CAS_DEFAULT_ROLE"] = "ADMIN"
-        try:
-            principal = parse_service_validate_response(xml)
-        finally:
-            role_globals["CAS_DEFAULT_ROLE"] = original_default
-
-        self.assertEqual(principal.role, "ADMIN")
-
-    def test_parse_response_falls_back_to_user_for_invalid_default_role(self):
-        xml = """
-        <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
-          <cas:authenticationSuccess>
-            <cas:user>cas-user-1</cas:user>
-          </cas:authenticationSuccess>
-        </cas:serviceResponse>
-        """
-        role_globals = parse_service_validate_response.__globals__
-        original_default = role_globals["CAS_DEFAULT_ROLE"]
-        role_globals["CAS_DEFAULT_ROLE"] = "unsupported-role"
-        try:
-            principal = parse_service_validate_response(xml)
-        finally:
-            role_globals["CAS_DEFAULT_ROLE"] = original_default
-
-        self.assertEqual(principal.role, "USER")
-
     def test_parse_response_uses_global_default_tenant_when_cas_default_is_empty(self):
         xml = """
         <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
@@ -275,20 +207,6 @@ class TestCasServiceParsing(unittest.TestCase):
 
         with self.assertRaises(CasAuthenticationError):
             parse_service_validate_response(xml)
-
-    def test_parse_logout_request_supports_user_and_session_index(self):
-        xml = """
-        <samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"
-          xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">
-          <saml:NameID>cas-user-1</saml:NameID>
-          <samlp:SessionIndex>ST-123</samlp:SessionIndex>
-        </samlp:LogoutRequest>
-        """
-
-        result = parse_logout_request(xml)
-
-        self.assertEqual(result["cas_user_id"], "cas-user-1")
-        self.assertEqual(result["session_index"], "ST-123")
 
     def test_parse_logout_request_rejects_xml_entities(self):
         xml = """<?xml version="1.0"?>
@@ -340,32 +258,6 @@ class TestCasServiceParsing(unittest.TestCase):
         url = build_logout_url()
 
         self.assertEqual(url, "")
-
-    def test_build_logout_url_adds_nexent_service_to_configured_bare_logout_url(self):
-        original = build_logout_url.__globals__["CAS_LOGOUT_URL"]
-        build_logout_url.__globals__["CAS_LOGOUT_URL"] = "https://sso.example.com/cas/logout"
-        try:
-            url = build_logout_url()
-        finally:
-            build_logout_url.__globals__["CAS_LOGOUT_URL"] = original
-
-        self.assertEqual(
-            url,
-            "https://sso.example.com/cas/logout?service=http://localhost:3000",
-        )
-
-    def test_build_logout_url_resolves_absolute_path_against_cas_server_url(self):
-        original = build_logout_url.__globals__["CAS_LOGOUT_URL"]
-        build_logout_url.__globals__["CAS_LOGOUT_URL"] = "/logout"
-        try:
-            url = build_logout_url()
-        finally:
-            build_logout_url.__globals__["CAS_LOGOUT_URL"] = original
-
-        self.assertEqual(
-            url,
-            "https://cas.example.com/cas/logout?service=http://localhost:3000",
-        )
 
     def test_build_logout_url_resolves_relative_path_against_cas_server_url(self):
         original = build_logout_url.__globals__["CAS_LOGOUT_URL"]

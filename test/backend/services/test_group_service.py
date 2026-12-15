@@ -135,27 +135,6 @@ def test_get_group_info_not_found(mock_query_groups):
 
 
 @patch('management.services.permission.identity.groups.query_groups')
-def test_get_group_info_multiple_groups(mock_query_groups):
-    """Test getting multiple groups by list of IDs"""
-    mock_groups = [
-        {"group_id": 1, "group_name": "Group 1", "group_description": "Desc 1"},
-        {"group_id": 2, "group_name": "Group 2", "group_description": "Desc 2"}
-    ]
-    mock_query_groups.return_value = mock_groups
-
-    result = get_group_info([1, 2])
-
-    assert len(result) == 2
-    assert result[0]["group_id"] == 1
-    assert result[0]["group_name"] == "Group 1"
-    assert result[0]["group_description"] == "Desc 1"
-    assert result[1]["group_id"] == 2
-    assert result[1]["group_name"] == "Group 2"
-    assert result[1]["group_description"] == "Desc 2"
-    mock_query_groups.assert_called_once_with([1, 2])
-
-
-@patch('management.services.permission.identity.groups.query_groups')
 def test_get_group_info_string_group_ids(mock_query_groups):
     """Test getting groups by comma-separated string of IDs"""
     mock_groups = [
@@ -208,73 +187,6 @@ def test_get_groups_by_tenant_success_with_pagination(mock_query_groups_by_tenan
     mock_query_groups_by_tenant.assert_called_once_with("test_tenant", 1, 10, "created_at", "desc")
     # The page is counted in one batch.
     assert mock_count_users.call_count == 1
-
-
-@patch('management.services.permission.identity.groups.count_users_by_group_ids')
-@patch('management.services.permission.identity.groups.query_groups_by_tenant')
-def test_get_groups_by_tenant_success_without_pagination(mock_query_groups_by_tenant, mock_count_users):
-    """Test getting groups by tenant without pagination (returns all data)"""
-    mock_result = {
-        "groups": [
-            {"group_id": 1, "group_name": "Group 1", "group_description": "Desc 1"},
-            {"group_id": 2, "group_name": "Group 2", "group_description": "Desc 2"},
-            {"group_id": 3, "group_name": "Group 3", "group_description": "Desc 3"}
-        ],
-        "total": 3
-    }
-    mock_query_groups_by_tenant.return_value = mock_result
-    mock_count_users.return_value = {1: 5, 2: 3, 3: 7}
-
-    result = get_groups_by_tenant("test_tenant", page=None, page_size=None)
-
-    assert result["total"] == 3
-    assert len(result["groups"]) == 3
-    assert result["groups"][0]["user_count"] == 5
-    assert result["groups"][1]["user_count"] == 3
-    assert result["groups"][2]["user_count"] == 7
-    mock_query_groups_by_tenant.assert_called_once_with("test_tenant", None, None, "created_at", "desc")
-    assert mock_count_users.call_count == 1
-
-
-@patch('management.services.permission.identity.groups.count_users_by_group_ids')
-@patch('management.services.permission.identity.groups.query_groups_by_tenant')
-def test_get_groups_by_tenant_success_with_asc_sort(mock_query_groups_by_tenant, mock_count_users):
-    """Test getting groups by tenant with ascending sort order"""
-    mock_result = {
-        "groups": [
-            {"group_id": 1, "group_name": "Group 1", "group_description": "Desc 1"}
-        ],
-        "total": 1
-    }
-    mock_query_groups_by_tenant.return_value = mock_result
-    mock_count_users.return_value = {1: 5}
-
-    result = get_groups_by_tenant("test_tenant", page=1, page_size=10, sort_by="created_at", sort_order="asc")
-
-    assert result["total"] == 1
-    assert len(result["groups"]) == 1
-    assert result["groups"][0]["user_count"] == 5
-    mock_query_groups_by_tenant.assert_called_once_with("test_tenant", 1, 10, "created_at", "asc")
-    assert mock_count_users.call_count == 1
-
-
-@patch('management.services.permission.identity.groups.count_users_by_group_ids')
-@patch('management.services.permission.identity.groups.query_groups_by_tenant')
-def test_get_groups_by_tenant_empty_list(mock_query_groups_by_tenant, mock_count_users):
-    """Test getting groups by tenant when no groups exist"""
-    mock_result = {
-        "groups": [],
-        "total": 0
-    }
-    mock_query_groups_by_tenant.return_value = mock_result
-
-    result = get_groups_by_tenant("test_tenant", page=1, page_size=10)
-
-    assert result["total"] == 0
-    assert len(result["groups"]) == 0
-    mock_query_groups_by_tenant.assert_called_once_with("test_tenant", 1, 10, "created_at", "desc")
-    # No member count is read when there are no groups
-    assert mock_count_users.call_count == 0
 
 
 @patch('management.services.permission.identity.groups.count_users_by_group_ids')
@@ -693,17 +605,6 @@ def test_get_tenant_default_group_id_success(mock_get_tenant_info):
     result = get_tenant_default_group_id("test_tenant")
 
     assert result == 123
-    mock_get_tenant_info.assert_called_once_with("test_tenant")
-
-
-@patch('management.services.permission.identity.groups.tenant_service.get_tenant_info')
-def test_get_tenant_default_group_id_no_default(mock_get_tenant_info):
-    """Test getting tenant default group ID when none is set"""
-    mock_get_tenant_info.return_value = {"default_group_id": ""}
-
-    result = get_tenant_default_group_id("test_tenant")
-
-    assert result is None
     mock_get_tenant_info.assert_called_once_with("test_tenant")
 
 

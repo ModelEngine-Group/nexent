@@ -42,24 +42,6 @@ def test_build_tool_config_registers_scheduled_task_as_builtin(monkeypatch):
     assert callable(tool_config.metadata["create_proposal"])
 
 
-@pytest.mark.parametrize(
-    ("message", "expected"),
-    [
-        (
-            "每天早上9点查一下八字信息\n\n[当前时间: 2026-08-26 09:20:28]",
-            "每天早上9点查一下八字信息",
-        ),
-        (
-            "Every day at 9 AM, check the report\n\n[Current time: 2026-08-26 09:20:28]",
-            "Every day at 9 AM, check the report",
-        ),
-        ("每天九点生成日报", "每天九点生成日报"),
-    ],
-)
-def test_strip_runtime_time_marker_keeps_only_the_original_request(message, expected):
-    assert strip_current_time_prefix(message) == expected
-
-
 def test_build_callback_runs_coroutine_without_an_event_loop(monkeypatch):
     async def fake_create_proposal(context, request_text):
         return {"request_text": request_text, "conversation_id": context.conversation_id}

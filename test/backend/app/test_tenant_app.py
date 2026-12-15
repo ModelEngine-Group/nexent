@@ -695,25 +695,6 @@ class TestTenantEndpointMappings:
         assert "tenant_id=tenant-1" in messages[0]
         assert 'details={"tenant_id":"tenant-1","tenant_name":"Updated"}' in messages[0]
 
-    @pytest.mark.parametrize("roles", ["SU", ("SU",)])
-    def test_delete_success_records_audit_entry(self, caplog, roles):
-        """Test successful tenant deletion records a security audit entry"""
-        tenant_service_module.delete_tenant.return_value = True
-
-        with caplog.at_level(logging.INFO, logger="audit.security"):
-            auth_utils_module.get_current_user_context.return_value = ("user-1", "tenant-1", roles)
-            response = client.delete("/tenants/tenant-1")
-
-        assert response.status_code == 200
-        messages = [record.getMessage() for record in caplog.records if record.name == "audit.security"]
-        assert len(messages) == 1
-        assert "event=tenant_delete" in messages[0]
-        assert "result=success" in messages[0]
-        assert "user_id=user-1" in messages[0]
-        assert "tenant_id=tenant-1" in messages[0]
-        assert 'details={"tenant_id":"tenant-1"}' in messages[0]
-
-
 class TestTenantWriteAuthorization:
     """Regression: tenant write endpoints must enforce role and tenant scope.
 

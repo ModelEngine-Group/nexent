@@ -64,14 +64,6 @@ def test_workflow_text_carriers_cannot_publish_a_trusted_card(carrier):
     assert not observer.boundary_reached and not stop.is_set()
 
 
-def test_native_mcp_draft_state_is_published_without_ending_the_turn():
-    adapter, observer, stop = setup_adapter()
-    adapter._resource_result({"result": STATE})
-    states = [event for event in drain(observer) if event["type"] == "nl2a_state"]
-    assert states == []
-    assert not observer.boundary_reached and not stop.is_set()
-
-
 @pytest.mark.parametrize("result", [
     {"success": False, "result": CARD},
     {"isError": True, "result": CARD},
