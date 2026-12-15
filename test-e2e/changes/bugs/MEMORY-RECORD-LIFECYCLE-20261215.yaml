@@ -6,7 +6,7 @@ change:
   title: Enforce Agent memory status across vector search
   description: Synchronize status metadata and verify indexed candidates against the current database record.
   observed_behavior: Memory search can return disabled or deleted records still present in Elasticsearch.
-  expected_behavior: Search returns only current, active records in the authorized scope even if the index is stale.
+  expected_behavior: Search returns current active records in scope despite stale index hits. A later write may create a new record for the same content.
   escaped_stage: D3
   coverage_gap:
     type: missing_assertion

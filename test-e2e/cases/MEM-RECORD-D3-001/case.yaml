@@ -14,7 +14,7 @@ case:
   preconditions:
   - An isolated test identity, prepared basic Agent and configured real embedding model are available.
   test_data:
-    content: A unique synthetic marker in one case-owned Agent memory.
+    content: A unique synthetic marker written to two case-owned Agent records in sequence.
   steps:
   - order: 1
     action: Create an active Agent record and search by its unique marker.
@@ -28,17 +28,20 @@ case:
   - order: 4
     action: Delete the record and repeat the search and the record detail read.
     expected: The record disappears from search and the detail endpoint returns 404.
+  - order: 5
+    action: Write the same content again and repeat the search.
+    expected: Search returns the new record ID and continues to exclude the deleted ID.
   expected_results:
-  - The same record ID is returned only while active.
+  - Each record ID is returned only while active. Deletion permits a new record with the same content.
   forbidden_side_effects:
   - A record owned by another test is never updated or deleted.
   observations: [Record ID, saved lifecycle status and search inclusion. Use synthetic content only.]
-  cleanup: [Delete and verify removal of the case-owned record even if an assertion fails.]
+  cleanup: [Delete and verify removal of both case-owned records even if an assertion fails.]
   integration_boundary:
   - Real Management record and search endpoints, PostgreSQL lifecycle state, real embedding model and Elasticsearch.
   acceptance:
   - id: AC-01
-    description: Search visibility follows create, disable, reactivate and delete for the same indexed record.
-    steps: [1, 2, 3, 4]
+    description: Search visibility follows create, disable, reactivate and delete by record ID and a fresh write of the same content.
+    steps: [1, 2, 3, 4, 5]
     expected_results: [1]
     forbidden_side_effects: [1]
