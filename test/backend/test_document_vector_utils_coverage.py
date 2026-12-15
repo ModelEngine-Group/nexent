@@ -201,35 +201,6 @@ class TestAnalyzeClusterCoherence:
         assert isinstance(result, dict)
 
 
-class TestSummarizeDocument:
-    """Test document summarization"""
-    
-    def test_summarize_document_no_model(self):
-        """Test document summarization without model"""
-        result = summarize_document(
-            document_content="Test content",
-            filename="test.pdf",
-            model_id=None,
-            tenant_id=None
-        )
-        assert isinstance(result, str)
-        assert "test.pdf" in result
-    
-    def test_summarize_document_with_model_placeholder(self):
-        """Test document summarization with model ID but no actual LLM call"""
-        # With model_id and tenant_id, but without actual database connection,
-        # it should return a placeholder or error message
-        result = summarize_document(
-            document_content="Test content for summarization",
-            filename="test.pdf",
-            model_id=999,  # Non-existent model
-            tenant_id="test_tenant"
-        )
-        assert isinstance(result, str)
-        # Either placeholder summary or error handling
-        assert len(result) > 0
-
-
 class TestSummarizeCluster:
     """Test cluster summarization"""
     
@@ -619,4 +590,3 @@ class TestAdditionalCoverage:
                 result = summarize_clusters_map_reduce(document_samples, clusters)
                 assert isinstance(result, dict)
                 assert 0 in result
-

@@ -46,7 +46,10 @@ def miniature_project(tmp_path, monkeypatch):
     (tmp_path / "test" / "__init__.py").touch()
     (tmp_path / "test" / plugin.name).write_bytes(plugin.read_bytes())
     monkeypatch.chdir(tmp_path)
-    for variable in ("COVERAGE_RCFILE", "COVERAGE_PROCESS_START", "PYTEST_ADDOPTS", "UT_EXPECTED_COVERAGE_START"):
+    for variable in (
+        "COVERAGE_RCFILE", "COVERAGE_PROCESS_START", "PYTEST_ADDOPTS",
+        "UT_EXPECTED_COVERAGE_START", "NEXENT_PYTEST_TARGETS",
+    ):
         monkeypatch.delenv(variable, raising=False)
     return tmp_path
 
@@ -158,12 +161,15 @@ def test_shard_merge_preserves_branch_data_and_rejects_repeated_files(miniature_
     test_dir = project / "test"
     artifacts = project / "artifacts"
     baseline_data, baseline_xml = _run_miniature_suite(project, project / "baseline")
+    artifacts.mkdir()
+    config, unexecuted = run_all_test._prepare_coverage(project, artifacts, include_unexecuted=False)
+    assert config is not None and not unexecuted
     paths = sorted((test_dir / "backend").glob("test_*.py"))
     for index, path in enumerate(paths):
         result = run_all_test._run_test_batch(
             index=index, test_files=(path,), project_root=project,
             backend_source=project / "backend", sdk_source=project / "sdk",
-            coverage_dir=test_dir, timeout_seconds=15,
+            coverage_dir=test_dir, timeout_seconds=15, coverage_config=config,
         )
         assert result["returncode"] == 0, result["stdout"] + result["stderr"]
         assert run_all_test._combine_coverage(test_dir, project)

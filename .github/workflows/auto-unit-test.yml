@@ -19,7 +19,11 @@ on:
         type: boolean
         default: false
       pytest_shard_experiment:
-        description: 'Try two concurrent UT shards and merge their coverage'
+        description: 'Run two shards. Turn off to diagnose or benchmark a single job.'
+        type: boolean
+        default: true
+      pytest_retry_probe:
+        description: 'Fail shard 1 before pytest on the first manual attempt to verify failed-job retry'
         type: boolean
         default: false
       codecov_os:
@@ -66,16 +70,16 @@ on:
       - '.github/workflows/docker-build-push-*.yml'
 
 jobs:
-  test:
-    name: ${{ inputs.pytest_shard_experiment && format('test shard {0}', matrix.shard) || 'test' }}
+  test-shards:
+    name: UT shard ${{ matrix.shard }}
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.pytest_shard_experiment && '[0,1]' || '[0]') }}
+        shard: ${{ fromJSON((github.event_name != 'workflow_dispatch' || inputs.pytest_shard_experiment) && '[0,1]' || '[0]') }}
     runs-on: ut
     env:
       UV_PYTHON: "3.11.15"
-      CODECOV_CLI_VERSION: "11.3.2"
+      SHARDED: ${{ github.event_name != 'workflow_dispatch' || inputs.pytest_shard_experiment }}
     steps:
       - name: Restore write access to leftover test directories
         shell: bash
@@ -173,6 +177,12 @@ jobs:
           uv sync --managed-python --extra data-process --extra test --index pytorch-cpu --upgrade-package torch --upgrade-package torchvision
           cd ..
 
+      - name: Exercise failed shard retry
+        if: inputs.pytest_retry_probe && inputs.pytest_shard_experiment && matrix.shard == 1 && github.run_attempt == 1
+        run: |
+          echo "::error::Intentional one-shot failure for the shard retry drill"
+          exit 1
+
       - name: Run all tests and collect coverage
         id: unit-tests
         # Set NEXENT_PYTEST_WORKERS in the runner environment to override the default of up to 8.
@@ -180,29 +190,96 @@ jobs:
           NEXENT_PYTEST_TMPDIR: ${{ runner.temp }}/nexent-pytest-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
           NEXENT_PYTEST_BATCHES: ${{ inputs.pytest_isolate_files && '0' || '1' }}
           NEXENT_PYTEST_FILE_TIMEOUT: ${{ github.event.inputs.pytest_file_timeout || '600' }}
-          SHARD_EXPERIMENT: ${{ inputs.pytest_shard_experiment && '1' || '0' }}
           SHARD_INDEX: ${{ matrix.shard }}
         run: |
           source backend/.venv/bin/activate
-          if [[ "$SHARD_EXPERIMENT" == 1 ]]; then
+          if [[ "$SHARDED" == true ]]; then
             NEXENT_PYTEST_WORKERS=8 python test/run_all_test.py \
               --shard-index "$SHARD_INDEX" --shard-output "$RUNNER_TEMP/ut-shard-$SHARD_INDEX"
           else
             python test/run_all_test.py
             test -s test/coverage.xml
+            mkdir -p "$RUNNER_TEMP/ut-shard-$SHARD_INDEX"
+            cp test/coverage.xml "$RUNNER_TEMP/ut-shard-$SHARD_INDEX/"
           fi
 
       - name: Upload shard results
-        if: inputs.pytest_shard_experiment
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ut-shard-${{ matrix.shard }}
           path: ${{ runner.temp }}/ut-shard-${{ matrix.shard }}
           if-no-files-found: error
           overwrite: true
+          compression-level: 1
+
+  test:
+    needs: test-shards
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    env:
+      CODECOV_CLI_VERSION: "11.3.2"
+      SHARDED: ${{ github.event_name != 'workflow_dispatch' || inputs.pytest_shard_experiment }}
+    steps:
+      - name: Require every shard to pass
+        env:
+          SHARD_RESULT: ${{ needs.test-shards.result }}
+        run: |
+          if [[ "$SHARD_RESULT" != success ]]; then
+            echo "::error::UT shards finished with status $SHARD_RESULT"
+            exit 1
+          fi
+
+      - name: Checkout tested revision
+        uses: actions/checkout@v4
+
+      - name: Download shard results
+        if: env.SHARDED == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: ut-shard-[01]
+          path: ${{ runner.temp }}/ut-shards
+          merge-multiple: false
+
+      - name: Download single-job coverage
+        if: env.SHARDED == 'false'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ut-shard-0
+          path: ${{ runner.temp }}/ut-shards/ut-shard-0
+
+      - name: Install uv
+        if: env.SHARDED == 'true'
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          version: "0.13.6"
+
+      - name: Merge branch coverage and verify the full suite ran
+        run: |
+          if [[ "$SHARDED" == true ]]; then
+            coverage_version=$(python3 - <<'PYTHON'
+          import tomllib
+
+          with open("backend/uv.lock", "rb") as stream:
+              packages = tomllib.load(stream)["package"]
+          print(next(package["version"] for package in packages if package["name"] == "coverage"))
+          PYTHON
+            )
+            uv run --no-project --python 3.11.15 --with "coverage==$coverage_version" \
+              python test/run_all_test.py --merge-shards "$RUNNER_TEMP/ut-shards"
+          else
+            cp "$RUNNER_TEMP/ut-shards/ut-shard-0/coverage.xml" test/coverage.xml
+          fi
+          test -s test/coverage.xml
+
+      - name: Publish merged coverage report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ut-shard-coverage
+          path: test/coverage.xml
+          if-no-files-found: error
+          overwrite: true
 
       - name: Set up cached Codecov CLI
-        if: ${{ !inputs.pytest_shard_experiment }}
         id: codecov-cli
         env:
           CODECOV_OS: ${{ inputs.codecov_os || (runner.arch == 'ARM64' && 'linux-arm64' || 'linux') }}
@@ -248,7 +325,6 @@ jobs:
           echo "binary=$binary" >> "$GITHUB_OUTPUT"
 
       - name: Upload coverage to Codecov
-        if: ${{ !inputs.pytest_shard_experiment }}
         # codecov/codecov-action@v7
         uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f
         with:
@@ -262,35 +338,3 @@ jobs:
           fail_ci_if_error: true
           os: ${{ inputs.codecov_os || (runner.arch == 'ARM64' && 'linux-arm64' || 'linux') }}
           verbose: false
-
-  shard-results:
-    if: inputs.pytest_shard_experiment
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout tested revision
-        uses: actions/checkout@v4
-
-      - name: Download shard results
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: ut-shard-*
-          path: ${{ runner.temp }}/ut-shards
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
-        with:
-          version: "0.13.6"
-
-      - name: Merge branch coverage and verify the full suite ran
-        run: |
-          uv run --no-project --python 3.11.15 --with coverage==7.18.0 \
-            python test/run_all_test.py --merge-shards "$RUNNER_TEMP/ut-shards"
-
-      - name: Publish merged coverage report
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: ut-shard-coverage
-          path: test/coverage.xml
-          if-no-files-found: error
-          overwrite: true

@@ -25,3 +25,21 @@ For example, if `backend.services.example_service` imports `fetch` using `from p
 7. Run narrow tests from the root with a working backend environment, such as `pytest test/backend/apps/test_agent_app.py -v`. Broaden when needed; `python test/run_all_test.py` is the existing broad runner.
 
 Report commands, selected tests, results, reuse rationale and environment blockers in the change's verification record, separately from formal Case IDs. Do not recreate the complete historical suite for each change. Python coverage uses backend/sdk; frontend coverage remains separate. Do not impose a new threshold or edit CI from this skill without authorization. Unit-test isolation does not replace live-service functional checks or real-model acceptance.
+
+## File ownership and duplicate checks
+
+- Place each test beside the suite for the behavior it proves. The runner discovers `test_*.py` under the three traditional roots and assigns files or approved batches to shards. Keep a file in its owning module directory when its shard changes.
+- Put inputs that exercise the same behavior and use the same setup in one parametrized test with meaningful IDs. Different inputs should change an observable outcome, exercise a distinct boundary, or cover a known regression. Name the case after what its assertions prove.
+- Search neighboring modules before adding or carrying over a case. When removing a duplicate, identify the surviving check and compare fixtures, inputs and assertions. Preserve API response and service-side behavior checks when they prove different contracts. Fold unique cases from a coverage-only file into the suite that owns the behavior.
+- Check for repeated function and class names within the same Python scope before deleting or merging cases. Python keeps the last definition, so pytest collection alone cannot reveal a hidden earlier test. Recover unique boundaries or collaborator assertions from hidden definitions and verify the resulting selectors. Keep parametrized async tests as native pytest functions or methods.
+
+## Shared process admission
+
+- Use fixture-scoped monkeypatching for environment, caches, imports and clocks. Clean up mutable state after each test. Use temporary paths for file writes and event synchronization or controlled clocks for time-dependent behavior. Keep test modules independently collectable and import helpers from support modules rather than from other test files.
+- Prefer importing the actual unit through a lightweight boundary when its package initializer pulls in collaborators outside the unit's contract. Keep real import and service-startup checks in their owning suite. Files that need a fresh process for global module stubs, singleton initialization, or order-sensitive imports can use the runner's default per-file isolation.
+- Append an explicit group of two to eight filenames under their owning directory in `test/ut_batches.json` only after running those exact files both separately and together. Compare collected IDs, passed and skipped outcomes, and covered lines and branches. Use a different order when checking suspected process state leaks. Review neighboring groups whenever changing the manifest or fixture scope.
+- Use `NEXENT_PYTEST_TARGETS` to restrict the runner to the same files for both verification runs. Compare `NEXENT_PYTEST_BATCHES=0` with `NEXENT_PYTEST_BATCHES=1`. Save the first run's coverage data before starting the second, since the runner replaces it. Keep the resulting evidence in the task's verification record.
+
+## Sharded CI verification
+
+The CI runner assigns whole batches to shards and compares their receipts with the full discovered file inventory before publishing one combined branch-coverage report. Review the aggregate `test` job as well as both shard jobs. When an infrastructure failure affects one shard, use **Re-run failed jobs** to keep the successful shard's result on the same run. Inspect the actual failure before retrying an assertion or expanding a batch.

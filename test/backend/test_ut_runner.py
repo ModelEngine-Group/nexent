@@ -1,5 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import json
+from pathlib import Path
+
 import pytest
 
 from test import run_all_test
@@ -57,11 +60,30 @@ def test_runner_starts_one_pytest_process_per_file(tmp_path, mocker):
 def test_batch_mode_shares_only_selected_files_from_the_manifest(tmp_path, monkeypatch):
     manifest = tmp_path / "test" / "ut_batches.json"
     manifest.parent.mkdir()
-    manifest.write_text('{"test/backend": ["test_a.py", "test_b.py", "test_c.py"]}', encoding="utf-8")
-    file_a, file_b, file_d = (tmp_path / "test" / "backend" / f"test_{name}.py" for name in "abd")
+    manifest.write_text('{"test/backend": [["test_a.py", "test_b.py"], ["test_c.py", "test_d.py"]]}', encoding="utf-8")
+    file_a, file_b, file_c, file_d = (tmp_path / "test" / "backend" / f"test_{name}.py" for name in "abcd")
     files = [file_a, file_b, file_d]
 
     monkeypatch.delenv("NEXENT_PYTEST_BATCHES", raising=False)
     assert run_all_test._test_batches(tmp_path, files) == [(file_a,), (file_b,), (file_d,)]
     monkeypatch.setenv("NEXENT_PYTEST_BATCHES", "1")
     assert run_all_test._test_batches(tmp_path, files) == [(file_a, file_b), (file_d,)]
+    assert run_all_test._test_batches(tmp_path, [file_a, file_c, file_d]) == [(file_a,), (file_c, file_d)]
+
+
+
+def test_checked_in_batches_have_unique_discovered_files(monkeypatch):
+    monkeypatch.delenv("NEXENT_PYTEST_TARGETS", raising=False)
+    root = Path(run_all_test.__file__).resolve().parents[1]
+    manifest = json.loads((root / "test" / "ut_batches.json").read_text(encoding="utf-8"))
+    discovered = set(run_all_test._collect_test_files(root))
+    assigned = set()
+
+    for directory, groups in manifest.items():
+        for names in groups:
+            assert 2 <= len(names) <= 8, (directory, names)
+            for name in names:
+                path = root / directory / name
+                assert path in discovered, path
+                assert path not in assigned, path
+                assigned.add(path)

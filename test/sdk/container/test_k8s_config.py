@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Tests for KubernetesContainerConfig"""
 
 import pytest
@@ -88,21 +90,6 @@ class TestKubernetesContainerConfigProperties:
         """Test kubeconfig_path property returns set value"""
         config = KubernetesContainerConfig(kubeconfig_path="/path/to/config")
         assert config.kubeconfig_path == "/path/to/config"
-
-    def test_kubeconfig_path_property_none(self):
-        """Test kubeconfig_path property returns None when not set"""
-        config = KubernetesContainerConfig()
-        assert config.kubeconfig_path is None
-
-    def test_in_cluster_property_true(self):
-        """Test in_cluster property returns True when set"""
-        config = KubernetesContainerConfig(in_cluster=True)
-        assert config.in_cluster is True
-
-    def test_in_cluster_property_false(self):
-        """Test in_cluster property returns False by default"""
-        config = KubernetesContainerConfig()
-        assert config.in_cluster is False
 
     def test_service_port_property(self):
         """Test service_port property returns correct value"""

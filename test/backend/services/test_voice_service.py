@@ -257,21 +257,6 @@ class TestGenerateTTSSpeech:
                 p.stop()
 
     @pytest.mark.asyncio
-    async def test_tts_connection_error(self):
-        _reset_singleton()
-        exc = TTSConnectionException("TTS connection failed")
-        patches, _, _ = _mock_all_models(tts_exc=exc)
-        for p in patches:
-            p.start()
-        try:
-            service = VoiceService()
-            with pytest.raises(TTSConnectionException, match="TTS connection failed"):
-                await service.generate_tts_speech("Hello world")
-        finally:
-            for p in reversed(patches):
-                p.stop()
-
-    @pytest.mark.asyncio
     async def test_general_error(self):
         _reset_singleton()
         exc = RuntimeError("unexpected")
@@ -302,38 +287,6 @@ class TestStreamTTSToWebSocket:
         state.name = "CONNECTED"
         ws.client_state = state
         return ws
-
-    @pytest.mark.asyncio
-    async def test_success(self):
-        _reset_singleton()
-        patches, _, _ = _mock_all_models(tts_success=True)
-        for p in patches:
-            p.start()
-        try:
-            service = VoiceService()
-            mock_ws = self._connected_ws()
-            await service.stream_tts_to_websocket(mock_ws, "Hello world")
-            assert mock_ws.send_bytes.call_count == 3
-            mock_ws.send_json.assert_called_once_with({"status": "completed"})
-        finally:
-            for p in reversed(patches):
-                p.stop()
-
-    @pytest.mark.asyncio
-    async def test_tts_connection_error(self):
-        _reset_singleton()
-        exc = TTSConnectionException("TTS connection failed")
-        patches, _, _ = _mock_all_models(tts_exc=exc)
-        for p in patches:
-            p.start()
-        try:
-            service = VoiceService()
-            mock_ws = self._connected_ws()
-            with pytest.raises(TTSConnectionException, match="TTS connection failed"):
-                await service.stream_tts_to_websocket(mock_ws, "Hello world")
-        finally:
-            for p in reversed(patches):
-                p.stop()
 
     @pytest.mark.asyncio
     @pytest.mark.skip(reason="stream_tts_to_websocket internally calls generate_tts_speech which creates fresh model instances; patching the service method does not intercept the internal call path without modifying voice_service.py")
@@ -638,22 +591,6 @@ class TestGetTTSModelFromConfig:
             for p in reversed(patches):
                 p.stop()
 
-    def test_volc_tts_from_base_url(self):
-        """Test that volc TTS is auto-detected from base_url."""
-        _reset_singleton()
-        patches, _, _ = _mock_all_models()
-        for p in patches:
-            p.start()
-        try:
-            service = VoiceService()
-            model = service._get_tts_model_from_config(
-                base_url="wss://openspeech.bytedance.com/api/v1/tts"
-            )
-            assert model is not None
-        finally:
-            for p in reversed(patches):
-                p.stop()
-
     def test_ali_tts_cosyvoice_default(self):
         """Test Ali TTS with CosyVoice model."""
         _reset_singleton()
@@ -792,24 +729,6 @@ class TestCheckTTSConnectivity:
         finally:
             for p in reversed(patches):
                 p.stop()
-
-    @pytest.mark.asyncio
-    async def test_with_speed_ratio(self):
-        _reset_singleton()
-        patches, _, _ = _mock_all_models(tts_success=True)
-        for p in patches:
-            p.start()
-        try:
-            service = VoiceService()
-            result = await service.check_tts_connectivity(
-                api_key="test_key",
-                speed_ratio=1.5
-            )
-            assert result is True
-        finally:
-            for p in reversed(patches):
-                p.stop()
-
 
 class TestStartSTTStreamingSessionWithConfig:
     """Tests for start_stt_streaming_session with various config scenarios."""

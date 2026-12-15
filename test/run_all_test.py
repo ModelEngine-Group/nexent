@@ -100,16 +100,16 @@ def _test_batches(project_root: Path, test_files: list[Path]) -> list[tuple[Path
     approved = json.loads(manifest.read_text(encoding="utf-8"))
     remaining = set(test_files)
     batches = []
-    for directory, names in approved.items():
-        compatible = []
-        for name in names:
-            path = project_root / directory / name
-            if path in remaining:
-                compatible.append(path)
-                remaining.remove(path)
-        # Keep batches small so that workers can share the queue and one
-        # collection error has a limited blast radius.
-        batches.extend(tuple(compatible[start:start + 8]) for start in range(0, len(compatible), 8))
+    for directory, groups in approved.items():
+        for names in groups:
+            compatible = []
+            for name in names:
+                path = project_root / directory / name
+                if path in remaining:
+                    compatible.append(path)
+                    remaining.remove(path)
+            if compatible:
+                batches.append(tuple(compatible))
 
     batches.extend((path,) for path in remaining)
     return sorted(batches, key=lambda batch: batch[0])
@@ -129,7 +129,9 @@ def _coverage_env(project_root: Path) -> dict[str, str]:
     return env
 
 
-def _prepare_coverage(project_root: Path, config_dir: Path) -> tuple[Path | None, set[str]]:
+def _prepare_coverage(
+    project_root: Path, config_dir: Path, *, include_unexecuted: bool = True,
+) -> tuple[Path | None, set[str]]:
     # Keep user-supplied coverage and pytest configuration on the original path.
     config_names = ("test/.coveragerc", ".coveragerc", ".coveragerc.toml", "setup.cfg", "tox.ini", "pyproject.toml")
     config_variables = ("COVERAGE_RCFILE", "COVERAGE_PROCESS_START", "COVERAGE_FORCE_CONFIG", "PYTEST_ADDOPTS")
@@ -151,15 +153,16 @@ def _prepare_coverage(project_root: Path, config_dir: Path) -> tuple[Path | None
     if any(any(char in str(path) for char in "*?[]$,\n\r") for path in (*sources, *omit_dirs)):
         return None, set()
 
-    # Source-based collection discovers zero-hit files. Use it once without
-    # executing source code, then let pytest record only the paths it executes.
-    census = coverage.Coverage(data_file=None, config_file=False, source=list(map(str, sources)), branch=True)
-    census.set_option("run:disable_warnings", ["no-data-collected"])
-    with census.collect():
-        pass
-    unexecuted_files = census.get_data().measured_files()
-    if not unexecuted_files:
-        return None, set()
+    unexecuted_files = set()
+    if include_unexecuted:
+        # Only the final report needs the source census to include zero-hit files.
+        census = coverage.Coverage(data_file=None, config_file=False, source=list(map(str, sources)), branch=True)
+        census.set_option("run:disable_warnings", ["no-data-collected"])
+        with census.collect():
+            pass
+        unexecuted_files = census.get_data().measured_files()
+        if not unexecuted_files:
+            return None, set()
 
     config_path = config_dir / "coverage.ini"
     includes = "".join(f"    {path.as_posix()}/*\n" for path in sources)
@@ -519,7 +522,9 @@ def run_tests(shard_index: int | None = None, shard_output: Path | None = None) 
 
     results: list[dict] = []
     with TemporaryDirectory(prefix="nexent-ut-coverage-") as config_dir, ThreadPoolExecutor(max_workers=workers) as executor:
-        coverage_config, unexecuted_files = _prepare_coverage(project_root, Path(config_dir))
+        coverage_config, unexecuted_files = _prepare_coverage(
+            project_root, Path(config_dir), include_unexecuted=shard_index is None,
+        )
         futures = [
             executor.submit(
                 _run_test_batch,
