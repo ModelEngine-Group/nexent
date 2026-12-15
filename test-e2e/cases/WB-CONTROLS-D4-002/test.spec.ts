@@ -156,7 +156,7 @@ journey("WB-CONTROLS-D4-002", async ({ page, contract }) => {
     const patches: Array<{ parameter_values: Record<string, number>; delete_parameters: string[] }> = [];
     let releasePatch!: () => void;
     const patchGate = new Promise<void>(resolve => { releasePatch = resolve; });
-    await page.route("**/api/conversation/91", async route => {
+    await page.route(/\/api\/conversation\/91(?:\?|$)/, async route => {
       reads++;
       await route.fulfill({ json: { code: 0, data: [{ ...history, message: [
         {role:"user",message:"Saved fixture question",message_id:101,message_index:0,status:"completed"},

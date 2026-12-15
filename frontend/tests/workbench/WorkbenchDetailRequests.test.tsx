@@ -115,7 +115,7 @@ it("shares route, real thread metadata/history, page and late resume reads acros
   window.history.replaceState({}, "", "/zh/workbench?conversation_id=42");
   const first = mount();
   await waitFor(() => expect(restored).toHaveLength(1));
-  expect(get).toHaveBeenCalledExactlyOnceWith("42");
+  expect(get).toHaveBeenCalledExactlyOnceWith("42", { turnLimit: 20 });
   await act(async () => {
     await runtime.threads.switchToThread("43");
   });

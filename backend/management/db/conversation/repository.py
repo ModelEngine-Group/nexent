@@ -39,6 +39,7 @@ from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.conversation_admission_state import resolve_conversation_retry_user as _resolve_conversation_retry_user
 from infrastructure.rdb.conversation_history import read_historical_context_in_session
 from infrastructure.rdb.conversation_memory_completion import get_units_by_message as get_units_by_message
+from infrastructure.rdb.conversation_record import conversation_history_turn_key
 from infrastructure.rdb.conversation_message_write import (
     enforce_user_conversation_limit,
     lock_conversation_limit_scope as _lock_conversation_limit_scope,
@@ -367,6 +368,7 @@ def _select_branch_turn_rows(
     turn_index: int,
     source_message_id: Optional[int] = None,
     answer_index: Optional[int] = None,
+    first_user_message_id: Optional[int] = None,
 ) -> List[ConversationMessage]:
     """Select one answer per turn, ending at the explicitly selected version.
 
@@ -391,6 +393,16 @@ def _select_branch_turn_rows(
             turns[-1].append(row)
         else:
             preamble.append(row)
+    if first_user_message_id is not None:
+        anchor = next((
+            row for row in rows
+            if row.message_id == first_user_message_id and row.message_role == MESSAGE_ROLE["USER"]
+        ), None)
+        if anchor is None:
+            raise ValueError("first_user_message_id does not identify a conversation turn")
+        turn_index += next(
+            index for index, turn in enumerate(turns) if turn[0].message_index == anchor.message_index
+        )
     if turn_index < 1 or turn_index > len(turns):
         raise ValueError(f"turn_index {turn_index} exceeds the {len(turns)} turns in the conversation")
 
@@ -423,6 +435,7 @@ def branch_conversation(
     user_id: Optional[str] = None,
     source_message_id: Optional[int] = None,
     answer_index: Optional[int] = None,
+    first_user_message_id: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Branch a conversation into a new one up to and including the given turn.
@@ -477,7 +490,8 @@ def branch_conversation(
         ).all()
 
         branch_rows = _select_branch_turn_rows(
-            message_rows, turn_index, source_message_id=source_message_id, answer_index=answer_index
+            message_rows, turn_index, source_message_id=source_message_id,
+            answer_index=answer_index, first_user_message_id=first_user_message_id,
         )
 
         # The existing user advisory lock serializes numbering for branches
@@ -1649,9 +1663,18 @@ def update_message_opinion(message_id: int, opinion: str, user_id: Optional[str]
         return result.rowcount > 0
 
 
-def get_conversation_history(conversation_id: int, user_id: Optional[str] = None) -> Optional[ConversationHistory]:
+def get_conversation_history(
+    conversation_id: int,
+    user_id: Optional[str] = None,
+    *,
+    turn_limit: Optional[int] = None,
+    before_turn: Optional[int] = None,
+    after_turn: Optional[int] = None,
+    assistant_message_id: Optional[int] = None,
+    around_message_id: Optional[int] = None,
+) -> Optional[ConversationHistory]:
     """
-    Get complete conversation history, including all messages and message units' raw data
+    Read complete history, a page of complete turns, or one linked assistant message.
 
     Args:
         conversation_id: Conversation ID (integer)
@@ -1689,6 +1712,59 @@ def get_conversation_history(conversation_id: int, user_id: Optional[str] = None
             return None
 
         conversation = as_dict(conversation)
+        next_before_turn = None
+        next_after_turn = None
+        active_messages = (
+            ConversationMessage.conversation_id == conversation_id,
+            ConversationMessage.delete_flag == "N",
+        )
+        message_filters = []
+        if around_message_id is not None:
+            turn_key = conversation_history_turn_key()
+            anchor = session.scalar(select(turn_key).where(
+                *active_messages,
+                ConversationMessage.message_id == around_message_id,
+                ConversationMessage.message_role == "user",
+            ))
+            if anchor is None:
+                return None
+            turns = select(turn_key).where(*active_messages).distinct()
+            older = session.scalars(turns.where(turn_key < anchor).order_by(turn_key.desc()).limit(5)).all()
+            newer = session.scalars(turns.where(turn_key > anchor).order_by(turn_key.asc()).limit(5)).all()
+            oldest = older[:4][-1] if older else anchor
+            newest = newer[:4][-1] if newer else anchor
+            message_filters.append(turn_key.between(oldest, newest))
+            if len(older) > 4:
+                next_before_turn = oldest
+            if len(newer) > 4:
+                next_after_turn = newest
+        elif turn_limit is not None:
+            # Writers reserve even/odd positions for a turn and reuse them on retries.
+            # Unpositioned legacy rows sort last, as in the complete history read.
+            turn_key = conversation_history_turn_key()
+            turns = select(turn_key).where(*active_messages).distinct()
+            if after_turn is not None:
+                turns = turns.where(turn_key > after_turn).order_by(turn_key.asc())
+            else:
+                turns = turns.order_by(turn_key.desc())
+                if before_turn is not None:
+                    turns = turns.where(turn_key < before_turn)
+            keys = session.scalars(turns.limit(turn_limit + 1)).all()
+            if keys:
+                first, last = keys[0], keys[min(turn_limit, len(keys)) - 1]
+                message_filters.append(turn_key.between(min(first, last), max(first, last)))
+                if len(keys) > turn_limit:
+                    if after_turn is None:
+                        next_before_turn = last
+                    else:
+                        next_after_turn = last
+            else:
+                message_filters.append(ConversationMessage.message_id.in_([]))
+        elif assistant_message_id is not None:
+            message_filters.extend((
+                ConversationMessage.message_id == assistant_message_id,
+                ConversationMessage.message_role == "assistant",
+            ))
 
         subquery = (
             select(
@@ -1733,7 +1809,7 @@ def get_conversation_history(conversation_id: int, user_id: Optional[str] = None
                 (func.extract("epoch", ConversationMessage.create_time) * 1000).label("create_time"),
                 subquery.label("units"),
             )
-            .where(ConversationMessage.conversation_id == conversation_id, ConversationMessage.delete_flag == "N")
+            .where(*active_messages, *message_filters)
             .order_by(
                 asc(ConversationMessage.message_index),
                 asc(ConversationMessage.message_id),
@@ -1751,13 +1827,16 @@ def get_conversation_history(conversation_id: int, user_id: Optional[str] = None
             )
             .order_by(ConversationSourceSearch.search_id)
         )
-        search_records = session.scalars(search_stmt).all()
-
         # Get image data
         image_stmt = select(ConversationSourceImage).where(
             ConversationSourceImage.conversation_id == conversation_id, ConversationSourceImage.delete_flag == "N"
         )
-        image_records = session.scalars(image_stmt).all()
+        if message_filters:
+            message_ids = [record.message_id for record in message_records]
+            search_stmt = search_stmt.where(ConversationSourceSearch.message_id.in_(message_ids))
+            image_stmt = image_stmt.where(ConversationSourceImage.message_id.in_(message_ids))
+        search_records = session.scalars(search_stmt).all() if message_records or not message_filters else []
+        image_records = session.scalars(image_stmt).all() if message_records or not message_filters else []
 
         # Integrate message and unit data
         message_list = []
@@ -1805,7 +1884,75 @@ def get_conversation_history(conversation_id: int, user_id: Optional[str] = None
             history['last_activity_time'] = int(
                 conversation.get('last_activity_time') or conversation['create_time']
             )
+        if around_message_id is not None or (turn_limit is not None and after_turn is None):
+            history["next_before_turn"] = next_before_turn
+        if around_message_id is not None or after_turn is not None:
+            history["next_after_turn"] = next_after_turn
         return history
+
+
+def _owned_question_filters(conversation_id: int, user_id: str):
+    """Limit the directory to active user messages in an owned conversation."""
+    return (
+        ConversationMessage.conversation_id == conversation_id,
+        ConversationMessage.delete_flag == "N",
+        ConversationMessage.message_role == "user",
+        select(1).where(
+            ConversationRecord.conversation_id == conversation_id,
+            ConversationRecord.created_by == user_id,
+            ConversationRecord.delete_flag == "N",
+        ).exists(),
+    )
+
+
+def list_conversation_questions(conversation_id: int, user_id: str, limit: int, before: int | None):
+    """Return only bounded display fields and the next cursor position."""
+    key = conversation_history_turn_key().label("turn_position")
+    question = ConversationMessage
+    stmt = select(
+        key,
+        question.message_id,
+        func.left(func.btrim(question.message_content, " \r\n\t"), 161).label("summary"),
+        (func.extract("epoch", question.create_time) * 1000).label("create_time"),
+        func.coalesce(question.minio_files, "").not_in(("", "[]", "null")).label("has_attachment"),
+    ).where(*_owned_question_filters(conversation_id, user_id)).distinct(key)
+    if before is not None:
+        stmt = stmt.where(key < before)
+    stmt = stmt.order_by(key.desc(), question.message_id).limit(limit + 1)
+    with get_db_session() as session:
+        rows = session.execute(stmt).all()
+    items = []
+    for row in reversed(rows[:limit]):
+        summary = row.summary or ""
+        items.append({
+            "message_id": row.message_id,
+            "summary": summary if len(summary) <= 160 else summary[:159] + "…",
+            "create_time": int(row.create_time) if row.create_time is not None else None,
+            "has_attachment": row.has_attachment,
+        })
+    return items, rows[limit - 1].turn_position if len(rows) > limit else None
+
+
+def get_conversation_question_preview(conversation_id: int, user_id: str, message_id: int) -> str:
+    """Read one reply excerpt without projecting messages, units or citations."""
+    message = ConversationMessage
+    key = conversation_history_turn_key()
+    with get_db_session() as session:
+        question = session.execute(select(key, message.message_index).where(
+            *_owned_question_filters(conversation_id, user_id), message.message_id == message_id,
+        )).first()
+        if question is None:
+            raise ConversationNotFoundError("Question not found")
+        if question.message_index is None:
+            return ""
+        excerpt = session.scalar(select(func.left(message.message_content, 401)).where(
+            message.conversation_id == conversation_id,
+            message.delete_flag == "N",
+            message.message_role == "assistant",
+            func.coalesce(message.status, "completed") == "completed",
+            key == question[0],
+        ).order_by(message.message_id.desc()).limit(1)) or ""
+    return excerpt if len(excerpt) <= 400 else excerpt[:399] + "…"
 
 
 def _image_exists(session, message_id: int, image_url: str) -> bool:

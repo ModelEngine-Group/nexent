@@ -232,7 +232,8 @@ def _wire(session, rows, *, conversation=_UNSET, units=None, searches=None, imag
     ]
 
 
-def test_branch_copies_turn_range_and_remaps_children(session):
+@pytest.mark.parametrize("turn_index,anchor", [(2, {}), (1, {"first_user_message_id": 13})])
+def test_branch_copies_turn_range_and_remaps_children(session, turn_index, anchor):
     rows = _three_turn_rows()
     units = [
         _unit(21, 15, unit_index=1, tool_call_id="t-1"),
@@ -248,7 +249,7 @@ def test_branch_copies_turn_range_and_remaps_children(session):
     recorder = _ExecuteRecorder()
     session.execute.side_effect = recorder
 
-    result = db.branch_conversation(7, 2, user_id="owner")
+    result = db.branch_conversation(7, turn_index, user_id="owner", **anchor)
 
     assert result["conversation_id"] == 42
     assert result["conversation_title"] == "Trip planning (2)"
