@@ -16,9 +16,7 @@ interface AidpGraphMockNoticeProps {
 /**
  * Red mock capability marker.
  *
- * The graph adapter currently calls self-declared temporary AIDP paths and the
- * local mock supplies fields the real contract has not confirmed. Anything in
- * red is explicitly not evidence of a real AIDP integration.
+ * Marks provisional triple capabilities separately from verified graph reads.
  */
 const AidpGraphMockNotice: React.FC<AidpGraphMockNoticeProps> = ({
   title,

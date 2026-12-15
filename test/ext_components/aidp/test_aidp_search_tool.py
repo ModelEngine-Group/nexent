@@ -303,7 +303,7 @@ class TestAidpSearchToolForward:
                 "multi_modal_enable": True,
                 "query_expansion_enable": False,
                 "hybrid_search_config": {"hybrid_top_k": 1, "vector_candidates": 10, "full_text_candidates": 10, "vector_score_threshold": 0.0, "full_text_score_threshold": 0.0},
-                "graph_search_config": {"graph_top_k": 1, "graph_score_threshold": 0.0, "graph_reranking_enable": True},
+                "graph_search_config": {"graph_top_k": 1, "graph_score_threshold": 0.0, "graph_reranking_enable": True, "with_logic_chain": True},
                 "reranking_mode": "high_accuracy",
             },
         )
@@ -977,7 +977,7 @@ class TestExecuteRequestRetry:
         import time as _time
         monkeypatch.setattr(_time, "sleep", lambda s: None)
 
-        records = aidp_tool._execute_request("query", ["kb1"])
+        records = aidp_tool._execute_request("query", ["kb1"]).records
         assert len(records) == 1
         assert aidp_tool._mock_http_client.post.call_count == 2
 

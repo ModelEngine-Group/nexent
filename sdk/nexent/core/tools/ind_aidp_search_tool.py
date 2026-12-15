@@ -16,9 +16,9 @@ from pydantic import Field
 from pydantic.fields import FieldInfo
 from smolagents.tools import Tool
 
+from ...utils.http_client_manager import http_client_manager
 from ..ext_components.aidp.constants import INDEPENDENT_AIDP_SEARCH_TOOL_NAME
-
-from ..ext_components.aidp.retrieval_client import AidpRetrievalError, post_retrieval
+from ..ext_components.aidp.retrieval_client import AidpRetrievalError, FusionSearchResponse, post_fusion_search
 from ..ext_components.aidp.retrieval_config import (
     ALL_CHANNELS,
     CONFIG_KEYS,
@@ -26,6 +26,7 @@ from ..ext_components.aidp.retrieval_config import (
     build_payload,
     validate_config,
 )
+from ..ext_components.aidp.trace_graph import compact_trace_graph
 from ..utils.observer import MessageObserver, ProcessType
 from ..utils.tools_common_message import (
     SearchResultTextMessage,
@@ -34,7 +35,6 @@ from ..utils.tools_common_message import (
     build_knowledge_search_response,
     resolve_knowledge_search_scope,
 )
-from ...utils.http_client_manager import http_client_manager
 
 
 logger = logging.getLogger("ind_aidp_search_tool")
@@ -242,8 +242,8 @@ class IndependentAidpSearchTool(Tool):
 
     def _execute_request(
         self, query: str, kds_list: Optional[List[str]] = None
-    ) -> List[Dict[str, Any]]:
-        return post_retrieval(
+    ) -> FusionSearchResponse:
+        return post_fusion_search(
             self._http_client, self._retrieve_url(), self.api_key, self._payload(query, kds_list),
         )
 
@@ -256,7 +256,7 @@ class IndependentAidpSearchTool(Tool):
         ui_results: List[Dict[str, Any]] = []
         model_results: List[Dict[str, Any]] = []
         image_urls: List[str] = []
-        for idx, chunk in enumerate(records[: self.top_k]):
+        for idx, chunk in enumerate(records):
             chunk_type = str(chunk.get("chunk_type") or "text")
             title = str(chunk.get("title") or "")
             file_url = str(chunk.get("file_url") or "")
@@ -345,20 +345,12 @@ class IndependentAidpSearchTool(Tool):
                 scope.scope_was_specified,
             )
         self._emit_running_prompt(normalized_query)
-        records = self._execute_request(normalized_query, search_kds_list)
-
-        if not records:
-            return build_knowledge_search_response(
-                [],
-                search_kds_list,
-                scope.permission_denied_scope,
-                scope.unavailable_scope,
-                scope.fallback_to_all,
-                scope.scope_was_specified,
-            )
-        ui_results, model_results, image_urls = self._process_records(records)
-        self.record_ops += len(model_results)
-        self._emit_results(ui_results, image_urls)
+        response = self._execute_request(normalized_query, search_kds_list)
+        model_results = []
+        if response.records:
+            ui_results, model_results, image_urls = self._process_records(response.records)
+            self.record_ops += len(model_results)
+            self._emit_results(ui_results, image_urls)
         return build_knowledge_search_response(
             model_results,
             search_kds_list,
@@ -366,4 +358,5 @@ class IndependentAidpSearchTool(Tool):
             scope.unavailable_scope,
             scope.fallback_to_all,
             scope.scope_was_specified,
+            trace_graph=compact_trace_graph(response.trace_graph),
         )

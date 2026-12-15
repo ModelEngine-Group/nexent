@@ -13,6 +13,7 @@ import AidpGraphManagementTab from "./AidpGraphManagementTab";
 interface AidpKnowledgeGraphTabProps {
   knowledgeBaseId: string;
   graphEnabled: boolean;
+  defaultHop: number;
   canEdit: boolean;
   documentCount?: number | null;
   chunkCount?: number | null;
@@ -34,6 +35,7 @@ type GraphSubTab = "canvas" | "ordinary" | "terminology" | "mappings";
 const AidpKnowledgeGraphTab: React.FC<AidpKnowledgeGraphTabProps> = ({
   knowledgeBaseId,
   graphEnabled,
+  defaultHop,
   canEdit,
   documentCount,
   chunkCount,
@@ -78,37 +80,32 @@ const AidpKnowledgeGraphTab: React.FC<AidpKnowledgeGraphTabProps> = ({
           {
             key: "canvas",
             label: t("aidpKnowledge.graphSubTabCanvas"),
-            children:
-              documentCount === 0 ? (
-                <section className="flex min-h-[520px] flex-col items-center justify-center gap-4 rounded border border-gray-200 bg-white px-6 text-center">
-                  <div className="flex h-24 w-28 items-center justify-center rounded border border-dashed border-gray-300 text-4xl text-blue-400">
-                    ▱
-                  </div>
-                  <p className="text-sm text-gray-500">
-                    {t("aidpKnowledge.graphEmptyNoFiles")}
-                  </p>
-                  <div className="flex items-center gap-3">
-                    <Button size="small" onClick={onUploadFiles}>
-                      {t("aidpKnowledge.graphUploadFiles")}
-                    </Button>
-                    <Button
-                      size="small"
-                      onClick={() => setActiveTab("terminology")}
-                    >
-                      {t("aidpKnowledge.graphImportTriplesCreate")}
-                    </Button>
-                  </div>
-                </section>
-              ) : (
-                <AidpGraphCanvasTab
-                  knowledgeBaseId={knowledgeBaseId}
-                  graphEnabled={graphEnabled}
-                  documentCount={documentCount}
-                  chunkCount={chunkCount}
-                  knowledgeScope={knowledgeScope}
-                  initialChunkId={initialChunkId}
-                />
-              ),
+            children: (
+              <AidpGraphCanvasTab
+                knowledgeBaseId={knowledgeBaseId}
+                graphEnabled={graphEnabled}
+                defaultHop={defaultHop}
+                documentCount={documentCount}
+                chunkCount={chunkCount}
+                knowledgeScope={knowledgeScope}
+                initialChunkId={initialChunkId}
+                emptyActions={
+                  canEdit && (
+                    <div className="mt-3 flex items-center justify-center gap-3">
+                      <Button size="small" onClick={onUploadFiles}>
+                        {t("aidpKnowledge.graphUploadFiles")}
+                      </Button>
+                      <Button
+                        size="small"
+                        onClick={() => setActiveTab("terminology")}
+                      >
+                        {t("aidpKnowledge.graphImportTriplesCreate")}
+                      </Button>
+                    </div>
+                  )
+                }
+              />
+            ),
           },
           {
             key: "ordinary",

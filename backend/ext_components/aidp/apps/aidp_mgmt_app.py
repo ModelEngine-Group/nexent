@@ -38,6 +38,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse, StreamingResponse
 from nexent.core.concurrency import run_blocking
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -82,6 +83,7 @@ from ext_components.aidp.services.aidp_access_service import (
     resolve_current_aidp_access,
 )
 from ext_components.aidp.services.aidp_graph_service import (
+    GraphValidationError,
     add_graph_triples_impl,
     delete_graph_triples_impl,
     get_graph_nodes_impl,
@@ -428,10 +430,13 @@ class DownloadAidpDocumentRequest(BaseModel):
     file_uuid: AidpFileUuid = Field(..., description="AIDP file UUID")
 
 
+GraphNodeId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
+
+
 class GraphSubgraphRequest(BaseModel):
     """Seed nodes and paged edge window for one graph canvas request."""
 
-    seed_node_ids: List[str] = Field(
+    seed_node_ids: List[GraphNodeId] = Field(
         default_factory=list,
         max_length=100,
         description="Seed node ids; empty asks AIDP for a random preview sub-graph",
@@ -441,17 +446,25 @@ class GraphSubgraphRequest(BaseModel):
     )
     hop: int = Field(1, ge=1, le=3, description="Expansion depth, 1 to 3")
     edge_limit_begin: int = Field(0, ge=0, le=100000)
-    edge_limit_count: int = Field(100, ge=1, le=1000)
+    edge_limit: int = Field(
+        100, ge=1, le=1000, validation_alias=AliasChoices("edge_limit", "edge_limit_count"),
+    )
 
 
 class GraphNodesRequest(BaseModel):
-    """Read nodes by id or fuzzy name; at least one selector is required."""
+    """Read nodes by ID, fuzzy name, or their intersection."""
 
-    node_ids: Optional[List[str]] = Field(None, max_length=100)
+    node_ids: Optional[List[GraphNodeId]] = Field(None, min_length=1, max_length=100)
     name: Optional[str] = Field(None, min_length=1, max_length=256)
     node_type: Optional[Literal["entity", "original_text", "event"]] = None
     limit_begin: int = Field(0, ge=0, le=100000)
     limit_count: int = Field(20, ge=1, le=1000)
+
+    @model_validator(mode="after")
+    def validate_selector(self):
+        if not self.node_ids and not (self.name or "").strip():
+            raise ValueError("provide either node_ids or name")
+        return self
 
 
 class GraphStatisticsRequest(BaseModel):
@@ -464,23 +477,42 @@ class GraphStatisticsRequest(BaseModel):
 class GraphSearchNodesRequest(BaseModel):
     """Name-based entity node search (upstream is vector similarity)."""
 
-    node_name: str = Field(..., min_length=1, max_length=512)
+    node_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
     topk: int = Field(10, ge=1, le=100)
+
+
+GraphFilterKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
+GraphScalar = str | bool | int | float
 
 
 class GraphEdgesRequest(BaseModel):
     """Paged edge query; total_count requires contains_count=true."""
 
-    head_node_id: Optional[str] = Field(None, max_length=256)
-    tail_node_id: Optional[str] = Field(None, max_length=256)
-    relation_filter: List[str] = Field(default_factory=list, max_length=50)
+    head_node_id: Optional[GraphNodeId] = None
+    tail_node_id: Optional[GraphNodeId] = None
+    relation_filter: Optional[Dict[GraphFilterKey, GraphScalar | List[GraphScalar] | None]] = Field(
+        None, max_length=20,
+    )
+
+    @field_validator("relation_filter", mode="before")
+    @classmethod
+    def legacy_relations(cls, value):
+        if isinstance(value, list):
+            if len(value) > 50 or any(not isinstance(v, str) or not v.strip() for v in value):
+                raise ValueError("Invalid legacy relation list")
+            return {"relation": [v.strip() for v in value]} if value else None
+        return value
+
     edge_limit_begin: int = Field(0, ge=0, le=100000)
-    edge_limit_count: int = Field(50, ge=1, le=1000)
+    edge_limit_count: int = Field(20, ge=1, le=1000)
     contains_count: bool = False
 
 
 class GraphTripleQueryRequest(BaseModel):
-    """Temporary triple read request; paging is not yet a confirmed contract."""
+    """Select a single edge page. Omitted group keeps legacy mixed-page reads."""
+
+    group: Optional[Literal["ordinary", "terminology", "mappings"]] = None
+    relation: str | Annotated[List[str], Field(min_length=1, max_length=100)] | None = None
 
     page: int = Field(1, ge=1)
     page_size: int = Field(20, ge=1, le=200)
@@ -514,13 +546,22 @@ class GraphAliasQueryRequest(BaseModel):
         return self
 
 
-class GraphAliasMappingRequest(BaseModel):
-    """Alias mapping state change; ``edit`` additionally requires a new standard."""
-
-    action: Literal["confirm", "reject", "edit"]
+class GraphAliasItem(BaseModel):
     entity: str = Field(..., min_length=1, max_length=200)
     standard: str = Field(..., min_length=1, max_length=200)
     new_standard: Optional[str] = Field(None, min_length=1, max_length=200)
+
+
+class GraphAliasMappingRequest(BaseModel):
+    action: Literal["confirm", "reject", "edit"]
+    items: List[GraphAliasItem] = Field(min_length=1, max_length=1500)
+
+    @model_validator(mode="before")
+    @classmethod
+    def single_mapping(cls, value):
+        if isinstance(value, dict) and "items" not in value:
+            return {"action": value.get("action"), "items": [value]}
+        return value
 
 
 def _validate_summary_update(model) -> None:
@@ -842,10 +883,16 @@ async def get_graph_template(
 # ---------------------------------------------------------------------------
 # Knowledge graph
 #
-# Graph reads require KB READ; triple writes require KB EDIT. The upstream
-# paths are TEMPORARY placeholders (see ext_components.aidp.consts.aidp_graph_paths)
-# because AIDP has only published short paths / kg_* function names so far.
+# Graph reads require KB READ; triple writes require KB EDIT.
 # ---------------------------------------------------------------------------
+
+
+async def _graph_read(operation: str, service, *args) -> JSONResponse:
+    try:
+        result = await run_blocking(operation, service, *args, lane="control-io", owner="config")
+    except GraphValidationError as exc:
+        return JSONResponse(status_code=422, content={"detail": exc.detail})
+    return JSONResponse(status_code=HTTPStatus.OK, content=result)
 
 
 @aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/subgraph")
@@ -858,14 +905,12 @@ async def get_graph_subgraph(
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="READ")
     server_url, api_key = _credentials()
-    result = await run_blocking(
+    return await _graph_read(
         "aidp-graph-subgraph", get_graph_subgraph_impl,
         server_url, api_key, kds_id,
         body.seed_node_ids, body.hop,
-        body.edge_limit_begin, body.edge_limit_count, body.chunk_id,
-        lane="control-io", owner="config",
+        body.edge_limit_begin, body.edge_limit, body.chunk_id,
     )
-    return JSONResponse(status_code=HTTPStatus.OK, content=result)
 
 
 @aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/nodes")
@@ -874,18 +919,16 @@ async def get_graph_nodes(
     kds_id: Annotated[str, Path(description="Knowledge base ID")],
     body: GraphNodesRequest,
 ) -> JSONResponse:
-    """Read nodes by id or fuzzy name through the fixed 2026-11-20 contract."""
+    """Read nodes by ID, fuzzy name, or their intersection."""
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="READ")
     server_url, api_key = _credentials()
-    result = await run_blocking(
+    return await _graph_read(
         "aidp-graph-nodes", get_graph_nodes_impl,
         server_url, api_key, kds_id,
         body.node_ids, body.name, body.node_type,
         body.limit_begin, body.limit_count,
-        lane="control-io", owner="config",
     )
-    return JSONResponse(status_code=HTTPStatus.OK, content=result)
 
 
 @aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/statistics")
@@ -898,13 +941,11 @@ async def get_graph_statistics(
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="READ")
     server_url, api_key = _credentials()
-    result = await run_blocking(
+    return await _graph_read(
         "aidp-graph-statistics", get_graph_statistics_impl,
         server_url, api_key, kds_id,
         body.node_statistics_topk, body.edge_statistics_topk,
-        lane="control-io", owner="config",
     )
-    return JSONResponse(status_code=HTTPStatus.OK, content=result)
 
 
 @aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/search-nodes")
@@ -917,13 +958,11 @@ async def search_graph_nodes(
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="READ")
     server_url, api_key = _credentials()
-    result = await run_blocking(
+    return await _graph_read(
         "aidp-graph-node-search", search_graph_nodes_impl,
         server_url, api_key, kds_id,
         body.node_name, body.topk,
-        lane="control-io", owner="config",
     )
-    return JSONResponse(status_code=HTTPStatus.OK, content=result)
 
 
 @aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/edges")
@@ -936,14 +975,12 @@ async def query_graph_edges(
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="READ")
     server_url, api_key = _credentials()
-    result = await run_blocking(
+    return await _graph_read(
         "aidp-graph-edges", query_graph_edges_impl,
         server_url, api_key, kds_id,
         body.edge_limit_count, body.head_node_id, body.tail_node_id,
         body.edge_limit_begin, body.relation_filter, body.contains_count,
-        lane="control-io", owner="config",
     )
-    return JSONResponse(status_code=HTTPStatus.OK, content=result)
 
 
 @aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/triples/query")
@@ -952,16 +989,14 @@ async def query_graph_triples(
     kds_id: Annotated[str, Path(description="Knowledge base ID")],
     body: GraphTripleQueryRequest,
 ) -> JSONResponse:
-    """Read terminology, ordinary and mapping records through the temporary adapter."""
+    """Project a page of AIDP edges into management records."""
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="READ")
     server_url, api_key = _credentials()
-    result = await run_blocking(
+    return await _graph_read(
         "aidp-graph-triples-query", query_graph_triples_impl,
-        server_url, api_key, kds_id, body.page, body.page_size,
-        lane="control-io", owner="config",
+        server_url, api_key, kds_id, body.page, body.page_size, body.group, body.relation,
     )
-    return JSONResponse(status_code=HTTPStatus.OK, content=result)
 
 
 @aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/triples")
@@ -1034,7 +1069,7 @@ async def update_graph_alias_mapping(
     result = await run_blocking(
         "aidp-graph-alias-update", update_graph_alias_mapping_impl,
         server_url, api_key, kds_id,
-        body.action, body.entity, body.standard, body.new_standard,
+        body.action, items=[item.model_dump() for item in body.items],
         lane="control-io", owner="config",
     )
     return JSONResponse(status_code=HTTPStatus.OK, content=result)

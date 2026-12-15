@@ -35,15 +35,8 @@ Simulates the AIDP native API endpoints consumed by backend/services/aidp_servic
   - DELETE /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Chunks              (remove chunks, JSON body, 204)
   - POST   /KnowledgeBase/Tenants/{tenant}/Retrieval/FusionSearch  (search - preserved from reference)
 
-Knowledge graph (TEMPORARY paths, mirrored from
-``backend/ext_components/aidp/consts/aidp_graph_paths.py``; AIDP has fixed the
-2026-11-20 fields but has not published official graph URLs yet):
-  - POST   /kg_get_nodes
-  - POST   /kg_get_entity_nodes_by_name
-  - POST   /kg_get_edges
-  - POST   /kg_get_subgraph
-  - POST   /kg_get_graph_statistics
-  - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Graph/Triples/Query
+Knowledge graph:
+  - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/KnowledgeGraph/{operation}
   - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Triples/Add
   - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Triples/Delete
   - POST   /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{id}/Triples/AliasMappings
@@ -4570,15 +4563,9 @@ def fusion_search(
     return JSONResponse(content={"result": payload, "total_return_count": len(payload)})
 
 # =============================================================================
-# Knowledge graph — TEMPORARY AIDP paths
-#
-# These routes mirror backend/ext_components/aidp/consts/aidp_graph_paths.py.
-# They are placeholders invented for mock-based frontend/backend development;
-# AIDP has not published official graph URLs. Replace both copies together when
-# the real contract arrives.
+# Knowledge graph reads and triples operations
 # =============================================================================
 
-_GRAPH_PREFIX = f"{_KB_PREFIX}/{{kds_id}}/Graph"
 _TRIPLES_PREFIX = f"{_KB_PREFIX}/{{kds_id}}/Triples"
 _GRAPH_EMPTY_BATCH_LIMIT = 3000
 _GRAPH_EXISTING_BATCH_LIMIT = 1500
@@ -5052,18 +5039,34 @@ def _graph_edge_rows(
     return rows
 
 
-class GraphNodesBody(BaseModel):
-    # The mock keeps human-readable KB ids, while the real contract requires int.
-    kds_id: Any
-    node_ids: Optional[List[str]] = None
-    name: Optional[str] = None
-    node_type: Optional[Literal["entity", "original_text", "event"]] = None
+class GraphReadBody(BaseModel, extra="forbid"):
+    """Reject undocumented fields so mock runs catch request drift."""
+
+
+class GraphEdgesBody(GraphReadBody):
+    head_node_id: Optional[str] = None
+    tail_node_id: Optional[str] = None
+    relation_filter: Optional[Dict[str, Any]] = Field(None, max_length=20)
+    edge_limit_begin: int = Field(0, ge=0, le=100000)
+    edge_limit_count: int = Field(20, ge=1, le=1000)
+    contains_count: bool = False
+
+
+class GraphNodesBody(GraphReadBody):
+    node_ids: Optional[List[str]] = Field(None, min_length=1, max_length=100)
+    name: Optional[str] = Field(None, min_length=1, max_length=256)
+    node_type: Optional[str] = None
     limit_begin: int = Field(0, ge=0, le=100000)
     limit_count: int = Field(20, ge=1, le=1000)
 
+    @model_validator(mode="after")
+    def validate_selector(self):
+        if not self.node_ids and not self.name:
+            raise ValueError("either node_ids or name is required")
+        return self
 
-class GraphSubgraphBody(BaseModel):
-    kds_id: Any
+
+class GraphSubgraphBody(GraphReadBody):
     seed_node_ids: Optional[List[str]] = None
     chunk_id: Optional[str] = None
     hop: int = Field(1, ge=1, le=3)
@@ -5071,26 +5074,14 @@ class GraphSubgraphBody(BaseModel):
     edge_limit_count: int = Field(100, ge=1, le=1000)
 
 
-class GraphStatisticsBody(BaseModel):
-    kds_id: Any
+class GraphStatsBody(GraphReadBody):
     node_statistics_topk: int = Field(3, ge=1, le=10)
     edge_statistics_topk: int = Field(20, ge=1, le=100)
 
 
-class GraphSearchBody(BaseModel):
-    kds_id: Any
-    node_name: str = Field(..., min_length=1, max_length=512)
+class GraphSearchBody(GraphReadBody):
     topk: int = Field(10, ge=1, le=100)
-
-
-class GraphEdgesBody(BaseModel):
-    kds_id: Any
-    head_node_id: Optional[str] = None
-    tail_node_id: Optional[str] = None
-    relation_filter: Optional[List[str]] = None
-    edge_limit_begin: int = Field(0, ge=0, le=100000)
-    edge_limit_count: int = Field(50, ge=1, le=1000)
-    contains_count: bool = False
+    node_name: str = Field(..., min_length=1, max_length=512)
 
 
 class GraphTriplesAddBody(BaseModel):
@@ -5103,11 +5094,15 @@ class GraphTriplesDeleteBody(BaseModel):
     items: List[Dict[str, Any]] = Field(..., min_length=1)
 
 
-class GraphAliasUpdateBody(BaseModel):
-    action: Literal["confirm", "reject", "edit"]
+class GraphAliasEdit(BaseModel):
     entity: str = Field(..., min_length=1)
     standard: str = Field(..., min_length=1)
     new_standard: Optional[str] = None
+
+
+class GraphAliasUpdateBody(BaseModel):
+    action: Literal["confirm", "reject", "edit"]
+    items: List[GraphAliasEdit] = Field(min_length=1)
 
 
 class GraphMappingsQueryBody(BaseModel):
@@ -5118,13 +5113,18 @@ class GraphMappingsQueryBody(BaseModel):
     confirmed: Optional[bool] = None
 
 
-@app.post("/kg_get_graph_statistics")
+_KG_PATH = "/KnowledgeBase/Tenants/{tenant_id}/KnowledgeBases/{kds_id}/KnowledgeGraph"
+
+
+@app.post(_KG_PATH + "/Statistics")
 def graph_statistics(
-    body: GraphStatisticsBody,
+    tenant_id: str,
+    kds_id: str,
+    body: GraphStatsBody,
     authorization: Optional[str] = Header(default=None),
 ) -> JSONResponse:
     _check_auth(authorization)
-    graph = _ensure_graph(str(body.kds_id))
+    graph = _ensure_graph(kds_id)
     if graph is None:
         return _graph_fail(40402, "knowledge graph is not enabled or initialised")
     node_counts: Dict[str, int] = {}
@@ -5135,28 +5135,24 @@ def graph_statistics(
     for edge in graph.get("edges", []):
         relation = str(edge.get("relation") or "related_to")
         edge_counts[relation] = edge_counts.get(relation, 0) + 1
-    top_nodes = dict(sorted(
-        node_counts.items(), key=lambda item: item[1], reverse=True,
-    )[: body.node_statistics_topk])
-    top_edges = dict(sorted(
-        edge_counts.items(), key=lambda item: item[1], reverse=True,
-    )[: body.edge_statistics_topk])
-    return _graph_ok({
+    return JSONResponse(content={
         "total_node_count": len(graph.get("nodes", [])),
         "total_edge_count": len(graph.get("edges", [])),
-        "node_statistics": top_nodes,
-        "edge_statistics": top_edges,
+        "node_statistics": dict(sorted(node_counts.items(), key=lambda x: -x[1])[:body.node_statistics_topk]),
+        "edge_statistics": dict(sorted(edge_counts.items(), key=lambda x: -x[1])[:body.edge_statistics_topk]),
     })
 
 
-@app.post("/kg_get_subgraph")
+@app.post(_KG_PATH + "/Subgraph")
 def graph_subgraph(
+    tenant_id: str,
+    kds_id: str,
     body: GraphSubgraphBody,
     authorization: Optional[str] = Header(default=None),
 ) -> JSONResponse:
     """Expand seed nodes; empty seeds/chunk return a random 10-node preview."""
     _check_auth(authorization)
-    graph = _ensure_graph(str(body.kds_id))
+    graph = _ensure_graph(kds_id)
     if graph is None:
         return _graph_fail(40402, "knowledge graph is not enabled or initialised")
     all_nodes = graph.get("nodes", [])
@@ -5171,6 +5167,8 @@ def graph_subgraph(
             if node.get("chunk_id") == body.chunk_id
         )
     seeds = list(dict.fromkeys(seeds))
+    if not seeds and (body.seed_node_ids or body.chunk_id or not node_ids):
+        return JSONResponse(content={"nodes": [], "edges": []})
     if not seeds:
         candidates = [
             node["node_id"] for node in all_nodes
@@ -5213,11 +5211,9 @@ def graph_subgraph(
         frontier = next_frontier
 
     all_edges = list(selected_edges.values())
-    page = all_edges[
-        body.edge_limit_begin : body.edge_limit_begin + body.edge_limit_count
-    ]
+    page = all_edges[body.edge_limit_begin:body.edge_limit_begin + body.edge_limit_count]
     nodes_by_id = _graph_nodes_by_id(graph)
-    return _graph_ok({
+    return JSONResponse(content={
         "nodes": [
             _graph_node_payload(nodes_by_id[node_id])
             for node_id in visited
@@ -5235,14 +5231,16 @@ def graph_subgraph(
     })
 
 
-@app.post("/kg_get_nodes")
+@app.post(_KG_PATH + "/Nodes")
 def graph_get_nodes(
+    tenant_id: str,
+    kds_id: str,
     body: GraphNodesBody,
     authorization: Optional[str] = Header(default=None),
 ) -> JSONResponse:
-    """Read nodes by id or fuzzy name, with total_count and pagination."""
+    """Read nodes by ID and/or fuzzy name."""
     _check_auth(authorization)
-    graph = _ensure_graph(str(body.kds_id))
+    graph = _ensure_graph(kds_id)
     if graph is None:
         return _graph_fail(40402, "knowledge graph is not enabled or initialised")
     nodes = list(graph.get("nodes", []))
@@ -5250,34 +5248,26 @@ def graph_get_nodes(
         wanted = set(body.node_ids)
         nodes = [node for node in nodes if node.get("node_id") in wanted]
     if body.name:
-        query = body.name.strip().lower()
-        nodes = [
-            node for node in nodes
-            if query in str(node.get("name") or "").lower()
-            or query in str(node.get("term") or "").lower()
-        ]
+        nodes = [node for node in nodes if body.name.casefold() in node.get("name", "").casefold()]
     if body.node_type:
-        nodes = [
-            node for node in nodes if node.get("node_type") == body.node_type
-        ]
-    total = len(nodes)
-    page = nodes[
-        body.limit_begin : body.limit_begin + body.limit_count
-    ]
-    return _graph_ok({
+        nodes = [node for node in nodes if node.get("node_type") == body.node_type]
+    page = nodes[body.limit_begin:body.limit_begin + body.limit_count]
+    return JSONResponse(content={
         "nodes": [_graph_node_payload(node) for node in page],
-        "total_count": total,
+        "total_count": len(nodes),
     })
 
 
-@app.post("/kg_get_entity_nodes_by_name")
+@app.post(_KG_PATH + "/EntityNodes")
 def graph_search_nodes(
+    tenant_id: str,
+    kds_id: str,
     body: GraphSearchBody,
     authorization: Optional[str] = Header(default=None),
 ) -> JSONResponse:
     """Name similarity search; the real service embeds the name and queries vectors."""
     _check_auth(authorization)
-    graph = _ensure_graph(str(body.kds_id))
+    graph = _ensure_graph(kds_id)
     if graph is None:
         return _graph_fail(40402, "knowledge graph is not enabled or initialised")
     query = body.node_name.strip().lower()
@@ -5301,45 +5291,43 @@ def graph_search_nodes(
         if score > 0:
             matches.append((score, node))
     matches.sort(key=lambda item: item[0], reverse=True)
-    return _graph_ok({
+    return JSONResponse(content={
         "nodes": [
             {**_graph_node_payload(node), "score": round(score, 2)}
-            for score, node in matches[: body.topk]
+            for score, node in matches[:body.topk]
         ],
     })
 
 
-@app.post("/kg_get_edges")
+@app.post(_KG_PATH + "/Edges")
 def graph_query_edges(
+    tenant_id: str,
+    kds_id: str,
     body: GraphEdgesBody,
     authorization: Optional[str] = Header(default=None),
 ) -> JSONResponse:
-    """Read paged edges; total_count is emitted only when requested."""
+    """Apply all requested edge properties before pagination."""
     _check_auth(authorization)
-    graph = _ensure_graph(str(body.kds_id))
+    graph = _ensure_graph(kds_id)
     if graph is None:
         return _graph_fail(40402, "knowledge graph is not enabled or initialised")
-    edges = list(graph.get("edges", []))
-    if body.head_node_id:
-        edges = [
-            edge for edge in edges
-            if edge.get("head_node_id") == body.head_node_id
-        ]
-    if body.tail_node_id:
-        edges = [
-            edge for edge in edges
-            if edge.get("tail_node_id") == body.tail_node_id
-        ]
-    if body.relation_filter:
-        allowed = set(body.relation_filter)
-        edges = [edge for edge in edges if edge.get("relation") in allowed]
-    total_count = len(edges) if body.contains_count else None
-    page = edges[
-        body.edge_limit_begin : body.edge_limit_begin + body.edge_limit_count
+    def matches(edge):
+        fields = {**_graph_edge_payload(edge)["attrs"], "relation": edge["relation"]}
+        return all(
+            fields.get(key) in (value if isinstance(value, list) else [value])
+            for key, value in (body.relation_filter or {}).items()
+        )
+
+    edges = [
+        edge for edge in graph.get("edges", [])
+        if (not body.head_node_id or edge["head_node_id"] == body.head_node_id)
+        and (not body.tail_node_id or edge["tail_node_id"] == body.tail_node_id)
+        and matches(edge)
     ]
-    return _graph_ok({
-        "edges": _graph_edge_rows(graph, page, total_count=total_count),
-    })
+    total = len(edges) if body.contains_count else None
+    start = body.edge_limit_begin
+    page = edges[start:start + body.edge_limit_count]
+    return JSONResponse(content={"edges": _graph_edge_rows(graph, page, total_count=total)})
 
 
 def _find_node_by_name(graph: Dict[str, Any], name: str) -> Optional[Dict[str, Any]]:
@@ -5356,93 +5344,6 @@ def _add_entity_node(graph: Dict[str, Any], name: str) -> Dict[str, Any]:
     node = _node(name)
     graph["nodes"].append(node)
     return node
-
-
-class GraphTriplesQueryBody(BaseModel):
-    page: int = Field(1, ge=1)
-    page_size: int = Field(20, ge=1, le=200)
-
-
-@app.post(f"{_GRAPH_PREFIX}/Triples/Query")
-def graph_query_triples(
-    kds_id: str,
-    body: GraphTriplesQueryBody,
-    authorization: Optional[str] = Header(default=None),
-) -> JSONResponse:
-    """Return the three 2026-11-18 sample record groups from the mock graph.
-
-    The real query, pagination and chunk-jump contract is not confirmed; this
-    endpoint exists so the Nexent read models can be developed and demonstrated.
-    """
-    _check_auth(authorization)
-    graph = _ensure_graph(kds_id)
-    if graph is None:
-        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
-    nodes = _graph_nodes_by_id(graph)
-    terminology: List[Dict[str, Any]] = []
-    ordinary: List[Dict[str, Any]] = []
-    mappings: List[Dict[str, Any]] = []
-    for index, edge in enumerate(graph.get("edges", [])):
-        head = nodes.get(edge.get("head_node_id"))
-        tail = nodes.get(edge.get("tail_node_id"))
-        if head is None or tail is None:
-            continue
-        kind = edge.get("edge_kind")
-        if kind == "terminology":
-            terminology.append({
-                "source": {
-                    "term": head.get("name"),
-                    "term_code": head.get("term_code"),
-                },
-                "relation": edge.get("relation"),
-                "target": {
-                    "term": tail.get("name"),
-                    "term_code": tail.get("term_code"),
-                },
-                "group_id": edge.get("group_id"),
-                "is_terminoligy": True,
-                "status": ("imported", "importing", "not_imported")[index % 3],
-            })
-        elif kind == "alias":
-            mappings.append({
-                "entity": tail.get("name"),
-                "relation": edge.get("relation") or "alias_of",
-                "standard": head.get("name"),
-                "score": edge.get("score"),
-                "is_confirmed": edge.get("confirmed"),
-                "confirm_source": (
-                    edge.get("confirm_source")
-                    or ("manual" if edge.get("confirmed") else None)
-                ),
-                "confrim_source": (
-                    edge.get("confirm_source")
-                    or ("manual" if edge.get("confirmed") else None)
-                ),
-                "status": ("imported", "importing", "not_imported")[index % 3],
-            })
-        elif kind == "fact":
-            chunk_ids = edge.get("chunk_ids")
-            if not isinstance(chunk_ids, list) or not chunk_ids:
-                chunk_ids = [f"mock-chunk-{index:04d}"]
-            ordinary.append({
-                "source": head.get("name"),
-                "relation": edge.get("relation"),
-                "target": tail.get("name"),
-                "chunk_ids": chunk_ids,
-                "status": ("imported", "importing", "not_imported")[index % 3],
-            })
-    return _graph_ok({
-        "terminology": terminology,
-        "ordinary": ordinary,
-        "mappings": mappings,
-        "counts": {
-            "terminology": len(terminology),
-            "ordinary": len(ordinary),
-            "mappings": len(mappings),
-        },
-        "pagination_supported": False,
-        "source": "mock",
-    })
 
 
 @app.post(f"{_TRIPLES_PREFIX}/Add")
@@ -5479,7 +5380,11 @@ def graph_add_triples(
                 return _graph_fail(40003, "terminology triple requires source.term, relation and target.term")
             if source_term == target_term:
                 return _graph_fail(40004, "terminology triple cannot link a term to itself")
-            prepared.append({"source_term": source_term, "target_term": target_term, "relation": relation})
+            prepared.append({
+                "source_term": source_term, "target_term": target_term, "relation": relation,
+                "group_id": item.get("group_id"), "source_code": source.get("term_code"),
+                "target_code": target.get("term_code"),
+            })
         else:
             standard = str(source.get("term") or "").strip()
             alias = str(target.get("alias") or "").strip()
@@ -5496,6 +5401,13 @@ def graph_add_triples(
         head = _add_entity_node(graph, item["source_term"])
         tail = _add_entity_node(graph, item["target_term"])
         kind = "terminology" if body.type == "terminology" else "alias"
+        head["is_standard"] = True
+        if kind == "terminology":
+            tail["is_standard"] = True
+            if item["source_code"]:
+                head["term_code"] = item["source_code"]
+            if item["target_code"]:
+                tail["term_code"] = item["target_code"]
         duplicate = any(
             edge.get("head_node_id") == head["node_id"]
             and edge.get("tail_node_id") == tail["node_id"]
@@ -5508,7 +5420,7 @@ def graph_add_triples(
         graph["edges"].append(_edge(
             head["node_id"], item["relation"], tail["node_id"],
             kind=kind,
-            **({"confirmed": True, "score": 1.0} if kind == "alias" else {}),
+            **({"confirmed": True, "score": 1.0} if kind == "alias" else {"group_id": item["group_id"]}),
         ))
         added += 1
     graph["update_time"] = int(time.time())
@@ -5516,7 +5428,7 @@ def graph_add_triples(
     return _graph_ok({
         "status": "success",
         "message": f"added {added} triple(s)",
-        "added_count": added,
+        "add_count": added,
     })
 
 
@@ -5589,43 +5501,30 @@ def graph_update_alias_mapping(
     graph = _ensure_graph(kds_id)
     if graph is None:
         return _graph_fail(40402, "knowledge graph is not enabled or initialised")
-    mapping = None
-    for edge in graph.get("edges", []):
-        if edge.get("edge_kind") != "alias":
-            continue
-        head = next(
-            (node for node in graph.get("nodes", [])
-             if node.get("node_id") == edge.get("head_node_id")),
-            None,
-        )
-        tail = next(
-            (node for node in graph.get("nodes", [])
-             if node.get("node_id") == edge.get("tail_node_id")),
-            None,
-        )
-        if (
-            head and tail
-            and head.get("name") == body.standard
-            and tail.get("name") == body.entity
-        ):
-            mapping = (edge, head, tail)
-            break
-    if mapping is None:
-        return _graph_fail(40403, "alias mapping does not exist")
-    edge, head, tail = mapping
+    nodes = _graph_nodes_by_id(graph)
+    existing = {
+        (nodes[edge["tail_node_id"]]["name"], nodes[edge["head_node_id"]]["name"]): edge
+        for edge in graph["edges"] if edge.get("edge_kind") == "alias"
+    }
+    updates = []
+    for item in body.items:
+        edge = existing.get((item.entity, item.standard))
+        if edge is None:
+            return _graph_fail(40403, "alias mapping does not exist")
+        if body.action == "edit":
+            new_node = _find_node_by_name(graph, item.new_standard or "")
+            if new_node is None:
+                return _graph_fail(40009, "new standard term does not exist")
+            updates.append((edge, new_node["node_id"]))
+        else:
+            updates.append((edge, edge["head_node_id"]))
     if body.action == "reject":
-        graph["edges"] = [item for item in graph["edges"] if item is not edge]
-    elif body.action == "confirm":
-        edge["confirmed"] = True
+        removed = {edge["edge_id"] for edge, _ in updates}
+        graph["edges"] = [edge for edge in graph["edges"] if edge["edge_id"] not in removed]
     else:
-        new_standard = (body.new_standard or "").strip()
-        if not new_standard:
-            return _graph_fail(40008, "new_standard is required for action=edit")
-        new_node = _find_node_by_name(graph, new_standard)
-        if new_node is None:
-            return _graph_fail(40009, f"new standard term {new_standard!r} does not exist")
-        edge["head_node_id"] = new_node["node_id"]
-        edge["confirmed"] = True
+        for edge, standard in updates:
+            edge["head_node_id"] = standard
+            edge["confirmed"] = True
     graph["update_time"] = int(time.time())
     _save_state()
     return _graph_ok({
@@ -5682,7 +5581,7 @@ def graph_query_mappings(
         })
     return _graph_ok({
         "mappings": mappings[body.limit_offset:body.limit_offset + body.limit_count],
-        "total_count": len(mappings),
+        "total": len(mappings),
     })
 
 

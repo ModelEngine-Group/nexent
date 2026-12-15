@@ -25,6 +25,9 @@ import type {
   AidpGraphAliasQuery,
   AidpGraphAliasQueryResult,
   AidpGraphTripleQueryResult,
+  AidpGraphTriplePage,
+  AidpGraphAliasChange,
+  GraphFilterValue,
   AidpGraphTripleItem,
   AidpGraphTripleMutationResult,
   AidpGraphTripleType,
@@ -352,7 +355,7 @@ class AidpKnowledgeService {
   }
 
   /**
-   * Read nodes by id or fuzzy name through the fixed 2026-11-20 contract.
+   * Read nodes by ID and/or fuzzy name.
    */
   async getGraphNodes(
     id: string,
@@ -408,11 +411,14 @@ class AidpKnowledgeService {
    */
   async queryGraphEdges(
     id: string,
-    edgeLimit = 50,
+    edgeLimit = 20,
     filters: {
       headNodeId?: string;
       tailNodeId?: string;
-      relationFilter?: string[];
+      relationFilter?: Record<
+        string,
+        GraphFilterValue | GraphFilterValue[] | null
+      >;
       edgeLimitBegin?: number;
       containsCount?: boolean;
     } = {}
@@ -430,18 +436,27 @@ class AidpKnowledgeService {
     );
   }
 
-  /**
-   * Read the three triple record groups through the temporary AIDP adapter.
-   * Paging/order and which upstream query returns each group are not confirmed.
-   */
   async queryGraphTriples(
     id: string,
-    page = 1,
-    pageSize = 200
+    { lookup, ...request }: AidpGraphTriplePage
   ): Promise<AidpGraphTripleQueryResult> {
+    if (lookup && request.group === "mappings") {
+      const result = await this.queryGraphAliasMappings(id, {
+        ...lookup,
+        limit_offset: (request.page - 1) * request.page_size,
+        limit_count: request.page_size,
+      });
+      return {
+        terminology: [],
+        ordinary: [],
+        ...result,
+        has_more: result.mappings.length === request.page_size,
+        source: "mappings",
+      };
+    }
     return this.postGraph<AidpGraphTripleQueryResult>(
       API_ENDPOINTS.aidpMgmt.kbGraphTriplesQuery(id),
-      { page, page_size: pageSize }
+      request
     );
   }
 
@@ -489,17 +504,11 @@ class AidpKnowledgeService {
   }
 
   /**
-   * Confirm, reject or re-point one alias mapping. Reject is the only delete
-   * path for an alias triple.
+   * Map a user action to a single upstream batch.
    */
   async updateGraphAliasMapping(
     id: string,
-    payload: {
-      action: "confirm" | "reject" | "edit";
-      entity: string;
-      standard: string;
-      new_standard?: string;
-    }
+    payload: AidpGraphAliasChange
   ): Promise<AidpGraphTripleMutationResult> {
     return this.postGraph<AidpGraphTripleMutationResult>(
       API_ENDPOINTS.aidpMgmt.kbGraphAliasMapping(id),

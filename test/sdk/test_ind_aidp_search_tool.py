@@ -58,7 +58,7 @@ def test_retries_transient_status_and_uses_bearer(monkeypatch):
     tool._http_client.post.side_effect = responses
     monkeypatch.setattr(retrieval_client.time, "sleep", lambda _: None)
 
-    assert tool._execute_request("question") == []
+    assert tool._execute_request("question").records == []
     assert tool._http_client.post.call_count == 2
     assert tool._http_client.post.call_args.kwargs["headers"]["Authorization"] == "Bearer secret-key"
 
@@ -95,7 +95,7 @@ def test_image_uses_proxy_builder_and_removes_html_image_tag():
 
 def test_forward_falls_back_to_configured_kds_without_mutating_configuration():
     tool = make_tool(kds_list=["kb-fixed"])
-    tool._execute_request = MagicMock(return_value=[])
+    tool._execute_request = MagicMock(return_value=retrieval_client.FusionSearchResponse([]))
 
     result = json.loads(tool.forward("question", kds_list=["kb-runtime"]))
 
@@ -108,7 +108,7 @@ def test_forward_falls_back_to_configured_kds_without_mutating_configuration():
 
 def test_forward_explicit_empty_scope_uses_configured_scope():
     tool = make_tool(kds_list=["kb-fixed"])
-    tool._execute_request = MagicMock(return_value=[])
+    tool._execute_request = MagicMock(return_value=retrieval_client.FusionSearchResponse([]))
 
     result = json.loads(tool.forward("question", kds_list=[]))
 
@@ -128,7 +128,7 @@ def test_forward_explicit_empty_scope_uses_configured_scope():
 )
 def test_forward_corrects_requested_scope(requested, expected_used, expected_ignored, fallback):
     tool = make_tool(kds_list=["kb-1", "kb-2"])
-    tool._execute_request = MagicMock(return_value=[])
+    tool._execute_request = MagicMock(return_value=retrieval_client.FusionSearchResponse([]))
 
     response = json.loads(tool.forward("question", kds_list=requested))
 
@@ -147,7 +147,7 @@ def test_forward_corrects_requested_scope(requested, expected_used, expected_ign
 
 def test_forward_uses_configured_kds_when_runtime_value_is_omitted():
     tool = make_tool(kds_list=["kb-fixed"])
-    tool._execute_request = MagicMock(return_value=[])
+    tool._execute_request = MagicMock(return_value=retrieval_client.FusionSearchResponse([]))
 
     tool.forward("question")
 
@@ -273,14 +273,14 @@ def test_process_records_text_chunk_and_failed_builder():
 def test_forward_emits_messages_with_observer():
     tool = make_tool(observer=MagicMock())
     tool._execute_request = MagicMock(
-        return_value=[{"chunk_type": "text", "text": "content", "score": 0.8}]
+        return_value=retrieval_client.FusionSearchResponse([{"chunk_type": "text", "text": "content", "score": 0.8}])
     )
 
     result = json.loads(tool.forward("question"))
 
     assert result["results"][0]["text"] == "content"
     assert tool.record_ops == 2
-    tool.observer.add_message.call_count >= 2
+    assert tool.observer.add_message.call_count >= 2
 
 
 def test_forward_emits_picture_messages_for_images():
@@ -289,13 +289,13 @@ def test_forward_emits_picture_messages_for_images():
         image_url_builder=lambda path: f"/proxy/{path}",
     )
     tool._execute_request = MagicMock(
-        return_value=[{
+        return_value=retrieval_client.FusionSearchResponse([{
             "chunk_type": "image",
             "title": "d",
             "text": "x",
             "file_url": "kb-1/p.png",
             "score": 0.5,
-        }]
+        }])
     )
 
     tool.forward("question")

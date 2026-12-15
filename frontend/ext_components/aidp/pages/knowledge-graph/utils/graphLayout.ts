@@ -5,6 +5,14 @@ import type {
   AidpGraphNode,
 } from "@/ext_components/aidp/shared/types/graph";
 
+import { GraphGrid } from "./graphGrid";
+
+export interface LayoutInput {
+  previous: GraphLayout | null;
+  nodes: Pick<AidpGraphNode, "id">[];
+  edges: Pick<AidpGraphEdge, "source" | "target">[];
+}
+
 export interface GraphPoint {
   x: number;
   y: number;
@@ -17,7 +25,7 @@ export interface GraphLayout {
   height: number;
   positions: Record<string, GraphPoint>;
   radius: Record<string, number>;
-  /** Detected communities, used only to keep related nodes together. */
+  /** Community membership used for layout and the grouped view. */
   communities: Record<string, number>;
 }
 
@@ -27,6 +35,39 @@ const CONTENT_WIDTH = 820;
 const CONTENT_HEIGHT = 560;
 const PADDING = 80;
 const MAX_ITERATIONS = 220;
+
+// Search outward only when the local ring is full. Existing coordinates
+// remain anchored when a high-degree node gains many neighbours.
+function placeNear(
+  grid: GraphGrid,
+  point: GraphPoint,
+  radius: number,
+  id: string,
+  start = 0
+) {
+  const size = radius + 5;
+  let x = point.x,
+    y = point.y;
+  if (start || grid.overlaps(x, y, size, size)) {
+    const angle = seeded(id) * Math.PI * 2;
+    for (let distance = start || size; ; distance += size * 1.5) {
+      const slots = Math.max(12, Math.ceil((Math.PI * distance) / size));
+      let found = false;
+      for (let i = 0; i < slots; i++) {
+        const a = angle + (2 * Math.PI * i) / slots;
+        x = point.x + Math.cos(a) * distance;
+        y = point.y + Math.sin(a) * distance;
+        if (!grid.overlaps(x, y, size, size)) {
+          found = true;
+          break;
+        }
+      }
+      if (found) break;
+    }
+  }
+  grid.add(x, y, size, size);
+  return { x, y };
+}
 
 /** Deterministic pseudo-random unit value used only for initial positions. */
 const seeded = (value: string): number => {
@@ -45,8 +86,8 @@ const seeded = (value: string): number => {
  * their own; this keeps two adjacent communities from collapsing into one.
  */
 const detectCommunities = (
-  nodes: AidpGraphNode[],
-  edges: AidpGraphEdge[]
+  nodes: LayoutInput["nodes"],
+  edges: LayoutInput["edges"]
 ): Record<string, number> => {
   const labels = new Map<string, number>();
   const adjacency = new Map<string, string[]>();
@@ -60,11 +101,14 @@ const detectCommunities = (
     adjacency.get(edge.target)?.push(edge.source);
   }
 
+  // Let leaves join their hubs before labels propagate over bridges.
+  const ordered = [...nodes].sort(
+    (a, b) =>
+      (adjacency.get(a.id)?.length ?? 0) - (adjacency.get(b.id)?.length ?? 0) ||
+      a.id.localeCompare(b.id)
+  );
   for (let iteration = 0; iteration < 16; iteration += 1) {
     let changed = false;
-    const ordered = [...nodes].sort((first, second) =>
-      first.id.localeCompare(second.id)
-    );
     for (const node of ordered) {
       const neighbours = adjacency.get(node.id) || [];
       if (neighbours.length === 0) continue;
@@ -79,7 +123,10 @@ const detectCommunities = (
       let bestLabel = ownLabel;
       let bestCount = counts.get(ownLabel) || 0;
       for (const [label, count] of counts) {
-        if (count > bestCount || (count === bestCount && label < bestLabel)) {
+        if (
+          count > bestCount ||
+          (bestLabel !== ownLabel && count === bestCount && label < bestLabel)
+        ) {
           bestLabel = label;
           bestCount = count;
         }
@@ -114,8 +161,8 @@ const detectCommunities = (
  * surrounding world space lets the user pan/zoom far beyond the initial view.
  */
 export const layoutGraph = (
-  nodes: AidpGraphNode[],
-  edges: AidpGraphEdge[]
+  nodes: LayoutInput["nodes"],
+  edges: LayoutInput["edges"]
 ): GraphLayout => {
   const count = nodes.length;
   const positions: Record<string, GraphPoint> = {};
@@ -194,21 +241,41 @@ export const layoutGraph = (
   const ideal = Math.sqrt((CONTENT_WIDTH * CONTENT_HEIGHT) / count) * 0.9;
   let temperature = 70;
 
-  for (let step = 0; step < MAX_ITERATIONS; step += 1) {
-    const displacement: Record<string, GraphPoint> = {};
-    for (const node of nodes) displacement[node.id] = { x: 0, y: 0 };
+  // Resolve string IDs once, outside the O(iterations * nodes²) loop.
+  const displacement: Record<string, GraphPoint> = {};
+  const particles = nodes.map(({ id }) => {
+    const move = { x: 0, y: 0 };
+    displacement[id] = move;
+    return {
+      id,
+      move,
+      position: positions[id],
+      degree: degree[id] || 0,
+      radius: radius[id] || 12,
+    };
+  });
+  const iterations = Math.min(
+    MAX_ITERATIONS,
+    Math.max(48, Math.round(90000 / count))
+  );
+  const cooling = Math.pow(0.97, MAX_ITERATIONS / iterations);
+  for (let step = 0; step < iterations; step += 1) {
+    for (const { move } of particles) {
+      move.x = 0;
+      move.y = 0;
+    }
 
     // Repulsion between every pair. Degree-heavy nodes get a little more room.
     for (let firstIndex = 0; firstIndex < count; firstIndex += 1) {
-      const first = nodes[firstIndex];
-      const firstPosition = positions[first.id];
+      const first = particles[firstIndex];
+      const firstPosition = first.position;
       for (
         let secondIndex = firstIndex + 1;
         secondIndex < count;
         secondIndex += 1
       ) {
-        const second = nodes[secondIndex];
-        const secondPosition = positions[second.id];
+        const second = particles[secondIndex];
+        const secondPosition = second.position;
         let dx = firstPosition.x - secondPosition.x;
         let dy = firstPosition.y - secondPosition.y;
         let distance = Math.sqrt(dx * dx + dy * dy);
@@ -218,16 +285,14 @@ export const layoutGraph = (
           distance = Math.sqrt(dx * dx + dy * dy);
         }
         const weight =
-          0.75 +
-          Math.min((degree[first.id] || 0) + (degree[second.id] || 0), 12) *
-            0.045;
+          0.75 + Math.min(first.degree + second.degree, 12) * 0.045;
         const force = (ideal * ideal * 1.15 * weight) / distance;
         const fx = (dx / distance) * force;
         const fy = (dy / distance) * force;
-        displacement[first.id].x += fx;
-        displacement[first.id].y += fy;
-        displacement[second.id].x -= fx;
-        displacement[second.id].y -= fy;
+        first.move.x += fx;
+        first.move.y += fy;
+        second.move.x -= fx;
+        second.move.y -= fy;
       }
     }
 
@@ -271,7 +336,7 @@ export const layoutGraph = (
       next.x = Math.min(WORLD_WIDTH - PADDING, Math.max(PADDING, next.x));
       next.y = Math.min(WORLD_HEIGHT - PADDING, Math.max(PADDING, next.y));
     }
-    temperature *= 0.97;
+    temperature *= cooling;
   }
 
   // Compact the final result into a consistent central area. This is what makes
@@ -298,30 +363,28 @@ export const layoutGraph = (
   const sourceCenterY = (minY + maxY) / 2;
   for (const node of nodes) {
     const position = positions[node.id];
-    positions[node.id] = {
-      x: centerX + (position.x - sourceCenterX) * scale,
-      y: centerY + (position.y - sourceCenterY) * scale,
-    };
+    position.x = centerX + (position.x - sourceCenterX) * scale;
+    position.y = centerY + (position.y - sourceCenterY) * scale;
   }
 
   // Collision relaxation: the force layout can still leave high-degree nodes
   // overlapping after the compact normalisation. Push circles apart directly so
   // "城市防汛" and similar adjacent nodes never sit on top of each other.
-  const MIN_GAP = 8;
-  for (let iteration = 0; iteration < 90; iteration += 1) {
+  const MIN_GAP = 12;
+  for (let iteration = 0; iteration < (count > 400 ? 12 : 90); iteration += 1) {
     let moved = false;
     for (let firstIndex = 0; firstIndex < count; firstIndex += 1) {
-      const first = nodes[firstIndex];
-      const firstPosition = positions[first.id];
-      const firstRadius = radius[first.id] || 12;
+      const first = particles[firstIndex];
+      const firstPosition = first.position;
+      const firstRadius = first.radius;
       for (
         let secondIndex = firstIndex + 1;
         secondIndex < count;
         secondIndex += 1
       ) {
-        const second = nodes[secondIndex];
-        const secondPosition = positions[second.id];
-        const secondRadius = radius[second.id] || 12;
+        const second = particles[secondIndex];
+        const secondPosition = second.position;
+        const secondRadius = second.radius;
         let dx = secondPosition.x - firstPosition.x;
         let dy = secondPosition.y - firstPosition.y;
         let distance = Math.sqrt(dx * dx + dy * dy);
@@ -345,6 +408,11 @@ export const layoutGraph = (
     if (!moved) break;
   }
 
+  const occupied = new GraphGrid();
+  for (const { id, position, radius: r } of particles) {
+    positions[id] = placeNear(occupied, position, r, id);
+  }
+
   return {
     width: WORLD_WIDTH,
     height: WORLD_HEIGHT,
@@ -364,8 +432,8 @@ export const layoutGraph = (
  */
 export const extendGraphLayout = (
   previous: GraphLayout | null,
-  nodes: AidpGraphNode[],
-  edges: AidpGraphEdge[]
+  nodes: LayoutInput["nodes"],
+  edges: LayoutInput["edges"]
 ): GraphLayout => {
   if (!previous || Object.keys(previous.positions).length === 0) {
     return layoutGraph(nodes, edges);
@@ -374,13 +442,11 @@ export const extendGraphLayout = (
   const nodeIds = new Set(nodes.map((node) => node.id));
   const positions: Record<string, GraphPoint> = {};
   const radius: Record<string, number> = {};
-  const communities: Record<string, number> = {};
   for (const node of nodes) {
     const point = previous.positions[node.id];
     if (!point) continue;
     positions[node.id] = { ...point };
     radius[node.id] = previous.radius[node.id] || 14;
-    communities[node.id] = previous.communities[node.id] ?? 0;
   }
 
   const placedIds = new Set(Object.keys(positions));
@@ -416,6 +482,11 @@ export const extendGraphLayout = (
     .filter((node) => !placedIds.has(node.id))
     .sort((first, second) => first.id.localeCompare(second.id));
 
+  const occupied = new GraphGrid();
+  for (const { id } of existingNodes) {
+    const point = positions[id];
+    occupied.add(point.x, point.y, radius[id] + 5, radius[id] + 5);
+  }
   for (const node of newNodes) {
     const placedNeighbours = (adjacency.get(node.id) || []).filter((id) =>
       placedIds.has(id)
@@ -436,45 +507,18 @@ export const extendGraphLayout = (
 
     const baseDistance =
       38 + Math.min(46, 14 + Math.sqrt(Math.max(1, existingNodes.length)) * 8);
-    let bestX = anchorX + baseDistance;
-    let bestY = anchorY;
-    let bestClearance = -1;
-    // Try a ring of candidate positions and keep the one farthest from
-    // everything already placed. This keeps old nodes fixed while avoiding
-    // obvious overlaps for the newly expanded neighbours.
-    for (let step = 0; step < 18; step += 1) {
-      const angle =
-        seeded(node.id) * Math.PI * 2 +
-        (step / 18) * Math.PI * 2 +
-        seeded(`${node.id}:angle`) * 0.35;
-      const distance =
-        baseDistance +
-        seeded(`${node.id}:${step}`) * Math.min(34, baseDistance * 0.5);
-      const candidateX = anchorX + Math.cos(angle) * distance;
-      const candidateY = anchorY + Math.sin(angle) * distance;
-      let clearance = Number.POSITIVE_INFINITY;
-      for (const point of Object.values(positions)) {
-        const dx = candidateX - point.x;
-        const dy = candidateY - point.y;
-        clearance = Math.min(clearance, Math.sqrt(dx * dx + dy * dy));
-      }
-      if (clearance > bestClearance) {
-        bestClearance = clearance;
-        bestX = candidateX;
-        bestY = candidateY;
-      }
-    }
-
-    positions[node.id] = { x: bestX, y: bestY };
     const baseRadius = Math.max(
       7.5,
       15 - Math.log2(Math.max(2, nodes.length)) * 0.9
     );
     radius[node.id] = baseRadius + Math.min(degree[node.id] || 0, 10) * 1.05;
-    const neighbourCommunity = placedNeighbours
-      .map((id) => communities[id])
-      .find((value) => value !== undefined);
-    communities[node.id] = neighbourCommunity ?? 0;
+    positions[node.id] = placeNear(
+      occupied,
+      { x: anchorX, y: anchorY },
+      radius[node.id],
+      node.id,
+      baseDistance
+    );
     placedIds.add(node.id);
   }
 
@@ -483,6 +527,6 @@ export const extendGraphLayout = (
     height: previous.height || WORLD_HEIGHT,
     positions,
     radius,
-    communities,
+    communities: detectCommunities(nodes, edges),
   };
 };

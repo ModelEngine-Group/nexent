@@ -542,7 +542,7 @@ def _graph_url(kds_id: str, suffix: str) -> str:
 
 
 def _kg_url(path: str) -> str:
-    return f"/{path}"
+    return _graph_url("aidp-kb-faq", f"KnowledgeGraph/{path}")
 
 
 def test_graph_subgraph_returns_a_bounded_random_preview(mock_aidp_server):
@@ -550,21 +550,13 @@ def test_graph_subgraph_returns_a_bounded_random_preview(mock_aidp_server):
     client = TestClient(server.app)
 
     response = client.post(
-        _kg_url("kg_get_subgraph"),
-        json={
-            "kds_id": "aidp-kb-faq",
-            "seed_node_ids": [],
-            "hop": 1,
-            "edge_limit_begin": 0,
-            "edge_limit_count": 6,
-        },
+        _kg_url("Subgraph"),
+        json={"edge_limit_count": 6},
         headers=_GRAPH_HEADERS,
     )
 
     assert response.status_code == 200
-    body = response.json()
-    assert body["success"] is True and body["error_code"] == 0
-    data = body["data"]
+    data = response.json()
     rows = data["edges"]
     assert 0 < len(rows) <= 6
     assert data["total_edge_count"] >= len(rows)
@@ -593,18 +585,13 @@ def test_graph_add_and_delete_terminology_triple(mock_aidp_server):
         headers=_GRAPH_HEADERS,
     ).json()
     assert added["success"] is True
-    assert added["data"]["added_count"] == 1
+    assert added["data"]["add_count"] == 1
 
     edges = client.post(
-        _kg_url("kg_get_edges"),
-        json={
-            "kds_id": "aidp-kb-faq",
-            "edge_limit_begin": 0,
-            "edge_limit_count": 1000,
-            "contains_count": True,
-        },
+        _kg_url("Edges"),
+        json={"relation_filter": {"relation": "办理部门", "is_terminology": True}},
         headers=_GRAPH_HEADERS,
-    ).json()["data"]["edges"]
+    ).json()["edges"]
     assert any(
         row["head"]["name"] == "测试事项"
         and row["edge"]["relation"] == "办理部门"
@@ -644,16 +631,16 @@ def test_graph_alias_lifecycle_and_pagination(mock_aidp_server):
     assert post("Delete", {"type": "alias", "items": [add]}).status_code == 422
     filters = {"entity": "City Hall", "confirmed": True}
     data = post(query, dict(filters, limit_count=0)).json()["data"]
-    assert data == {"mappings": [], "total_count": 1}
+    assert data == {"mappings": [], "total": 1}
     assert post(query, dict(filters, limit_offset=1)).json()["data"]["mappings"] == []
     assert post(query, dict(filters, confirmed=False)).json()["data"]["mappings"] == []
-    assert not post("AliasMappings", dict(alias, action="edit")).json()["success"]
-    assert post("AliasMappings", dict(alias, action="edit", new_standard="居民身份证")).json()["success"]
+    assert post("AliasMappings", dict(alias, action="edit")).status_code == 422
+    assert post("AliasMappings", {"action": "edit", "items": [dict(alias, new_standard="居民身份证")]}).json()["success"]
     alias["standard"] = "居民身份证"
     assert post(query, filters).json()["data"]["mappings"][0]["standard"] == alias["standard"]
-    assert post("AliasMappings", dict(alias, action="confirm")).json()["success"]
-    assert post("AliasMappings", dict(alias, action="reject")).json()["success"]
-    assert post(query, filters).json()["data"]["total_count"] == 0
+    assert post("AliasMappings", {"action": "confirm", "items": [alias]}).json()["success"]
+    assert post("AliasMappings", {"action": "reject", "items": [alias]}).json()["success"]
+    assert post(query, filters).json()["data"]["total"] == 0
 
 
 def test_graph_alias_requires_an_existing_standard_term(mock_aidp_server):
@@ -674,59 +661,32 @@ def test_graph_alias_requires_an_existing_standard_term(mock_aidp_server):
     assert response["error_code"] == 40007
 
 
-def test_graph_statistics_reports_counts_and_respects_topk(mock_aidp_server):
+def test_graph_statistics_reports_counts(mock_aidp_server):
+    client = TestClient(mock_aidp_server.app)
+    data = client.post(_kg_url("Statistics"), json={}, headers=_GRAPH_HEADERS).json()
+    assert data["total_node_count"] == sum(data["node_statistics"].values()) > 0
+    assert len(data["edge_statistics"]) == 20
+    full = client.post(_kg_url("Statistics"), json={"edge_statistics_topk": 100}, headers=_GRAPH_HEADERS).json()
+    assert data["total_edge_count"] == sum(full["edge_statistics"].values()) > 0
+    assert list(data["edge_statistics"]) == list(full["edge_statistics"])[:20]
+
+
+def test_graph_triple_groups_use_edge_properties(mock_aidp_server):
     client = TestClient(mock_aidp_server.app)
 
-    response = client.post(
-        _kg_url("kg_get_graph_statistics"),
-        json={
-            "kds_id": "aidp-kb-faq",
-            "node_statistics_topk": 1,
-            "edge_statistics_topk": 1,
-        },
-        headers=_GRAPH_HEADERS,
-    ).json()
+    def read(filters):
+        return client.post(_kg_url("Edges"), headers=_GRAPH_HEADERS, json={
+            "relation_filter": filters, "contains_count": True, "edge_limit_count": 1,
+        }).json()["edges"]
 
-    data = response["data"]
-    assert data["total_node_count"] > 0
-    assert data["total_edge_count"] > 0
-    assert len(data["node_statistics"]) <= 1
-    assert len(data["edge_statistics"]) <= 1
-
-
-def test_graph_triple_query_returns_three_record_groups(mock_aidp_server):
-    client = TestClient(mock_aidp_server.app)
-
-    response = client.post(
-        _graph_url("aidp-kb-faq", "Graph/Triples/Query"),
-        json={"page": 1, "page_size": 20},
-        headers=_GRAPH_HEADERS,
-    ).json()
-
-    assert response["success"] is True
-    data = response["data"]
-    assert data["pagination_supported"] is False
-    assert data["source"] == "mock"
-    assert data["counts"] == {
-        "terminology": len(data["terminology"]),
-        "ordinary": len(data["ordinary"]),
-        "mappings": len(data["mappings"]),
-    }
-    assert data["terminology"] and data["ordinary"] and data["mappings"]
-
-    terminology = data["terminology"][0]
-    assert terminology["source"]["term"]
-    assert "term_code" in terminology["source"]
-    assert "term_code" in terminology["target"]
-    assert terminology["is_terminoligy"] is True
-
-    ordinary = data["ordinary"][0]
-    assert ordinary["chunk_ids"]
-    assert all(isinstance(chunk_id, str) for chunk_id in ordinary["chunk_ids"])
-
-    mapping = data["mappings"][0]
-    assert mapping["relation"] == "alias_of"
-    assert mapping["confirm_source"] == mapping["confrim_source"]
+    terms = read({"is_terminology": True})
+    assert len(terms) == 1 and terms[0]["edge"]["attrs"]["is_terminology"] is True
+    aliases = read({"relation": "alias_of"})
+    assert aliases[0]["total_count"] >= 2
+    assert aliases[0]["edge"]["relation"] == "alias_of"
+    assert read({"relation": "alias_of", "is_terminology": True}) == []
+    assert read({"relation": ["alias_of"], "confirm_source": "manual"})
+    assert read({"is_terminology": False})
 
 
 def test_graph_search_returns_similarity_and_ignores_unrelated_names(
@@ -735,13 +695,13 @@ def test_graph_search_returns_similarity_and_ignores_unrelated_names(
     client = TestClient(mock_aidp_server.app)
 
     response = client.post(
-        _kg_url("kg_get_entity_nodes_by_name"),
-        json={"kds_id": "aidp-kb-faq", "node_name": "居民身份证", "topk": 5},
+        _kg_url("EntityNodes"),
+        json={"node_name": "居民身份证"},
         headers=_GRAPH_HEADERS,
     ).json()
 
-    nodes = response["data"]["nodes"]
-    assert 0 < len(nodes) <= 5
+    nodes = response["nodes"]
+    assert nodes
     assert "score" in nodes[0]
     assert any("居民身份证" in node["name"] for node in nodes)
     # The short alias is intentionally reachable too: name similarity is not a
@@ -754,54 +714,47 @@ def test_graph_nodes_query_filters_and_reports_total(mock_aidp_server):
     client = TestClient(mock_aidp_server.app)
 
     response = client.post(
-        _kg_url("kg_get_nodes"),
-        json={
-            "kds_id": "aidp-kb-faq",
-            "name": "身份证",
-            "node_type": "entity",
-            "limit_begin": 0,
-            "limit_count": 2,
-        },
+        _kg_url("Nodes"),
+        json={"name": "身份证"},
         headers=_GRAPH_HEADERS,
     ).json()
-
-    data = response["data"]
-    assert data["total_count"] >= len(data["nodes"])
-    assert 0 < len(data["nodes"]) <= 2
-    for node in data["nodes"]:
-        assert node["node_type"] == "entity"
-        assert "身份证" in node["name"]
-        assert "attrs" in node
+    assert response["total_count"] == len(response["nodes"]) > 1
+    node = next(node for node in response["nodes"] if node["name"] == "身份证")
+    assert node["node_type"] == "entity" and "attrs" in node
+    by_id = client.post(_kg_url("Nodes"), json={"node_ids": [node["id"]], "name": "身份"}, headers=_GRAPH_HEADERS)
+    assert by_id.json() == {"nodes": [node], "total_count": 1}
 
 
-def test_graph_edges_paginates_and_only_counts_when_requested(mock_aidp_server):
+def test_graph_edges_return_nested_rows_and_seeded_subgraphs(mock_aidp_server):
     client = TestClient(mock_aidp_server.app)
+    edges = client.post(_kg_url("Edges"), json={}, headers=_GRAPH_HEADERS).json()["edges"]
+    seed = edges[0]["head"]["id"]
+    filters = {
+        "head_node_id": seed,
+        "tail_node_id": edges[0]["tail"]["id"],
+        "relation_filter": {"relation": edges[0]["edge"]["relation"]},
+        "edge_limit_count": 1,
+        "contains_count": True,
+    }
+    match = client.post(_kg_url("Edges"), json=filters, headers=_GRAPH_HEADERS).json()["edges"]
+    assert len(match) == 1
+    assert match[0]["edge"]["id"] == edges[0]["edge"]["id"]
+    assert match[0]["total_count"] == 1
+    filters["relation_filter"] = {"relation": "does_not_exist"}
+    assert client.post(_kg_url("Edges"), json=filters, headers=_GRAPH_HEADERS).json()["edges"] == []
+    body = {"seed_node_ids": [seed], "hop": 2, "edge_limit_count": 2}
+    graph = client.post(_kg_url("Subgraph"), json=body, headers=_GRAPH_HEADERS).json()
+    assert seed in {node["id"] for node in graph["nodes"]}
+    assert len(graph["edges"]) == 2
+    assert edges[0]["edge"]["id"] in {edge["id"] for edge in graph["edges"]}
 
-    first = client.post(
-        _kg_url("kg_get_edges"),
-        json={
-            "kds_id": "aidp-kb-faq",
-            "edge_limit_begin": 0,
-            "edge_limit_count": 2,
-            "contains_count": True,
-        },
-        headers=_GRAPH_HEADERS,
-    ).json()["data"]["edges"]
-    second = client.post(
-        _kg_url("kg_get_edges"),
-        json={
-            "kds_id": "aidp-kb-faq",
-            "edge_limit_begin": 2,
-            "edge_limit_count": 2,
-            "contains_count": False,
-        },
-        headers=_GRAPH_HEADERS,
-    ).json()["data"]["edges"]
 
-    assert len(first) == 2 and len(second) == 2
-    assert first[0]["edge"]["id"] != second[0]["edge"]["id"]
-    assert first[0]["total_count"] is not None
-    assert second[0]["total_count"] is None
+@pytest.mark.parametrize("operation", ["Nodes", "EntityNodes"])
+def test_graph_search_requires_selector(mock_aidp_server, operation):
+    client = TestClient(mock_aidp_server.app)
+    response = client.post(_kg_url(operation), json={}, headers=_GRAPH_HEADERS)
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"][0] == "body"
 
 
 def test_graph_disabled_kb_returns_a_business_error_not_a_fake_empty_graph(
@@ -810,13 +763,8 @@ def test_graph_disabled_kb_returns_a_business_error_not_a_fake_empty_graph(
     client = TestClient(mock_aidp_server.app)
 
     response = client.post(
-        _kg_url("kg_get_subgraph"),
-        json={
-            "kds_id": "aidp-kb-product",
-            "seed_node_ids": [],
-            "hop": 1,
-            "edge_limit_count": 100,
-        },
+        _graph_url("aidp-kb-product", "KnowledgeGraph/Subgraph"),
+        json={},
         headers=_GRAPH_HEADERS,
     ).json()
 

@@ -290,7 +290,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
     from fastapi import Request
 
     from ext_components.aidp.database import aidp_permission_db
-    from ext_components.aidp.services import aidp_service
+    from ext_components.aidp.services import aidp_client
     from infrastructure.agent_model_config import create_model_config_from_record
     from infrastructure.local_tool_execution import build_local_tool
     from infrastructure.rdb import account_access, client as rdb_client
@@ -329,6 +329,10 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
         payload = await request.json()
         searches.append((request.headers.get("authorization"), payload["kds_list"]))
         retrieval_payloads.append(payload)
+        if payload.get("graph_search_config", {}).get("with_logic_chain"):
+            return {"result": [], "trace_graph": {"nodes": [
+                {"graph_id": "entity:private-id", "label": "entity", "text": "Allowed evidence"}
+            ]}}
         return {"result": []}
 
     observed_whitelists = []
@@ -340,6 +344,12 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
         tool = build_sdk_local_tool(configured)
         result = await asyncio.to_thread(tool.forward, "fixture query", ["Private", "Allowed"])
         assert "Private" in result
+        trace = json.loads(result).get("trace_graph")
+        if expected and "graph_search" in tool.search_method:
+            assert trace["nodes"]["E1"]["text"] == "Allowed evidence"
+            assert "private-id" not in result
+        else:
+            assert trace is None
         observed_whitelists.append(expected)
         yield json.dumps({"type": "thought", "content": "scope checked"})
         yield json.dumps({"type": "final_answer", "content": "done"})
@@ -416,7 +426,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
         monkeypatch.setattr(environment, "AIDP_SERVER_URL", provider_url)
         monkeypatch.setattr(environment, "AIDP_API_KEY", "synthetic-shared-aidp-key")
         monkeypatch.setattr(environment, "AIDP_TENANT_ID", "shared-provider")
-        monkeypatch.setattr(aidp_service, "AIDP_TENANT_ID", "shared-provider")
+        monkeypatch.setattr(aidp_client, "AIDP_TENANT_ID", "shared-provider")
         client = AgentOSClient(runtime_url, aidp_http_client)
         result = await client.run_prepared_evaluation(prepared, "user-a", "tenant-a")
         assert result.events == [
@@ -504,7 +514,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
         "vector_score_threshold": 0.0, "full_text_score_threshold": 0.0,
     }
     assert retrieval_payloads[-1]["graph_search_config"] == {
-        "graph_score_threshold": 0.0, "graph_reranking_enable": True,
+        "graph_score_threshold": 0.0, "graph_reranking_enable": True, "with_logic_chain": True,
     }
     assert retrieval_payloads[-1]["query_expansion_enable"] is False
     assert len(scoped_runs) == 5 and all(events[-1]["content"] == "done" for events in scoped_runs)

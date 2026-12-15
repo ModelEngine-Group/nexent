@@ -310,7 +310,8 @@ def _isolated_imports(monkeypatch):
 class TestAidpGraphRoutes:
     """Graph routes proxy to the graph service with KB READ / EDIT checks."""
 
-    def test_subgraph_route_requires_read_and_delegates(self, monkeypatch):
+    @pytest.mark.parametrize("limit_key", ["edge_limit", "edge_limit_count"])
+    def test_subgraph_route_requires_read_and_delegates(self, monkeypatch, limit_key):
         from ext_components.aidp.apps import aidp_mgmt_app as module
 
         lookup = MagicMock(return_value={"nodes": [], "edges": []})
@@ -329,7 +330,7 @@ class TestAidpGraphRoutes:
                 "seed_node_ids": ["entity:a"],
                 "hop": 2,
                 "edge_limit_begin": 0,
-                "edge_limit_count": 120,
+                limit_key: 120,
             },
         )
 
@@ -357,7 +358,6 @@ class TestAidpGraphRoutes:
             headers=_bearer(),
             json={
                 "node_ids": ["entity:a"],
-                "name": "A",
                 "node_type": "entity",
                 "limit_begin": 0,
                 "limit_count": 20,
@@ -368,9 +368,26 @@ class TestAidpGraphRoutes:
         assert response.json()["total_count"] == 0
         lookup.assert_called_once_with(
             SERVER_URL, API_KEY, "kb-1",
-            ["entity:a"], "A", "entity", 0, 20,
+            ["entity:a"], None, "entity", 0, 20,
         )
         assert required == ["READ"]
+
+    def test_graph_validation_preserves_detail(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_mgmt_app as module
+
+        detail = [{"type": "value_error", "loc": ["body"], "msg": "invalid selector", "input": {}}]
+        lookup = MagicMock(side_effect=module.GraphValidationError(detail))
+        monkeypatch.setattr(module, "get_graph_nodes_impl", lookup)
+        monkeypatch.setattr(module.perms, "require_permission", MagicMock())
+        client = _client()
+        url = "/aidp-mgmt/knowledge-bases/9/graph/nodes"
+        for payload in ({}, {"node_ids": []}, {"node_ids": [" "]}):
+            assert client.post(url, headers=_bearer(), json=payload).status_code == 422
+        lookup.assert_not_called()
+        response = client.post(url, headers=_bearer(), json={"name": "Host", "node_ids": ["entity:a"]})
+        lookup.assert_called_once_with(SERVER_URL, API_KEY, "9", ["entity:a"], "Host", None, 0, 20)
+        assert response.status_code == 422
+        assert response.json() == {"detail": detail}
 
     def test_edges_route_requires_read_and_forwards_paging(self, monkeypatch):
         from ext_components.aidp.apps import aidp_mgmt_app as module
@@ -399,9 +416,24 @@ class TestAidpGraphRoutes:
         assert response.status_code == HTTPStatus.OK
         lookup.assert_called_once_with(
             SERVER_URL, API_KEY, "kb-1", 30, "entity:a", None,
-            20, ["rel"], True,
+            20, {"relation": ["rel"]}, True,
         )
         assert required == ["READ"]
+
+    def test_graph_filter_types_and_limits(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_mgmt_app as module
+
+        lookup = MagicMock(return_value={"nodes": [], "edges": []})
+        monkeypatch.setattr(module, "query_graph_edges_impl", lookup)
+        monkeypatch.setattr(module.perms, "require_permission", MagicMock())
+        url = "/aidp-mgmt/knowledge-bases/9/graph/edges"
+        filters = {"is_terminology": False, "relation": ["uses"], "weight": 1.5, "group_id": None}
+        client = _client()
+        assert client.post(url, headers=_bearer(), json={"relation_filter": filters}).status_code == 200
+        assert lookup.call_args.args[-2] == filters
+        for invalid in ({"invalid.key": 1}, {"a": {"b": 2}}, {f"k{i}": 1 for i in range(21)}):
+            assert client.post(url, headers=_bearer(), json={"relation_filter": invalid}).status_code == 422
+        assert lookup.call_count == 1
 
     def test_add_triples_route_requires_edit_and_delegates(self, monkeypatch):
         from ext_components.aidp.apps import aidp_mgmt_app as module
@@ -465,9 +497,23 @@ class TestAidpGraphRoutes:
         assert response.status_code == HTTPStatus.OK
         assert response.json()["counts"]["terminology"] == 0
         lookup.assert_called_once_with(
-            SERVER_URL, API_KEY, "kb-1", 2, 50
+            SERVER_URL, API_KEY, "kb-1", 2, 50, None, None
         )
         assert required == ["READ"]
+
+    def test_triple_page_preserves_provider_validation(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_mgmt_app as module
+
+        detail = [{"loc": ["body", "relation_filter"], "msg": "Invalid edge property"}]
+        lookup = MagicMock(side_effect=module.GraphValidationError(detail))
+        monkeypatch.setattr(module, "query_graph_triples_impl", lookup)
+        monkeypatch.setattr(module.perms, "require_permission", MagicMock())
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/9/graph/triples/query",
+            headers=_bearer(), json={"group": "ordinary", "relation": ["uses", "runs"]},
+        )
+        lookup.assert_called_once_with(SERVER_URL, API_KEY, "9", 1, 20, "ordinary", ["uses", "runs"])
+        assert response.status_code == 422 and response.json() == {"detail": detail}
 
     def test_graph_subgraph_rejects_out_of_range_hop(self):
         response = _client().post(
@@ -522,7 +568,7 @@ class TestAidpGraphRoutes:
         assert response.status_code == HTTPStatus.OK
         lookup.assert_called_once_with(
             SERVER_URL, API_KEY, "kb-1",
-            "reject", "市民中心", "市政务服务中心", None,
+            "reject", items=[{"entity": "市民中心", "standard": "市政务服务中心", "new_standard": None}],
         )
         assert required == ["EDIT"]
 

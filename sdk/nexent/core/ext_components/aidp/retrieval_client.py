@@ -2,6 +2,7 @@
 """Shared FusionSearch transport, response contract and errors."""
 import logging
 import time
+from dataclasses import dataclass
 
 import httpx
 
@@ -15,7 +16,18 @@ class AidpRetrievalError(RuntimeError):
     """Raised when a retrieval request or its response cannot be consumed."""
 
 
+@dataclass(frozen=True)
+class FusionSearchResponse:
+    records: list[dict]
+    trace_graph: dict | None = None
+
+
 def post_retrieval(client, url, api_key, payload):
+    """Retain the record-only API for callers that do not consume graphs."""
+    return post_fusion_search(client, url, api_key, payload).records
+
+
+def post_fusion_search(client, url, api_key, payload) -> FusionSearchResponse:
     for attempt in range(MAX_ATTEMPTS):
         try:
             response = client.post(
@@ -50,4 +62,6 @@ def post_retrieval(client, url, api_key, payload):
         message = "AIDP response field 'result' must be a list"
         logger.error(message)
         raise AidpRetrievalError(message)
-    return data["result"]
+    config = payload.get("graph_search_config")
+    graph = data.get("trace_graph") if isinstance(config, dict) and config.get("with_logic_chain") else None
+    return FusionSearchResponse(data["result"], graph if isinstance(graph, dict) else None)

@@ -3,10 +3,7 @@
 """AIDP knowledge-graph service.
 
 All graph HTTP paths come from :mod:`ext_components.aidp.consts.aidp_graph_paths`.
-The 2026-11-20 contract fixes the request and response fields for the five read
-operations; only the externally callable URL remains a temporary placeholder
-(``TEMPORARY_AIDP_GRAPH_PATH``). Responses use the documented shared envelope
-``{success, error_code, error_msg, data}`` and are normalized into one stable
+Both bare responses and responses wrapped in data are normalized into one
 shape for the frontend:
 
 * sub-graph: ``{nodes, edges, total_edge_count}``; edges use source/target
@@ -29,7 +26,7 @@ from nexent.utils.http_client_manager import http_client_manager
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from ext_components.aidp.consts.aidp_graph_paths import (
-    build_temporary_graph_request,
+    build_graph_request,
 )
 from ext_components.aidp.services.aidp_service import (
     _AIDP_READ_TIMEOUT_SECONDS,
@@ -77,37 +74,22 @@ def _first_non_blank(raw: Dict[str, Any], keys: tuple[str, ...]) -> Any:
     return None
 
 
-def _graph_kds_id(kds_id: str) -> Any:
-    """Coerce a numeric knowledge-base id to int for graph request bodies.
-
-    The graph interface records ``kds_id`` as an int, while Nexent keeps KB ids
-    as strings. Numeric ids are converted so the documented body shape is met;
-    non-numeric ids (used by the local mock) are passed through unchanged. The
-    real contract still has to confirm whether int is mandatory.
-    """
-    text = str(kds_id).strip()
-    return int(text) if text.isdigit() else text
-
-
 def _unwrap_graph_envelope(payload: Any, operation: str) -> Any:
-    """Return ``data`` from the documented AIDP envelope or raise a domain error.
-
-    AIDP reports business failures as HTTP 200 with ``success=false`` and a
-    non-zero ``error_code``; mapping them here keeps the frontend from treating
-    an error body as an empty graph.
-    """
+    """Accept bare graph responses and legacy envelopes, preserving business failures."""
     if not isinstance(payload, dict):
         raise AppException(
             ErrorCode.AIDP_RESPONSE_ERROR,
             f"AIDP graph {operation} returned a non-object payload",
         )
-    error_code = payload.get("error_code")
-    failed = payload.get("success") is False
+    error = payload["error"] if isinstance(payload.get("error"), dict) else {}
+    error_code = error.get("code", payload.get("error_code"))
+    failed = bool(error) or payload.get("success") is False
     if isinstance(error_code, int) and error_code != 0:
         failed = True
     if failed:
         message = str(
-            payload.get("error_msg")
+            error.get("message")
+            or payload.get("error_msg")
             or payload.get("message")
             or f"AIDP graph {operation} failed"
         )
@@ -124,6 +106,14 @@ def _unwrap_graph_envelope(payload: Any, operation: str) -> Any:
     return payload
 
 
+class GraphValidationError(Exception):
+    """Structured field validation errors returned by AIDP graph reads."""
+
+    def __init__(self, detail: list):
+        super().__init__("Invalid AIDP graph request")
+        self.detail = detail
+
+
 def _graph_request(
     server_url: str,
     api_key: str,
@@ -138,7 +128,7 @@ def _graph_request(
     different boundaries and must not be substituted for each other.
     """
     normalized_url = _validate_params(server_url, api_key)
-    method, path = build_temporary_graph_request(
+    method, path = build_graph_request(
         operation, _resolve_tenant_id(), kds_id
     )
     url = urljoin(f"{normalized_url}/", path.lstrip("/"))
@@ -176,6 +166,15 @@ def _graph_request(
             f"AIDP graph {operation} request failed: {exc!s}",
         )
     except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 422 and operation in {
+            "statistics", "subgraph", "nodes_query", "nodes_search_by_name", "edges_query",
+        }:
+            try:
+                body = exc.response.json()
+            except ValueError:
+                body = None
+            if isinstance(body, dict) and isinstance(body.get("detail"), list):
+                raise GraphValidationError(body["detail"]) from exc
         _raise_aidp_http_error(exc, f"graph {operation}")
     except ValueError as exc:
         logger.exception("Failed to parse AIDP graph %s response", operation)
@@ -226,6 +225,7 @@ def _normalize_node(raw: Any, fallback_id: str | None = None) -> Dict[str, Any] 
     name = (
         _first_non_blank(raw, _NODE_NAME_KEYS)
         or _first_non_blank(attrs, _NODE_NAME_KEYS)
+        or attrs.get("text")
         or str(node_id)
     )
     node_type = (
@@ -264,23 +264,23 @@ def _normalize_edge(raw: Any) -> Dict[str, Any] | None:
     """Map an AIDP edge record to ``{id, source, target, relation, properties}``."""
     if not isinstance(raw, dict):
         return None
-    source = _edge_endpoint_id(_first_non_blank(raw, _EDGE_SOURCE_KEYS))
-    target = _edge_endpoint_id(_first_non_blank(raw, _EDGE_TARGET_KEYS))
+    attrs = raw.get("attrs") if isinstance(raw.get("attrs"), dict) else {}
+    fields = {**attrs, **raw}
+    source = _edge_endpoint_id(_first_non_blank(fields, _EDGE_SOURCE_KEYS))
+    target = _edge_endpoint_id(_first_non_blank(fields, _EDGE_TARGET_KEYS))
     if source is None or target is None:
         return None
-    relation = _first_non_blank(raw, _EDGE_RELATION_KEYS) or "related_to"
-    edge_id = _first_non_blank(raw, _EDGE_ID_KEYS)
+    relation = _first_non_blank(fields, _EDGE_RELATION_KEYS) or "related_to"
+    edge_id = _first_non_blank(fields, _EDGE_ID_KEYS)
     used = set(
         _EDGE_ID_KEYS
         + _EDGE_RELATION_KEYS
         + _EDGE_SOURCE_KEYS
         + _EDGE_TARGET_KEYS
     ) | {"attrs"}
-    attrs = raw.get("attrs") if isinstance(raw.get("attrs"), dict) else {}
-    properties = dict(attrs)
-    properties.update({key: value for key, value in raw.items() if key not in used})
+    properties = {key: value for key, value in fields.items() if key not in used}
     return {
-        "id": str(edge_id) if edge_id is not None else f"{source}|{relation}|{target}",
+        "id": str(edge_id) if edge_id is not None else f"{source}__{relation}__{target}",
         "source": str(source),
         "target": str(target),
         "relation": str(relation),
@@ -293,8 +293,11 @@ def _merge_node(nodes: Dict[str, Dict[str, Any]], node: Dict[str, Any]) -> None:
     if current is None:
         nodes[node["id"]] = node
         return
-    # A later occurrence usually carries the full attribute set; keep the first
-    # label/type but fill in properties learned from the richer record.
+    # A flat edge may have introduced a stub before the full node arrived.
+    if current["name"] == current["id"]:
+        current["name"] = node["name"]
+    if current["type"] == "unknown":
+        current["type"] = node["type"]
     for key, value in node["properties"].items():
         current["properties"].setdefault(key, value)
 
@@ -322,63 +325,20 @@ def _normalize_graph_payload(payload: Any) -> Dict[str, Any]:
     for row in rows:
         if not isinstance(row, dict):
             continue
-        edge_raw: Any = row
-        head_raw = row.get("head") if isinstance(row.get("head"), dict) else None
-        tail_raw = row.get("tail") if isinstance(row.get("tail"), dict) else None
-        if isinstance(row.get("edge"), dict):
-            edge_raw = row["edge"]
-        edge = _normalize_edge(edge_raw)
-        head = _normalize_node(head_raw) if head_raw is not None else None
-        tail = _normalize_node(tail_raw) if tail_raw is not None else None
-        if edge is None and head is not None and tail is not None:
-            # Some deployments return the relation beside head/tail instead of
-            # inside an edge object; rebuild the edge from the node ids so the
-            # row is not silently dropped.
-            relation = _first_non_blank(edge_raw, _EDGE_RELATION_KEYS) or "related_to"
-            edge_id = (
-                _first_non_blank(edge_raw, _EDGE_ID_KEYS)
-                if isinstance(edge_raw, dict)
-                else None
-            )
-            used = set(
-                _EDGE_ID_KEYS
-                + _EDGE_RELATION_KEYS
-                + _EDGE_SOURCE_KEYS
-                + _EDGE_TARGET_KEYS
-            ) | {"attrs"}
-            attrs = (
-                edge_raw.get("attrs")
-                if isinstance(edge_raw, dict)
-                and isinstance(edge_raw.get("attrs"), dict)
-                else {}
-            )
-            properties = dict(attrs)
-            if isinstance(edge_raw, dict):
-                properties.update(
-                    {
-                        key: value
-                        for key, value in edge_raw.items()
-                        if key not in used
-                    }
-                )
-            edge = {
-                "id": (
-                    str(edge_id)
-                    if edge_id is not None
-                    else f"{head['id']}|{relation}|{tail['id']}"
-                ),
-                "source": head["id"],
-                "target": tail["id"],
-                "relation": str(relation),
-                "properties": properties,
-            }
+        head = _normalize_node(row.get("head"))
+        tail = _normalize_node(row.get("tail"))
+        raw = row["edge"] if isinstance(row.get("edge"), dict) else row
+        fields = {k: v for k, v in raw.items() if k not in ("head", "tail")}
+        if head:
+            fields["source"] = head["id"]
+        if tail:
+            fields["target"] = tail["id"]
+        edge = _normalize_edge(fields)
         if edge is None:
             continue
         if head is not None:
-            edge["source"] = head["id"]
             _merge_node(nodes, head)
         if tail is not None:
-            edge["target"] = tail["id"]
             _merge_node(nodes, tail)
         if edge["source"] not in nodes:
             stub = _normalize_node({"id": edge["source"]})
@@ -603,7 +563,7 @@ def get_graph_subgraph_impl(
 ) -> Dict[str, Any]:
     """Expand a seed set; empty seeds and no chunk ask AIDP for a preview."""
     normalized_ids = [
-        str(node_id) for node_id in seed_node_ids if str(node_id).strip()
+        str(node_id).strip() for node_id in seed_node_ids if str(node_id).strip()
     ]
     normalized_chunk = (
         str(chunk_id).strip() if isinstance(chunk_id, str) else None
@@ -612,12 +572,10 @@ def get_graph_subgraph_impl(
         normalized_ids, normalized_chunk, hop, edge_limit_begin, edge_limit_count
     )
     payload: Dict[str, Any] = {
-        "kds_id": _graph_kds_id(kds_id),
-        "seed_node_ids": normalized_ids,
-        "hop": hop,
-        "edge_limit_begin": edge_limit_begin,
-        "edge_limit_count": edge_limit_count,
+        "hop": hop, "edge_limit_begin": edge_limit_begin, "edge_limit_count": edge_limit_count,
     }
+    if normalized_ids:
+        payload["seed_node_ids"] = list(dict.fromkeys(normalized_ids))
     if normalized_chunk:
         payload["chunk_id"] = normalized_chunk
     data = _graph_request(server_url, api_key, "subgraph", kds_id, payload)
@@ -634,7 +592,7 @@ def get_graph_nodes_impl(
     limit_begin: int = 0,
     limit_count: int = 20,
 ) -> Dict[str, Any]:
-    """Read nodes by id or fuzzy name; at least one selector is required."""
+    """Read nodes by ID and/or fuzzy name with provider-side pagination."""
     normalized_ids = [
         str(node_id).strip()
         for node_id in (node_ids or [])
@@ -644,7 +602,7 @@ def get_graph_nodes_impl(
     if not normalized_ids and not normalized_name:
         raise AppException(
             ErrorCode.COMMON_PARAMETER_INVALID,
-            "Graph node query requires node_ids or name",
+            "Graph node query requires at least one of node_ids or name",
         )
     if len(normalized_ids) > 100:
         raise AppException(
@@ -662,19 +620,14 @@ def get_graph_nodes_impl(
             "Graph node type must be entity, original_text or event",
         )
     _validate_page_window(limit_begin, limit_count)
-    payload: Dict[str, Any] = {
-        "kds_id": _graph_kds_id(kds_id),
-        "limit_begin": limit_begin,
-        "limit_count": limit_count,
-    }
+    payload: Dict[str, Any] = {"limit_begin": limit_begin, "limit_count": limit_count}
     if normalized_ids:
         payload["node_ids"] = normalized_ids
     if normalized_name:
         payload["name"] = normalized_name
     if node_type:
         payload["node_type"] = node_type
-    data = _graph_request(server_url, api_key, "nodes_query", kds_id, payload)
-    return _normalize_node_list(data)
+    return _normalize_node_list(_graph_request(server_url, api_key, "nodes_query", kds_id, payload))
 
 
 def get_graph_statistics_impl(
@@ -695,18 +648,14 @@ def get_graph_statistics_impl(
             ErrorCode.COMMON_PARAMETER_INVALID,
             "Graph edge statistics topk must be between 1 and 100",
         )
-    data = _graph_request(
-        server_url,
-        api_key,
-        "statistics",
-        kds_id,
-        {
-            "kds_id": _graph_kds_id(kds_id),
-            "node_statistics_topk": node_statistics_topk,
-            "edge_statistics_topk": edge_statistics_topk,
-        },
-    )
-    return _normalize_statistics(data)
+    data = _graph_request(server_url, api_key, "statistics", kds_id, {
+        "node_statistics_topk": node_statistics_topk, "edge_statistics_topk": edge_statistics_topk,
+    })
+    result = _normalize_statistics(data)
+    for key, limit in (("node_statistics", node_statistics_topk), ("edge_statistics", edge_statistics_topk)):
+        ranked = sorted(result[key].items(), key=lambda item: item[1], reverse=True)
+        result[key] = dict(ranked[:limit])
+    return result
 
 
 def search_graph_nodes_impl(
@@ -738,53 +687,76 @@ def search_graph_nodes_impl(
         api_key,
         "nodes_search_by_name",
         kds_id,
-        {"kds_id": _graph_kds_id(kds_id), "node_name": name, "topk": topk},
+        {"node_name": name, "topk": topk},
     )
-    return _normalize_node_list(data)
+    result = _normalize_node_list(data)
+    result["nodes"] = result["nodes"][:topk]
+    return result
+
+
+def _matches_edge_filters(edge: dict, filters: dict) -> bool:
+    """Reject ignored filters instead of silently showing unrelated rows."""
+    for key, expected in filters.items():
+        actual = edge.get(key, edge["properties"].get(key))
+        if key == "is_terminology" and actual is None and expected is not None:
+            actual = False
+        if actual not in (expected if isinstance(expected, list) else [expected]):
+            return False
+    return True
 
 
 def query_graph_edges_impl(
     server_url: str,
     api_key: str,
     kds_id: str,
-    edge_limit_count: int = 50,
+    edge_limit_count: int = 20,
     head_node_id: str | None = None,
     tail_node_id: str | None = None,
     edge_limit_begin: int = 0,
-    relation_filter: List[str] | None = None,
+    relation_filter: Dict[str, Any] | List[str] | None = None,
     contains_count: bool = False,
 ) -> Dict[str, Any]:
     """Read a paged edge slice; total_count is returned only when requested."""
     _validate_page_window(edge_limit_begin, edge_limit_count)
-    normalized_relations = [
-        str(relation).strip()
-        for relation in (relation_filter or [])
-        if str(relation).strip()
-    ]
-    if len(normalized_relations) > 50:
-        raise AppException(
-            ErrorCode.COMMON_PARAMETER_INVALID,
-            "At most 50 relation filters can be supplied",
-        )
+    if isinstance(relation_filter, list):
+        relation_filter = {"relation": relation_filter} if relation_filter else None
+    filters = relation_filter or {}
+    if len(filters) > 20 or any(not key.isidentifier() for key in filters):
+        raise AppException(ErrorCode.COMMON_PARAMETER_INVALID, "Invalid edge property filters")
+    # Forward the documented window once. Never fall back to an unfiltered
+    # read if a deployment rejects or ignores the requested filters.
     payload: Dict[str, Any] = {
-        "kds_id": _graph_kds_id(kds_id),
         "edge_limit_begin": edge_limit_begin,
         "edge_limit_count": edge_limit_count,
         "contains_count": contains_count,
     }
     if head_node_id:
-        payload["head_node_id"] = str(head_node_id)
+        payload["head_node_id"] = head_node_id
     if tail_node_id:
-        payload["tail_node_id"] = str(tail_node_id)
-    if normalized_relations:
-        payload["relation_filter"] = normalized_relations
+        payload["tail_node_id"] = tail_node_id
+    if filters:
+        payload["relation_filter"] = filters
     data = _graph_request(server_url, api_key, "edges_query", kds_id, payload)
-    return _normalize_graph_payload(data)
+    if not isinstance(data, list) and not (isinstance(data, dict) and isinstance(data.get("edges"), list)):
+        raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "Invalid edge list response")
+    if len(_iterate_records(data, preferred_key="edges")) > edge_limit_count:
+        raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "AIDP returned more edges than requested")
+    result = _normalize_graph_payload(data)
+    if any(
+        (head_node_id and edge["source"] != head_node_id)
+        or (tail_node_id and edge["target"] != tail_node_id)
+        or not _matches_edge_filters(edge, filters)
+        for edge in result["edges"]
+    ):
+        raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "AIDP returned edges outside the requested filters")
+    if not contains_count:
+        result.pop("total_edge_count", None)
+    return result
 
 
-def _mutation_count(raw: Dict[str, Any], key: str) -> Dict[str, int]:
+def _mutation_count(raw: Dict[str, Any], key: str, upstream_key: str | None = None) -> Dict[str, int]:
     """Only report an explicit count. The triples contract does not require one."""
-    value = raw.get(key)
+    value = raw.get(upstream_key or key, raw.get(key))
     if isinstance(value, (int, str)) and str(value).isdecimal():
         return {key: int(value)}
     return {}
@@ -822,7 +794,7 @@ def add_graph_triples_impl(
     return {
         "status": raw.get("status"),
         "message": raw.get("message"),
-        **_mutation_count(raw, "added_count"),
+        **_mutation_count(raw, "added_count", "add_count"),
     }
 
 
@@ -855,30 +827,28 @@ def update_graph_alias_mapping_impl(
     api_key: str,
     kds_id: str,
     action: str,
-    entity: str,
-    standard: str,
+    entity: str | None = None,
+    standard: str | None = None,
     new_standard: str | None = None,
+    *,
+    items: List[Dict[str, Any]] | None = None,
 ) -> Dict[str, Any]:
-    """Confirm, reject or re-point one alias mapping."""
+    """Confirm, reject or re-point one batch of alias mappings."""
     if action not in ("confirm", "reject", "edit"):
         raise AppException(
             ErrorCode.COMMON_PARAMETER_INVALID,
             "Graph alias action must be confirm, reject or edit",
         )
-    item: Dict[str, Any] = {
-        "entity": _require_text({"entity": entity}, "entity", "entity"),
-        "standard": _require_text({"standard": standard}, "standard", "standard"),
-    }
+    if items is None:
+        items = [{"entity": entity, "standard": standard, "new_standard": new_standard}]
+    _validate_batch_size(items)
+    keys = ["entity", "standard"]
     if action == "edit":
-        item["new_standard"] = _require_text(
-            {"new_standard": new_standard or ""}, "new_standard", "new_standard",
-        )
+        keys.append("new_standard")
+    normalized = [{key: _require_text(item, key, key) for key in keys} for item in items]
     data = _graph_request(
-        server_url,
-        api_key,
-        "alias_mapping_update",
-        kds_id,
-        {"action": action, **item},
+        server_url, api_key, "alias_mapping_update", kds_id,
+        {"action": action, "items": normalized},
     )
     raw = data if isinstance(data, dict) else {}
     return {
@@ -1001,38 +971,43 @@ def query_graph_alias_mappings_impl(
     if not isinstance(rows, list):
         raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "Invalid alias mappings response")
     result = {"mappings": [row for item in rows if (row := _normalize_mapping_record(item)) is not None]}
-    if isinstance(data, dict) and data.get("total_count") is not None:
-        result["total_count"] = _as_int(data["total_count"])
+    total = data.get("total", data.get("total_count")) if isinstance(data, dict) else None
+    if total is not None:
+        result["total_count"] = _as_int(total)
     return result
 
 
-def _extract_triple_groups(payload: Any) -> Dict[str, List[Any]]:
-    groups: Dict[str, List[Any]] = {
-        "terminology": [],
-        "ordinary": [],
-        "mappings": [],
-    }
-    if isinstance(payload, dict):
-        for key in ("terminology", "ordinary", "mappings"):
-            value = payload.get(key)
-            if isinstance(value, list):
-                groups[key].extend(value)
-        return groups
-    if isinstance(payload, list):
-        for raw in payload:
-            if not isinstance(raw, dict):
-                continue
-            record_type = _optional_text(raw.get("record_type")) or _optional_text(
-                raw.get("type")
-            )
-            if record_type == "terminology":
-                groups["terminology"].append(raw)
-            elif record_type in ("ordinary", "normal"):
-                groups["ordinary"].append(raw)
-            elif record_type in ("mapping", "mappings", "alias"):
-                groups["mappings"].append(raw)
-            # No explicit record type: do not guess from field names.
-    return groups
+_STRUCTURAL_RELATIONS = {
+    "text_conclude", "node_2_event", "event_2_chunk", "CHUNK_HOP",
+    "synonym", "alias_of", "cite", "implicit_cite", "has_version",
+}
+
+
+def _triple_filter(group: str | None, relation: str | List[str] | None) -> dict:
+    if group == "terminology":
+        return {"is_terminology": True}
+    if group == "mappings":
+        return {"relation": "alias_of"}
+    if group is None:
+        return {}
+    candidates = relation if isinstance(relation, list) else [relation or ""]
+    names = list(dict.fromkeys(name.strip() for name in candidates))
+    if group != "ordinary" or not names or any(not name or name in _STRUCTURAL_RELATIONS for name in names):
+        raise AppException(ErrorCode.COMMON_PARAMETER_INVALID, "Select a business relation")
+    return {"relation": names[0] if len(names) == 1 else names, "is_terminology": False}
+
+
+def _mapping_from_edge(head: dict, tail: dict, attrs: dict) -> dict:
+    # Paired edges can have either direction. Never infer confirmation from weight or origin.
+    head_standard = head["properties"].get("is_standard") is True
+    tail_standard = tail["properties"].get("is_standard") is True
+    if head_standard and not tail_standard:
+        head, tail = tail, head
+    record = _normalize_mapping_record({
+        **attrs, "entity": head["name"], "standard": tail["name"], "relation": "alias_of",
+    })
+    record["direction_known"] = head_standard != tail_standard
+    return record
 
 
 def query_graph_triples_impl(
@@ -1041,51 +1016,44 @@ def query_graph_triples_impl(
     kds_id: str,
     page: int = 1,
     page_size: int = 20,
+    group: str | None = None,
+    relation: str | List[str] | None = None,
 ) -> Dict[str, Any]:
-    """Read the three triple record groups through the temporary adapter."""
-    data = _graph_request(
-        server_url,
-        api_key,
-        "triples_query",
-        kds_id,
-        {
-            "kds_id": _graph_kds_id(kds_id),
-            "page": page,
-            "page_size": page_size,
-        },
+    """Project one provider page. Only old clients without a group get mixed records."""
+    offset = (page - 1) * page_size
+    graph = query_graph_edges_impl(
+        server_url, api_key, kds_id, edge_limit_begin=offset, edge_limit_count=page_size,
+        relation_filter=_triple_filter(group, relation), contains_count=True,
     )
-    groups = _extract_triple_groups(data)
-    terminology = [
-        record
-        for record in (
-            _normalize_terminology_record(raw) for raw in groups["terminology"]
-        )
-        if record is not None
-    ]
-    ordinary = [
-        record
-        for record in (
-            _normalize_ordinary_record(raw) for raw in groups["ordinary"]
-        )
-        if record is not None
-    ]
-    mappings = [
-        record
-        for record in (
-            _normalize_mapping_record(raw) for raw in groups["mappings"]
-        )
-        if record is not None
-    ]
+    nodes = {node["id"]: node for node in graph["nodes"]}
+    groups: Dict[str, list] = {"terminology": [], "ordinary": [], "mappings": []}
+    seen_pairs = set()
+    for edge in graph["edges"]:
+        head, tail = nodes[edge["source"]], nodes[edge["target"]]
+        attrs, name = edge["properties"], edge["relation"]
+        if name == "alias_of" and group != "terminology":
+            pair = tuple(sorted((head["id"], tail["id"])))
+            if pair not in seen_pairs:
+                groups["mappings"].append(_mapping_from_edge(head, tail, attrs))
+                seen_pairs.add(pair)
+        elif attrs.get("is_terminology") is True:
+            groups["terminology"].append(_normalize_terminology_record({
+                **attrs, "relation": name,
+                "source": {"term": head["name"], "term_code": head["properties"].get("term_code")},
+                "target": {"term": tail["name"], "term_code": tail["properties"].get("term_code")},
+            }))
+        elif name not in _STRUCTURAL_RELATIONS:
+            groups["ordinary"].append(_normalize_ordinary_record({
+                **attrs, "source": head["name"], "relation": name, "target": tail["name"],
+            }))
+    total = graph.get("total_edge_count")
+    if total is None and offset == 0 and not graph["edges"]:
+        total = 0
     return {
-        "terminology": terminology,
-        "ordinary": ordinary,
-        "mappings": mappings,
-        "counts": {
-            "terminology": len(terminology),
-            "ordinary": len(ordinary),
-            "mappings": len(mappings),
-        },
-        # The real query, paging and ordering contract is not confirmed.
-        "pagination_supported": False,
-        "source": "temporary",
+        **groups,
+        "counts": {key: len(rows) for key, rows in groups.items()},
+        "total_edge_count": total,
+        "has_more": offset + page_size < total if total is not None else len(graph["edges"]) == page_size,
+        "pagination_supported": True,
+        "source": "edges",
     }

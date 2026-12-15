@@ -192,8 +192,11 @@ def build_payload(config, query, kds_list, metadata_condition=None):
     if channels & {"vector_search", "full_text_search"}:
         payload["hybrid_search_config"] = hybrid
     if "graph_search" in channels:
-        graph = {"graph_score_threshold": config["graph_score_threshold"],
-                 "graph_reranking_enable": config["graph_reranking_enable"]}
+        graph = {
+            "graph_score_threshold": config["graph_score_threshold"],
+            "graph_reranking_enable": config["graph_reranking_enable"],
+            "with_logic_chain": True,
+        }
         if config["graph_top_k"] != DEFAULTS["graph_top_k"]:
             graph["graph_top_k"] = config["graph_top_k"]
         payload["graph_search_config"] = graph

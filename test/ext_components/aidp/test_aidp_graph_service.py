@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Unit tests for the AIDP knowledge-graph adapter and temporary route map."""
+"""Unit tests for the AIDP knowledge-graph adapter and route map."""
 from __future__ import annotations
 
 import importlib.util
@@ -9,6 +9,7 @@ import sys
 from types import ModuleType
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../"))
@@ -76,48 +77,37 @@ def graph_module():
                 sys.modules.pop(name, None)
 
 
-class TestTemporaryGraphPaths:
-    def test_fixed_contract_operations_use_short_kg_paths(self):
+class TestGraphPaths:
+    def test_operations_use_escaped_tenant_and_kb_paths(self):
         from ext_components.aidp.consts.aidp_graph_paths import (
-            TEMPORARY_AIDP_GRAPH_PATH,
-            build_temporary_graph_request,
+            AIDP_GRAPH_PATHS,
+            build_graph_request,
         )
 
-        short_path_operations = {
-            "statistics",
-            "subgraph",
-            "nodes_query",
-            "nodes_search_by_name",
-            "edges_query",
+        suffixes = {
+            "statistics": "KnowledgeGraph/Statistics",
+            "subgraph": "KnowledgeGraph/Subgraph",
+            "nodes_query": "KnowledgeGraph/Nodes",
+            "nodes_search_by_name": "KnowledgeGraph/EntityNodes",
+            "edges_query": "KnowledgeGraph/Edges",
+            "triples_add": "Triples/Add",
+            "triples_delete": "Triples/Delete",
+            "alias_mapping_update": "Triples/AliasMappings",
+            "alias_mappings_query": "Triples/AliasMappings/Query",
         }
-        for operation in TEMPORARY_AIDP_GRAPH_PATH:
-            method, path = build_temporary_graph_request(
-                operation, "aidp", "kb/with space"
-            )
-            assert method in {"GET", "POST"}
-            assert "{" not in path
-            if operation in short_path_operations:
-                assert path.startswith("/kg_")
-            else:
-                suffixes = {
-                    "triples_query": "Graph/Triples/Query",
-                    "triples_add": "Triples/Add",
-                    "triples_delete": "Triples/Delete",
-                    "alias_mapping_update": "Triples/AliasMappings",
-                    "alias_mappings_query": "Triples/AliasMappings/Query",
-                }
-                assert path == (
-                    "/KnowledgeBase/Tenants/aidp/KnowledgeBases/"
-                    f"kb%2Fwith%20space/{suffixes[operation]}"
-                )
+        assert AIDP_GRAPH_PATHS.keys() == suffixes.keys()
+        for operation, suffix in suffixes.items():
+            method, path = build_graph_request(operation, "a/b", "kb/with space")
+            assert method == "POST"
+            assert path == f"/KnowledgeBase/Tenants/a%2Fb/KnowledgeBases/kb%2Fwith%20space/{suffix}"
 
     def test_unknown_operation_fails_at_the_call_site(self):
         from ext_components.aidp.consts.aidp_graph_paths import (
-            build_temporary_graph_request,
+            build_graph_request,
         )
 
         with pytest.raises(KeyError):
-            build_temporary_graph_request("not-an-operation", "aidp", "kb-1")
+            build_graph_request("not-an-operation", "aidp", "kb-1")
 
 
 class TestGraphEnvelope:
@@ -137,6 +127,11 @@ class TestGraphEnvelope:
         assert exc.value.error_code == ErrorCode.AIDP_SERVICE_ERROR
         assert "alias standard" in exc.value.message
         assert exc.value.details["upstream_error_code"] == 40007
+
+    def test_nested_business_error_is_not_a_success(self, graph_module):
+        with pytest.raises(AppException) as exc:
+            graph_module._unwrap_graph_envelope({"error": {"code": 1600, "message": "Missing term"}}, "triples_add")
+        assert exc.value.error_code == ErrorCode.AIDP_SERVICE_ERROR
 
     def test_non_object_payload_is_a_response_error(self, graph_module):
         with pytest.raises(AppException) as exc:
@@ -217,7 +212,47 @@ class TestGraphNormalization:
 
 
 class TestFixedGraphContract:
-    """Request bodies and response normalization follow the 2026-11-20 fields."""
+    def test_real_read_requests_and_validation(self, graph_module):
+        client = graph_module.http_client_manager.get_sync_client.return_value
+        request = httpx.Request("POST", "http://aidp")
+        client.post.return_value = httpx.Response(200, json={"nodes": []}, request=request)
+        args = ("http://aidp", "key", "9")
+        for service, kwargs, operation, payload in (
+            (graph_module.get_graph_statistics_impl, {}, "Statistics", {"node_statistics_topk": 3, "edge_statistics_topk": 20}),
+            (graph_module.get_graph_subgraph_impl, {"seed_node_ids": []}, "Subgraph", {"hop": 1, "edge_limit_begin": 0, "edge_limit_count": 100}),
+            (graph_module.get_graph_subgraph_impl, {"seed_node_ids": ["entity:x"], "hop": 2},
+             "Subgraph", {"seed_node_ids": ["entity:x"], "hop": 2, "edge_limit_begin": 0, "edge_limit_count": 100}),
+            (graph_module.query_graph_edges_impl,
+             {"head_node_id": "a", "tail_node_id": "b", "relation_filter": {"relation": ["uses"]}, "edge_limit_count": 1},
+             "Edges", {"head_node_id": "a", "tail_node_id": "b", "relation_filter": {"relation": ["uses"]},
+                       "edge_limit_begin": 0, "edge_limit_count": 1, "contains_count": False}),
+            (graph_module.get_graph_nodes_impl, {"name": "Host"}, "Nodes", {"name": "Host", "limit_begin": 0, "limit_count": 20}),
+            (graph_module.search_graph_nodes_impl, {"node_name": "Host"}, "EntityNodes", {"node_name": "Host", "topk": 10}),
+        ):
+            if operation == "Edges":
+                client.post.return_value = httpx.Response(200, json={"edges": []}, request=request)
+            service(*args, **kwargs)
+            assert client.post.call_args.args == (f"http://aidp/KnowledgeBase/Tenants/aidp/KnowledgeBases/9/KnowledgeGraph/{operation}",)
+            assert client.post.call_args.kwargs["json"] == payload
+        detail = [{"loc": ["body", "node_name"], "msg": "Field required", "type": "missing", "input": {}}]
+        client.post.return_value = httpx.Response(422, json={"detail": detail}, request=request)
+        with pytest.raises(graph_module.GraphValidationError) as exc:
+            graph_module.search_graph_nodes_impl(*args, "Host")
+        assert exc.value.detail == detail
+
+    def test_nested_rows_and_flat_edges_share_ids_and_deduplicate(self, graph_module):
+        head = {"id": "entity:a", "name": "Database", "node_type": "entity"}
+        tail = {"id": "entity:b", "name": "Host", "node_type": "entity"}
+        attrs = {"source": head["id"], "target": tail["id"], "relation": "deployed_on",
+                 "is_terminology": True, "text": "Database deployed_on Host"}
+        row = {"head": head, "edge": {"relation": "deployed_on", "attrs": attrs}, "tail": tail}
+        result = graph_module._normalize_graph_payload({"edges": [row, row, {"attrs": attrs}]})
+        assert len(result["nodes"]) == 2
+        assert result["edges"] == [{
+            "id": "entity:a__deployed_on__entity:b", "source": head["id"], "target": tail["id"],
+            "relation": "deployed_on", "properties": {"text": attrs["text"], "is_terminology": True},
+        }]
+
 
     def _capture(self, module, monkeypatch, response):
         captured = {}
@@ -234,6 +269,47 @@ class TestFixedGraphContract:
 
         monkeypatch.setattr(module, "_graph_request", fake_request)
         return captured
+
+    @pytest.mark.parametrize("rows", [
+        [{"source": "a", "target": "c", "relation": "uses"}],
+        [{"source": "a", "target": "b", "relation": "contains"}],
+        [{"source": "a", "target": "b", "relation": "uses"}] * 2,
+    ])
+    def test_ignored_filters_do_not_trigger_a_second_read(self, graph_module, monkeypatch, rows):
+        request = MagicMock(return_value={"edges": rows})
+        monkeypatch.setattr(graph_module, "_graph_request", request)
+        with pytest.raises(AppException) as exc:
+            graph_module.query_graph_edges_impl(
+                "http://aidp", "key", "9", head_node_id="a", tail_node_id="b",
+                relation_filter=["uses"], edge_limit_count=1,
+            )
+        assert exc.value.error_code == ErrorCode.AIDP_RESPONSE_ERROR
+        request.assert_called_once()
+        assert request.call_args.args[-1]["edge_limit_count"] == 1
+
+    def test_edges_use_upstream_window_and_total(self, graph_module, monkeypatch):
+        rows = [{"source": "a", "target": "d", "relation": "uses", "total_count": 2}]
+        captured = self._capture(graph_module, monkeypatch, {"edges": rows})
+        result = graph_module.query_graph_edges_impl(
+            "http://aidp", "key", "9", head_node_id="a", relation_filter=["uses"],
+            edge_limit_begin=1, edge_limit_count=1, contains_count=True,
+        )
+        assert captured["payload"] == {
+            "head_node_id": "a", "relation_filter": {"relation": ["uses"]}, "edge_limit_begin": 1,
+            "edge_limit_count": 1, "contains_count": True,
+        }
+        assert result["total_edge_count"] == 2
+        assert [edge["target"] for edge in result["edges"]] == ["d"]
+        assert {node["id"] for node in result["nodes"]} == {"a", "d"}
+
+    def test_statistics_preserve_totals(self, graph_module, monkeypatch):
+        captured = self._capture(graph_module, monkeypatch, {
+            "total_edge_count": 33, "edge_statistics": {"contains": 1, "uses": 4},
+        })
+        stats = graph_module.get_graph_statistics_impl("http://aidp", "key", "9", edge_statistics_topk=1)
+        assert captured["payload"] == {"node_statistics_topk": 3, "edge_statistics_topk": 1}
+        assert stats["edge_statistics"] == {"uses": 4}
+        assert stats["total_edge_count"] == 33
 
     def test_nodes_request_and_attrs_normalization(self, graph_module, monkeypatch):
         captured = self._capture(
@@ -262,7 +338,6 @@ class TestFixedGraphContract:
             "key",
             "kb-1",
             node_ids=["entity:1"],
-            name="华为",
             node_type="entity",
             limit_begin=0,
             limit_count=20,
@@ -270,12 +345,7 @@ class TestFixedGraphContract:
 
         assert captured["operation"] == "nodes_query"
         assert captured["payload"] == {
-            "kds_id": "kb-1",
-            "limit_begin": 0,
-            "limit_count": 20,
-            "node_ids": ["entity:1"],
-            "name": "华为",
-            "node_type": "entity",
+            "node_ids": ["entity:1"], "node_type": "entity", "limit_begin": 0, "limit_count": 20,
         }
         assert result["total_count"] == 1
         node = result["nodes"][0]
@@ -313,11 +383,9 @@ class TestFixedGraphContract:
 
         assert captured["operation"] == "subgraph"
         assert captured["payload"] == {
-            "kds_id": "kb-1",
             "seed_node_ids": ["entity:1"],
             "hop": 2,
-            "edge_limit_begin": 0,
-            "edge_limit_count": 100,
+            "edge_limit_begin": 0, "edge_limit_count": 100,
             "chunk_id": "c1",
         }
         assert result["total_edge_count"] == 7
@@ -368,12 +436,8 @@ class TestFixedGraphContract:
 
         assert captured["operation"] == "edges_query"
         assert captured["payload"] == {
-            "kds_id": "kb-1",
-            "edge_limit_begin": 0,
-            "edge_limit_count": 20,
-            "contains_count": True,
-            "head_node_id": "entity:1",
-            "relation_filter": ["rel"],
+            "head_node_id": "entity:1", "relation_filter": {"relation": ["rel"]}, "edge_limit_begin": 0,
+            "edge_limit_count": 20, "contains_count": True,
         }
         assert result["total_edge_count"] == 9
         edge = result["edges"][0]
@@ -438,21 +502,25 @@ class TestGraphValidation:
             "http://aidp", "key", "kb-1", [], 1, 0, 100
         )
         assert captured["operation"] == "subgraph"
-        assert captured["payload"]["seed_node_ids"] == []
-        assert captured["payload"]["edge_limit_begin"] == 0
-        assert captured["payload"]["edge_limit_count"] == 100
-        assert captured["payload"]["kds_id"] == "kb-1"
+        assert captured["payload"] == {"hop": 1, "edge_limit_begin": 0, "edge_limit_count": 100}
 
-    def test_subgraph_converts_numeric_kds_id_for_request_body(
-        self, graph_module, monkeypatch
-    ):
-        captured = self._capture(
-            graph_module, monkeypatch, {"nodes": [], "edges": []}
-        )
-        graph_module.get_graph_subgraph_impl(
-            "http://aidp", "key", "42", [], 1, 0, 100
-        )
-        assert captured["payload"]["kds_id"] == 42
+    def test_nodes_intersection_and_provider_paging(self, graph_module, monkeypatch):
+        captured = self._capture(graph_module, monkeypatch, {"nodes": [{"id": "entity:a"}], "total_count": 7})
+        result = graph_module.get_graph_nodes_impl("http://aidp", "key", "9", ["entity:a"], "Hos", "entity", 2, 1)
+        assert captured["payload"] == {
+            "node_ids": ["entity:a"], "name": "Hos", "node_type": "entity", "limit_begin": 2, "limit_count": 1,
+        }
+        assert result["total_count"] == 7 and result["nodes"][0]["id"] == "entity:a"
+
+    def test_subgraph_does_not_slice_twice(self, graph_module, monkeypatch):
+        captured = self._capture(graph_module, monkeypatch, {
+            "edges": [{"source": "A", "target": "B", "relation": "uses"}], "total_edge_count": 101,
+        })
+        result = graph_module.get_graph_subgraph_impl("http://aidp", "key", "9", ["A"], 2, 100, 1, "c")
+        assert captured["payload"] == {
+            "seed_node_ids": ["A"], "hop": 2, "chunk_id": "c", "edge_limit_begin": 100, "edge_limit_count": 1,
+        }
+        assert len(result["edges"]) == 1 and result["total_edge_count"] == 101
 
     def test_subgraph_rejects_too_many_seeds(self, graph_module):
         with pytest.raises(AppException) as exc:
@@ -551,16 +619,16 @@ class TestGraphValidation:
         assert result["deleted_count"] == 0
 
     @pytest.mark.parametrize("action", ["confirm", "reject", "edit"])
-    def test_flat_alias_change(self, graph_module, monkeypatch, action):
+    def test_alias_change_in_items(self, graph_module, monkeypatch, action):
         captured = self._capture(graph_module, monkeypatch, {})
         graph_module.update_graph_alias_mapping_impl("http://aidp", "key", "1", action, "A", "B", "C")
-        expected = {"action": action, "entity": "A", "standard": "B"}
+        expected = {"entity": "A", "standard": "B"}
         if action == "edit":
             expected["new_standard"] = "C"
-        assert captured["payload"] == expected
+        assert captured["payload"] == {"action": action, "items": [expected]}
 
     def test_query_alias_preserves_false_and_zero(self, graph_module, monkeypatch):
-        captured = self._capture(graph_module, monkeypatch, {"mappings": [], "total_count": 2})
+        captured = self._capture(graph_module, monkeypatch, {"mappings": [], "total": 2})
         result = graph_module.query_graph_alias_mappings_impl("http://aidp", "key", "1", " ", " B ", False, 1, 0)
         assert captured["operation"] == "alias_mappings_query"
         assert captured["payload"] == {"term": "B", "confirmed": False, "limit_offset": 1, "limit_count": 0}
@@ -581,7 +649,7 @@ class TestGraphValidation:
 
 
 class TestTripleQueryAdapter:
-    """The temporary query adapter keeps the three 2026-11-18 read models apart."""
+    """One filtered edge page per management query."""
 
     def _capture_query(self, module, monkeypatch, response):
         captured = {}
@@ -599,184 +667,75 @@ class TestTripleQueryAdapter:
         monkeypatch.setattr(module, "_graph_request", fake_request)
         return captured
 
-    def test_query_normalizes_three_groups_without_guessing(
-        self, graph_module, monkeypatch
-    ):
-        captured = self._capture_query(
-            graph_module,
-            monkeypatch,
-            {
-                "terminology": [
-                    {
-                        "source": {"term": " A ", "term_code": " C1 "},
-                        "relation": " r ",
-                        "target": {"term": " B ", "term_code": None},
-                        "group_id": " g ",
-                        "is_terminoligy": "true",
-                    }
-                ],
-                "ordinary": [
-                    {
-                        "source": "A",
-                        "relation": "r",
-                        "target": "B",
-                        "chunk_ids": [" c1 ", None, "", 42],
-                    }
-                ],
-                "mappings": [
-                    {
-                        "entity": " A ",
-                        "relation": "alias_of",
-                        "standard": " S ",
-                        "score": "0.96",
-                        "is_confirmed": "yes",
-                        "confrim_source": " manual ",
-                    }
-                ],
-            },
-        )
-
-        result = graph_module.query_graph_triples_impl(
-            "http://aidp", "key", "kb-1", page=2, page_size=50
-        )
-
-        assert captured["operation"] == "triples_query"
-        assert captured["payload"] == {
-            "kds_id": "kb-1",
-            "page": 2,
-            "page_size": 50,
+    @staticmethod
+    def row(relation, **attrs):
+        return {
+            "head": {"id": "a", "name": "A", "attrs": {"term_code": "a1", "is_standard": True}},
+            "tail": {"id": "b", "name": "B"},
+            "edge": {"relation": relation, "attrs": attrs}, "total_count": 23,
         }
-        assert result["counts"] == {
-            "terminology": 1,
-            "ordinary": 1,
-            "mappings": 1,
-        }
-        assert result["pagination_supported"] is False
-        assert result["source"] == "temporary"
 
-        terminology = result["terminology"][0]
-        assert terminology["source"] == {"term": "A", "term_code": "C1"}
-        assert terminology["relation"] == "r"
-        assert terminology["target"] == {"term": "B", "term_code": None}
-        assert terminology["group_id"] == "g"
-        assert terminology["is_terminoligy"] is True
+    def test_term_page_uses_one_filtered_request(self, graph_module, monkeypatch):
+        row = self.row("r", is_terminology=True, group_id="group")
+        request = MagicMock(return_value={"edges": [row]})
+        monkeypatch.setattr(graph_module, "_graph_request", request)
+        data = graph_module.query_graph_triples_impl("url", "key", "9", 2, 10, "terminology")
+        request.assert_called_once_with("url", "key", "edges_query", "9", {
+            "edge_limit_begin": 10, "edge_limit_count": 10, "contains_count": True,
+            "relation_filter": {"is_terminology": True},
+        })
+        assert data["total_edge_count"] == 23 and data["has_more"]
+        assert data["terminology"][0]["source"] == {"term": "A", "term_code": "a1"}
+        assert data["terminology"][0]["group_id"] == "group"
+        assert data["terminology"][0]["is_terminoligy"] is True
+        assert data["ordinary"] == data["mappings"] == []
 
-        ordinary = result["ordinary"][0]
-        assert ordinary["chunk_ids"] == ["c1", "42"]
-
-        mapping = result["mappings"][0]
-        assert mapping["entity"] == "A"
-        assert mapping["standard"] == "S"
-        assert mapping["score"] == pytest.approx(0.96)
-        assert mapping["is_confirmed"] is True
-        assert mapping["confirm_source"] == "manual"
-        assert mapping["confrim_source"] == "manual"
-
-    def test_new_confirm_source_wins_over_legacy_spelling(
-        self, graph_module, monkeypatch
-    ):
-        self._capture_query(
-            graph_module,
-            monkeypatch,
-            {
-                "mappings": [
-                    {
-                        "entity": "别名",
-                        "relation": "alias_of",
-                        "standard": "标准",
-                        "score": 1,
-                        "is_confirmed": True,
-                        "confirm_source": "human",
-                        "confrim_source": "legacy",
-                    }
-                ]
-            },
-        )
-
-        mapping = graph_module.query_graph_triples_impl(
-            "http://aidp", "key", "kb-1"
-        )["mappings"][0]
-
-        assert mapping["confirm_source"] == "human"
-        assert mapping["confrim_source"] == "legacy"
-
-    def test_list_payload_requires_explicit_record_type(
-        self, graph_module, monkeypatch
-    ):
-        self._capture_query(
-            graph_module,
-            monkeypatch,
-            [
-                {
-                    "record_type": "terminology",
-                    "source": {"term": "A"},
-                    "relation": "r",
-                    "target": {"term": "B"},
-                },
-                {
-                    "type": "normal",
-                    "source": "A",
-                    "relation": "r",
-                    "target": "B",
-                    "chunk_ids": ["c1"],
-                },
-                {
-                    "type": "alias",
-                    "entity": "别名",
-                    "relation": "alias_of",
-                    "standard": "标准",
-                },
-                # No explicit record type: the adapter must not infer it from fields.
-                {
-                    "source": {"term": "X"},
-                    "relation": "r",
-                    "target": {"term": "Y"},
-                },
-            ],
-        )
-
-        result = graph_module.query_graph_triples_impl(
-            "http://aidp", "key", "kb-1"
-        )
-
-        assert result["counts"] == {
-            "terminology": 1,
-            "ordinary": 1,
-            "mappings": 1,
-        }
-        assert result["terminology"][0]["source"]["term"] == "A"
+    def test_ordinary_filters_before_paging(self, graph_module, monkeypatch):
+        captured = self._capture_query(graph_module, monkeypatch, {"edges": [self.row("业务", chunk_ids=["c1"])]})
+        result = graph_module.query_graph_triples_impl("url", "key", "9", 3, 10, "ordinary", "业务")
+        assert captured["payload"]["relation_filter"] == {"relation": "业务", "is_terminology": False}
         assert result["ordinary"][0]["chunk_ids"] == ["c1"]
-        assert result["mappings"][0]["entity"] == "别名"
+        assert result["has_more"] is False
+        graph_module.query_graph_triples_impl("url", "key", "9", group="ordinary", relation=["业务", "uses"])
+        assert captured["payload"]["relation_filter"] == {"relation": ["业务", "uses"], "is_terminology": False}
+        for relation in ("", "alias_of", "text_conclude", "CHUNK_HOP", [], ["uses", "alias_of"]):
+            with pytest.raises(AppException):
+                graph_module.query_graph_triples_impl("url", "key", "9", group="ordinary", relation=relation)
 
-    def test_non_object_and_unknown_group_records_are_dropped(
-        self, graph_module, monkeypatch
-    ):
-        self._capture_query(
-            graph_module,
-            monkeypatch,
-            {
-                "terminology": ["not-an-object"],
-                "ordinary": [None, {"source": "A"}],
-                "mappings": [{"entity": "别名", "score": "not-a-number"}],
-                "facts": [{"source": "ignored"}],
-            },
-        )
+    def test_alias_pair_keeps_edge_total_and_unknown_confirmation(self, graph_module, monkeypatch):
+        link = self.row("alias_of", confirm_source="auto", weight=0.9)
+        reverse = dict(link, head=link["tail"], tail=link["head"])
+        captured = self._capture_query(graph_module, monkeypatch, {"edges": [link, reverse]})
+        data = graph_module.query_graph_triples_impl("url", "key", "9", group="mappings")
+        assert captured["payload"]["relation_filter"] == {"relation": "alias_of"}
+        assert len(data["mappings"]) == 1 and data["total_edge_count"] == 23
+        row = data["mappings"][0]
+        assert row["entity"] == "B" and row["standard"] == "A" and row["direction_known"]
+        assert row["score"] is None and row["is_confirmed"] is None
+        assert row["confirm_source"] == "auto"
+        link["head"]["attrs"] = {}
+        assert not graph_module.query_graph_triples_impl("url", "key", "9", group="mappings")["mappings"][0]["direction_known"]
 
-        result = graph_module.query_graph_triples_impl(
-            "http://aidp", "key", "kb-1"
-        )
+    def test_legacy_read_separates_groups(self, graph_module, monkeypatch):
+        self._capture_query(graph_module, monkeypatch, {"edges": [
+            self.row("alias_of", confirm_source="manual", confrim_source="old"),
+            self.row("r", is_terminology=True), self.row("uses"), self.row("text_conclude"), None,
+        ]})
+        data = graph_module.query_graph_triples_impl("url", "key", "9")
+        assert data["counts"] == {"terminology": 1, "ordinary": 1, "mappings": 1}
+        assert data["mappings"][0]["confirm_source"] == "manual"
 
-        assert result["terminology"] == []
-        assert result["ordinary"] == [
-            {
-                "source": "A",
-                "relation": None,
-                "target": None,
-                "chunk_ids": [],
-                "status": None,
-            }
-        ]
-        mapping = result["mappings"][0]
-        assert mapping["entity"] == "别名"
-        assert mapping["score"] is None
-        assert mapping["is_confirmed"] is None
+    def test_refuses_ignored_filters(self, graph_module, monkeypatch):
+        self._capture_query(graph_module, monkeypatch, {"edges": [self.row("uses")]})
+        with pytest.raises(AppException):
+            graph_module.query_graph_triples_impl("url", "key", "9", group="terminology")
+
+    def test_batch_mapping_and_provider_add_count(self, graph_module, monkeypatch):
+        captured = self._capture_query(graph_module, monkeypatch, {"add_count": 0})
+        added = graph_module.add_graph_triples_impl("url", "key", "9", "alias", [
+            {"source": {"term": "A"}, "target": {"alias": "B"}},
+        ])
+        assert added["added_count"] == 0
+        items = [{"entity": name, "standard": "A"} for name in ["B", "C"]]
+        graph_module.update_graph_alias_mapping_impl("url", "key", "9", "reject", items=items)
+        assert captured["payload"] == {"action": "reject", "items": items}

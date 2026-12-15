@@ -97,10 +97,11 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
     () => ({ ...knowledgeBase, ...detailQuery.data }),
     [knowledgeBase, detailQuery.data]
   );
-  const knowledgeScope = useMemo(() => {
-    const domain = graphConfigOf(detail).domain;
-    return typeof domain === "string" && domain.trim() ? domain : null;
-  }, [detail]);
+  const graphConfig = useMemo(() => graphConfigOf(detail), [detail]);
+  const { domain, retrieve_subgraph_hop: configuredHop } = graphConfig;
+  const knowledgeScope =
+    typeof domain === "string" && domain.trim() ? domain : null;
+  const hop = Number(configuredHop);
   const [activeTab, setActiveTab] = useState<DetailTab>(initialTab);
   const [editingKbMode, setEditingKbMode] = useState<
     "metadata" | "permissions" | null
@@ -310,7 +311,9 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
       {activeTab === "graph" && (
         <AidpKnowledgeGraphTab
           knowledgeBaseId={knowledgeBase.kds_id}
+          key={knowledgeBase.kds_id}
           graphEnabled={Boolean(detail.is_exist_graph)}
+          defaultHop={Number.isInteger(hop) && hop >= 1 && hop <= 3 ? hop : 1}
           canEdit={canEdit}
           documentCount={detail.document_count ?? null}
           chunkCount={detail.chunk_count ?? null}

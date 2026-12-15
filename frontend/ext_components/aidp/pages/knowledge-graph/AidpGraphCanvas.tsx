@@ -24,18 +24,14 @@ import type {
   AidpGraphNode,
 } from "@/ext_components/aidp/shared/types/graph";
 
-import { GRAPH_UNKNOWN_COLOR } from "./utils/graphColors";
+import GraphEdgeLayer from "./GraphEdgeLayer";
+import GraphMarks from "./GraphMarks";
+import { routeEdges } from "./utils/graphScene";
 import type { GraphLayout } from "./utils/graphLayout";
 
 const MIN_SCALE = 0.12;
 const MAX_SCALE = 4;
 const FIT_PADDING = 32;
-
-/**
- * Chart palette from the UI specification, in category order. Node fill encodes
- * the detected community so clusters are visually distinct; node shape encodes
- * the node type (circle = entity, diamond = event, square = text).
- */
 
 const EDGE_COLOR = "#94A3B8";
 const EDGE_SELECTED_COLOR = "#0067D1";
@@ -64,8 +60,8 @@ interface AidpGraphCanvasProps {
   collapsibleNodeIds: string[];
   /** Level-0 anchor nodes. */
   mainNodeIds: string[];
-  /** Global shortest-hop level per node, used for display badges. */
-  nodeLevels: Record<string, number>;
+  matchIds: Set<string>;
+  groups: Map<string, string[]>;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   /** Viewport space covered by floating panels/toolbars, in CSS pixels. */
@@ -87,9 +83,6 @@ interface AidpGraphCanvasProps {
   };
 }
 
-const shorten = (value: string, max = 10): string =>
-  value.length > max ? `${value.slice(0, max)}…` : value;
-
 /**
  * Real canvas-style SVG viewport.
  *
@@ -109,7 +102,8 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
   onCollapseNextLevel,
   collapsibleNodeIds,
   mainNodeIds,
-  nodeLevels,
+  matchIds,
+  groups,
   isFullscreen,
   onToggleFullscreen,
   insets,
@@ -137,14 +131,23 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     x: number;
     y: number;
   } | null>(null);
-  const initialFitPendingRef = useRef(true);
-  const userInteractedRef = useRef(false);
-
-  const markUserInteraction = useCallback(() => {
-    userInteractedRef.current = true;
-    initialFitPendingRef.current = false;
+  const tipRef = useRef<HTMLDivElement>(null);
+  const hideTip = useCallback(() => {
+    if (tipRef.current) tipRef.current.hidden = true;
   }, []);
   const fittedRef = useRef(false);
+  const dragFrame = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current);
+    },
+    []
+  );
+
+  const markUserInteraction = useCallback(() => {
+    hideTip();
+    fittedRef.current = true;
+  }, [hideTip]);
   const lastFitSignalRef = useRef(fitSignal);
 
   useEffect(() => {
@@ -251,59 +254,30 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     viewport,
   ]);
 
-  const fitViewRef = useRef<() => void>(() => undefined);
   useEffect(() => {
-    fitViewRef.current = fitView;
-  }, [fitView]);
-
-  useEffect(() => {
-    if (nodes.length === 0) {
+    if (!nodes.length) {
       fittedRef.current = false;
-      initialFitPendingRef.current = true;
-      userInteractedRef.current = false;
       return;
     }
-    if (viewport.width <= 0 || viewport.height <= 0) return;
-    // Fit once on the first usable viewport, or when an explicit fit signal
-    // arrives (fullscreen / user action). A panel resize or an expand/collapse
-    // must not reset the user's zoom and pan.
-    const signalChanged = fitSignal !== lastFitSignalRef.current;
-    if (fittedRef.current && !signalChanged) return;
-    lastFitSignalRef.current = fitSignal;
-    const timer = window.setTimeout(() => {
-      fitView();
+    if (!viewport.width || !viewport.height) return;
+    // Keep the camera stable on expand, collapse and panel changes.
+    if (fittedRef.current && lastFitSignalRef.current === fitSignal) return;
+    const frame = requestAnimationFrame(() => {
+      if (fittedRef.current && lastFitSignalRef.current === fitSignal) return;
+      lastFitSignalRef.current = fitSignal;
       fittedRef.current = true;
-    }, 120);
-    return () => window.clearTimeout(timer);
+      fitView();
+    });
+    return () => cancelAnimationFrame(frame);
   }, [fitSignal, fitView, nodes.length, viewport.height, viewport.width]);
-
-  useEffect(() => {
-    if (nodes.length === 0 || !initialFitPendingRef.current) return;
-    // The shell can settle at different sizes during the first frames (tabs,
-    // panels, dev overlay). Retry the initial fit briefly; any real user action
-    // cancels the retries so the camera is never stolen afterwards.
-    const timers = [120, 450, 900, 1500].map((delay) =>
-      window.setTimeout(() => {
-        if (!initialFitPendingRef.current || userInteractedRef.current) return;
-        fitViewRef.current();
-      }, delay)
-    );
-    return () => timers.forEach((timer) => window.clearTimeout(timer));
-  }, [nodes.length]);
-
-  useEffect(() => {
-    if (nodes.length === 0 || !initialFitPendingRef.current) return;
-    if (viewport.width <= 0 || viewport.height <= 0) return;
-    const timer = window.setTimeout(() => {
-      if (!initialFitPendingRef.current || userInteractedRef.current) return;
-      fitViewRef.current();
-    }, 80);
-    return () => window.clearTimeout(timer);
-  }, [nodes.length, viewport.height, viewport.width]);
 
   useEffect(() => {
     const element = containerRef.current;
     if (!element) return;
+    let frame: number | null = null;
+    let factor = 1,
+      x = 0,
+      y = 0;
     const handleWheel = (event: WheelEvent) => {
       // Keep the browser/OS from scrolling or zooming the page: this wheel is
       // a graph zoom gesture whenever the pointer is over the canvas.
@@ -311,14 +285,22 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
       setContextMenu(null);
       event.preventDefault();
       event.stopPropagation();
-      const rect = element.getBoundingClientRect();
-      const pointerX = event.clientX - rect.left;
-      const pointerY = event.clientY - rect.top;
-      const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
-      zoomAt(pointerX, pointerY, factor);
+      x = event.clientX;
+      y = event.clientY;
+      factor *= event.deltaY < 0 ? 1.12 : 1 / 1.12;
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        const rect = element.getBoundingClientRect();
+        zoomAt(x - rect.left, y - rect.top, factor);
+        frame = null;
+        factor = 1;
+      });
     };
     element.addEventListener("wheel", handleWheel, { passive: false });
-    return () => element.removeEventListener("wheel", handleWheel);
+    return () => {
+      element.removeEventListener("wheel", handleWheel);
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
   }, [markUserInteraction, zoomAt]);
 
   const handleKeyDown = useCallback(
@@ -392,11 +374,13 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     (event: React.PointerEvent<SVGRectElement>) => {
       const drag = dragRef.current;
       if (!drag || drag.pointerId !== event.pointerId) return;
-      setView((current) => ({
-        ...current,
-        tx: drag.tx + (event.clientX - drag.startX),
-        ty: drag.ty + (event.clientY - drag.startY),
-      }));
+      const tx = drag.tx + event.clientX - drag.startX;
+      const ty = drag.ty + event.clientY - drag.startY;
+      if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current);
+      dragFrame.current = requestAnimationFrame(() => {
+        dragFrame.current = null;
+        setView((current) => ({ ...current, tx, ty }));
+      });
     },
     []
   );
@@ -410,53 +394,71 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     []
   );
 
-  const selectedId = selection?.id ?? null;
-  const showEdgeLabels = edges.length <= 35;
-  // Level-of-detail: at a wide fit the labels would collide, so keep them for
-  // selected/high-degree nodes until the user zooms in.
-  const showAllNodeLabels = view.scale >= 0.75;
-
-  // Greedy label collision filter: circles are separated by the layout, but
-  // long Chinese labels can still collide. Keep the highest-degree labels
-  // first and drop a label when its estimated box overlaps one already kept.
-  const visibleNodeLabels = useMemo(() => {
-    const kept: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
-    const visible = new Set<string>();
-    const ordered = [...nodes].sort((first, second) => {
-      const radiusDiff =
-        (layout.radius[second.id] || 0) - (layout.radius[first.id] || 0);
-      return radiusDiff !== 0 ? radiusDiff : first.id.localeCompare(second.id);
-    });
-    for (const node of ordered) {
-      const selected = selection?.kind === "node" && selection.id === node.id;
-      const radius = layout.radius[node.id] || 14;
-      if (!showAllNodeLabels && !selected && radius < 17) continue;
-      const point = layout.positions[node.id];
-      if (!point) continue;
-      const fontSize = Math.max(9.5, Math.min(13, radius * 0.62));
-      const text = shorten(node.name);
-      const width = text.length * fontSize * 1.12;
-      const height = fontSize + 8;
-      const box = {
-        x1: point.x - width / 2 - 2,
-        x2: point.x + width / 2 + 2,
-        y1: point.y + radius + 3,
-        y2: point.y + radius + 3 + height,
-      };
-      const overlaps = kept.some(
-        (other) =>
-          box.x1 < other.x2 &&
-          box.x2 > other.x1 &&
-          box.y1 < other.y2 &&
-          box.y2 > other.y1
-      );
-      if (selected || !overlaps) {
-        visible.add(node.id);
-        kept.push(box);
+  const [labelScale, setLabelScale] = useState(1);
+  useEffect(() => {
+    // Labels move with the scene while zooming. Repack when the gesture settles.
+    const timer = window.setTimeout(() => setLabelScale(view.scale), 85);
+    return () => window.clearTimeout(timer);
+  }, [view.scale]);
+  const routes = useMemo(() => routeEdges(edges, layout), [edges, layout]);
+  const byNode = useMemo(
+    () => new Map(nodes.map((node) => [node.id, node])),
+    [nodes]
+  );
+  const byEdge = useMemo(
+    () => new Map(edges.map((edge) => [edge.id, edge])),
+    [edges]
+  );
+  const { focused, active } = useMemo(() => {
+    const focused = new Set<string>();
+    if (
+      !selection ||
+      !(selection.kind === "node" ? byNode : byEdge).has(selection.id)
+    )
+      return { focused, active: null };
+    const active = new Set<string>();
+    if (selection.kind === "node") focused.add(selection.id);
+    for (const edge of edges) {
+      if (
+        selection.kind === "edge"
+          ? selection.id === edge.id
+          : selection.id === edge.source || selection.id === edge.target
+      ) {
+        active.add(edge.id);
+        focused.add(edge.source);
+        focused.add(edge.target);
       }
     }
-    return visible;
-  }, [layout, nodes, selection, showAllNodeLabels]);
+    return { focused, active };
+  }, [edges, selection, byNode, byEdge]);
+  const dense = routes.length >= 500 || nodes.length >= 400;
+  const targetMark = (event: React.MouseEvent<SVGSVGElement>) =>
+    (event.target as Element).closest<SVGGElement>("[data-graph-name]");
+  const showTip = (event: React.PointerEvent<SVGSVGElement>) => {
+    const tip = tipRef.current;
+    const mark = targetMark(event);
+    if (!tip || !mark || dragRef.current || contextMenu) {
+      hideTip();
+      return;
+    }
+    tip.textContent = mark.dataset.graphName || "";
+    tip.hidden = false;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - rect.left,
+      y = event.clientY - rect.top;
+    tip.style.left =
+      Math.max(4, Math.min(x + 12, rect.width - tip.offsetWidth - 4)) + "px";
+    tip.style.top =
+      Math.max(
+        4,
+        y + tip.offsetHeight + 20 > rect.height
+          ? y - tip.offsetHeight - 12
+          : y + 14
+      ) + "px";
+  };
+  useEffect(() => {
+    hideTip();
+  }, [nodes, edges, hideTip, view]);
 
   return (
     <div
@@ -467,8 +469,48 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
       aria-label={labels.canvasLabel}
       onKeyDown={handleKeyDown}
     >
+      {dense && (
+        <GraphEdgeLayer
+          routes={routes}
+          selected={selection?.kind === "edge" ? selection.id : undefined}
+          active={active}
+          view={view}
+          viewport={viewport}
+        />
+      )}
       <svg
-        className="h-full w-full select-none"
+        className="relative h-full w-full select-none"
+        onPointerOver={showTip}
+        onPointerLeave={hideTip}
+        onClick={(event) => {
+          const mark = targetMark(event);
+          if (!mark) return;
+          markUserInteraction();
+          setContextMenu(null);
+          const node = byNode.get(mark.dataset.node || "");
+          const edge = byEdge.get(mark.dataset.edge || "");
+          if (node) onSelectNode(node);
+          if (edge) onSelectEdge(edge);
+        }}
+        onDoubleClick={(event) => {
+          if (groups.size) return;
+          const node = byNode.get(targetMark(event)?.dataset.node || "");
+          if (node) onExpandNextLevel(node);
+        }}
+        onContextMenu={(event) => {
+          const node = byNode.get(targetMark(event)?.dataset.node || "");
+          if (!node || groups.size) return;
+          event.preventDefault();
+          markUserInteraction();
+          containerRef.current?.focus();
+          onSelectNode(node);
+          const rect = event.currentTarget.getBoundingClientRect();
+          setContextMenu({
+            node,
+            x: event.clientX - rect.left,
+            y: event.clientY - rect.top,
+          });
+        }}
         width={viewport.width}
         height={viewport.height}
         viewBox={`0 0 ${viewport.width} ${viewport.height}`}
@@ -516,7 +558,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
           y={0}
           width={viewport.width}
           height={viewport.height}
-          fill="#F8FAFD"
+          fill={dense ? "transparent" : "#F8FAFD"}
           onPointerDown={handleBackgroundPointerDown}
           onPointerMove={handleBackgroundPointerMove}
           onPointerUp={handleBackgroundPointerUp}
@@ -534,150 +576,29 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
             pointerEvents="none"
           />
 
-          {edges.map((edge) => {
-            const source = layout.positions[edge.source];
-            const target = layout.positions[edge.target];
-            if (!source || !target) return null;
-            const selected =
-              selection?.kind === "edge" && selection.id === edge.id;
-            const touchesSelection =
-              selection?.kind === "node" &&
-              (edge.source === selectedId || edge.target === selectedId);
-            const stroke = selected
-              ? EDGE_SELECTED_COLOR
-              : touchesSelection
-                ? "#475569"
-                : EDGE_COLOR;
-            const dx = target.x - source.x;
-            const dy = target.y - source.y;
-            const distance = Math.max(0.01, Math.sqrt(dx * dx + dy * dy));
-            const sourceRadius = layout.radius[edge.source] || 14;
-            const targetRadius = layout.radius[edge.target] || 14;
-            const x1 = source.x + (dx / distance) * (sourceRadius + 2);
-            const y1 = source.y + (dy / distance) * (sourceRadius + 2);
-            const x2 = target.x - (dx / distance) * (targetRadius + 4);
-            const y2 = target.y - (dy / distance) * (targetRadius + 4);
-            const midX = (x1 + x2) / 2;
-            const midY = (y1 + y2) / 2;
-            return (
-              <g key={edge.id}>
-                <line
-                  x1={x1}
-                  y1={y1}
-                  x2={x2}
-                  y2={y2}
-                  stroke="transparent"
-                  strokeWidth={16}
-                  className="cursor-pointer"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onSelectEdge(edge);
-                  }}
-                />
-                <line
-                  x1={x1}
-                  y1={y1}
-                  x2={x2}
-                  y2={y2}
-                  stroke={stroke}
-                  strokeWidth={selected ? 2.6 : 1.3}
-                  markerEnd={
-                    selected
-                      ? "url(#aidp-graph-arrow-selected)"
-                      : "url(#aidp-graph-arrow)"
-                  }
-                  pointerEvents="none"
-                />
-                {(showEdgeLabels || selected || touchesSelection) && (
-                  <text
-                    x={midX}
-                    y={midY - 4}
-                    textAnchor="middle"
-                    fontSize={10}
-                    fill="#475569"
-                    stroke="#F8FAFD"
-                    strokeWidth={4}
-                    paintOrder="stroke"
-                    pointerEvents="none"
-                  >
-                    {shorten(edge.relation, 12)}
-                  </text>
-                )}
-              </g>
-            );
-          })}
-
-          {nodes.map((node) => {
-            const point = layout.positions[node.id];
-            if (!point) return null;
-            const selected =
-              selection?.kind === "node" && selection.id === node.id;
-            const radius = layout.radius[node.id] || 14;
-            const fill = nodeColors[node.id] || GRAPH_UNKNOWN_COLOR;
-            const isMain = mainNodeIds.includes(node.id);
-            const level = nodeLevels[node.id];
-            return (
-              <g
-                key={node.id}
-                transform={`translate(${point.x} ${point.y})`}
-                role="button"
-                tabIndex={-1}
-                aria-label={`${node.name} (${node.type})`}
-                className="cursor-pointer outline-none"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  markUserInteraction();
-                  setContextMenu(null);
-                  onSelectNode(node);
-                }}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  markUserInteraction();
-                  containerRef.current?.focus();
-                  onSelectNode(node);
-                  const rect = containerRef.current?.getBoundingClientRect();
-                  setContextMenu({
-                    node,
-                    x: event.clientX - (rect?.left || 0),
-                    y: event.clientY - (rect?.top || 0),
-                  });
-                }}
-                onDoubleClick={(event) => {
-                  event.stopPropagation();
-                  markUserInteraction();
-                  onExpandNextLevel(node);
-                }}
-              >
-                {selected && (
-                  <circle r={radius + 9} fill="#0067D1" opacity={0.14} />
-                )}
-                <circle
-                  r={radius}
-                  fill={fill}
-                  stroke={selected ? "#0067D1" : "#FFFFFF"}
-                  strokeWidth={selected ? 3 : 1.8}
-                />
-                {visibleNodeLabels.has(node.id) && (
-                  <text
-                    y={radius + 15}
-                    textAnchor="middle"
-                    fontSize={Math.max(9.5, Math.min(13, radius * 0.62))}
-                    fill="#191919"
-                    stroke="#F8FAFD"
-                    strokeWidth={4}
-                    paintOrder="stroke"
-                    pointerEvents="none"
-                  >
-                    {shorten(node.name)}
-                  </text>
-                )}
-                <title>{`${node.name}${level === undefined ? "" : ` · L${level}`}${isMain ? " · 主节点" : ""}`}</title>
-              </g>
-            );
-          })}
+          <GraphMarks
+            nodes={nodes}
+            routes={routes}
+            layout={layout}
+            labelScale={labelScale}
+            selection={selection}
+            mainNodeIds={mainNodeIds}
+            matchIds={matchIds}
+            groups={groups}
+            focused={focused}
+            active={active}
+            nodeColors={nodeColors}
+            dense={dense}
+          />
         </g>
       </svg>
+      <div
+        ref={tipRef}
+        hidden
+        role="tooltip"
+        className="pointer-events-none absolute z-40 max-w-[min(400px,90%)] whitespace-pre-wrap break-words rounded-md bg-slate-900/95 px-3 py-2 text-xs leading-5 text-white shadow-lg"
+        style={{ overflowWrap: "anywhere" }}
+      />
 
       <div className="absolute bottom-3 right-3 z-20 flex flex-col items-center gap-1 rounded-lg border border-gray-200 bg-white/95 p-1 shadow-lg backdrop-blur">
         <span className="px-1 text-[10px] tabular-nums text-gray-500">

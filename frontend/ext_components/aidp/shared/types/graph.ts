@@ -97,6 +97,11 @@ export type AidpGraphTripleItem =
   | AidpGraphTerminologyTriple
   | AidpGraphAliasTriple;
 
+export interface AidpGraphAliasChange {
+  action: "confirm" | "reject" | "edit";
+  items: { entity: string; standard: string; new_standard?: string }[];
+}
+
 export interface AidpGraphTripleMutationResult {
   status?: string;
   message?: string;
@@ -128,6 +133,8 @@ export interface AidpGraphOrdinaryTripleRecord {
 
 /** Alias mapping record; new confirm_source wins over legacy confrim_source. */
 export interface AidpGraphMappingRecord {
+  /** Paired edges without a unique standard endpoint are read-only. */
+  direction_known?: boolean;
   entity: string | null;
   relation: string | null;
   standard: string | null;
@@ -138,7 +145,17 @@ export interface AidpGraphMappingRecord {
   status?: "importing" | "imported" | "not_imported" | null;
 }
 
-/** Three separate read groups; the real query and paging contract is pending. */
+export interface AidpGraphTriplePage {
+  group: "ordinary" | "terminology" | "mappings";
+  page: number;
+  page_size: number;
+  relation?: string | string[];
+  lookup?: { term: string } | { entity: string };
+}
+
+export type GraphFilterValue = string | number | boolean;
+
+/** One page of edges or directed alias records, never a full inventory. */
 export interface AidpGraphTripleQueryResult {
   terminology: AidpGraphTerminologyRecord[];
   ordinary: AidpGraphOrdinaryTripleRecord[];
@@ -149,5 +166,8 @@ export interface AidpGraphTripleQueryResult {
     mappings?: number;
   };
   pagination_supported?: boolean;
+  total_edge_count?: number | null;
+  total_count?: number;
+  has_more?: boolean;
   source?: string;
 }
