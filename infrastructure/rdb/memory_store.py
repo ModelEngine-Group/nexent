@@ -62,26 +62,6 @@ def _lock(session, tenant_id: str, key: str) -> None:
     session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": lock_key})
 
 
-def lock_agent_memory_scope(session, tenant_id: str, user_id: str, agent_id: str | int) -> None:
-    """Order deletion and guarded writes in the same Agent memory scope."""
-    lock_key = json.dumps(["agent-memory-deletion", tenant_id, user_id, str(agent_id)], ensure_ascii=False)
-    session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": lock_key})
-
-
-def _deleted_memory_matches(session, tenant_id, user_id, agent_id, content, index_name, matches_vector):
-    records = session.execute(select(
-        MemoryRecord.memory_id, MemoryRecord.es_index_name, (MemoryRecord.content == content).label("exact"),
-    ).where(
-        MemoryRecord.tenant_id == tenant_id, MemoryRecord.user_id == user_id,
-        MemoryRecord.agent_id == str(agent_id), MemoryRecord.layer == "agent",
-        MemoryRecord.memory_type == "short_term", MemoryRecord.delete_flag == "Y",
-    )).all()
-    if any(record.exact for record in records):
-        return True
-    compatible_ids = [record.memory_id for record in records if record.es_index_name == index_name]
-    return bool(compatible_ids and matches_vector(compatible_ids))
-
-
 def find_existing_memory(
     tenant_id: str, user_id: str, agent_id: int, conversation_id: int | None, key: str, content: str,
     *, agent_version_no: int | None = None,
@@ -136,10 +116,8 @@ def _require_automatic_memory(session, tenant_id, user_id, agent_id, agent_versi
 def write_agent_memory(
     tenant_id: str, user_id: str, agent_id: int, conversation_id: int | None, key: str, content: str, index_name: str,
     *, deadline: float | None = None, agent_version_no: int | None = None,
-    matches_deleted_vector: Callable[[list[int]], bool] | None = None,
-) -> tuple[int | None, str]:
+) -> tuple[int, str]:
     with get_db_session() as session:
-        lock_agent_memory_scope(session, tenant_id, user_id, agent_id)
         _lock(session, tenant_id, key)
         _require_scope(session, tenant_id, user_id, agent_id, conversation_id)
         row = _find(session, tenant_id, key, user_id, agent_id)
@@ -147,15 +125,9 @@ def write_agent_memory(
             _require_automatic_memory(session, tenant_id, user_id, agent_id, agent_version_no)
             if time.monotonic() >= deadline:
                 raise TimeoutError("Memory write budget expired")
-        if row is not None and row.content == content:
-            return row.memory_id, "UNCHANGED"
-        if matches_deleted_vector is not None and _deleted_memory_matches(
-            session, tenant_id, user_id, agent_id, content, index_name, matches_deleted_vector,
-        ):
-            return None, "SUPPRESSED"
-        if deadline is not None and time.monotonic() >= deadline:
-            raise TimeoutError("Memory write budget expired")
         if row is not None:
+            if row.content == content:
+                return row.memory_id, "UNCHANGED"
             row.content = content
             row.es_index_name = index_name
             row.updated_by = user_id
@@ -173,11 +145,9 @@ def write_agent_memory(
 
 def mirror_current_memory(
     tenant_id: str, key: str, memory_id: int, content: str, index_name: str, publish: Callable[[dict], bool],
-    *, deadline: float | None = None, agent_scope: tuple[str, int] | None = None,
+    *, deadline: float | None = None,
 ) -> bool:
     with get_db_session() as session:
-        if agent_scope is not None:
-            lock_agent_memory_scope(session, tenant_id, *agent_scope)
         _lock(session, tenant_id, key)
         row = session.scalar(select(MemoryRecord).where(
             MemoryRecord.memory_id == memory_id,

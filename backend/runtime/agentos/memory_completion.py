@@ -55,8 +55,6 @@ def build_memory_service_for_fa_extraction(*, agent_version_no: int) -> MemorySe
         )
         deadline = memory_write_deadline()
         receipt = await get_memory_store_service().store(request, actor, deadline=deadline)
-        if receipt.memory_id is None:
-            return receipt.model_dump()
         try:
             async with asyncio.timeout(max(0.001, remaining_time(deadline) - 0.01)):
                 await notify_memory_stored(AgentMemoryStored(

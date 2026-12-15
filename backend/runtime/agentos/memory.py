@@ -87,14 +87,13 @@ class AgentMemoryStoreService:
 
     async def store(
         self, payload: AgentMemoryStore, actor: ServicePrincipal, *, deadline: float | None = None,
-        force: bool = False,
     ) -> AgentMemoryReceipt:
         limit = memory_write_deadline()
         deadline = min(deadline, limit) if deadline is not None else limit
         async with asyncio.timeout(remaining_time(deadline)):
-            return await self._store(payload, actor, deadline, force=force)
+            return await self._store(payload, actor, deadline)
 
-    async def _store(self, payload, actor, deadline, *, force):
+    async def _store(self, payload, actor, deadline):
         async def control(label, fn, *args, store_deadline=None, io_deadline=None):
             callback = partial(fn, *args, deadline=store_deadline) if store_deadline is not None else partial(fn, *args)
             return await run_memory_io(
@@ -117,26 +116,7 @@ class AgentMemoryStoreService:
             else await self.embed_text(payload.content, model, actor, deadline)
         )
         index_name = model.get_index_name()
-
-        def matches_deleted_vector(memory_ids):
-            if embedding is None:
-                raise MemoryStoreModelError("MEMORY_DELETION_CHECK_REQUIRES_EMBEDDING")
-            return self.index_service.matches_deleted_vector(
-                index_name=index_name, embedding=embedding, memory_ids=memory_ids,
-                similarity=environment.AGENT_MEMORY_DELETION_SIMILARITY,
-                request_timeout=lambda: remaining_time(deadline),
-            )
-
-        write = partial(
-            write_agent_memory, agent_version_no=payload.agent_version_no,
-            matches_deleted_vector=None if force else matches_deleted_vector,
-        )
-        memory_id, event = await control(
-            "memory-write-record", write, *scope, payload.content, index_name, store_deadline=deadline,
-        )
-        if event == "SUPPRESSED":
-            return AgentMemoryReceipt(memory_id=None, event=event)
-
+        memory_id, event = await control("memory-write-record", partial(write_agent_memory, agent_version_no=payload.agent_version_no), *scope, payload.content, index_name, store_deadline=deadline)
         indexed = False
         # Leave time to return the committed SQL receipt before the outer deadline.
         index_deadline = deadline - 0.05
@@ -146,8 +126,7 @@ class AgentMemoryStoreService:
             )
             try:
                 mirrored = await control(
-                    "memory-index-record", partial(mirror_current_memory, agent_scope=(actor.user_id, payload.agent_id)),
-                    actor.tenant_id, payload.idempotency_key,
+                    "memory-index-record", mirror_current_memory, actor.tenant_id, payload.idempotency_key,
                     memory_id, payload.content, index_name, publish,
                     store_deadline=index_deadline, io_deadline=index_deadline,
                 )

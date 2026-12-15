@@ -78,13 +78,7 @@ class StoreMemoryTool(Tool):
             "type": "string",
             "description": "The information to remember",
             "description_zh": "需要记住的信息"
-        },
-        "force": {
-            "type": "boolean",
-            "nullable": True,
-            "description": "Use only when the current user explicitly asks to remember the supplied fact. Copy the fact verbatim.",
-            "description_zh": "仅在本轮用户明确要求记住该事实时使用，并原样填写用户提供的事实。",
-        },
+        }
     }
     output_type = "string"
     category = ToolCategory.DATABASE.value
@@ -144,12 +138,11 @@ class StoreMemoryTool(Tool):
         self.last_outcome = "not_invoked"
         self.max_stores_per_run = 3
 
-    def forward(self, content: str, force: bool = False) -> str:
+    def forward(self, content: str) -> str:
         """Store ``content`` into the current agent's short-term memory.
 
         Args:
             content: The information to remember.
-            force: Request a new record for a previously deleted fact.
 
         Returns:
             Status message describing what was stored.
@@ -223,13 +216,9 @@ class StoreMemoryTool(Tool):
                     ),
                     layer=MemoryLayer.AGENT,
                     memory_type=MemoryType.SHORT_TERM,
-                    **({"force": True} if force is True else {}),
                 )
 
             result = _run_coroutine(_store())
-            if result.event == "SUPPRESSED":
-                self.last_outcome = "suppressed"
-                return "Memory was not stored because it matches a previously deleted memory."
             if result.event == "UNCHANGED":
                 self.last_outcome = "duplicate"
                 logger.info(

@@ -468,23 +468,16 @@ class MemoryRecordService:
         updated_by: Optional[str] = None,
         cascade_index: bool = True,
     ) -> bool:
-        """Soft-delete a record and retain a scoped Agent vector for suppression."""
+        """Soft-delete a record. The ES mirror is removed best-effort."""
         record = memory_record_db.get_memory_record(memory_id, tenant_id)
         if record is None:
             return False
-        agent_scope = None
-        if (record.get("layer") == MemoryLayer.AGENT.value and record.get("memory_type") == "short_term"
-                and record.get("user_id") and record.get("agent_id")):
-            agent_scope = (record["user_id"], record["agent_id"])
         ok = memory_record_db.soft_delete_memory_record(
-            memory_id, tenant_id, updated_by=updated_by,
-            **({"agent_scope": agent_scope} if agent_scope is not None else {}),
+            memory_id, tenant_id, updated_by=updated_by
         )
         if ok and cascade_index:
             index_name = record.get("es_index_name")
-            if index_name and agent_scope is not None:
-                self.index_service.retain_deleted_vector(memory_id, index_name)
-            elif index_name:
+            if index_name:
                 self.index_service.delete_record(memory_id, index_name)
         return ok
 

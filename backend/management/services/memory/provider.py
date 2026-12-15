@@ -102,9 +102,6 @@ async def _bounded_backend_store_hook(payload, *, deadline=None):
     else:
         result = await _store_legacy_memory(payload, layer_value, memory_type_value)
 
-    if result.get("event") == "SUPPRESSED":
-        return result
-
     try:
         if deadline is None:
             await _fanout_external_ingest(payload, result)

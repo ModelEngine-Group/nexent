@@ -179,16 +179,10 @@ def soft_delete_memory_record(
     memory_id: int,
     tenant_id: str,
     updated_by: Optional[str] = None,
-    *,
-    agent_scope: tuple[str, str] | None = None,
 ) -> bool:
     """Soft-delete a single record by id."""
     with get_db_session() as session:
         try:
-            if agent_scope is not None:
-                from infrastructure.rdb.memory_store import lock_agent_memory_scope
-
-                lock_agent_memory_scope(session, tenant_id, *agent_scope)
             rows = (
                 session.query(MemoryRecord)
                 .filter(

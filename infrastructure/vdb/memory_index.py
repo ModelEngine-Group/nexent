@@ -152,51 +152,6 @@ class MemoryIndexService:
         except Exception:
             logger.exception("update_record_status failed for %s", memory_id)
 
-    def retain_deleted_vector(self, memory_id: int, index_name: str) -> None:
-        """Keep the vector for suppression and clear the retrievable plaintext."""
-        try:
-            self.vdb_core.update_chunk(
-                index_name, str(memory_id),
-                {"content": "", "metadata": {"status": "archived", "deleted": True}},
-            )
-        except Exception:
-            # PostgreSQL remains authoritative even if the ES mirror is unavailable.
-            logger.exception("retain_deleted_vector failed for %s", memory_id)
-
-    def matches_deleted_vector(
-        self, *, index_name: str, embedding: list[float], memory_ids: list[int],
-        similarity: float, request_timeout: Callable[[], float],
-    ) -> bool:
-        """Find a cosine match only among the PostgreSQL-authorized deleted IDs."""
-        from elasticsearch import NotFoundError
-
-        for offset in range(0, len(memory_ids), 1024):
-            remaining = request_timeout()
-            if remaining <= 0:
-                raise TimeoutError("Deleted memory lookup budget expired")
-            query = {
-                "knn": {
-                    "field": "embedding",
-                    "query_vector": embedding,
-                    "k": 1,
-                    "num_candidates": 50,
-                    "similarity": similarity,
-                    "filter": {"ids": {"values": [str(value) for value in memory_ids[offset:offset + 1024]]}},
-                },
-                "size": 1,
-                "_source": False,
-            }
-            try:
-                response = self.vdb_core.search(index_name=index_name, query=query, request_timeout=remaining)
-            except NotFoundError as exc:
-                if exc.error == "index_not_found_exception":
-                    return False
-                raise
-            body = response.body if hasattr(response, "body") else response
-            if body.get("hits", {}).get("hits"):
-                return True
-        return False
-
     def delete_record(self, memory_id: int, index_name: str) -> bool:
         """Remove a single memory document from ES."""
         try:
@@ -311,7 +266,6 @@ class MemoryIndexService:
         if agent_id is not None:
             must_filters.append({"term": {"metadata.agent_id.keyword": agent_id}})
         must_filters.append({"term": {"metadata.layer.keyword": "agent"}})
-        must_filters.append({"bool": {"must_not": {"term": {"metadata.deleted": True}}}})
         return must_filters
 
     def _knn_search_similar(

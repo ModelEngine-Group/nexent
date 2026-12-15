@@ -592,18 +592,3 @@ def test_build_memory_service_for_fa_extraction_returns_memory_service():
     assert callable(svc.kwargs.get("backend_store"))
     assert svc.kwargs.get("backend_search") is None
     assert svc.kwargs.get("embedding_model_info") is None
-
-
-@pytest.mark.asyncio
-async def test_suppressed_runtime_write_does_not_fan_out(monkeypatch):
-    suppressed = {"memory_id": None, "event": "SUPPRESSED", "indexed": False}
-    monkeypatch.setattr(memory_backend_adapter, "_store_agent_memory", AsyncMock(return_value=suppressed))
-    fanout = AsyncMock()
-    monkeypatch.setattr(memory_backend_adapter, "_fanout_external_ingest", fanout)
-
-    result = await memory_backend_adapter._bounded_backend_store_hook({
-        "tenant_id": "tenant", "agent_id": "7", "content": "Deleted preference",
-    })
-
-    assert result == suppressed
-    fanout.assert_not_awaited()
