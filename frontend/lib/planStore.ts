@@ -4,14 +4,20 @@ import type { PlanData } from "@/types/planning";
 
 export function createPlanStore() {
   const listeners = new Set<() => void>();
-  let generation = Symbol();
+  let sequence = 0;
+  const reserve = () => Object.freeze({ sequence: ++sequence });
+  let generation: Readonly<{ sequence: number }> = Object.freeze({
+    sequence: 0,
+  });
   return {
     data: null as PlanData | null,
-    activate() {
-      generation = Symbol();
-      return generation;
+    reserve,
+    activate(candidate = reserve()) {
+      // Rejected requests never activate; late acceptance cannot replace a newer owner.
+      if (candidate.sequence > generation.sequence) generation = candidate;
+      return candidate;
     },
-    isCurrent(value: symbol) {
+    isCurrent(value: unknown) {
       return generation === value;
     },
     set(newData: PlanData | null) {

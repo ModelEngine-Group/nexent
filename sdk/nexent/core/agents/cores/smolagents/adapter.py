@@ -19,10 +19,10 @@ class SmolagentsAdapter(AgentCoreAdapter):
 
     def validate(self):
         """Children validate through their selected adapter at invocation time."""
-        if self.run_info.agent_config.enable_planning and (
+        if getattr(self.run_info.agent_config, "enable_planning", False) and (
                 not root_clarification_allowed(self.run_info) or self.run_info.agent_config.response_mode != "chat"):
             raise UnsupportedAgentCoreConfig("Planning requires the root interactive chat agent")
-        if self.run_info.agent_config.enable_planning and getattr(self.run_info, "local_tool_context", None) is None:
+        if getattr(self.run_info.agent_config, "enable_planning", False) and getattr(self.run_info, "local_tool_context", None) is None:
             raise UnsupportedAgentCoreConfig("Planning requires host-bound local tools")
 
     def run(self):

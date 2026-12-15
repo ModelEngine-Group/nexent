@@ -153,3 +153,81 @@ def test_concurrent_updates_keep_a_complete_snapshot_and_one_pointer(run):
     assert stored["current_step_index"] == 2 and all(step["status"] == "completed" for step in stored["steps"])
     assert {json.loads(value)["step_id"] for kind, value in events
             if kind == "plan_step_update" and json.loads(value)["status"] == "completed"} == {"a", "b"}
+
+
+def test_receipt_scope_does_not_alias_the_trusted_owner(run):
+    context, _, _ = run
+    with bind_planning_context(context):
+        output = create_plan("Run", STEPS, False)
+    output.meta[PLAN_RECEIPT_KEY]["scope"]["tenant_id"] = "foreign"
+    assert context._receipt_scope["tenant_id"] == "t"
+    with pytest.raises(ValueError, match="match"):
+        context.consume_receipt("create_plan", output.meta)
+
+
+def test_pending_review_receipt_blocks_registration_before_delivery(run):
+    context, redis, events = run
+    with bind_planning_context(context):
+        output = create_plan("Review", STEPS)
+        with pytest.raises(RuntimeError, match="receipt"):
+            create_plan("Unreviewed execution", STEPS, False)
+    assert context.current_plan is None and not events
+    redis.setex.assert_not_called()
+    assert context.consume_receipt("create_plan", output.meta)
+    assert context.terminal_answer
+
+
+def test_pending_revision_receipt_blocks_further_plan_mutation(run):
+    from tool_collection.mcp.plan_tools import update_plan
+    context, redis, events = run
+    context.invoke("create_plan", title="Run", steps=STEPS, require_confirmation=False)
+    before = context.current_plan.model_dump()
+    writes, count = redis.setex.call_count, len(events)
+    with bind_planning_context(context):
+        output = update_plan(title="New scope", steps=STEPS)
+        with pytest.raises(RuntimeError, match="receipt"):
+            update_plan(step_id="a", status="completed")
+    assert context.current_plan.model_dump() == before
+    assert redis.setex.call_count == writes and len(events) == count
+    assert context.consume_receipt("update_plan", output.meta)
+    assert context.terminal_answer
+
+
+def test_duplicate_receipt_still_requires_matching_scope_and_operation(run):
+    context, _, _ = run
+    with bind_planning_context(context):
+        output = create_plan("Run", STEPS, False)
+    assert context.consume_receipt("create_plan", output.meta)
+    forged = deepcopy(output.meta)
+    forged[PLAN_RECEIPT_KEY]["scope"]["tenant_id"] = "foreign"
+    with pytest.raises(ValueError, match="match"):
+        context.consume_receipt("create_plan", forged)
+    with pytest.raises(ValueError, match="match"):
+        context.consume_receipt("update_plan", output.meta)
+    assert context.consume_receipt("create_plan", output.meta) is False
+
+
+@pytest.mark.parametrize("arguments", [{"step_id": "a", "status": "completed"},
+                                     {"title": "Revision", "steps": STEPS}])
+def test_failed_snapshot_requires_a_new_run_not_reregistration(run, arguments):
+    context, redis, events = run
+    context.invoke("create_plan", title="Run", steps=STEPS, require_confirmation=False)
+    writes, count = redis.setex.call_count, len(events)
+    context.current_plan = None
+    redis.get.return_value = None
+    with pytest.raises(RuntimeError, match="new run"):
+        context.invoke("update_plan", **arguments)
+    assert not context._plan_recoverable
+    assert redis.setex.call_count == writes and len(events) == count
+    with pytest.raises(RuntimeError):
+        context.invoke("create_plan", title="Replacement", steps=STEPS, require_confirmation=False)
+
+
+def test_model_arguments_cannot_override_the_bound_operation(run):
+    context, redis, events = run
+    update = context.tool_configs()[1].metadata
+    with pytest.raises((TypeError, ValueError)):
+        update.invoke({"_name": "create_plan", "title": "Injected registration", "steps": STEPS,
+                       "require_confirmation": False})
+    assert context.current_plan is None and not events
+    redis.setex.assert_not_called()

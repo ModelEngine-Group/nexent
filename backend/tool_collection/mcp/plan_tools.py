@@ -308,6 +308,11 @@ class UpdatePlanTool(Tool):
                 if plan is not None:
                     _emit_plan(self, owner, plan)
             if plan is None:
+                if getattr(owner, "_checkpoint_plan_id", None) is not None:
+                    raise RuntimeError(
+                        "No active plan can be recovered in this run; stop and restart "
+                        "from the confirmed plan in a new run."
+                    )
                 raise RuntimeError(
                     "No active plan; register the confirmed plan with create_plan(require_confirmation=False)"
                 )
@@ -366,6 +371,11 @@ class UpdatePlanTool(Tool):
             if plan is None:
                 plan = owner._restore_plan_checkpoint()
             if plan is None:
+                if getattr(owner, "_checkpoint_plan_id", None) is not None:
+                    raise RuntimeError(
+                        "No active plan can be recovered in this run; stop and restart "
+                        "from the confirmed plan in a new run."
+                    )
                 raise RuntimeError("No active plan; register the confirmed plan first")
             if hasattr(owner, "_checkpoint_plan_id") and owner._checkpoint_plan_id != plan.plan_id:
                 raise RuntimeError("Plan does not match the active owner")

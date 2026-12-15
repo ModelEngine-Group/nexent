@@ -146,7 +146,7 @@ class JiuwenAdapter(AgentCoreAdapter):
         ])
         occupied = {*reserved_names, *(child.invocation_name for child in self.external_agents)}
         self.clarification = JiuwenClarification(
-            occupied, planning=config.enable_planning,
+            occupied, planning=getattr(config, "enable_planning", False),
             workbench=getattr(config, "origin", None) == "SYSTEM" and config.name == "workbench_main",
         ) if (
             root_clarification_allowed(run_info) and getattr(config, "response_mode", "chat") == "chat"
@@ -167,9 +167,9 @@ class JiuwenAdapter(AgentCoreAdapter):
         if self.delegation.pending and not self.delegation.names:
             raise UnsupportedAgentCoreConfig("Explicit delegation requires an authorized collaborator")
         unsupported = []
-        if config.enable_planning and self.local_tool_context is None:
+        if getattr(config, "enable_planning", False) and self.local_tool_context is None:
             unsupported.append("planning requires host-bound local tools")
-        if config.enable_planning and self.clarification is None:
+        if getattr(config, "enable_planning", False) and self.clarification is None:
             unsupported.append("planning requires the root interactive chat agent")
         if config.verification_config.enabled or (
             config.verification_config.guardrail_config and config.verification_config.guardrail_config.enabled
@@ -529,7 +529,7 @@ class JiuwenAdapter(AgentCoreAdapter):
             # A configured class may expose a different runtime tool name.
             self.clarification = JiuwenClarification(
                 set(self.business_tools) | self.visible_tool_names, workbench=self.clarification.workbench,
-                planning=info.agent_config.enable_planning,
+                planning=getattr(info.agent_config, "enable_planning", False),
             )
         self._enable_parallel_skill(native_tools)
         self._parallel_prompt_tools = {
@@ -881,7 +881,7 @@ class JiuwenAdapter(AgentCoreAdapter):
             language, text_protocol=self.text_protocol,
         ) if self.clarification is not None else ""
         creator_text = creator.content["text"] if creator is not None else ""
-        planning = load_prompt(language, "agent/planning")["guidance"] if config.enable_planning else ""
+        planning = load_prompt(language, "agent/planning")["guidance"] if getattr(config, "enable_planning", False) else ""
         return "\n\n".join(
             text for text in (*shared, self.delegation.instruction, protocol, creator_text, clarification, planning) if text
         )
@@ -1212,7 +1212,7 @@ class JiuwenAdapter(AgentCoreAdapter):
 
     @property
     def current_plan(self):
-        return getattr(self.local_tool_context, "current_plan", None)
+        return getattr(getattr(self, "local_tool_context", None), "current_plan", None)
 
     @property
     def current_step_index(self):
@@ -1220,7 +1220,7 @@ class JiuwenAdapter(AgentCoreAdapter):
         return plan.current_step_index if plan is not None else 0
 
     def _local_tool_terminal(self):
-        return getattr(self.local_tool_context, "terminal_answer", None)
+        return getattr(getattr(self, "local_tool_context", None), "terminal_answer", None)
 
     def _finish_local_tool_turn(self):
         answer = self._local_tool_terminal()
@@ -1233,8 +1233,9 @@ class JiuwenAdapter(AgentCoreAdapter):
     def run(self):
         from nexent.core.agents.cores.jiuwen.execution_loop import get_execution_loop
 
-        if self.local_tool_context is not None:
-            self.local_tool_context.begin(self.owner_id, self.events.output)
+        context = getattr(self, "local_tool_context", None)
+        if context is not None:
+            context.begin(self.owner_id, self.events.output)
         try:
             try:
                 self._connect_mcp()
@@ -1276,8 +1277,8 @@ class JiuwenAdapter(AgentCoreAdapter):
                 return ""
             raise RunTerminated() from None
         finally:
-            if self.local_tool_context is not None:
-                self.local_tool_context.close()
+            if context is not None:
+                context.close()
 
     async def _run_async(self):
         from openjiuwen.core.runner import Runner

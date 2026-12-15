@@ -1,8 +1,10 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Own plan state and consume trusted local MCP receipts inside one Runtime run."""
 
+import hashlib
 import json
 from copy import deepcopy
+from functools import partial
 from uuid import uuid4
 
 from fastmcp.tools.tool import ToolResult
@@ -45,7 +47,7 @@ class PlanningRun(PlanningState):
         self._proposed_answer = None
         self._events = []
         self._issued = {}
-        self._seen = set()
+        self._seen = {}
         self._sink = None
         self._started = False
         self._context_id = uuid4().hex
@@ -65,11 +67,13 @@ class PlanningRun(PlanningState):
             self._sink = emit
             self._started = True
 
-    def require_active(self):
+    def require_active(self, *, consuming_receipt=False):
         if self.stop_event is not None and self.stop_event.is_set():
             raise RunTerminated()
         if not self._started or self._plan_closed or self.terminal_answer is not None:
             raise RuntimeError("No active planning run")
+        if self._issued and not consuming_receipt:
+            raise RuntimeError("Consume the pending planning receipt before another local call")
 
     def _emit_plan_event(self, kind, content):
         self._events.append({"type": kind.value, "content": deepcopy(content)})
@@ -103,7 +107,7 @@ class PlanningRun(PlanningState):
     def issue_receipt(self, tool_name, result):
         receipt = {
             "event_id": uuid4().hex,
-            "scope": self._receipt_scope,
+            "scope": deepcopy(self._receipt_scope),
             "tool_name": tool_name,
             "events": self._events,
             "terminal_answer": self._proposed_answer,
@@ -115,20 +119,27 @@ class PlanningRun(PlanningState):
 
     def consume_receipt(self, tool_name, meta):
         with self._plan_lock:
-            self.require_active()
+            self.require_active(consuming_receipt=True)
             receipt = meta.get(PLAN_RECEIPT_KEY) if isinstance(meta, dict) else None
             if not isinstance(receipt, dict):
                 raise ValueError("Missing trusted planning receipt")
             event_id = receipt.get("event_id")
+            try:
+                serialized = json.dumps(receipt, sort_keys=True, ensure_ascii=False)
+                digest = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+                same_scope = json.dumps(receipt.get("scope"), sort_keys=True) == json.dumps(
+                    self._receipt_scope, sort_keys=True
+                )
+            except (TypeError, ValueError, UnicodeError) as error:
+                raise ValueError("Planning receipt does not match this active local call") from error
+            if not same_scope or receipt.get("tool_name") != tool_name:
+                raise ValueError("Planning receipt does not match this active local call")
             if isinstance(event_id, str) and event_id in self._seen:
+                if self._seen[event_id] != digest:
+                    raise ValueError("Planning receipt does not match this active local call")
                 return False
             expected = self._issued.get(event_id) if isinstance(event_id, str) else None
-            if (
-                expected is None
-                or receipt != expected
-                or receipt.get("scope") != self._receipt_scope
-                or receipt.get("tool_name") != tool_name
-            ):
+            if expected is None or serialized != json.dumps(expected, sort_keys=True, ensure_ascii=False):
                 raise ValueError("Planning receipt does not match this active local call")
             self._issued.pop(event_id)
             try:
@@ -138,7 +149,7 @@ class PlanningRun(PlanningState):
                 self._plan_recoverable = False
                 self.close()
                 raise
-            self._seen.add(event_id)
+            self._seen[event_id] = digest
             self.terminal_answer = receipt["terminal_answer"]
             return True
 
@@ -169,11 +180,8 @@ class PlanningRun(PlanningState):
         for config in build_plan_tool_configs():
             name = config.name
 
-            def invoke(_name=name, **arguments):
-                return self.invoke(_name, **arguments)
-
             tool = StructuredTool.from_function(
-                func=invoke,
+                func=partial(self.invoke, name),
                 name=name,
                 description=config.description,
                 args_schema=CreatePlanInput if name == "create_plan" else UpdatePlanInput.model_json_schema(),
@@ -186,5 +194,6 @@ class PlanningRun(PlanningState):
         with self._plan_lock:
             self._cleanup_plan()
             self._issued.clear()
+            self._seen.clear()
             self._events.clear()
             self._sink = None

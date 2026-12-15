@@ -155,3 +155,61 @@ it("consumes Jiuwen native plan progress through the same scoped store", async (
     "in_progress",
   ]);
 });
+
+it("a rejected request leaves the active plan stream current", async () => {
+  let controller: ReadableStreamDefaultController<Uint8Array>;
+  service.runAgent
+    .mockImplementationOnce(async () =>
+      new ReadableStream<Uint8Array>({
+        start(value) {
+          controller = value;
+        },
+      }).getReader()
+    )
+    .mockRejectedValueOnce(new Error("agent_run_conflict"));
+  const store = createPlanStore();
+  const active = consume(options(store));
+  await vi.waitFor(() => expect(service.runAgent).toHaveBeenCalledTimes(1));
+  await expect(consume(options(store))).rejects.toThrow("agent_run_conflict");
+  controller!.enqueue(wire("Still running"));
+  controller!.close();
+  await active;
+  expect(store.data?.title).toBe("Still running");
+});
+
+it("a late accepted response cannot reclaim a newer accepted stream", async () => {
+  let resolveOld: (reader: ReadableStreamDefaultReader<Uint8Array>) => void;
+  let currentController: ReadableStreamDefaultController<Uint8Array>;
+  service.runAgent
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOld = resolve;
+        })
+    )
+    .mockImplementationOnce(async () =>
+      new ReadableStream<Uint8Array>({
+        start(value) {
+          currentController = value;
+        },
+      }).getReader()
+    );
+  const store = createPlanStore();
+  const old = consume(options(store));
+  await vi.waitFor(() => expect(service.runAgent).toHaveBeenCalledTimes(1));
+  const current = consume(options(store));
+  await vi.waitFor(() => expect(service.runAgent).toHaveBeenCalledTimes(2));
+  currentController!.enqueue(wire("Newer accepted"));
+  currentController!.close();
+  await current;
+  resolveOld!(
+    new ReadableStream<Uint8Array>({
+      start(value) {
+        value.enqueue(wire("Late acceptance"));
+        value.close();
+      },
+    }).getReader()
+  );
+  await old;
+  expect(store.data?.title).toBe("Newer accepted");
+});

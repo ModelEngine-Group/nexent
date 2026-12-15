@@ -155,7 +155,8 @@ class PlanRepo:
             data = json.loads(raw)
             if (
                 not isinstance(data, dict)
-                or data.get("scope") != scope
+                or set(data) != {"scope", "revision", "plan"}
+                or json.dumps(data.get("scope"), sort_keys=True) != json.dumps(scope, sort_keys=True)
                 or type(data.get("revision")) is not int
                 or data["revision"] != revision
             ):

@@ -3680,8 +3680,12 @@ class TestRunStreamRealExecution:
                 max_final_rounds=2,
             ),
         )
-        agent.current_plan = "stale plan"
-        agent.current_step_index = 99
+        # The host owns plan reset; the SDK exposes only its read-only view.
+        agent._execution_owner = "test-owner"
+        context = SimpleNamespace(current_plan=SimpleNamespace(current_step_index=99), close=lambda: None)
+        context.begin = lambda *_: setattr(context, "current_plan", None)
+        agent.local_tool_context = context
+        agent.context_runtime = SimpleNamespace(finalize_evidence=MagicMock())
         agent.verification_controller = MagicMock()
         def mock_step_stream(action_step):
             action_step.model_output = "bare text"
@@ -3695,7 +3699,7 @@ class TestRunStreamRealExecution:
         agent._step_stream = mock_step_stream
 
         with pytest.raises(module.ModelOutputProtocolExhaustedError, match="failed to follow"):
-            list(agent._run_stream("test task", max_steps=5))
+            list(agent._run_stream_with_context_evidence(task="test task", max_steps=5))
 
         assert agent._consecutive_protocol_errors == 3
         assert agent.current_plan is None

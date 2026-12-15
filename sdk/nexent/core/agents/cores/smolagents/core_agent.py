@@ -1650,7 +1650,7 @@ Additional Args:
                     except (ValueError, RuntimeError) as error:
                         message, _ = self._screen_execution_output(str(error), code_action)
                         raise AgentExecutionError(message, self.logger) from error
-                    terminal = getattr(self.local_tool_context, "terminal_answer", None)
+                    terminal = getattr(getattr(self, "local_tool_context", None), "terminal_answer", None)
                     if terminal is not None:
                         raise RuntimeFinalAnswer(terminal, source="clarification")
                     # Local planning skips sandbox execution, but its result must
@@ -2120,7 +2120,13 @@ Additional Args:
         """Finalize exactly one context evidence record for a complete loop."""
 
         status = "error"
+        context = getattr(self, "local_tool_context", None)
+        bound = False
         try:
+            if context is not None:
+                context.begin(self._execution_owner, lambda kind, content:
+                    self.observer.add_message(self.agent_name, kind, content))
+                bound = True
             last_step = None
             for step in self._run_stream(task=task, max_steps=max_steps, images=images):
                 last_step = step
@@ -2147,9 +2153,14 @@ Additional Args:
             status = "cancelled"
             raise
         finally:
-            if self.local_tool_context is not None:
-                self.local_tool_context.close()
-            self.context_runtime.finalize_evidence(status=status)
+            try:
+                if bound:
+                    context.close()
+            except BaseException:
+                status = "error"
+                raise
+            finally:
+                self.context_runtime.finalize_evidence(status=status)
 
     def __call__(self, task: str, **kwargs):
         """Delegate a task through the called Agent's own prompt role."""
@@ -2208,10 +2219,6 @@ Additional Args:
             if verification_config and verification_config.enabled
             else 1
         )
-
-        if self.local_tool_context is not None:
-            self.local_tool_context.begin(self._execution_owner, lambda kind, content:
-                self.observer.add_message(self.agent_name, kind, content))
 
         while (
             not returned_final_answer
@@ -2816,7 +2823,7 @@ Additional Args:
     @property
     def current_plan(self):
         """Read the host's plan for execution observations without owning state."""
-        return getattr(self.local_tool_context, "current_plan", None)
+        return getattr(getattr(self, "local_tool_context", None), "current_plan", None)
 
     @property
     def current_step_index(self):

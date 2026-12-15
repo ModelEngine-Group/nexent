@@ -820,17 +820,30 @@ function parseSseChunk(line: string): SseChunk | HumanInteractionEvent | null {
     ) {
       parsed.content = i18next.t("modelProfile.capacityNotConfigured");
     }
-    if (parsed.type === "error" && parsed.code === "THREAD_POOL_CAPACITY_FULL") {
+    if (
+      parsed.type === "error" &&
+      parsed.code === "THREAD_POOL_CAPACITY_FULL"
+    ) {
       parsed.content = i18next.t(
-        parsed.retryable === true ? "chat.threadPoolCapacityFull" : "chat.threadPoolCapacityTerminated"
+        parsed.retryable === true
+          ? "chat.threadPoolCapacityFull"
+          : "chat.threadPoolCapacityTerminated"
       );
     }
-    if (parsed.type === "error" && parsed.code === "THREAD_POOL_QUEUE_TIMEOUT") {
+    if (
+      parsed.type === "error" &&
+      parsed.code === "THREAD_POOL_QUEUE_TIMEOUT"
+    ) {
       parsed.content = i18next.t(
-        parsed.retryable === true ? "chat.threadPoolQueueTimeout" : "chat.threadPoolQueueTerminated"
+        parsed.retryable === true
+          ? "chat.threadPoolQueueTimeout"
+          : "chat.threadPoolQueueTerminated"
       );
     }
-    if (parsed.type === "error" && parsed.code === "AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE") {
+    if (
+      parsed.type === "error" &&
+      parsed.code === "AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE"
+    ) {
       parsed.content = i18next.t("chat.redisAsyncConnectionUnavailable");
     }
     if (typeof parsed.type === "string") {
@@ -1740,7 +1753,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     // when this is the first message in a brand-new thread.
     const custom = runConfig?.custom as NexentRunConfig | undefined;
     const planStore = custom?.planStore ?? planRegistry;
-    const planGeneration = planStore.activate();
+    const planGeneration = planStore.reserve();
     const isNl2Agent = custom?.runtimeMode === "nl2agent";
     const isNl2Skill = custom?.runtimeMode === "nl2skill";
     const isAgentDebug = custom?.runtimeMode === "agent-debug";
@@ -1956,8 +1969,11 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       requestBody.model_id = Number(modelName);
     }
     const workbenchConfig = custom?.workbenchConfig;
-    const workbenchStart = !!workbenchConfig && !isResume && !isEphemeralRuntime;
-    const stopKey = workbenchStart ? (unstable_threadId ?? serverThreadId) : undefined;
+    const workbenchStart =
+      !!workbenchConfig && !isResume && !isEphemeralRuntime;
+    const stopKey = workbenchStart
+      ? (unstable_threadId ?? serverThreadId)
+      : undefined;
     if (!isResume && !abortSignal.aborted) custom?.onRunSubmitting?.();
     if (stopKey) await stoppingWorkbenchThreads.get(stopKey);
     if (creatorTurn && (isNl2Agent || isNl2Skill))
@@ -2255,7 +2271,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         releaseStop?.();
         return;
       }
-      if (!("type" in agentResponse)) custom?.onRunStarted?.();
+      if (!("type" in agentResponse)) {
+        planStore.activate(planGeneration);
+        custom?.onRunStarted?.();
+      }
       if (!("type" in agentResponse) && !isResume)
         custom?.onMessageAccepted?.(query);
       if (custom?.runtimeMetadata !== undefined) {

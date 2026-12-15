@@ -246,3 +246,12 @@ def test_scoped_checkpoint_atomic_full_snapshot_has_no_legacy_fallback():
     repo.save(plan, 1, 'user')
     assert repo.load_checkpoint(scope, 1, plan['plan_id']) is None
     assert repo.checkpoint_key({**scope, 'invocation_id': 'other'}) != key
+
+
+@pytest.mark.parametrize("alias", [True, 1.0])
+def test_checkpoint_scope_requires_identical_json_types(alias):
+    scope = dict(tenant_id="t", user_id="u", conversation_id=1, run_id="r", invocation_id="i")
+    redis = MagicMock()
+    redis.get.return_value = json.dumps({"scope": {**scope, "conversation_id": alias}, "revision": 1,
+                                         "plan": _sample_plan()})
+    assert PlanRepo(redis_client=redis).load_checkpoint(scope, 1, "plan-1") is None

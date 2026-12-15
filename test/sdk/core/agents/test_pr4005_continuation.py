@@ -208,12 +208,12 @@ def test_oc_023_continuation_mentions_only_existing_unfinished_steps(monkeypatch
     agent, _, _ = _agent_with_responses(
         ["thought"], strict=False, monkeypatch=monkeypatch
     )
-    agent.current_plan = SimpleNamespace(
+    agent.local_tool_context = SimpleNamespace(current_plan=SimpleNamespace(
         steps=[
             SimpleNamespace(title="Done step", status="completed"),
             SimpleNamespace(title="Pending step", status="pending"),
         ]
-    )
+    ))
 
     message = agent._thought_continuation_message()
 
