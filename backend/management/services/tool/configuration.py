@@ -25,6 +25,7 @@ from management.db.tool.outer_api import query_openapi_services_by_tenant, upser
 from management.db.mcp.remote import get_mcp_authorization_token_by_name_and_url, get_mcp_custom_headers_by_name_and_url, get_mcp_records_by_tenant, get_mcp_server_by_name_and_tenant
 from management.db.tool.repository import check_tool_list_initialized, create_or_update_tool_by_tool_info, query_all_tools, query_tool_instances_by_id, query_tools_by_ids, query_tools_by_labels, search_last_tool_instance_by_tool_id, update_tool_table_from_scan_tool_list
 from management.db.identity.user_tenant import get_user_email_map
+from management.services.tool.display_text import attach_display_text, attach_editable_flags, capture_protocol_titles
 from fastmcp import Client
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 from backend.http.client import create_httpx_client
@@ -393,15 +394,17 @@ async def update_tool_list(tenant_id: str, user_id: str):
         tool_list=local_tools + mcp_tools + langchain_tools,
         enabled_mcp_names=enabled_mcp_names,
     )
+    capture_protocol_titles(mcp_tools, tenant_id, user_id)
 
 
-async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None):
+async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None, user_id: Optional[str] = None):
     """
     List all tools for a given tenant, optionally filtered by labels (OR match).
 
     Args:
         tenant_id: Tenant ID
         labels: Optional labels to filter tools by (OR match)
+        user_id: Optional user ID used to compute per-tool display text editability
     """
     if labels:
         tools_info = query_tools_by_labels(tenant_id, labels)
@@ -453,9 +456,12 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None):
         formatted_tools.append(formatted_tool)
     from management.services.permission.identity.display import enrich_cas_usernames
 
-    return enrich_cas_usernames(
+    formatted_tools = enrich_cas_usernames(
         formatted_tools, {"updated_by_cas_username": "updated_by"}
     )
+    attach_display_text(formatted_tools)
+    attach_editable_flags(formatted_tools, tenant_id, user_id)
+    return formatted_tools
 
 
 def load_last_tool_config_impl(tool_id: int, tenant_id: str, user_id: str):

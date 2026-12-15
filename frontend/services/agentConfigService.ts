@@ -19,6 +19,8 @@ import type {
   AgentDiscoveryRequest,
   CollaboratorCandidate,
   PublishedAgent,
+  ToolDisplayTextPack,
+  ToolDisplayTextUpdateRequest,
 } from "@/types/agentConfig";
 import yaml from "js-yaml";
 import type { SkillFileNode } from "@/types/skill";
@@ -153,6 +155,9 @@ export const fetchTools = async () => {
       create_time: tool.create_time,
       usage: tool.usage, // New: handle usage field
       category: tool.category,
+      protocol_title: tool.protocol_title,
+      display_text: tool.display_text,
+      display_text_editable: tool.display_text_editable === true,
       labels: Array.isArray(tool.labels)
         ? tool.labels
         : typeof tool.labels === "string"
@@ -616,6 +621,71 @@ export const updateToolConfig = async (
       message: apiError.message,
       error: apiError,
     };
+  }
+};
+
+/**
+ * Edit one locale of an MCP tool's display text. Returns the updated pack.
+ */
+export const updateToolDisplayText = async (
+  payload: ToolDisplayTextUpdateRequest
+): Promise<{
+  success: boolean;
+  data: ToolDisplayTextPack | null;
+  message: string;
+  error?: ApiError;
+}> => {
+  try {
+    const response = await fetchWithErrorHandling(API_ENDPOINTS.tool.displayText, {
+      method: "PUT",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      let reason = `Request failed: ${response.status}`;
+      try {
+        const errorBody = await response.json();
+        reason =
+          errorBody?.message ||
+          errorBody?.detail?.message ||
+          errorBody?.detail ||
+          reason;
+      } catch {
+        // Keep the HTTP status fallback when the response is not JSON.
+      }
+      throw new Error(String(reason));
+    }
+    const data = await response.json();
+    return { success: true, data: data.display_text ?? null, message: "" };
+  } catch (error) {
+    log.error("Failed to update tool display text:", error);
+    const apiError = toApiError(
+      error,
+      "Failed to update tool display text, please try again later"
+    );
+    return { success: false, data: null, message: apiError.message, error: apiError };
+  }
+};
+
+/**
+ * Fetch display text packs for system-managed tools (excluded from /tool/list).
+ * Returns a map keyed by tool name; callers cache it alongside the tool list.
+ */
+export const fetchManagedDisplayText = async (): Promise<
+  Record<string, ToolDisplayTextPack>
+> => {
+  try {
+    const response = await fetch(API_ENDPOINTS.tool.managedDisplayText, {
+      headers: getAuthHeaders(),
+    });
+    if (!response.ok) {
+      throw new Error(`Request failed: ${response.status}`);
+    }
+    const data = await response.json();
+    return (data.display_text ?? {}) as Record<string, ToolDisplayTextPack>;
+  } catch (error) {
+    log.error("Error fetching managed display text:", error);
+    return {};
   }
 };
 
@@ -1248,6 +1318,9 @@ export const searchAgentInfo = async (
               is_available: tool.is_available,
               usage: tool.usage,
               category: tool.category,
+              protocol_title: tool.protocol_title,
+              display_text: tool.display_text,
+              display_text_editable: tool.display_text_editable === true,
               unavailable_reasons: Array.isArray(tool.unavailable_reasons)
                 ? tool.unavailable_reasons
                 : [],

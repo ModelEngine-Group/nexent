@@ -17,12 +17,15 @@ import type { TFunction } from "i18next";
 import { formatMetric, formatTraceTime } from "@/lib/trajectory";
 import type { TrajectoryNode } from "@/types/trajectory";
 
-export function trajectoryNodeName(node: TrajectoryNode, t: TFunction): string {
-  if (
-    node.kind === "tool" &&
-    ["python_interpreter", "code", "parallel_executor"].includes(node.name)
-  )
+export function trajectoryNodeName(
+  node: TrajectoryNode,
+  t: TFunction,
+  resolveToolName?: (name: string) => string
+): string {
+  if (node.kind === "tool" && ["python_interpreter", "code"].includes(node.name))
     return t(`trajectory.tools.${node.name}`, { defaultValue: node.name });
+  if (node.kind === "tool")
+    return resolveToolName ? resolveToolName(node.name) : node.name;
   if (node.kind !== "phase") return node.name;
   const label = t(`trajectory.phases.${node.name}`, {
     defaultValue: node.name,

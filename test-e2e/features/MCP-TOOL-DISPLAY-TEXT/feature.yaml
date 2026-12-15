@@ -1,0 +1,25 @@
+schema_version: '1.0'
+module:
+  id: MCP-SERVICES
+  name: MCP service management
+feature:
+  feature_id: MCP-TOOL-DISPLAY-TEXT
+  name: Tool display text i18n isolated from model-facing text
+  status: active
+  description: Human-facing tool display names and descriptions are stored separately from model-facing tool text. Global seed rows keyed by tool_name serve built-in local tools across tenants; tenant rows keyed by tool_id store MCP manual edits and captured protocol titles. Reads merge stored sources per locale and fall back to the raw tool name / English description on the frontend. Editing is limited to tenant MCP tools the user may write; OpenAPI (outer-apis) tools are never editable. Display text never enters the agent prompt or tool schema.
+  business_rules:
+  - rule_id: MCP-TOOL-DISPLAY-TEXT-RULE-001
+    description: Display text lives in ag_tool_display_text_t with exactly one of tool_id / tool_name non-null per row. Global seed rows (tool_name, text_source seed) are matched by name for source local tools only; tenant rows (tool_id) hold manual edits and captured protocol titles. Model-facing description and tool schema are never written from display text.
+  - rule_id: MCP-TOOL-DISPLAY-TEXT-RULE-002
+    description: Server merges stored sources to one value per locale. Name priority manual > global seed (by tool name, local only) > protocol; description priority manual > global seed. Empty stored text is treated as not provided; with no stored text the reader returns empty and the frontend falls back to the raw name / English description, mapping zh-CN to zh.
+  - rule_id: MCP-TOOL-DISPLAY-TEXT-RULE-003
+    description: PUT /tool/display_text requires an existing tenant-owned tool whose source is MCP and usage is not outer-apis, validates locale (zh/en) and length (name 100 / description 500), treats blank as clear, and authorizes by owning MCP service (creator / full-edit admin / public MCP / group EDIT). Read-only users are rejected without writing; OpenAPI tools are never editable.
+  - rule_id: MCP-TOOL-DISPLAY-TEXT-RULE-004
+    description: MCP scan captures annotations.title (preferred) then title as a protocol display name without touching model-facing description. Capture and seed import never overwrite manual or seed text, never refresh display-text audit fields, and never delete or rewrite display text. A rename creates a new row whose protocol name comes from the current scan while old rows (including manual) stay in place without migration or backfill.
+  - rule_id: MCP-TOOL-DISPLAY-TEXT-RULE-005
+    description: The migration seeds zh/en names and descriptions for every built-in local tool and system-managed tool name (tool_name + locale, tool_id null, text_source seed). Seed insertion is idempotent via INSERT ... WHERE NOT EXISTS on the active (tool_name, locale) row and never overwrites an existing active row. A newly created tenant sees built-in Chinese display text on first login without any sync action.
+  required_test_stages:
+  - D5
+  source:
+    requirement_ids: [MCP-TOOL-DISPLAY-TEXT-20261211]
+    notes: Display field plumbed through existing tool-list / mcp-tools surfaces plus two new endpoints. Component contracts (source merge, editable flags, write authorization, scan protection, frontend DOM fallback) are proven in traditional UT; the migration deployment boundary is proven by a disposable-PostgreSQL D5 case. No formal Case quota is manufactured.

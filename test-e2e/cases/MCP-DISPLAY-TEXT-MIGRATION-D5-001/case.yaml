@@ -1,0 +1,63 @@
+schema_version: '1.0'
+stage: D5
+module: MCP-SERVICES
+case:
+  case_id: MCP-DISPLAY-TEXT-MIGRATION-D5-001
+  feature_id: MCP-TOOL-DISPLAY-TEXT
+  business_rule_ids: [MCP-TOOL-DISPLAY-TEXT-RULE-001, MCP-TOOL-DISPLAY-TEXT-RULE-005]
+  title: Display-text migration seeds every built-in tool idempotently without overwriting manual text
+  type: DEPLOYMENT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Execute the actual display-text migration SQL in a run-owned disposable PostgreSQL; prove table and index structure, complete zh/en built-in seed coverage, idempotent replay and that seed insertion never overwrites a pre-existing active manual row, without claiming runner or complete old-product upgrade acceptance.
+  preconditions:
+    - Docker is available with postgres:15-alpine already present.
+    - Only uniquely named disposable containers without published ports or existing volumes may be used.
+  test_data:
+    seeds: All 34 built-in local and system-managed tool names, each with zh and en display name and description (68 rows).
+    manual_row: A pre-existing active manual row for read_file/zh with a custom display name and description.
+    rows: Global seed rows with tool_id null and tool_name set; one tenant-style manual row sharing a seeded tool_name and locale.
+  steps:
+    - order: 1
+      action: Create the isolated nexent schema and execute the actual display-text migration SQL with psql.
+      expected: Table ag_tool_display_text_t exists with the documented columns and both non-unique indexes; 68 seed rows cover all 34 tools in zh and en with text_source seed, tool_id null and delete_flag N.
+    - order: 2
+      action: Execute the same migration SQL again and compare the active seed rows and their row versions.
+      expected: Replay inserts zero rows, leaves exactly one active row per (tool_name, locale) and does not rewrite existing seed rows (xmin unchanged).
+    - order: 3
+      action: Create the table, clear seed rows, pre-insert an active manual read_file/zh row, then execute the migration SQL.
+      expected: The manual read_file/zh row keeps its custom values and text_source manual; read_file/en and every other tool are seeded; no seed row duplicates the manual (tool_name, locale).
+  expected_results:
+    - Table structure and both indexes match the migration; every built-in tool has zh and en seed name and description with exactly one of tool_id/tool_name non-null.
+    - Repeated execution is idempotent with no duplicate active (tool_name, locale) rows and no unchanged-row rewrites.
+    - Seed insertion preserves a pre-existing active manual row for the same tool_name and locale.
+  forbidden_side_effects:
+    - Never access product databases, fixed historical data directories, shared containers or existing data volumes.
+    - Do not present synthetic SQL fixtures as UI-created historical upgrade acceptance or write any model-facing tool description.
+  acceptance:
+    - id: AC-01
+      description: Migration creates the documented table and indexes and seeds complete zh/en built-in coverage.
+      steps: [1]
+      expected_results: [1]
+      forbidden_side_effects: [1, 2]
+    - id: AC-02
+      description: Replaying the migration is idempotent without duplicate active rows or unchanged-row rewrites.
+      steps: [2]
+      expected_results: [2]
+      forbidden_side_effects: [1, 2]
+    - id: AC-03
+      description: Fresh seed insertion skips a pre-existing active manual row for the same tool_name and locale.
+      steps: [3]
+      expected_results: [3]
+      forbidden_side_effects: [1, 2]
+  risk_type: DEPLOYMENT
+  risk: A missing or duplicated seed, or a seed insert that clobbers manual text, silently breaks built-in localization or erases user edits on upgrade.
+  condition:
+    - Minimal production-shaped nexent schema in isolated PostgreSQL, executing the actual migration SQL.
+  metrics:
+    - Migration exit status, seed row count and per-tool locale coverage, active-row multiplicity and row xmin before/after replay, manual-row values after seeding.
+  thresholds:
+    - Zero migration failures, missing seeds, duplicate active rows, unchanged-row rewrites or manual-value drift.
+  recovery_expectations:
+    - Stop and remove only each uniquely named fixture container in finally, including on assertion failure.
