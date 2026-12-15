@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from contracts.errors.exceptions import ValidationError
 
+from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
 from infrastructure.rdb.agent_tool_records import (
     read_agent_tools,
     read_tool_definitions,
@@ -23,13 +24,12 @@ def merge_runtime_tool_records(
         if tool.get("tool_id") is not None
     }
 
-    dependencies: dict[int, list[tuple[str, dict]]] = {}
+    dependencies: dict[int, list[tuple[str, dict, dict, set]]] = {}
     for skill_instance, skill in bound_skill_pairs:
         if not skill:
             continue
-        effective_config = dict(skill.get("config_values") or {})
-        if not use_snapshot_definitions:
-            effective_config.update(skill_instance.get("config_values") or {})
+        defaults = skill.get("config_values") or {}
+        instance = {} if use_snapshot_definitions else skill_instance.get("config_values") or {}
         skill_name = skill.get("name") or str(skill.get("skill_id"))
         for tool_id in skill.get("tool_ids") or []:
             if tool_id in explicit_tool_ids:
@@ -45,16 +45,9 @@ def merge_runtime_tool_records(
             runtime_parameter_names = {
                 param.get("name") for param in runtime_definition.get("params") or []
             }
-            config = {
-                name: value for name, value in effective_config.items()
-                if not use_snapshot_definitions or name in runtime_parameter_names
-            }
-            dependencies.setdefault(tool_id, []).append((skill_name, config))
+            dependencies.setdefault(tool_id, []).append((skill_name, defaults, instance, runtime_parameter_names))
 
-    dependency_values = {
-        tool_id: merge_skill_tool_parameters(tool_id, contributions) for tool_id, contributions in dependencies.items()
-    }
-    implicit_tool_ids = set(dependency_values)
+    implicit_tool_ids = set(dependencies)
     if not implicit_tool_ids:
         return explicit_tools
 
@@ -73,7 +66,21 @@ def merge_runtime_tool_records(
             raise ValidationError(
                 f"Enabled skills require unavailable tool '{tool.get('name') or tool_id}'."
             )
-        configured_values = dependency_values[tool_id]
+        canonical = knowledge_tool_name(tool.get("name"), tool.get("class_name")) if tool.get("source") == "local" else None
+        contributions = []
+        for skill_name, defaults, instance, parameter_names in dependencies[tool_id]:
+            try:
+                config = {
+                    **storage_knowledge_params(canonical, defaults),
+                    **storage_knowledge_params(canonical, instance),
+                }
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from exc
+            contributions.append((skill_name, {
+                name: value for name, value in config.items()
+                if not use_snapshot_definitions or name in parameter_names
+            }))
+        configured_values = merge_skill_tool_parameters(tool_id, contributions)
         for param in tool.get("params") or []:
             param_name = param.get("name")
             if param_name in configured_values:

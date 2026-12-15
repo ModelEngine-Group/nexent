@@ -14,6 +14,8 @@ import {
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Input, InputNumber, Tag, Form, Select, Skeleton, App } from "antd";
+import { canonicalKnowledgeToolParams } from "@/lib/managedKnowledgeTools";
+
 import type { FormInstance } from "antd";
 
 // Delay setFieldValue to the next microtask so the form is guaranteed to be mounted.
@@ -233,11 +235,16 @@ export default function ToolConfigModal({
   onSave,
   onSaveTool,
   tool,
-  initialParams,
+  initialParams: rawInitialParams,
   selectedTool,
   currentAgentId,
   localOnly = false,
 }: ToolConfigModalProps) {
+  const semanticToolName = tool?.origin_name || tool?.name;
+  const initialParams = useMemo(
+    () => canonicalKnowledgeToolParams(rawInitialParams, semanticToolName),
+    [rawInitialParams, semanticToolName]
+  );
   const [currentParams, setCurrentParams] = useState<ToolParam[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const { t } = useTranslation("common");
@@ -350,8 +357,8 @@ export default function ToolConfigModal({
 
   // Check if current tool requires knowledge base selection (must be declared before toolKbType)
   const toolRequiresKbSelection = useMemo(() => {
-    return TOOLS_REQUIRING_KB_SELECTION.includes(tool?.name);
-  }, [tool?.name]);
+    return TOOLS_REQUIRING_KB_SELECTION.includes(semanticToolName);
+  }, [semanticToolName]);
 
   // Get tool type for knowledge base selection
   const toolKbType = useMemo(():
@@ -365,7 +372,7 @@ export default function ToolConfigModal({
     | "ind_aidp_search"
     | null => {
     if (!toolRequiresKbSelection) return null;
-    const name = tool?.name;
+    const name = semanticToolName;
     if (name === "dify_search") return "dify_search";
     if (name === "datamate_search") return "datamate_search";
     if (name === "idata_search") return "idata_search";
@@ -374,7 +381,7 @@ export default function ToolConfigModal({
     if (name === "aidp_search") return "aidp_search";
     if (name === "ind_aidp_search") return "ind_aidp_search";
     return "knowledge_base_search";
-  }, [tool?.name, toolRequiresKbSelection]);
+  }, [semanticToolName, toolRequiresKbSelection]);
 
   const isKnowledgeBaseSearchTool = toolKbType === "knowledge_base_search";
 
@@ -405,16 +412,11 @@ export default function ToolConfigModal({
     prevIsOpenRef.current = isOpen;
     isUserConfirmedKbRef.current = false;
     hasRestoredFromConfigRef.current = false;
-    if (
-      isOpen &&
-      (toolKbType === "aidp_search" ||
-        toolKbType === "ind_aidp_search" ||
-        isKnowledgeBaseSearchTool)
-    ) {
+    if (isOpen && toolRequiresKbSelection) {
       setTestPanelKbIds([]);
       setTestPanelKbDisplayNames([]);
     }
-  }, [isOpen, toolKbType]);
+  }, [isOpen, toolRequiresKbSelection, toolKbType]);
 
   // Haotian configuration state
   const [haotianConfig, setHaotianConfig] = useState<{
@@ -681,15 +683,10 @@ export default function ToolConfigModal({
   // We depend on selectedKbIds to catch the case where KBs are loaded before selectedKbIds is initialized.
   useEffect(() => {
     if (!isOpen) return;
-    if (
-      toolKbType !== "aidp_search" &&
-      toolKbType !== "ind_aidp_search" &&
-      !isKnowledgeBaseSearchTool
-    )
-      return;
+    if (!toolRequiresKbSelection) return;
     if (isUserConfirmedKbRef.current) return;
     if (hasRestoredFromConfigRef.current) return;
-    if (selectedKbIds.length === 0 || knowledgeBases.length === 0) return;
+    if (selectedKbIds.length === 0) return;
     hasRestoredFromConfigRef.current = true;
     const displayNames = selectedKbIds.map((id) => {
       const kb = knowledgeBases.find(
@@ -699,7 +696,7 @@ export default function ToolConfigModal({
     });
     setTestPanelKbIds(selectedKbIds);
     setTestPanelKbDisplayNames(displayNames);
-  }, [isOpen, selectedKbIds, knowledgeBases]);
+  }, [isOpen, selectedKbIds, knowledgeBases, toolRequiresKbSelection]);
 
   // Handle config change: clear knowledge base selection and refetch
   // Uses shared hook for both Dify and DataMate tools
@@ -711,12 +708,9 @@ export default function ToolConfigModal({
     setSelectedKbIds([]);
     setSelectedKbDisplayNames([]);
 
-    // Clear form value for knowledge base field (index_names or dataset_ids)
+    // Clear form value for knowledge base field (index_names or index_names)
     const kbFieldIndex = currentParams.findIndex(
-      (p) =>
-        p.name === "index_names" ||
-        p.name === "dataset_ids" ||
-        p.name === "kds_list"
+      (p) => p.name === "index_names"
     );
     if (kbFieldIndex >= 0) {
       form.setFieldValue(`param_${kbFieldIndex}`, []);
@@ -794,7 +788,7 @@ export default function ToolConfigModal({
       }
 
       // If prevKnowledgeSpaceIdRef is empty, this is likely the initial load
-      // Don't clear dataset_ids on initial load, only when space ID actually changes
+      // Don't clear index_names on initial load, only when space ID actually changes
       if (prevKnowledgeSpaceIdRef.current === "") {
         // This is initial load, just update the ref without clearing
         prevKnowledgeSpaceIdRef.current = idataConfig.knowledgeSpaceId;
@@ -808,9 +802,9 @@ export default function ToolConfigModal({
       setSelectedKbIds([]);
       setSelectedKbDisplayNames([]);
 
-      // Clear form value for dataset_ids field
+      // Clear form value for index_names field
       const kbFieldIndex = currentParams.findIndex(
-        (p) => p.name === "dataset_ids"
+        (p) => p.name === "index_names"
       );
       if (kbFieldIndex >= 0) {
         form.setFieldValue(`param_${kbFieldIndex}`, []);
@@ -846,7 +840,7 @@ export default function ToolConfigModal({
       prevKnowledgeSpaceIdRef.current = "";
     } else if (isOpen && toolKbType === "idata_search") {
       // Initialize ref with current knowledgeSpaceId when modal opens
-      // This prevents clearing dataset_ids on initial load
+      // This prevents clearing index_names on initial load
       if (idataConfig.knowledgeSpaceId) {
         prevKnowledgeSpaceIdRef.current = idataConfig.knowledgeSpaceId;
       }
@@ -914,13 +908,8 @@ export default function ToolConfigModal({
       });
       form.setFieldsValue(formValues);
 
-      // Parse initial index_names/dataset_ids value for knowledge base selection
-      const kbParam = paramsWithRerank.find(
-        (p) =>
-          p.name === "index_names" ||
-          p.name === "dataset_ids" ||
-          p.name === "kds_list"
-      );
+      // Parse initial index_names value for knowledge base selection
+      const kbParam = paramsWithRerank.find((p) => p.name === "index_names");
       if (kbParam?.value) {
         let ids: string[] = [];
         if (Array.isArray(kbParam.value)) {
@@ -978,13 +967,8 @@ export default function ToolConfigModal({
       form.setFieldsValue(formValues);
     }
 
-    // Parse initial index_names/dataset_ids value for knowledge base selection
-    const kbParam = initialParams.find(
-      (p) =>
-        p.name === "index_names" ||
-        p.name === "dataset_ids" ||
-        p.name === "kds_list"
-    );
+    // Parse initial index_names value for knowledge base selection
+    const kbParam = initialParams.find((p) => p.name === "index_names");
     if (kbParam?.value) {
       let ids: string[] = [];
       if (Array.isArray(kbParam.value)) {
@@ -1122,15 +1106,10 @@ export default function ToolConfigModal({
     });
     form.setFieldsValue(formValues);
 
-    // Parse initial index_names/dataset_ids value for knowledge base selection
+    // Parse initial index_names value for knowledge base selection
     if (toolRequiresKbSelection) {
-      // Support both index_names and dataset_ids
-      const kbParam = initialParams.find(
-        (p) =>
-          p.name === "index_names" ||
-          p.name === "dataset_ids" ||
-          p.name === "kds_list"
-      );
+      // Support both index_names and index_names
+      const kbParam = initialParams.find((p) => p.name === "index_names");
       if (kbParam?.value) {
         let ids: string[] = [];
         // Value can be an array or a JSON string
@@ -1216,18 +1195,14 @@ export default function ToolConfigModal({
           setTestPanelKbIds(validKbIds);
           setTestPanelKbDisplayNames(displayNames);
           const fieldIndex = currentParams.findIndex(
-            (p) =>
-              p.name ===
-              (isKnowledgeBaseSearchTool ? "index_names" : "kds_list")
+            (p) => p.name === "index_names"
           );
           if (fieldIndex !== -1) {
             form.setFieldValue(`param_${fieldIndex}`, validKbIds);
           }
           setCurrentParams((prevParams) => {
             const prevFieldIndex = prevParams.findIndex(
-              (p) =>
-                p.name ===
-                (isKnowledgeBaseSearchTool ? "index_names" : "kds_list")
+              (p) => p.name === "index_names"
             );
             if (prevFieldIndex === -1) return prevParams;
             const updatedParams = [...prevParams];
@@ -1263,14 +1238,9 @@ export default function ToolConfigModal({
       selectedKbIds.length === 0 &&
       initialParams.length > 0
     ) {
-      // Parse initial index_names/dataset_ids value for knowledge base selection
+      // Parse initial index_names value for knowledge base selection
       if (toolRequiresKbSelection) {
-        const kbParam = initialParams.find(
-          (p) =>
-            p.name === "index_names" ||
-            p.name === "dataset_ids" ||
-            p.name === "kds_list"
-        );
+        const kbParam = initialParams.find((p) => p.name === "index_names");
         if (kbParam?.value) {
           let ids: string[] = [];
           if (Array.isArray(kbParam.value)) {
@@ -1440,8 +1410,8 @@ export default function ToolConfigModal({
 
   // Detect required fields that are still empty so the save/test buttons stay
   // disabled until they are filled in. Uses currentParams.value instead of
-  // formValues because the KB selector fields (index_names/dataset_ids/
-  // kds_list) have no Form.Item name and are not tracked by useWatch.
+  // formValues because the KB selector fields (index_names/
+  // index_names) have no Form.Item name and are not tracked by useWatch.
   const hasEmptyRequired = useMemo(() => {
     return currentParams.some((param) => {
       if (!param.required) return false;
@@ -1463,11 +1433,7 @@ export default function ToolConfigModal({
         if (!isNaN(index) && newParams[index]) {
           const paramName = newParams[index].name;
           // Skip knowledge base selector field (controlled by handleHaotianKbConfirm)
-          if (
-            paramName === "index_names" ||
-            paramName === "dataset_ids" ||
-            paramName === "kds_list"
-          ) {
+          if (paramName === "index_names") {
             return;
           }
           newParams[index] = { ...newParams[index], value };
@@ -1489,8 +1455,10 @@ export default function ToolConfigModal({
   );
   const toolParamLabel = (name: string) =>
     isAidpTool(tool?.name) &&
-    ["server_url", "api_key", "tenant_id", "kds_list"].includes(name)
-      ? t(`aidpRetrieval.toolParams.${name}`)
+    ["server_url", "api_key", "tenant_id", "index_names"].includes(name)
+      ? t(
+          `aidpRetrieval.toolParams.${name === "index_names" ? "kds_list" : name}`
+        )
       : name;
 
   const applyAidpPatch = (patch: Record<string, unknown>) => {
@@ -1525,7 +1493,7 @@ export default function ToolConfigModal({
 
       await form.validateFields();
 
-      // Check if knowledge base selector has valid selection (for index_names/dataset_ids fields)
+      // Check if knowledge base selector has valid selection (for index_names fields)
       // Since these fields use custom UI without form control, we need manual validation
       if (
         toolRequiresKbSelection &&
@@ -1533,11 +1501,7 @@ export default function ToolConfigModal({
         selectedKbIds.length === 0
       ) {
         const kbParam = currentParams.find(
-          (p) =>
-            p.required &&
-            (p.name === "index_names" ||
-              p.name === "dataset_ids" ||
-              p.name === "kds_list")
+          (p) => p.required && p.name === "index_names"
         );
         if (kbParam) {
           message.error(t("toolConfig.validation.selectKb"));
@@ -1638,23 +1602,13 @@ export default function ToolConfigModal({
     onCancel();
   };
 
-  // Open knowledge base selector
-  // fromTestPanel: true if called from test panel (for aidp_search and knowledge_base_search)
-  const openKbSelector = (paramIndex: number, fromTestPanel?: boolean) => {
-    // For aidp_search and knowledge_base_search, track whether opening from test panel
-    if (
-      toolKbType === "aidp_search" ||
-      toolKbType === "ind_aidp_search" ||
-      isKnowledgeBaseSearchTool
-    ) {
-      setIsTestPanelKbSelection(fromTestPanel === true);
-    }
+  const [isTestPanelKbSelection, setIsTestPanelKbSelection] = useState(false);
+
+  const openKbSelector = (paramIndex: number, fromTestPanel = false) => {
+    setIsTestPanelKbSelection(fromTestPanel);
     setCurrentKbParamIndex(paramIndex);
     setKbSelectorVisible(true);
   };
-
-  // Track if KB selection is from test panel (for aidp_search)
-  const [isTestPanelKbSelection, setIsTestPanelKbSelection] = useState(false);
 
   // Handle test panel KB selection for aidp_search (only updates test panel state, not config's selectedKbIds)
   const handleTestPanelKbSelect = (ids: string[], displayNames: string[]) => {
@@ -1670,10 +1624,10 @@ export default function ToolConfigModal({
     );
     setTestPanelKbIds(newIds);
     setTestPanelKbDisplayNames(newDisplayNames);
-    // Note: do NOT update currentParams here - test panel kds_list is independent from config
+    // Note: do NOT update currentParams here - test panel index_names is independent from config
   };
 
-  // Sync kds_list from manual JSON back to testPanelKbIds when switching mode.
+  // Sync index_names from manual JSON back to testPanelKbIds when switching mode.
   const handleTestPanelKbIdsChange = (
     ids: string[],
     _displayNames: string[]
@@ -1699,26 +1653,14 @@ export default function ToolConfigModal({
     setSelectedKbDisplayNames(displayNames);
     setHasSubmitted(false);
 
-    // Sync to testPanelKbIds for aidp_search and knowledge_base_search
-    if (
-      toolKbType === "aidp_search" ||
-      toolKbType === "ind_aidp_search" ||
-      isKnowledgeBaseSearchTool
-    ) {
-      setTestPanelKbIds(ids);
-      setTestPanelKbDisplayNames(displayNames);
-    }
+    setTestPanelKbIds(ids);
+    setTestPanelKbDisplayNames(displayNames);
 
     // Update currentParams - find the KB param index by name if currentKbParamIndex is null
     const kbParamIndex =
       currentKbParamIndex !== null
         ? currentKbParamIndex
-        : currentParams.findIndex(
-            (p) =>
-              p.name === "index_names" ||
-              p.name === "dataset_ids" ||
-              p.name === "kds_list"
-          );
+        : currentParams.findIndex((p) => p.name === "index_names");
     if (kbParamIndex >= 0) {
       const param = currentParams[kbParamIndex];
       if (param) {
@@ -1726,7 +1668,7 @@ export default function ToolConfigModal({
         // Update form field synchronously to ensure renderKbSelectorInput sees the new value
         form.setFieldValue(formFieldName, ids);
 
-        // Also update currentParams directly since Form.Item has no name for index_names/dataset_ids
+        // Also update currentParams directly since Form.Item has no name for index_names
         const updatedParams = [...currentParams];
         updatedParams[kbParamIndex] = {
           ...updatedParams[kbParamIndex],
@@ -1740,84 +1682,27 @@ export default function ToolConfigModal({
     setCurrentKbParamIndex(null);
   };
 
-  // Handle knowledge base selection confirm (Dify)
-  const handleKbConfirm = (selectedKnowledgeBases: KnowledgeBase[]) => {
-    const ids = selectedKnowledgeBases.map((kb) => kb.id);
-    const displayNames = selectedKnowledgeBases.map((kb) =>
-      getKbDisplayName(kb)
-    );
-
+  const confirmScope = (ids: string[], displayNames: string[]) => {
     if (isTestPanelKbSelection) {
-      // From test panel: only update test panel state
-      // Note: do NOT update currentParams - test panel KB is independent from config
-      setTestPanelKbIds(ids);
-      setTestPanelKbDisplayNames(displayNames);
+      handleTestPanelKbSelect(ids, displayNames);
       setIsTestPanelKbSelection(false);
       setKbSelectorVisible(false);
       setCurrentKbParamIndex(null);
     } else {
-      // From config panel: update selectedKbIds and sync to testPanelKbIds
       applyKbConfirm(ids, displayNames);
     }
   };
 
-  const handleHaotianKbConfirm = (payload: {
+  const handleKbConfirm = (selected: KnowledgeBase[]) =>
+    confirmScope(
+      selected.map((kb) => String(kb.id)),
+      selected.map((kb) => getKbDisplayName(kb))
+    );
+
+  const handleDatasetKbConfirm = (payload: {
     datasetIds: string[];
     displayNames: string[];
-  }) => {
-    applyKbConfirm(payload.datasetIds || [], payload.displayNames || []);
-  };
-
-  const handleAidpKbConfirm = (payload: {
-    datasetIds: string[];
-    displayNames: string[];
-  }) => {
-    const ids = payload.datasetIds || [];
-    const displayNames = payload.displayNames || [];
-
-    if (isTestPanelKbSelection) {
-      // From test panel: only update test panel state
-      // Note: do NOT update currentParams - test panel kds_list is independent from config
-      setTestPanelKbIds(ids);
-      setTestPanelKbDisplayNames(displayNames);
-      setIsTestPanelKbSelection(false);
-      setKbSelectorVisible(false);
-      setCurrentKbParamIndex(null);
-    } else {
-      // From config panel: update selectedKbIds and sync to testPanelKbIds
-      // Mark that KBs came from user confirmation, so restore effect won't override
-      isUserConfirmedKbRef.current = true;
-      setSelectedKbIds(ids);
-      setSelectedKbDisplayNames(displayNames);
-      setTestPanelKbIds(ids);
-      setTestPanelKbDisplayNames(displayNames);
-      setHasSubmitted(false);
-      setKbSelectorVisible(false);
-      setCurrentKbParamIndex(null);
-
-      // Update currentParams for kds_list using functional update to avoid stale closure
-      setCurrentParams((prevParams) => {
-        const kdsListFieldIndex = prevParams.findIndex(
-          (p) => p.name === "kds_list"
-        );
-        if (kdsListFieldIndex === -1) return prevParams;
-        const updatedParams = [...prevParams];
-        updatedParams[kdsListFieldIndex] = {
-          ...updatedParams[kdsListFieldIndex],
-          value: ids,
-        };
-        return updatedParams;
-      });
-
-      // Update form field synchronously to ensure renderKbSelectorInput sees the new value
-      const kdsListFieldIndex = currentParams.findIndex(
-        (p) => p.name === "kds_list"
-      );
-      if (kdsListFieldIndex !== -1) {
-        form.setFieldValue(`param_${kdsListFieldIndex}`, ids);
-      }
-    }
-  };
+  }) => confirmScope(payload.datasetIds || [], payload.displayNames || []);
 
   // Page provider for the independent AIDP knowledge-base selector. The
   // independent endpoint exposes no server-side pagination, so slice the
@@ -2464,14 +2349,12 @@ export default function ToolConfigModal({
                     });
                   }
 
-                  // Add custom validator for knowledge base selector fields (index_names/dataset_ids)
+                  // Add custom validator for knowledge base selector fields (index_names)
                   // Since these fields use custom display without form control, we need custom validation
                   if (
                     toolRequiresKbSelection &&
                     toolKbType !== "aidp_search" &&
-                    (param.name === "index_names" ||
-                      param.name === "dataset_ids" ||
-                      param.name === "kds_list")
+                    param.name === "index_names"
                   ) {
                     rules.push({
                       validator: async () => {
@@ -2568,10 +2451,7 @@ export default function ToolConfigModal({
                         />
                       }
                       name={
-                        toolRequiresKbSelection &&
-                        (param.name === "index_names" ||
-                          param.name === "dataset_ids" ||
-                          param.name === "kds_list")
+                        toolRequiresKbSelection && param.name === "index_names"
                           ? undefined
                           : fieldName
                       }
@@ -2579,10 +2459,7 @@ export default function ToolConfigModal({
                       style={{ marginBottom: 16 }}
                     >
                       {/* For KB selector, use custom display (Form.Item doesn't control value) */}
-                      {toolRequiresKbSelection &&
-                      (param.name === "index_names" ||
-                        param.name === "dataset_ids" ||
-                        param.name === "kds_list")
+                      {toolRequiresKbSelection && param.name === "index_names"
                         ? renderKbSelectorInput(param, index)
                         : renderParamInput(param, index)}
                     </Form.Item>
@@ -2639,64 +2516,7 @@ export default function ToolConfigModal({
             kbLoading={kbLoading}
             selectedKbIds={selectedKbIds}
             selectedKbDisplayNames={selectedKbDisplayNames}
-            onOpenKbSelector={(paramIndex) => {
-              // For aidp_search and knowledge_base_search, mark that KB selection is from test panel
-              if (
-                toolKbType === "aidp_search" ||
-                toolKbType === "ind_aidp_search" ||
-                isKnowledgeBaseSearchTool
-              ) {
-                setIsTestPanelKbSelection(true);
-              }
-              // paramIndex === -1 means the call originates from the test
-              // panel's KbSelectorDisplay, which doesn't know which slot in
-              // currentParams holds the KB parameter. Resolve the real
-              // index here so the KB selection updates the correct param
-              // (and only the KB param) instead of overwriting param_0
-              // (top_k for knowledge_base_search).
-              const kbParamIndex =
-                paramIndex === -1
-                  ? currentParams.findIndex(
-                      (p) =>
-                        p.name === "index_names" ||
-                        p.name === "dataset_ids" ||
-                        p.name === "kds_list"
-                    )
-                  : paramIndex;
-              openKbSelector(kbParamIndex >= 0 ? kbParamIndex : 0, true);
-            }}
-            onKbSelectionChange={(ids, displayNames) => {
-              // For aidp_search and knowledge_base_search, this is handled by onTestPanelKbSelect
-              if (
-                toolKbType !== "aidp_search" &&
-                toolKbType !== "ind_aidp_search" &&
-                !isKnowledgeBaseSearchTool
-              ) {
-                setSelectedKbIds(ids);
-                setSelectedKbDisplayNames(displayNames);
-              }
-            }}
-            onRemoveKb={(index, paramIndex) => {
-              if (paramIndex === -1) {
-                // Called from test panel - for aidp_search and knowledge_base_search, this is handled by onTestPanelKbRemove
-                if (
-                  toolKbType !== "aidp_search" &&
-                  toolKbType !== "ind_aidp_search" &&
-                  !isKnowledgeBaseSearchTool
-                ) {
-                  const newIds = selectedKbIds.filter((_, i) => i !== index);
-                  const newDisplayNames = selectedKbDisplayNames.filter(
-                    (_, i) => i !== index
-                  );
-                  setSelectedKbIds(newIds);
-                  setSelectedKbDisplayNames(newDisplayNames);
-                }
-              } else {
-                // Called from config panel
-                removeKbFromSelection(index, paramIndex);
-              }
-            }}
-            onTestPanelKbSelect={handleTestPanelKbSelect}
+            onOpenKbSelector={(paramIndex) => openKbSelector(paramIndex, true)}
             onTestPanelKbRemove={handleTestPanelKbRemove}
             onTestPanelKbIdsChange={handleTestPanelKbIdsChange}
             testPanelKbIds={testPanelKbIds}
@@ -2713,8 +2533,10 @@ export default function ToolConfigModal({
         <HaotianKnowledgeSelectorModal
           isOpen={kbSelectorVisible}
           onClose={() => setKbSelectorVisible(false)}
-          onConfirm={handleHaotianKbConfirm}
-          selectedDatasetIds={selectedKbIds}
+          onConfirm={handleDatasetKbConfirm}
+          selectedDatasetIds={
+            isTestPanelKbSelection ? testPanelKbIds : selectedKbIds
+          }
           knowledgeSets={haotianKnowledgeSets}
           isLoading={haotianSetsLoading}
         />
@@ -2722,7 +2544,7 @@ export default function ToolConfigModal({
         <AidpKnowledgeSelectorModal
           isOpen={kbSelectorVisible}
           onClose={() => setKbSelectorVisible(false)}
-          onConfirm={handleAidpKbConfirm}
+          onConfirm={handleDatasetKbConfirm}
           selectedDatasetIds={
             isTestPanelKbSelection ? testPanelKbIds : selectedKbIds
           }

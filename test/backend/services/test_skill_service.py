@@ -150,6 +150,7 @@ nexent_skills_mock.SkillLoader = MockSkillLoader
 
 # Mock nexent.core.utils.observer for MessageObserver
 nexent_core_utils_mock = types.ModuleType('nexent.core.utils')
+nexent_core_utils_mock.__path__ = [str(Path(__file__).resolve().parents[3] / "sdk/nexent/core/utils")]
 nexent_core_utils_observer_mock = types.ModuleType('nexent.core.utils.observer')
 
 class MockMessageObserver:

@@ -243,6 +243,12 @@ class TestBuildDownloadUrl:
         url = idata_tool._build_download_url("", "kb1")
         assert url == ""
 
+    def test_build_download_url_uses_only_an_unambiguous_searched_id(self, idata_tool):
+        assert idata_tool._build_download_url("doc1", "") == ""
+        url = idata_tool._build_download_url("doc1", "", ["kb2"])
+        assert "knowledgeBaseId=kb2" in url
+        assert idata_tool._build_download_url("doc1", "kb1", ["kb2"]) == ""
+
     def test_build_download_url_no_dataset_ids(self, mock_observer: MessageObserver):
         """Test download URL building when dataset_ids is empty"""
         with patch("sdk.nexent.core.tools.idata_search_tool.http_client_manager") as mock_manager:

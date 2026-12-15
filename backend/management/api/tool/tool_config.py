@@ -38,6 +38,7 @@ logger = logging.getLogger("tool_config_app")
 async def list_tools_api(
     authorization: Optional[str] = Header(None),
     labels: Optional[str] = Query(None, description="Comma-separated label strings to filter tools (OR match)"),
+    schema_version: Optional[int] = Query(None),
 ):
     """
     List all system tools from PG dataset, optionally filtered by labels.
@@ -45,7 +46,8 @@ async def list_tools_api(
     try:
         _, tenant_id = get_current_user_id(authorization)
         label_list = [lbl.strip() for lbl in labels.split(",") if lbl.strip()] if labels else None
-        return await list_all_tools(tenant_id=tenant_id, labels=label_list)
+        options = {"canonical_schema": True} if schema_version == 2 else {}
+        return await list_all_tools(tenant_id=tenant_id, labels=label_list, **options)
     except TokenExpiredError as e:
         logging.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
@@ -57,7 +59,11 @@ async def list_tools_api(
 
 
 @router.post("/search")
-async def search_tool_info_api(request: ToolInstanceSearchRequest, authorization: Optional[str] = Header(None)):
+async def search_tool_info_api(
+    request: ToolInstanceSearchRequest,
+    authorization: Optional[str] = Header(None),
+    schema_version: Optional[int] = Query(None),
+):
     try:
         user_id, tenant_id = get_current_user_id(authorization)
         return await run_blocking(
@@ -69,6 +75,7 @@ async def search_tool_info_api(request: ToolInstanceSearchRequest, authorization
             user_id,
             lane="control-io",
             owner="management.api.tool.tool_config",
+            **({"canonical_schema": True} if schema_version == 2 else {}),
         )
     except (HTTPException, AppException):
         raise
@@ -154,10 +161,13 @@ async def scan_and_update_tool(authorization: Optional[str] = Header(None)):
 
 
 @router.get("/load_config/{tool_id}")
-async def load_last_tool_config(tool_id: int, authorization: Optional[str] = Header(None)):
+async def load_last_tool_config(
+    tool_id: int, authorization: Optional[str] = Header(None), schema_version: Optional[int] = Query(None),
+):
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        tool_params = load_last_tool_config_impl(tool_id, tenant_id, user_id)
+        options = {"canonical_schema": True} if schema_version == 2 else {}
+        tool_params = load_last_tool_config_impl(tool_id, tenant_id, user_id, **options)
         return JSONResponse(status_code=HTTPStatus.OK, content={"message": tool_params, "status": "success"})
     except ValueError:
         logger.error(f"Tool configuration not found for tool ID: {tool_id}")
@@ -178,6 +188,8 @@ async def validate_tool(request: ToolValidateRequest, authorization: Optional[st
         result = await validate_tool_impl(request, tenant_id, user_id)
 
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
+    except ValidationError as exc:
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc)) from exc
     except MCPConnectionError as e:
         logger.error(f"MCP connection failed: {e}")
         raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=str(e))

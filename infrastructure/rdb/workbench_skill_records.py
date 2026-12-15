@@ -8,6 +8,7 @@ from sqlalchemy import select, text, tuple_
 from sqlalchemy.orm import aliased
 
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
 from infrastructure.rdb.account_access import (
     get_user_role_by_tenant,
     query_group_ids_by_user_in_tenant,
@@ -135,6 +136,7 @@ def resolve_workbench_skill_rows(
                 "config": resolve_skill_config(
                     skill.config_schemas or [], skill.config_values or {},
                     published.get(skill_id, {}), mounts.get(skill_id, {}),
+                    skill_name=names[skill_id] if skill.source == "official" else None,
                 ),
                 "tool_ids": sorted(dependencies[skill_id]),
             }
@@ -172,8 +174,10 @@ def read_workbench_derived_tools(
         contributors = contributions[tool_id]
         params = row["params"] or []
         declared = {param["name"] for param in params}
+        name = knowledge_tool_name(row["name"], row["class_name"]) if row["source"] == "local" else None
         values = merge_skill_tool_parameters(tool_id, [
-            (skill["name"], {name: value for name, value in skill["config"].items() if name in declared})
+            (skill["name"], {key: value for key, value in storage_knowledge_params(name, skill["config"]).items()
+                             if key in declared})
             for skill in contributors
         ])
         tools.append({

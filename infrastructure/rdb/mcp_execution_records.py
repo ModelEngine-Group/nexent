@@ -25,6 +25,7 @@ from infrastructure.rdb.skill_execution_records import (
     SkillToolRelation,
     bound_skill_predicates,
 )
+from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
 from infrastructure.skill_execution import merge_skill_tool_parameters
 
 _MCP_NAME_DOC = "MCP name"
@@ -196,11 +197,13 @@ def read_skill_derived_tools(
     tools = []
     for tool_id, group in groupby(rows, key=lambda row: row["tool_id"]):
         sources = {row["skill_instance_id"]: row for row in group}
-        values = merge_skill_tool_parameters(tool_id, [
-            (row["skill_name"], {**(row["defaults"] or {}), **(row["overrides"] or {})})
-            for row in sources.values()
-        ])
         row = next(iter(sources.values()))
+        name = knowledge_tool_name(row["name"], row["class_name"]) if source == "local" else None
+        values = merge_skill_tool_parameters(tool_id, [
+            (item["skill_name"], {**storage_knowledge_params(name, item["defaults"] or {}),
+                                  **storage_knowledge_params(name, item["overrides"] or {})})
+            for item in sources.values()
+        ])
         params = [
             {**param, "default": values[param["name"]]} if param["name"] in values else param
             for param in (row["params"] or [])

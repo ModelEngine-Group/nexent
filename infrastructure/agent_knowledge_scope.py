@@ -256,7 +256,10 @@ def _merge_tool_params(
         agent_payload = agents.setdefault(agent_name, {"tools": {}})
         tools = agent_payload.setdefault("tools", {})
         for tool_name, params in tool_overrides.items():
-            tools.setdefault(tool_name, {}).update(params)
+            existing = tools.setdefault(tool_name, {})
+            if AIDP_RANGE_PARAM in params:
+                existing.pop(LOCAL_RANGE_PARAM, None)
+            existing.update(params)
     return ToolParamsRequest.model_validate(payload)
 
 

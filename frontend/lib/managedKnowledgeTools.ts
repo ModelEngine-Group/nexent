@@ -1,4 +1,49 @@
-import type { Tool } from "@/types/agentConfig";
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import type { Tool, ToolParam } from "@/types/agentConfig";
+
+export const KNOWLEDGE_SEARCH_TOOL_NAMES = new Set([
+  "knowledge_base_search",
+  "datamate_search",
+  "dify_search",
+  "idata_search",
+  "haotian_search",
+  "ragflow_search",
+  "aidp_search",
+  "ind_aidp_search",
+]);
+
+export const KNOWLEDGE_SCOPE_FIELDS = new Set([
+  "index_names",
+  "dataset_ids",
+  "kds_list",
+]);
+
+export function knowledgeScopeParam<T extends { name: string }>(params: T[]) {
+  return (
+    params.find(({ name }) => name === "index_names") ??
+    params.find(({ name }) => KNOWLEDGE_SCOPE_FIELDS.has(name))
+  );
+}
+
+export function canonicalKnowledgeToolParams(
+  params: ToolParam[],
+  toolName?: string
+): ToolParam[] {
+  if (!toolName || !KNOWLEDGE_SEARCH_TOOL_NAMES.has(toolName)) return params;
+  const editableParams =
+    toolName === "ind_aidp_search"
+      ? params.filter(({ name }) => name !== "kwargs")
+      : params;
+  const field = knowledgeScopeParam(editableParams);
+  if (!field) return editableParams;
+  return editableParams.flatMap((param) => {
+    if (param === field) {
+      return [{ ...param, name: "index_names", type: "array" }];
+    }
+    return KNOWLEDGE_SCOPE_FIELDS.has(param.name) ? [] : [param];
+  });
+}
 
 export const MANAGED_KNOWLEDGE_TOOL_NAMES = [
   "knowledge_base_search",

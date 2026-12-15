@@ -331,7 +331,8 @@ export const InstalledResourceBindingCard: FC<{
     const ref = candidateRef(item);
     if (
       item.resource.candidate.resource_type === "skill" &&
-      (!versioned || (item.bindingStatus !== "bound" && item.draftParams.length))
+      (!versioned ||
+        (item.bindingStatus !== "bound" && item.draftParams.length))
     ) {
       setConfiguringRef(ref);
       return;
@@ -406,15 +407,12 @@ export const InstalledResourceBindingCard: FC<{
         canonicalTool
       );
       if (knowledgeName && item.knowledgePreparation) {
-        const range =
-          knowledgeName === "aidp_search" ? "kds_list" : "index_names";
-        if (!(range in savedValues))
-          savedValues[range] =
-            knowledgeName === "aidp_search"
-              ? JSON.stringify(
-                  knowledgeSelectionIds(item.draftParams, knowledgeName)
-                )
-              : knowledgeSelectionIds(item.draftParams, knowledgeName);
+        if (!("index_names" in savedValues) && !("kds_list" in savedValues)) {
+          savedValues.index_names = knowledgeSelectionIds(
+            item.draftParams,
+            knowledgeName
+          );
+        }
       }
       dispatch({
         type: "save_config",
@@ -1111,9 +1109,7 @@ export const InstalledResourceBindingCard: FC<{
                       <div key={resource.candidate_ref}>
                         {unifiedPayload.purpose === "recommend" ? (
                           <div className="px-3 py-2 text-xs">
-                            <p
-                              className="font-medium"
-                            >
+                            <p className="font-medium">
                               {item.resource.candidate.name}{" "}
                               <span className="font-normal text-muted-foreground">
                                 {item.resource.candidate.resource_type ===
@@ -1131,7 +1127,8 @@ export const InstalledResourceBindingCard: FC<{
                             <p className="mt-1 text-muted-foreground">
                               {item.resource.candidate.description}
                             </p>
-                            {item.resource.candidate.resource_type === "skill" &&
+                            {item.resource.candidate.resource_type ===
+                              "skill" &&
                             item.resource.has_config &&
                             item.bindingStatus !== "bound" ? (
                               <Button
@@ -1143,7 +1140,10 @@ export const InstalledResourceBindingCard: FC<{
                                 disabled={isInteractionLocked}
                                 onClick={() => void openResourceConfig(item)}
                               >
-                                {t("nl2agent.resourceBinding.configure", "Configure")}
+                                {t(
+                                  "nl2agent.resourceBinding.configure",
+                                  "Configure"
+                                )}
                               </Button>
                             ) : null}
                           </div>

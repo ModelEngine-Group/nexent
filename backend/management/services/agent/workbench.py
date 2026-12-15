@@ -182,6 +182,7 @@ def _resolve_skill_mounts(
             skill.get("config_values") or {},
             published.get(skill_id, {}),
             runtime_mounts.get(skill_id, {}),
+            skill_name=names[skill_id] if skill.get("source") == "official" else None,
         )
         resolved.append(
             ResolvedSkillMount(

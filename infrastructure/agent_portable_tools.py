@@ -14,6 +14,7 @@ from infrastructure.agent_preparation_analysis import prepare_analysis_tool
 from infrastructure.agent_preparation_knowledge import prepare_knowledge_search
 from infrastructure.agent_preparation_tools import read_runtime_tool_records
 from infrastructure.knowledge_search import MANAGED_KNOWLEDGE_TOOL_CLASSES
+from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
 from infrastructure.local_tool_execution import (
     LOCAL_PARAMETER_OVERRIDES_METADATA, LOCAL_SDK_CLASS_NAMES,
     LOCAL_SEARCH_TUNING_FIELDS, LOCAL_SEARCH_TUNING_METADATA,
@@ -73,7 +74,11 @@ def _merge_tool_params(
         merged_params[param["name"]] = param.get("default")
 
     if override_params:
-        merged_params.update(override_params)
+        canonical = knowledge_tool_name(tool_record.get("name"), tool_record.get("class_name"))
+        try:
+            merged_params.update(storage_knowledge_params(canonical, override_params))
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
 
     # Extra params (e.g., internal access control params) always take precedence
     if extra_params:
@@ -117,7 +122,10 @@ def compile_portable_tool_records(
             grant = authorized_knowledge_tools.get((agent_id, version_no), {}).get(identifier)
             if grant is None:
                 raise ValidationError("Agent knowledge configuration changed while preparing the run")
-            override = {**(override or {}), **grant}
+            try:
+                override = {**(storage_knowledge_params(knowledge_tool_name(name, class_name), override) or {}), **grant}
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from exc
 
         shared_aidp = class_name == "AidpSearchTool"
         independent_aidp = class_name == "IndependentAidpSearchTool"

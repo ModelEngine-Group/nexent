@@ -9,6 +9,7 @@ import {
 
 import { NAME_CHECK_STATUS } from "@/const/agentConfig";
 import { normalizeAidpCapParams } from "@/lib/aidpRetrievalConfig";
+import { canonicalKnowledgeToolParams } from "@/lib/managedKnowledgeTools";
 import { fetchWithAuth, getAuthHeaders } from "@/lib/auth";
 import { convertParamType } from "@/lib/utils";
 import log from "@/lib/logger";
@@ -131,9 +132,12 @@ export const extractParameterNames = (
  */
 export const fetchTools = async () => {
   try {
-    const response = await fetch(API_ENDPOINTS.tool.list, {
-      headers: getAuthHeaders(),
-    });
+    const response = await fetch(
+      `${API_ENDPOINTS.tool.list}?schema_version=2`,
+      {
+        headers: getAuthHeaders(),
+      }
+    );
     if (!response.ok) {
       throw new Error(`Request failed: ${response.status}`);
     }
@@ -169,24 +173,27 @@ export const fetchTools = async () => {
       updated_by_name: tool.updated_by_name || "",
       updated_by_cas_username: tool.updated_by_cas_username,
       inputs: tool.inputs,
-      initParams: tool.params.map((param: any) => {
-        return {
-          name: param.name,
-          type: convertParamType(param.type),
-          required: !param.optional,
-          value: param.default,
-          description: param.description,
-          description_zh: param.description_zh,
-          // Bind Pydantic Field constraints (ge/le/gt/lt/...) so the
-          // config modal can validate non-required numeric params.
-          constraints:
-            param.constraints &&
-            typeof param.constraints === "object" &&
-            Object.keys(param.constraints).length > 0
-              ? param.constraints
-              : undefined,
-        };
-      }),
+      initParams: canonicalKnowledgeToolParams(
+        tool.params.map((param: any) => {
+          return {
+            name: param.name,
+            type: convertParamType(param.type),
+            required: !param.optional,
+            value: param.default,
+            description: param.description,
+            description_zh: param.description_zh,
+            // Bind Pydantic Field constraints (ge/le/gt/lt/...) so the
+            // config modal can validate non-required numeric params.
+            constraints:
+              param.constraints &&
+              typeof param.constraints === "object" &&
+              Object.keys(param.constraints).length > 0
+                ? param.constraints
+                : undefined,
+          };
+        }),
+        tool.source === "local" ? tool.origin_name || tool.name : undefined
+      ),
     }));
 
     return {
@@ -509,7 +516,8 @@ export async function fetchAgentDiscoveryPage(
     page_size: String(pageSize),
   });
   if (search?.trim()) params.set("search", search.trim());
-  for (const agentId of agentIds ?? []) params.append("agent_id", String(agentId));
+  for (const agentId of agentIds ?? [])
+    params.append("agent_id", String(agentId));
   const response = await fetchWithErrorHandling(
     `${API_ENDPOINTS.agent.publishedDiscovery}?${params}`,
     { headers: getAuthHeaders(), signal }
@@ -527,11 +535,17 @@ export async function fetchPublishedAgentForChat(
   signal?: AbortSignal
 ): Promise<Agent | null> {
   try {
-    const response = await fetchWithErrorHandling(API_ENDPOINTS.agent.publishedDetail(agentId), {
-      headers: getAuthHeaders(),
-      signal,
-    });
-    const { group_ids, ...agent }: Omit<PublishedAgent, "group_ids"> & {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.agent.publishedDetail(agentId),
+      {
+        headers: getAuthHeaders(),
+        signal,
+      }
+    );
+    const {
+      group_ids,
+      ...agent
+    }: Omit<PublishedAgent, "group_ids"> & {
       group_ids?: number[];
     } = await response.json();
     return {
@@ -627,14 +641,17 @@ export const updateToolConfig = async (
  */
 export const searchToolConfig = async (toolId: number, agentId: number) => {
   try {
-    const response = await fetch(API_ENDPOINTS.tool.search, {
-      method: "POST",
-      headers: getAuthHeaders(),
-      body: JSON.stringify({
-        tool_id: toolId,
-        agent_id: agentId,
-      }),
-    });
+    const response = await fetch(
+      `${API_ENDPOINTS.tool.search}?schema_version=2`,
+      {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          tool_id: toolId,
+          agent_id: agentId,
+        }),
+      }
+    );
 
     if (!response.ok) {
       throw new Error(`Request failed: ${response.status}`);
@@ -666,10 +683,13 @@ export const searchToolConfig = async (toolId: number, agentId: number) => {
  */
 export const loadLastToolConfig = async (toolId: number) => {
   try {
-    const response = await fetch(API_ENDPOINTS.tool.loadConfig(toolId), {
-      method: "GET",
-      headers: getAuthHeaders(),
-    });
+    const response = await fetch(
+      `${API_ENDPOINTS.tool.loadConfig(toolId)}?schema_version=2`,
+      {
+        method: "GET",
+        headers: getAuthHeaders(),
+      }
+    );
 
     if (!response.ok) {
       throw new Error(`Request failed: ${response.status}`);
@@ -1182,9 +1202,9 @@ export const searchAgentInfo = async (
 
     if (!response.ok) {
       // Keep the HTTP status so callers can distinguish a deleted Agent (404).
-      const error = new Error(
-        `Request failed: ${response.status}`
-      ) as Error & { status?: number };
+      const error = new Error(`Request failed: ${response.status}`) as Error & {
+        status?: number;
+      };
       error.status = response.status;
       throw error;
     }
@@ -1270,22 +1290,27 @@ export const searchAgentInfo = async (
                     })()
                   : [],
               initParams: Array.isArray(params)
-                ? params.map((param: any) => ({
-                    name: param.name,
-                    type: convertParamType(param.type),
-                    required: !param.optional,
-                    value: param.default,
-                    description: param.description,
-                    description_zh: param.description_zh,
-                    // Bind Pydantic Field constraints (ge/le/gt/lt/...) so the
-                    // config modal can validate non-required numeric params.
-                    constraints:
-                      param.constraints &&
-                      typeof param.constraints === "object" &&
-                      Object.keys(param.constraints).length > 0
-                        ? param.constraints
-                        : undefined,
-                  }))
+                ? canonicalKnowledgeToolParams(
+                    params.map((param: any) => ({
+                      name: param.name,
+                      type: convertParamType(param.type),
+                      required: !param.optional,
+                      value: param.default,
+                      description: param.description,
+                      description_zh: param.description_zh,
+                      // Bind Pydantic Field constraints (ge/le/gt/lt/...) so the
+                      // config modal can validate non-required numeric params.
+                      constraints:
+                        param.constraints &&
+                        typeof param.constraints === "object" &&
+                        Object.keys(param.constraints).length > 0
+                          ? param.constraints
+                          : undefined,
+                    })),
+                    tool.source === "local"
+                      ? tool.origin_name || tool.name
+                      : undefined
+                  )
                 : [],
             };
           })

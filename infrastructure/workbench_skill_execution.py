@@ -9,6 +9,7 @@ from typing import Any, Dict
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT, PERMISSION_PRIVATE, PERMISSION_READ
 from contracts.errors.exceptions import WorkbenchError
 from contracts.roles import has_any_role
+from infrastructure.knowledge_tool_parameters import skill_knowledge_params
 
 
 def _to_group_id_set(group_ids: Any) -> set[int]:
@@ -81,9 +82,16 @@ def select_workbench_skill_ids(names: Mapping[int, str], explicit_ids: Collectio
     return list(selected.values())
 
 
-def resolve_skill_config(schemas, defaults, published, runtime):
+def resolve_skill_config(schemas, defaults, published, runtime, *, skill_name=None):
     """Validate declared configuration after applying the three precedence layers."""
     fields = {item["name"]: item for item in schemas if isinstance(item, dict) and item.get("name")}
+    try:
+        defaults, published, runtime = (
+            skill_knowledge_params(skill_name, values, fields)
+            for values in (defaults, published, runtime)
+        )
+    except ValueError as exc:
+        raise WorkbenchError("RUNTIME_SKILL_CONFIG_INVALID") from exc
     values = deepcopy(defaults)
     values.update(deepcopy(published))
     values.update(deepcopy(runtime))

@@ -295,6 +295,19 @@ class TestForward:
 class TestDifySearchToolRerank:
     """Tests for DifySearchTool rerank functionality."""
 
+    def test_init_without_rerank_params(self, mock_observer: MessageObserver):
+        """Test initialization without rerank parameters (defaults)."""
+        tool = DifySearchTool(
+            server_url="https://api.dify.ai/v1",
+            api_key="test_key",
+            dataset_ids='["ds1"]',
+            observer=mock_observer,
+        )
+
+        assert tool.rerank is False
+        assert tool.rerank_model_name == ""
+        assert tool.rerank_model is None
+
     def test_forward_with_rerank_enabled(self, mock_observer: MessageObserver):
         """Test forward method when rerank is enabled and model is provided."""
         with patch("sdk.nexent.core.tools.dify_search_tool.http_client_manager") as mock_manager:
@@ -527,7 +540,21 @@ class TestDifySearchToolEdgeCases:
 
             # Include an empty document_id in the pairs
             result = tool._batch_get_download_urls([("", "dataset1"), ("doc123", "dataset1")])
-            assert result == {"": "", "doc123": ""}
+            assert result == {("", "dataset1"): "", ("doc123", "dataset1"): ""}
+
+    def test_batch_get_download_urls_preserves_dataset_identity(self, dify_tool: DifySearchTool):
+        """Keep download links distinct when two datasets reuse a document ID."""
+        with patch.object(
+            DifySearchTool,
+            "_get_document_download_url",
+            side_effect=lambda document_id, dataset_id: f"https://api.dify.ai/{dataset_id}/{document_id}",
+        ):
+            result = dify_tool._batch_get_download_urls([("doc1", "dataset1"), ("doc1", "dataset2")])
+
+        assert result == {
+            ("doc1", "dataset1"): "https://api.dify.ai/dataset1/doc1",
+            ("doc1", "dataset2"): "https://api.dify.ai/dataset2/doc1",
+        }
 
     def test_search_dify_knowledge_base_missing_records_key(self, mock_observer: MessageObserver):
         """Test _search_dify_knowledge_base raises when records key is missing."""

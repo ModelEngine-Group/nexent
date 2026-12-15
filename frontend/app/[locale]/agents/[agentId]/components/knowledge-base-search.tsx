@@ -45,7 +45,7 @@ type KnowledgeSelectorType = "knowledge_base_search" | "aidp_search";
 export interface KnowledgeToolProfile {
   toolName: ManagedKnowledgeToolName;
   selectorType: KnowledgeSelectorType;
-  selectionParam: "index_names" | "kds_list";
+  selectionParam: "index_names";
   maxSelect?: number;
 }
 
@@ -58,7 +58,7 @@ const LOCAL_KNOWLEDGE_PROFILE: KnowledgeToolProfile = {
 const AIDP_KNOWLEDGE_PROFILE: KnowledgeToolProfile = {
   toolName: "aidp_search",
   selectorType: "aidp_search",
-  selectionParam: "kds_list",
+  selectionParam: "index_names",
   maxSelect: 10,
 };
 
@@ -87,20 +87,15 @@ export function parseSelection(
   tool: Tool | undefined,
   profile: KnowledgeToolProfile
 ): string[] {
-  const value = tool?.initParams?.find(
-    (param) => param.name === profile.selectionParam
-  )?.value;
+  const params = tool?.initParams ?? [];
+  const value =
+    params.find((param) => param.name === profile.selectionParam)?.value ??
+    params.find((param) => param.name === "kds_list")?.value;
   return parseStringListValue(value);
 }
 
-export function serializeSelection(
-  ids: string[],
-  profile: KnowledgeToolProfile
-): string[] | string {
-  const normalizedIds = normalizeIds(ids);
-  return profile.selectionParam === "kds_list"
-    ? JSON.stringify(normalizedIds)
-    : normalizedIds;
+export function serializeSelection(ids: string[]): string[] {
+  return normalizeIds(ids);
 }
 
 function getParamValue(tool: Tool | undefined, name: string): unknown {
@@ -221,6 +216,7 @@ function useKnowledgeBaseConfigState(): KnowledgeBaseConfigState | null {
   ).filter(
     (param) =>
       param.name !== profile.selectionParam &&
+      param.name !== "kds_list" &&
       !AIDP_NON_PERSISTED_PARAM_NAMES.has(param.name)
   );
   const selectedKnowledgeBases = selectedIds.map((id, index) => {
@@ -275,8 +271,8 @@ function useKnowledgeBaseConfigState(): KnowledgeBaseConfigState | null {
     const updatedTool = updateParam(
       configuredKnowledgeSearchTool,
       profile.selectionParam,
-      serializeSelection(ids, profile),
-      profile.selectionParam === "kds_list" ? "string" : "array"
+      serializeSelection(ids),
+      "array"
     );
     replaceManagedKnowledgeTool({
       ...updatedTool,
@@ -567,9 +563,9 @@ export default function KnowledgeBaseConfig({
     const selectedKnowledgeBases = state?.selectedKnowledgeBases ?? [];
     const canTestRetrieval = Boolean(
       state?.hasCurrentTool &&
-        !state.isError &&
-        !isReadOnly &&
-        selectedKnowledgeBases.some(({ knowledgeBase }) => knowledgeBase)
+      !state.isError &&
+      !isReadOnly &&
+      selectedKnowledgeBases.some(({ knowledgeBase }) => knowledgeBase)
     );
     const isAidpSearch = state?.profile.selectorType === "aidp_search";
     const content = (
