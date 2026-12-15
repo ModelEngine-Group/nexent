@@ -30,7 +30,7 @@ from management.services.monitor.audit import AUDIT_DETAIL_LIST_LIMIT, record_se
 from management.services.agent.service import (
     get_agent_info_impl,
     get_agent_icon_impl,
-    update_agent_info_impl,
+    save_agent_draft as update_agent_info_impl,
     upload_agent_icon_impl,
     delete_agent_impl,
     import_agent_impl,

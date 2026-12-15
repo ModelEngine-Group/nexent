@@ -84,6 +84,10 @@ class ToolInfo(BaseModel):
 class ToolValidateRequest(BaseModel):
     """Request model for tool validation"""
 
+    agent_id: Optional[int] = Field(None, gt=0)
+    tool_id: Optional[int] = Field(None, gt=0)
+    use_saved_config: bool = False
+
     language: Literal["zh", "en"] = Field(
         "zh", description="Current frontend language for this validation run"
     )

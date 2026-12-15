@@ -744,6 +744,7 @@ export interface UpdateAgentInfoPayload {
   business_logic_model_id?: number;
   enabled_tool_ids?: number[];
   shared_tool_params?: Record<number, Record<string, unknown>>;
+  tool_params?: Record<number, Record<string, unknown>>;
   enabled_skill_ids?: number[];
   skill_instances?: Array<{
     skill_id: number;
@@ -1478,10 +1479,16 @@ export const validateTool = async (
   usage: string,
   inputs: Record<string, any> | null = null,
   params: Record<string, any> | null = null,
-  language: "zh" | "en" = "zh"
+  language: "zh" | "en" = "zh",
+  binding?: { agentId: number; toolId: number }
 ) => {
   try {
     const requestBody = {
+      ...(binding && {
+        agent_id: binding.agentId,
+        tool_id: binding.toolId,
+        use_saved_config: true,
+      }),
       name: name,
       source: source,
       usage: usage,
@@ -1501,7 +1508,12 @@ export const validateTool = async (
 
     const data = await response.json();
 
-    // Return the raw backend response directly
+    if (response.ok === false) {
+      return {
+        valid: false,
+        message: data.detail ?? data.message ?? response.statusText,
+      };
+    }
     return data;
   } catch (error) {
     log.error("Tool validation failed:", error);

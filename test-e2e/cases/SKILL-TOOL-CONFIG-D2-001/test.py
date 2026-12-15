@@ -20,7 +20,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "backend"), str(ROOT / "sdk")]
 
 from backend.http.server.exception_handlers import register_exception_handlers
 from infrastructure import agent_debug_access
-from infrastructure.rdb import account_access, agent_snapshot_records
+from infrastructure.rdb import account_access, agent_snapshot_records, client as rdb_client
 from management.api.agent import agent as agent_api
 from management.api.skill import skill as skill_api
 from management.api.tool import tool_config as tool_api
@@ -57,13 +57,15 @@ def app_client(monkeypatch, tmp_path):
 
         @contextmanager
         def sessions(db_session=None):
+            if db_session is None:
+                db_session = rdb_client.current_ambient_session()
             if db_session is not None:
                 yield db_session
             else:
                 with Session(engine) as session, session.begin():
                     yield session
 
-        for module in (agent_db, agent_snapshot_records, group_db, service, shared_tool, skill_db, tool_db):
+        for module in (rdb_client, agent_db, agent_snapshot_records, group_db, service, shared_tool, skill_db, tool_db):
             monkeypatch.setattr(module, "get_db_session", sessions)
         no_policy = lambda *args, **kwargs: None
         for module in (resource_denylist, shared_tool):
@@ -357,3 +359,113 @@ def test_custom_name_conflict_preserves_contents_and_skips_alias(app_client):
         skill = session.scalars(select(SkillInfo)).one()
         assert (skill.source, skill.skill_content) == ("custom", "Customer copy")
     assert not (tmp_path / "installed" / PACKAGE).exists()
+
+
+@pytest.mark.case_id("SKILL-TOOL-CONFIG-D2-001")
+@pytest.mark.stage("D2")
+def test_old_skill_preserves_values_and_test_uses_only_authorized_draft(app_client, monkeypatch):
+    from management.services.tool import validation
+
+    client, sessions, _, _ = app_client
+    _ok(client.post("/skills/install", json={"skill_names": [PACKAGE]}))
+    with sessions() as session:
+        skill_id = session.scalar(select(SkillInfo.skill_id))
+        session.add(SkillInstance(agent_id=1, tenant_id=TENANT, skill_id=skill_id, version_no=0, enabled=True,
+                                  config_values={"tavily_api_key": "fixture-key", "max_results": 9}))
+    query = {"agent_id": 1, "skill_id": skill_id}
+    tool = {"agent_id": 1, "tool_id": 70}
+    form = _ok(client.get("/skills/instance", params=query))
+    assert form["config_values"]["max_results"] == 9 and "fixture-key" not in str(form)
+    assert _ok(client.post("/tool/search", json=tool))["configured_fields"] == ["tavily_api_key"]
+    with sessions() as session:
+        assert session.scalar(select(ToolInstance)) is None
+
+    calls = []
+
+    class Search:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+
+        def forward(self, query):
+            return {"query": query}
+
+    monkeypatch.setattr(validation, "_get_tool_class_by_name", lambda name: Search)
+    request = {**tool, "name": "tavily_search", "source": "local", "use_saved_config": True,
+               "inputs": {"query": "probe"}, "params": {"max_results": 7}}
+    assert _ok(client.post("/tool/validate", json=request)) == {"query": "probe"}
+    assert calls[-1]["tavily_api_key"] == "fixture-key" and calls[-1]["max_results"] == 7
+    _ok(client.post("/agent/update", json={"agent_id": 1, "enabled_skill_ids": [skill_id]}))
+    assert _ok(client.post("/tool/search", json=tool))["is_skill_dependency_only"]
+    _ok(client.post("/tool/validate", json={**request, "params": {"tavily_api_key": "temporary"}}))
+    assert calls[-1]["tavily_api_key"] == "temporary"
+    for override in ({"agent_id": 42}, {"tool_id": 71}, {"name": "exa_search"},
+                     {"params": {"tavily_api_key": None}}, {"source": "mcp"}):
+        response = client.post("/tool/validate", json={**request, **override})
+        assert 400 <= response.status_code < 500 and "fixture-key" not in response.text
+    assert len(calls) == 2
+    with monkeypatch.context() as patch:
+        patch.setattr(Search, "forward", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("fixture-key")))
+        failure = client.post("/tool/validate", json=request)
+        assert failure.status_code == 500 and "fixture-key" not in failure.text
+    with sessions() as session:
+        linked = session.scalar(select(ToolInstance))
+        assert linked.params == {"tavily_api_key": "fixture-key", "max_results": 9}
+    _ok(client.post("/agent/update", json={"agent_id": 1, "enabled_skill_ids": []}))
+    assert not _ok(client.post("/tool/search", json=tool))["enabled"]
+
+
+@pytest.mark.case_id("SKILL-TOOL-CONFIG-D2-001")
+@pytest.mark.stage("D2")
+def test_failed_bulk_save_rolls_back_and_offline_tools_do_not_block_changes(app_client):
+    client, sessions, _, _ = app_client
+    _ok(client.post("/skills/install", json={"skill_names": [PACKAGE]}))
+    with sessions() as session:
+        session.add(ToolInfo(tool_id=71, name="unrelated", author=TENANT, is_available=True, source="local",
+                             params=[{"name": "size", "type": "integer", "optional": True}]))
+        session.add(ToolInstance(agent_id=1, version_no=0, tenant_id=TENANT, tool_id=70, enabled=True,
+                                 params={"tavily_api_key": "fixture-key"}))
+    _ok(client.post("/agent/update", json={"agent_id": 1, "name": "rejected", "enabled_tool_ids": [70],
+                                            "shared_tool_params": {"70": {"unknown": 1}}}), 400)
+    with sessions() as session:
+        assert session.scalar(select(AgentInfo.name)) == "example"
+        session.scalar(select(ToolInfo).where(ToolInfo.tool_id == 70)).is_available = False
+    _ok(client.post("/agent/update", json={"agent_id": 1, "enabled_tool_ids": []}))
+    _ok(client.post("/agent/update", json={"agent_id": 1, "enabled_tool_ids": [71], "tool_params": {"71": {"size": 4}}}))
+    with sessions() as session:
+        old, new = session.scalars(select(ToolInstance).order_by(ToolInstance.tool_id))
+        assert not old.enabled and old.params == {"tavily_api_key": "fixture-key"}
+        assert new.enabled and new.params == {"size": 4}
+
+
+@pytest.mark.case_id("SKILL-TOOL-CONFIG-D2-001")
+@pytest.mark.stage("D2")
+@pytest.mark.parametrize("manual", [False, True])
+def test_legacy_image_model_survives_first_save_and_unbinding(app_client, monkeypatch, manual):
+    from infrastructure.rdb import model_records
+
+    client, sessions, _, _ = app_client
+    monkeypatch.setattr(model_records, "get_model_by_model_id", lambda *args: {"model_type": "vlm"})
+    with sessions() as session:
+        tool = session.scalar(select(ToolInfo))
+        tool.name = "analyze_image"
+        tool.params = [{"name": "selected_model_id", "type": "integer", "optional": True}]
+        session.add_all([
+            SkillInfo(skill_id=50, skill_name="analyze-image", tenant_id=TENANT, source="official"),
+            SkillToolRelation(skill_id=50, tool_id=70),
+            SkillInstance(agent_id=1, tenant_id=TENANT, version_no=0, skill_id=50, enabled=True,
+                          config_values={"selected_model_id": 42}),
+        ])
+    query = {"agent_id": 1, "skill_id": 50}
+    assert _ok(client.get("/skills/instance", params=query))["config_values"] == {"selected_model_id": 42}
+    if manual:
+        _ok(client.post("/agent/update", json={"agent_id": 1, "enabled_tool_ids": [70]}))
+    else:
+        _ok(client.post("/agent/update", json={"agent_id": 1, "enabled_skill_ids": [50],
+                                                "skill_instances": [{"skill_id": 50, "config_values": {}}]}))
+    with sessions() as session:
+        linked = session.scalar(select(ToolInstance))
+        assert linked.params == {"selected_model_id": 42} and linked.is_skill_dependency_only is not manual
+        assert session.scalar(select(SkillInstance.uses_shared_tool_config))
+    _ok(client.post("/agent/update", json={"agent_id": 1, "enabled_skill_ids": []}))
+    with sessions() as session:
+        assert session.scalar(select(ToolInstance.enabled)) is manual

@@ -274,21 +274,26 @@ def test_publication_validates_current_tool_binding(bindings, scenario):
 @pytest.mark.parametrize("enabled", [True, False])
 def test_bulk_tool_selection_applies_scope_and_preserves_required_options(bindings, enabled):
     session, write_tool, write_skill = bindings
-    session.scalar.side_effect = [official_skill(), search_tool(), search_tool()]
+    session.scalar.side_effect = [search_tool()]
     current = SkillInstance(skill_id=71, enabled=True, uses_shared_tool_config=True)
-    linked = ToolInstance(params={"tavily_api_key": "old"})
+    linked = ToolInstance(tool_id=7, enabled=True, is_skill_dependency_only=False, params={"tavily_api_key": "old"})
     active = [] if enabled else ["search-web-tavily"]
     session.scalars.side_effect = [
         *([rows(7)] if enabled else []),
-        rows(current), rows(71), rows(7), rows(7), rows(7),
-        rows(linked), rows(*active),
+        rows(current), rows(71), rows(linked), rows(7),
+        *([rows(linked)] if enabled else []), rows(*active),
     ]
     selected = [7] if enabled else []
     patch = {7: {"tavily_api_key": "fixture"}} if enabled else {}
     assert shared_tool.apply_bulk_shared_bindings(42, "tenant", "editor", None, None, selected, patch) == ({71}, {7})
-    assert write_tool.call_args.args[0].enabled is True
-    assert write_tool.call_args.args[0].params == {"tavily_api_key": "fixture" if enabled else "old"}
-    assert write_tool.call_args.kwargs["is_skill_dependency_only"] is not enabled
+    if enabled:
+        assert write_tool.call_args.args[0].enabled is True
+        assert write_tool.call_args.args[0].params == {"tavily_api_key": "fixture"}
+        assert not write_tool.call_args.kwargs["is_skill_dependency_only"]
+    else:
+        write_tool.assert_not_called()
+        assert linked.enabled and linked.is_skill_dependency_only
+        assert linked.params == {"tavily_api_key": "old"}
     write_skill.assert_not_called()
 
 

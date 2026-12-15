@@ -188,3 +188,35 @@ def _public_values(tool, params):
         elif value is not None:
             values[name] = value
     return values, configured
+
+
+def _usable_value(tool, name, spec, value):
+    if _empty(value) or (_sensitive(name) and value == "********"):
+        return None
+    try:
+        return normalize_tool_value(tool, name, spec, value)
+    except ValidationError:
+        return None
+
+
+def choose_tool_values(tool, explicit, legacy):
+    """Select legal values and return field-only conflict and error details."""
+    values, conflicts, unresolved = {}, [], []
+    for name, spec in sorted(_specs(tool).items()):
+        default = _usable_value(tool, name, spec, spec.get("default"))
+        legacy_value = _usable_value(tool, name, spec, legacy.get(name))
+        if explicit is None:
+            preferred = None
+            override = legacy_value
+        else:
+            explicit_value = _usable_value(tool, name, spec, explicit.get(name))
+            preferred = explicit_value if explicit_value is not None else default
+            override = explicit_value if preferred is not None else legacy_value
+        if preferred is not None and legacy_value is not None and preferred != legacy_value:
+            conflicts.append(name)
+        if override is not None:
+            values[name] = override
+        elif default is None and (not spec.get("optional", True) or not _empty(legacy.get(name))
+                                  or not _empty((explicit or {}).get(name)) or not _empty(spec.get("default"))):
+            unresolved.append(name)
+    return values, conflicts, unresolved

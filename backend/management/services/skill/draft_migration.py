@@ -12,45 +12,13 @@ from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.skill_execution_records import read_tool_skill_pairs
 from infrastructure.shared_tool_configuration import (
-    _empty, _public_values, _sensitive, _specs, merge_shared_values, normalize_tool_value,
+    _public_values, _specs, choose_tool_values, merge_shared_values,
 )
 from management.db.agent.version import lock_agent_versions
 from management.db.models import AgentInfo, SkillInfo, SkillInstance, ToolInfo
 from management.db.tool.repository import create_or_update_tool_by_tool_info
 from management.services.configuration.resource_denylist import require_skill_allowed, require_tool_allowed
 from management.services.skill import shared_tool
-
-
-def _usable_value(tool, name, spec, value):
-    if _empty(value) or (_sensitive(name) and value == "********"):
-        return None
-    try:
-        return normalize_tool_value(tool, name, spec, value)
-    except ValidationError:
-        return None
-
-
-def choose_tool_values(tool, explicit, legacy):
-    """Select legal values and return field-only conflict and error details."""
-    values, conflicts, unresolved = {}, [], []
-    for name, spec in sorted(_specs(tool).items()):
-        default = _usable_value(tool, name, spec, spec.get("default"))
-        legacy_value = _usable_value(tool, name, spec, legacy.get(name))
-        if explicit is None:
-            preferred = None
-            override = legacy_value
-        else:
-            explicit_value = _usable_value(tool, name, spec, explicit.get(name))
-            preferred = explicit_value if explicit_value is not None else default
-            override = explicit_value if preferred is not None else legacy_value
-        if preferred is not None and legacy_value is not None and preferred != legacy_value:
-            conflicts.append(name)
-        if override is not None:
-            values[name] = override
-        elif default is None and (not spec.get("optional", True) or not _empty(legacy.get(name))
-                                  or not _empty((explicit or {}).get(name)) or not _empty(spec.get("default"))):
-            unresolved.append(name)
-    return values, conflicts, unresolved
 
 
 def _config(value):
@@ -159,6 +127,7 @@ def _change_draft(session, tenant_id, agent_id, skill_id, declarations, actor, a
         create_or_update_tool_by_tool_info(
             ToolInstanceInfoRequest(tool_id=tool["tool_id"], agent_id=agent_id, params=values, enabled=True),
             tenant_id, actor, db_session=session,
+            is_skill_dependency_only=not current_enabled or bool(current.is_skill_dependency_only),
         )
         instance.config_values = skill_values or None
         instance.uses_shared_tool_config = True
@@ -166,7 +135,7 @@ def _change_draft(session, tenant_id, agent_id, skill_id, declarations, actor, a
     return {"status": "migrated" if apply else "would_migrate", "conflict_fields": conflicts}
 
 
-def run_draft_migration(tenant_id, *, package=None, apply=False, rollback=False, actor=None, archive_dir=None):
+def run_draft_migration(tenant_id, *, package=None, apply=False, rollback=False, actor=None, archive_dir=None, agent_id=None):
     """Process each draft under its normal edit lock and return a value-free report."""
     if not tenant_id or (package is not None and package not in OFFICIAL_SINGLE_TOOL_PACKAGES):
         raise ValueError("A tenant and a supported official package scope are required")
@@ -178,6 +147,8 @@ def run_draft_migration(tenant_id, *, package=None, apply=False, rollback=False,
     with get_db_session() as session:
         candidates = _candidates(session, tenant_id, packages, rollback)
 
+    if agent_id is not None:
+        candidates = [row for row in candidates if row[0] == agent_id]
     rows = []
     for agent_id, skill_id in candidates:
         try:

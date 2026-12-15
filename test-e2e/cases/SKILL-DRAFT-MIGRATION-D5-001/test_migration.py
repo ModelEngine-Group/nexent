@@ -206,6 +206,8 @@ def test_migration_and_compatibility_rollback(postgres, monkeypatch):
     applied = command("--apply", "--actor", "migration-fixture", expect=1)
     assert {row["agent_id"] for row in applied["rows"] if row["status"] == "migrated"} == {1, 2, 3}
     migrated = snapshot(engine)
+    scoped = command("--agent-id", "1", read_only=True)
+    assert [row["agent_id"] for row in scoped["rows"]] == [1]
     assert rows_for(migrated, range(4, 12)) == rows_for(before, range(4, 12))
     publication_guard(engine, 1)
     with pytest.raises(ResourceBindingError, match="official_skill_requires_tool"):
@@ -219,6 +221,7 @@ def test_migration_and_compatibility_rollback(postgres, monkeypatch):
         explicit, = [row for row in migrated["tools"] if row["agent_id"] == agent_id and row["version_no"] == 0]
         bound, = [row for row in migrated["skills"] if row["agent_id"] == agent_id and row["version_no"] == 0]
         assert explicit["enabled"] and explicit["params"] == params
+        assert explicit["is_skill_dependency_only"] is (agent_id != 2)
         assert bound["uses_shared_tool_config"]
         assert bound["config_values"] == ({"other": "keep"} if agent_id == 1 else None)
     repeated = command("--apply", "--actor", "repeated", expect=1)

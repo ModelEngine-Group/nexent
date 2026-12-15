@@ -163,6 +163,9 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
     (state) => state.editedAgent?.tools ?? EMPTY_TOOLS
   );
   const updateTools = useAgentStore((state) => state.updateTools);
+  const waitForIdle = useAgentStore((state) => state.waitForIdle);
+  const confirming = useRef(false);
+  const [saving, setSaving] = useState(false);
 
   // Local draft of the selected tools. Changes are only committed to the
   // agent store when the confirm button is clicked.
@@ -170,7 +173,7 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
   const sharedToolEdits = useRef<Record<number, Record<string, unknown>>>({});
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || confirming.current) return;
     sharedToolEdits.current = {};
     setDraftTools(selectedTools.filter((tool) => !tool.is_skill_dependency_only));
   }, [open, selectedTools]);
@@ -620,16 +623,28 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
     });
   }, []);
 
-  const handleConfirm = useCallback(() => {
+  const handleConfirm = useCallback(async () => {
+    if (confirming.current) return;
     const edits = Object.fromEntries(draftTools.flatMap((tool) => {
       const id = Number(tool.id);
       const fields = sharedToolEdits.current[id];
       return fields ? [[id, fields]] : [];
     }));
-    if (draftTools.some((tool) => tool.config_source === "tool")) updateTools(draftTools, edits);
-    else updateTools(draftTools);
-    onCloseDialog();
-  }, [draftTools, updateTools, onCloseDialog]);
+    confirming.current = true;
+    setSaving(true);
+    try {
+      if (draftTools.some((tool) => tool.config_source === "tool")) updateTools(draftTools, edits);
+      else updateTools(draftTools);
+      if (!(await waitForIdle())) {
+        message.error(t("toolPool.selectionFailed"));
+        return;
+      }
+      onCloseDialog();
+    } finally {
+      confirming.current = false;
+      setSaving(false);
+    }
+  }, [draftTools, updateTools, waitForIdle, message, t, onCloseDialog]);
 
   const renderTool = (tool: Tool) => {
     const isSelected = selectedToolIds.has(parseInt(tool.id));
@@ -717,6 +732,7 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
           />
         }
         confirmDisabled={
+          saving ||
           isSelectingAll ||
           resourceTags.filtering ||
           !!(resourceTags.predicates.length && resourceTags.error)

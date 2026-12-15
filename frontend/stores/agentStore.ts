@@ -6,9 +6,7 @@ import { safeStringify } from "@/lib/utils";
 import { queryClient } from "@/lib/queryClient";
 import {
   searchAgentInfo,
-  searchToolConfig,
   updateAgentInfo,
-  updateToolConfig,
 } from "@/services/agentConfigService";
 import type { Agent, SharedSkillConfigEdits, Skill, Tool } from "@/types/agentConfig";
 import {
@@ -364,7 +362,7 @@ const toAgentPayload = (
         enabled_tool_ids: patch.tools
           .filter(
             (tool) => !tool.is_skill_dependency_only &&
-              (tool.is_available !== false || isManagedKnowledgeTool(tool))
+              (tool.is_available !== false || tool.config_source === "tool" || isManagedKnowledgeTool(tool))
           )
           .map((tool) => Number(tool.id))
           .filter(Number.isFinite),
@@ -468,52 +466,16 @@ function sharedToolPatches(
   return patches;
 }
 
-async function persistToolChanges(
-  agentId: number,
-  currentTools: Tool[],
-  savedTools: Tool[]
-): Promise<void> {
-  const currentToolIds = new Set(currentTools.map((tool) => Number(tool.id)));
-  const savedToolsById = new Map(
-    savedTools.map((tool) => [Number(tool.id), tool])
-  );
-
+function ordinaryToolPatches(currentTools: Tool[], savedTools: Tool[]): SharedToolConfigEdits {
+  const patches: SharedToolConfigEdits = {};
+  const previous = new Map(savedTools.map((tool) => [Number(tool.id), tool]));
   for (const tool of currentTools) {
-    if (tool.is_available === false || tool.config_source === "tool") {
-      continue;
-    }
-    const savedTool = savedToolsById.get(Number(tool.id));
-    if (savedTool?.config_source === "tool" || (savedTool && areToolParamsEqual(tool, savedTool))) {
-      continue;
-    }
-
-    const params = toToolParams(tool);
-    const result = await updateToolConfig(Number(tool.id), agentId, params, true);
-    if (!result.success) {
-      throw new Error(result.message);
-    }
+    const saved = previous.get(Number(tool.id));
+    if (tool.is_available === false || tool.is_skill_dependency_only || tool.config_source === "tool" ||
+      saved?.config_source === "tool" || (saved && areToolParamsEqual(tool, saved))) continue;
+    patches[Number(tool.id)] = toToolParams(tool);
   }
-
-  for (const tool of savedTools) {
-    const toolId = Number(tool.id);
-    if (currentToolIds.has(toolId)) {
-      continue;
-    }
-    if (tool.is_available === false || tool.config_source === "tool") {
-      continue;
-    }
-
-    const existingConfig = await searchToolConfig(toolId, agentId);
-    const result = await updateToolConfig(
-      toolId,
-      agentId,
-      existingConfig.data?.params ?? {},
-      false
-    );
-    if (!result.success) {
-      throw new Error(result.message);
-    }
-  }
+  return patches;
 }
 
 async function processSaveQueue(): Promise<void> {
@@ -538,6 +500,9 @@ async function processSaveQueue(): Promise<void> {
         const toolPatches = task.patch.tools
           ? sharedToolPatches(task.patch.tools, savedAgent?.tools ?? [], task.sharedToolEdits)
           : {};
+        const ordinaryPatches = task.patch.tools
+          ? ordinaryToolPatches(task.patch.tools, savedAgent?.tools ?? [])
+          : {};
         const result = await updateAgentInfo(
           task.collaborators
             ? {
@@ -550,6 +515,7 @@ async function processSaveQueue(): Promise<void> {
             : {
                 ...toAgentPayload(task.agentId, task.patch, task.skillSelection?.configEdits),
                 ...(Object.keys(toolPatches).length ? { shared_tool_params: toolPatches } : {}),
+                ...(Object.keys(ordinaryPatches).length ? { tool_params: ordinaryPatches } : {}),
               }
         );
         if (!result.success) {
@@ -557,19 +523,13 @@ async function processSaveQueue(): Promise<void> {
         }
         void queryClient.invalidateQueries({ queryKey: ["agents"] });
 
-        if (task.patch.tools !== undefined) {
-          await persistToolChanges(
-            task.agentId,
-            task.patch.tools,
-            savedAgent?.tools ?? []
-          );
-        }
-
         const readBackSkills = task.patch.skills !== undefined &&
           [...task.patch.skills, ...(savedAgent?.skills ?? [])].some((skill) => skill.config_source === "tool");
         const readBackTools = task.patch.tools !== undefined &&
           [...task.patch.tools, ...(savedAgent?.tools ?? [])].some((tool) => tool.config_source === "tool");
-        const refreshed = readBackSkills || readBackTools ? await searchAgentInfo(task.agentId, undefined, 0) : undefined;
+        const refreshed = readBackSkills || readBackTools
+          ? await searchAgentInfo(task.agentId, undefined, 0).catch(() => undefined)
+          : undefined;
         const bindings = refreshed?.success && Number(refreshed.data?.id) === task.agentId
           ? { skills: refreshed.data?.skills, tools: refreshed.data?.tools }
           : undefined;
@@ -581,9 +541,13 @@ async function processSaveQueue(): Promise<void> {
 
         saveQueue = saveQueue.slice(1);
         useAgentStore.setState((state) => {
-          const savedAgent = mergeDraft(state.savedAgent, { ...task.patch, ...bindings });
+          const confirmed = { ...task.patch, ...bindings };
+          // A saved credential must never become a cached plaintext fallback after a failed refresh.
+          if (readBackTools && !bindings) delete confirmed.tools;
+          if (readBackSkills && !bindings) delete confirmed.skills;
+          const savedAgent = mergeDraft(state.savedAgent, confirmed);
           return {
-            ...(task.skillSelection || bindings
+            ...(task.skillSelection || readBackTools || bindings
               ? { editedAgent: mergeDraft(applyQueuedPatches(savedAgent, saveQueue), pendingDraftPatch) }
               : task.collaborators
                 ? { editedAgent: mergeDraft(state.editedAgent, task.patch) }

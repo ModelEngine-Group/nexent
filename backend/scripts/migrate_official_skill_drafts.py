@@ -19,6 +19,7 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tenant", required=True)
+    parser.add_argument("--agent-id", type=int, help="Limit the operation to one Agent draft")
     parser.add_argument("--package", choices=sorted(OFFICIAL_TOOL_PACKAGES))
     parser.add_argument("--archive-dir", type=Path, help="Bundled archive directory; defaults to the deployment setting")
     parser.add_argument("--apply", action="store_true", help="Write changes; default is a read-only preview")
@@ -27,9 +28,12 @@ def main():
     args = parser.parse_args()
     if not args.tenant.strip() or (args.apply and not (args.actor or "").strip()):
         parser.error("--tenant must be non-empty and --apply requires a non-empty --actor")
+    if args.agent_id is not None and args.agent_id <= 0:
+        parser.error("--agent-id must be positive")
     if args.package == OFFICIAL_EMAIL_PACKAGE:
         parser.error("Email Skills require explicit operation selection in the Agent editor")
-    scope = {"package": args.package, "apply": args.apply, "actor": args.actor, "archive_dir": args.archive_dir}
+    scope = {"package": args.package, "apply": args.apply, "actor": args.actor,
+             "archive_dir": args.archive_dir, "agent_id": args.agent_id}
     try:
         report = run_draft_migration(args.tenant, rollback=args.rollback, **scope)
     except SQLAlchemyError:

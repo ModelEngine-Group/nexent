@@ -1251,6 +1251,7 @@
   "toolConfig.message.loadLastConfigFailed": "Failed to load last configuration",
   "toolConfig.message.loadLastConfigNotFound": "No last configuration found",
   "toolConfig.input.model.placeholder": "Please select model",
+  "toolConfig.input.savedCredential": "Configured. Leave blank to use the saved credential.",
   "toolConfig.input.string.placeholder": "Please enter {{name}}",
   "toolConfig.input.array.placeholder": "Please enter JSON array",
   "toolConfig.placeholder.selectKb": "Please select knowledge bases",

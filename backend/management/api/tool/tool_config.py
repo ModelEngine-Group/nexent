@@ -197,6 +197,10 @@ async def validate_tool(request: ToolValidateRequest, authorization: Optional[st
         result = await validate_tool_impl(request, tenant_id, user_id)
 
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
+    except (AgentDraftEditError, ResourceBindingError):
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Draft tool unavailable") from None
+    except ValidationError as exc:
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc)) from None
     except MCPConnectionError as e:
         logger.error(f"MCP connection failed: {e}")
         raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=str(e))

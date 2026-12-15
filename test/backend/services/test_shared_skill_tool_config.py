@@ -153,6 +153,10 @@ def test_saved_knowledge_options_use_only_authorized_draft(monkeypatch, provider
                       [{"provider_user": "other"}] if provider == "idata_search" else []):
         with pytest.raises(shared.ResourceBindingError):
             options.list_knowledge_options(request.model_copy(update=patch), "tenant", "editor")
+    session.execute.return_value.all.return_value = []
+    binding.enabled = False
+    with pytest.raises(shared.ResourceBindingError):
+        options.list_knowledge_options(request, "tenant", "editor")
     lookup.return_value = None
     with pytest.raises(shared.ResourceBindingError):
         options.list_knowledge_options(request, "tenant", "editor")
@@ -183,3 +187,18 @@ def test_changing_connection_identity_cannot_reuse_hidden_key(mocker, name, chan
     request.params["api_key"] = "replacement"
     shared._save_tool(Mock(), tool, request, "tenant", "editor")
     assert write.call_args.args[0].params["api_key"] == "replacement"
+
+
+@pytest.mark.parametrize("tool_name,field", [
+    ("terminal", "ssh_host"), ("send_email", "smtp_port"), ("get_email", "username"),
+])
+def test_saved_password_requires_same_connection(tool_name, field):
+    from contracts.errors.exceptions import ValidationError
+    from management.services.skill.shared_tool import _check_connection
+
+    tool = {"name": tool_name}
+    previous = {"password": "fixture", field: "old"}
+    _check_connection(tool, previous, {field: "old"})
+    _check_connection(tool, previous, {field: "new", "password": "replacement"})
+    with pytest.raises(ValidationError):
+        _check_connection(tool, previous, {field: "new", "password": "********"})

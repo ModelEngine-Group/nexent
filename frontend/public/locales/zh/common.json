@@ -1215,6 +1215,7 @@
   "toolConfig.message.loadLastConfigFailed": "加载上一次配置失败",
   "toolConfig.message.loadLastConfigNotFound": "未找到上一次配置",
   "toolConfig.input.model.placeholder": "请选择模型",
+  "toolConfig.input.savedCredential": "已配置，留空沿用已保存的凭据",
   "toolConfig.input.string.placeholder": "请输入{{name}}",
   "toolConfig.input.array.placeholder": "请输入JSON数组",
   "toolConfig.placeholder.selectKb": "请选择知识库",

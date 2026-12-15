@@ -534,6 +534,10 @@ async def get_agent_info_impl(
                     agent_id,
                     skill_id,
                 )
+        if not version_no and any(item.get("config_values") for item in filtered):
+            from management.services.skill.shared_tool import protect_agent_skill_configs
+
+            protect_agent_skill_configs(tenant_id, filtered)
         agent_info["skills"] = filtered
 
     except Exception as e:
@@ -680,6 +684,24 @@ def _validate_agent_relationships(
                 )
                 search_list.append((sub_id, sub_version))
     return relations
+
+
+async def save_agent_draft(request: AgentInfoRequest, identity: AuthenticatedIdentity):
+    """Serialize a resource edit before reading the current selection and checking membership."""
+    from management.db.agent.version import lock_agent_versions
+    from management.db.repository_transactions import repository_unit_of_work
+
+    if all(value is None for value in (
+        request.enabled_tool_ids, request.enabled_skill_ids, request.skill_instances,
+        request.shared_tool_params, request.tool_params,
+    )):
+        return await update_agent_info_impl(request, identity)
+    if request.version_no:
+        raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Only draft resources can be updated")
+    with repository_unit_of_work() as session:
+        if request.agent_id is not None:
+            lock_agent_versions(session, request.agent_id, identity.tenant_id, 0)
+        return await update_agent_info_impl(request, identity)
 
 
 async def update_agent_info_impl(
@@ -907,6 +929,10 @@ async def update_agent_info_impl(
         except ValidationError as exc:
             raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, str(exc)) from exc
 
+    tool_params = request.tool_params if isinstance(getattr(request, "tool_params", None), dict) else {}
+    if tool_params.keys() - (enabled_set - shared_tool_ids):
+        raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Settings require a selected non-shared Tool")
+
     # Handle enabled tools saving when provided
     try:
         if request.enabled_tool_ids is not None and agent_id is not None:
@@ -927,6 +953,16 @@ async def update_agent_info_impl(
 
             # Handle selected tool → enabled=True（create or update）
             for tool_id in enabled_set - shared_tool_ids:
+                if tool_id in tool_params:
+                    from management.services.tool.configuration import update_tool_info_impl
+
+                    try:
+                        update_tool_info_impl(ToolInstanceInfoRequest(
+                            agent_id=agent_id, tool_id=tool_id, enabled=True, params=tool_params[tool_id],
+                        ), tenant_id, user_id)
+                    except ValidationError as exc:
+                        raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, str(exc)) from exc
+                    continue
                 # Keep existing params if any
                 existing_instance = next(
                     (
@@ -949,7 +985,7 @@ async def update_agent_info_impl(
                     tenant_id=tenant_id,
                     user_id=user_id,
                 )
-    except ResourceBindingError:
+    except (ResourceBindingError, AppException):
         raise
     except Exception as e:
         logger.error(f"Failed to update agent tools: {str(e)}")

@@ -97,6 +97,7 @@ export interface ToolTestPanelProps {
   tool: Tool | null;
   /** Current configuration parameters */
   configParams: ToolParam[];
+  savedBinding?: { agentId: number; toolId: number };
   /** Restrict a retrieval test to the Agent's currently accessible bindings. */
   boundKnowledgeIds?: readonly string[];
   /** Callback when panel is closed */
@@ -151,6 +152,7 @@ export default function ToolTestPanel({
   visible,
   tool,
   configParams,
+  savedBinding,
   boundKnowledgeIds,
   onClose,
   toolRequiresKbSelection = false,
@@ -761,6 +763,9 @@ export default function ToolTestPanel({
               return acc;
             }
           }
+          if (savedBinding && param.configured && (param.value == null || param.value === "")) {
+            return acc;
+          }
           // Ensure top_k is always a number, not an array
           if (param.name === "top_k" && Array.isArray(param.value)) {
             acc[param.name] = param.value[0] || 3;
@@ -803,7 +808,8 @@ export default function ToolTestPanel({
         tool.usage || "", // Tool usage
         toolParams, // tool input parameters
         finalConfigs, // tool configuration parameters
-        i18n.language.toLowerCase().startsWith("en") ? "en" : "zh"
+        i18n.language.toLowerCase().startsWith("en") ? "en" : "zh",
+        ...(savedBinding ? [savedBinding] as const : [])
       );
 
       // Format the JSON string response

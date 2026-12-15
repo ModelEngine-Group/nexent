@@ -400,6 +400,12 @@ def search_tool_info_impl(
     """
     tool_instance = query_tool_instances_by_id(agent_id, tool_id, tenant_id)
 
+    if user_id and not (tool_instance and tool_instance["enabled"]):
+        from management.services.skill.shared_tool import implicit_tool_config
+
+        legacy = implicit_tool_config(agent_id, tool_id, tenant_id, user_id)
+        if legacy:
+            return legacy
     if tool_instance:
         params = dict(tool_instance["params"] or {})
         is_aidp_search = bool(user_id) and _is_aidp_search_tool(tool_id)

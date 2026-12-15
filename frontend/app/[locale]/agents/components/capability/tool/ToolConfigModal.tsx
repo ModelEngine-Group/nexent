@@ -2185,7 +2185,7 @@ export default function ToolConfigModal({
           if (isSecureField) {
             return (
               <Input.Password
-                placeholder={t("toolConfig.input.string.placeholder", {
+                placeholder={param.configured ? t("toolConfig.input.savedCredential") : t("toolConfig.input.string.placeholder", {
                   name: getLocalizedDescription(
                     param.description,
                     param.description_zh
@@ -2638,6 +2638,11 @@ export default function ToolConfigModal({
             tool={tool}
             onClose={handleClose}
             configParams={currentParams}
+            savedBinding={
+              currentAgentId && bindingToolId && initialParams.some((param) => param.configured)
+                ? { agentId: currentAgentId, toolId: bindingToolId }
+                : undefined
+            }
             toolRequiresKbSelection={toolRequiresKbSelection}
             knowledgeBases={knowledgeBases}
             kbLoading={kbLoading}

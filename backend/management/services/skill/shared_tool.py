@@ -14,7 +14,7 @@ from infrastructure.official_skill_packages import OFFICIAL_EMAIL_PACKAGE, OFFIC
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
 from infrastructure.shared_tool_configuration import (
-    _public_values, _sensitive, _specs, merge_shared_values as merge_shared_values,
+    _public_values, _sensitive, _specs, choose_tool_values, merge_shared_values as merge_shared_values,
 )
 from management.db.agent.version import lock_agent_versions
 from management.db.models import SkillInfo, SkillInstance, SkillToolRelation, ToolInfo, ToolInstance
@@ -141,24 +141,134 @@ def _active_shared_packages(session, tenant_id, agent_id, tool_id):
     ).distinct()).all()
 
 
-def _save_tool(session, tool, incoming, tenant_id, user_id, *, from_skill=False, from_email_skill=False):
+def _legacy_binding(session, tenant_id, agent_id, tool_id):
+    statement = _scoped_tool_skills(session, tenant_id, tool_id).join(
+        SkillInstance, SkillInstance.skill_id == SkillInfo.skill_id,
+    ).add_columns(SkillInstance).where(
+        SkillInfo.skill_name != OFFICIAL_EMAIL_PACKAGE,
+        SkillInstance.tenant_id == tenant_id, SkillInstance.agent_id == agent_id,
+        SkillInstance.version_no == 0, SkillInstance.delete_flag == "N",
+        SkillInstance.enabled.is_(True), SkillInstance.uses_shared_tool_config.is_(False),
+    )
+    rows = session.execute(statement.limit(2)).all()
+    if len(rows) > 1:
+        raise ResourceBindingError("ambiguous_implicit_tool_binding")
+    if not rows:
+        return None
+    skill, instance = rows[0]
+    if _skill_tool_ids(session, skill.skill_id) != [tool_id]:
+        raise ResourceBindingError("official_skill_dependency_unavailable")
+    return skill, instance
+
+
+def _legacy_values(tool, binding, explicit=None, changes=None):
+    skill, instance = binding
+    legacy = {**(skill.config_values or {}), **(instance.config_values or {})}
+    values, _, missing = choose_tool_values(tool, explicit, legacy)
+    if changes is not None and set(missing) - changes.keys():
+        raise ValidationError("Review missing or invalid fields: " + ", ".join(sorted(set(missing) - changes.keys())))
+    return values
+
+
+def implicit_tool_config(agent_id, tool_id, tenant_id, user_id):
+    """Read an old Skill-only binding without persisting or disclosing credentials."""
+    with get_db_session() as session:
+        binding = _legacy_binding(session, tenant_id, agent_id, tool_id)
+        if not binding:
+            return None
+        from management.services.agent.authorization import require_agent_draft_edit
+
+        require_agent_draft_edit(agent_id=agent_id, tenant_id=tenant_id, user_id=user_id)
+        tool = _local_tool(session, tenant_id, tool_id)
+        values, configured = _public_values(tool, _legacy_values(tool, binding))
+        return {"params": values, "enabled": True, "configured_fields": configured,
+                "is_skill_dependency_only": True, "config_source": "tool"}
+
+
+_CONNECTION_FIELDS = {
+    "dify_search": ("server_url", "verify_ssl"),
+    "idata_search": ("server_url", "user_id", "verify_ssl"),
+    "terminal": ("ssh_host", "ssh_port", "ssh_user"),
+    "get_email": ("imap_server", "imap_port", "username", "use_ssl"),
+    "send_email": ("smtp_server", "smtp_port", "username", "use_ssl"),
+}
+
+
+def _check_connection(tool, saved, changes):
+    fields = _CONNECTION_FIELDS.get(tool["name"], ())
+    specs = _specs(tool)
+    if not any(key in changes and changes[key] != saved.get(key, specs.get(key, {}).get("default"))
+               for key in fields):
+        return
+    for key in ("api_key", "password"):
+        if saved.get(key) and (not changes.get(key) or changes[key] == "********"):
+            raise ValidationError("Provide an API key or password when changing the provider connection")
+
+
+def saved_test_config(request, tenant_id, user_id):
+    """Resolve only the authenticated editor's active draft binding, without saving test overrides."""
+    from management.services.agent.authorization import require_agent_draft_edit
+
+    if request.source != "local" or not request.agent_id or not request.tool_id:
+        raise ValidationError("A local draft tool is required")
+    require_agent_draft_edit(agent_id=request.agent_id, tenant_id=tenant_id, user_id=user_id)
+    with get_db_session() as session:
+        tool = _local_tool(session, tenant_id, request.tool_id)
+        if (request.name != tool["name"] or
+                session.scalar(_scoped_tool_skills(session, tenant_id, request.tool_id).limit(1)) is None):
+            raise ResourceBindingError("resource_not_visible")
+        require_tool_allowed(tenant_id, tool["name"], request.tool_id, session=session)
+        current = _tool_instance(session, tenant_id, request.agent_id, request.tool_id)
+        if current and current.enabled:
+            if current.is_skill_dependency_only:
+                packages = _active_shared_packages(session, tenant_id, request.agent_id, request.tool_id)
+                if not packages:
+                    raise ResourceBindingError("official_skill_dependency_unavailable")
+                for name in packages:
+                    skill_id = session.scalar(_official_skills(tenant_id).where(SkillInfo.skill_name == name)
+                                              .with_only_columns(SkillInfo.skill_id))
+                    require_skill_allowed(tenant_id, name, skill_id, session=session)
+            saved = current.params or {}
+        else:
+            legacy = _legacy_binding(session, tenant_id, request.agent_id, request.tool_id)
+            if not legacy:
+                raise ResourceBindingError("resource_not_visible")
+            skill, _ = legacy
+            require_skill_allowed(tenant_id, skill.skill_name, skill.skill_id, session=session)
+            saved = _legacy_values(tool, legacy)
+        changes = request.params or {}
+        _check_connection(tool, saved, changes)
+        params = merge_shared_values(tool, saved, changes)
+        _validate_tool_references(tool, params, params, tenant_id, user_id)
+        if tool["name"] in EMAIL_OPERATIONS:
+            validate_email_tool_parameters(tool, params)
+        return params
+
+
+def _save_tool(session, tool, incoming, tenant_id, user_id, *, from_skill=False, from_email_skill=False, legacy=None):
     agent_id, tool_id = incoming.agent_id, incoming.tool_id
     current = _tool_instance(session, tenant_id, agent_id, tool_id)
-    params = current.params if current else {}
+    params = (current.params or {}) if current else {}
     dependency_only = bool(current and current.is_skill_dependency_only)
     if incoming.enabled:
         require_tool_allowed(tenant_id, tool["name"], tool_id, session=session)
-        if tool["name"] in ("dify_search", "idata_search") and params.get("api_key"):
-            identity_fields = ("server_url", "user_id") if tool["name"] == "idata_search" else ("server_url",)
-            changed = any(key in incoming.params and incoming.params[key] != params.get(key)
-                          for key in identity_fields)
-            if changed and incoming.params.get("api_key") in (None, "", "********"):
-                raise ValidationError("Provide an API key when changing the provider connection")
+        if not from_skill and not (current and current.enabled):
+            legacy = _legacy_binding(session, tenant_id, agent_id, tool_id)
+        if legacy:
+            params = _legacy_values(tool, legacy, params if current and current.enabled else None, incoming.params)
+        _check_connection(tool, params, incoming.params)
         params = merge_shared_values(tool, params, incoming.params)
         if from_email_skill or (tool["name"] in EMAIL_OPERATIONS
                                 and OFFICIAL_EMAIL_PACKAGE in _active_shared_packages(session, tenant_id, agent_id, tool_id)):
             validate_email_tool_parameters(tool, params)
-        _validate_tool_references(tool, params, incoming.params, tenant_id, user_id)
+        _validate_tool_references(tool, params, params if legacy else incoming.params, tenant_id, user_id)
+        if legacy and not from_skill:
+            skill, binding = legacy
+            require_skill_allowed(tenant_id, skill.skill_name, skill.skill_id, session=session)
+            binding.config_values = {k: v for k, v in (binding.config_values or {}).items()
+                                     if k not in _specs(tool)} or None
+            binding.uses_shared_tool_config = True
+            binding.updated_by = user_id
         dependency_only = from_skill and not (current and current.enabled and not dependency_only)
     elif _active_shared_packages(session, tenant_id, agent_id, tool_id):
         incoming = incoming.model_copy(update={"enabled": True})
@@ -221,8 +331,13 @@ def save_skill_binding(incoming, tenant_id, user_id, *, db_session=None, version
                     request = ToolInstanceInfoRequest(
                         tool_id=tool["tool_id"], agent_id=fields["agent_id"], params=submitted, enabled=True,
                     )
-                    _save_tool(session, tool, request, tenant_id, user_id, from_skill=True)
-            fields = {**fields, "config_values": None,
+                    legacy = (skill, current) if current and not current.uses_shared_tool_config else None
+                    _save_tool(session, tool, request, tenant_id, user_id, from_skill=True, legacy=legacy)
+            remaining = current.config_values if current else None
+            if fields.get("enabled", True):
+                remaining = ({k: v for k, v in (remaining or {}).items() if k not in _specs(tool)}
+                             if not email else None)
+            fields = {**fields, "config_values": remaining or None,
                       "uses_shared_tool_config": fields.get("enabled", True)
                       or bool(current and current.uses_shared_tool_config)}
         instance = create_or_update_skill_by_skill_info(fields, tenant_id, user_id, db_session=session)
@@ -257,7 +372,12 @@ def project_skill_config(skill, tenant_id, *, agent_id=None, version_no=0, insta
                     "configured_fields": configured}
         tool = _dependency(session, tenant_id, skill["skill_id"])
         existing = _tool_instance(session, tenant_id, agent_id, tool["tool_id"], version_no) if agent_id is not None else None
-        params, fields = _public_values(tool, existing.params if existing else {})
+        params = existing.params if existing else {}
+        if agent_id is not None and not version_no and instance and not instance.get("uses_shared_tool_config"):
+            legacy = _legacy_binding(session, tenant_id, agent_id, tool["tool_id"])
+            if legacy:
+                params = _legacy_values(tool, legacy, params if existing and existing.enabled else None)
+        params, fields = _public_values(tool, params)
         schemas = [
             {"name": name, "type": {"integer": "number", "float": "number"}.get(spec.get("type"), spec.get("type", "string")),
              "required": not spec.get("optional", True), "sensitive": _sensitive(name) or name in fields,
@@ -278,12 +398,33 @@ def saved_knowledge_connection(request, tenant_id):
         require_tool_allowed(tenant_id, tool["name"], request.tool_id, session=session)
         instance = _tool_instance(session, tenant_id, request.agent_id, request.tool_id)
         params = dict(instance.params or {}) if instance is not None else {}
+        if not (instance and instance.enabled):
+            legacy = _legacy_binding(session, tenant_id, request.agent_id, request.tool_id)
+            if not legacy:
+                raise ResourceBindingError("resource_not_visible")
+            skill, _ = legacy
+            require_skill_allowed(tenant_id, skill.skill_name, skill.skill_id, session=session)
+            params = _legacy_values(tool, legacy)
         if (tool["name"] != request.provider or not params.get("api_key")
                 or params.get("server_url") != request.server_url
                 or (request.provider == "idata_search" and (
                     not params.get("user_id") or params["user_id"] != request.provider_user))):
             raise ResourceBindingError("resource_not_visible")
         return params
+
+
+def protect_agent_skill_configs(tenant_id, instances):
+    """Do not copy legacy Skill secrets into the Agent editor's draft payload."""
+    ids = {row["skill_id"] for row in instances if row.get("config_values")}
+    if not ids:
+        return
+    with get_db_session() as session:
+        managed = set(session.scalars(_official_skills(tenant_id).with_only_columns(SkillInfo.skill_id)
+                                      .where(SkillInfo.skill_id.in_(ids))))
+    for row in instances:
+        if row["skill_id"] in managed:
+            # The configuration dialog reads the authorized, redacted instance projection separately.
+            row.update(config_source="tool", config_values={}, config_schemas=[])
 
 
 def project_tool_config(tool_id, tenant_id, params):
@@ -390,7 +531,12 @@ def apply_bulk_shared_bindings(
         required_tools = set()
         for skill_id in sorted(managed):
             item = selected.get(skill_id)
-            enabled = (skill_id in selected and (item is None or item.enabled)) if replacing_skills else previous[skill_id].enabled
+            if not replacing_skills:
+                continue
+            enabled = skill_id in selected and (item is None or item.enabled)
+            if (skill_id in previous and previous[skill_id].enabled == enabled
+                    and not (item and item.config_values)):
+                continue
             config_values = None
             if enabled:
                 official = session.scalar(_official_skills(tenant_id).where(SkillInfo.skill_id == skill_id))
@@ -399,24 +545,41 @@ def apply_bulk_shared_bindings(
                 else:
                     tool_id = _dependency(session, tenant_id, skill_id)["tool_id"]
                     required_tools.add(tool_id)
-                    config_values = {**((item.config_values or {}) if item else {}), **shared_tool_params.get(tool_id, {})}
-            if replacing_skills:
-                save_skill_binding(
-                    SkillInstanceInfoRequest(
-                        agent_id=agent_id,
-                        skill_id=skill_id,
-                        enabled=enabled,
-                        config_values=config_values,
-                    ),
-                    tenant_id, user_id, db_session=session,
-                )
+                    edits = (item.config_values or {}) if item else {}
+                    patch = shared_tool_params.get(tool_id, {})
+                    if any(edits[key] != patch[key] for key in edits.keys() & patch.keys()):
+                        raise ValidationError("Conflicting Skill and Tool configuration fields")
+                    config_values = {**edits, **patch}
+            save_skill_binding(
+                SkillInstanceInfoRequest(
+                    agent_id=agent_id,
+                    skill_id=skill_id,
+                    enabled=enabled,
+                    config_values=config_values,
+                ),
+                tenant_id, user_id, db_session=session,
+            )
         handled_tools = set(required_tools)
         if enabled_tool_ids is not None:
-            old_tools = set(session.scalars(
-                _instances(ToolInstance, tenant_id, agent_id, 0).with_only_columns(ToolInstance.tool_id),
-            ))
-            scoped_ids = _scoped_tool_ids(session, tenant_id, selected_tools | old_tools)
+            old_tools = list(session.scalars(_instances(ToolInstance, tenant_id, agent_id, 0)))
+            scoped_ids = _scoped_tool_ids(session, tenant_id, selected_tools | {row.tool_id for row in old_tools})
+            existing = {}
+            for row in old_tools:
+                if row.tool_id in scoped_ids and row.tool_id in existing:
+                    raise ResourceBindingError("duplicate_resource_binding")
+                existing[row.tool_id] = row
             for tool_id in sorted(scoped_ids):
+                current = existing.get(tool_id)
+                if tool_id not in selected_tools:
+                    # Removing a manual selection must work even when its catalog entry is offline.
+                    if current and current.enabled and not current.is_skill_dependency_only:
+                        required = bool(_active_shared_packages(session, tenant_id, agent_id, tool_id))
+                        current.enabled = current.is_skill_dependency_only = required
+                        current.updated_by = user_id
+                    continue
+                if (current and current.enabled and not current.is_skill_dependency_only
+                        and not shared_tool_params.get(tool_id)):
+                    continue
                 request = ToolInstanceInfoRequest(
                     tool_id=tool_id, agent_id=agent_id, enabled=tool_id in selected_tools,
                     params={} if replacing_skills and tool_id in required_tools else shared_tool_params.get(tool_id, {}),
