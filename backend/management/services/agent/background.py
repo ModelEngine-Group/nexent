@@ -136,6 +136,7 @@ async def dispatch_background(payload: BackgroundRun, actor: ServicePrincipal) -
         request.enable_automation_tool = False
         snapshot = await prepare_conversation_snapshot(
             request, reference, actor.user_id, actor.tenant_id, current_user_message_id=source.message_id,
+            automation_execution=True,
         )
         if snapshot is None:
             return await _legacy_background(client, payload, actor)

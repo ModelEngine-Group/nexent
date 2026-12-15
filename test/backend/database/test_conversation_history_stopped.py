@@ -7,9 +7,11 @@ from contextlib import contextmanager
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool, StaticPool
+
+from infrastructure.rdb.conversation_record import ConversationMessage, conversation_history_turn_key
 
 
 @pytest.fixture
@@ -44,6 +46,29 @@ def history_db(monkeypatch):
 
     yield module, message, unit
     engine.dispose()
+
+
+def test_history_turn_indexes_and_keys_work_in_sqlite():
+    messages = ConversationMessage.__table__
+    engine = create_engine(
+        "sqlite://",
+        poolclass=NullPool,
+        execution_options={"schema_translate_map": {messages.schema: None}},
+    )
+    with engine.begin() as connection:
+        messages.create(connection)
+        connection.execute(messages.insert(), [
+            {"message_id": 1, "conversation_id": 1, "message_index": None},
+            {"message_id": 2, "conversation_id": 1, "message_index": 10},
+            {"message_id": 3, "conversation_id": 1, "message_index": 11},
+            {"message_id": 4, "conversation_id": 1, "message_index": 12},
+        ])
+        turn_key = conversation_history_turn_key()
+        rows = connection.execute(
+            select(messages.c.message_id, turn_key).order_by(turn_key, messages.c.message_id)
+        ).all()
+
+    assert rows == [(2, 5), (3, 5), (4, 6), (1, 2**31 + 1)]
 
 
 def test_followup_uses_latest_retry_once_and_preserves_same_text_turn(history_db):
