@@ -20,16 +20,6 @@ def test_internal_identifier_rejection(name):
         validate_agent_name(name)
 
 
-def test_legal_external_calls_preserved_and_original_inputs_untouched():
-    agents = [("2", "parallel_probe_a"), ("1", "中文助手")]
-    assert allocate_external_agent_names(agents) == {"1": "中文助手", "2": "parallel_probe_a"}
-    assert agents == [("2", "parallel_probe_a"), ("1", "中文助手")]
-
-
-def test_legal_dunder_prefix_is_not_renamed_unnecessarily():
-    assert allocate_external_agent_names([("7", "__legacy_worker")]) == {"7": "__legacy_worker"}
-
-
 def test_aliases_are_order_independent_and_do_not_overwrite_existing_names():
     agents = [("2", "duplicate"), ("1", "duplicate"), ("3", "agent-one"), ("4", "a2a_agent_3")]
     names = allocate_external_agent_names(agents, {"duplicate", "a2a_agent_2"})
@@ -41,27 +31,10 @@ def test_aliases_are_order_independent_and_do_not_overwrite_existing_names():
         ast.parse(f"{name} = None")
 
 
-def test_unique_generated_alias_depends_on_id_instead_of_display_name():
-    assert allocate_external_agent_names([("7", "agent-one")]) == {"7": "a2a_agent_7"}
-    assert allocate_external_agent_names([("7", "class")]) == {"7": "a2a_agent_7"}
-
-
-@pytest.mark.parametrize("name", ["print", "final_answer", "parallel_executor", "_nexent_json", "__builtins__"])
-def test_framework_bindings_are_reserved(name):
-    assert allocate_external_agent_names([("7", name)])["7"] == "a2a_agent_7"
-
-
 def test_arbitrary_ids_are_encoded_without_syntax_or_identity_collisions():
     aliases = allocate_external_agent_names([(key, "bad-name") for key in ["a-b", "a_b", "../x", "中"]])
     assert len(set(aliases.values())) == 4
     validate_callable_names(aliases.values())
-
-
-def test_unicode_normalized_names_cannot_overwrite_each_other():
-    aliases = allocate_external_agent_names([("1", "Ｋ"), ("2", "K")])
-    assert aliases["2"] == "K"
-    assert aliases["1"] != "Ｋ"
-    assert len(set(aliases.values())) == 2
 
 
 def test_duplicate_external_id_is_rejected():

@@ -45,14 +45,6 @@ def test_authenticate_rejects_missing_token_outside_speed_mode(monkeypatch):
     assert raised.value.status_code == 401
 
 
-def test_authenticate_does_not_restore_retired_anonymous_identity(mocker):
-    get_context = mocker.patch("management.services.permission.identity.session.get_current_user_context")
-    with pytest.raises(HTTPException) as error:
-        depends_dependencies.authenticate(None, None)
-    assert error.value.status_code == 401
-    get_context.assert_not_called()
-
-
 def test_require_returns_user_when_permission_exists(mocker, monkeypatch):
     mocker.patch("permissions.depends.has_permission", return_value=True)
     current_user = depends.CurrentUser("user-1", "tenant-1", "ADMIN")

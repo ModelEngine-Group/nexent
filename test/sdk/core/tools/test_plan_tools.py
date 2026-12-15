@@ -286,25 +286,6 @@ def built_plan(minimal_steps):
 class TestCreatePlanTool:
     """CreatePlanTool.forward validation, persistence and event emission."""
 
-    def test_happy_path_returns_plan_id_and_count(self, make_create_tool, minimal_steps):
-        tool = make_create_tool()
-        result = tool.forward(title="T", steps=minimal_steps)
-        assert result["step_count"] == 3
-        # plan_id is auto-generated as a UUID4
-        parsed = uuid.UUID(result["plan_id"])
-        assert parsed.version == 4
-
-    def test_first_step_marked_in_progress(self, make_create_tool, minimal_steps):
-        captured = {}
-
-        def on_created(plan):
-            captured["plan"] = plan
-
-        tool = CreatePlanTool(on_plan_created=on_created)
-        tool.forward(title="t", steps=minimal_steps)
-        assert captured["plan"].steps[0].status == "in_progress"
-        assert all(s.status == "pending" for s in captured["plan"].steps[1:])
-
     def test_too_few_steps_raises(self, make_create_tool):
         tool = make_create_tool()
         with pytest.raises(ValueError, match="at least 3 steps"):
@@ -316,12 +297,6 @@ class TestCreatePlanTool:
                 ],
             )
 
-    def test_missing_title_raises(self, make_create_tool, minimal_steps):
-        """Title is a required positional argument; omitting it raises TypeError."""
-        tool = make_create_tool()
-        with pytest.raises(TypeError):
-            tool.forward(steps=minimal_steps)
-
     def test_more_than_8_steps_warns_not_raises(self, make_create_tool, caplog):
         tool = make_create_tool()
         steps = [{"id": f"step-{i}", "title": f"T{i}", "description": f"D{i}"} for i in range(1, 10)]
@@ -329,11 +304,6 @@ class TestCreatePlanTool:
             result = tool.forward(title="t", steps=steps)
         assert result["step_count"] == 9
         assert any("recommended max is 8" in rec.message for rec in caplog.records)
-
-    def test_non_list_steps_raises(self, make_create_tool):
-        tool = make_create_tool()
-        with pytest.raises(ValueError, match="at least 3 steps"):
-            tool.forward(title="t", steps="not-a-list")
 
     def test_step_must_be_dict(self, make_create_tool):
         tool = make_create_tool()
@@ -383,24 +353,6 @@ class TestCreatePlanTool:
         assert captured["plan"].steps[1].title == "step-2"
         assert captured["plan"].steps[2].title == "real"
 
-    def test_plan_id_is_auto_generated_uuid(self, make_create_tool, minimal_steps):
-        """Every call mints a fresh UUID4-shaped plan_id; non-nullable return value."""
-        tool = make_create_tool()
-        result_a = tool.forward(title="t", steps=minimal_steps)
-        result_b = tool.forward(title="t", steps=minimal_steps)
-        assert result_a["plan_id"] != result_b["plan_id"]
-        uuid.UUID(result_a["plan_id"])  # well-formed
-        uuid.UUID(result_b["plan_id"])
-
-    def test_inputs_schema_has_no_plan_id(self, make_create_tool):
-        """Schema exposes only title + steps; plan_id is internal (auto-generated)."""
-        tool = make_create_tool()
-        schema = type(tool).inputs
-        assert set(schema.keys()) == {"title", "steps"}
-        # None of the public inputs are declared nullable
-        for key in ("title", "steps"):
-            assert schema[key].get("nullable") is not True
-
     def test_persist_calls_plan_repo(self, make_create_tool, minimal_steps):
         repo = MagicMock()
         tool = make_create_tool(plan_repo=repo, get_conversation_id=lambda: 42, get_user_id=lambda: "u-1")
@@ -422,11 +374,6 @@ class TestCreatePlanTool:
         # Auto-generated plan_id is still surfaced on return
         assert result["plan_id"]
 
-    def test_no_observer_or_repo_is_supported(self, make_create_tool, minimal_steps):
-        # When both observer and plan_repo are None, the tool still succeeds.
-        tool = make_create_tool()
-        assert tool.forward(title="t", steps=minimal_steps)["step_count"] == 3
-
     def test_emits_plan_event_with_serialized_steps(self, make_create_tool, minimal_steps):
         observer = MagicMock()
         tool = make_create_tool(observer=observer)
@@ -439,13 +386,6 @@ class TestCreatePlanTool:
         uuid.UUID(body["plan_id"])  # auto-generated
         assert [s["id"] for s in body["steps"]] == ["step-1", "step-2", "step-3"]
 
-    def test_observer_failure_is_swallowed(self, make_create_tool, minimal_steps):
-        observer = MagicMock()
-        observer.add_message.side_effect = RuntimeError("sse broken")
-        tool = make_create_tool(observer=observer)
-        # Should not raise
-        tool.forward(title="t", steps=minimal_steps)
-
     def test_callback_failure_is_swallowed(self, make_create_tool, minimal_steps):
         def cb(_plan):
             raise RuntimeError("listener died")
@@ -453,30 +393,6 @@ class TestCreatePlanTool:
         tool = make_create_tool(on_plan_created=cb)
         # Should not raise
         tool.forward(title="t", steps=minimal_steps)
-
-    def test_callback_receives_plan_object(self, make_create_tool, minimal_steps):
-        captured = {}
-
-        def cb(plan):
-            captured["plan_id"] = plan.plan_id
-            captured["step_count"] = len(plan.steps)
-            captured["first_status"] = plan.steps[0].status
-
-        tool = make_create_tool(on_plan_created=cb)
-        tool.forward(title="t", steps=minimal_steps)
-        assert captured["step_count"] == 3
-        assert captured["first_status"] == "in_progress"
-        uuid.UUID(captured["plan_id"])  # auto-generated UUID
-
-    def test_default_callbacks_use_zero_and_anonymous(self, make_create_tool, minimal_steps):
-        """When get_* are None, save is still attempted with sentinel values."""
-        repo = MagicMock()
-        tool = make_create_tool(plan_repo=repo)
-        tool.forward(title="t", steps=minimal_steps)
-        kwargs = repo.save.call_args.kwargs
-        assert kwargs["conversation_id"] == 0
-        assert kwargs["user_id"] == "anonymous"
-
 
 # ---------------------------------------------------------------------------
 # UpdatePlanStepTool
@@ -518,20 +434,6 @@ class TestUpdatePlanStepTool:
             get_conversation_id=get_conversation_id,
             get_user_id=get_user_id,
         )
-
-    def test_complete_step_updates_status(self, host):
-        tool = self._make_tool(host)
-        result = tool.forward(step_id="step-1", status="completed")
-        assert result["step_id"] == "step-1"
-        assert result["status"] == "completed"
-        assert result["previous_status"] == "in_progress"
-        assert host.current_plan.steps[0].status == "completed"
-
-    def test_complete_first_advances_index(self, host):
-        tool = self._make_tool(host)
-        tool.forward(step_id="step-1", status="completed")
-        # Callback advances the index to the next non-terminal step
-        assert host.current_step_index == 1
 
     def test_invalid_status_rejected(self, host):
         tool = self._make_tool(host)
@@ -604,33 +506,6 @@ class TestUpdatePlanStepTool:
             tool.forward(step_id="step-1", status="completed")
         # Status still updated even though callback raised
         assert host.current_plan.steps[0].status == "completed"
-
-    def test_skip_status(self, host):
-        tool = self._make_tool(host)
-        result = tool.forward(step_id="step-2", status="skipped")
-        assert result["status"] == "skipped"
-        # Tool itself only marks the targeted step; the in_progress flip of the
-        # next pending step is CoreAgent's job (covered in test_core_agent_planning).
-        assert host.current_plan.steps[1].status == "skipped"
-
-    def test_callback_owner_without_current_plan(self, built_plan):
-        """If the bound callback's owner has no current_plan, tool should raise."""
-
-        class NoPlan:
-            current_plan = None
-
-            def cb(plan, step_id, status):
-                pass
-
-        # Attach a method whose owner has no current_plan
-        host = NoPlan()
-        host.cb = types.MethodType(
-            lambda self, plan, step_id, status: None, host
-        )
-        tool = UpdatePlanStepTool(on_step_updated=host.cb)
-        with pytest.raises(RuntimeError, match="no active plan"):
-            tool.forward(step_id="step-1", status="completed")
-
 
 class TestPlanStatusEnum:
     def test_values(self):

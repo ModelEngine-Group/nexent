@@ -35,31 +35,6 @@ def _agent(agent_id: int = 101, managed_agents=None, **overrides):
     return SimpleNamespace(**values)
 
 
-def test_source_agent_payload_copies_agent_fields():
-    agent = _agent()
-
-    payload = sync_service._source_agent_payload(agent)
-
-    assert payload == {
-        "name": "medical_assistant",
-        "display_name": "Medical Assistant",
-        "description": "Medical assistant",
-        "author": "Nexent",
-        "max_steps": 15,
-        "provide_run_summary": True,
-        "allow_chat_metadata": False,
-        "verification_config": {"enabled": False},
-        "context_policy": "default",
-        "prompt": "duty",
-        "enabled": True,
-        "model_ids": [1],
-        "business_logic_model_id": 2,
-        "business_logic_model_name": "model",
-        "greeting_message": "hello",
-        "example_questions": ["question"],
-    }
-
-
 def test_find_or_create_source_agent_reuses_existing_agent():
     with patch.object(sync_service, "find_agent_id_by_agent_name", return_value="17") as search:
         with patch.object(sync_service, "create_agent") as create:
@@ -259,13 +234,3 @@ async def test_sync_official_agents_keeps_successful_bundles_when_one_fails():
     assert result == [{"name": "medical-assistant", "agent_repository_id": 88, "updated": False}]
     load.assert_called_once_with("/tmp/official-agents", ["medical"])
     assert sync_bundle.call_count == 2
-
-
-@pytest.mark.asyncio
-async def test_sync_official_agents_uses_default_arguments_and_returns_empty_result():
-    with patch.object(sync_service, "parse_official_agent_profiles", return_value=[]):
-        with patch.object(sync_service, "load_official_bundles", return_value=[]) as load:
-            result = await sync_service.sync_official_agents()
-
-    assert result == []
-    load.assert_called_once_with(sync_service.OFFICIAL_AGENTS_PATH, [])

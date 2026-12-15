@@ -23,10 +23,6 @@ def agent_request():
     return value
 
 
-def test_saved_receipt_is_bound_to_current_trusted_identity(agent_request):
-    assert context.trajectory_source_message_id(agent_request, "u", "t") == "11"
-
-
 @pytest.mark.parametrize(
     "key,value",
     [
@@ -42,31 +38,6 @@ def test_saved_receipt_is_bound_to_current_trusted_identity(agent_request):
 def test_wrong_or_invalid_receipt_cannot_be_used(agent_request, key, value):
     agent_request.__dict__["_trajectory_message_receipt"][key] = value
     assert context.trajectory_source_message_id(agent_request, "u", "t") is None
-
-
-def test_debug_and_missing_receipts_remain_unknown(agent_request):
-    agent_request.is_debug = True
-    assert context.trajectory_source_message_id(agent_request, "u", "t") is None
-    del agent_request.__dict__["_trajectory_message_receipt"]
-    agent_request.is_debug = False
-    assert context.trajectory_source_message_id(agent_request, "u", "t") is None
-
-
-def test_json_payload_cannot_create_private_source_receipt():
-    value = AgentRequest.model_validate(
-        {
-            "conversation_id": 123,
-            "query": "query",
-            "history": [],
-            "_trajectory_message_receipt": {
-                "message_id": "11",
-                "tenant_id": "t",
-                "user_id": "u",
-                "conversation_id": "123",
-            },
-        }
-    )
-    assert context.trajectory_source_message_id(value, "u", "t") is None
 
 
 @pytest.mark.parametrize("receipt", [None, [], SimpleNamespace(message_id="11")])

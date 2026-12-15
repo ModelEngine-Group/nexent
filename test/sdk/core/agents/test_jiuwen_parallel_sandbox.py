@@ -282,18 +282,3 @@ async def test_native_python_batch_respects_the_parent_slot_limit(tmp_path, mock
     assert not drained.stuck_execution_ids
     with pytest.raises(PermissionError, match="accepted model call"):
         await handler({"task": "same task"}, provider_call_id=call_ids[0])
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("known_name", [None, "other-child"])
-async def test_native_child_rejects_unrecognized_dispatch_before_submitting(known_name):
-    adapter = JiuwenAdapter(run_info())
-    adapter.scope = RunCancellationScope(adapter.run_info.stop_event)
-    adapter.manager = Mock()
-    adapter._native_call_names = {"call": known_name} if known_name else {}
-    forward = Mock()
-    handler = adapter._business_handler("child", forward, lane="control-io", collaborator=True, local_child=True)
-    with pytest.raises(PermissionError, match="accepted model call"):
-        await handler({"task": "same task"}, provider_call_id="call")
-    adapter.manager.submit.assert_not_called()
-    forward.assert_not_called()

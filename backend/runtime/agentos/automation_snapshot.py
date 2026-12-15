@@ -21,10 +21,10 @@ from runtime.agentos.persisted_agent_preparation import (
     compile_workbench_snapshot,
 )
 
-from infrastructure.agent_context_inputs import prepend_current_time
 from infrastructure.agent_knowledge_scope import resolve_root_version
 from infrastructure.agent_snapshot_input import export_conversation_history
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.automation_prompt_text import render_automation_execution_query
 from infrastructure.monitoring.runtime_catalog import prepare_runtime_monitoring_catalog
 from infrastructure.rdb.automation_messages import read_manual_automation_turn
 from infrastructure.rdb.workbench_mounts import workbench_execution_config
@@ -59,7 +59,7 @@ def compile_manual_automation_turn(
             RunHistoryMessage(role="assistant", content=turn.assistant_final_answer),
         ])
     run_input = RunInput(
-        query=prepend_current_time(prompt, None, language="zh"), user_query=prompt, history=turn_messages,
+        query=render_automation_execution_query(prompt), user_query=prompt, history=turn_messages,
     )
     stored = task.get("runtime_snapshot") or {}
     options = {

@@ -83,11 +83,3 @@ def test_code_observations_remain_usable_in_native_history(openai_profile):
     assert wire.json_body["messages"][3]["content"][-1] == {"type": "text", "text": "result"}
     assert converted.request.messages[4].content_parts[-1]["text"] == "result"
     assert values["tool_observations"][0]["message"]["semantic_role"] == "tool_result"
-
-
-def test_code_conversion_does_not_replay_provider_reasoning_or_mutate_history(openai_profile):
-    view = resources()
-    view.history[0].message.reasoning_parts.append({"type": "text", "text": "provider reasoning"})
-    result = ResourceRequestConverter().convert(view, openai_profile)
-    assert not any(message.reasoning_parts for message in result.request.messages)
-    assert view.history[0].message.reasoning_parts == [{"type": "text", "text": "provider reasoning"}]

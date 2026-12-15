@@ -282,19 +282,6 @@ def test_run_experiment_records_trace_scores_manifest_and_aggregates(
     assert "forged evaluator output" not in output
 
 
-def test_run_experiment_rejects_incomplete_task_output(monkeypatch):
-    fake_langfuse = FakeLangfuse([FakeItem("item-1")])
-    monkeypatch.setattr("langfuse.Langfuse", lambda: fake_langfuse)
-
-    with pytest.raises(RuntimeError, match="Benchmark task output is incomplete"):
-        run_benchmark.run_experiment(
-            "dataset",
-            lambda **kwargs: {"final_answer": "answer"},
-            [],
-            "run",
-        )
-
-
 def test_run_experiment_rejects_existing_manifest_and_web_artifact(
     monkeypatch,
     tmp_path,

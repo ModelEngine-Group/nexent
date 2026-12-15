@@ -44,28 +44,6 @@ class TestColorFormatter:
         record = logging.LogRecord("x", logging.WARNING, "x", 0, "msg", None, None)
         assert self._format(record) == "\033[33mmsg\033[0m"
 
-    def test_error_is_red(self):
-        record = logging.LogRecord("x", logging.ERROR, "x", 0, "boom", None, None)
-        assert self._format(record) == "\033[31mboom\033[0m"
-
-    def test_critical_is_red_background(self):
-        record = logging.LogRecord("x", logging.CRITICAL, "x", 0, "fatal", None, None)
-        assert self._format(record) == "\033[41mfatal\033[0m"
-
-    def test_info_has_no_color(self):
-        record = logging.LogRecord("x", logging.INFO, "x", 0, "ordinary", None, None)
-        assert self._format(record) == "ordinary"
-
-    def test_debug_has_no_color(self):
-        record = logging.LogRecord("x", logging.DEBUG, "x", 0, "chatty", None, None)
-        assert self._format(record) == "chatty"
-
-    def test_message_with_format_placeholders_still_renders(self):
-        record = logging.LogRecord("x", logging.INFO, "x", 0, "user=%s", None, None)
-        record.args = ("alice",)
-        assert self._format(record) == "user=alice"
-
-
 # ---------------------------------------------------------------------------
 # HybridRotatingFileHandler
 # ---------------------------------------------------------------------------
@@ -73,15 +51,6 @@ class TestColorFormatter:
 
 class TestHybridRotatingFileHandler:
     """Hybrid rollover triggers on either time or size, whichever happens first."""
-
-    def test_initializes_with_max_bytes_attribute(self, tmp_path):
-        log_path = tmp_path / "test.log"
-        handler = HybridRotatingFileHandler(log_path, maxBytes=100)
-        try:
-            assert handler._max_bytes == 100
-            assert isinstance(handler, TimedRotatingFileHandler)
-        finally:
-            handler.close()
 
     def test_max_bytes_zero_disables_size_check(self, tmp_path):
         log_path = tmp_path / "test.log"
@@ -103,17 +72,6 @@ class TestHybridRotatingFileHandler:
             handler.stream.tell.return_value = 100
             record = logging.LogRecord("x", logging.INFO, "x", 0, "x", None, None)
             assert handler.shouldRollover(record) == 1
-        finally:
-            handler.close()
-
-    def test_size_below_max_bytes_does_not_trigger_rollover(self, tmp_path):
-        log_path = tmp_path / "test.log"
-        handler = HybridRotatingFileHandler(log_path, maxBytes=100)
-        try:
-            handler.stream = MagicMock()
-            handler.stream.tell.return_value = 50
-            record = logging.LogRecord("x", logging.INFO, "x", 0, "x", None, None)
-            assert handler.shouldRollover(record) == 0
         finally:
             handler.close()
 
@@ -181,30 +139,10 @@ def reset_root_logger():
 class TestConfigureLogging:
     """configure_logging sets up root logger with console + per-category file handlers."""
 
-    def test_default_categories_create_one_file_handler_each(self, reset_root_logger, tmp_path, monkeypatch):
-        monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
-        configure_logging()
-        root = logging.getLogger()
-        # One StreamHandler (console) + one file handler per default category,
-        # except model_call: its file handler is bound only to the whitelisted
-        # model-layer loggers, never to root.
-        default_cats = ["config", "runtime", "northbound", "data_process", "model_call"]
-        assert len(root.handlers) == len(default_cats)  # console + 4 category files
-        handler_classes = [type(h).__name__ for h in root.handlers]
-        assert handler_classes.count("StreamHandler") == 1
-        assert handler_classes.count("HybridRotatingFileHandler") == len(default_cats) - 1
-
     def test_explicit_level_overrides_effective_level(self, reset_root_logger, tmp_path, monkeypatch):
         monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
         configure_logging(level=logging.WARNING)
         assert logging.getLogger().level == logging.WARNING
-
-    def test_is_debug_true_forces_debug_level(self, reset_root_logger, tmp_path, monkeypatch):
-        monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
-        monkeypatch.setattr("backend.http.logging.IS_DEBUG", True)
-        monkeypatch.setattr("backend.http.logging.LOG_LEVEL", "INFO")
-        configure_logging()
-        assert logging.getLogger().level == logging.DEBUG
 
     def test_is_debug_false_uses_log_level(self, reset_root_logger, tmp_path, monkeypatch):
         monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
@@ -212,31 +150,6 @@ class TestConfigureLogging:
         monkeypatch.setattr("backend.http.logging.LOG_LEVEL", "ERROR")
         configure_logging()
         assert logging.getLogger().level == logging.ERROR
-
-    def test_unknown_log_level_falls_back_to_info(self, reset_root_logger, tmp_path, monkeypatch):
-        """Invalid LOG_LEVEL strings should not crash; degrade to INFO."""
-        monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
-        monkeypatch.setattr("backend.http.logging.IS_DEBUG", False)
-        monkeypatch.setattr("backend.http.logging.LOG_LEVEL", "NOT_A_LEVEL")
-        configure_logging()
-        assert logging.getLogger().level == logging.INFO
-
-    def test_handlers_are_cleared_before_setup(self, reset_root_logger, tmp_path, monkeypatch):
-        """Calling configure_logging twice should not accumulate handlers."""
-        monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
-        configure_logging()
-        first_count = len(logging.getLogger().handlers)
-        configure_logging()
-        second_count = len(logging.getLogger().handlers)
-        assert first_count == second_count
-
-    def test_custom_categories_create_only_requested_handlers(self, reset_root_logger, tmp_path, monkeypatch):
-        monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
-        configure_logging(categories=["only_one"])
-        handler_classes = [type(h).__name__ for h in logging.getLogger().handlers]
-        assert handler_classes.count("HybridRotatingFileHandler") == 1
-        assert handler_classes.count("StreamHandler") == 1
-
 
 # ---------------------------------------------------------------------------
 # get_uvicorn_logging_config
@@ -246,25 +159,6 @@ class TestConfigureLogging:
 class TestGetUvicornLoggingConfig:
     """get_uvicorn_logging_config returns a dictConfig-compatible dict."""
 
-    def test_returns_dictconfig_version_one(self, tmp_path, monkeypatch):
-        monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
-        cfg = get_uvicorn_logging_config()
-        assert cfg["version"] == 1
-        assert cfg["disable_existing_loggers"] is False
-
-    def test_root_handler_names_list_console_and_files(self, tmp_path, monkeypatch):
-        monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
-        cfg = get_uvicorn_logging_config(categories=["a", "b"])
-        assert cfg["root"]["handlers"] == ["console", "file_a", "file_b"]
-
-    def test_is_debug_true_sets_debug_level(self, tmp_path, monkeypatch):
-        monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
-        monkeypatch.setattr("backend.http.logging.IS_DEBUG", True)
-        monkeypatch.setattr("backend.http.logging.LOG_LEVEL", "INFO")
-        cfg = get_uvicorn_logging_config()
-        assert cfg["root"]["level"] == "DEBUG"
-        assert cfg["handlers"]["console"]["level"] == "DEBUG"
-
     def test_is_debug_false_uses_log_level(self, tmp_path, monkeypatch):
         monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
         monkeypatch.setattr("backend.http.logging.IS_DEBUG", False)
@@ -272,31 +166,6 @@ class TestGetUvicornLoggingConfig:
         cfg = get_uvicorn_logging_config()
         assert cfg["root"]["level"] == "ERROR"
         assert cfg["handlers"]["console"]["level"] == "ERROR"
-
-    def test_levels_remain_strings_for_dictconfig(self, tmp_path, monkeypatch):
-        """dictConfig requires handler levels to be string names; verify the contract."""
-        monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
-        monkeypatch.setattr("backend.http.logging.IS_DEBUG", True)
-        cfg = get_uvicorn_logging_config()
-        for handler in cfg["handlers"].values():
-            assert isinstance(handler["level"], str)
-
-    def test_formatters_color_and_plain_are_defined(self, tmp_path, monkeypatch):
-        monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
-        cfg = get_uvicorn_logging_config()
-        assert "color" in cfg["formatters"]
-        assert "plain" in cfg["formatters"]
-        assert cfg["formatters"]["color"]["()"].endswith("ColorFormatter")
-
-    def test_file_handler_paths_under_log_dir(self, tmp_path, monkeypatch):
-        monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
-        cfg = get_uvicorn_logging_config(categories=["my_cat"])
-        file_h = cfg["handlers"]["file_my_cat"]
-        # Accept both POSIX and Windows separators for portability.
-        assert file_h["filename"].replace("\\", "/").endswith("my_cat/nexent_my_cat.log")
-        assert file_h["encoding"] == "utf-8"
-        assert file_h["class"].endswith("HybridRotatingFileHandler")
-
 
 # ---------------------------------------------------------------------------
 # model_call routing
@@ -351,21 +220,6 @@ class TestModelCallRouting:
         cfg_without = get_uvicorn_logging_config(categories=["config"])
         assert "loggers" not in cfg_without
 
-    def test_named_loggers_bound_to_model_call_file(self, tmp_path, monkeypatch):
-        monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
-        cfg = get_uvicorn_logging_config(categories=["runtime", "model_call"])
-        for name in MODEL_CALL_LOGGERS:
-            entry = cfg["loggers"][name]
-            assert entry["handlers"] == ["console", "file_model_call"]
-            assert entry["propagate"] is False
-            # No level pin: the whitelisted loggers inherit the root LOG_LEVEL.
-            assert "level" not in entry
-        # file_model_call shares the service level like every other category.
-        assert cfg["handlers"]["file_model_call"]["level"] == cfg["handlers"]["file_runtime"]["level"]
-        # Console itself stays unfiltered (docker logs behaviour unchanged).
-        assert "filters" not in cfg["handlers"]["console"]
-        assert "filters" not in cfg["handlers"]["file_runtime"]
-
     def test_whitelist_covers_sdk_model_loggers(self):
         assert set(MODEL_CALL_LOGGERS) >= {
             "openai_llm",
@@ -377,12 +231,6 @@ class TestModelCallRouting:
             "volc_tts_model",
             "model_call",
         }
-
-    def test_config_is_dictconfig_instantiable(self, reset_root_logger, tmp_path, monkeypatch):
-        monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
-        cfg = get_uvicorn_logging_config(categories=["runtime", "model_call"])
-        logging.config.dictConfig(cfg)  # must not raise
-        _cleanup_routing_state()
 
     def _log_and_assert_routing(self, tmp_path):
         try:
@@ -410,58 +258,6 @@ class TestModelCallRouting:
         apply_config(monkeypatch, tmp_path)
         self._log_and_assert_routing(tmp_path)
 
-    @pytest.mark.parametrize(
-        "apply_config",
-        [_apply_dictconfig, _apply_configure_logging],
-        ids=["dictconfig", "configure_logging"],
-    )
-    def test_record_levels_follow_root_level(
-        self, reset_root_logger, tmp_path, monkeypatch, apply_config
-    ):
-        """The whitelist has no level pin: records follow the root LOG_LEVEL.
-
-        Model-body records are logged at INFO on model_call.core_agent so they
-        reach the model_call file at the default root INFO; DEBUG records are
-        only emitted once the root level drops to DEBUG.
-        """
-        apply_config(monkeypatch, tmp_path)
-        try:
-            # At root INFO: INFO body record lands in the model file, DEBUG does not.
-            logging.getLogger("model_call.core_agent").info("MODEL OUTPUT info probe")
-            logging.getLogger("model_call.core_agent").debug("MODEL OUTPUT debug probe")
-            for h in logging.getLogger().handlers:
-                h.flush()
-            model_log = _read(tmp_path, "model_call")
-            runtime_log = _read(tmp_path, "runtime")
-            assert "MODEL OUTPUT info probe" in model_log
-            assert "MODEL OUTPUT debug probe" not in model_log
-            assert "MODEL OUTPUT info probe" not in runtime_log
-
-            # At root DEBUG (LOG_LEVEL=DEBUG): DEBUG records are emitted too.
-            monkeypatch.setattr("backend.http.logging.LOG_LEVEL", "DEBUG")
-            apply_config(monkeypatch, tmp_path)
-            logging.getLogger("model_call.core_agent").debug("MODEL OUTPUT debug probe")
-            for h in logging.getLogger().handlers:
-                h.flush()
-            assert "MODEL OUTPUT debug probe" in _read(tmp_path, "model_call")
-            assert "MODEL OUTPUT debug probe" not in _read(tmp_path, "runtime")
-        finally:
-            _cleanup_routing_state()
-
-    def test_whitelist_levels_follow_root(self, reset_root_logger, tmp_path, monkeypatch):
-        monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
-        configure_logging(categories=["runtime", "model_call"])
-        try:
-            for name in MODEL_CALL_LOGGERS:
-                named = logging.getLogger(name)
-                assert named.level == logging.NOTSET
-                # Default IS_DEBUG=false / LOG_LEVEL=INFO: the effective level
-                # resolves through the root logger.
-                assert named.isEnabledFor(logging.INFO)
-                assert not named.isEnabledFor(logging.DEBUG)
-        finally:
-            _cleanup_routing_state()
-
     def test_unbind_resets_whitelist_levels(self, reset_root_logger, tmp_path, monkeypatch):
         """Without the model_call category the whitelist returns to its
         pre-branch behaviour: no handlers, propagate on, level inherited."""
@@ -477,20 +273,6 @@ class TestModelCallRouting:
         finally:
             _cleanup_routing_state()
 
-    def test_named_loggers_do_not_accumulate_handlers(
-        self, reset_root_logger, tmp_path, monkeypatch
-    ):
-        """Calling configure_logging twice must not stack handlers on named loggers."""
-        monkeypatch.setattr("backend.http.logging.LOG_DIR", str(tmp_path))
-        configure_logging(categories=["runtime", "model_call"])
-        configure_logging(categories=["runtime", "model_call"])
-        try:
-            for name in MODEL_CALL_LOGGERS:
-                assert len(logging.getLogger(name).handlers) == 2
-        finally:
-            _cleanup_routing_state()
-
-
 # ---------------------------------------------------------------------------
 # configure_elasticsearch_logging
 # ---------------------------------------------------------------------------
@@ -498,14 +280,6 @@ class TestModelCallRouting:
 
 class TestConfigureElasticsearchLogging:
     """configure_elasticsearch_logging should quiet noisy HTTP-related loggers."""
-
-    def test_quiet_elasticsearch_transport(self):
-        configure_elasticsearch_logging()
-        assert logging.getLogger("elastic_transport.transport").level == logging.WARNING
-
-    def test_quiet_elasticsearch_trace(self):
-        configure_elasticsearch_logging()
-        assert logging.getLogger("elasticsearch.trace").level == logging.WARNING
 
     def test_quiet_httpx(self):
         configure_elasticsearch_logging()

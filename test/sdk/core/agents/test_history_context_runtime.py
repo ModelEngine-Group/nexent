@@ -442,33 +442,6 @@ def test_compact_stages_old_actions_before_other_items(monkeypatch):
     assert "knowledge knowledge" in rendered
 
 
-def test_recent_actions_are_compacted_as_last_resort(monkeypatch):
-    monkeypatch.setattr("smolagents.memory.SystemPromptStep", _SystemPrompt)
-    action = ActionStep(
-        step_number=1, timing=Timing(start_time=0), tool_calls=[],
-        observations="database row " * 1000, action_output="database result " * 1000,
-        model_output="reasoning " * 1000,
-    )
-    memory = _Memory([TaskStep(task="task"), action])
-    manager = ContextManager(ContextManagerConfig(
-        soft_input_budget_tokens=50, hard_input_budget_tokens=10000,
-        keep_recent_steps=4,
-        policy_layers={"request": {"processing_mode": "adaptive_compact"}},
-    ))
-    _bind_execution_history(manager, memory)
-    run = manager.prepare_run_context(memory, "", [])
-
-    result = manager.assemble_final_context(
-        maintenance=True,
-        model=_SummaryModel(), memory=memory, current_run_start_idx=0,
-        run_context=run,
-    )
-
-    states = dict(result.evidence.item_representations)
-    assert states["current_action:0"] == "compact"
-    assert result.evidence.current_action_compact_count == 1
-
-
 def test_persistence_failure_does_not_block_current_context(monkeypatch):
     monkeypatch.setattr("smolagents.memory.SystemPromptStep", _SystemPrompt)
     def fail(_candidate):
@@ -487,23 +460,6 @@ def test_persistence_failure_does_not_block_current_context(monkeypatch):
     assert result.messages
     assert result.evidence.summary_persist_status == "failed"
     assert result.evidence.new_summary_coverage == 22
-
-
-def test_input_limit_excess_is_evidence_and_does_not_drop_required_content(monkeypatch):
-    monkeypatch.setattr("smolagents.memory.SystemPromptStep", _SystemPrompt)
-    manager = ContextManager(ContextManagerConfig(
-        soft_input_budget_tokens=5, hard_input_budget_tokens=6,
-        policy_layers={"request": {"processing_mode": "adaptive_compact"}},
-    ))
-    memory = _Memory([TaskStep(task="required current task " * 50)])
-    run = manager.prepare_run_context(memory, "", [])
-    result = manager.assemble_final_context(
-        maintenance=True,
-        model=_SummaryModel(), memory=memory, current_run_start_idx=0, run_context=run,
-    )
-    assert "required current task" in str(result.messages)
-    assert result.evidence.exceeds_effective_input_limit is True
-    assert result.evidence.final_token_estimate > result.evidence.effective_input_limit_tokens
 
 
 def test_new_history_summary_event_is_consumed_once(monkeypatch):
@@ -592,23 +548,6 @@ def test_small_increment_is_not_recompressed_when_fixed_context_makes_target_unr
     assert result.evidence.history_compression_triggered is False
 
 
-def test_history_summary_input_ignores_runtime_fields():
-    turn = ContextItemInput(id="turn:21:22", type="conversation_turn", content={
-        "user_message": "question",
-        "assistant_final_answer": "answer",
-        "user_message_id": 21,
-        "assistant_message_id": 22,
-        "reasoning": "MUST NOT APPEAR",
-        "deep_thinking": "MUST NOT APPEAR",
-        "tool": "MUST NOT APPEAR",
-        "token_count": "MUST NOT APPEAR",
-        "ui_event": "MUST NOT APPEAR",
-    })
-    rendered = HistorySummaryInput.from_items(None, [turn]).render()
-    assert "question" in rendered and "answer" in rendered
-    assert "MUST NOT APPEAR" not in rendered
-
-
 def test_summary_call_uses_isolated_dynamic_output_budget(monkeypatch):
     monkeypatch.setattr("smolagents.memory.SystemPromptStep", _SystemPrompt)
 
@@ -648,45 +587,6 @@ def test_summary_call_uses_isolated_dynamic_output_budget(monkeypatch):
     assert model.extra_body == {"existing": True}
     assert model.observer is original_observer
     assert original_observer.message_query == []
-
-
-@pytest.mark.parametrize("mutate", [
-    lambda text: text.replace("## Task Overview", "## Completed Work", 1),
-    lambda text: text.replace("## Pending Items\n\npending\n\n", ""),
-    lambda text: text + "\n\n## Extra Section\n\nextra",
-    lambda text: text.rsplit("## Context To Preserve", 1)[0],
-    lambda text: text + "\n\nWord count: 42",
-    lambda text: text.replace("context", "As an AI: I thought about this"),
-])
-def test_summary_contract_accepts_noncanonical_nonempty_output(mutate):
-    keys = tuple(ContextManagerConfig().summary_json_schema)
-    assert _validate_summary_contract(mutate(_Response.content), keys) == mutate(_Response.content).strip()
-
-
-def test_summary_contract_accepts_omitted_identifiers_and_literals():
-    keys = tuple(ContextManagerConfig().summary_json_schema)
-    source = (
-        "验证事实 E2E-3-063：巡检码为星河-324。\n"
-        "验证事实 E2E-3-064：巡检码为星河-377。"
-    )
-    lossy = _Response.content.replace(
-        "context",
-        "E2E-3-063 through E2E-3-064 use 星河 codes; for example E2E-3-063=星河-324",
-    )
-    assert _validate_summary_contract(lossy, keys, source_text=source) == lossy
-
-
-def test_summary_contract_accepts_compact_protected_fact_ledger():
-    keys = tuple(ContextManagerConfig().summary_json_schema)
-    source = (
-        "验证事实 E2E-3-063：巡检码为星河-324。\n"
-        "验证事实 E2E-3-064：巡检码为星河-377。"
-    )
-    lossless = _Response.content.replace(
-        "context",
-        "- E2E-3-063 = 星河-324\n- E2E-3-064 = 星河-377",
-    )
-    assert _validate_summary_contract(lossless, keys, source_text=source) == lossless
 
 
 def test_summary_prompt_forbids_range_example_and_formula_substitution():

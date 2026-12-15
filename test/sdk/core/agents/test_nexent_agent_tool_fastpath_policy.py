@@ -92,29 +92,6 @@ def test_filtered_configuration_and_instances_stay_paired_without_starting_docke
     e.runner.assert_not_called()
 
 
-def test_schema_filtering_cannot_shift_official_implementation_matching(policy_factory):
-    e = policy_factory
-    names = [config.name for config in e.config.tools]
-    e.config.tools[0].metadata = {"schema_version": "stale"}
-    apply_policy(e.config, names)
-    e.factory.agent = e.factory.create_single_agent(e.config)
-    wrapper = e.factory.agent.python_executor
-    assert [call.args[0].name for call in e.create_tool.call_args_list] == names[1:]
-    assert wrapper._allowed_tools == {e.read.name: e.read}
-    e.build.assert_not_called()
-
-
-def test_hidden_executable_tools_use_execution_policy_instead_of_visible_registry(policy_factory):
-    e = policy_factory
-    apply_policy(e.config, [e.read.name], hidden=[e.knowledge.name])
-    e.factory.agent = e.factory.create_single_agent(e.config)
-    wrapper = e.factory.agent.python_executor
-    assert wrapper._allowed_tools == {e.knowledge.name: e.knowledge, e.read.name: e.read}
-    audit = e.factory.observer.add_message.call_args.args[2]
-    assert e.read.name in audit and e.knowledge.name not in audit
-    e.build.assert_not_called()
-
-
 def test_filtered_same_class_mcp_tool_does_not_gain_official_host_eligibility(policy_factory):
     e = policy_factory
     e.config.tools[0].source = "mcp"

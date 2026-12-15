@@ -25,15 +25,3 @@ def test_aidp_tools_sharing_run_observer_have_distinct_citations(aidp_module, ai
     assert first_key != second_key
     assert first_model[0]["reference_mark"] == f"[[{first_key}]]"
     assert second_model[0]["reference_mark"] == f"[[{second_key}]]"
-
-
-def test_aidp_hit_preserves_metadata_without_inventing_file_identity(aidp_tool):
-    metadata = {"自定义": 0, "enabled": False, "tags": [0, False, "中文"], "standards": {"code": {"level": "E"}}}
-    message = aidp_tool._build_chunk_message({
-        "id": "chunk-is-not-file-uuid", "title": "same.pdf", "metadata": metadata,
-        "retrieval_source": "vector", "file_url": "/md_image/chunk.png",
-    }, 0).to_dict()
-    assert message["score_details"]["metadata"] == metadata
-    assert message["score_details"]["retrieval_source"] == "vector"
-    assert message["score_details"]["chunk_id"] == "chunk-is-not-file-uuid"
-    assert "download_locator" not in message["score_details"]

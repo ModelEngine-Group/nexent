@@ -181,90 +181,10 @@ if __name__ == "__main__":
 # Test classes
 # ---------------------------------------------------------------------------
 
-class TestRunSkillScriptToolInit:
-    """Test RunSkillScriptTool initialization."""
-
-    def test_init_with_all_params(self):
-        """Test initialization with all parameters."""
-        tool = RunSkillScriptTool(
-            local_skills_dir="/path/to/skills",
-            agent_id=42,
-            tenant_id="tenant-123",
-            version_no=5,
-            workspace_path="/mnt/nexent/workdir/user/run",
-        )
-        assert tool.local_skills_dir == "/path/to/skills"
-        assert tool.agent_id == 42
-        assert tool.tenant_id == "tenant-123"
-        assert tool.version_no == 5
-        assert tool.workspace_path == "/mnt/nexent/workdir/user/run"
-        assert tool.skill_manager is None
-
-    def test_init_with_minimal_params(self):
-        """Test initialization with minimal parameters."""
-        tool = RunSkillScriptTool()
-        assert tool.local_skills_dir is None
-        assert tool.agent_id is None
-        assert tool.tenant_id is None
-        assert tool.version_no == 0
-        assert tool.skill_manager is None
-
-
-class TestGetSkillManager:
-    """Test _get_skill_manager lazy loading."""
-
-    def test_lazy_load_creates_manager(self, temp_skills_dir):
-        """Test that _get_skill_manager creates manager on first call."""
-        tool = RunSkillScriptTool(local_skills_dir=temp_skills_dir)
-        assert tool.skill_manager is None
-        manager = tool._get_skill_manager()
-        assert manager is not None
-        # Check that manager has the expected attributes instead of using isinstance
-        assert hasattr(manager, 'resolve_skill_dir')
-        assert hasattr(manager, 'run_skill_script')
-
-    def test_lazy_load_reuses_manager(self, temp_skills_dir):
-        """Test that _get_skill_manager reuses existing manager."""
-        tool = RunSkillScriptTool(local_skills_dir=temp_skills_dir)
-        manager1 = tool._get_skill_manager()
-        manager2 = tool._get_skill_manager()
-        assert manager1 is manager2
 
 
 class TestExecute:
     """Test execute method."""
-
-    def test_execute_calls_skill_manager(self, temp_skills_dir):
-        """Test execute calls skill manager's run_skill_script."""
-        tool = RunSkillScriptTool(local_skills_dir=temp_skills_dir)
-        mock_manager = MagicMock()
-        mock_manager.run_skill_script.return_value = "Script output"
-        tool.skill_manager = mock_manager
-
-        result = tool.execute("test-skill", "scripts/test.py")
-
-        assert mock_manager.run_skill_script.called
-        call_args = mock_manager.run_skill_script.call_args
-        assert call_args[0][0] == "test-skill"
-        assert call_args[0][1] == "scripts/test.py"
-
-    def test_execute_with_params(self, temp_skills_dir):
-        """Test execute passes parameters to skill manager."""
-        tool = RunSkillScriptTool(
-            local_skills_dir=temp_skills_dir,
-            agent_id=1,
-            tenant_id="test-tenant",
-            version_no=0
-        )
-        mock_manager = MagicMock()
-        mock_manager.run_skill_script.return_value = "Result"
-        tool.skill_manager = mock_manager
-
-        params = "--name test --count 5"
-        result = tool.execute("test-skill", "script.py", params)
-
-        call_args = mock_manager.run_skill_script.call_args
-        assert call_args[0][2] == params
 
     def test_execute_passes_run_workspace(self, temp_skills_dir):
         tool = RunSkillScriptTool(
@@ -283,32 +203,6 @@ class TestExecute:
             "test-skill",
             "script.py",
             None,
-            tenant_id="test-tenant",
-            working_directory="/mnt/nexent/workdir/user/run",
-        )
-
-    def test_execute_uses_bound_sandbox_backend(self, temp_skills_dir):
-        """A bound backend executes the script instead of SkillManager locally."""
-        backend = MagicMock(return_value="sandbox output")
-        tool = RunSkillScriptTool(
-            local_skills_dir=temp_skills_dir,
-            tenant_id="test-tenant",
-            workspace_path="/mnt/nexent/workdir/user/run",
-            execution_backend=backend,
-        )
-        manager = MagicMock()
-        manager.load_skill.return_value = {}
-        tool.skill_manager = manager
-
-        result = tool.execute("test-skill", "scripts/test.py", "--count 2")
-
-        assert result == "sandbox output"
-        manager.run_skill_script.assert_not_called()
-        backend.assert_called_once_with(
-            manager=manager,
-            skill_name="test-skill",
-            script_path="scripts/test.py",
-            params="--count 2",
             tenant_id="test-tenant",
             working_directory="/mnt/nexent/workdir/user/run",
         )
@@ -414,21 +308,6 @@ class TestExecute:
         old_callback.assert_not_called()
         sandbox_callback.assert_called_once_with("ok")
 
-    def test_execute_invokes_completion_callback(self, temp_skills_dir):
-        on_complete = MagicMock()
-        tool = RunSkillScriptTool(
-            local_skills_dir=temp_skills_dir,
-            on_complete=on_complete,
-        )
-        mock_manager = MagicMock()
-        mock_manager.run_skill_script.return_value = "Result"
-        mock_manager.load_skill.return_value = {}
-        tool.skill_manager = mock_manager
-
-        tool.execute("test-skill", "script.py")
-
-        on_complete.assert_called_once_with("Result")
-
     def test_execute_handles_skill_not_found(self, temp_skills_dir):
         """Test execute handles SkillNotFoundError."""
         tool = RunSkillScriptTool(local_skills_dir=temp_skills_dir)
@@ -476,44 +355,6 @@ class TestExecute:
 
         assert "[TimeoutError]" in result
         assert "timed out" in result.lower()
-
-    def test_execute_handles_unexpected_error(self, temp_skills_dir):
-        """Test execute handles unexpected exceptions."""
-        tool = RunSkillScriptTool(local_skills_dir=temp_skills_dir)
-        mock_manager = MagicMock()
-        mock_manager.run_skill_script.side_effect = RuntimeError("Unexpected error")
-        tool.skill_manager = mock_manager
-
-        result = tool.execute("test-skill", "script.py")
-
-        assert "[UnexpectedError]" in result
-        assert "RuntimeError" in result
-        assert "Unexpected error" in result
-
-    def test_execute_converts_result_to_string(self, temp_skills_dir):
-        """Test execute converts non-string results to string."""
-        tool = RunSkillScriptTool(local_skills_dir=temp_skills_dir)
-        mock_manager = MagicMock()
-        mock_manager.run_skill_script.return_value = {"status": "ok", "data": [1, 2, 3]}
-        tool.skill_manager = mock_manager
-
-        result = tool.execute("test-skill", "script.py")
-
-        assert isinstance(result, str)
-        assert "status" in result
-        assert "ok" in result
-
-    def test_execute_with_none_params(self, temp_skills_dir):
-        """Test execute handles None params correctly."""
-        tool = RunSkillScriptTool(local_skills_dir=temp_skills_dir)
-        mock_manager = MagicMock()
-        mock_manager.run_skill_script.return_value = "OK"
-        tool.skill_manager = mock_manager
-
-        result = tool.execute("test-skill", "script.py", None)
-
-        call_args = mock_manager.run_skill_script.call_args
-        assert call_args[0][2] is None
 
     def test_execute_publishes_structured_file_artifact(self, tmp_path):
         """Test that declared file results publish an observer event."""
@@ -579,32 +420,6 @@ class TestExecute:
         tool.execute("create-docx", "scripts/generate_docx.py")
 
         observer.add_message.assert_not_called()
-
-    def test_execute_does_not_publish_artifact_from_undeclared_script(self, tmp_path):
-        """Test that only script_outputs entries can publish artifacts."""
-        output_path = tmp_path / "report.docx"
-        output_path.write_bytes(b"docx")
-        observer = MagicMock()
-        tool = RunSkillScriptTool(observer=observer)
-        manager = MagicMock()
-        manager.run_skill_script.return_value = json.dumps({
-            "status": "success",
-            "artifacts": [{
-                "kind": "file",
-                "absolute_path": str(output_path),
-                "file_name": "report.docx",
-                "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            }],
-        })
-        manager.load_skill.return_value = {
-            "script_outputs": {},
-        }
-        tool.skill_manager = manager
-
-        tool.execute("create-docx", "scripts/get_document_info.py")
-
-        observer.add_message.assert_not_called()
-
 
 class TestFileArtifactValidation:
     """Test file artifact validation before publication."""

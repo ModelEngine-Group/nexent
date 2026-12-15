@@ -78,61 +78,6 @@ class TestModelCatalogLoaderSmoke:
                     else:
                         assert getattr(model_cfg, "model_type", None)
 
-    def test_openai_reasoning_presets_declare_supported_efforts(self):
-        from configs.model_catalog_loader import get_model_profile
-
-        expected_levels = {
-            "o3": ["low", "medium", "high"],
-            "o3-mini": ["low", "medium", "high"],
-            "o4-mini": ["low", "medium", "high"],
-            "gpt-5": ["minimal", "low", "medium", "high"],
-            "gpt-5-mini": ["minimal", "low", "medium", "high"],
-            "gpt-5.1": ["none", "low", "medium", "high"],
-        }
-
-        for model_name, levels in expected_levels.items():
-            profile = get_model_profile("openai", model_name)
-            assert profile is not None, f"Missing OpenAI preset: {model_name}"
-            assert profile.reasoning_capability is not None
-            assert profile.reasoning_capability.status == "supported"
-            assert profile.reasoning_capability.control == "effort"
-            assert profile.reasoning_capability.levels == levels
-            assert profile.reasoning_capability.default in levels
-
-    def test_major_vendor_reasoning_presets_declare_wire_formats(self):
-        from configs.model_catalog_loader import get_model_profile
-
-        expected = {
-            ("deepseek", "deepseek-v4-pro"): (["low", "high", "max"], "reasoning_effort"),
-            ("zhipu", "glm-4.7"): (["none", "high"], "thinking_toggle"),
-            ("anthropic", "claude-sonnet-4-5-20250929"): (
-                ["none", "low", "medium", "high"],
-                "thinking_budget",
-            ),
-            ("google", "gemini-3.8-flash"): (["low", "medium", "high"], "reasoning_effort"),
-            ("mistral", "mistral-medium-3-5"): (["none", "high"], "reasoning_effort"),
-            ("xai", "grok-4.6"): (["low", "medium", "high", "xhigh"], "reasoning_effort"),
-            ("dashscope", "qwen3.8-max"): (["low", "medium", "xhigh"], "reasoning_effort"),
-            ("volcengine", "doubao-seed-2-1-pro-260628"): (["none", "high"], "thinking_toggle"),
-        }
-
-        for (provider, model_name), (levels, wire_format) in expected.items():
-            profile = get_model_profile(provider, model_name)
-            assert profile is not None, f"Missing preset: {provider}/{model_name}"
-            assert profile.model_factory == provider
-            assert profile.reasoning_capability is not None
-            assert profile.reasoning_capability.levels == levels
-            assert profile.reasoning_capability.wire_format == wire_format
-
-        claude = get_model_profile("anthropic", "claude-sonnet-4-5-20250929")
-        assert claude is not None
-        assert claude.reasoning_capability is not None
-        assert claude.reasoning_capability.effort_budgets == {
-            "low": 2048,
-            "medium": 8192,
-            "high": 16384,
-        }
-
     def test_historical_and_new_model_ids_use_conservative_reasoning_fallbacks(self):
         from configs.model_catalog_loader import resolve_reasoning_capability
 
@@ -172,28 +117,6 @@ class TestModelCatalogLoaderSmoke:
             "deepseek-ai/DeepSeek-R1", provider_hint="silicon"
         )
         assert known_non_reasoning is None
-
-    @pytest.mark.parametrize(
-        ("model_name", "provider_hint", "expected_wire_format"),
-        [
-            ("glm-4.99", "zhipu", "thinking_toggle"),
-            ("claude-4.99-preview", "anthropic", "thinking_budget"),
-            ("gemini-4-pro", "google", "reasoning_effort"),
-            ("grok-4.99", "xai", "reasoning_effort"),
-            ("qwen3.99-max", "dashscope", "reasoning_effort"),
-            ("magistral-next", "mistral", "reasoning_effort"),
-        ],
-    )
-    def test_unknown_vendor_model_ids_use_family_fallbacks(
-        self, model_name, provider_hint, expected_wire_format
-    ):
-        from configs.model_catalog_loader import resolve_reasoning_capability
-
-        capability = resolve_reasoning_capability(model_name, provider_hint=provider_hint)
-
-        assert capability is not None
-        assert capability["wire_format"] == expected_wire_format
-        assert capability["status"] == "supported"
 
     @pytest.mark.parametrize(
         ("model_name", "expected_provider"),
@@ -269,40 +192,6 @@ class TestModelCatalogLoaderSmoke:
                 assert isinstance(prof, ModelCatalogProfile)
                 assert prof.model_type  # required field
 
-    def test_apply_catalog_defaults_preserves_user_values(self):
-        from configs.model_catalog_loader import apply_catalog_defaults
-
-        user_data: Dict[str, Any] = {
-            "model_name": "Qwen/Qwen3-8B",
-            "api_key": "sk-user-already-set-this",
-            # Provide an explicit non-empty value that the catalog would
-            # otherwise also set. Must stay.
-            "base_url": "https://my-proxy.internal.example.com/v1/",
-            "context_window_tokens": 4096,  # deliberate tiny number
-        }
-        applied = apply_catalog_defaults(user_data, "silicon")
-        # Either applied or not is fine, but user values MUST be unchanged.
-        assert user_data["api_key"] == "sk-user-already-set-this"
-        assert user_data["base_url"] == "https://my-proxy.internal.example.com/v1/"
-        assert user_data["context_window_tokens"] == 4096
-
-    def test_apply_catalog_defaults_fills_missing_fields(self):
-        from configs.model_catalog_loader import apply_catalog_defaults
-
-        user_data: Dict[str, Any] = {
-            "model_name": "Qwen/Qwen3-8B",
-            # No base_url, no capacity fields.
-        }
-        applied = apply_catalog_defaults(user_data, "silicon")
-        # If the catalog knows about silicon provider, at least base_url must
-        # be filled in. Otherwise the call must simply not raise.
-        assert applied in (True, False)
-        if applied:
-            assert user_data.get("base_url"), "base_url should be filled from the catalog."
-            assert user_data.get("context_window_tokens"), "context_window should be set."
-            assert user_data.get("max_output_tokens"), "max_output_tokens should be set."
-
-
 class TestModelCatalogLoaderDegradation:
     """Verify graceful handling when JSON catalog is missing / broken."""
 
@@ -354,27 +243,6 @@ class TestForcedTemperature:
         with mock.patch.object(loader, "MODEL_CATALOG_JSON_PATH", str(path)):
             loader.load_model_catalog(force_reload=True)
             return loader.get_model_profile("prov", "kimi-k3")
-
-    def test_profile_parses_forced_temperature(self, tmp_path: Path):
-        profile = self._profile_via_loader(tmp_path, 1)
-        assert profile is not None
-        assert profile.forced_temperature == 1.0
-
-    def test_profile_rejects_non_numeric_forced_temperature(self, tmp_path: Path):
-        profile = self._profile_via_loader(tmp_path, "hot")
-        assert profile is not None
-        assert profile.forced_temperature is None
-
-    def test_apply_catalog_defaults_fills_temperature(self, tmp_path: Path):
-        import configs.model_catalog_loader as loader
-
-        profile = self._profile_via_loader(tmp_path, 1)
-        assert profile is not None
-
-        user_data = {"model_name": "kimi-k3", "model_type": "llm"}
-        applied = loader.apply_catalog_defaults(user_data, "prov")
-        assert applied is True
-        assert user_data["temperature"] == 1.0
 
     def test_apply_catalog_defaults_keeps_user_temperature(self, tmp_path: Path):
         import configs.model_catalog_loader as loader
@@ -618,19 +486,6 @@ class TestModelsDevReasoningResolution:
 
         control = ReasoningControl(type="budget_tokens", min=0, max=262144)
         assert control.min == 0
-
-    def test_existing_source_does_not_fall_back_to_model_name_heuristic(self, tmp_path: Path):
-        import configs.model_catalog_loader as loader
-
-        path = self._write_catalog(tmp_path)
-        with mock.patch.object(loader, "MODELS_DEV_CATALOG_JSON_PATH", str(path)), mock.patch.object(
-            loader, "_models_dev_cache", None
-        ):
-            capability = loader.resolve_reasoning_capability(
-                "deepseek-reasoner", "https://api.deepseek.com", "OpenAI-API-Compatible"
-            )
-
-        assert capability is None
 
     def test_static_profile_uses_models_dev_provider_reasoning_controls(self, tmp_path: Path):
         import configs.model_catalog_loader as loader

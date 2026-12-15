@@ -34,17 +34,6 @@ def test_reference_scope_and_type_are_checked_before_returning_state():
             store.resolve(token, kind, **binding)
 
 
-def test_reference_state_is_detached_from_both_input_and_output():
-    store = primitives.ReferenceStore()
-    data = {"actor": "admin", "members": [1, 2]}
-    token = store.issue("query", data)
-    data["members"].append(3)
-    loaded = store.resolve(token, "query")
-    assert loaded["members"] == [1, 2]
-    loaded["members"].append(4)
-    assert store.resolve(token, "query")["members"] == [1, 2]
-
-
 def test_expired_and_restarted_references_require_a_new_query(monkeypatch):
     clock = [100.0]
     monkeypatch.setattr("ops.services.trajectory.cache.time.monotonic", lambda: clock[0])

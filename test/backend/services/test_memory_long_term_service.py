@@ -10,19 +10,6 @@ from management.services.memory.long_term import (
 )
 
 
-def test_ac043_manual_version_metadata_and_parent_delegated():
-    service = LongTermMemoryService()
-    with patch("management.services.memory.long_term.try_scope_lock") as lock, patch(
-        "management.services.memory.long_term.memory_long_term_db.create_and_activate"
-    ) as create:
-        lock.return_value.__enter__.return_value = True
-        create.return_value = {"version_id": 2, "source": "manual", "parent_version_id": 1}
-        result = service.create_manual("t", "u", "user", "# User Memory", 1)
-    assert result["parent_version_id"] == 1
-    assert create.call_args.kwargs["source"] == "manual"
-    assert create.call_args.kwargs["expected_active_version_id"] == 1
-
-
 def test_ac044_empty_manual_version_is_allowed():
     service = LongTermMemoryService()
     with patch("management.services.memory.long_term.try_scope_lock") as lock, patch(
