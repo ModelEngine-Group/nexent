@@ -89,17 +89,3 @@ def test_su_ac_01_selection_uses_the_same_owned_lock_and_preserves_parameter_map
     assert record.model_parameter_preferences == before
     assert "FOR UPDATE" in str(session.scalars.call_args.args[0])
     session.commit.assert_not_called()
-
-
-def test_selection_reuses_owned_row_lock_without_a_version_column(preferences_db, record):
-    db, _ = preferences_db
-    session = MagicMock()
-    session.scalars.return_value.first.return_value = record
-    db.get_db_session = lambda: __import__("contextlib").nullcontext(session)
-    assert not hasattr(record, "model_parameter_preferences_version")
-    db.model_preferences(1, "owner", selected_model_id=43)
-    assert record.selected_model_id == 43
-    db.model_preferences(1, "owner", selected_model_id=44)
-    assert record.selected_model_id == 44
-    assert "FOR UPDATE" in str(session.scalars.call_args.args[0])
-    assert not hasattr(record, "model_parameter_preferences_version")

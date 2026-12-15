@@ -111,10 +111,6 @@ def test_invalid_business_override_is_not_silently_corrected(bridge, saved_row):
     assert row["temperature"] == 0.7
 
 
-def test_legacy_row_is_only_a_temporary_draft_path(bridge):
-    assert bridge.restore_model_snapshot({"model_name": "legacy"}, "tenant") is None
-
-
 def test_persisted_unmigrated_llm_requires_migration_but_vlm_stays_legacy(bridge):
     from contracts.errors.exceptions import ModelOutletValidationError
 

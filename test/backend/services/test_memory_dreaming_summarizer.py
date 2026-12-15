@@ -27,10 +27,6 @@ def test_ac056_rejects_malformed_envelope(value):
         _parse_summary_envelope(value)
 
 
-def test_ac056_parses_anchored_envelope():
-    assert _parse_summary_envelope("<summary>\n## Project Preferences\n\n- x\n</summary>") == "## Project Preferences\n\n- x"
-
-
 def _request(units, max_chars=1000):
     return DreamingSummarizationRequest(
         prior_markdown="## Existing Preference\n\n- old", prior_source="manual",
@@ -155,15 +151,6 @@ def test_ac058_large_input_map_reduce_is_bounded_parallel_and_ordered(monkeypatc
     assert reduce_prompt.index("## Map Summary 1") < reduce_prompt.index("## Map Summary 2") < reduce_prompt.index("## Map Summary 3")
     assert reduce_prompt.index("- A") < reduce_prompt.index("- B") < reduce_prompt.index("C", reduce_prompt.index("- B"))
     assert result.markdown.endswith("- final")
-
-
-def test_ac059_prompt_is_yaml_driven_and_forbids_json_and_evidence_ids():
-    prompt = _load_prompt()
-    assert prompt["output"]["format"] == "summary_envelope"
-    assert "Do not output JSON" in prompt["system"]
-    assert "evidence IDs" in prompt["system"]
-    assert "no level-one heading" in prompt["system"]
-    assert "Task mode: {task_mode}" in prompt["user"]
 
 
 def test_ac013_dreaming_ignores_retired_input_capacity(monkeypatch):

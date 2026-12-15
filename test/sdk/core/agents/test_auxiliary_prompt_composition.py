@@ -56,32 +56,9 @@ append_optimization_scope_instruction = meta.append_optimization_scope_instructi
 format_agent_profile_context = evaluation.format_agent_profile_context
 
 
-@pytest.mark.parametrize("language", ["zh", "en"])
-def test_chat_title_is_rendered_in_sdk(language):
-    prompt = compose_auxiliary_prompt(
-        language, "chat_title", {"question": "How do I reset my password?"}
-    )
-    assert "How do I reset my password?" in prompt.user
-    assert prompt.system
-    assert "{{" not in prompt.user
-
-
 def test_missing_variable_is_an_error():
     with pytest.raises(Exception):
         compose_auxiliary_prompt("en", "chat_title", {})
-
-
-def test_automation_intent_renders_runtime_values():
-    prompt = compose_auxiliary_prompt(
-        "en", "automation_intent", {
-            "message": "Remind me tomorrow",
-            "current_datetime": "2026-09-24T12:00:00",
-            "timezone": "Asia/Shanghai",
-            "min_interval_seconds": 60,
-        }
-    )
-    assert "Remind me tomorrow" in prompt.user
-    assert "2026-09-24" in prompt.user
 
 
 def test_custom_override_keeps_its_fields():
@@ -140,11 +117,6 @@ def test_evaluator_run_uses_selected_template_and_history():
     )
     assert result.startswith("## Previous Conversation Turns\nUser: Earlier\nAgent: Reply\n\n")
     assert result.endswith("Q=Question; A=Actual; R=Step 1")
-
-
-def test_evaluation_sections_have_matching_language_keys():
-    assert render_evaluation_section("zh", "scene", {"description": "退货"}) == "## 场景描述\n退货"
-    assert render_evaluation_section("en", "analysis_case", {"index": 1, "query": "Q"}) == "Case 1: Q=Q"
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])

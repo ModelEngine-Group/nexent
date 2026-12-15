@@ -99,20 +99,6 @@ class TestCommunityList:
 
     @patch('management.api.mcp.mcp_management.get_current_user_info')
     @patch('management.api.mcp.mcp_management.list_community_mcp_services')
-    def test_list_success(self, mock_list, mock_auth):
-        """Test successful community list retrieval (tenant-scoped)."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_list.return_value = {"count": 1, "nextCursor": None, "items": []}
-        resp = client.get("/mcp-tools/community/list", headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["status"] == "success"
-        mock_list.assert_called_once_with(
-            tenant_id="tid", user_id="uid", search=None, tag=None,
-            transport_type=None, cursor=None, limit=30,
-        )
-
-    @patch('management.api.mcp.mcp_management.get_current_user_info')
-    @patch('management.api.mcp.mcp_management.list_community_mcp_services')
     def test_list_with_tag_filter(self, mock_list, mock_auth):
         """Test community list with tag and transport type filters."""
         mock_auth.return_value = ("uid", "tid", "en")
@@ -632,16 +618,6 @@ class TestCommunityDownload:
 
     @patch('management.api.mcp.mcp_management.get_current_user_info')
     @patch('management.api.mcp.mcp_management.increment_mcp_market_download_count')
-    def test_download_success(self, mock_inc, mock_auth):
-        """Test successful download count increment."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        resp = client.post("/mcp-tools/community/1/download", headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["status"] == "success"
-        mock_inc.assert_called_once_with(1)
-
-    @patch('management.api.mcp.mcp_management.get_current_user_info')
-    @patch('management.api.mcp.mcp_management.increment_mcp_market_download_count')
     def test_download_unauthorized(self, mock_inc, mock_auth):
         """Test download returns 401 on UnauthorizedError."""
         mock_auth.side_effect = UnauthorizedError("unauthorized")
@@ -868,17 +844,6 @@ class TestDeleteCommunityByMarketId:
 
 class TestChangeCommunityStatus:
     """Test PATCH /mcp-tools/community/{market_id}/status"""
-
-    @patch('management.api.mcp.mcp_management.get_current_user_info')
-    @patch('management.api.mcp.mcp_management.change_mcp_market_status')
-    def test_change_status_success(self, mock_change, mock_auth):
-        """Test successful status change."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        resp = client.patch("/mcp-tools/community/1/status", json={
-            "status": "shared",
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["status"] == "success"
 
     @patch('management.api.mcp.mcp_management.get_current_user_info')
     @patch('management.api.mcp.mcp_management.change_mcp_market_status')

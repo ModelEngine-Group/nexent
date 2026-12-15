@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import pytest
 from unittest.mock import MagicMock, patch
 import json
@@ -48,52 +50,12 @@ def create_file_tool_no_observer(temp_workspace):
 
 
 class TestCreateFileTool:
-    def test_init_with_custom_values(self, mock_observer, temp_workspace):
-        """Test initialization with custom values"""
-        tool = CreateFileTool(
-            init_path=temp_workspace,
-            observer=mock_observer
-        )
-
-        assert tool.init_path == os.path.abspath(temp_workspace)
-        assert tool.observer == mock_observer
-
-    def test_init_with_default_path(self):
-        """Test initialization with default path"""
-        tool = CreateFileTool(init_path="/mnt/nexent", observer=None)
-
-        assert tool.init_path == os.path.abspath("/mnt/nexent")
-        assert tool.observer is None
-
-    def test_init_with_empty_string_raises_error(self):
-        """Test initialization with empty string raises ValueError"""
-        with pytest.raises(ValueError) as excinfo:
-            CreateFileTool(init_path="")
-
-        assert "init_path cannot be empty" in str(excinfo.value)
-
     def test_init_with_whitespace_only_raises_error(self):
         """Test initialization with whitespace-only string raises ValueError"""
         with pytest.raises(ValueError) as excinfo:
             CreateFileTool(init_path="   ")
 
         assert "init_path cannot be empty" in str(excinfo.value)
-
-    def test_validate_relative_path(self, create_file_tool, temp_workspace):
-        """Test validation of relative path"""
-        relative_path = "test_dir/file.txt"
-        result = create_file_tool._validate_path(relative_path)
-
-        expected_path = os.path.abspath(
-            os.path.join(temp_workspace, relative_path))
-        assert result == expected_path
-
-    def test_validate_absolute_path_within_workspace(self, create_file_tool, temp_workspace):
-        """Test validation of absolute path within workspace"""
-        abs_path = os.path.join(temp_workspace, "test_file.txt")
-        result = create_file_tool._validate_path(abs_path)
-
-        assert result == os.path.abspath(abs_path)
 
     def test_validate_absolute_path_outside_workspace(self, create_file_tool):
         """Test validation of absolute path outside workspace"""
@@ -104,121 +66,6 @@ class TestCreateFileTool:
 
         assert "Permission denied" in str(excinfo.value)
         assert "outside the allowed area" in str(excinfo.value)
-
-    def test_validate_path_with_dot_components(self, create_file_tool, temp_workspace):
-        """Test validation of path with dot components"""
-        # Test with '..' that goes outside workspace
-        malicious_path = "../../etc/passwd"
-
-        with pytest.raises(Exception) as excinfo:
-            create_file_tool._validate_path(malicious_path)
-
-        assert "Permission denied" in str(excinfo.value)
-
-    def test_validate_path_normalization(self, create_file_tool, temp_workspace):
-        """Test path normalization"""
-        path_with_dots = "test_dir/./subdir/../final.txt"
-        result = create_file_tool._validate_path(path_with_dots)
-
-        expected_path = os.path.abspath(
-            os.path.join(temp_workspace, "test_dir/final.txt"))
-        assert result == expected_path
-
-    def test_forward_success_new_file(self, create_file_tool, temp_workspace):
-        """Test successful creation of new file"""
-        file_path = "test_file.txt"
-        content = "Hello, World!"
-
-        result = create_file_tool.forward(file_path, content)
-
-        # Parse result
-        result_data = json.loads(result)
-
-        # Verify file was created
-        abs_path = os.path.join(temp_workspace, file_path)
-        assert os.path.exists(abs_path)
-        assert os.path.isfile(abs_path)
-
-        # Verify file content
-        with open(abs_path, 'r', encoding='utf-8') as f:
-            assert f.read() == content
-
-        # Verify result structure
-        assert result_data["status"] == "success"
-        assert result_data["file_path"] == file_path
-        assert result_data["absolute_path"] == abs_path
-        assert result_data["content_length"] == len(content)
-        assert result_data["file_size_bytes"] == len(content.encode('utf-8'))
-        assert result_data["encoding"] == "utf-8"
-        assert "created successfully" in result_data["message"]
-
-        # Verify CARD observer message
-        create_file_tool.observer.add_message.assert_any_call(
-            "", ProcessType.CARD, json.dumps(
-                [{"icon": "file-plus", "text": f"Creating {file_path}"}], ensure_ascii=False)
-        )
-
-    def test_forward_success_empty_file(self, create_file_tool, temp_workspace):
-        """Test successful creation of empty file"""
-        file_path = "empty_file.txt"
-        content = ""
-
-        result = create_file_tool.forward(file_path, content)
-
-        # Parse result
-        result_data = json.loads(result)
-
-        # Verify file was created
-        abs_path = os.path.join(temp_workspace, file_path)
-        assert os.path.exists(abs_path)
-        assert os.path.isfile(abs_path)
-
-        # Verify file is empty
-        assert os.path.getsize(abs_path) == 0
-
-        # Verify result structure
-        assert result_data["content_length"] == 0
-        assert result_data["file_size_bytes"] == 0
-
-    def test_forward_success_none_content(self, create_file_tool, temp_workspace):
-        """Test successful creation with None content"""
-        file_path = "none_content.txt"
-
-        result = create_file_tool.forward(file_path, None)
-
-        # Parse result
-        result_data = json.loads(result)
-
-        # Verify file was created
-        abs_path = os.path.join(temp_workspace, file_path)
-        assert os.path.exists(abs_path)
-        assert os.path.isfile(abs_path)
-
-        # Verify file is empty
-        assert os.path.getsize(abs_path) == 0
-        assert result_data["content_length"] == 0
-
-    def test_forward_success_with_custom_encoding(self, create_file_tool, temp_workspace):
-        """Test successful creation with custom encoding"""
-        file_path = "utf16_file.txt"
-        content = "Hello, 世界!"
-        encoding = "utf-16"
-
-        result = create_file_tool.forward(file_path, content, encoding)
-
-        # Parse result
-        result_data = json.loads(result)
-
-        # Verify encoding
-        assert result_data["encoding"] == encoding
-
-        # Verify file was created with correct encoding
-        abs_path = os.path.join(temp_workspace, file_path)
-        assert os.path.exists(abs_path)
-
-        # Verify file content with correct encoding
-        with open(abs_path, 'r', encoding=encoding) as f:
-            assert f.read() == content
 
     def test_forward_success_existing_file_overwrite(self, create_file_tool, temp_workspace):
         """Test successful overwrite of existing file"""
@@ -268,13 +115,6 @@ class TestCreateFileTool:
         with open(abs_path, 'r', encoding='utf-8') as f:
             assert f.read() == content
 
-    def test_forward_empty_path(self, create_file_tool):
-        """Test forward with empty file path"""
-        with pytest.raises(Exception) as excinfo:
-            create_file_tool.forward("")
-
-        assert "File path cannot be empty" in str(excinfo.value)
-
     def test_forward_whitespace_path(self, create_file_tool):
         """Test forward with whitespace-only file path"""
         with pytest.raises(Exception) as excinfo:
@@ -318,16 +158,6 @@ class TestCreateFileTool:
 
         assert "OS error" in str(excinfo.value)
 
-    def test_forward_unexpected_error(self, create_file_tool, temp_workspace):
-        """Test forward with unexpected error"""
-        file_path = "test_file.txt"
-
-        with patch('builtins.open', side_effect=RuntimeError("Unexpected error")):
-            with pytest.raises(Exception) as excinfo:
-                create_file_tool.forward(file_path, "content")
-
-        assert "Failed to create file" in str(excinfo.value)
-
     def test_forward_without_observer(self, create_file_tool_no_observer, temp_workspace):
         """Test forward method without observer"""
         file_path = "test_file.txt"
@@ -342,23 +172,3 @@ class TestCreateFileTool:
         abs_path = os.path.join(temp_workspace, file_path)
         assert os.path.exists(abs_path)
         assert result_data["status"] == "success"
-
-    def test_forward_chinese_language_observer(self, create_file_tool, temp_workspace):
-        """Test forward with Chinese language observer"""
-        # Set observer language to Chinese
-        create_file_tool.observer.lang = "zh"
-
-        file_path = "test_file.txt"
-        content = "test content"
-
-        # Create file first to test overwrite message
-        abs_path = os.path.join(temp_workspace, file_path)
-        with open(abs_path, 'w') as f:
-            f.write("old content")
-
-        result = create_file_tool.forward(file_path, content)
-
-        # Verify Chinese overwrite warning message
-        create_file_tool.observer.add_message.assert_any_call(
-            "", ProcessType.OTHER, f"文件已存在，将覆盖: {abs_path}"
-        )

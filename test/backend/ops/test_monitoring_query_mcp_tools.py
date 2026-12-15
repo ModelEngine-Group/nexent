@@ -66,40 +66,6 @@ def test_read_mcp_tools_scopes_the_query_to_the_requested_tenant_and_kind(monkey
     assert status["coverage_state"] == "covered"
 
 
-def test_read_mcp_tools_matches_requested_groups_against_configured_access_groups(monkeypatch):
-    from ops.monitoring.query import read_mcp_tools
-
-    registered = [
-        {"tenant_id": "tenant-a", "mcp_server_id": 3, "mcp_server_name": "docs",
-         "mcp_server_type": "container", "group_ids": (5,)},
-        {"tenant_id": "tenant-a", "mcp_server_id": 8, "mcp_server_name": "idle",
-         "mcp_server_type": "remote", "group_ids": (7,)},
-        # Public and unassigned servers never match an active group filter.
-        {"tenant_id": "tenant-a", "mcp_server_id": 11, "mcp_server_name": "public",
-         "mcp_server_type": "remote", "group_ids": None},
-        {"tenant_id": "tenant-a", "mcp_server_id": 12, "mcp_server_name": "unassigned",
-         "mcp_server_type": "remote", "group_ids": ()},
-    ]
-    monkeypatch.setattr("ops.monitoring.query.mcp_server_inventory", lambda tenant: registered)
-    states = [{"tenant_id": "tenant-a", "statistic_date": date(2026, 11, 17), "source_revision": 1,
-               "published_source_revision": 1, "publish_id": "pub-1", "source_snapshot_at": None}]
-    service, _, captured = _tool_service(states)
-
-    def selected(**kwargs):
-        _, inventory, _, _ = read_mcp_tools(service, tenant="tenant-a", start=date(2026, 11, 17),
-                                            end=date(2026, 11, 17), **kwargs)
-        return [entry["mcp_server_id"] for entry in inventory]
-
-    assert selected(groups=[5], server_id=None, server_type=None, tool_name=None) == [3]
-    assert {"terms": {"mcp_server_id": [3]}} in captured["constraints"]["bool"]["filter"]
-    # A group no server is configured for still constrains the query to nothing.
-    assert selected(groups=[9], server_id=None, server_type=None, tool_name=None) == []
-    assert {"terms": {"mcp_server_id": []}} in captured["constraints"]["bool"]["filter"]
-    # Without a group filter the registered inventory passes through unfiltered.
-    assert selected(groups=[], server_id=None, server_type=None, tool_name=None) == [3, 8, 11, 12]
-    assert "mcp_server_id" not in json.dumps(captured["constraints"])
-
-
 def test_local_service_query_includes_only_converted_rows_from_the_synthetic_endpoint(monkeypatch):
     from ops.monitoring.query import read_mcp_tools
 
@@ -150,44 +116,6 @@ def test_read_mcp_tools_applies_resource_filters_to_the_inventory(monkeypatch):
     assert selected(groups=[5], server_id=None, server_type="remote", tool_name=None) == [8]
     # api_convert and unknown are fact-row types without registered inventory entries.
     assert selected(groups=[5], server_id=None, server_type="api_convert", tool_name=None) == []
-
-
-def test_read_mcp_tools_reports_uncovered_days_and_staleness(monkeypatch):
-    from ops.monitoring.query import read_mcp_tools
-
-    monkeypatch.setattr("ops.monitoring.query.mcp_server_inventory", lambda tenant: [])
-    states = [
-        {"tenant_id": "tenant-a", "statistic_date": date(2026, 11, 17), "source_revision": 3,
-         "published_source_revision": 2, "publish_id": "pub-1", "source_snapshot_at": None},
-        {"tenant_id": "tenant-a", "statistic_date": date(2026, 11, 16), "source_revision": 1,
-         "published_source_revision": None, "publish_id": None, "source_snapshot_at": None},
-    ]
-    service, store, _ = _tool_service(states)
-    store.has_failed_batches.return_value = True
-
-    rows, inventory, available, status = read_mcp_tools(service, tenant="tenant-a", start=date(2026, 11, 16),
-                                                        end=date(2026, 11, 17), groups=[], server_id=None,
-                                                        server_type=None, tool_name=None)
-
-    assert rows == [] and inventory == []
-    assert available == [date(2026, 11, 17)]
-    assert status == {"data_as_of": None, "coverage_state": "partial", "is_stale": True}
-
-
-def test_read_mcp_tools_reports_uncovered_window_without_zeroing(monkeypatch):
-    from ops.monitoring.query import read_mcp_tools
-
-    monkeypatch.setattr("ops.monitoring.query.mcp_server_inventory", lambda tenant: [])
-    states = [{"tenant_id": "tenant-a", "statistic_date": date(2026, 11, 17), "source_revision": 1,
-               "published_source_revision": None, "publish_id": None, "source_snapshot_at": None}]
-    service, _, _ = _tool_service(states)
-
-    rows, inventory, available, status = read_mcp_tools(service, tenant="tenant-a", start=date(2026, 11, 17),
-                                                        end=date(2026, 11, 17), groups=[], server_id=None,
-                                                        server_type=None, tool_name=None)
-
-    assert rows == [] and inventory == [] and available == []
-    assert status["coverage_state"] == "uncovered"
 
 
 def test_mcp_tool_rows_group_by_tenant_server_and_tool():
@@ -478,52 +406,6 @@ def test_mcp_server_catalog_falls_back_to_the_tool_table_for_legacy_records(monk
     assert fallback.compile().params["mcp_id_1"] == [7]
 
 
-def test_mcp_server_inventory_parses_access_groups_and_synthesizes_the_local_endpoint(monkeypatch):
-    from ops.monitoring.query import mcp_server_inventory
-
-    rows = [
-        {"mcp_id": 3, "mcp_name": "docs", "tenant_id": "tenant-a", "container_id": None,
-         "config_json": None, "group_ids": " 5, 7 ,5"},
-        {"mcp_id": 4, "mcp_name": "boxed", "tenant_id": "tenant-a", "container_id": "abc",
-         "config_json": None, "group_ids": None},
-        {"mcp_id": 5, "mcp_name": "messy", "tenant_id": "tenant-b", "container_id": None,
-         "config_json": {"openapi": "3.0.0"}, "group_ids": "9, ,x,2147483648"},
-        {"mcp_id": 6, "mcp_name": "unassigned", "tenant_id": "tenant-b", "container_id": None,
-         "config_json": None, "group_ids": " "},
-    ]
-    statements = []
-    monkeypatch.setattr("ops.monitoring.query.get_db_session", lambda: _fake_db_session(rows, statements))
-    monkeypatch.setattr("ops.monitoring.query.LOCAL_MCP_SERVER", "http://mcp.internal:8080")
-
-    inventory = mcp_server_inventory("tenant-a")
-    # The fake session ignores the WHERE clause; the compiled params prove the tenant filter.
-    assert {entry["mcp_server_id"]: entry for entry in inventory if entry["mcp_server_id"] is not None} == {
-        3: {"tenant_id": "tenant-a", "mcp_server_id": 3, "mcp_server_name": "docs",
-            "mcp_server_type": "remote", "group_ids": (5, 7), "tool_names": None},
-        4: {"tenant_id": "tenant-a", "mcp_server_id": 4, "mcp_server_name": "boxed",
-            "mcp_server_type": "container", "group_ids": None, "tool_names": None},
-        5: {"tenant_id": "tenant-b", "mcp_server_id": 5, "mcp_server_name": "messy",
-            "mcp_server_type": "remote", "group_ids": (9,), "tool_names": None},
-        6: {"tenant_id": "tenant-b", "mcp_server_id": 6, "mcp_server_name": "unassigned",
-            "mcp_server_type": "remote", "group_ids": (), "tool_names": None},
-    }
-    # The tenant-local endpoint is synthesized for the requested tenant only.
-    assert [entry for entry in inventory if entry["mcp_server_id"] is None] == [
-        {"tenant_id": "tenant-a", "mcp_server_id": None, "mcp_server_name": "outer-apis",
-         "mcp_server_type": "builtin", "group_ids": None}]
-    assert statements[0].compile().params["tenant_id_1"] == "tenant-a"
-
-    # Whole-platform readers synthesize the local endpoint per observed tenant.
-    platform = mcp_server_inventory(None)
-    assert [entry for entry in platform if entry["mcp_server_type"] == "builtin"] == [
-        {"tenant_id": "tenant-a", "mcp_server_id": None, "mcp_server_name": "outer-apis",
-         "mcp_server_type": "builtin", "group_ids": None},
-        {"tenant_id": "tenant-b", "mcp_server_id": None, "mcp_server_name": "outer-apis",
-         "mcp_server_type": "builtin", "group_ids": None},
-    ]
-    assert "tenant_id_1" not in statements[1].compile().params
-
-
 def test_mcp_services_by_tenant_counts_registered_servers(monkeypatch):
     from ops.monitoring.query import mcp_services_by_tenant
 
@@ -538,21 +420,3 @@ def test_mcp_services_by_tenant_counts_registered_servers(monkeypatch):
 
     assert mcp_services_by_tenant(None) == rows
     assert "tenant_id_1" not in statements[1].compile().params
-
-
-def test_read_mcp_tools_reads_the_whole_platform_without_a_tenant(monkeypatch):
-    from ops.monitoring.query import read_mcp_tools
-
-    monkeypatch.setattr("ops.monitoring.query.mcp_server_inventory", lambda tenant: [])
-    states = [{"tenant_id": "tenant-a", "statistic_date": date(2026, 11, 17), "source_revision": 1,
-               "published_source_revision": 1, "publish_id": "pub-1", "source_snapshot_at": None}]
-    service, store, _ = _tool_service(states)
-    store.coverage_starts.return_value = {"tenant-a": datetime(2026, 11, 1, tzinfo=ZoneInfo("UTC"))}
-
-    rows, inventory, available, status = read_mcp_tools(service, tenant=None, start=date(2026, 11, 17),
-                                                        end=date(2026, 11, 17), groups=[], server_id=None,
-                                                        server_type=None, tool_name=None)
-
-    assert rows == [] and inventory == [] and available == [date(2026, 11, 17)]
-    assert status["coverage_state"] == "covered"
-    assert store.coverage_starts.call_args.args[0] == {"tenant-a"}

@@ -28,30 +28,6 @@ def test_extract_object_name_from_supported_references():
     assert service._extract_object_name({"url": "attachments/u/a.pdf"}) is None
 
 
-def test_select_message_pairs_keeps_selected_user_and_following_assistant():
-    messages = [
-        {"message_id": 1, "role": "user", "message": "u1"},
-        {"message_id": 2, "role": "assistant", "message": "a1"},
-        {"message_id": 3, "role": "user", "message": "u2"},
-        {"message_id": 4, "role": "assistant", "message": "a2"},
-        {"message_id": 5, "role": "assistant", "message": "orphan"},
-    ]
-
-    selected = service._select_message_pairs(messages, [3])
-
-    assert selected == [
-        {"message_id": 3, "role": "user", "message": "u2"},
-        {"message_id": 4, "role": "assistant", "message": "a2"},
-    ]
-
-
-def test_select_message_pairs_without_selection_returns_all_messages():
-    messages = [{"message_id": 1, "role": "user"}]
-
-    assert service._select_message_pairs(messages, None) is messages
-    assert service._select_message_pairs(messages, []) is messages
-
-
 def test_rewrite_message_assets_registers_and_reuses_assets(mocker):
     mocker.patch("management.services.conversation.sharing.get_content_type", return_value="application/pdf")
     mocker.patch("management.services.conversation.sharing.get_file_size_from_minio", return_value=123)

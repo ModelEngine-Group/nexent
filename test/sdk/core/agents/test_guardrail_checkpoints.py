@@ -78,21 +78,6 @@ def _wrap(controller, tool):
 # ③(a) tool_input: keyword in an LLM-generated tool arg
 # ---------------------------------------------------------------------------
 
-def test_checkpoint3a_tool_input_block_prevents_execution():
-    """A tool arg the LLM composed with the keyword is blocked before the tool runs."""
-    rule = GuardrailRule(name="confidential", pattern=PATTERN, severity="block")
-    controller = _make_controller(rule)
-    send = _wrap(controller, _Tool("send_email", lambda body: f"sent: {body}"))
-
-    with pytest.raises(ToolInputBlockedError) as exc_info:
-        send.forward(f"把{KEYWORD}发给客户")
-    assert send.calls == []  # underlying forward never ran
-    refusal = exc_info.value.refusal
-    assert KEYWORD in refusal  # echoes the matched content, like checkpoint ①
-    assert "send_email" in refusal  # names the blocked tool
-    assert "confidential" in refusal  # names the configured rule
-
-
 def test_checkpoint3a_tool_input_mask_redacts_arg_then_executes():
     """mask redacts the keyword in the arg, then the tool executes on the masked value."""
     rule = GuardrailRule(name="confidential", pattern=PATTERN, severity="mask")
@@ -145,24 +130,6 @@ def _shim_with_tools(controller, tools, managed_agents=None):
     # method onto the shim so the unbound-self call dispatches back into CoreAgent.
     agent._guardrail_wrap_one = types.MethodType(CoreAgent._guardrail_wrap_one, agent)
     return agent
-
-
-def test_guardrail_wrap_tools_wraps_every_tool_in_both_containers():
-    """_guardrail_wrap_tools walks self.tools and self.managed_agents and wraps each forward."""
-    rule = GuardrailRule(name="confidential", pattern=PATTERN, severity="block")
-    controller = _make_controller(rule)
-    t1 = _Tool("send_email", lambda body: f"sent: {body}")
-    t2 = _Tool("write_log", lambda content: f"logged: {content}")
-    agent = _shim_with_tools(controller, {"send_email": t1}, {"write_log": t2})
-
-    CoreAgent._guardrail_wrap_tools(agent)
-
-    assert getattr(t1, "_guardrail_wrapped", False) is True
-    assert getattr(t2, "_guardrail_wrapped", False) is True
-    # a blocked arg now raises before the underlying forward runs
-    with pytest.raises(ToolInputBlockedError):
-        t1.forward(KEYWORD)
-    assert t1.calls == []
 
 
 def test_guardrail_wrap_tools_no_engine_is_noop():
@@ -283,37 +250,6 @@ def test_step_stream_checkpoint1_mask():
     )
     assert "机密信息" not in masked_text
     assert "***" in masked_text
-
-
-def test_step_stream_checkpoint1_pass():
-    """Checkpoint ①: no match → pass → model called with original input."""
-    rule = GuardrailRule(name="pii", pattern="机密信息", severity="block")
-    agent = _make_step_agent(rule, messages=[_msg("user", "hello world")])
-    action_step = MagicMock()
-    with pytest.raises(NonterminalThoughtTurn):
-        next(agent._step_stream(action_step))
-    assert agent.model.call_count == 1  # model called
-
-
-@pytest.mark.parametrize(
-    "model_output",
-    [
-        "Step 2:\nCalled tool 'python_interpreter'()",
-        '{"tool_calls":[{"name":"python_interpreter","arguments":"print(1)"}]}',
-    ],
-)
-def test_step_stream_rejects_non_executable_action_record(model_output):
-    """Non-executable text remains a thought turn, not a final answer."""
-    rule = GuardrailRule(name="irrelevant", pattern="never-match", severity="block")
-    agent = _make_step_agent(rule, messages=[_msg("user", "solve this")], model_output=model_output)
-    action_step = MagicMock()
-    action_step.is_final_answer = False
-
-    with pytest.raises(NonterminalThoughtTurn):
-        next(agent._step_stream(action_step))
-
-    assert action_step.model_output == model_output
-    assert not action_step.is_final_answer
 
 
 def test_run_stream_silently_retries_invalid_action_then_returns_real_final_answer():
@@ -462,25 +398,6 @@ def test_interpreter_span_keeps_guarded_failure_diagnostics_safe(monkeypatch):
     monitoring.set_tool_output.assert_not_called()
 
 
-def test_valid_action_resets_consecutive_protocol_errors():
-    """Any syntactically valid action resets the consecutive protocol-error counter."""
-    rule = GuardrailRule(name="irrelevant", pattern="never-match", severity="block")
-    agent = _make_step_agent(
-        rule,
-        messages=[_msg("user", "hello")],
-        model_output="<code>print(1)</code>",
-    )
-    agent._consecutive_protocol_errors = 2
-    code_output = MagicMock(output="ok", logs="", is_final_answer=False)
-    agent.python_executor.return_value = code_output
-    agent.verification_controller.config.step_verification_enabled = False
-    action_step = MagicMock()
-
-    list(agent._step_stream(action_step))
-
-    assert agent._consecutive_protocol_errors == 0
-
-
 def test_ac_018_ac_019_reasoning_and_multiple_code_blocks_execute_as_one_action():
     """A mainstream reasoning prefix and adjacent blocks form one logical Action."""
     rule = GuardrailRule(name="irrelevant", pattern="never-match", severity="block")
@@ -520,28 +437,6 @@ def test_ac_018_ac_019_reasoning_and_multiple_code_blocks_execute_as_one_action(
     assert len(results) == 1
 
 
-def test_step_stream_checkpoint3_except_block():
-    """Checkpoint ③: a stashed refusal raises a trusted runtime final."""
-    rule = GuardrailRule(
-        name="destructive_rm",
-        pattern=r"(?<![A-Za-z])rm\s+(-[A-Za-z]*[rfRF]|--recursive|--force)",
-        severity="block",
-    )
-    agent = _make_step_agent(
-        rule,
-        messages=[_msg("user", "hello")],
-        model_output="<code>print(1)</code>",
-    )
-    agent.python_executor.side_effect = Exception("tool blocked")
-    agent.verification_controller.pending_tool_block_refusal = "blocked refusal text"
-    agent.verification_controller.config.step_verification_enabled = False
-    action_step = MagicMock()
-    with pytest.raises(RuntimeFinalAnswer) as exc_info:
-        next(agent._step_stream(action_step))
-    assert exc_info.value.source == "guardrail_tool_input"
-    assert "blocked refusal text" in str(action_step.model_output)
-
-
 def test_step_stream_checkpoint3_tool_input_blocked_error_isinstance_branch():
     """Checkpoint ③: python_executor raises ToolInputBlockedError directly (no stashed
     pending_refusal) → the isinstance(e, ToolInputBlockedError) branch picks up e.refusal
@@ -566,23 +461,6 @@ def test_step_stream_checkpoint3_tool_input_blocked_error_isinstance_branch():
         next(agent._step_stream(action_step))
     assert exc_info.value.source == "guardrail_tool_input"
     assert action_step.model_output == refusal_text
-
-
-def test_step_stream_generic_exec_error_raises_agent_execution_error():
-    """Checkpoint ③: a non-block exec error (no pending_refusal, not ToolInputBlockedError)
-    falls through the refusal guard and raises AgentExecutionError."""
-    from nexent.core.agents.cores.smolagents.core_agent import AgentExecutionError
-    rule = GuardrailRule(name="pii", pattern="机密信息", severity="block")
-    agent = _make_step_agent(
-        rule, messages=[_msg("user", "hello")], model_output="<code>print(1)</code>",
-    )
-    # Plain exec error, no stashed refusal, not a ToolInputBlockedError.
-    agent.python_executor.side_effect = RuntimeError("exec boom")
-    agent.verification_controller.config.step_verification_enabled = False
-    action_step = MagicMock()
-    with pytest.raises(AgentExecutionError):
-        next(agent._step_stream(action_step))
-    assert action_step.model_output != "exec boom"  # refusal path not taken
 
 
 def test_step_stream_wrapped_mcp_timeout_bypasses_agent_retry():

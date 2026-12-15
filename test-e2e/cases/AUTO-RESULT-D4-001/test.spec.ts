@@ -6,12 +6,17 @@ import { journey } from "../../infra/automation/d4/runner/journey";
 journey("AUTO-RESULT-D4-001", async ({ page, contract }) => {
   let runRequests = 0;
   let detailRequests = 0;
+  let conversationRequests = 0;
   let failNext = false;
+  let structured = false;
+  let status = "SUCCEEDED";
   const writes: string[] = [];
   const base = process.env.NEXENT_BASE_URL || "http://localhost:3031";
   const identity = { id: "task-fixture-user", tenantId: "task-fixture-tenant", email: "fixture@nexent.test", role: "SPEED" };
   const title = "Result expansion fixture";
   const output = "RESULT_EXPANSION_BROWSER_OK";
+  const code = "<code>print('debug')</code>";
+  const warning = "\u001b[31mNameError\u001b[39m";
   const task = {
     task_id: 31, conversation_id: 41, agent_id: 1, title,
     agent_name: "Fixture agent", status: "PAUSED", last_run_status: "SUCCEEDED",
@@ -48,21 +53,34 @@ journey("AUTO-RESULT-D4-001", async ({ page, contract }) => {
       const isRuns = new URL(route.request().url()).pathname.endsWith("/31/runs");
       if (isRuns) {
         runRequests += 1;
-        if (failNext) {
-          failNext = false;
-          await route.fulfill({ status: 429, json: { message: "controlled temporary throttling" } });
-          return;
-        }
       }
       await route.fulfill({ json: { code: 0, data: { items: isRuns
-        ? [{ run_id: 51, task_id: 31, status: "SUCCEEDED", trigger_type: "MANUAL", assistant_message_id: 61 }]
-        : [task], total: 1, page: 1, page_size: isRuns ? 1 : 20 } } });
+        ? [{
+          run_id: 51, task_id: 31, status, trigger_type: "MANUAL", assistant_message_id: 61,
+          error_code: status === "FAILED" ? "AUTOMATION_RUN_FAILED"
+            : status === "TIMEOUT" ? "AUTOMATION_RUN_TIMEOUT" : undefined,
+          error_message: status === "SUCCEEDED" ? undefined : "Recorded diagnostic",
+        }]
+        : [{ ...task, last_run_status: status }], total: 1, page: 1, page_size: isRuns ? 1 : 20 } } });
     });
-    await page.route("**/api/conversation/41", async (route) => {
+    await page.route("**/api/conversation/41**", async (route) => {
+      conversationRequests += 1;
+      await route.fulfill({ status: 500, json: {} });
+    });
+    await page.route("**/api/agent/automations/runs/51/result", async (route) => {
       expect(route.request().method()).toBe("GET");
       detailRequests += 1;
-      await route.fulfill({ json: { code: 0, data: [{ conversation_id: 41,
-        message: [{ message_id: 61, role: "assistant", message: output }] }] } });
+      if (failNext) {
+        failNext = false;
+        await route.fulfill({ status: 429, json: { message: "controlled temporary throttling" } });
+        return;
+      }
+      const message = structured ? [
+        { type: "model_output_code", content: code },
+        { type: "warning", content: warning },
+        ...(status === "SUCCEEDED" ? [{ type: "final_answer", content: output }] : []),
+      ] : output;
+      await route.fulfill({ json: { code: 0, data: { message_id: 61, role: "assistant", message } } });
     });
     await page.goto(new URL("/zh/agent-tasks", base).href, { waitUntil: "domcontentloaded" });
     await expect(row()).toBeVisible();
@@ -96,12 +114,44 @@ journey("AUTO-RESULT-D4-001", async ({ page, contract }) => {
     expect(runRequests).toBe(3);
     expect(detailRequests).toBe(3);
   });
-  for (const id of contract.expectedIds("assertions")) {
-    await contract.assertion(id, async () => {
-      await expect(result()).toBeVisible();
-      expect(runRequests).toBe(3);
-      expect(detailRequests).toBe(3);
-      expect(writes.filter((path) => path.includes("automations") || path.includes("/delete"))).toEqual([]);
-    });
-  }
+  await contract.step(contract.expectedIds("steps")[2], async () => {
+    structured = true;
+    for (const [scenario, summary] of [
+      ["SUCCEEDED", output],
+      ["FAILED", "任务执行失败，未能完成本次运行。"],
+      ["TIMEOUT", "任务执行超时，已停止本次运行。"],
+    ]) {
+      status = scenario;
+      await page.reload();
+      await eye().click();
+      const details = page.locator("details").filter({ hasText: "运行详情" });
+      const logs = details.locator("pre");
+      await expect(page.getByText(summary, { exact: true })).toBeVisible();
+      await expect(details).toBeVisible();
+      await expect(logs).toBeHidden();
+      await details.locator("summary").click();
+      await expect(logs).toBeVisible();
+      expect(await logs.textContent()).toContain(`${code}\nNameError`);
+      expect(await logs.textContent()).not.toContain("\u001b");
+      await details.locator("summary").click();
+      await expect(logs).toBeHidden();
+    }
+  });
+  const [cached, retried, displayed] = contract.expectedIds("assertions");
+  await contract.assertion(cached, async () => {
+    await expect(page.getByRole("columnheader")).toHaveCount(7);
+    expect(conversationRequests).toBe(0);
+    return "A completed legacy reply reopened from cache with one request per endpoint in step 1.";
+  });
+  await contract.assertion(retried, async () => {
+    expect(runRequests).toBe(6);
+    expect(detailRequests).toBe(6);
+    return "Step 2 observed the error and verified that the retry loaded the reply.";
+  });
+  await contract.assertion(displayed, async () => {
+    await expect(page.getByText("任务执行超时，已停止本次运行。", { exact: true })).toBeVisible();
+    await expect(page.locator("details").filter({ hasText: "运行详情" }).locator("pre")).toBeHidden();
+    expect(writes.filter((path) => path.includes("automations") || path.includes("/delete"))).toEqual([]);
+    return "Step 3 checked the default reply and summaries, clean log content and collapse for all three outcomes.";
+  });
 });

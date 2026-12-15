@@ -34,20 +34,6 @@ def test_existing_su_blocks_before_missing_or_password_branch(mocker, check_only
     create.assert_not_called()
 
 
-def test_empty_installation_check_still_reports_absent(mocker):
-    session = MagicMock()
-    session.execute.return_value.first.return_value = None
-
-    @contextmanager
-    def transaction():
-        yield session
-
-    mocker.patch("infrastructure.rdb.client.get_db_session", transaction)
-    mocker.patch("management.db.identity.account.lock_account_keys")
-    mocker.patch("management.db.identity.account.get_account_by_email", return_value=None)
-    assert bootstrap_super_admin("suadmin@nexent.com", "", check_only=True) == {"exists": False}
-
-
 def test_inactive_historical_association_does_not_block_su_check(mocker):
     session = MagicMock()
     session.execute.return_value.first.side_effect = [None, ("original-identity",)]

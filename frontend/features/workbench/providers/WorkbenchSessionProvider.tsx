@@ -4,7 +4,10 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { conversationService } from "@/services/conversationService";
-import { createConversationDetailLoader } from "@/lib/conversationDetails";
+import {
+  ConversationHistoryPagingContext,
+  createConversationDetailLoader,
+} from "@/lib/conversationDetails";
 import type { ConversationDetailLoader } from "@/types/conversation";
 import {
   removeDeletedWorkbenchPins,
@@ -255,7 +258,9 @@ export function WorkbenchSessionProvider({
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <SessionContext.Provider value={value}>
-        <TooltipProvider>{children}</TooltipProvider>
+        <ConversationHistoryPagingContext.Provider value={conversationDetails.load}>
+          <TooltipProvider>{children}</TooltipProvider>
+        </ConversationHistoryPagingContext.Provider>
       </SessionContext.Provider>
     </AssistantRuntimeProvider>
   );

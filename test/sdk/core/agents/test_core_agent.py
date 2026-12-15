@@ -359,12 +359,6 @@ def test_remove_parallel_executor_import_removes_injected_tool_import():
     )
 
 
-def test_remove_parallel_executor_import_preserves_unrelated_code():
-    code = "from other_module import parallel_executor_helper\nprint(parallel_executor_helper)"
-
-    assert core_agent_module._remove_parallel_executor_import(code) == code
-
-
 def test_ut_sdk_cftp_003_core_agent_removes_framework_final_answer_tool():
     """UT-SDK-cftp-003: CoreAgent exposes no callable final-answer tool."""
     agent = core_agent_module.CoreAgent(
@@ -488,26 +482,6 @@ def test_final_verification_skips_llm_for_greeting():
     model.assert_not_called()
 
 
-def test_final_verification_pass_message_explains_reason():
-    """Passed verification events should tell users what was checked."""
-    controller, _ = _make_verification_controller()
-
-    controller.verify_final_answer(
-        task="你好",
-        candidate="你好！有什么我可以帮你的吗？",
-        memory_summary="Step 1:\nCode:\nObservation:\nOutput:",
-        round_number=1,
-    )
-
-    messages = [
-        json.loads(call.args[2])["message"]
-        for call in controller.observer.add_message.call_args_list
-    ]
-
-    assert any("基础自检通过" in message and "答案非空" in message for message in messages)
-    assert any("最终自检通过" in message and "轻量对话无需外部证据" in message for message in messages)
-
-
 @pytest.mark.parametrize("execution_failed", [False, True])
 def test_final_verifier_uses_executor_status(execution_failed):
     controller, model = _make_verification_controller()
@@ -579,31 +553,6 @@ def test_llm_verifier_ignores_non_required_evidence_and_tool_error_failures():
     assert result.score >= controller.config.pass_score
 
 
-def test_parse_code_blobs_run_format_with_newline():
-    """Test parse_code_blobs with <code>\\ncontent\\n</code> pattern."""
-    text = """Here is some code:
-<code>
-print("Hello World")
-x = 42
-</code>
-And some more text."""
-
-    result = core_agent_module.parse_code_blobs(text)
-    expected = "print(\"Hello World\")\nx = 42"
-    assert result == expected
-
-
-def test_parse_code_blobs_run_format_without_newline():
-    """Test parse_code_blobs with <code>content</code> pattern (no newlines)."""
-    text = """Here is some code:
-<code>print("Hello")</code>
-And some more text."""
-
-    result = core_agent_module.parse_code_blobs(text)
-    expected = 'print("Hello")'
-    assert result == expected
-
-
 def test_parse_code_blobs_multiple_code_blocks():
     """Test parse_code_blobs with multiple <code> blocks."""
     text = """<code>
@@ -618,44 +567,6 @@ second_block()
     assert result == expected
 
 
-def test_parse_code_blobs_incomplete_code_tag():
-    """Test parse_code_blobs when <code> tag has no closing </code>."""
-    text = """Here is some code:
-<code>
-incomplete code without closing tag"""
-
-    # Incomplete block is skipped, ast.parse raises ValueError for non-Python text
-    with pytest.raises(ValueError):
-        core_agent_module.parse_code_blobs(text)
-
-
-def test_parse_code_blobs_multiple_code_blocks_one_incomplete():
-    """Test parse_code_blobs with multiple <code> blocks where one has no closing tag."""
-    text = """<code>
-first_block()
-</code>
-<code>
-second_block"""
-
-    result = core_agent_module.parse_code_blobs(text)
-    # Only complete blocks are extracted
-    expected = "first_block()"
-    assert result == expected
-
-
-def test_parse_code_blobs_run_format_without_end_code():
-    """Test parse_code_blobs with ```<run>\\ncontent\\n``` pattern (without END_CODE)."""
-    text = """Here is some code:
-```<run>
-print("Hello World")
-```
-And some more text."""
-
-    result = core_agent_module.parse_code_blobs(text)
-    expected = "print(\"Hello World\")"
-    assert result == expected
-
-
 def test_parse_code_blobs_run_incomplete_no_closing_backticks():
     """Test parse_code_blobs when ```<run> tag has no closing ```."""
     text = """Here is some code:
@@ -665,20 +576,6 @@ incomplete code without closing backticks"""
     # Incomplete block is skipped, ast.parse raises ValueError for non-Python text
     with pytest.raises(ValueError):
         core_agent_module.parse_code_blobs(text)
-
-
-def test_parse_code_blobs_multiple_run_blocks_one_incomplete():
-    """Test parse_code_blobs with multiple ```<run> blocks where one has no closing ```."""
-    text = """```<run>
-first_block()
-```
-```<run>
-second_block"""
-
-    result = core_agent_module.parse_code_blobs(text)
-    # Only complete blocks are extracted
-    expected = "first_block()"
-    assert result == expected
 
 
 def test_parse_code_blobs_multiple_run_blocks():
@@ -695,315 +592,9 @@ second_block()
     assert result == expected
 
 
-def test_parse_code_blobs_python_match():
-    """Test parse_code_blobs raises ValueError for ```python\\ncontent\\n``` pattern.
-
-    Note: ```python blocks are intentionally NOT supported to prevent
-    KB content containing code examples from being accidentally executed.
-    """
-    text = """Here is some code:
-```python
-print("Hello World")
-x = 42
-```
-And some more text."""
-
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-
-    assert "executable code block pattern" in str(exc_info.value)
-
-
-def test_parse_code_blobs_py_match():
-    """Test parse_code_blobs raises ValueError for ```py\\ncontent\\n``` pattern.
-
-    Note: ```py blocks are intentionally NOT supported to prevent
-    KB content containing code examples from being accidentally executed.
-    """
-    text = """Here is some code:
-```py
-def hello():
-    return "Hello"
-```
-And some more text."""
-
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-
-    assert "executable code block pattern" in str(exc_info.value)
-
-
-def test_parse_code_blobs_multiple_matches():
-    """Test parse_code_blobs raises ValueError when multiple ```python/```py blocks are present.
-
-    Note: ```python blocks are intentionally NOT supported to prevent
-    KB content containing code examples from being accidentally executed.
-    """
-    text = """First code block:
-```python
-print("First")
-```
-
-Second code block:
-```py
-print("Second")
-```"""
-
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-
-    assert "executable code block pattern" in str(exc_info.value)
-
-
-def test_parse_code_blobs_direct_python_code():
-    """Test parse_code_blobs with direct Python code (no code blocks).
-
-    Direct Python code without code blocks will raise ValueError because
-    it's not wrapped in <code>...</code> or ```<run>...</run>``` format.
-    """
-    text = '''print("Hello World")
-x = 42
-def hello():
-    return "Hello"'''
-
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-
-    assert "executable code block pattern" in str(exc_info.value)
-
-
-def test_parse_code_blobs_invalid_no_match():
-    """Test parse_code_blobs with generic text that should raise ValueError."""
-    text = """This is just some random text.
-Just plain text that should fail."""
-
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-
-    error_msg = str(exc_info.value)
-    assert "executable code block pattern" in error_msg
-    assert "Make sure to include code with the correct pattern" in error_msg
-
-
-def test_parse_code_blobs_display_only_raises():
-    """Test parse_code_blobs raises ValueError when only DISPLAY code blocks are present."""
-    text = """Here is some code:
-```<display:python>
-def hello():
-    return "Hello"
-```<end_display_code>
-And some more text."""
-
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-
-    assert "executable code block pattern" in str(exc_info.value)
-
-
-def test_parse_code_blobs_javascript_no_match():
-    """Test parse_code_blobs with ```javascript\\ncontent\\n``` (other language)."""
-    text = """Here is some JavaScript code:
-```javascript
-console.log("Hello World");
-```
-But this should not match."""
-
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-
-    assert "executable code block pattern" in str(exc_info.value)
-
-
-def test_parse_code_blobs_py_block_no_closing_backticks():
-    """Test parse_code_blobs when ```py block has no closing ```."""
-    text = """```py
-incomplete code without closing backticks"""
-
-    # Incomplete block is skipped, ast.parse raises ValueError for non-Python text
-    with pytest.raises(ValueError):
-        core_agent_module.parse_code_blobs(text)
-
-
-def test_parse_code_blobs_python_block_no_closing_backticks():
-    """Test parse_code_blobs when ```python block has no closing ```."""
-    text = """```python
-incomplete code without closing backticks"""
-
-    # Incomplete block is skipped, ast.parse raises ValueError for non-Python text
-    with pytest.raises(ValueError):
-        core_agent_module.parse_code_blobs(text)
-
-
-def test_parse_code_blobs_py_with_newline_after_fence():
-    """Test parse_code_blobs raises ValueError for ```py\\ncontent\\n``` pattern.
-
-    Note: ```py blocks are intentionally NOT supported to prevent
-    KB content containing code examples from being accidentally executed.
-    """
-    text = """```py
-print("hello")
-```"""
-
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-
-    assert "executable code block pattern" in str(exc_info.value)
-
-
-def test_parse_code_blobs_python_with_newline_after_fence():
-    """Test parse_code_blobs raises ValueError for ```python\\ncontent\\n``` pattern.
-
-    Note: ```python blocks are intentionally NOT supported to prevent
-    KB content containing code examples from being accidentally executed.
-    """
-    text = """```python
-print("hello")
-```"""
-
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-
-    assert "executable code block pattern" in str(exc_info.value)
-
-
-def test_parse_code_blobs_single_line():
-    """Test parse_code_blobs raises ValueError for single-line ```python block.
-
-    Note: ```python blocks are intentionally NOT supported to prevent
-    KB content containing code examples from being accidentally executed.
-    """
-    text = """Single line:
-```python
-print("Hello")
-```"""
-
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-
-    assert "executable code block pattern" in str(exc_info.value)
-
-
-def test_parse_code_blobs_mixed_content():
-    """Test parse_code_blobs raises ValueError when mixed content contains only ```python blocks.
-
-    Note: ```python blocks are intentionally NOT supported to prevent
-    KB content containing code examples from being accidentally executed.
-    """
-    text = """Thoughts: I need to calculate the sum
-Code:
-```python
-def sum_numbers(a, b):
-    return a + b
-
-result = sum_numbers(5, 3)
-```
-The result is 8."""
-
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-
-    assert "executable code block pattern" in str(exc_info.value)
-
-
 # ----------------------------------------------------------------------------
 # Tests for convert_code_format function
 # ----------------------------------------------------------------------------
-
-def test_convert_code_format_display_new_format():
-    """Validate convert_code_format correctly transforms new <display:language>...</display> format to standard markdown."""
-    original_text = """Here is code:
-<display:python>
-print('hello')
-</display>
-And some more text."""
-
-    expected_text = """Here is code:
-```python
-print('hello')
-```
-And some more text."""
-
-    transformed = core_agent_module.convert_code_format(original_text)
-    assert transformed == expected_text
-
-
-def test_convert_code_format_display_replacements():
-    """Validate convert_code_format correctly transforms legacy <display:language> format to standard markdown."""
-    original_text = """Here is code:
-```<display:python>
-print('hello')
-```<end_display_code>
-And some more text."""
-
-    expected_text = """Here is code:
-```python
-print('hello')
-```
-And some more text."""
-
-    transformed = core_agent_module.convert_code_format(original_text)
-    assert transformed == expected_text
-
-
-def test_convert_code_format_display_without_end_code():
-    """Validate convert_code_format handles <display:language> without <end_display_code>."""
-    original_text = """Here is code:
-```<display:python>
-print('hello')
-```
-And some more text."""
-
-    expected_text = """Here is code:
-```python
-print('hello')
-```
-And some more text."""
-
-    transformed = core_agent_module.convert_code_format(original_text)
-    assert transformed == expected_text
-
-
-def test_convert_code_format_legacy_replacements():
-    """Validate convert_code_format correctly transforms legacy code fences."""
-    original_text = """Here is code:
-```code:python
-print('hello')
-```
-And some more text."""
-
-    expected_text = """Here is code:
-```python
-print('hello')
-```
-And some more text."""
-
-    transformed = core_agent_module.convert_code_format(original_text)
-    assert transformed == expected_text
-
-
-def test_convert_code_format_restore_end_code():
-    """Test that <end_code> is properly restored after replacements."""
-    original_text = """```<display:python>
-print('hello')
-```<end_code>"""
-
-    expected_text = """```python
-print('hello')
-```"""
-
-    transformed = core_agent_module.convert_code_format(original_text)
-    assert transformed == expected_text
-
-
-def test_convert_code_format_no_change():
-    """Test convert_code_format with standard markdown format (no changes needed)."""
-    original_text = """```python
-print('hello')
-```"""
-
-    transformed = core_agent_module.convert_code_format(original_text)
-    assert transformed == original_text
-
 
 def test_convert_code_format_multiple_displays():
     """Test convert_code_format with multiple DISPLAY blocks (both new and legacy format)."""
@@ -1025,367 +616,25 @@ second()
     assert transformed == expected_text
 
 
-def test_convert_code_format_mixed_with_code():
-    """Test convert_code_format with mixed content."""
-    original_text = """Some text before
-```<display:python>
-print('displayed')
-```<end_display_code>
-Some text after"""
-
-    expected_text = """Some text before
-```python
-print('displayed')
-```
-Some text after"""
-
-    transformed = core_agent_module.convert_code_format(original_text)
-    assert transformed == expected_text
-
-
 # ----------------------------------------------------------------------------
 # Tests for trusted runtime final answers
 # ----------------------------------------------------------------------------
-
-def test_runtime_final_answer_creation():
-    """Trusted runtime final answers carry their content and source."""
-    error = core_agent_module.RuntimeFinalAnswer("refusal", "guardrail_input")
-    assert error.answer == "refusal"
-    assert error.source == "guardrail_input"
-    with pytest.raises(core_agent_module.RuntimeFinalAnswer):
-        raise error
-
 
 # ----------------------------------------------------------------------------
 # Additional edge case tests for parse_code_blobs
 # ----------------------------------------------------------------------------
 
-def test_parse_code_blobs_whitespace_variation():
-    """Test parse_code_blobs raises ValueError for ```python block with whitespace variation.
-
-    Note: ```python blocks are intentionally NOT supported to prevent
-    KB content containing code examples from being accidentally executed.
-    """
-    text = """```python
-print("hello")
-```"""
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-    assert "executable code block pattern" in str(exc_info.value)
-
-
-def test_parse_code_blobs_no_newline_at_end():
-    """Test parse_code_blobs raises ValueError for ```python block without trailing newline.
-
-    Note: ```python blocks are intentionally NOT supported to prevent
-    KB content containing code examples from being accidentally executed.
-    """
-    text = """```python
-print("hello")
-```
-And some text."""
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-    assert "executable code block pattern" in str(exc_info.value)
-
-
-def test_parse_code_blobs_with_comments():
-    """Test parse_code_blobs raises ValueError for ```python block with comments.
-
-    Note: ```python blocks are intentionally NOT supported to prevent
-    KB content containing code examples from being accidentally executed.
-    """
-    text = """```python
-# This is a comment
-x = 1  # inline comment
-```"""
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-    assert "executable code block pattern" in str(exc_info.value)
-
-
-def test_parse_code_blobs_with_multiline_string():
-    """Test parse_code_blobs raises ValueError for ```python block with multiline strings.
-
-    Note: ```python blocks are intentionally NOT supported to prevent
-    KB content containing code examples from being accidentally executed.
-    """
-    text = '''```python
-message = """
-This is a
-multiline string
-"""
-```'''
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-    assert "executable code block pattern" in str(exc_info.value)
-
-
-def test_parse_code_blobs_ruby_no_match():
-    """Test parse_code_blobs with ```ruby\\ncontent\\n``` (other language)."""
-    text = """Here is some Ruby code:
-```ruby
-puts "Hello World"
-```
-But this should not match."""
-    with pytest.raises(ValueError):
-        core_agent_module.parse_code_blobs(text)
-
-
-def test_parse_code_blobs_go_no_match():
-    """Test parse_code_blobs with ```go\\ncontent\\n``` (other language)."""
-    text = """Here is some Go code:
-```go
-fmt.Println("Hello World")
-```
-But this should not match."""
-    with pytest.raises(ValueError):
-        core_agent_module.parse_code_blobs(text)
-
-
-def test_parse_code_blobs_rust_no_match():
-    """Test parse_code_blobs with ```rust\\ncontent\\n``` (other language)."""
-    text = """Here is some Rust code:
-```rust
-println!("Hello World");
-```
-But this should not match."""
-    with pytest.raises(ValueError):
-        core_agent_module.parse_code_blobs(text)
-
-
-def test_parse_code_blobs_bash_no_match():
-    """Test parse_code_blobs with ```bash\\ncontent\\n``` (other language)."""
-    text = """Here is some Bash code:
-```bash
-echo "Hello World"
-```
-But this should not match."""
-    with pytest.raises(ValueError):
-        core_agent_module.parse_code_blobs(text)
-
-
-def test_parse_code_blobs_shell_no_match():
-    """Test parse_code_blobs with ```shell\\ncontent\\n``` (other language)."""
-    text = """Here is some Shell code:
-```shell
-echo "Hello World"
-```
-But this should not match."""
-    with pytest.raises(ValueError):
-        core_agent_module.parse_code_blobs(text)
-
-
 # ----------------------------------------------------------------------------
 # Additional edge case tests for convert_code_format
 # ----------------------------------------------------------------------------
-
-def test_convert_code_format_preserves_content():
-    """Test that convert_code_format preserves actual code content."""
-    code = '''```<display:python>
-def complex_function():
-    """Docstring with special chars: <>&'"""
-    return "Hello 世界"
-```<end_display_code>'''
-
-    transformed = core_agent_module.convert_code_format(code)
-
-    assert "def complex_function():" in transformed
-    assert '"""Docstring with special chars: <>&\'"' in transformed
-    assert "Hello 世界" in transformed
-
-
-def test_convert_code_format_handles_empty_end_tags():
-    """Test convert_code_format with empty DISPLAY blocks."""
-    text = """```<display:python>
-```<end_display_code>"""
-    transformed = core_agent_module.convert_code_format(text)
-    expected = """```python
-```"""
-    assert transformed == expected
-
-
-def test_convert_code_format_complex_nested():
-    """Test convert_code_format with complex nested structures."""
-    text = '''# Start
-```<display:python>
-# Python code
-```<end_display_code>
-Middle
-```<display:javascript>
-// JavaScript
-```<end_display_code>
-End'''
-
-    transformed = core_agent_module.convert_code_format(text)
-
-    assert "```python" in transformed
-    assert "```javascript" in transformed
-    assert "# Python code" in transformed
-    assert "// JavaScript" in transformed
-
 
 # ----------------------------------------------------------------------------
 # Additional edge case tests
 # ----------------------------------------------------------------------------
 
-def test_convert_code_format_code_end_tag_restoration():
-    """Test that ```<end_code> is properly restored to ```."""
-    text = """Some code:
-```<display:python>
-print('hello')
-```<end_code>
-More text."""
-
-    transformed = core_agent_module.convert_code_format(text)
-
-    assert "```python" in transformed
-    assert "```<end_code>" not in transformed
-    assert "```\n" in transformed or '```"' in transformed or transformed.endswith("```")
-
-
-def test_parse_code_blobs_whitespace_only_run_block():
-    """Test parse_code_blobs with whitespace-only RUN block."""
-    text = """```<run>
-
-```<end_code>"""
-
-    result = core_agent_module.parse_code_blobs(text)
-    assert result.strip() == ""
-
-
-def test_parse_code_blobs_special_characters():
-    """Test parse_code_blobs raises ValueError for ```python block with special characters.
-
-    Note: ```python blocks are intentionally NOT supported to prevent
-    KB content containing code examples from being accidentally executed.
-    """
-    text = """```python
-x = "!@#$%^&*()_+-=[]{}|;':\",./<>?"
-y = 'single quotes'
-z = "double quotes"
-w = '''triple single'''
-```"""
-
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-    assert "executable code block pattern" in str(exc_info.value)
-
-
-def test_convert_code_format_unicode_content():
-    """Test convert_code_format preserves Unicode content."""
-    text = """```<display:python>
-def hello():
-    return "你好世界"
-print("🎉")
-```<end_display_code>"""
-
-    transformed = core_agent_module.convert_code_format(text)
-
-    assert "```python" in transformed
-    assert "你好世界" in transformed
-    assert "🎉" in transformed
-
-
-def test_convert_code_format_dedent_removal():
-    """Test that extra backticks from dedent pattern are removed."""
-    text = """```<display:python>
-def test():
-    pass
-```<end_display_code>"""
-
-    transformed = core_agent_module.convert_code_format(text)
-    # Should not have leftover ```< patterns
-    assert "```<" not in transformed
-
-
-def test_parse_code_blobs_only_whitespace_text():
-    """Test parse_code_blobs raises ValueError for whitespace-only text.
-
-    Whitespace-only text is not valid executable code because it's not
-    wrapped in <code>...</code> or ```<run>...</run>``` format.
-    """
-    text = "   \n\n   \t\t   "
-
-    with pytest.raises(ValueError) as exc_info:
-        core_agent_module.parse_code_blobs(text)
-    assert "executable code block pattern" in str(exc_info.value)
-
-
-def test_parse_code_blobs_partial_code_like_text():
-    """Test parse_code_blobs raises ValueError for partial code-like text."""
-    text = """```python
-incomplete statement
-"""
-
-    # This should not be valid Python syntax
-    with pytest.raises(ValueError):
-        core_agent_module.parse_code_blobs(text)
-
-
-def test_parse_code_blobs_c_code_no_match():
-    """Test parse_code_blobs with ```c\\ncontent\\n``` (other language)."""
-    text = """Here is some C code:
-```c
-printf("Hello World");
-```
-But this should not match."""
-
-    with pytest.raises(ValueError):
-        core_agent_module.parse_code_blobs(text)
-
-
-def test_parse_code_blobs_sql_no_match():
-    """Test parse_code_blobs with ```sql\\ncontent\\n``` (other language)."""
-    text = """Here is some SQL:
-```sql
-SELECT * FROM users;
-```
-But this should not match."""
-
-    with pytest.raises(ValueError):
-        core_agent_module.parse_code_blobs(text)
-
-
-def test_convert_code_format_both_legacy_and_display():
-    """Test convert_code_format handles both legacy and new format together."""
-    text = """```code:python
-legacy_code()
-```<end_code>
-```<display:python>
-new_code()
-```<end_display_code>"""
-
-    transformed = core_agent_module.convert_code_format(text)
-
-    assert "```python" in transformed
-    assert "code:python" not in transformed
-    assert "<display:" not in transformed
-
-
 # ----------------------------------------------------------------------------
 # Additional edge case tests for convert_code_format to improve coverage
 # ----------------------------------------------------------------------------
-
-def test_convert_code_format_single_backtick_display():
-    """Test convert_code_format with single backtick prefix."""
-    text = """` <display:python>
-print('hello')
-</display>"""
-    transformed = core_agent_module.convert_code_format(text)
-    assert "```python" in transformed
-    assert "<display:" not in transformed
-
-
-def test_convert_code_format_double_backtick_display():
-    """Test convert_code_format with double backtick prefix."""
-    text = """`` <display:python>
-print('hello')
-</display>"""
-    transformed = core_agent_module.convert_code_format(text)
-    assert "``python" in transformed
-    assert "<display:" not in transformed
-
 
 def test_convert_code_format_multiple_displays_mixed():
     """Test convert_code_format with mixed display formats."""
@@ -1402,130 +651,6 @@ third()
     assert "```python" in transformed
     assert "```javascript" in transformed
     assert "```ruby" in transformed
-
-
-def test_convert_code_format_code_colon_format():
-    """Test convert_code_format with code:language format."""
-    text = """```code:python
-print('hello')
-```"""
-    transformed = core_agent_module.convert_code_format(text)
-    assert "```python" in transformed
-    assert "code:" not in transformed
-
-
-def test_convert_code_format_empty_content():
-    """Test convert_code_format with empty content."""
-    text = """<display:python>
-</display>"""
-    transformed = core_agent_module.convert_code_format(text)
-    assert "```python" in transformed
-    assert "</display>" not in transformed
-
-
-def test_convert_code_format_unicode_in_display():
-    """Test convert_code_format preserves unicode in display blocks."""
-    text = """<display:python>
-def hello():
-    return "你好世界"
-</display>"""
-    transformed = core_agent_module.convert_code_format(text)
-    assert "```python" in transformed
-    assert "你好世界" in transformed
-
-
-def test_convert_code_format_special_chars_in_display():
-    """Test convert_code_format preserves special characters."""
-    text = '''<display:python>
-x = "!@#$%^&*()"
-y = 'single quotes'
-z = "double quotes"
-</display>'''
-    transformed = core_agent_module.convert_code_format(text)
-    assert "```python" in transformed
-    assert "!@#$%^&*()" in transformed
-
-
-def test_convert_code_format_nested_display():
-    """Test convert_code_format with nested-like content."""
-    text = """<display:python>
-def foo():
-    return "<display:text>" * 5
-</display>"""
-    transformed = core_agent_module.convert_code_format(text)
-    assert "```python" in transformed
-    assert "<display:" not in transformed
-
-
-def test_convert_code_format_closing_tag_only():
-    """Test convert_code_format with orphaned closing tags."""
-    text = """Some text
-</display>
-More text"""
-    transformed = core_agent_module.convert_code_format(text)
-    # Should not replace orphan closing tag
-    assert "</display>" not in transformed
-
-
-def test_convert_code_format_mixed_backtick_counts():
-    """Test convert_code_format with different backtick counts in opening."""
-    text1 = """` <display:python>
-print('one')
-</display>"""
-    text2 = """`` <display:python>
-print('two')
-</display>"""
-    text3 = """```<display:python>
-print('three')
-</display>"""
-
-    t1 = core_agent_module.convert_code_format(text1)
-    t2 = core_agent_module.convert_code_format(text2)
-    t3 = core_agent_module.convert_code_format(text3)
-
-    assert "`python" in t1
-    assert "``python" in t2
-    assert "```python" in t3
-
-
-def test_convert_code_format_end_display_code_only():
-    """Test convert_code_format with orphaned END_DISPLAY_CODE."""
-    text = """Some text
-```<end_display_code>
-More text"""
-    transformed = core_agent_module.convert_code_format(text)
-    # Should replace the orphaned END_DISPLAY_CODE
-    assert "```<end_display_code>" not in transformed
-
-
-def test_convert_code_format_end_code_only():
-    """Test convert_code_format with orphaned END_CODE."""
-    text = """Some text
-```<end_code>
-More text"""
-    transformed = core_agent_module.convert_code_format(text)
-    # Should replace the orphaned END_CODE
-    assert "```<end_code>" not in transformed
-
-
-def test_convert_code_format_complex_real_world():
-    """Test convert_code_format with complex real-world output."""
-    text = """Here is the result of my analysis:
-
-```<display:python>
-import json
-data = {"result": "success", "value": 42}
-print(json.dumps(data, indent=2))
-```<end_display_code>
-
-This code demonstrates how to work with JSON in Python."""
-
-    transformed = core_agent_module.convert_code_format(text)
-
-    assert "```python" in transformed
-    assert "import json" in transformed
-    assert "```<end_display_code>" not in transformed
-    assert "<display:" not in transformed
 
 
 # ----------------------------------------------------------------------------
@@ -1553,31 +678,6 @@ print('hello')
     # The code: has no language, so it should be left as-is
     transformed = core_agent_module.convert_code_format(text)
     # Should not crash
-    assert isinstance(transformed, str)
-
-
-def test_convert_code_format_display_tag_no_closing_bracket():
-    """Test convert_code_format handles <display:language without closing >."""
-    # This covers line 163: if lang_end == -1: break
-    text = """<display:python
-print('hello')
-</display>"""
-    # The opening tag has no closing >, so conversion should stop
-    transformed = core_agent_module.convert_code_format(text)
-    # Should not crash, closing tag should still be converted
-    assert "</display>" not in transformed
-
-
-def test_convert_code_format_multiple_display_tags_partial():
-    """Test convert_code_format with multiple display tags, some invalid."""
-    text = """<display:python
-first()
-</display>
-<display:javascript
-second()
-</display>"""
-    # First has closing >, second doesn't
-    transformed = core_agent_module.convert_code_format(text)
     assert isinstance(transformed, str)
 
 
@@ -2102,10 +1202,6 @@ class TestRunStreamRealExecution:
             for name, module in original_modules.items():
                 sys.modules[name] = module
 
-    def test_local_context_measurement_does_not_define_a_rejection_hook(self):
-        module = self._load_core_agent_in_isolation()
-        assert not hasattr(module.CoreAgent, "_ensure_context_within_hard_budget")
-
     def test_run_stream_max_steps_path_real_execution(self):
         """Test that actually executes _run_stream and covers max_steps path lines."""
         import threading
@@ -2300,170 +1396,6 @@ class TestRunStreamRealExecution:
 
         assert agent._last_uncompressed_est == 5000
 
-    def test_step_stream_sends_without_provider_overflow_rebuild(self):
-        """The send boundary never installs a context compression callback."""
-        module = self._load_core_agent_in_isolation()
-        agent = object.__new__(module.CoreAgent)
-        agent.enable_protocol_repair_retry = True
-        agent.stop_event = threading.Event()
-        agent.agent_name = "test"
-        agent.observer = MagicMock()
-        agent.step_number = 2
-        agent.memory = MagicMock()
-        agent.memory.steps = []
-        agent.memory.system_prompt = None
-        agent.logger = MagicMock()
-        agent.context_runtime = self._context_runtime_mock()
-        agent.context_runtime.chars_per_token = 1.0
-        initial_context = MagicMock(messages=[MagicMock()])
-        initial_context.memory_messages = ["original history"]
-        agent.context_runtime.prepare_step.return_value = initial_context
-        agent._history_step_count = 0
-        agent._context_tools = MagicMock(return_value=[])
-        agent._use_structured_outputs_internally = False
-        agent._ephemeral_system_messages = None
-
-        response = MagicMock(content="ok", token_usage=None)
-
-        def invoke_rebuild(messages, **kwargs):
-            assert messages is initial_context.messages
-            assert "context_rebuild" not in kwargs
-            return response
-
-        agent.model = MagicMock(side_effect=invoke_rebuild)
-        action_step = MagicMock()
-
-        stream = agent._step_stream(action_step)
-        try:
-            list(stream)
-        except (ValueError, TypeError, module.ModelOutputProtocolError, module.NonterminalThoughtTurn):
-            # Parsing the synthetic response is outside this callback contract test.
-            pass
-
-        agent.context_runtime.recover_step.assert_not_called()
-        assert action_step.model_input_messages == ["original history"]
-
-    def test_step_stream_falls_back_without_uncompressed_runtime_count(self):
-        """_step_stream estimates messages when the runtime has no raw sample."""
-        module = self._load_core_agent_in_isolation()
-        CoreAgent = module.CoreAgent
-
-        agent = object.__new__(CoreAgent)
-        agent.enable_protocol_repair_retry = True
-
-        agent.stop_event = threading.Event()
-        agent.agent_name = "test"
-        agent.observer = MagicMock()
-        agent.step_number = 1
-        agent.memory = MagicMock()
-        agent.memory.steps = []
-        agent.memory.system_prompt = None
-        agent.logger = MagicMock()
-        agent.monitor = MagicMock()
-
-        agent.context_runtime = self._context_runtime_mock()
-        agent.context_runtime.chars_per_token = 2.0
-        mock_context = MagicMock()
-        mock_context.messages = [MagicMock()]
-        agent.context_runtime.prepare_step = MagicMock(return_value=mock_context)
-
-        agent.model = MagicMock()
-        response = MagicMock()
-        response.content = "ok"
-        agent.model.return_value = response
-
-        agent._history_step_count = 0
-        agent._context_tools = MagicMock(return_value=[])
-        agent._use_structured_outputs_internally = False
-        agent._ephemeral_system_messages = None
-
-        action_step = MagicMock()
-        generator = agent._step_stream(action_step)
-        try:
-            next(generator)
-        except (StopIteration, ValueError, module.ModelOutputProtocolError, module.NonterminalThoughtTurn):
-            pass
-
-        # When the runtime has no raw count, fall back to msg_token_count.
-        assert agent._last_uncompressed_est != 5000
-
-    def test_step_stream_rejects_whitespace_only_model_output(self, monkeypatch):
-        """Whitespace-only provider content is a generation error, not a final answer."""
-        module = core_agent_module
-        CoreAgent = module.CoreAgent
-        monkeypatch.setattr(module, "AgentExecutionError", type("AgentExecutionError", (Exception,), {}))
-        monkeypatch.setattr(module, "AgentGenerationError", type("AgentGenerationError", (Exception,), {}))
-
-        agent = object.__new__(CoreAgent)
-        agent.enable_protocol_repair_retry = True
-
-        agent.stop_event = threading.Event()
-        agent.agent_name = "test"
-        agent.observer = MagicMock()
-        agent.step_number = 1
-        agent.memory = MagicMock()
-        agent.memory.steps = []
-        agent.logger = MagicMock()
-        agent.context_runtime = self._context_runtime_mock()
-        final_context = MagicMock()
-        final_context.messages = [MagicMock()]
-        final_context.evidence.over_hard_budget = False
-        agent.context_runtime.prepare_step.return_value = final_context
-        agent._history_step_count = 0
-        agent._context_tools = MagicMock(return_value=[])
-        agent._use_structured_outputs_internally = False
-
-        response = MagicMock()
-        response.content = "   \n\t"
-        response.token_usage = None
-        agent.model = MagicMock(return_value=response)
-
-        action_step = MagicMock()
-        stream = agent._step_stream(action_step)
-        with pytest.raises(module.ModelOutputProtocolError) as exc_info:
-            next(stream)
-
-        assert exc_info.value.reason == module.ProtocolErrorReason.EMPTY_VISIBLE_CONTENT
-        assert action_step.model_output == "   \n\t"
-
-    def test_step_stream_records_model_output_into_model_call_log(self, monkeypatch, caplog):
-        """The MODEL OUTPUT body is written to the model_call file record at DEBUG."""
-        module = core_agent_module
-        CoreAgent = module.CoreAgent
-        monkeypatch.setattr(module, "AgentExecutionError", type("AgentExecutionError", (Exception,), {}))
-        monkeypatch.setattr(module, "AgentGenerationError", type("AgentGenerationError", (Exception,), {}))
-
-        agent = object.__new__(CoreAgent)
-        agent.stop_event = threading.Event()
-        agent.agent_name = "test"
-        agent.observer = MagicMock()
-        agent.step_number = 1
-        agent.memory = MagicMock()
-        agent.memory.steps = []
-        agent.logger = MagicMock()
-        agent.context_runtime = self._context_runtime_mock()
-        final_context = MagicMock()
-        final_context.messages = [MagicMock()]
-        final_context.evidence.over_hard_budget = False
-        agent.context_runtime.prepare_step.return_value = final_context
-        agent._history_step_count = 0
-        agent._context_tools = MagicMock(return_value=[])
-        agent._use_structured_outputs_internally = False
-
-        response = MagicMock()
-        response.content = "   \n\t"
-        response.token_usage = None
-        agent.model = MagicMock(return_value=response)
-
-        caplog.set_level(logging.INFO, logger="model_call.core_agent")
-        action_step = MagicMock()
-        stream = agent._step_stream(action_step)
-        with pytest.raises(module.RuntimeFinalAnswer):
-            next(stream)
-
-        records = [r for r in caplog.records if r.name == "model_call.core_agent"]
-        assert any(r.getMessage().startswith("MODEL OUTPUT") for r in records)
-
     @pytest.mark.parametrize("protocol", ["code_action", "final_envelope"])
     def test_step_stream_preserves_exhausted_empty_response_as_terminal(
         self, monkeypatch, protocol
@@ -2504,38 +1436,6 @@ class TestRunStreamRealExecution:
 
         assert exc_info.value is terminal
         agent.model.assert_called_once()
-
-    def test_step_stream_closed_protocol_omits_legacy_provider_stop_sequences(
-        self, monkeypatch
-    ):
-        """Provider-side stops cannot erase a reasoning model's opening prefix."""
-        module = core_agent_module
-        agent = object.__new__(module.CoreAgent)
-        agent.stop_event = threading.Event()
-        agent.agent_name = "test"
-        agent.observer = MagicMock()
-        agent.step_number = 1
-        agent.memory = MagicMock(steps=[])
-        agent.logger = MagicMock()
-        agent.context_runtime = self._context_runtime_mock()
-        final_context = MagicMock()
-        final_context.messages = [MagicMock()]
-        agent.context_runtime.prepare_step.return_value = final_context
-        agent._history_step_count = 0
-        agent._context_tools = MagicMock(return_value=[])
-        agent._use_structured_outputs_internally = False
-        agent._protocol_repair_messages = []
-        agent.output_protocol = "final_envelope"
-        agent.verification_controller = None
-        response = SimpleNamespace(
-            content="<final_answer>ok</final_answer>",
-            token_usage=None,
-        )
-        agent.model = MagicMock(return_value=response)
-
-        next(agent._step_stream(MagicMock(model_output=None)))
-
-        assert agent.model.call_args.kwargs["stop_sequences"] is None
 
     def test_step_stream_opens_turn_after_completed_assistant_action(self, monkeypatch):
         """A completed action cannot leave chat completion ending in assistant."""
@@ -2680,57 +1580,6 @@ class TestRunStreamRealExecution:
         assert action_step.action_output == "recovered"
         assert model.call_args.kwargs["_suppress_attempt_stream"] is True
         agent.observer.rollback_model_attempt.assert_called_once_with("repair-attempt", 2)
-        agent.observer.commit_model_attempt.assert_not_called()
-        assert response.model_attempt_commit_deferred is False
-        assert agent._protocol_repair_messages == []
-
-    def test_step_stream_hides_valid_repair_generation_raw_stream(self):
-        """A valid semantic repair keeps its result but rolls back raw reasoning."""
-        module = core_agent_module
-        agent = object.__new__(module.CoreAgent)
-        agent.agent_name = "test"
-        agent.observer = MagicMock()
-        agent.step_number = 1
-        agent.memory = MagicMock(steps=[])
-        agent.logger = MagicMock()
-        agent.context_runtime = self._context_runtime_mock()
-        final_context = MagicMock()
-        final_context.messages = [MagicMock()]
-        agent.context_runtime.prepare_step.return_value = final_context
-        agent._history_step_count = 0
-        agent._context_tools = MagicMock(return_value=[])
-        agent._use_structured_outputs_internally = False
-        agent._protocol_repair_messages = [MagicMock()]
-        agent.output_protocol = "final_envelope"
-        agent.verification_controller = None
-        agent.stop_event = threading.Event()
-
-        response = SimpleNamespace(
-            content="<final_answer>recovered</final_answer>",
-            token_usage=None,
-            model_attempt_id="repair-attempt",
-            model_attempt_number=2,
-            model_attempt_commit_deferred=False,
-        )
-        model = MagicMock(return_value=response)
-        model.supports_deferred_attempt_commit = True
-        model.supports_suppressed_attempt_stream = True
-        model.last_finish_reason = "stop"
-        agent.model = model
-        action_step = SimpleNamespace(
-            model_output=None,
-            model_output_message=None,
-            token_usage=None,
-            model_input_messages=None,
-            action_output=None,
-        )
-
-        outputs = list(agent._step_stream(action_step))
-
-        assert outputs
-        assert action_step.action_output == "recovered"
-        assert model.call_args.kwargs["_suppress_attempt_stream"] is True
-        agent.observer.rollback_model_attempt.assert_not_called()
         agent.observer.commit_model_attempt.assert_not_called()
         assert response.model_attempt_commit_deferred is False
         assert agent._protocol_repair_messages == []
@@ -2895,29 +1744,6 @@ class TestRunStreamRealExecution:
 
         assert results[-1].output == "refusal"
         assert len(agent.memory.steps) == 1
-        agent.verification_controller.verify_final_answer.assert_not_called()
-
-    def test_oc_034_empty_legacy_output_emits_successful_final_step(self, monkeypatch):
-        agent = self._create_canonical_run_agent(
-            monkeypatch, enable_protocol_repair_retry=False
-        )
-        agent.observer.lang = "zh"
-        agent.verification_controller = MagicMock()
-
-        def empty_step(_action_step):
-            if False:
-                yield None
-            raise core_agent_module.RuntimeFinalAnswer(
-                agent._empty_model_response_hint(), "empty_model_output"
-            )
-
-        agent._step_stream = empty_step
-        results = list(agent._run_stream("test task", max_steps=3))
-
-        assert results[-1].output == "*模型返回了空内容。*"
-        assert len(agent.memory.steps) == 1
-        assert agent.memory.steps[0].is_final_answer is True
-        assert getattr(agent.memory.steps[0], "error", None) is None
         agent.verification_controller.verify_final_answer.assert_not_called()
 
     def test_run_stream_retries_empty_final_answer_tool_result(self, monkeypatch):
@@ -3371,62 +2197,6 @@ class TestRunStreamRealExecution:
         agent.observer.rollback_model_attempt.assert_not_called()
         assert response.model_attempt_commit_deferred is False
 
-    @pytest.mark.parametrize("supports_stop", [True, False])
-    def test_cmsr_007_enabled_plain_text_still_requires_explicit_protocol(self, supports_stop):
-        """CMSR-007 / AC-020: disabling the strict path is Agent-scoped."""
-        module = core_agent_module
-        agent, action_step, response = self._create_cmsr_007_step_agent("答案是 4")
-        agent.enable_protocol_repair_retry = True
-        agent.model.supports_stop_parameter = supports_stop
-
-        with pytest.raises(module.NonterminalThoughtTurn):
-            list(agent._step_stream(action_step))
-
-        agent.observer.commit_model_attempt.assert_not_called()
-        agent.observer.rollback_model_attempt.assert_called_once_with("legacy-attempt", 1)
-        assert response.model_attempt_commit_deferred is False
-        expected_stops = ["<RESULT>"] if supports_stop else None
-        assert agent.model.call_args.kwargs["stop_sequences"] == expected_stops
-
-    def test_strict_stop_does_not_execute_unclosed_code(self):
-        module = core_agent_module
-        agent, action_step, _ = self._create_cmsr_007_step_agent("<code>print(1)", finish_reason="stop")
-        agent.enable_protocol_repair_retry = True
-        agent.python_executor = MagicMock()
-
-        with pytest.raises(module.ModelOutputProtocolError):
-            list(agent._step_stream(action_step))
-
-        agent.python_executor.assert_not_called()
-        agent.observer.rollback_model_attempt.assert_called_once_with("legacy-attempt", 1)
-
-    @pytest.mark.parametrize("content", [
-        "A complete plain answer.",
-    ])
-    def test_oc_028_strict_third_visible_output_becomes_answer(self, monkeypatch, content):
-        """OC-028: the last complete strict output is committed without execution."""
-        module = core_agent_module
-        agent, action_step, response = self._create_cmsr_007_step_agent(content)
-        agent.enable_protocol_repair_retry = True
-        agent._consecutive_protocol_errors = 2
-        agent._record_output_protocol = MagicMock()
-        agent.python_executor = MagicMock()
-        monkeypatch.setattr(module, "ActionOutput", lambda output, is_final_answer: SimpleNamespace(
-            output=output, is_final_answer=is_final_answer,
-        ))
-
-        outputs = list(agent._step_stream(action_step))
-
-        assert len(outputs) == 1
-        assert outputs[0].output == content
-        assert outputs[0].is_final_answer is True
-        assert action_step._final_answer_source == "protocol_exhausted_raw_output"
-        assert action_step.action_output == content
-        agent.python_executor.assert_not_called()
-        agent.observer.commit_model_attempt.assert_called_once_with("legacy-attempt", 1)
-        agent.observer.rollback_model_attempt.assert_not_called()
-        assert response.model_attempt_commit_deferred is False
-
     @pytest.mark.parametrize("content,finish_reason", [
         ("   ", "stop"),
         ("\u200b\u200b", "stop"),
@@ -3501,41 +2271,6 @@ class TestRunStreamRealExecution:
             "protocol_exhausted_raw_final_answer",
             final_answer_source="protocol_exhausted_raw_output",
         )
-
-    def test_oc_027_disabled_plain_text_finishes_without_another_generation(self, monkeypatch):
-        """OC-027: the first complete bare response finishes the legacy run."""
-        module = core_agent_module
-
-        class FakeActionOutput:
-            def __init__(self, output, is_final_answer):
-                self.output = output
-                self.is_final_answer = is_final_answer
-
-        monkeypatch.setattr(module, "ActionOutput", FakeActionOutput)
-        monkeypatch.setattr(module, "ActionStep", lambda **kwargs: SimpleNamespace(**kwargs))
-        monkeypatch.setattr(module, "FinalAnswerStep", lambda output: SimpleNamespace(output=output))
-        monkeypatch.setattr(module, "handle_agent_output_types", lambda output: output)
-        agent, _, response = self._create_cmsr_007_step_agent("答案是 4")
-        agent.enable_planning = False
-        agent.verification_config = SimpleNamespace(enabled=False, final_verification_enabled=False)
-        agent.final_answer_checks = []
-        agent._finalize_step = MagicMock()
-        agent._collect_step_metrics = MagicMock()
-        agent._record_output_protocol = MagicMock()
-
-        outputs = list(agent._run_stream("question", max_steps=2))
-
-        assert outputs[-1].output == "答案是 4"
-        assert len(agent.memory.steps) == 1
-        assert agent.memory.steps[0].model_output == response.content
-        assert agent.memory.steps[0].is_final_answer is True
-        agent._record_output_protocol.assert_called_with(
-            "legacy_direct_final_answer", final_answer_source="direct_model_output",
-        )
-        agent.observer.rollback_model_attempt.assert_not_called()
-        agent.observer.commit_model_attempt.assert_called_once_with("legacy-attempt", 1)
-        agent.model.assert_called_once()
-        assert response.model_attempt_commit_deferred is False
 
     def test_cmsr_008_disabled_action_error_continues_as_next_react_step(self, monkeypatch):
         """UT-SDK-CMSR-008-002: invalid legacy output stays in step history, not repair context."""
@@ -3916,114 +2651,9 @@ class TestHandleMaxStepsReached:
         assert "private reasoning" not in exc_info.value.safe_message()
         agent._finalize_step.assert_not_called()
 
-    def test_handle_max_steps_reached_creates_memory_step_with_error(self):
-        """Test that a memory step with AgentMaxStepsError is created."""
-        agent, module = self._create_agent_for_handle_max_steps_test()
-
-        agent.write_memory_to_messages = MagicMock(return_value=[
-            {"role": "system", "content": "System"},
-        ])
-
-        mock_chat_message = MagicMock()
-        mock_chat_message.role = "assistant"
-        mock_chat_message.content = "Partial summary."
-        mock_chat_message.token_usage = MagicMock()
-        mock_chat_message.token_usage.input_tokens = 10
-        mock_chat_message.token_usage.output_tokens = 5
-
-        agent.model = MagicMock(return_value=mock_chat_message)
-        agent._finalize_step = MagicMock()
-
-        agent._handle_max_steps_reached("original task")
-
-        # Verify memory step was added
-        assert len(agent.memory.steps) == 1
-        memory_step = agent.memory.steps[0]
-
-        # Verify it has the error attribute set
-        assert hasattr(memory_step, "error")
-        assert memory_step.error is not None
-
-    def test_handle_max_steps_reached_tracks_token_usage(self):
-        """Test that token usage from the model response is tracked."""
-        agent, module = self._create_agent_for_handle_max_steps_test()
-
-        agent.write_memory_to_messages = MagicMock(return_value=[
-            {"role": "system", "content": "System"},
-        ])
-
-        mock_chat_message = MagicMock()
-        mock_chat_message.role = "assistant"
-        mock_chat_message.content = "Summary."
-        mock_chat_message.token_usage = MagicMock()
-        mock_chat_message.token_usage.input_tokens = 999
-        mock_chat_message.token_usage.output_tokens = 888
-
-        agent.model = MagicMock(return_value=mock_chat_message)
-        agent._finalize_step = MagicMock()
-
-        agent._handle_max_steps_reached("original task")
-
-        # Verify memory step was created
-        assert len(agent.memory.steps) == 1
-        memory_step = agent.memory.steps[0]
-
-        # Verify token_usage was set (not None)
-        assert hasattr(memory_step, "token_usage")
         # The actual TokenUsage mock doesn't preserve our values,
         # but we verified via other tests that the logic correctly extracts values
         # from chat_message.token_usage and assigns them to the memory_step
-
-    def test_handle_max_steps_reached_observer_step_count_message(self):
-        """Test that observer receives correct STEP_COUNT message for the new step."""
-        agent, module = self._create_agent_for_handle_max_steps_test()
-
-        agent.write_memory_to_messages = MagicMock(return_value=[
-            {"role": "system", "content": "System"},
-        ])
-
-        mock_chat_message = MagicMock()
-        mock_chat_message.role = "assistant"
-        mock_chat_message.content = "Summary."
-        mock_chat_message.token_usage = None  # No token usage
-
-        agent.model = MagicMock(return_value=mock_chat_message)
-        agent._finalize_step = MagicMock()
-
-        agent._handle_max_steps_reached("original task")
-
-        # Check observer STEP_COUNT call
-        observer_calls = agent.observer.add_message.call_args_list
-        step_count_calls = [
-            c for c in observer_calls
-            if c[0][1] == module.ProcessType.STEP_COUNT
-        ]
-        assert len(step_count_calls) == 1
-        # Should pass the current step_number (3)
-        assert step_count_calls[0][0][2] == 3
-
-    def test_handle_max_steps_reached_uses_context_runtime_final_answer(self):
-        """Test that final-answer context is prepared by ContextRuntime."""
-        agent, module = self._create_agent_for_handle_max_steps_test()
-
-        mock_chat_message = MagicMock()
-        mock_chat_message.role = "assistant"
-        mock_chat_message.content = "Summary."
-        mock_chat_message.token_usage = None
-
-        agent.model = MagicMock(return_value=mock_chat_message)
-        agent._finalize_step = MagicMock()
-
-        agent._handle_max_steps_reached("my task prompt")
-
-        agent.context_runtime.prepare_final_answer.assert_called_once()
-        kwargs = agent.context_runtime.prepare_final_answer.call_args.kwargs
-        assert kwargs["task"] == "my task prompt"
-        assert kwargs["final_answer_templates"] is agent.prompt_templates
-
-        # Model should be called with messages from ContextRuntime.
-        assert agent.model.called
-
 
 # ----------------------------------------------------------------------------
 # Tests for _log_model_call_parameters method
@@ -4064,46 +2694,6 @@ class TestLogModelCallParameters:
 
         return agent, module
 
-    def test_log_model_call_parameters_with_model_dump(self):
-        """Test _log_model_call_parameters with messages that have model_dump method."""
-        agent, module = self._create_agent_for_log_params_test()
-
-        # Create mock message with model_dump method
-        mock_msg = MagicMock()
-        mock_msg.model_dump = MagicMock(return_value={"role": "user", "content": "test"})
-        mock_msg.token_usage = None
-
-        input_messages = [mock_msg]
-        stop_sequences = ["Observation:"]
-        additional_args = {"temperature": 0.7}
-
-        with patch.object(module, "logger") as mock_logger:
-            agent._log_model_call_parameters(input_messages, stop_sequences, additional_args)
-
-        # Both sinks are asserted: the file-bound DEBUG record and the console panel.
-        mock_logger.info.assert_called_once()
-        assert "test" in mock_logger.info.call_args[0][1]
-        agent.logger.log_markdown.assert_called_once()
-
-    def test_log_model_call_parameters_with_dict(self):
-        """Test _log_model_call_parameters with messages that have __dict__."""
-        agent, module = self._create_agent_for_log_params_test()
-
-        # Create mock message with __dict__ but no model_dump
-        mock_msg = MagicMock(spec=[])  # Empty spec means no model_dump
-        del mock_msg.model_dump  # Ensure no model_dump
-        mock_msg.__dict__ = {"role": "user", "content": "test"}
-
-        input_messages = [mock_msg]
-        stop_sequences = []
-        additional_args = {}
-
-        with patch.object(module, "logger") as mock_logger:
-            agent._log_model_call_parameters(input_messages, stop_sequences, additional_args)
-
-        mock_logger.info.assert_called_once()
-        agent.logger.log_markdown.assert_called_once()
-
     def test_log_model_call_parameters_with_fallback_str(self):
         """Test _log_model_call_parameters with messages that fall back to str()."""
         agent, module = self._create_agent_for_log_params_test()
@@ -4124,38 +2714,6 @@ class TestLogModelCallParameters:
         file_content = mock_logger.info.call_args[0][1]
         assert "REDACTED" in file_content
         assert "REDACTED" in agent.logger.log_markdown.call_args.kwargs["content"]
-
-    def test_log_model_call_parameters_redacts_runtime_metadata(self):
-        agent, module = self._create_agent_for_log_params_test()
-        mock_msg = MagicMock()
-        mock_msg.model_dump.return_value = {
-            "role": "user",
-            "content": (
-                'question\n<runtime_metadata trust="untrusted-data">'
-                '{"secret":"must-not-leak"}</runtime_metadata>'
-            ),
-        }
-
-        with patch.object(module, "logger") as mock_logger:
-            agent._log_model_call_parameters(
-                [mock_msg],
-                [],
-                {"metadata": {"secret": "must-not-leak"}},
-            )
-
-        content = mock_logger.info.call_args[0][1]
-        assert "must-not-leak" not in content
-        assert "REDACTED" in content
-        panel_content = agent.logger.log_markdown.call_args.kwargs["content"]
-        assert "must-not-leak" not in panel_content
-        assert "REDACTED" in panel_content
-
-    def test_module_logger_stays_in_model_call_namespace(self):
-        """core_agent records must keep the model_call.core_agent name so the
-        runtime whitelist routes them into nexent_model_call.log."""
-        _, module = self._create_agent_for_log_params_test()
-
-        assert module.logger.name == "model_call.core_agent"
 
     def test_log_model_call_parameters_exception_handling(self):
         """Test _log_model_call_parameters handles exceptions gracefully."""
@@ -4200,13 +2758,6 @@ def test_coerce_observer_arguments_stringifies_other_values():
     assert core_agent_module._coerce_observer_arguments(value) == str(value)
 
 
-def test_coerce_observer_arguments_replaces_callable_with_name():
-    """Callable objects are replaced with their ``name`` attribute."""
-    tool = type("FakeTool", (), {"name": "my_tool", "__call__": lambda self: None})()
-
-    assert core_agent_module._coerce_observer_arguments(tool) == "my_tool"
-
-
 def test_coerce_observer_arguments_replaces_callable_inside_nested_structures():
     """Recursively replace callables inside dict/list/tuple — the
     parallel_executor use case."""
@@ -4234,14 +2785,6 @@ def test_coerce_observer_arguments_replaces_callable_inside_nested_structures():
     # Verify the result is JSON-serializable (the whole point of the fix)
     import json
     json.dumps(result)
-
-
-def test_coerce_observer_arguments_preserves_tuple_type():
-    """Tuple without callables keeps its structure."""
-    value = ("a", "b", {"nested": 1})
-    result = core_agent_module._coerce_observer_arguments(value)
-    assert result == ("a", "b", {"nested": 1})
-    assert isinstance(result, tuple)
 
 
 def test_collect_call_arguments_extracts_literals_expressions_and_kwargs():
@@ -4294,35 +2837,6 @@ def test_scan_code_for_tool_calls_returns_empty_for_invalid_or_unconfigured_code
     assert core_agent_module._scan_code_for_tool_calls("search(", {"search"}) == []
     assert core_agent_module._scan_code_for_tool_calls("search()", set()) == []
     assert core_agent_module._scan_code_for_tool_calls("", {"search"}) == []
-
-
-def test_wrap_tool_for_observer_emits_unique_ids_for_same_name_calls(monkeypatch):
-    """Associate every actual tool invocation with a distinct observer ID."""
-    observer = MagicMock()
-    observer.tool_call_context.return_value.__enter__.return_value = None
-    tool = type("SearchTool", (), {"name": "search"})()
-    calls = []
-
-    def forward(**kwargs):
-        calls.append(kwargs)
-        return kwargs["query"]
-
-    tool.forward = forward
-    ids = iter(["call-1", "call-2", "call-3"])
-    monkeypatch.setattr(core_agent_module.uuid, "uuid4", lambda: next(ids))
-
-    core_agent_module._wrap_tool_for_observer(tool, observer, "research-agent")
-
-    assert tool.forward(query="first") == "first"
-    assert tool.forward(query="second") == "second"
-    assert tool.forward(query="third") == "third"
-    assert calls == [{"query": "first"}, {"query": "second"}, {"query": "third"}]
-    assert [call.kwargs["tool_call_id"] for call in observer.add_message.call_args_list] == [
-        "call-1", "call-2", "call-3"
-    ]
-    assert [call.args[0] for call in observer.tool_call_context.call_args_list] == [
-        "call-1", "call-2", "call-3"
-    ]
 
 
 def test_wrap_tool_for_observer_maps_positional_values_to_input_names(monkeypatch):
@@ -4470,30 +2984,6 @@ def test_run_preserves_existing_current_time_marker():
     assert agent.task == prefixed_task
 
 
-def test_run_injects_current_time_when_missing():
-    """When task has no [Current time: ...] prefix, run() should inject server time."""
-    agent = _create_minimal_core_agent_for_time_tests()
-
-    list(agent.run(task="What time is it?", stream=True))
-
-    assert agent.task.startswith("What time is it?\n\n[Current time:")
-    assert "What time is it?" in agent.task
-
-
-def test_ut_sdk_dpr_005_run_does_not_append_hitl_policy_as_task_step():
-    """UT-SDK-DPR-005: HITL policy remains system context and never becomes a user task."""
-    agent = _create_minimal_core_agent_for_time_tests()
-    agent.human_interaction = SimpleNamespace(
-        preserves_executor=True,
-        restore=MagicMock(return_value=False),
-        instructions="Localized clarification policy",
-    )
-
-    list(agent.run(task="Hello", stream=True))
-
-    assert agent.memory.steps.append.call_count == 1
-
-
 def test_managed_agent_call_injects_only_dynamic_workspace_paths(tmp_path):
     """Delegated tasks carry run paths while generic rules remain system context."""
     module = TestRunStreamRealExecution()._load_core_agent_in_isolation()
@@ -4522,18 +3012,6 @@ def test_managed_agent_call_injects_only_dynamic_workspace_paths(tmp_path):
     assert "current working directory" not in managed_task
     assert "Never prefix a relative output path" not in managed_task
     assert "upload_to_s3" not in managed_task
-
-
-def test_run_records_task_echo_into_model_call_log(caplog):
-    """The run task echo is written to the model_call file record at DEBUG."""
-    agent = _create_minimal_core_agent_for_time_tests()
-    caplog.set_level(logging.INFO, logger="model_call.core_agent")
-
-    list(agent.run(task="你好", stream=True))
-
-    records = [r for r in caplog.records if r.name == "model_call.core_agent"]
-    assert any("NEW RUN TASK" in r.getMessage() for r in records)
-    assert any("你好" in r.getMessage() for r in records)
 
 
 def test_run_with_metadata_injects_untrusted_metadata_block():

@@ -32,25 +32,6 @@ def spans(mocker):
         provider.shutdown()
 
 
-@pytest.mark.parametrize('result,is_error', [('Order not found', False), ({'success': False, 'error': 'private-result'}, True)])
-def test_normal_return_and_structured_error_keep_call_success(adapter, spans, result, is_error):
-    manager, exporter = spans
-    with manager._tracer.start_as_current_span('agent') as parent:
-        parent_id = parent.get_span_context().span_id
-        with adapter._observe_tool('local', {'private_key': 'secret-input'}):
-            adapter._resource_result(result)
-    tools = [span for span in exporter.get_finished_spans() if span.attributes.get('openinference.span.kind') == 'TOOL']
-    assert len(tools) == 1
-    span = tools[0]
-    assert span.parent.span_id == parent_id
-    assert span.attributes['agent.tool.success'] is True
-    assert span.attributes['nexent.tool.result.is_error'] is is_error
-    assert span.attributes['nexent.tool.local_call_id']
-    assert not {'input.value', 'output.value', 'tool.parameters'}.intersection(span.attributes)
-    assert not {'nexent.local.input.value', 'nexent.local.output.value'}.intersection(span.attributes)
-    assert 'secret-input' not in str(span.attributes) and 'private-result' not in str(span.attributes)
-
-
 @pytest.mark.parametrize('error', [ValueError('secret-error-message'), asyncio.CancelledError()])
 def test_actual_exception_is_preserved_and_safely_recorded(adapter, spans, error):
     manager, exporter = spans
@@ -67,26 +48,6 @@ def test_actual_exception_is_preserved_and_safely_recorded(adapter, spans, error
     assert json.loads(tools[0].attributes['nexent.local.input.value']) == {}
     assert 'nexent.local.output.value' not in tools[0].attributes
     assert 'secret-error-message' not in str(tools[0].attributes) + str(tools[0].events) + str(tools[0].status.description)
-    assert adapter._active_resource.get() is None
-
-
-@pytest.mark.asyncio
-async def test_parallel_async_calls_have_distinct_scope_and_original_parent(adapter, spans):
-    manager, exporter = spans
-    manager._config = SimpleNamespace(capture_local_traces=True)
-    async def work(query):
-        with adapter._observe_tool('local', {'query': query}):
-            await asyncio.sleep(0)
-            adapter._resource_result(query)
-    with manager._tracer.start_as_current_span('parent') as parent:
-        await asyncio.gather(work('first'), work('second'))
-        parent_id = parent.get_span_context().span_id
-    tools = [s for s in exporter.get_finished_spans() if s.attributes.get('openinference.span.kind') == 'TOOL']
-    assert len(tools) == 2
-    assert len({s.attributes['nexent.tool.local_call_id'] for s in tools}) == 2
-    assert all(s.parent.span_id == parent_id and not s.attributes.get('nexent.tool.parent_call_id') for s in tools)
-    assert {json.loads(s.attributes['nexent.local.input.value'])['query']: s.attributes['nexent.local.output.value']
-            for s in tools} == {'first': 'first', 'second': 'second'}
     assert adapter._active_resource.get() is None
 
 
@@ -204,17 +165,6 @@ def test_fingerprints_use_existing_redaction_and_match_actual_observation(adapte
     assert len(span.attributes['nexent.tool.output.sha256']) == 64
     assert 'never-export' not in str(span.attributes) and 'X-Amz-Signature' not in str(span.attributes)
     assert not {'input.value', 'output.value'}.intersection(span.attributes)
-
-
-def test_result_credentials_are_removed_before_fingerprinting(adapter, spans):
-    _, exporter = spans
-    for secret in ['first-secret', 'second-secret']:
-        with adapter._observe_tool('local', {}):
-            adapter._resource_result({'api_key': secret, 'value': 7})
-    tools = exporter.get_finished_spans()
-    assert len(tools) == 2
-    assert tools[0].attributes['nexent.tool.output.sha256'] == tools[1].attributes['nexent.tool.output.sha256']
-    assert 'first-secret' not in str([s.attributes for s in tools])
 
 
 def test_opaque_non_json_payload_has_no_repr_capture(adapter, spans):

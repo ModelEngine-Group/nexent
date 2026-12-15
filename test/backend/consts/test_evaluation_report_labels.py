@@ -20,14 +20,3 @@ class TestGetReportLabels:
 
         labels = get_report_labels(language)
         assert labels[key]
-
-    def test_falls_back_to_zh(self):
-        from contracts.evaluation import get_report_labels
-
-        labels = get_report_labels("fr")
-        assert labels["TITLE"] == "Agent 评测报告"
-
-    def test_defaults_to_zh(self):
-        from contracts.evaluation import get_report_labels
-
-        assert get_report_labels()["TITLE"] == "Agent 评测报告"

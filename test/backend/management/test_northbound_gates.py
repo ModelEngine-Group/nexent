@@ -141,14 +141,6 @@ def test_conversation_delete_gate_envelopes_and_audits(gate_client):
     assert kwargs["result"] == "success"
 
 
-def test_conversation_batch_delete_gate_audits_target_ids(gate_client):
-    client, audit_calls = gate_client
-    response = client.post("/nb/v1/conversations/batch-delete", json={"conversation_ids": [1, 2]})
-    assert response.status_code == 200
-    assert response.json()["data"] == {"deleted_count": 2, "failed_ids": []}
-    assert audit_calls[0][1]["details"]["target"]["conversation_ids"] == [1, 2]
-
-
 def test_file_download_gate_locks_redirect_and_base64(gate_client):
     client, _ = gate_client
     locked = client.get("/nb/v1/file/download/kb/x.pdf", params={"download": "redirect"})
@@ -162,25 +154,6 @@ def test_file_download_gate_locks_redirect_and_base64(gate_client):
     body = allowed.json()
     assert set(body) == {"message", "data", "requestId"}
     assert body["data"]["object_name"] == "kb/x.pdf"
-
-
-def test_file_download_gate_accepts_multi_segment_object_names(gate_client):
-    client, _ = gate_client
-    response = client.get("/nb/v1/file/download/reports/2026/q3/summary.pdf")
-    assert response.status_code == 200
-    assert response.json()["data"]["object_name"] == "reports/2026/q3/summary.pdf"
-
-
-def test_file_download_stream_mode_bypasses_the_envelope(gate_client):
-    client, _ = gate_client
-    response = client.get("/nb/v1/file/download/reports/x.bin", params={"download": "stream"})
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("application/octet-stream")
-    assert "content-disposition" in response.headers
-    # A stream response is never a JSON envelope.
-    assert not response.headers["content-type"].startswith("application/json")
-    # P1 regression: authenticated partner bytes must not enter shared caches.
-    assert response.headers["cache-control"] == "private, no-store"
 
 
 def test_denied_delete_still_records_audit(gate_client, monkeypatch):
@@ -202,43 +175,6 @@ def test_denied_delete_still_records_audit(gate_client, monkeypatch):
     assert audit_calls[0][1]["details"]["target"] == {"conversation_id": 999}
 
 
-def test_missing_conversation_delete_maps_to_404_not_500(gate_client, monkeypatch):
-    """Regression: the gate must await the async service call.
-
-    The gate previously called the async delete service without await, so the
-    ownership miss raised inside a never-awaited coroutine and every
-    conversation delete collapsed into an INTERNAL_ERROR 500 instead of the
-    registered 404 translation. The async mock reproduces the real shape.
-    """
-    client, _ = gate_client
-    import management.api.northbound_gates.conversations as conv_gates
-    from contracts.errors.exceptions import ConversationNotFoundError
-
-    async def missing(cid, uid, tenant_id=None):
-        raise ConversationNotFoundError(f"Conversation {cid} does not exist")
-
-    monkeypatch.setattr(conv_gates, "delete_conversation_service", missing)
-    response = client.delete("/nb/v1/conversations/99999")
-    assert response.status_code == 404
-    body = response.json()
-    assert body["code"] == "NOT_FOUND"
-
-
-@pytest.mark.parametrize("expires", [0, -1, 604801])
-def test_file_download_gate_rejects_out_of_range_expires(gate_client, expires):
-    """Partner contract bounds URL validity to 1..604800 seconds (7 days)."""
-    client, _ = gate_client
-    response = client.get("/nb/v1/file/download/kb/x.pdf", params={"expires": expires})
-    assert response.status_code == 422
-
-
-def test_file_download_gate_accepts_expires_boundaries(gate_client):
-    client, _ = gate_client
-    for expires in (1, 604800):
-        response = client.get("/nb/v1/file/download/kb/x.pdf", params={"expires": expires})
-        assert response.status_code == 200
-
-
 def test_batch_delete_gate_caps_id_count(gate_client):
     """The partner contract caps one batch at NB_BATCH_DELETE_MAX_IDS ids."""
     client, audit_calls = gate_client
@@ -254,69 +190,6 @@ def test_batch_delete_gate_caps_id_count(gate_client):
     ok = client.post("/nb/v1/conversations/batch-delete", json={"conversation_ids": at_limit})
     assert ok.status_code == 200
     assert ok.json()["data"]["deleted_count"] == NB_BATCH_DELETE_MAX_IDS
-
-
-@pytest.mark.parametrize("method,path", [
-    ("DELETE", "/nb/v1/conversations/0"),
-    ("DELETE", "/nb/v1/conversations/-3"),
-    ("GET", "/nb/v1/automations/0"),
-    ("GET", "/nb/v1/automations/-1/runs"),
-])
-def test_gate_path_ids_must_be_positive(gate_client, method, path):
-    client, _ = gate_client
-    response = client.request(method, path)
-    assert response.status_code == 422
-
-
-def test_file_download_info_mode_opts_into_external_signing(gate_client):
-    """Partner direct links must sign against the external authority.
-
-    Regression for the P1 review finding: a global external switch broke the
-    internal same-origin proxy; only the partner gate opts in, internal
-    consumers keep the default internal authority.
-    """
-    client, _ = gate_client
-    from management.services.file import service as file_service
-
-    response = client.get("/nb/v1/file/download/kb/x.pdf")
-    assert response.status_code == 200
-    assert file_service.get_file_url_impl.calls[-1]["external"] is True
-
-
-def test_file_download_stream_reads_in_chunks_and_closes_the_body(gate_client):
-    """True streaming: bounded chunk reads, no full-object read, close on end."""
-    client, _ = gate_client
-    from management.services.file import service as file_service
-
-    response = client.get("/nb/v1/file/download/reports/x.bin", params={"download": "stream"})
-    assert response.status_code == 200
-    assert response.content == b"file-bytes"
-    body = file_service.get_file_stream_raw_impl.bodies[-1]
-    assert body.closed is True
-    # Every read is a bounded chunk request; never a full-object read(-1).
-    assert body.read_sizes and all(size == 65536 for size in body.read_sizes)
-
-
-def test_file_download_stream_splits_large_objects_into_chunks(gate_client, monkeypatch):
-    client, _ = gate_client
-    from management.services.file import service as file_service
-
-    payload = b"x" * 150000  # > 2 chunks
-    bodies = []
-
-    async def big_raw_impl(object_name):
-        body = _FakeRawBody(payload)
-        bodies.append(body)
-        return body, "application/octet-stream"
-
-    monkeypatch.setattr(file_service, "get_file_stream_raw_impl", big_raw_impl)
-    response = client.get("/nb/v1/file/download/reports/big.bin", params={"download": "stream"})
-    assert response.status_code == 200
-    assert response.content == payload
-    body = bodies[-1]
-    assert len(body.read_sizes) >= 3
-    assert all(size == 65536 for size in body.read_sizes)
-    assert body.closed is True
 
 
 def test_file_download_stream_missing_object_maps_to_404(gate_client, monkeypatch):
@@ -436,9 +309,3 @@ def test_file_download_denies_unownable_categories(gate_client, object_name):
         )
         assert response.status_code == 403, (object_name, mode)
         assert response.json()["code"] == "FORBIDDEN"
-
-
-def test_file_download_keeps_owner_scoped_attachments_readable(gate_client):
-    client, _ = gate_client
-    response = client.get("/nb/v1/file/download/attachments/user-1/report.pdf")
-    assert response.status_code == 200

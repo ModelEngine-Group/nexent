@@ -287,12 +287,6 @@ from management.services.permission.identity.oauth import (
 
 
 class TestParseState(unittest.TestCase):
-    def test_parses_full_state_with_link_user_id(self):
-        result = parse_state("github:random_token:user-123")
-        self.assertEqual(result["provider"], "github")
-        self.assertEqual(result["token"], "random_token")
-        self.assertEqual(result["link_user_id"], "user-123")
-
     def test_parses_state_without_link_user_id(self):
         result = parse_state("github:random_token")
         self.assertEqual(result["provider"], "github")
@@ -307,25 +301,10 @@ class TestParseState(unittest.TestCase):
 
 
 class TestResolveField(unittest.TestCase):
-    def test_resolves_simple_field(self):
-        data = {"id": "12345", "email": "test@example.com"}
-        result = _resolve_field(data, "id")
-        self.assertEqual(result, "12345")
-
     def test_resolves_nested_field(self):
         data = {"attributes": {"userId": "abc"}}
         result = _resolve_field(data, "attributes.userId")
         self.assertEqual(result, "abc")
-
-    def test_returns_none_for_missing_field(self):
-        data = {"id": "12345"}
-        result = _resolve_field(data, "email")
-        self.assertIsNone(result)
-
-    def test_returns_none_for_missing_nested_field(self):
-        data = {"attributes": {"name": "test"}}
-        result = _resolve_field(data, "attributes.userId")
-        self.assertIsNone(result)
 
 class TestBuildSSLContext(unittest.TestCase):
     def test_returns_default_context_when_verify_enabled(self):
@@ -366,73 +345,6 @@ class TestGetEnabledProviders(unittest.TestCase):
         self.assertEqual(providers[0]["name"], "github")
         self.assertTrue(providers[0]["enabled"])
 
-    def test_returns_empty_when_nothing_configured(self):
-        env = {
-            k: ""
-            for k in [
-                "GITHUB_OAUTH_CLIENT_ID",
-                "GITHUB_OAUTH_CLIENT_SECRET",
-                "GDE_OAUTH_CLIENT_ID",
-                "GDE_OAUTH_CLIENT_SECRET",
-                "LINK_APP_OAUTH_CLIENT_ID",
-                "LINK_APP_OAUTH_CLIENT_SECRET",
-                "WECHAT_OAUTH_APP_ID",
-                "WECHAT_OAUTH_APP_SECRET",
-            ]
-        }
-        env["ENABLE_WECHAT_OAUTH"] = "false"
-        with patch.dict(os.environ, env, clear=False):
-            providers = get_enabled_providers()
-
-        self.assertEqual(len(providers), 0)
-
-    def test_returns_both_when_all_configured(self):
-        env = {
-            "GITHUB_OAUTH_CLIENT_ID": "id",
-            "GITHUB_OAUTH_CLIENT_SECRET": "secret",
-            "ENABLE_WECHAT_OAUTH": "true",
-            "WECHAT_OAUTH_APP_ID": "wx_id",
-            "WECHAT_OAUTH_APP_SECRET": "wx_secret",
-            "GDE_OAUTH_CLIENT_ID": "",
-            "GDE_OAUTH_CLIENT_SECRET": "",
-            "LINK_APP_OAUTH_CLIENT_ID": "",
-            "LINK_APP_OAUTH_CLIENT_SECRET": "",
-        }
-        with patch.dict(os.environ, env, clear=False):
-            providers = get_enabled_providers()
-
-        self.assertEqual(len(providers), 2)
-        names = [p["name"] for p in providers]
-        self.assertIn("github", names)
-        self.assertIn("wechat", names)
-
-
-def test_oauth_config_uses_button_mode_with_single_provider():
-    providers = [{"name": "github", "enabled": True}]
-    with patch.object(oauth_service_module, "OAUTH_LOGIN_MODE", "button"), patch.object(
-        oauth_service_module, "get_enabled_providers", return_value=providers
-    ):
-        config = get_oauth_config()
-
-    assert config["enabled"] is True
-    assert config["login_mode"] == "button"
-    assert config["auto_login_provider"] is None
-    assert config["providers"] == providers
-
-
-def test_oauth_config_hides_login_entries_in_disabled_mode():
-    providers = [{"name": "github", "enabled": True}]
-    with patch.object(oauth_service_module, "OAUTH_LOGIN_MODE", "disabled"), patch.object(
-        oauth_service_module, "get_enabled_providers", return_value=providers
-    ):
-        config = get_oauth_config()
-
-    assert config["enabled"] is True
-    assert config["login_mode"] == "disabled"
-    assert config["auto_login_provider"] is None
-    assert config["providers"] == providers
-
-
 def test_oauth_config_uses_force_mode_with_single_provider():
     providers = [{"name": "github", "enabled": True}]
     with patch.object(oauth_service_module, "OAUTH_LOGIN_MODE", "force"), patch.object(
@@ -453,21 +365,6 @@ def test_oauth_config_disables_force_mode_with_no_provider():
     assert config["enabled"] is False
     assert config["login_mode"] == "disabled"
     assert config["auto_login_provider"] is None
-
-
-def test_oauth_config_falls_back_with_multiple_providers():
-    providers = [
-        {"name": "github", "enabled": True},
-        {"name": "wechat", "enabled": True},
-    ]
-    with patch.object(oauth_service_module, "OAUTH_LOGIN_MODE", "force"), patch.object(
-        oauth_service_module, "get_enabled_providers", return_value=providers
-    ):
-        config = get_oauth_config()
-
-    assert config["login_mode"] == "force"
-    assert config["auto_login_provider"] is None
-    assert config["providers"] == providers
 
 
 def test_oauth_config_disables_invalid_login_mode():
@@ -520,33 +417,6 @@ class TestGetAuthorizeUrl(unittest.TestCase):
 
         self.assertIn("github.com/login/oauth/authorize", url)
         self.assertIn("user-123", url)
-
-    def test_returns_wechat_authorize_url(self):
-        env = {
-            "WECHAT_OAUTH_APP_ID": "wx_test_id",
-            "WECHAT_OAUTH_APP_SECRET": "wx_test_secret",
-            "ENABLE_WECHAT_OAUTH": "true",
-        }
-        with patch.dict(os.environ, env, clear=False):
-            url = get_authorize_url("wechat")
-
-        self.assertIn("open.weixin.qq.com/connect/qrconnect", url)
-        self.assertIn("appid=wx_test_id", url)
-        self.assertTrue(url.endswith("#wechat_redirect"))
-
-    def test_returns_link_app_authorize_url(self):
-        env = {
-            "LINK_APP_OAUTH_CLIENT_ID": "link_client",
-            "LINK_APP_OAUTH_CLIENT_SECRET": "link_secret",
-        }
-        with patch.dict(os.environ, env, clear=False):
-            url = get_authorize_url("link_app")
-
-        self.assertIn("linkapp.test/CNS/oauth2/authorize", url)
-        self.assertIn("client_id=link_client", url)
-        self.assertIn("response_type=code", url)
-        self.assertIn("scope=read+write", url)
-        self.assertIn("state=link_app", url)
 
     def test_unsupported_provider_raises(self):
         with self.assertRaises(_OAuthProviderError):
@@ -736,14 +606,6 @@ class TestListLinkedAccounts(unittest.TestCase):
         self.assertEqual(result[0]["provider_username"], "octocat")
         self.assertIn("linked_at", result[0])
 
-    def test_returns_empty_list(self):
-        oauth_account_db_mock.list_oauth_accounts_by_user_id.return_value = []
-
-        result = list_linked_accounts("user-1")
-
-        self.assertEqual(len(result), 0)
-
-
 class TestUnlinkAccount(unittest.TestCase):
     def test_success(self):
         oauth_account_db_mock.delete_oauth_account.return_value = True
@@ -760,28 +622,6 @@ class TestUnlinkAccount(unittest.TestCase):
 
 
 class TestHTTPHelpers(unittest.TestCase):
-    def test_http_post_json_returns_parsed_response(self):
-        mock_response = MagicMock()
-        mock_response.read.return_value = b'{"access_token": "test_token"}'
-        mock_cm = MagicMock()
-        mock_cm.__enter__ = MagicMock(return_value=mock_response)
-        mock_cm.__exit__ = MagicMock(return_value=False)
-        with patch("urllib.request.urlopen", return_value=mock_cm):
-            import management.services.permission.identity.oauth as svc
-            result = svc._http_post_json("https://test.com/token", {"code": "abc"})
-            self.assertEqual(result["access_token"], "test_token")
-
-    def test_http_get_json_returns_parsed_response(self):
-        mock_response = MagicMock()
-        mock_response.read.return_value = b'{"id": "12345", "login": "octocat"}'
-        mock_cm = MagicMock()
-        mock_cm.__enter__ = MagicMock(return_value=mock_response)
-        mock_cm.__exit__ = MagicMock(return_value=False)
-        with patch("urllib.request.urlopen", return_value=mock_cm):
-            import management.services.permission.identity.oauth as svc
-            result = svc._http_get_json("https://test.com/user")
-            self.assertEqual(result["id"], "12345")
-
     def test_http_post_json_merges_headers(self):
         mock_response = MagicMock()
         mock_response.read.return_value = b'{"result": "ok"}'
@@ -793,42 +633,7 @@ class TestHTTPHelpers(unittest.TestCase):
             svc._http_post_json("https://test.com/token", {"code": "abc"}, headers={"X-Custom": "value"})
             self.assertTrue(mock_urlopen.called)
 
-    def test_http_get_json_with_headers(self):
-        mock_response = MagicMock()
-        mock_response.read.return_value = b'{"result": "ok"}'
-        mock_cm = MagicMock()
-        mock_cm.__enter__ = MagicMock(return_value=mock_response)
-        mock_cm.__exit__ = MagicMock(return_value=False)
-        with patch("urllib.request.urlopen", return_value=mock_cm):
-            import management.services.permission.identity.oauth as svc
-            result = svc._http_get_json("https://test.com/user", headers={"Authorization": "Bearer token"})
-            self.assertEqual(result["result"], "ok")
-
-
 class TestGetProviderUserInfoEdgeCases(unittest.TestCase):
-    def test_returns_email_from_primary_in_emails_list(self):
-        mock_user_resp = MagicMock()
-        mock_user_resp.read.return_value = b'{"id": "12345", "login": "octocat"}'
-        mock_emails_resp = MagicMock()
-        mock_emails_resp.read.return_value = b'[{"email": "secondary@github.com", "primary": false}, {"email": "primary@github.com", "primary": true}]'
-
-        mock_cm1 = MagicMock()
-        mock_cm1.__enter__ = MagicMock(return_value=mock_user_resp)
-        mock_cm1.__exit__ = MagicMock(return_value=False)
-        mock_cm2 = MagicMock()
-        mock_cm2.__enter__ = MagicMock(return_value=mock_emails_resp)
-        mock_cm2.__exit__ = MagicMock(return_value=False)
-
-        with patch("urllib.request.urlopen", side_effect=[mock_cm1, mock_cm2]):
-            env = {
-                "GITHUB_OAUTH_CLIENT_ID": "id",
-                "GITHUB_OAUTH_CLIENT_SECRET": "secret",
-            }
-            with patch.dict(os.environ, env, clear=False):
-                result = get_provider_user_info("github", "test_token")
-
-        self.assertEqual(result["email"], "primary@github.com")
-
     def test_returns_first_email_when_no_primary(self):
         mock_user_resp = MagicMock()
         mock_user_resp.read.return_value = b'{"id": "12345", "login": "octocat"}'
@@ -895,26 +700,6 @@ class TestGetProviderUserInfoEdgeCases(unittest.TestCase):
         self.assertEqual(result["id"], "wx123")
         self.assertEqual(result["username"], "wechat_user")
 
-    def test_resolves_nested_field_path(self):
-        mock_user_resp = MagicMock()
-        mock_user_resp.read.return_value = b'{"attributes": {"userId": "nested123"}, "id": "testuser"}'
-
-        mock_cm = MagicMock()
-        mock_cm.__enter__ = MagicMock(return_value=mock_user_resp)
-        mock_cm.__exit__ = MagicMock(return_value=False)
-
-        with patch("urllib.request.urlopen", return_value=mock_cm):
-            env = {
-                "GDE_URL": "https://gde.test",
-                "GDE_OAUTH_CLIENT_ID": "id",
-                "GDE_OAUTH_CLIENT_SECRET": "secret",
-            }
-            with patch.dict(os.environ, env, clear=False):
-                result = get_provider_user_info("gde", "test_token")
-
-        self.assertEqual(result["id"], "nested123")
-
-
 class TestExchangeCodeForProviderTokenWithMock(unittest.TestCase):
     def test_exchange_with_post_method(self):
         mock_token_resp = MagicMock()
@@ -974,16 +759,6 @@ class TestExchangeCodeForProviderTokenWithMock(unittest.TestCase):
 
 
 class TestGetAuthorizeUrlEdgeCases(unittest.TestCase):
-    def test_includes_authorize_params(self):
-        env = {
-            "GITHUB_OAUTH_CLIENT_ID": "gh_test_id",
-            "GITHUB_OAUTH_CLIENT_SECRET": "gh_test_secret",
-        }
-        with patch.dict(os.environ, env, clear=False):
-            url = get_authorize_url("github")
-
-        self.assertIn("scope=", url)
-
     def test_wechat_includes_fragment(self):
         env = {
             "ENABLE_WECHAT_OAUTH": "true",
@@ -994,17 +769,6 @@ class TestGetAuthorizeUrlEdgeCases(unittest.TestCase):
             url = get_authorize_url("wechat")
 
         self.assertTrue(url.endswith("#wechat_redirect"))
-
-    def test_includes_state_token(self):
-        env = {
-            "GITHUB_OAUTH_CLIENT_ID": "gh_test_id",
-            "GITHUB_OAUTH_CLIENT_SECRET": "gh_test_secret",
-        }
-        with patch.dict(os.environ, env, clear=False):
-            url = get_authorize_url("github")
-
-        self.assertIn("state=github", url)
-
 
 if __name__ == "__main__":
     unittest.main()

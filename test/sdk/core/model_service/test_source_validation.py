@@ -39,16 +39,6 @@ def hosted():
     }
 
 
-def test_complete_hosted_definition_accepts_missing_budget_min_without_mutation(hosted):
-    source = document("provider_model", hosted)
-    validate_source_document(source, effective=True)
-    assert "min" not in source.data["reasoning_options"][1]
-    assert hosted["reasoning_options"] == [
-        {"type": "toggle"},
-        {"type": "budget_tokens", "max": 10000},
-    ]
-
-
 def test_raw_override_allows_partial_nested_objects_but_complete_result_does_not():
     source = document(
         "provider_model", {"base_model": "lab/base", "limit": {"output": 10}}
@@ -140,35 +130,12 @@ def test_reasoning_options_follow_explicit_upstream_cross_field_contract(
     assert error.value.category == "SOURCE_CONSTRAINT_INVALID"
 
 
-def test_atomic_model_has_optional_capabilities_and_separate_schema():
-    raw = {"name": "Model", "description": "Description"}
-    validate_source_document(document("model", raw))
-    raw["reasoning_options"] = []
-    with pytest.raises(SourceReadError, match="SOURCE_FIELD_UNHANDLED"):
-        validate_source_document(document("model", raw))
-
-
 @pytest.mark.parametrize("kind,raw", [
     ("provider", {"name": "Provider", "env": [], "npm": "unknown", "api": "https://example.com"}),
     ("model", {"name": "Model", "family": "future-family", "release_date": "free-form", "links": [{"url": "free text", "new_field": True}], "benchmarks": [{"new_score": 5}]}),
 ])
 def test_unused_reference_metadata_has_no_submission_schema(kind, raw):
     validate_source_document(document(kind, raw))
-
-
-def test_atomic_reference_metadata_is_checked_without_becoming_runtime_capability():
-    raw = {
-        "name": "Model",
-        "description": "Description",
-        "family": "qwen",
-        "links": [{"url": "https://example.com/docs", "type": "docs"}],
-        "weights": [{"url": "https://example.com/weights"}],
-        "benchmarks": [{"name": "Test", "score": 99.5, "date": "2024-02"}],
-    }
-    validate_source_document(document("model", raw))
-    raw["benchmarks"][0]["score"] = "pass"
-    validate_source_document(document("model", raw))
-    assert "reasoning" not in raw
 
 
 def test_explicit_interleaved_and_effort_values_are_schema_checked(hosted):

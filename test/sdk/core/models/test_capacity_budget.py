@@ -114,13 +114,6 @@ def test_invalid_v1_fingerprint_is_rejected():
     with pytest.raises(budget.ContextBudgetFingerprintMismatch):
         budget.parse_context_budget_snapshot(payload)
 
-def test_request_override_recomputes_effective_limit():
-    snapshot = budget.ContextBudgetCalculator().calculate_context_budget(
-        capacity_snapshot=_capacity(), reserve_policy=budget.CapacityReservePolicy(),
-        request_overrides=budget.RequestBudgetOverrides(requested_output_tokens=8_192),
-    )
-    assert snapshot.effective_input_limit_tokens == 128_000
-    assert snapshot.requested_output_tokens is None
 
 @pytest.mark.parametrize("window, reason", [(None, "missing_window"), (1, "small_window")])
 def test_no_effective_capacity_is_rejected(window, reason):

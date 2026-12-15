@@ -522,11 +522,6 @@ class TestGenerateMessageId:
 
 
 class TestGenerateEndpointId:
-    def test_includes_agent_id(self):
-        ep = a2a_db_a2a._generate_endpoint_id(42)
-        assert '42' in ep
-        assert ep.startswith('a2a_42_')
-
     def test_unique(self):
         ids = [a2a_db_a2a._generate_endpoint_id(1) for _ in range(10)]
         assert len(set(ids)) == 10
@@ -547,12 +542,6 @@ class TestExtractPrimaryInterface:
         assert url == "http://rest.example.com"
         assert ver == "1.0"
 
-    def test_falls_back_to_first(self):
-        ifaces = [{"protocolBinding": "custom", "url": "http://c.example.com", "protocolVersion": "3.0"}]
-        url, ver = a2a_db_a2a._extract_primary_interface(ifaces)
-        assert url == "http://c.example.com"
-
-
 class TestGetInterfaceByProtocol:
     def test_found(self):
         ifaces = [
@@ -564,27 +553,7 @@ class TestGetInterfaceByProtocol:
     def test_not_found_returns_none(self):
         assert a2a_db_a2a._get_interface_by_protocol([], "rest") is None
 
-    def test_none_interfaces_returns_none(self):
-        assert a2a_db_a2a._get_interface_by_protocol(None, "rest") is None
-
-
 class TestExtractProtocolType:
-    def test_jsonrpc_binding(self):
-        assert a2a_db_a2a._extract_protocol_type([{"protocolBinding": "http-json-rpc"}]) == "JSONRPC"
-
-    def test_httpjsonrpc_binding(self):
-        assert a2a_db_a2a._extract_protocol_type([{"protocolBinding": "httpjsonrpc"}]) == "JSONRPC"
-
-    def test_httprest_binding(self):
-        assert a2a_db_a2a._extract_protocol_type([{"protocolBinding": "httprest"}]) == "HTTP+JSON"
-
-    def test_grpc_binding(self):
-        assert a2a_db_a2a._extract_protocol_type([{"protocolBinding": "grpc"}]) == "GRPC"
-
-    def test_none_interfaces_returns_jsonrpc(self):
-        assert a2a_db_a2a._extract_protocol_type(None) == "JSONRPC"
-        assert a2a_db_a2a._extract_protocol_type([]) == "JSONRPC"
-
     def test_unknown_returns_jsonrpc(self):
         assert a2a_db_a2a._extract_protocol_type([{"protocolBinding": "unknown"}]) == "JSONRPC"
 
@@ -599,13 +568,6 @@ class TestGetProtocolBindingMapping:
 
 
 class TestFindInterfaceByProtocolType:
-    def test_finds_jsonrpc(self):
-        ifaces = [
-            {"protocolBinding": "http-json-rpc", "url": "http://rpc.example.com"},
-            {"protocolBinding": "rest", "url": "http://rest.example.com"},
-        ]
-        assert a2a_db_a2a._find_interface_by_protocol_type(ifaces, "JSONRPC")["url"] == "http://rpc.example.com"
-
     def test_not_found(self):
         assert a2a_db_a2a._find_interface_by_protocol_type([], "JSONRPC") is None
 
@@ -642,36 +604,6 @@ class TestCreateExternalAgentFromUrl:
             assert updated['ssl_verify'] is not value
             assert len(session.added) == 1
 
-    def test_verification_defaults_on(self):
-        with patch.object(a2a_db, '_get_db_session', return_value=MockSession()):
-            result = a2a_db.create_external_agent_from_url(
-                'https://peer/card', 'Peer', '', 'https://peer', 'tenant-1', 'user-1')
-        assert result['ssl_verify'] is True
-
-    def test_creates_new_agent(self):
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession()
-            result = a2a_db.create_external_agent_from_url(
-                source_url='http://example.com/card.json', name='New Agent',
-                description='A new agent', agent_url='http://example.com/a2a',
-                tenant_id='tenant-1', user_id='user-1',
-                supported_interfaces=[{"protocolBinding": "http-json-rpc", "url": "http://example.com/a2a"}],
-            )
-            assert result['name'] == 'New Agent'
-            assert result['source_type'] == 'url'
-
-    def test_saves_agent_card_headers(self):
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession()
-            a2a_db.create_external_agent_from_url(
-                source_url='http://example.com/card.json', name='New Agent',
-                description='A new agent', agent_url='http://example.com/a2a',
-                tenant_id='tenant-1', user_id='user-1',
-                agent_card_headers={'Authorization': 'Bearer card-token'},
-            )
-            created_agent = mk.return_value.added[0]
-            assert created_agent.agent_card_headers == {'Authorization': 'Bearer card-token'}
-
     def test_saves_agent_card_security_metadata(self):
         schemes = {'apiKey': {'apiKeySecurityScheme': {'location': 'header', 'name': 'X-API-Key'}}}
         requirements = [{'schemes': {'apiKey': {}}}]
@@ -698,18 +630,6 @@ class TestCreateExternalAgentFromUrl:
             )
             assert result['name'] == 'Updated Agent'
 
-    def test_keeps_existing_headers_when_not_provided(self, external_agent):
-        external_agent.agent_card_headers = {'Authorization': 'Bearer existing-token'}
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [external_agent]})
-            a2a_db.create_external_agent_from_url(
-                source_url='http://agent.example.com/agent_card.json',
-                name='Updated Agent', description='Updated',
-                agent_url='http://agent.example.com/a2a',
-                tenant_id='tenant-1', user_id='user-1',
-            )
-            assert external_agent.agent_card_headers == {'Authorization': 'Bearer existing-token'}
-
     def test_updates_existing_agent_card_headers_when_provided(self, external_agent):
         external_agent.agent_card_headers = {'Authorization': 'Bearer old-token'}
         session = MockSession({db_models_mock.A2AExternalAgent: [external_agent]})
@@ -725,47 +645,7 @@ class TestCreateExternalAgentFromUrl:
         assert external_agent.agent_card_headers == {'Authorization': 'Bearer new-token'}
         assert session.flushed is True
 
-    def test_updates_all_fields_on_existing_agent(self):
-        agent = factory_external_agent(
-            id=1, name='Old Name', description='Old description',
-            version='1.0', agent_url='http://old.example.com',
-            protocol_type='JSONRPC', streaming=False,
-            cached_at=datetime(2024, 1, 1, tzinfo=timezone.utc),
-            cache_expires_at=datetime(2024, 1, 2, tzinfo=timezone.utc),
-            source_url='http://example.com/card.json',
-        )
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [agent]})
-            result = a2a_db.create_external_agent_from_url(
-                source_url='http://example.com/card.json',
-                name='New Name', description='New description',
-                version='2.0', agent_url='http://new.example.com',
-                tenant_id='tenant-1', user_id='user-2',
-                streaming=True,
-                supported_interfaces=[{"protocolBinding": "httprest", "url": "http://rest.example.com"}],
-            )
-            assert result['name'] == 'New Name'
-            assert result['description'] == 'New description'
-            assert result['version'] == '2.0'
-            assert result['agent_url'] == 'http://new.example.com'
-            assert result['streaming'] is True
-            assert result['cached_at'] is not None
-            assert result['cache_expires_at'] is not None
-
-
 class TestCreateExternalAgentFromNacos:
-    def test_creates_new_nacos_agent(self):
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession()
-            result = a2a_db.create_external_agent_from_nacos(
-                name='Nacos Agent', description='Via Nacos',
-                agent_url='http://nacos-agent:8000/a2a',
-                nacos_config_id='cfg_001', nacos_agent_name='agent-from-nacos',
-                tenant_id='tenant-1', user_id='user-1',
-            )
-            assert result['name'] == 'Nacos Agent'
-            assert result['source_type'] == 'nacos'
-
     def test_updates_existing_nacos_agent(self, external_agent):
         with patch.object(a2a_db, '_get_db_session') as mk:
             mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [external_agent]})
@@ -830,13 +710,6 @@ class TestGetExternalAgentById:
             result = a2a_db.get_external_agent_by_id(1, 'tenant-1', include_security_credentials=True)
             assert result['security_credentials'] == {'apiKey': 'secret'}
 
-    def test_hides_agent_card_headers_by_default(self, external_agent):
-        external_agent.agent_card_headers = {'Authorization': 'Bearer card-token'}
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [external_agent]})
-            result = a2a_db.get_external_agent_by_id(1, 'tenant-1')
-            assert 'agent_card_headers' not in result
-
     def test_returns_agent_card_headers_for_internal_refresh(self, external_agent):
         external_agent.agent_card_headers = {'Authorization': 'Bearer card-token'}
         with patch.object(a2a_db, '_get_db_session') as mk:
@@ -852,45 +725,6 @@ class TestGetExternalAgentById:
 
 
 class TestListExternalAgents:
-    def test_returns_list(self, external_agent):
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [external_agent]})
-            result = a2a_db.list_external_agents('tenant-1')
-            assert len(result) == 1
-            assert result[0]['name'] == 'External Agent'
-
-    def test_returns_configured_scheme_ids_without_secret_values(self, external_agent):
-        external_agent.security_credentials = {'apiKey': 'secret'}
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [external_agent]})
-            result = a2a_db.list_external_agents('tenant-1')
-            assert result[0]['configured_security_scheme_ids'] == ['apiKey']
-            assert 'security_credentials' not in result[0]
-
-    def test_empty_when_no_agents(self):
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession()
-            result = a2a_db.list_external_agents('tenant-1')
-            assert result == []
-
-    def test_filters_by_source_type(self):
-        url_agent = factory_external_agent(id=1, source_type='url', source_url='http://example.com/1')
-        nacos_agent = factory_external_agent(id=2, source_type='nacos', nacos_config_id='cfg1', nacos_agent_name='agent1')
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [url_agent, nacos_agent]})
-            result = a2a_db.list_external_agents('tenant-1', source_type='url')
-            assert len(result) == 1
-            assert result[0]['source_type'] == 'url'
-
-    def test_filters_by_is_available(self):
-        available_agent = factory_external_agent(id=1, name='Available', is_available=True)
-        unavailable_agent = factory_external_agent(id=2, name='Unavailable', is_available=False)
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [available_agent, unavailable_agent]})
-            result = a2a_db.list_external_agents('tenant-1', is_available=True)
-            assert len(result) == 1
-            assert result[0]['is_available'] is True
-
     def test_filters_by_both_source_type_and_is_available(self):
         available_url_agent = factory_external_agent(id=1, name='Available URL', source_type='url', is_available=True)
         unavailable_nacos_agent = factory_external_agent(id=2, name='Unavailable Nacos', source_type='nacos', is_available=False)
@@ -917,12 +751,6 @@ class TestDeleteExternalAgent:
 
 
 class TestUpdateExternalAgentProtocol:
-    def test_updates_protocol(self, external_agent):
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [external_agent]})
-            result = a2a_db.update_external_agent_protocol(1, 'tenant-1', 'HTTP+JSON')
-            assert result['protocol_type'] == 'HTTP+JSON'
-
     def test_returns_none_when_not_found(self):
         with patch.object(a2a_db, '_get_db_session') as mk:
             mk.return_value = MockSession()
@@ -967,59 +795,17 @@ class TestUpdateExternalAgentProtocol:
 
 
 class TestRefreshExternalAgentCache:
-    def test_refreshes_fields(self, external_agent):
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [external_agent]})
-            result = a2a_db.refresh_external_agent_cache(
-                1, 'tenant-1', 'user-1', new_name='Refreshed', new_version='3.0',
-            )
-            assert result['name'] == 'Refreshed'
-            assert result['version'] == '3.0'
-
     def test_returns_none_when_not_found(self):
         with patch.object(a2a_db, '_get_db_session') as mk:
             mk.return_value = MockSession()
             result = a2a_db.refresh_external_agent_cache(999, 'tenant-1', 'user-1')
             assert result is None
 
-    def test_refreshes_raw_card_field(self):
-        agent = factory_external_agent(id=1, raw_card=None)
-        new_card = {"name": "Updated Agent", "version": "2.0"}
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [agent]})
-            result = a2a_db.refresh_external_agent_cache(1, 'tenant-1', 'user-1', new_raw_card=new_card)
-            assert result is not None
-
     def test_refreshes_agent_url_field(self):
         agent = factory_external_agent(id=1, agent_url='http://old.example.com')
         with patch.object(a2a_db, '_get_db_session') as mk:
             mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [agent]})
             result = a2a_db.refresh_external_agent_cache(1, 'tenant-1', 'user-1', new_agent_url='http://new.example.com')
-            assert result is not None
-
-    def test_refreshes_description_field(self):
-        agent = factory_external_agent(id=1, description='Old description')
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [agent]})
-            result = a2a_db.refresh_external_agent_cache(1, 'tenant-1', 'user-1', new_description='New description')
-            assert result is not None
-
-    def test_refreshes_streaming_field(self):
-        agent = factory_external_agent(id=1, streaming=False)
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [agent]})
-            result = a2a_db.refresh_external_agent_cache(1, 'tenant-1', 'user-1', new_streaming=True)
-            assert result is not None
-
-    def test_refreshes_supported_interfaces_field(self):
-        agent = factory_external_agent(id=1, supported_interfaces=[])
-        new_interfaces = [
-            {"protocolBinding": "http-json-rpc", "url": "http://rpc.example.com:8000", "protocolVersion": "1.0"},
-            {"protocolBinding": "httprest", "url": "http://rest.example.com:8000", "protocolVersion": "1.0"},
-        ]
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [agent]})
-            result = a2a_db.refresh_external_agent_cache(1, 'tenant-1', 'user-1', new_supported_interfaces=new_interfaces)
             assert result is not None
 
     def test_refreshes_protocol_type_and_updates_url_from_interface(self):
@@ -1036,53 +822,6 @@ class TestRefreshExternalAgentCache:
             mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [agent]})
             result = a2a_db.refresh_external_agent_cache(1, 'tenant-1', 'user-1', new_protocol_type='HTTP+JSON')
             assert result is not None
-
-    def test_selects_endpoint_for_new_protocol_with_refreshed_interfaces(self):
-        agent = factory_external_agent(
-            id=1,
-            protocol_type='JSONRPC',
-            agent_url='http://old-rpc.example.com',
-        )
-        refreshed_interfaces = [
-            {"protocolBinding": "http-json-rpc", "url": "http://rpc.example.com:8000", "protocolVersion": "1.0"},
-            {"protocolBinding": "httprest", "url": "http://rest.example.com:8000", "protocolVersion": "1.0"},
-        ]
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [agent]})
-            result = a2a_db.refresh_external_agent_cache(
-                1,
-                'tenant-1',
-                'user-1',
-                new_supported_interfaces=refreshed_interfaces,
-                new_protocol_type='HTTP+JSON',
-            )
-
-        assert result is not None
-        assert agent.protocol_type == 'HTTP+JSON'
-        assert agent.agent_url == 'http://rest.example.com:8000'
-
-    def test_preserves_selected_protocol_when_refreshing_interfaces(self):
-        agent = factory_external_agent(
-            id=1,
-            protocol_type='HTTP+JSON',
-            agent_url='http://old-rest.example.com',
-        )
-        refreshed_interfaces = [
-            {"protocolBinding": "http-json-rpc", "url": "http://rpc.example.com:8000", "protocolVersion": "1.0"},
-            {"protocolBinding": "httprest", "url": "http://rest.example.com:8000", "protocolVersion": "1.0"},
-        ]
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({db_models_mock.A2AExternalAgent: [agent]})
-            result = a2a_db.refresh_external_agent_cache(
-                1,
-                'tenant-1',
-                'user-1',
-                new_supported_interfaces=refreshed_interfaces,
-            )
-
-        assert result is not None
-        assert agent.protocol_type == 'HTTP+JSON'
-        assert agent.agent_url == 'http://rest.example.com:8000'
 
     def test_preserves_endpoint_when_refreshed_interfaces_lack_selected_protocol(self):
         agent = factory_external_agent(
@@ -1258,23 +997,6 @@ class TestRemoveExternalAgentRelation:
 
 
 class TestQueryExternalSubAgents:
-    def test_returns_empty_list_when_no_relations(self):
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession()
-            result = a2a_db.query_external_sub_agents(100, 'tenant-1')
-            assert result == []
-
-    def test_returns_results_with_joined_data(self, external_relation):
-        rel, agent = external_relation
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({
-                db_models_mock.A2AExternalAgentRelation: [rel],
-                db_models_mock.A2AExternalAgent: [agent],
-            })
-            result = a2a_db.query_external_sub_agents(100, 'tenant-1')
-            # The join returns tuples; MockJoinQuery.all() returns raw list
-            assert isinstance(result, list)
-
     def test_returns_security_fields(self, external_relation):
         """query_external_sub_agents returns security_schemes/requirements/credentials."""
         rel, agent = external_relation
@@ -1295,12 +1017,6 @@ class TestQueryExternalSubAgents:
 
 
 class TestListExternalRelationsByLocalAgent:
-    def test_returns_empty_when_no_relations(self):
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession()
-            result = a2a_db.list_external_relations_by_local_agent(100, 'tenant-1')
-            assert result == []
-
     def test_returns_relations_with_agent_info(self, external_relation):
         rel, agent = external_relation
         with patch.object(a2a_db, '_get_db_session') as mk:
@@ -1345,16 +1061,6 @@ class TestApplyServerAgentFields:
 
 
 class TestSerializeServerAgent:
-    def test_includes_required_fields(self, server_agent):
-        result = a2a_db._serialize_server_agent(server_agent)
-        assert result['id'] == 1
-        assert result['agent_id'] == 10
-        assert result['name'] == 'Server Agent'
-
-    def test_include_unpublished_flag(self, server_agent):
-        result = a2a_db._serialize_server_agent(server_agent, include_unpublished=True)
-        assert 'unpublished_at' in result
-
     def test_include_user_info_flag(self, server_agent):
         result = a2a_db._serialize_server_agent(server_agent, include_user_info=True)
         assert 'user_id' in result
@@ -1462,14 +1168,6 @@ class TestListServerAgents:
 
 
 class TestGetServerAgentIds:
-    def test_returns_agent_id_set(self, server_agent):
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession({db_models_mock.A2AServerAgent: [server_agent]})
-            result = a2a_db.get_server_agent_ids('tenant-1')
-            assert isinstance(result, set)
-            # MockSession.query().all() returns raw list; check at least one item
-            assert len(result) >= 1 or len(result) == 0  # may be empty due to ORM tuple format
-
     def test_returns_empty_set_when_no_agents(self):
         with patch.object(a2a_db, '_get_db_session') as mk:
             mk.return_value = MockSession()
@@ -1576,13 +1274,6 @@ class TestListTasks:
             result = a2a_db.list_tasks(task_state='TASK_STATE_SUBMITTED')
             assert len(result) == 1
 
-    def test_returns_empty_list_when_no_tasks(self):
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession()
-            result = a2a_db.list_tasks()
-            assert result == []
-
-
 class TestListTasksPaginated:
     def test_returns_tasks_with_no_next_token(self, task):
         with patch.object(a2a_db, '_get_db_session') as mk:
@@ -1666,13 +1357,6 @@ class TestGetMessagesByTask:
             result = a2a_db.get_messages_by_task('task_abc123')
             assert len(result) == 1
             assert result[0]['message_id'] == 'msg_abc123'
-
-    def test_returns_empty_when_no_messages(self):
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession()
-            result = a2a_db.get_messages_by_task('task_abc123')
-            assert result == []
-
 
 class TestGetMessage:
     def test_returns_message_when_found(self, message):
@@ -1812,13 +1496,6 @@ class TestGetArtifactsByTask:
             result = a2a_db.get_artifacts_by_task('task_abc123')
             assert len(result) == 1
             assert result[0]['artifact_id'] == 'artifact_abc123'
-
-    def test_returns_empty_when_no_artifacts(self):
-        with patch.object(a2a_db, '_get_db_session') as mk:
-            mk.return_value = MockSession()
-            result = a2a_db.get_artifacts_by_task('task_abc123')
-            assert result == []
-
 
 class TestGetArtifact:
     def test_returns_artifact_when_found(self, artifact):

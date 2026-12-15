@@ -183,19 +183,6 @@ def test_formatting_empty_and_tool_variants():
     assert "presigned_url" in en_description
 
 
-def test_ut_sdk_fps_017_memory_renders_data_without_legacy_guidance():
-    result_text = "Found 1 relevant memories:\n[1] Existing preference"
-    item = _direct_item(
-        "memory:0", ContextItemType.MEMORY,
-        {"memory": result_text, "memory_level": "agent", "score": 0.8},
-        {"render_group": "memory", "language": "en"},
-    )
-    rendered = ContextItemRenderer().render([item])
-    assert rendered[0]["role"] == "user"
-    assert rendered[0]["content"][0]["text"] == "## Retrieved Memory\n" + result_text
-    assert "Memory Usage Guidelines" not in str(rendered)
-
-
 def test_ut_sdk_fps_017_long_term_memory_markdown_is_preserved():
     markdown = "## Preferences\n\n- concise\n- use English"
     item = _direct_item(

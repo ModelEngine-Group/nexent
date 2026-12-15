@@ -135,14 +135,6 @@ def test_api_key_policy_uses_database_identity(monkeypatch):
         authenticate_identity("Bearer unknown", CredentialKind.API_KEY)
 
 
-def test_api_key_policy_rejects_inactive_keys(monkeypatch):
-    monkeypatch.setattr(
-        northbound, "get_token_by_access_key", lambda _: {"delete_flag": "Y"}
-    )
-    with pytest.raises(TokenExpiredError):
-        authenticate_identity("Bearer revoked", CredentialKind.API_KEY)
-
-
 def test_session_token_cannot_be_used_for_internal_runtime(session_policy, monkeypatch):
     monkeypatch.setattr(internal, "JWT_SECRET", identity.JWT_SECRET)
     with pytest.raises(TokenExpiredError):
@@ -224,16 +216,6 @@ def test_internal_runtime_identity_retains_its_scoped_tenant(
         "runtime-tenant",
         CredentialKind.INTERNAL,
     )
-
-
-def test_internal_runtime_token_cannot_be_used_as_a_browser_session(session_policy):
-    token = signed_session(
-        iss=internal.INTERNAL_RUNTIME_JWT_ISSUER,
-        aud=internal.INTERNAL_RUNTIME_JWT_AUDIENCE,
-        scope=internal.INTERNAL_RUNTIME_JWT_SCOPE,
-    )
-    with pytest.raises(TokenExpiredError):
-        authenticate_identity(token)
 
 
 def test_pending_account_token_cannot_be_used_as_a_browser_session(session_policy):

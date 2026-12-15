@@ -27,20 +27,28 @@ export function protectOrdinarySend(
   thread: ThreadRuntime,
   {
     restoreDraft,
+    onSubmitting,
     onStarted,
     onRejected,
   }: {
     restoreDraft: boolean;
+    onSubmitting?: () => void;
     onStarted?: () => void;
     onRejected: (error: unknown) => void;
   }
 ) {
   const before = thread.export();
   const draft = thread.composer.getState();
+  let submitting = false;
   let accepted = false;
   let rejected = false;
   let stopWatching: (() => void) | undefined;
   return {
+    onRunSubmitting: () => {
+      if (submitting || accepted || rejected) return;
+      submitting = true;
+      onSubmitting?.();
+    },
     onRunStarted: () => {
       if (rejected || accepted) return;
       accepted = true;

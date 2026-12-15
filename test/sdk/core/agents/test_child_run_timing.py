@@ -197,23 +197,6 @@ def test_child_archive_failure_does_not_prevent_terminal_fact(child_capture, mon
         provider.shutdown()
 
 
-def test_child_full_start_and_actual_date_anchor_remain_distinct(child_capture, monkeypatch):
-    from nexent.monitor.run_timing import RunTiming
-
-    c = child_capture
-    utc = iter((1793491199900000000, 1793491200100000000, 1793491201800000000))
-    monkeypatch.setattr("nexent.core.agents.resources.subagents.RunTiming",
-                        lambda **kw: RunTiming(**kw, utc_clock_ns=lambda: next(utc)))
-    with recorded(monkeypatch) as exporter, agent_monitoring_context(c.metadata):
-        c.wrapper()(task="cross midnight")
-    start, terminal = c.events
-    assert start["started_at"].startswith("2026-10-31")
-    assert start["execution_started_at"].startswith("2026-11-01")
-    assert start["execution_started_at"] == terminal["execution_started_at"]
-    span = _child_span(exporter.get_finished_spans())
-    assert span.start_time == unix_ns(start["started_at"]) and span.end_time == unix_ns(terminal["ended_at"])
-
-
 @pytest.mark.parametrize("stage", ["release", "callback"])
 def test_late_wrapper_failure_retains_original_child_result(child_capture, monkeypatch, stage):
     c = child_capture

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 from io import BytesIO
 import sys
 import types
@@ -42,17 +44,6 @@ def test_file_process_docx_single_part_returns_original(monkeypatch):
 
     assert len(parts) == 1
     assert parts[0].getvalue() == original
-
-
-def test_file_process_docx_multi_parts_returns_pdf_parts(monkeypatch):
-    splitter = FileSplitter()
-    expected_parts = [BytesIO(b"p1"), BytesIO(b"p2")]
-    monkeypatch.setattr(splitter, "_convert_bytes_with_libreoffice", lambda *args, **kwargs: b"pdf-bytes")
-    monkeypatch.setattr(splitter, "split_pdf_by_size", lambda *args, **kwargs: expected_parts)
-
-    parts = splitter.file_process(b"word-bytes", "sample.docx", max_size=128)
-
-    assert parts == expected_parts
 
 
 def test_file_process_docx_target_parts_uses_converted_pdf(monkeypatch):

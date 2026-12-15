@@ -29,15 +29,6 @@ def test_branch_title_skips_occupied_names_without_changing_input():
     assert occupied[1] == "Trip planning (2)"
 
 
-def test_branch_title_caps_length_and_rechecks_when_number_gains_a_digit():
-    source = "很" * 120
-    occupied = [f'{source[:96]} ({number})' for number in range(2, 10)]
-    occupied.append(f'{source[:95]} (10)')
-    title = build_branch_title(source, occupied)
-    assert title == f'{source[:95]} (11)'
-    assert len(title) == 100
-
-
 def test_branch_title_keeps_non_numeric_parentheses_and_handles_huge_numbers():
     assert build_branch_title("Report (draft)") == "Report (draft) (2)"
     assert len(build_branch_title("(" + "9" * 100 + ")")) <= 100

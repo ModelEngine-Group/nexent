@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: CHAT-HISTORY-D3-001
+implementations:
+- framework: pytest
+  file: test_history_page.py
+  selector: test_
+timeout_seconds: 180
+acceptance_bindings:
+  AC-01: [test_walk_fifty_thousand_messages]
+  AC-02: [test_run_result_and_invalid_cursors]
+  AC-03: [test_legacy_positions_and_retries]
+  AC-04: [test_question_directory_reads_bounded_windows_at_scale]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Cases create and release their own disposable PostgreSQL schemas with controlled HTTP identity.

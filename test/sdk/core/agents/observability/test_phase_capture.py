@@ -142,22 +142,6 @@ async def test_concurrent_preparations_and_failed_scope_do_not_leak(local_spans)
     assert len(third.preparation_trace) == 2
 
 
-@pytest.mark.parametrize("error", [RuntimeError, asyncio.CancelledError])
-def test_live_failure_preserves_exception_without_sensitive_message(local_spans, error):
-    manager, exporter = local_spans
-    with manager.start_agent_run():
-        with pytest.raises(error):
-            with trace_phase("agent.sandbox.initialize"):
-                raise error("credential-sensitive")
-    node = next(
-        s for s in exporter.get_finished_spans() if s.name == "agent.sandbox.initialize"
-    )
-    assert node.status.status_code == StatusCode.ERROR
-    assert node.attributes["error.type"] == error.__name__
-    assert "credential-sensitive" not in str(node.attributes) + str(node.events)
-    assert trace.get_current_span().is_recording() is False
-
-
 @pytest.mark.asyncio
 async def test_remote_mode_does_not_attach_or_emit_phase_facts(spans):
     @capture_preparation

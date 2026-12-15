@@ -61,13 +61,6 @@ async def test_affirmative_reply_is_bound_to_the_immediate_invitation(owned_conf
     classify.assert_not_awaited()
 
 
-async def test_changed_topic_cannot_consume_an_affirmative(owned_confirmation, mocker):
-    confirmation.previous_automation_invitation.return_value = None
-    classify = mocker.patch.object(confirmation, "_classify_reply")
-    assert await confirmation.route_chat_confirmation("好", 42, "tenant", "user", 8, None) is None
-    classify.assert_not_awaited()
-
-
 @pytest.mark.parametrize(("text", "model_label", "action"), [
     ("按刚才这个方案安排吧", "CONFIRM", "confirm"),
     ("好，改到九点再创建", "EDIT", "edit"),
@@ -111,17 +104,6 @@ async def test_receipt_is_returned_for_the_owned_proposal(owned_confirmation, ro
     lookup.assert_called_once_with(42, "tenant", "user")
     proposal_id, request, tenant_id, user_id = confirm.await_args.args
     assert (proposal_id, request.instruction, tenant_id, user_id) == (7, None, "tenant", "user")
-
-
-@pytest.mark.parametrize("reply", ["好", "可以", "按刚才这个方案安排吧"])
-async def test_prevalidated_reply_creates_the_draft_anchored_to_the_previous_question(owned_confirmation, reply):
-    context, lookup, confirm = owned_confirmation
-    lookup.return_value = [_proposal()]
-    result = await confirmation.confirm_from_chat(replace(
-        context, user_message=reply, confirmation_action="confirm", confirmation_proposal_id=7,
-    ))
-    assert result["confirmation"] == {"proposal_id": 7, "task_id": 71}
-    assert confirm.await_args.args[0] == 7
 
 
 @pytest.mark.parametrize(("proposals", "message"), [

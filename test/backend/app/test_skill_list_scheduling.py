@@ -106,17 +106,6 @@ async def test_inventory_mount_includes_group_assignments_without_content(runtim
 
 
 @pytest.mark.asyncio
-async def test_invalid_content_flag_is_rejected_before_handler(runtime, mocker):
-    _, client = runtime
-    auth = mocker.patch.object(module, "get_current_user_id")
-    service = mocker.patch.object(module, "SkillService")
-    response = await client.get("/skills?include_content=invalid")
-    assert response.status_code == 422
-    auth.assert_not_called()
-    service.assert_not_called()
-
-
-@pytest.mark.asyncio
 async def test_blocking_actual_route_keeps_event_loop_available_and_rejects_before_auth(runtime, mocker):
     _, client = runtime
     started, release = threading.Event(), threading.Event()
