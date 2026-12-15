@@ -15,23 +15,23 @@ case:
   preconditions:
   - An isolated empty PostgreSQL database is provided as NEXENT_OFFICIAL_SKILL_TEST_DSN.
   test_data:
-    tenant: Case-owned tenant, Agent draft, source ZIP, unverified legacy Skill and Tavily Tool.
+    tenant: Case-owned tenant, Agent draft, source ZIP, custom Skill and Tavily Tool.
     profile: PostgreSQL and local filesystem with controlled caller identity and policy.
   steps:
   - order: 1
-    action: Install and refresh a bundle with an occupied name, then inject a commit failure on the next refresh.
-    expected: The alias receives refreshed provenance, the unverified row is preserved, and failed refresh restores the installed files.
+    action: Try a conflicting custom name. In a fresh draft install and refresh the official bundle, then inject a commit failure.
+    expected: The custom row stays intact without an alias. Reinstallation preserves the official Skill ID. Failed refresh restores the files.
   - order: 2
     action: Bind without a key, then inject failure at the second write and retry with valid fields.
     expected: Both errors preserve prior bindings; success writes one Tool and one Skill with a shared marker.
   - order: 3
-    action: Reject edits through both entry points with the tenant outside the shared-write scope, then opt in, save different fields concurrently, read both and clear an override.
-    expected: Closed scope preserves the binding. Both allowed fields persist and the cleared field uses its Tool default. The credential value is redacted.
+    action: Save different fields concurrently from Skill and Tool, read both and clear an override.
+    expected: Both fields persist. The cleared field uses its Tool default and credential values remain redacted.
   - order: 4
-    action: Remove the independent Tool selection, then close shared writes and remove the official Skill. Select the Tool independently again.
+    action: Remove the independent Tool selection and the official Skill. Select the Tool independently again.
     expected: The active Skill keeps the Tool enabled after removing the independent selection. Removing the last Skill disables its dependency-only Tool and keeps its configuration available for future independent selection.
   - order: 5
-    action: From a fresh draft, reject a bulk selection outside the enabled package scope and an incomplete selection, inject a second-write failure, retry and send a one-field selection edit after another Tool update.
+    action: Reject an incomplete bulk selection, inject a second-write failure, retry and send a one-field selection edit after another Tool update.
     expected: The failed selection leaves no bindings. Retrying creates one shared pair, and subsequent selection requests preserve all omitted Tool fields.
   - order: 6
     action: In separate fresh drafts, add the Skill or Tool first. Read the other configuration, save edited fields, remove the manual Tool selection and reselect it before removing the Skill.
@@ -47,16 +47,16 @@ case:
   - Tool selection is independent of the shared parameters. Both entry points can overwrite the latest value and preserve omitted fields.
   - Current group membership is required for a non-owner developer to edit a shared draft, even from an existing session.
   forbidden_side_effects:
-  - No credential response, half binding, duplicate row, or overwritten unverified Skill.
+  - No credential response, half binding, duplicate row, or overwritten custom Skill.
   contract:
     protocol: HTTP JSON
     method: GET and POST
     endpoint: /skills/install, /skills/instance, /skills/instance/update, /tool/search, /tool/update, /agent/update
-    request_expectations: [Scoped fixture draft with trusted and unverified Skill records.]
+    request_expectations: [Tenant-owned draft with official and custom Skill records.]
     response_expectations: ["Structured install, read, save and dependency failure results."]
   acceptance:
   - id: AC-01
-    description: Trusted install and refresh record provenance without replacing the unverified row.
+    description: Official refresh preserves the Skill ID and custom name conflicts never create aliases.
     steps: [1]
     expected_results: [1]
     forbidden_side_effects: [1]

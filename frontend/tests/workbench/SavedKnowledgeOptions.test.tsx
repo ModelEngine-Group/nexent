@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { getToolTypeForSkill, getKbParamNameForSkill } from "@/components/tool-config";
 import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -45,4 +46,15 @@ it("uses saved iData credentials to list spaces and skips incomplete connections
   rerender(true);
   await waitFor(() => expect(result.current.data?.[0]?.name).toBe("Example"));
   expect(JSON.parse(String(request.mock.calls[0][1]?.body)).kind).toBe("spaces");
+});
+
+it.each([
+  ["search-idata_1", "idata_search", "dataset_ids"],
+  ["search-dify_1", "dify_search", "dataset_ids"],
+  ["search-datamate_1", "datamate_search", "index_names"],
+  ["search-knowledge-base", "datamate_search", "index_names"],
+])("selects the linked provider and dataset field for %s", (name, provider, field) => {
+  expect(getToolTypeForSkill(name, provider)).toBe(provider);
+  expect(getKbParamNameForSkill(name, provider)).toBe(field);
+  expect(getToolTypeForSkill(name)).toBe("knowledge_base_search");
 });

@@ -130,12 +130,7 @@ def resolve_workbench_skill_rows(
                     return None
 
         names = {skill_id: catalog[skill_id].skill_name for skill_id in dict.fromkeys([*published, *mounts])}
-        packages = {
-            i: (skill.official_package.get("name") if isinstance(getattr(skill, "official_package", None), dict)
-                else None)
-            for i, skill in catalog.items() if skill.source == "official"
-        }
-        selected = select_workbench_skill_ids(names, mounts, packages)
+        selected = select_workbench_skill_ids(names, mounts)
         if expected_ids is not None and expected_ids != set(selected):
             return None
         dependencies = {skill_id: [] for skill_id in selected}
@@ -147,11 +142,8 @@ def resolve_workbench_skill_rows(
         policy = None
         for skill_id in selected:
             skill = catalog[skill_id]
-            package = getattr(skill, "official_package", None)
             tool_ids = sorted(dependencies[skill_id])
-            if isinstance(package, dict) and package.get("name") == OFFICIAL_EMAIL_PACKAGE:
-                if skill.source != "official":
-                    raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
+            if skill.source == "official" and skill.skill_name == OFFICIAL_EMAIL_PACKAGE:
                 definitions = [
                     {"name": tool.name, "tool_id": tool_id} for tool_id in tool_ids
                     if (tool := session.get(ToolInfo, tool_id)) is not None and tool.author == owners[skill_id]
@@ -163,7 +155,7 @@ def resolve_workbench_skill_rows(
                 tool_ids = sorted(int(key) for key in shared["operations"])
             else:
                 shared = workbench_shared_tool(
-                    trusted_official_skill(skill.source, package), tool_ids, mounts.get(skill_id),
+                    trusted_official_skill(skill.source, skill.skill_name), tool_ids, mounts.get(skill_id),
                     skill_id in shared_bindings,
                 )
             if shared:

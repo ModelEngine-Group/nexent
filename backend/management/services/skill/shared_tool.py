@@ -10,8 +10,7 @@ from contracts.tool import ToolInstanceInfoRequest
 from infrastructure.official_email_skill import (
     EMAIL_OPERATIONS, email_binding_changes, project_email_configuration, validate_email_tool_parameters,
 )
-from infrastructure.official_skill_packages import OFFICIAL_EMAIL_PACKAGE
-from infrastructure.official_skill_rollout import shared_write_enabled
+from infrastructure.official_skill_packages import OFFICIAL_EMAIL_PACKAGE, OFFICIAL_TOOL_PACKAGES, is_official_tool_skill
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
 from infrastructure.shared_tool_configuration import (
@@ -27,7 +26,7 @@ from management.services.configuration.resource_denylist import require_skill_al
 def _official_skills(tenant_id):
     return select(SkillInfo).where(
         SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag == "N",
-        SkillInfo.official_package["name"].astext.is_not(None),
+        SkillInfo.source == "official", SkillInfo.skill_name.in_(OFFICIAL_TOOL_PACKAGES),
     )
 
 
@@ -134,7 +133,7 @@ def _validate_tool_references(tool, params, changes, tenant_id, user_id):
 def _active_shared_packages(session, tenant_id, agent_id, tool_id):
     return session.scalars(_scoped_tool_skills(session, tenant_id, tool_id).join(
         SkillInstance, SkillInstance.skill_id == SkillInfo.skill_id,
-    ).with_only_columns(SkillInfo.official_package["name"].astext).where(
+    ).with_only_columns(SkillInfo.skill_name).where(
         SkillInstance.tenant_id == tenant_id, SkillInstance.agent_id == agent_id,
         SkillInstance.version_no == 0, SkillInstance.delete_flag == "N", SkillInstance.enabled.is_(True),
         SkillInstance.uses_shared_tool_config.is_(True),
@@ -149,11 +148,6 @@ def _save_tool(session, tool, incoming, tenant_id, user_id, *, from_skill=False,
     dependency_only = bool(current and current.is_skill_dependency_only)
     if incoming.enabled:
         require_tool_allowed(tenant_id, tool["name"], tool_id, session=session)
-        if incoming.params and any(
-            not shared_write_enabled(tenant_id, package)
-            for package in _active_shared_packages(session, tenant_id, agent_id, tool_id)
-        ):
-            raise ResourceBindingError("official_skill_rollout_disabled")
         if tool["name"] in ("dify_search", "idata_search") and params.get("api_key"):
             identity_fields = ("server_url", "user_id") if tool["name"] == "idata_search" else ("server_url",)
             changed = any(key in incoming.params and incoming.params[key] != params.get(key)
@@ -203,7 +197,7 @@ def save_skill_binding(incoming, tenant_id, user_id, *, db_session=None, version
             current = _single_instance(session, _instances(SkillInstance, tenant_id, fields["agent_id"], version_no).where(
                 SkillInstance.skill_id == skill.skill_id,
             ))
-            email = skill.official_package["name"] == OFFICIAL_EMAIL_PACKAGE
+            email = skill.skill_name == OFFICIAL_EMAIL_PACKAGE
             previous_tool_ids = set((getattr(current, "selected_tool_ids", None) or []) if current else [])
             submitted = fields.get("config_values") or {}
             if (email and current is not None and current.enabled and not current.uses_shared_tool_config
@@ -211,10 +205,6 @@ def save_skill_binding(incoming, tenant_id, user_id, *, db_session=None, version
                 return as_dict(current)
             if fields.get("enabled", True):
                 require_skill_allowed(tenant_id, skill.skill_name, skill.skill_id, session=session)
-                if not shared_write_enabled(tenant_id, skill.official_package["name"]):
-                    if current is not None and current.enabled and not fields.get("config_values"):
-                        return as_dict(current)
-                    raise ResourceBindingError("official_skill_rollout_disabled")
                 if email:
                     tools = _email_tools(session, tenant_id, skill.skill_id)
                     patches = email_binding_changes(tools, previous_tool_ids, submitted)
@@ -253,7 +243,7 @@ def project_skill_config(skill, tenant_id, *, agent_id=None, version_no=0, insta
     if skill.get("config_source") != "tool" or (version_no and not (instance or {}).get("uses_shared_tool_config")):
         return None
     with get_db_session() as session:
-        if skill.get("official_package_name") == OFFICIAL_EMAIL_PACKAGE:
+        if skill.get("name") == OFFICIAL_EMAIL_PACKAGE:
             if version_no and (instance or {}).get("selected_tool_ids") is None:
                 return None
             tools = _email_tools(session, tenant_id, skill["skill_id"])
@@ -276,7 +266,7 @@ def project_skill_config(skill, tenant_id, *, agent_id=None, version_no=0, insta
             for name, spec in _specs(tool).items()
         ]
         return {"config_source": "tool", "config_schemas": schemas, "config_values": params,
-                "configured_fields": fields, "tool_id": tool["tool_id"]}
+                "configured_fields": fields, "tool_id": tool["tool_id"], "tool_name": tool["name"]}
 
 
 def saved_knowledge_connection(request, tenant_id):
@@ -332,7 +322,7 @@ def validate_publication(session, tenant_id, agent_id, skills):
     ).order_by(SkillInfo.skill_id).with_for_update())
     official = {
         skill.skill_id: skill for skill in bound
-        if isinstance(skill.official_package, dict) and skill.official_package.get("name")
+        if is_official_tool_skill(skill.source, skill.skill_name)
     }
     seen = set()
     for instance in enabled:
@@ -342,13 +332,11 @@ def validate_publication(session, tenant_id, agent_id, skills):
         if skill_id not in official:
             raise ResourceBindingError("official_skill_dependency_unavailable")
         skill = official[skill_id]
-        if instance.get("uses_shared_tool_config") and not shared_write_enabled(tenant_id, skill.official_package["name"]):
-            raise ResourceBindingError("official_skill_rollout_disabled")
         if skill_id in seen:
             raise ResourceBindingError("duplicate_resource_binding")
         seen.add(skill_id)
         require_skill_allowed(tenant_id, skill.skill_name, skill_id, session=session)
-        email = skill.official_package["name"] == OFFICIAL_EMAIL_PACKAGE
+        email = skill.skill_name == OFFICIAL_EMAIL_PACKAGE
         if email and not instance.get("uses_shared_tool_config"):
             continue
         if email:
@@ -406,8 +394,7 @@ def apply_bulk_shared_bindings(
             config_values = None
             if enabled:
                 official = session.scalar(_official_skills(tenant_id).where(SkillInfo.skill_id == skill_id))
-                package = getattr(official, "official_package", None)
-                if isinstance(package, dict) and package.get("name") == OFFICIAL_EMAIL_PACKAGE:
+                if official.skill_name == OFFICIAL_EMAIL_PACKAGE:
                     config_values = (item.config_values or {}) if item else {}
                 else:
                     tool_id = _dependency(session, tenant_id, skill_id)["tool_id"]

@@ -18,28 +18,28 @@ case:
     profile: isolated-postgresql
   steps:
     - order: 1
-      action: Preview the migration for one tenant, reject apply outside the shared-write scope, then opt in and apply.
-      expected: Preview and out-of-scope apply make zero changes. Enabled apply resolves legacy and explicit configuration in the required order, reports unresolved and duplicate bindings, and changes neither published versions nor the other tenant. The publication guard rejects drafts with no explicit Tool.
+      action: Preview migration for one tenant and apply it to official Skills with exact names.
+      expected: Preview makes no changes. Apply preserves explicit configuration and reports unresolved or duplicate bindings without modifying published versions, aliases or the other tenant.
     - order: 2
       action: Repeat the migration and edit the successfully migrated Tool using the regular shared configuration service.
       expected: A second apply writes zero rows and the subsequent edit becomes the current authoritative value.
     - order: 3
-      action: Close the shared-write scope, reject a new shared snapshot, then preview and apply legacy compatibility rollback.
-      expected: Rollback remains available with shared writes closed. Skill compatibility values reflect the latest non-sensitive Tool values, and Tool settings, credentials and later user changes are preserved.
+      action: Validate the edited draft for publication, preview and apply the compatibility rollback.
+      expected: Skill values reflect the latest non-sensitive Tool values. Credentials and user edits are preserved.
     - order: 4
       action: Inject a failure while persisting the Skill half of a migration.
       expected: The draft keeps exactly its old Skill and Tool state.
     - order: 5
-      action: Preview legacy Skill identities, then repair an operator-approved numbered alias against a trusted bundled ZIP.
-      expected: Only an exact bundle and matching database guide qualify. Explicit approval is required for a write. The verified alias keeps its original identity and gets one tenant Local Tool relation.
+      action: Migrate a canonical official Skill with a dependency owned by another tenant or a blocked Skill.
+      expected: Both invalid bindings are rejected without changes.
     - order: 6
-      action: Attempt repair for a custom copy, changed file, ambiguous relation and a wrong dependency used in a published version. Run two competing adoptions in a separate tenant fixture.
-      expected: Historical and untrusted rows stay unchanged. Only one concurrent claimant can own the package, and the regular installation write also respects that identity.
+      action: Preview a custom Skill using the exact official name and an official Skill with a numbered suffix.
+      expected: Both are excluded. Repeating the SQL preserves rows and the nullable integer array.
   expected_results:
     - One enabled Tool instance per successful draft, with explicit values, valid defaults and legacy fallbacks applied in order. Unresolved trusted drafts remain blocked from publication.
     - A second migration or rollback does not write data, and rollback uses the current Tool without copying credentials into the Skill.
     - A database failure rolls back the complete draft operation without aborting unrelated drafts.
-    - Provenance repair produces at most one trusted identity for the tenant package and preserves the existing published runtime dependencies.
+    - Only authorized canonical official Skills with a matching tenant dependency can migrate.
   forbidden_side_effects:
     - No credential values in operator output, no writes to published versions, unverified identities or another tenant, and no residual owned database.
   risk_type: DEPLOYMENT
@@ -63,8 +63,8 @@ case:
       steps: [3, 4]
       expected_results: [2, 3]
       forbidden_side_effects: [1]
-    - id: AC-HISTORICAL-PROVENANCE
-      description: Explicitly approved exact historical bundles acquire trusted provenance in their own tenant while uncertain and published dependencies stay intact.
+    - id: AC-CANONICAL-SKILL
+      description: Migration excludes custom and numbered names and rejects inaccessible dependencies.
       steps: [5, 6]
       expected_results: [4]
       forbidden_side_effects: [1]

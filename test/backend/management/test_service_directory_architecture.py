@@ -261,7 +261,6 @@ MIGRATED_MODULES = {
     'skill/official_archive.py',
     'skill/params.py',
     'skill/permission.py',
-    'skill/provenance.py',
     'skill/service.py',
     'skill/shared_tool.py',
     'skill/skill_repository.py',

@@ -57,7 +57,7 @@ def test_verified_skill_requires_its_installed_manifest(mocker, tmp_path, instal
         "tool_catalog": [{"tool_id": 7, "name": "tavily_search", "source": "local", "is_available": True,
                           "params": []}],
         "skill_catalog": [{"skill_id": 71, "name": "search-web-tavily", "tool_ids": [7],
-                           "official_package": {"name": "search-web-tavily"}}],
+                           "source": "official"}],
         "mcp_names": set(), "policy": None,
     }
     references = {row["candidate_ref"] for row in nl2agent_catalog.project_creator_catalog(records, "tenant-a")}

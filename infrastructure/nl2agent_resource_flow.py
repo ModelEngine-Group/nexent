@@ -68,7 +68,7 @@ async def _current_recommendations(scope, sources, *, installed=None, include_in
         or any(item.get("declared_tool_name") for item in installable)
     ):
         ready = await sources.bound_refs(scope)
-    return recommendation_catalogs(installed, installable, tenant_id=scope.tenant_id, ready_refs=ready)
+    return recommendation_catalogs(installed, installable, ready_refs=ready)
 
 
 class VerificationBatchRetry(ResourceStateError):
@@ -136,7 +136,7 @@ def _candidate(resource: dict, score: float | None) -> dict:
         "description": resource["description"],
         **({"user_confirmed": True} if score is None else {"retrieval_score": round(max(0.0, min(1.0, score)), 4)}),
         "capability_evidence": "installed_declaration" if resource["installed"] else "repository_declaration",
-        **({"email_tool_refs": resource["email_tool_refs"]} if resource.get("email_preferred") else {}),
+        **({"email_tool_refs": resource["email_tool_refs"]} if resource.get("email_tool_refs") else {}),
     }
 
 
@@ -315,8 +315,7 @@ async def _authorized_batch_result(
             for item in installed_rows:
                 ref = item["candidate_ref"]
                 raw = by_ref.get(ref)
-                evidence = {key: value for key, value in item.items() if key != "email_tool_refs"}
-                if raw is None or _candidate(raw, item.get("retrieval_score")) != evidence:
+                if raw is None or _candidate(raw, item.get("retrieval_score")) != item:
                     raise ResourceStateError("resource_evidence_changed", retryable=True)
                 if (not (raw.get("paired_tool_ref") or raw.get("email_tool_refs")) and ref in revisions
                         and {semantic.resource_revision(raw)} != revisions[ref]):

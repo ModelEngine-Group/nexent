@@ -61,15 +61,6 @@ def read_skill_directory(skill: Path) -> dict[str, bytes]:
     return files
 
 
-def skill_bundle_digest(files: dict[str, bytes]) -> str:
-    """Use the same canonical file list for official installation and repair."""
-    digest = sha256()
-    for name in sorted(files, key=Path):
-        digest.update(name.encode("utf-8") + b"\x00")
-        digest.update(sha256(files[name]).digest())
-    return digest.hexdigest()
-
-
 def validate_skill_context(context_items, rows) -> None:
     expected = {row["name"]: {"name": row["name"], "description": row["description"]} for row in rows}
     for item in context_items or ():

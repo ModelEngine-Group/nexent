@@ -15,6 +15,7 @@ from infrastructure.rdb.mcp_execution_records import McpRecord, ToolInfo, ToolIn
 from infrastructure.rdb.nl2agent_drafts import _owned_editable_draft
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
+from infrastructure.official_skill_packages import is_official_tool_skill
 from infrastructure.resource_denylist import load_tool_denylist
 from infrastructure.workbench_skill_execution import can_view_skill
 
@@ -73,7 +74,7 @@ def _skill_catalog(session, tenant_id, user_id, role, groups, *, skill_ids=None)
             })
     trusted = {
         skill["skill_id"]: skill for skill in catalog
-        if isinstance(skill.get("official_package"), dict)
+        if is_official_tool_skill(skill.get("source"), skill.get("name"))
     }
     if trusted:
         for skill_id, tool_id in session.execute(select(SkillToolRelation.skill_id, SkillToolRelation.tool_id).where(

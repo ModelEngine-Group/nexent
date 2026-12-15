@@ -22,20 +22,20 @@ case:
       action: Initialize PostgreSQL using the baseline SQL mount and start both baseline services. Install the historical bundle before its tenant Tool is available, then create draft, published and unrelated tenant fixture records.
       expected: Both services become ready and the historical Skill has no Tool relation. The baseline Runtime resolver finds no Tavily Tool for the draft. The database has no shared configuration columns.
     - order: 2
-      action: Apply the candidate deployment SQL and start both candidate services. Review provenance against the candidate and then the historical bundle, approve the exact matching Skill, and attempt migration with shared writes disabled.
-      expected: The additive migration is applied exactly once. Only the historical bundle matches. The reviewed Skill gets one tenant Tool relation and the out-of-scope draft stays unchanged.
+      action: Apply the candidate SQL twice, start the candidate services and refresh the historical official Skill from its bundled archive.
+      expected: One migration adds three fields. The refresh preserves the Skill ID and establishes its tenant Tool relation.
     - order: 3
-      action: Enable the pilot tenant and package, migrate the draft twice, and edit the paired Tool through the Management image.
+      action: Migrate the exact tenant draft twice and edit the Tool through the Management image.
       expected: One explicit binding is created, the second apply makes no changes, and the Runtime resolver picks up the authoritative Management edit.
     - order: 4
       action: Use the candidate Gateway to create a tenant with its default official packages before adding any members. Sign in as the draft owner, a member of the Agent's read-only group, a same-tenant user outside an editable Agent's group, and a user in another tenant. Exercise Tool configuration and publication, then have the owner edit the draft again.
       expected: The new tenant receives all ten official packages and each has one registered tenant Tool. Requests without a session, from a read-only member, from outside the editable group or from another tenant are denied without changing either draft or creating a version. The editable group member can publish the Agent shared with that group. The owner can publish the Skill and Tool together, and subsequent draft edits keep the published executable configuration frozen.
     - order: 5
-      action: Close the rollout, apply the compatibility rollback, and restart both baseline services with the same database and Skill store.
+      action: Apply compatibility rollback and restart both baseline services using the same database and Skill store.
       expected: Both baseline services become ready and read the latest compatible values. Published and unrelated tenant rows are unchanged and credentials stay out of the legacy Skill configuration and operator output.
   expected_results:
     - SQL deployment readiness succeeds on baseline, candidate and restored baseline images while the upgrade ledger retains the applied migration.
-    - Provenance and draft changes apply only to the reviewed installation in the pilot tenant and preserve user edits during compatibility rollback.
+    - Draft migration and rollback preserve subsequent user edits and neighboring records.
     - Real account and group membership determine who can update the draft and publish. The published Skill and its Tool remain usable after the draft changes and after switching back to the baseline images.
     - Tenant creation provisions the tag libraries required by static Tool registration and persists all selected official packages before the first member joins.
   forbidden_side_effects:
@@ -49,7 +49,7 @@ case:
   thresholds:
     - Both services ready in each phase, exactly one scoped Tool binding, and zero repeat writes or credential disclosures.
   recovery_expectations:
-    - Rollout closure allows draft compatibility recovery before restoring the baseline services.
+    - Compatibility rollback restores the baseline draft representation.
   acceptance:
     - id: AC-IMAGE-UPGRADE
       description: Baseline databases and historical package files can be upgraded without rebuilding the deployment data.
@@ -57,7 +57,7 @@ case:
       expected_results: [1]
       forbidden_side_effects: [1]
     - id: AC-IMAGE-ROLLBACK
-      description: The gated pilot migration preserves neighboring rows and compatibility rollback restores the latest safe values for baseline images.
+      description: Tenant migration preserves neighboring rows and rollback restores the latest safe values for baseline images.
       steps: [3, 5]
       expected_results: [2]
       forbidden_side_effects: [1]

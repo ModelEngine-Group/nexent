@@ -2,9 +2,7 @@
 
 """Move eligible official Skill drafts to shared Tool configuration."""
 
-import re
-
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.constants import environment
@@ -65,15 +63,13 @@ def _config(value):
 
 def _candidates(session, tenant_id, packages, rollback):
     names = sorted(packages)
-    official_name = SkillInfo.official_package["name"].astext
     candidates = (
         select(SkillInstance.agent_id, SkillInfo.skill_id)
         .join(SkillInfo, SkillInfo.skill_id == SkillInstance.skill_id)
         .where(
             SkillInstance.tenant_id == tenant_id, SkillInfo.tenant_id == tenant_id,
             SkillInstance.version_no == 0, SkillInstance.delete_flag == "N", SkillInfo.delete_flag == "N",
-            or_(official_name.in_(names), SkillInfo.skill_name.in_(names),
-                *(SkillInfo.skill_name.startswith(name + "_", autoescape=True) for name in names)),
+            SkillInfo.source == "official", SkillInfo.skill_name.in_(names),
         )
         .distinct()
         .order_by(SkillInstance.agent_id, SkillInfo.skill_id)
@@ -84,12 +80,9 @@ def _candidates(session, tenant_id, packages, rollback):
 
 
 def _verified_tool(session, tenant_id, skill, declarations, *, lock):
-    identity = skill.official_package
-    if not isinstance(identity, dict) or not isinstance(identity.get("name"), str) or not re.fullmatch(
-        "[0-9a-f]{64}", str(identity.get("sha256", "")),
-    ):
+    if skill.source != "official":
         raise ResourceBindingError("unverified_official_skill")
-    declaration = declarations.get(identity.get("name"))
+    declaration = declarations.get(skill.skill_name)
     if declaration is None:
         raise ResourceBindingError("official_package_unavailable")
     tool = shared_tool._dependency(session, tenant_id, skill.skill_id)
@@ -150,8 +143,6 @@ def _change_draft(session, tenant_id, agent_id, skill_id, declarations, actor, a
             instance.updated_by = actor
         return {"status": "restored" if apply else "would_restore"}
 
-    if apply and not shared_tool.shared_write_enabled(tenant_id, skill.official_package["name"]):
-        raise ResourceBindingError("official_skill_rollout_disabled")
 
     if not current_enabled:
         contributors = read_tool_skill_pairs(agent_id, 0, tenant_id, db_session=session)

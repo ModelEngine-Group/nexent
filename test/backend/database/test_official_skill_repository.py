@@ -1,6 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import json
 from contextlib import nullcontext
 from types import SimpleNamespace
 
@@ -13,8 +12,7 @@ from management.db.skill import repository
 
 
 PACKAGE = "search-web-tavily"
-NAME = f"{PACKAGE}_1"
-IDENTITY = {"name": PACKAGE, "sha256": "a" * 64}
+NAME = PACKAGE
 
 
 @pytest.fixture
@@ -27,43 +25,30 @@ def db(mocker):
     return session
 
 
-@pytest.mark.parametrize("claimed", [False, True])
-def test_official_create_locks_canonical_package_and_flushes_relations(db, claimed):
-    if claimed:
-        db.scalars.return_value = [15]
+def test_official_create_flushes_relations(db):
     data = {"name": NAME, "source": "official", "tool_ids": [7], "created_by": "installer"}
-    if claimed:
-        with pytest.raises(AppException, match="already installed"):
-            repository.create_skill(data, "tenant", official_package=IDENTITY, db_session=db)
-        db.add.assert_not_called()
-    else:
-        recorded = []
+    recorded = []
 
-        def add(row):
-            if isinstance(row, SkillInfo):
-                row.skill_id = 71
-            recorded.append(row)
+    def add(row):
+        if isinstance(row, SkillInfo):
+            row.skill_id = 71
+        recorded.append(row)
 
-        db.add.side_effect = add
-        result = repository.create_skill(data, "tenant", official_package=IDENTITY, db_session=db)
-        skill, relation = recorded
-        assert skill.official_package == IDENTITY
-        assert (relation.skill_id, relation.tool_id, relation.created_by) == (71, 7, "installer")
-        assert db.flush.call_count == 2
-        assert result["official_package_name"] == PACKAGE
-        assert result["tool_ids"] == [7]
-        assert "official_package" not in result
-    sql, bindings = db.execute.call_args.args
-    assert "pg_advisory_xact_lock" in str(sql)
-    assert json.loads(bindings["key"]) == ["official-skill-package", "tenant", PACKAGE]
+    db.add.side_effect = add
+    result = repository.create_skill(data, "tenant", from_bundle=True, db_session=db)
+    skill, relation = recorded
+    assert skill.source == "official"
+    assert (relation.skill_id, relation.tool_id, relation.created_by) == (71, 7, "installer")
+    assert db.flush.call_count == 2
+    assert result["config_source"] == "tool"
+    assert result["tool_ids"] == [7]
 
 
-@pytest.mark.parametrize("scenario", ["same_tool", "new_tool", "different_package", "in_use", "manual_edit"])
+@pytest.mark.parametrize("scenario", ["same_tool", "new_tool", "custom", "in_use", "manual_edit"])
 def test_official_refresh_preserves_identity_and_live_dependencies(db, scenario):
-    skill = SkillInfo(skill_id=71, skill_name=NAME, tenant_id="tenant", official_package=IDENTITY)
+    skill = SkillInfo(skill_id=71, skill_name=NAME, tenant_id="tenant",
+                      source="custom" if scenario == "custom" else "official")
     replacements = [7] if scenario == "same_tool" else [8]
-    fresh_package = "search-web-exa" if scenario == "different_package" else PACKAGE
-    next_identity = {"name": fresh_package, "sha256": "b" * 64}
     db.query.return_value.filter.return_value.first.return_value = skill
     db.query.return_value.filter.return_value.all.return_value = [SimpleNamespace(tool_id=7)]
     db.scalar.side_effect = [skill, 71 if scenario == "in_use" else None]
@@ -72,17 +57,16 @@ def test_official_refresh_preserves_identity_and_live_dependencies(db, scenario)
             repository.update_skill_by_id(71, {"description": "manual edit"}, "tenant")
         db.execute.assert_not_called()
         return
-    errors = {"different_package": "installation identity changed", "in_use": "Agent version still uses"}
+    errors = {"custom": "Cannot replace a custom Skill", "in_use": "Agent version still uses"}
     data = {"tool_ids": replacements, "content": "new guide"}
     if scenario in errors:
         with pytest.raises(AppException, match=errors[scenario]):
-            repository.update_skill(NAME, data, "tenant", official_package=next_identity, db_session=db)
+            repository.update_skill(NAME, data, "tenant", from_bundle=True, db_session=db)
         db.execute.assert_not_called()
     else:
-        result = repository.update_skill(NAME, data, "tenant", "editor", official_package=next_identity, db_session=db)
+        result = repository.update_skill(NAME, data, "tenant", "editor", from_bundle=True, db_session=db)
         assert result["tool_ids"] == replacements
-        statement, = db.execute.call_args.args
-        assert statement.compile(dialect=postgresql.dialect()).params["official_package"] == next_identity
+        assert result["config_source"] == "tool"
         relation, = db.add.call_args.args
         assert isinstance(relation, SkillToolRelation) and relation.tool_id == replacements[0]
         assert relation.updated_by == "editor"
@@ -102,13 +86,25 @@ def test_official_local_lookup_is_tenant_scoped_and_bounded(db, available_only):
     assert ("is_available IS true" in str(statement)) is available_only
 
 
-def test_official_catalog_uses_canonical_package_and_resolves_an_alias(db):
-    db.scalar.return_value = NAME
-    assert repository.find_official_install("tenant", PACKAGE) == NAME
-    statement = db.scalar.call_args.args[0].compile(dialect=postgresql.dialect())
-    assert {"tenant", PACKAGE, "name", 1} <= set(statement.params.values())
-    db.execute.return_value = [(71, PACKAGE)]
-    assert repository.get_official_package_names("tenant", [71, 72]) == {71: PACKAGE}
+def test_custom_skill_cannot_claim_official_source(db):
+    with pytest.raises(AppException, match="official Skill installation"):
+        repository.create_skill({"name": NAME, "source": "official"}, "tenant")
+    db.add.assert_not_called()
+    db.query.return_value.filter.return_value.first.return_value = SkillInfo(
+        skill_id=71, skill_name="copy", source="custom",
+    )
+    with pytest.raises(AppException, match="official Skill installation"):
+        repository.update_skill_by_id(71, {"source": "official", "name": NAME}, "tenant")
+    db.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("provider", ["idata", "dify", "datamate"])
+def test_legacy_knowledge_form_uses_only_verified_local_tool(db, provider):
+    skill = {"name": f"search-{provider}_1", "source": "official", "tool_ids": [7]}
+    custom = {**skill, "source": "custom"}
+    db.execute.return_value.all.return_value = [(7, f"{provider}_search")]
+    repository._add_knowledge_tool_names(db, "tenant", [skill, custom])
+    assert skill["tool_name"] == f"{provider}_search"
+    assert "config_source" not in skill and "tool_name" not in custom
     statement = db.execute.call_args.args[0].compile(dialect=postgresql.dialect())
-    assert "tenant" in statement.params.values()
-    assert [71, 72] in statement.params.values()
+    assert "tenant" in statement.params.values() and "local" in statement.params.values()

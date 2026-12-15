@@ -19,7 +19,6 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend"), str(ROOT / "sdk")]
 
 from backend.http.server.exception_handlers import register_exception_handlers
-from contracts.constants import environment
 from infrastructure import agent_debug_access
 from infrastructure.rdb import account_access, agent_snapshot_records
 from management.api.agent import agent as agent_api
@@ -44,7 +43,6 @@ MODEL_TABLES = [AgentInfo, ToolInfo, ToolInstance, SkillInfo, SkillInstance, Ski
 
 @pytest.fixture
 def app_client(monkeypatch, tmp_path):
-    monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", f"{TENANT}/{PACKAGE}")
     engine = create_engine(os.environ["NEXENT_OFFICIAL_SKILL_TEST_DSN"])
     with engine.begin() as connection:
         # Requiring a new schema prevents this fixture from running against a configured Nexent database.
@@ -53,9 +51,8 @@ def app_client(monkeypatch, tmp_path):
         with engine.begin() as connection:
             for model in MODEL_TABLES:
                 model.__table__.create(connection)
-            connection.execute(text("ALTER TABLE nexent.ag_skill_info_t DROP COLUMN official_package"))
             connection.execute(text("ALTER TABLE nexent.ag_skill_instance_t DROP COLUMN uses_shared_tool_config"))
-            migration = ROOT / "deploy/sql/migrations/v2.9.1_001_official_skill_package.sql"
+            migration = ROOT / "deploy/sql/migrations/v2.9.2_001_skill_tool_binding.sql"
             connection.exec_driver_sql(migration.read_text(encoding="utf-8"))
 
         @contextmanager
@@ -111,8 +108,7 @@ def app_client(monkeypatch, tmp_path):
                 {"name": "max_results", "type": "integer", "default": 5, "optional": True},
                 {"name": "image_filter", "type": "boolean", "default": True, "optional": True},
             ])
-            custom = SkillInfo(skill_name=PACKAGE, tenant_id=TENANT, source="official", skill_content="Legacy unverified")
-            session.add_all([draft, tool, custom])
+            session.add_all([draft, tool])
 
         app = FastAPI()
         register_exception_handlers(app)
@@ -137,21 +133,18 @@ def _ok(response, status=200):
 @pytest.mark.stage("D2")
 def test_trusted_skill_and_tool_share_a_transactional_binding(app_client, monkeypatch):
     client, sessions, zip_content, tmp_path = app_client
-    assert _ok(client.post("/skills/install", json={"skill_names": [PACKAGE]}))["installed"] == [f"{PACKAGE}_1"]
+    assert _ok(client.post("/skills/install", json={"skill_names": [PACKAGE]}))["installed"] == [PACKAGE]
     with sessions() as session:
-        legacy = session.scalar(select(SkillInfo).where(SkillInfo.skill_name == PACKAGE))
-        official = session.scalar(select(SkillInfo).where(SkillInfo.skill_name == f"{PACKAGE}_1"))
-        assert legacy.official_package is None and legacy.skill_content == "Legacy unverified"
+        official = session.scalars(select(SkillInfo).where(SkillInfo.skill_name == PACKAGE)).one()
         skill_id = official.skill_id
-        old_digest = official.official_package["sha256"]
-        assert official.official_package["name"] == PACKAGE and len(old_digest) == 64
-    assert f'name: "{PACKAGE}_1"' in (tmp_path / "installed" / f"{PACKAGE}_1" / "SKILL.md").read_text()
+        assert official.source == "official"
+    assert (tmp_path / "installed" / PACKAGE / "SKILL.md").is_file()
 
     zip_content("Refreshed bundled content")
-    assert _ok(client.post("/skills/install", json={"skill_names": [PACKAGE]}))["installed"] == [f"{PACKAGE}_1"]
+    assert _ok(client.post("/skills/install", json={"skill_names": [PACKAGE]}))["installed"] == [PACKAGE]
     with sessions() as session:
-        refreshed_digest = session.get(SkillInfo, skill_id).official_package["sha256"]
-        assert refreshed_digest != old_digest
+        refreshed = session.get(SkillInfo, skill_id)
+        assert refreshed.skill_name == PACKAGE and "Refreshed bundled content" in refreshed.skill_content
 
     @contextmanager
     def fail_commit():
@@ -164,8 +157,8 @@ def test_trusted_skill_and_tool_share_a_transactional_binding(app_client, monkey
         context.setattr(service, "get_db_session", fail_commit)
         _ok(client.post("/skills/install", json={"skill_names": [PACKAGE]}), 500)
     with sessions() as session:
-        assert session.get(SkillInfo, skill_id).official_package["sha256"] == refreshed_digest
-    assert "Refreshed bundled content" in (tmp_path / "installed" / f"{PACKAGE}_1" / "SKILL.md").read_text()
+        assert "Refreshed bundled content" in session.get(SkillInfo, skill_id).skill_content
+    assert "Refreshed bundled content" in (tmp_path / "installed" / PACKAGE / "SKILL.md").read_text()
 
     query = {"skill_id": skill_id, "agent_id": 1}
     skill_request = {**query, "enabled": True}
@@ -194,16 +187,7 @@ def test_trusted_skill_and_tool_share_a_transactional_binding(app_client, monkey
     bound = save_skill({"tavily_api_key": "fixture-key", "max_results": 0})
     assert bound["config_values"]["max_results"] == 0 and bound["configured_fields"] == ["tavily_api_key"]
     assert "fixture-key" not in str(bound)
-    with monkeypatch.context() as rollout:
-        rollout.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", "another-tenant/*")
-        blocked_skill = _ok(client.post("/skills/instance/update", json={
-            **skill_request, "config_values": {"max_results": 4},
-        }), 400)
-        blocked_tool = _ok(client.post("/tool/update", json={
-            **tool_request, "params": {"max_results": 4},
-        }), 400)
-        assert blocked_skill["message"]["code"] == blocked_tool["message"]["code"] == "official_skill_rollout_disabled"
-        assert _ok(client.get("/skills/instance", params=query))["config_values"]["max_results"] == 0
+    assert _ok(client.get("/skills/instance", params=query))["config_values"]["max_results"] == 0
     with ThreadPoolExecutor(2) as workers:
         jobs = (workers.submit(save_tool, {"image_filter": False}), workers.submit(save_skill, {"max_results": 9}))
         for job in jobs:
@@ -226,22 +210,20 @@ def test_trusted_skill_and_tool_share_a_transactional_binding(app_client, monkey
         assert skill.uses_shared_tool_config and skill.config_values is None
         assert tool.enabled and tool.is_skill_dependency_only
         assert tool.params == {"tavily_api_key": "fixture-key", "image_filter": False}
-    with monkeypatch.context() as rollout:
-        rollout.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", "")
-        _ok(client.post("/skills/instance/update", json={**skill_request, "enabled": False}))
-        assert not _ok(client.post("/tool/search", json=tool_request))["enabled"]
-        save_tool({"max_results": 3})
-        assert _ok(client.post("/tool/search", json=tool_request))["params"]["max_results"] == 3
-        _ok(client.post("/tool/update", json={**tool_request, "enabled": False, "params": {}}))
+    _ok(client.post("/skills/instance/update", json={**skill_request, "enabled": False}))
+    assert not _ok(client.post("/tool/search", json=tool_request))["enabled"]
+    save_tool({"max_results": 3})
+    assert _ok(client.post("/tool/search", json=tool_request))["params"]["max_results"] == 3
+    _ok(client.post("/tool/update", json={**tool_request, "enabled": False, "params": {}}))
 
 
 @pytest.mark.case_id("SKILL-TOOL-CONFIG-D2-001")
 @pytest.mark.stage("D2")
 def test_bulk_skill_selection_auto_binds_and_merges_shared_fields(app_client, monkeypatch):
     client, sessions, _, _ = app_client
-    assert _ok(client.post("/skills/install", json={"skill_names": [PACKAGE]}))["installed"] == [f"{PACKAGE}_1"]
+    assert _ok(client.post("/skills/install", json={"skill_names": [PACKAGE]}))["installed"] == [PACKAGE]
     with sessions() as session:
-        skill_id = session.scalar(select(SkillInfo.skill_id).where(SkillInfo.skill_name == f"{PACKAGE}_1"))
+        skill_id = session.scalar(select(SkillInfo.skill_id).where(SkillInfo.skill_name == PACKAGE))
 
     def select_skill(fields):
         return client.post("/agent/update", json={
@@ -252,13 +234,6 @@ def test_bulk_skill_selection_auto_binds_and_merges_shared_fields(app_client, mo
     def reject_skill_write(*args, **kwargs):
         raise RuntimeError("Injected selection write failure")
 
-    with monkeypatch.context() as rollout:
-        rollout.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", f"{TENANT}/search-web-exa")
-        result = _ok(select_skill({"tavily_api_key": "fixture-selection-key"}), 400)
-        assert result["message"]["code"] == "official_skill_rollout_disabled"
-        with sessions() as session:
-            assert session.scalars(select(SkillInstance)).all() == []
-            assert session.scalars(select(ToolInstance)).all() == []
     _ok(select_skill({}), 400)
     with monkeypatch.context() as context:
         context.setattr(shared_tool, "create_or_update_skill_by_skill_info", reject_skill_write)
@@ -291,7 +266,7 @@ def test_manual_tool_selection_and_skill_share_fields_in_either_order(app_client
     client, sessions, _, _ = app_client
     _ok(client.post("/skills/install", json={"skill_names": [PACKAGE]}))
     with sessions() as session:
-        skill_id = session.scalar(select(SkillInfo.skill_id).where(SkillInfo.skill_name == f"{PACKAGE}_1"))
+        skill_id = session.scalar(select(SkillInfo.skill_id).where(SkillInfo.skill_name == PACKAGE))
     identity = {"agent_id": 1, "skill_id": skill_id}
     tool_identity = {"agent_id": 1, "tool_id": 70}
 
@@ -368,3 +343,17 @@ def test_bulk_save_rechecks_revoked_membership(app_client):
 
     _ok(save("revoked", {"max_results": 9}), 403)
     assert persisted_rows() == before
+
+
+@pytest.mark.case_id("SKILL-TOOL-CONFIG-D2-001")
+@pytest.mark.stage("D2")
+def test_custom_name_conflict_preserves_contents_and_skips_alias(app_client):
+    client, sessions, _, tmp_path = app_client
+    with sessions() as session:
+        session.add(SkillInfo(skill_name=PACKAGE, tenant_id=TENANT, source="custom", skill_content="Customer copy"))
+    response = client.post("/skills/install", json={"skill_names": [PACKAGE]})
+    assert response.status_code == 400, response.text
+    with sessions() as session:
+        skill = session.scalars(select(SkillInfo)).one()
+        assert (skill.source, skill.skill_content) == ("custom", "Customer copy")
+    assert not (tmp_path / "installed" / PACKAGE).exists()

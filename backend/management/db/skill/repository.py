@@ -7,9 +7,10 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import or_, select, text, update as sa_update
+from sqlalchemy import or_, select, update as sa_update
 from sqlalchemy.orm import defer
 
+from infrastructure.official_skill_packages import is_official_tool_skill
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, SKILL_DESCRIPTION_MAX_LENGTH
 from contracts.errors.codes import ErrorCode
@@ -390,8 +391,7 @@ def _to_dict(skill: SkillInfo, *, include_content: bool = True) -> Dict[str, Any
         "config_values": skill.config_values,
         "source": skill.source,
         "source_repository_id": skill.source_repository_id,
-        **({"config_source": "tool", "official_package_name": skill.official_package.get("name")}
-           if isinstance(getattr(skill, "official_package", None), dict) else {}),
+        **({"config_source": "tool"} if is_official_tool_skill(skill.source, skill.skill_name) else {}),
         "group_ids": convert_string_to_list(skill.group_ids),
         "ingroup_permission": skill.ingroup_permission,
         "created_by": skill.created_by,
@@ -408,6 +408,25 @@ def _normalize_skill_tags(tags: Any) -> List[str]:
     if isinstance(tags, str) and tags.strip():
         return [tags.strip()]
     return []
+
+
+def _add_knowledge_tool_names(session, tenant_id, skills):
+    """Identify legacy official forms by their actual local Tool, never by a name suffix."""
+    linked = [
+        skill for skill in skills if skill.get("source") == "official"
+        and skill.get("config_source") != "tool" and len(skill.get("tool_ids") or []) == 1
+    ]
+    if not linked:
+        return
+    names = dict(session.execute(select(ToolInfo.tool_id, ToolInfo.name).where(
+        ToolInfo.tool_id.in_({skill["tool_ids"][0] for skill in linked}),
+        ToolInfo.author == tenant_id, ToolInfo.delete_flag == "N",
+        ToolInfo.source == "local", ToolInfo.is_available.is_(True),
+        ToolInfo.name.in_(("idata_search", "dify_search", "datamate_search", "knowledge_base_search")),
+    )).all())
+    for skill in linked:
+        if name := names.get(skill["tool_ids"][0]):
+            skill["tool_name"] = name
 
 
 def list_skills(
@@ -439,6 +458,7 @@ def list_skills(
             if include_tool_ids:
                 result["tool_ids"] = tool_ids.get(s.skill_id, [])
             results.append(result)
+        _add_knowledge_tool_names(session, tenant_id, results)
         return results
 
 
@@ -547,6 +567,7 @@ def get_skill_by_id(skill_id: int, tenant_id: str) -> Optional[Dict[str, Any]]:
         if skill:
             result = _to_dict(skill)
             result["tool_ids"] = _get_tool_ids(session, skill.skill_id)
+            _add_knowledge_tool_names(session, tenant_id, [result])
             return result
         return None
 
@@ -584,7 +605,7 @@ def list_global_official_skills() -> List[Dict[str, Any]]:
         return [_to_dict(s) for s in skills]
 
 
-def create_skill(skill_data: Dict[str, Any], tenant_id: str, *, official_package=None, db_session=None) -> Dict[str, Any]:
+def create_skill(skill_data: Dict[str, Any], tenant_id: str, *, from_bundle=False, db_session=None) -> Dict[str, Any]:
     """Create a new skill for a tenant.
 
     Args:
@@ -592,11 +613,9 @@ def create_skill(skill_data: Dict[str, Any], tenant_id: str, *, official_package
         tenant_id: Tenant ID for the skill
     """
     with get_db_session(db_session) if db_session is not None else get_db_session() as session:
-        if official_package is not None:
-            package_name = official_package["name"]
-            lock_official_package(session, tenant_id, package_name)
-            if official_install_ids(session, tenant_id, package_name):
-                raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "This official Skill is already installed")
+        name = skill_data["name"]
+        if is_official_tool_skill(skill_data.get("source"), name) and not from_bundle:
+            raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Use the official Skill installation endpoint")
         _raise_if_skill_limit_reached(session, tenant_id)
 
         skill = SkillInfo(
@@ -607,8 +626,7 @@ def create_skill(skill_data: Dict[str, Any], tenant_id: str, *, official_package
             skill_content=skill_data.get("content", ""),
             config_schemas=_params_value_for_db(skill_data.get("config_schemas")),
             config_values=_params_value_for_db(skill_data.get("config_values")),
-            source=skill_data.get("source", "custom"),
-            official_package=official_package,
+            source=skill_data.get("source") or "custom",
             source_repository_id=skill_data.get("source_repository_id"),
             group_ids=(
                 convert_list_to_string(skill_data.get("group_ids"))
@@ -654,7 +672,7 @@ def update_skill(
     skill_data: Dict[str, Any],
     tenant_id: str,
     updated_by: Optional[str] = None,
-    *, official_package=None, db_session=None,
+    *, from_bundle=False, db_session=None,
 ) -> Dict[str, Any]:
     """Update an existing skill for a tenant.
 
@@ -689,21 +707,20 @@ def update_skill(
 
         skill_id = skill.skill_id
         row_values = _build_skill_update_values(skill_data, updated_by)
-        if official_package is None:
+        if not from_bundle:
             _require_skill_content_editable(skill)
+            if is_official_tool_skill(skill_data.get("source"), skill_name):
+                raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Use the official Skill installation endpoint")
         else:
-            installed = getattr(skill, "official_package", None)
-            if not isinstance(installed, dict) or installed.get("name") != official_package["name"]:
-                raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Official Skill installation identity changed")
-            if skill_data["tool_ids"] != _get_tool_ids(session, skill_id) and session.scalar(
+            if not is_official_tool_skill(skill.source, skill.skill_name):
+                raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Cannot replace a custom Skill")
+            if set(skill_data["tool_ids"]) != set(_get_tool_ids(session, skill_id)) and session.scalar(
                 select(SkillInstance.skill_id).where(
                     SkillInstance.skill_id == skill_id, SkillInstance.uses_shared_tool_config.is_(True),
                     SkillInstance.delete_flag != "Y",
                 ).limit(1)
             ) is not None:
                 raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "An Agent version still uses this Skill dependency")
-            row_values["official_package"] = official_package
-
 
         session.execute(
             sa_update(SkillInfo)
@@ -766,6 +783,10 @@ def update_skill_by_id(
             raise ValueError(f"Skill not found: {skill_id}")
 
         _require_skill_content_editable(skill)
+        if is_official_tool_skill(
+            skill_data.get("source", skill.source), str(skill_data.get("name", skill.skill_name)).strip(),
+        ):
+            raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Use the official Skill installation endpoint")
         row_values = _build_skill_update_values(skill_data, updated_by)
 
         if "name" in skill_data:
@@ -872,44 +893,9 @@ def get_tool_names_by_ids(session, tool_ids: List[int]) -> List[str]:
     return [t.name for t in tools]
 
 
-def find_official_install(tenant_id: str, package_name: str) -> Optional[str]:
-    """Find the trusted installation, including a numbered alias."""
-    with get_db_session() as session:
-        return session.scalar(select(SkillInfo.skill_name).where(
-            SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag != "Y",
-            SkillInfo.official_package["name"].astext == package_name,
-        ).order_by(SkillInfo.skill_id).limit(1))
-
-
-def get_official_package_names(tenant_id: str, skill_ids: list[int]) -> dict[int, str]:
-    """Read the canonical package names for visible Skill IDs inside their tenant."""
-    package_name = SkillInfo.official_package["name"].astext
-    with get_db_session() as session:
-        rows = session.execute(select(SkillInfo.skill_id, package_name).where(
-            SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag == "N",
-            SkillInfo.skill_id.in_(skill_ids), package_name.is_not(None),
-        ))
-        return {skill_id: name for skill_id, name in rows}
-
-
 def _require_skill_content_editable(skill: SkillInfo) -> None:
-    if isinstance(getattr(skill, "official_package", None), dict):
+    if is_official_tool_skill(skill.source, skill.skill_name):
         raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Copy the official Skill before editing it")
-
-
-def lock_official_package(session, tenant_id: str, package_name: str) -> None:
-    """Serialize operations that can create a trusted identity for one tenant package."""
-    session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-        {"key": json.dumps(["official-skill-package", tenant_id, package_name])},
-    )
-
-
-def official_install_ids(session, tenant_id: str, package_name: str) -> list[int]:
-    return list(session.scalars(select(SkillInfo.skill_id).where(
-        SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag != "Y",
-        SkillInfo.official_package["name"].astext == package_name,
-    ).order_by(SkillInfo.skill_id).limit(2)))
 
 
 def find_available_local_tool_ids(
@@ -1045,7 +1031,7 @@ def upsert_scanned_skills(skills: List[Dict[str, Any]], user_id: str, tenant_id:
 
             if skill_name in existing_dict:
                 existing = existing_dict[skill_name]
-                if isinstance(getattr(existing, "official_package", None), dict):
+                if is_official_tool_skill(existing.source, existing.skill_name):
                     continue
                 # Unconditionally overwrite all fields on every scan (same as tools)
                 existing.skill_description = _normalize_skill_description(skill_data.get("description", ""))

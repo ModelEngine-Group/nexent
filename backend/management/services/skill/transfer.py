@@ -8,7 +8,7 @@ import os
 from typing import Any, Dict, List, Optional, Tuple
 
 import aiofiles
-from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from contracts.errors.codes import ErrorCode
 from contracts.constants.environment import OFFICIAL_SKILLS_ZIP_PATH
 from contracts.errors.exceptions import AppException
 from infrastructure.official_skill_packages import OFFICIAL_TOOL_PACKAGES, read_official_declaration
@@ -68,7 +68,7 @@ async def update_skill_list(tenant_id: str, user_id: str):
     skills_to_upsert = []
     for skill_info in scanned_skills:
         skill_name = skill_info.get("name")
-        if not skill_name:
+        if not skill_name or skill_name in OFFICIAL_TOOL_PACKAGES:
             continue
 
         skill_data = {
@@ -202,8 +202,6 @@ def install_skills_from_zip_for_tenant(
     tenant_id: str,
     user_id: Optional[str] = None,
     locale: Optional[str] = None,
-    *,
-    restore_platform_files: bool = False,
 ) -> List[str]:
     """Install official skills into a new tenant by reading ZIP files from OFFICIAL_SKILLS_ZIP_PATH.
 
@@ -286,40 +284,35 @@ def install_skills_from_zip_for_tenant(
             continue
         official_name, zip_path = zip_resource
         validation = (
-            {"official_package_name": official_name}
+            {"bundle_name": official_name}
             if official_name in OFFICIAL_TOOL_PACKAGES
             else {}
         )
 
         try:
-            trusted_name = skill_db.find_official_install(tenant_id, official_name) if validation else None
             existing = skill_db.get_skill_by_name(official_name, tenant_id)
             with open(zip_path, "rb") as f:
                 zip_content = f.read()
 
-            if trusted_name:
-                service.update_skill_from_file(
-                    skill_name=trusted_name, file_content=zip_content, file_type="zip",
-                    tenant_id=tenant_id, user_id=None, **validation,
-                )
-                installed.append(trusted_name)
-                continue
-
-            restore_legacy = restore_platform_files and tenant_id == ASSET_OWNER_TENANT_ID
-            if (not validation or restore_legacy) and existing and existing.get("source") == "official":
-                # System bootstrap may restore files for existing published bindings without upgrading their provenance.
+            if existing and existing.get("source") == "official":
                 service.update_skill_from_file(
                     skill_name=official_name,
                     file_content=zip_content,
                     file_type="zip",
                     tenant_id=tenant_id,
                     user_id=None,
+                    **validation,
                 )
                 logger.info(
                     f"Refreshed official skill '{official_name}' for tenant {tenant_id}"
                 )
                 installed.append(official_name)
                 continue
+            if existing and validation:
+                raise AppException(
+                    ErrorCode.COMMON_VALIDATION_ERROR,
+                    f"A custom Skill named '{official_name}' already exists. Rename it before installing the official Skill.",
+                )
             if existing:
                 logger.info(
                     f"Skill '{official_name}' already exists for tenant {tenant_id} "
@@ -334,10 +327,7 @@ def install_skills_from_zip_for_tenant(
                         candidate,
                         tenant_id,
                     )
-                    if (
-                        not candidate_existing
-                        or (not validation and candidate_existing.get("source") == "official")
-                    ):
+                    if not candidate_existing or candidate_existing.get("source") == "official":
                         alias_name = candidate
                         alias_existing = candidate_existing
                         break
@@ -440,17 +430,17 @@ def get_official_skills_with_status(
         has_resources = True
 
         if tenant_id:
-            installed_name = (
-                skill_db_module.find_official_install(tenant_id, skill_name)
-                if skill_name in OFFICIAL_TOOL_PACKAGES else skill_name
-            )
-            existing = skill_db_module.get_skill_by_name(installed_name, tenant_id) if installed_name else None
-            if existing:
+            existing = skill_db_module.get_skill_by_name(skill_name, tenant_id)
+            if (existing and skill_name in OFFICIAL_TOOL_PACKAGES and existing.get("source") != "official"
+                    and include_dependency):
+                # The installer will reject this name. Keep its Local Tool available in NL2Agent.
+                continue
+            if existing and (skill_name not in OFFICIAL_TOOL_PACKAGES or existing.get("source") == "official"):
                 skill_id = existing.get("skill_id")
                 is_installed = True
                 skill_manager = get_skill_manager()
                 skill_dir = os.path.join(
-                    skill_manager.resolve_tenant_dir(tenant_id=tenant_id), installed_name
+                    skill_manager.resolve_tenant_dir(tenant_id=tenant_id), skill_name
                 )
                 has_resources = os.path.isdir(skill_dir)
 

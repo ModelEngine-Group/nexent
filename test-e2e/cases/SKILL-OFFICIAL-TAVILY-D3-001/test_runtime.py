@@ -12,8 +12,6 @@ import requests
 from sqlalchemy import select
 from tavily import TavilyClient
 
-from contracts.constants import environment
-from contracts.errors.exceptions import ResourceBindingError
 from contracts.tool import ToolInstanceInfoRequest
 from infrastructure.rdb.mcp_execution_records import ToolInfo, ToolInstance
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
@@ -149,11 +147,11 @@ def test_tavily_runtime(monkeypatch, tmp_path, core, record_property):
             db.scalar(select(ToolInstance).where(ToolInstance.tool_id == tool_id,
                                                  ToolInstance.agent_id == agent)).enabled = False
         installed, = transfer.install_skills_from_zip_for_tenant([PACKAGE], tenant, owner)
-        assert installed != PACKAGE
+        assert installed == PACKAGE
         with runtime.storage["sessions"]() as db:
             row = db.scalar(select(SkillInfo).where(SkillInfo.tenant_id == tenant, SkillInfo.skill_name == installed))
-            assert row.official_package["name"] == PACKAGE
-            skill_id = row.skill_id
+            assert row.skill_name == PACKAGE and row.source == "official"
+            assert row.skill_id == skill_id
             relation, = db.scalars(select(SkillToolRelation).where(SkillToolRelation.skill_id == skill_id))
             assert relation.tool_id == tool_id
         save_official_skill(runtime, skill_id, {"tavily_api_key": FIXTURE_KEY, "max_results": 7, "image_filter": False})
@@ -180,10 +178,6 @@ def test_tavily_runtime(monkeypatch, tmp_path, core, record_property):
 
         version = publish_official_agent(runtime)
         save_official_skill(runtime, skill_id, {"max_results": 2})
-        monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", "")
-        monkeypatch.setattr(environment, "OFFICIAL_SKILL_RECOMMENDATION_SCOPE", "")
-        with pytest.raises(ResourceBindingError, match="official_skill_rollout_disabled"):
-            save_official_skill(runtime, skill_id, {"max_results": 5})
         temporary = {"mode": "generic_chat", "skill_mounts": [{"skill_id": skill_id, "config_values": {
             "tavily_api_key": FIXTURE_KEY, "max_results": 3, "image_filter": False,
         }}]}

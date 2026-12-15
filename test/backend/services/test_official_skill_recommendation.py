@@ -4,12 +4,10 @@
 
 import pytest
 
-from contracts.constants import environment
 from contracts.nl2agent_resource_tools import ResourceCandidate, ResourceRequirement
 from infrastructure.nl2agent_binding_facts import verified_binding_facts
 from infrastructure.nl2agent_catalog import build_creator_catalog, recommendation_catalogs
 from infrastructure.nl2agent_installable_catalog import project_installable_catalog
-from infrastructure.official_skill_rollout import shared_write_enabled
 from infrastructure.resource_denylist import ToolDenylist
 from management.services.agent import nl2agent
 from management.services.configuration import resource_denylist
@@ -24,8 +22,7 @@ TOOL = {
     "inputs": {"query": {"type": "string"}},
 }
 OFFICIAL = {
-    "skill_id": 15, "name": "search-web-tavily_1", "source": "official",
-    "official_package": {"name": "search-web-tavily", "sha256": "a" * 64},
+    "skill_id": 15, "name": "search-web-tavily", "source": "official",
     "official_manifest_available": True, "tool_ids": [7],
 }
 ARCHIVE = {
@@ -33,13 +30,6 @@ ARCHIVE = {
     "name": "search-web-tavily", "declared_tool_name": "tavily_search",
 }
 TENANT = "fixture-tenant"
-
-
-@pytest.fixture(autouse=True)
-def opted_in(monkeypatch):
-    scope = f"{TENANT}/search-web-tavily"
-    monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", scope)
-    monkeypatch.setattr(environment, "OFFICIAL_SKILL_RECOMMENDATION_SCOPE", scope)
 
 
 def project(tools, skills):
@@ -51,10 +41,11 @@ def refs(rows):
 
 
 @pytest.mark.parametrize("invalid", [
-    {"official_package": None}, {"official_manifest_available": False}, {"tool_ids": [7, 8]}, {"tool_ids": []},
+    {"source": "custom"}, {"name": "search-web-tavily_1"}, {"official_manifest_available": False},
+    {"tool_ids": [7, 8]}, {"tool_ids": []},
 ])
 def test_unverified_or_unavailable_skill_never_suppresses_local_tool(invalid):
-    offered, _ = recommendation_catalogs(project([TOOL], [{**OFFICIAL, **invalid}]), [], tenant_id=TENANT)
+    offered, _ = recommendation_catalogs(project([TOOL], [{**OFFICIAL, **invalid}]), [])
     assert "tool:7" in refs(offered)
     assert all(row.get("paired_tool_ref") is None for row in offered)
 
@@ -63,12 +54,12 @@ def test_installable_candidate_uses_unique_available_local_tool():
     other_local = {**TOOL, "tool_id": 8, "name": "independent_search"}
     mcp = {**TOOL, "tool_id": 9, "source": "mcp", "usage": "fixture"}
     installed = build_creator_catalog([TOOL, other_local, mcp], [], {"fixture"}, policy=None, enable_aidp=False)
-    preferred, installable = recommendation_catalogs(installed, [ARCHIVE], tenant_id=TENANT)
+    preferred, installable = recommendation_catalogs(installed, [ARCHIVE])
     assert refs(preferred) == {"tool:8", "tool:9"}
     assert refs(installable) == {ARCHIVE["candidate_ref"]}
     assert "tavily_search" in installable[0]["names"]
     duplicate = project([TOOL, {**TOOL, "tool_id": 10}], [])
-    preferred, installable = recommendation_catalogs(duplicate, [ARCHIVE], tenant_id=TENANT)
+    preferred, installable = recommendation_catalogs(duplicate, [ARCHIVE])
     assert refs(preferred) == {"tool:7", "tool:10"}
     assert installable == []
 
@@ -79,7 +70,7 @@ def test_binding_readiness_follows_the_paired_tool_and_keeps_independent_facts()
     saved_skill = {"skill_id": 15, "uses_shared_tool_config": True, "config_values": {}}
     independent = verified_binding_facts(catalog, [saved_tool], [])
     assert [item["resource_type"] for item in independent] == ["tool"]
-    preferred, _ = recommendation_catalogs(catalog, [ARCHIVE], tenant_id=TENANT, ready_refs={"tool:7"})
+    preferred, _ = recommendation_catalogs(catalog, [ARCHIVE], ready_refs={"tool:7"})
     assert refs(preferred) == {"tool:7"}
     bound = verified_binding_facts(catalog, [saved_tool], [saved_skill])
     assert [item["resource_type"] for item in bound] == ["skill"]
@@ -90,55 +81,24 @@ def test_binding_readiness_follows_the_paired_tool_and_keeps_independent_facts()
     assert verified_binding_facts(catalog, [], [{**saved_skill, "config_values": saved_tool["params"]}]) == []
 
 
-def test_recommendation_rollout_keeps_local_tools_and_uses_the_trusted_package_name(monkeypatch):
-    installed = project([TOOL], [OFFICIAL])
-    preferred, _ = recommendation_catalogs(installed, [], tenant_id=TENANT)
-    assert refs(preferred) == {"skill:15"}
-    foreign, archives = recommendation_catalogs(installed, [ARCHIVE], tenant_id="elsewhere")
-    assert refs(foreign) == {"tool:7"} and archives == []
-
-    monkeypatch.setattr(environment, "OFFICIAL_SKILL_RECOMMENDATION_SCOPE", f"{TENANT}/search-web-exa")
-    visible, archives = recommendation_catalogs(installed, [], tenant_id=TENANT)
-    assert refs(visible) == {"skill:15", "tool:7"} and archives == []
-    without_install, archives = recommendation_catalogs(project([TOOL], []), [ARCHIVE], tenant_id=TENANT)
-    assert refs(without_install) == {"tool:7"} and refs(archives) == {ARCHIVE["candidate_ref"]}
-
-
-@pytest.mark.parametrize(("scope", "tenant", "package", "allowed"), [
-    ("", TENANT, "search-web-tavily", False),
-    ("another-tenant/*, fixture-tenant/search-web-tavily", TENANT, "search-web-tavily", True),
-    ("fixture-tenant/*", TENANT, "search-web-exa", True),
-    ("fixture-tenant/search-web-tavily", TENANT, "search-web-tavily_1", False),
-    ("*,another-tenant/*", TENANT, "search-web-tavily", False),
-    ("*", "all-other-tenants", "search-web-tavily", True),
-    ("*", "", "search-web-tavily", False),
-    ("*", TENANT, None, False),
-])
-def test_shared_write_rollout_requires_an_explicit_tenant_and_canonical_package(monkeypatch, scope, tenant, package, allowed):
-    monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", scope)
-    assert shared_write_enabled(tenant, package) is allowed
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("manifest_exists", [False, True])
-async def test_nl2agent_uses_verified_alias_to_replace_only_a_duplicate_tool(mocker, tmp_path, manifest_exists):
+async def test_nl2agent_uses_exact_official_name_to_replace_only_a_duplicate_tool(mocker, tmp_path, manifest_exists):
     mocker.patch.object(configuration, "list_all_tools", return_value=[TOOL, {**TOOL, "tool_id": 8, "name": "exa_search"}])
     service = mocker.patch.object(skill_service, "SkillService").return_value
     service._local_skills_dir.return_value = str(tmp_path)
     service.list_visible_skills.return_value = [{
-        "name": OFFICIAL["name"], "tool_ids": [7], "config_source": "tool", "skill_id": 15,
+        "name": OFFICIAL["name"], "source": "official", "tool_ids": [7], "config_source": "tool", "skill_id": 15,
     }]
     policy = ToolDenylist(frozenset(), frozenset())
     mocker.patch.object(resource_denylist, "load_tool_denylist", return_value=policy)
-    package_names = mocker.patch.object(nl2agent, "get_official_package_names", return_value={15: "search-web-tavily"})
     if manifest_exists:
         installed = tmp_path / OFFICIAL["name"]
         installed.mkdir()
         (installed / "SKILL.md").write_text("guide", encoding="utf-8")
     offered = await nl2agent._load_installed_resource_catalog(tenant_id=TENANT, user_id="editor")
-    preferred, _ = recommendation_catalogs(offered, [], tenant_id=TENANT)
+    preferred, _ = recommendation_catalogs(offered, [])
     assert refs(preferred) == {"skill:15" if manifest_exists else "tool:7", "tool:8"}
-    package_names.assert_called_once_with(TENANT, [15])
 
 
 @pytest.mark.asyncio

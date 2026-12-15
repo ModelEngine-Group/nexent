@@ -2,32 +2,26 @@
 
 """Exercise the operator CLI and shared draft edit against disposable PostgreSQL."""
 
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import time
 from uuid import uuid4
-from zipfile import ZipFile
 
 import pytest
 from sqlalchemy import URL, create_engine, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
-from contracts.constants import environment
-from contracts.errors.exceptions import AppException, ResourceBindingError
+from contracts.errors.exceptions import ResourceBindingError
 from contracts.tool import ToolInstanceInfoRequest
 from infrastructure.rdb.client import db_client
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.tenant_config_record import TenantConfig
 from infrastructure.system_configuration.models import RESOURCE_DENYLIST_KEY, SystemConfiguration
 from management.db.models import AgentInfo, SkillInfo, SkillInstance, SkillToolRelation, ToolInfo, ToolInstance
-from management.db.skill.repository import create_skill
 from management.services.skill.shared_tool import save_scoped_tool, validate_publication
-from nexent.skills.skill_loader import SkillLoader
 
 ROOT = Path(__file__).resolve().parents[3]
 CLI = ROOT / "backend/scripts/migrate_official_skill_drafts.py"
@@ -45,9 +39,6 @@ def docker(*args):
 
 @pytest.fixture
 def postgres(monkeypatch, tmp_path):
-    scope = f"{TENANT}/{PACKAGE}"
-    monkeypatch.setenv("OFFICIAL_SKILL_SHARED_WRITE_SCOPE", scope)
-    monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", scope)
     name = "nexent-skill-draft-d5-" + uuid4().hex[:12]
     docker("run", "--detach", "--name", name, "--publish", "127.0.0.1::5432",
            "-e", "POSTGRES_PASSWORD=" + SECRET, "postgres:15-alpine")
@@ -74,21 +65,20 @@ def postgres(monkeypatch, tmp_path):
             for model in (AgentInfo, ToolInfo, ToolInstance, SkillInfo, SkillInstance, SkillToolRelation,
                           TenantConfig, SystemConfiguration):
                 model.__table__.create(db)
-            db.execute(text("ALTER TABLE nexent.ag_skill_info_t DROP COLUMN official_package"))
+            db.execute(text("ALTER TABLE nexent.ag_tool_instance_t DROP COLUMN is_skill_dependency_only"))
             db.execute(text("ALTER TABLE nexent.ag_skill_instance_t DROP COLUMN uses_shared_tool_config"))
             db.execute(text("ALTER TABLE nexent.ag_skill_instance_t DROP COLUMN selected_tool_ids"))
-            for pattern in ("*_official_skill_package.sql", "*_official_skill_selected_tools.sql"):
-                migration, = (ROOT / "deploy/sql/migrations").glob(pattern)
-                ddl = migration.read_text(encoding="utf-8")
-                db.exec_driver_sql(ddl)
-                db.exec_driver_sql(ddl)
+            migration = ROOT / "deploy/sql/migrations/v2.9.2_001_skill_tool_binding.sql"
+            ddl = migration.read_text(encoding="utf-8")
+            db.exec_driver_sql(ddl)
+            db.exec_driver_sql(ddl)
             assert db.execute(text(
                 "SELECT udt_name, is_nullable FROM information_schema.columns "
                 "WHERE table_schema='nexent' AND table_name='ag_skill_instance_t' AND column_name='selected_tool_ids'"
             )).one() == ("_int4", "YES")
             assert db.execute(text("SELECT count(*) FROM information_schema.columns "
                                    "WHERE table_schema='nexent' AND column_name IN "
-                                   "('official_package','uses_shared_tool_config')")).scalar_one() == 2
+                                   "('is_skill_dependency_only','uses_shared_tool_config')")).scalar_one() == 2
 
         def command(*flags, expect=0, read_only=False):
             env = {**os.environ, "POSTGRES_HOST": "127.0.0.1", "POSTGRES_PORT": str(port), "POSTGRES_DB": "postgres",
@@ -124,9 +114,8 @@ def tool_definition(tool_id, tenant):
 
 
 def skill_definition(skill_id, tenant, *, name=PACKAGE, tool_id=70, verified=True):
-    digest = {"name": PACKAGE, "sha256": "1" * 64} if verified else None
     return [
-        SkillInfo(skill_id=skill_id, tenant_id=tenant, skill_name=name, source="official", official_package=digest),
+        SkillInfo(skill_id=skill_id, tenant_id=tenant, skill_name=name, source="official" if verified else "custom"),
         SkillToolRelation(skill_id=skill_id, tool_id=tool_id),
     ]
 
@@ -208,18 +197,11 @@ def test_migration_and_compatibility_rollback(postgres, monkeypatch):
     assert preview[3]["status"] == "would_migrate"
     assert preview[4]["fields"] == ["tavily_api_key"]
     assert preview[5]["reason"] == "duplicate_resource_binding"
-    assert preview[6]["reason"] == "unverified_official_skill"
+    assert 6 not in preview
     assert preview[8]["status"] == "skill_disabled"
-    assert preview[10]["reason"] == "official_skill_dependency_unavailable"
-    assert preview[11]["reason"] == "resource_blocked"
+    assert 10 not in preview and 11 not in preview
     assert 7 not in preview and 9 not in preview
     assert snapshot(engine) == before
-
-    with monkeypatch.context() as rollout:
-        rollout.setenv("OFFICIAL_SKILL_SHARED_WRITE_SCOPE", f"{OTHER}/*")
-        denied = {row["agent_id"]: row for row in command("--apply", "--actor", "migration-fixture", expect=1)["rows"]}
-        assert denied[1]["reason"] == "official_skill_rollout_disabled"
-        assert snapshot(engine) == before
 
     applied = command("--apply", "--actor", "migration-fixture", expect=1)
     assert {row["agent_id"] for row in applied["rows"] if row["status"] == "migrated"} == {1, 2, 3}
@@ -247,10 +229,7 @@ def test_migration_and_compatibility_rollback(postgres, monkeypatch):
                                            params={"max_results": 15, "tavily_api_key": SECRET + "-rotated"}),
                      TENANT, "later-editor")
     edited = snapshot(engine)
-    monkeypatch.setenv("OFFICIAL_SKILL_SHARED_WRITE_SCOPE", "")
-    monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", "")
-    with pytest.raises(ResourceBindingError, match="official_skill_rollout_disabled"):
-        publication_guard(engine, 1)
+    publication_guard(engine, 1)
     rollback_preview = command("--rollback", read_only=True)
     assert len(rollback_preview["rows"]) == 3
     assert all(row["status"] == "would_restore" for row in rollback_preview["rows"])
@@ -297,137 +276,24 @@ def test_failed_draft_rolls_back_and_allows_retry(postgres):
     assert [row["status"] for row in retried["rows"]] == ["migrated", "already_shared"]
 
 
-def legacy_definition(root, skill_id, name, *, tenant=TENANT, source="official", changed_file=False, changed_db=False):
-    directory = root / tenant / name
-    with ZipFile(ARCHIVES / f"{PACKAGE}.zip") as archive:
-        for entry in archive.infolist():
-            if entry.is_dir():
-                continue
-            relative = entry.filename.removeprefix(f"{PACKAGE}/")
-            path = directory / relative
-            path.parent.mkdir(parents=True, exist_ok=True)
-            content = archive.read(entry)
-            if relative == "SKILL.md" and name != PACKAGE:
-                content = re.sub(rb"(?m)^name:[^\r\n]+", f'name: "{name}"'.encode("utf-8"), content, count=1)
-            path.write_bytes(content)
-    manifest = SkillLoader.parse((directory / "SKILL.md").read_text(encoding="utf-8"))
-    if changed_file:
-        (directory / "local-notes.txt").write_text("legacy customization", encoding="utf-8")
-    return SkillInfo(
-        skill_id=skill_id, tenant_id=tenant, skill_name=name, source=source, skill_tags=manifest.get("tags"),
-        skill_description=manifest["description"], skill_content="changed" if changed_db else manifest["content"],
-    )
-
-
-def provenance_snapshot(engine):
-    with Session(engine) as db:
-        return (
-            [as_dict(row) for row in db.scalars(select(SkillInfo).order_by(SkillInfo.skill_id))],
-            [as_dict(row) for row in db.scalars(select(SkillToolRelation).order_by(SkillToolRelation.rel_id))],
-        )
-
-
-def test_historical_provenance_requires_reviewed_exact_bundle(postgres, tmp_path):
-    engine, command = postgres
-    root = tmp_path / "skills"
-    with Session(engine) as db, db.begin():
-        db.add_all([tool_definition(70, TENANT), tool_definition(71, OTHER)])
-        db.add(legacy_definition(root, 60, PACKAGE, source="custom"))
-        db.add(legacy_definition(root, 61, f"{PACKAGE}_1"))
-        db.add(legacy_definition(root, 62, f"{PACKAGE}_2", changed_file=True))
-        db.add(legacy_definition(root, 63, f"{PACKAGE}_3"))
-        db.add(legacy_definition(root, 64, f"{PACKAGE}_4"))
-        db.add(legacy_definition(root, 65, f"{PACKAGE}_5", changed_db=True))
-        db.add(legacy_definition(root, 66, f"{PACKAGE}_6"))
-        db.add(legacy_definition(root, 67, PACKAGE, tenant=OTHER))
-        db.add_all([
-            SkillToolRelation(skill_id=63, tool_id=70), SkillToolRelation(skill_id=63, tool_id=70),
-            SkillToolRelation(skill_id=64, tool_id=71), SkillToolRelation(skill_id=66, tool_id=70),
-        ])
-        db.add(SkillInstance(skill_id=64, agent_id=4, version_no=2, enabled=True, tenant_id=TENANT))
-        db.add(AgentInfo(agent_id=4, version_no=2, tenant_id=TENANT, created_by="owner"))
-
-    baseline = provenance_snapshot(engine)
-    bindings = snapshot(engine)
-    installed_files = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
-    report = command("--repair-provenance", expect=1, read_only=True)
-    rows = {row["skill_id"]: row for row in report["rows"]}
-    assert rows[60]["reason"] == "legacy_skill_not_official"
-    assert rows[61]["status"] == "would_verify" and rows[61]["repair_relation"] and rows[61]["tool_id"] == 70
-    assert rows[62]["reason"] == "installed_skill_content_mismatch"
-    assert rows[63]["reason"] == "duplicate_skill_relation"
-    assert rows[64]["reason"] == "existing_agent_version_requires_relation_review"
-    assert rows[65]["reason"] == "stored_skill_guide_mismatch"
-    assert rows[66]["status"] == "would_verify" and not rows[66]["repair_relation"]
-    assert 67 not in rows
-    assert "reviewed --skill-id" in command("--repair-provenance", "--apply", "--actor", "reviewer", expect=2)
-    assert provenance_snapshot(engine) == baseline
-
-    for key in (60, 62, 63, 64, 65, 67):
-        refused, = command("--repair-provenance", "--apply", "--skill-id", str(key), "--actor", "reviewer",
-                           expect=1)["rows"]
-        assert refused["status"] == "blocked"
-    assert provenance_snapshot(engine) == baseline
-
-    with engine.begin() as db:
-        db.execute(text("""
-            CREATE FUNCTION nexent.reject_fixture_provenance() RETURNS trigger LANGUAGE plpgsql AS $$
-            BEGIN
-                RAISE EXCEPTION 'fixture rejects provenance write';
-            END;
-            $$;
-            CREATE TRIGGER reject_fixture_provenance BEFORE UPDATE ON nexent.ag_skill_info_t
-              FOR EACH ROW EXECUTE FUNCTION nexent.reject_fixture_provenance();
-        """))
-    flags = ("--repair-provenance", "--apply", "--skill-id", "61", "--actor", "reviewer")
-    failed, = command(*flags, expect=1)["rows"]
-    assert failed["reason"] == "database_error"
-    assert provenance_snapshot(engine) == baseline
-    with engine.begin() as db:
-        db.execute(text("DROP TRIGGER reject_fixture_provenance ON nexent.ag_skill_info_t"))
-    repaired, = command(*flags)["rows"]
-    assert repaired["status"] == "verified" and repaired["sha256"] == rows[61]["sha256"]
-    after_skills, after_relations = provenance_snapshot(engine)
-    before_skills, before_relations = baseline
-    adopted, = [row for row in after_skills if row["skill_id"] == 61]
-    assert adopted["skill_name"] == f"{PACKAGE}_1"
-    assert adopted["official_package"] == {"name": PACKAGE, "sha256": rows[61]["sha256"]}
-    assert adopted["updated_by"] == "reviewer"
-    assert [row for row in after_skills if row["skill_id"] != 61] == [row for row in before_skills if row["skill_id"] != 61]
-    assert [row for row in after_relations if row["skill_id"] != 61] == before_relations
-    assert [row["tool_id"] for row in after_relations if row["skill_id"] == 61] == [70]
-    skipped, = command("--repair-provenance", "--apply", "--skill-id", "66", "--actor", "reviewer",
-                       expect=1)["rows"]
-    assert skipped["reason"] == "official_package_already_claimed"
-    repeated, = command(*flags)["rows"]
-    assert repeated["status"] == "already_verified"
-    assert provenance_snapshot(engine) == (after_skills, after_relations)
-    assert snapshot(engine) == bindings
-    assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == installed_files
-
-
-def test_competing_adoptions_leave_one_official_installation(postgres, tmp_path):
+@pytest.mark.parametrize("state,reason", [
+    ("custom", None), ("numbered", None), ("foreign", "official_skill_dependency_unavailable"),
+    ("blocked", "resource_blocked"),
+])
+def test_canonical_skill_eligibility(postgres, state, reason):
     engine, command = postgres
     with Session(engine) as db, db.begin():
-        db.add(tool_definition(70, TENANT))
-        for key, suffix in ((61, 1), (62, 2)):
-            db.add(legacy_definition(tmp_path / "skills", key, f"{PACKAGE}_{suffix}"))
-
-    def adopt(key):
-        return command("--repair-provenance", "--apply", "--skill-id", str(key), "--actor", "reviewer",
-                       expect=(0, 1))["rows"][0]
-
-    with ThreadPoolExecutor(max_workers=2) as workers:
-        outcomes = list(workers.map(adopt, (61, 62)))
-    winner, = [row for row in outcomes if row["status"] == "verified"]
-    rejected, = [row for row in outcomes if row["status"] == "blocked"]
-    assert rejected["reason"] == "official_package_already_claimed"
-    before = provenance_snapshot(engine)
-    skills, relations = before
-    assert [row["skill_id"] for row in skills if row["official_package"]] == [winner["skill_id"]]
-    assert [(row["skill_id"], row["tool_id"]) for row in relations] == [(winner["skill_id"], 70)]
-
-    with pytest.raises(AppException, match="already installed"):
-        create_skill({"name": f"{PACKAGE}_3", "tool_ids": [70]}, TENANT,
-                     official_package={"name": PACKAGE, "sha256": winner["sha256"]})
-    assert provenance_snapshot(engine) == before
+        db.add(tool_definition(70, OTHER if state == "foreign" else TENANT))
+        name = PACKAGE + "_1" if state == "numbered" else PACKAGE
+        db.add_all(skill_definition(50, TENANT, name=name, verified=state != "custom"))
+        add_draft(db, 1, {"tavily_api_key": SECRET})
+        if state == "blocked":
+            db.add(TenantConfig(tenant_id=TENANT, config_key=RESOURCE_DENYLIST_KEY,
+                                config_value=json.dumps({"resource_refs": ["skill:50"]})))
+    before = snapshot(engine)
+    rows = command("--apply", "--actor", "fixture", expect=1 if reason else 0)["rows"]
+    if reason:
+        assert len(rows) == 1 and rows[0]["reason"] == reason
+    else:
+        assert rows == []
+    assert snapshot(engine) == before

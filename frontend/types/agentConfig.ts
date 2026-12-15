@@ -351,6 +351,7 @@ export interface AidpKnowledgeBaseListResponse {
 
 export interface SkillParam {
   bindingToolId?: number;
+  bindingToolName?: string;
   name: string;
   configured?: boolean;
   sensitive?: boolean;
@@ -390,6 +391,7 @@ export interface ToolSubGroup {
 // Skill interface for skill management
 export interface Skill {
   tool_id?: number;
+  tool_name?: string;
   blocked_by_denylist?: boolean;
   config_source?: "tool";
   skill_id: number;

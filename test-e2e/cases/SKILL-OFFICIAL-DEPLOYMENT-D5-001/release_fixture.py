@@ -33,10 +33,7 @@ OUTSIDE_TENANT = "fixture-outside-tenant"
 def seed():
     from management.services.skill.transfer import install_skills_from_zip_for_tenant
 
-    with get_db_session() as db:
-        db.add(SkillInfo(tenant_id=TENANT, skill_name=PACKAGE, source="custom", skill_content="Customer copy"))
-    alias = PACKAGE + "_1"
-    assert install_skills_from_zip_for_tenant([PACKAGE], TENANT, ACTOR) == [alias]
+    assert install_skills_from_zip_for_tenant([PACKAGE], TENANT, ACTOR) == [PACKAGE]
     assert install_skills_from_zip_for_tenant([PACKAGE], OTHER, ACTOR) == [PACKAGE]
 
     secret = os.environ["OFFICIAL_REHEARSAL_DUMMY_TOOL_KEY"]
@@ -54,7 +51,7 @@ def seed():
                              {"name": "image_filter", "type": "boolean", "optional": True}]),
             AgentInfo(agent_id=AGENT, tenant_id=TENANT, version_no=0, created_by=ACTOR),
             AgentInfo(agent_id=NEIGHBOR, tenant_id=OTHER, version_no=0, created_by=ACTOR),
-            SkillInstance(agent_id=AGENT, version_no=0, skill_id=skills[(TENANT, alias)],
+            SkillInstance(agent_id=AGENT, version_no=0, skill_id=skills[(TENANT, PACKAGE)],
                           tenant_id=TENANT, enabled=True,
                           config_values={"tavily_api_key": secret, "max_results": 2, "image_filter": False}),
             SkillInstance(agent_id=AGENT, version_no=2, skill_id=skills[(TENANT, PACKAGE)],
@@ -64,7 +61,7 @@ def seed():
             ToolInstance(agent_id=AGENT, version_no=2, tool_id=TOOL, tenant_id=TENANT, enabled=True,
                          params={"tavily_api_key": secret, "max_results": 7}),
         ])
-    print(json.dumps({"agent_id": AGENT, "skill_id": skills[(TENANT, alias)], "tool_id": TOOL}))
+    print(json.dumps({"agent_id": AGENT, "skill_id": skills[(TENANT, PACKAGE)], "tool_id": TOOL}))
 
 
 def seed_publication_accounts(password):
@@ -145,14 +142,14 @@ def publication():
         tenant_id = tenant["tenant_id"]
         assert db.scalar(select(UserTenant.user_id).where(UserTenant.tenant_id == tenant_id)) is None
         bindings = db.execute(
-            select(SkillInfo.official_package, ToolInfo.name)
+            select(SkillInfo.skill_name, ToolInfo.name)
             .join(SkillToolRelation, SkillToolRelation.skill_id == SkillInfo.skill_id)
             .join(ToolInfo, ToolInfo.tool_id == SkillToolRelation.tool_id)
-            .where(SkillInfo.tenant_id == tenant_id, ToolInfo.author == tenant_id,
+            .where(SkillInfo.tenant_id == tenant_id, SkillInfo.source == "official", ToolInfo.author == tenant_id,
                    ToolInfo.source == "local", ToolInfo.is_available.is_(True))
         ).all()
         assert len(bindings) == len(installed)
-        assert {package["name"] for package, _ in bindings} == OFFICIAL_SINGLE_TOOL_PACKAGES
+        assert {package for package, _ in bindings} == OFFICIAL_SINGLE_TOOL_PACKAGES
 
     owner, reader, non_member, outside = (signin(user) for user in (ACTOR, READER, NON_MEMBER, OUTSIDE_TENANT))
     publish(AGENT, None, 401)
@@ -181,6 +178,17 @@ def publication():
     print(json.dumps({"version": version, "group_version": group_version}))
 
 
+def refresh():
+    from management.services.skill.transfer import install_skills_from_zip_for_tenant
+
+    assert install_skills_from_zip_for_tenant([PACKAGE], TENANT, ACTOR) == [PACKAGE]
+    with get_db_session() as db:
+        skill_id = db.scalar(select(SkillInfo.skill_id).where(
+            SkillInfo.tenant_id == TENANT, SkillInfo.skill_name == PACKAGE,
+        ))
+    print(json.dumps({"skill_id": skill_id}))
+
+
 def read():
     (instance, binding), = read_tool_skill_pairs(AGENT, 0, TENANT)
     values = instance["config_values"]
@@ -191,7 +199,7 @@ def read():
         assert len(tools) <= 1
         tool_values = {key: value for key, value in tools[0].params.items() if key != "tavily_api_key"} if tools else {}
         has_tool_key = bool(tools and tools[0].params.get("tavily_api_key"))
-    root = Path(os.environ["SKILLS_PATH"]) / TENANT / (PACKAGE + "_1")
+    root = Path(os.environ["SKILLS_PATH"]) / TENANT / PACKAGE
     print(json.dumps({
         "values": {key: value for key, value in values.items() if key != "tavily_api_key"},
         "legacy_contains_key": "tavily_api_key" in values,
@@ -205,4 +213,4 @@ def read():
 
 if __name__ == "__main__":
     load_system_configuration()
-    {"seed": seed, "publish": publication, "read": read}[sys.argv[1]]()
+    {"seed": seed, "refresh": refresh, "publish": publication, "read": read}[sys.argv[1]]()

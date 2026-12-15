@@ -4,7 +4,6 @@
 
 from contextlib import contextmanager
 from copy import deepcopy
-from hashlib import sha256
 from pathlib import Path
 from shutil import copyfile
 import sys
@@ -67,7 +66,6 @@ def test_official_single_tool_install(monkeypatch, tmp_path, bundled):
         Column("is_available", Integer),
     )
     installed = {}
-    provenance = {}
     writes = []
 
     @contextmanager
@@ -82,12 +80,11 @@ def test_official_single_tool_install(monkeypatch, tmp_path, bundled):
     def save_skill(data, tenant, **kwargs):
         assert tenant == TENANT
         installed[data["name"]] = deepcopy(data)
-        provenance.update(kwargs["official_package"])
+        assert kwargs["from_bundle"] is True
         return deepcopy(data)
 
     monkeypatch.setattr(repository, "get_db_session", sessions)
     monkeypatch.setattr(repository, "get_skill_by_name", read_skill)
-    monkeypatch.setattr(repository, "find_official_install", lambda tenant, name: name if name in installed else None)
     monkeypatch.setattr(service, "get_db_session", sessions)
     monkeypatch.setattr(service.SkillService, "_local_skills_dir", lambda *args: str(tmp_path / "installed"))
     monkeypatch.setattr(repository, "create_skill", save_skill)
@@ -134,7 +131,7 @@ def test_official_single_tool_install(monkeypatch, tmp_path, bundled):
             assert missing.status_code == 400, missing.text
             assert missing.json()["details"]["reason"] == "missing_local_tool"
             assert missing.json()["details"]["tool_name"] == tool_name
-            assert installed == {} and provenance == {} and writes == []
+            assert installed == {} and writes == []
             assert not installed_path.exists()
 
             with engine.begin() as conn:
@@ -144,17 +141,13 @@ def test_official_single_tool_install(monkeypatch, tmp_path, bundled):
             assert created.json()["installed"] == [package_name]
             assert created.json()["total"] == 1
             assert installed[package_name]["tool_ids"] == [5]
-            assert provenance["name"] == package_name
-            digest = sha256()
+            assert installed[package_name]["source"] == "official"
             installed_files = [path for path in sorted(installed_path.rglob("*")) if path.is_file()]
             assert {path.relative_to(installed_path).as_posix() for path in installed_files} == set(bundled_files)
             for path in installed_files:
                 file = path.relative_to(installed_path).as_posix()
                 contents = bundled_files[file]
                 assert path.read_bytes() == contents
-                digest.update(file.encode("utf-8") + b"\x00")
-                digest.update(sha256(contents).digest())
-            assert digest.hexdigest() == provenance["sha256"]
             if bundled:
                 assert installed[package_name]["config_schemas"]
                 assert installed[package_name]["config_values"]
@@ -171,7 +164,6 @@ def test_official_single_tool_install(monkeypatch, tmp_path, bundled):
             assert ambiguous.json()["details"]["reason"] == "ambiguous_local_tool"
             assert ambiguous.json()["details"]["tool_name"] == tool_name
             assert installed == original and writes == ["extract"]
-            assert provenance["sha256"] == digest.hexdigest()
             assert all((installed_path / file).read_bytes() == contents for file, contents in bundled_files.items())
     finally:
         engine.dispose()

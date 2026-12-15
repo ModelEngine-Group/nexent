@@ -1523,6 +1523,8 @@ export const fetchSkills = async (
       content: skill.content || "",
       config_schemas: skill.config_schemas ?? null,
       config_values: skill.config_values ?? null,
+      tool_name: skill.tool_name,
+      tool_id: skill.tool_id,
       config_source: skill.config_source === "tool" ? "tool" as const : undefined,
       tool_ids: Array.isArray(skill.tool_ids) ? skill.tool_ids.map(Number) : [],
       group_ids: Array.isArray(skill.group_ids)
@@ -1607,7 +1609,7 @@ export const fetchSkillInstances = async (
 export async function fetchSkillInstanceConfig(
   skillId: number,
   agentId: number
-): Promise<Pick<Skill, "tool_id" | "config_schemas" | "config_source" | "config_values">> {
+): Promise<Pick<Skill, "tool_id" | "tool_name" | "config_schemas" | "config_source" | "config_values">> {
   const query = new URLSearchParams({
     skill_id: String(skillId),
     agent_id: String(agentId),

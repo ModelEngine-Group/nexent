@@ -18,8 +18,7 @@ FIXTURE = Path(__file__).with_name("release_fixture.py")
 CASE_ID = "SKILL-OFFICIAL-DEPLOYMENT-D5-001"
 PACKAGE = "search-web-tavily"
 TENANT = "upgrade-pilot"
-SCOPE = f"{TENANT}/{PACKAGE}"
-MIGRATION = "v2.9.1_001_official_skill_package.sql"
+MIGRATION = "v2.9.2_001_skill_tool_binding.sql"
 SERVICES = {
     "management": ("backend.http.config_service", 5010),
     "runtime": ("backend.http.runtime_service", 5014),
@@ -86,7 +85,7 @@ class Deployment:
         docker("rm", "--force", "--volumes", self.containers[role])
         del self.containers[role]
 
-    def env(self, scope, *, authenticated=False):
+    def env(self, *, authenticated=False):
         values = {
             "POSTGRES_HOST": "postgres", "POSTGRES_USER": "root", "POSTGRES_DB": "nexent",
             "NEXENT_POSTGRES_PASSWORD": self.password, "REDIS_URL": "redis://redis:6379/0",
@@ -96,24 +95,22 @@ class Deployment:
             "JWT_SECRET": self.password, "GATEWAY_AUTH_ENABLED": str(authenticated).lower(),
             "JWT_ISSUER": "nexent", "LANGFUSE_ENABLED": "false",
             "SKILLS_PATH": "/fixture/skills", "OFFICIAL_SKILLS_ZIP_PATH": "/fixture/official",
-            "OFFICIAL_SKILL_SHARED_WRITE_SCOPE": scope, "OFFICIAL_SKILL_RECOMMENDATION_SCOPE": "",
         }
         return [flag for key, value in values.items() for flag in ("--env", f"{key}={value}")]
 
     def migrate_sql(self, images, bundle):
         return docker(
-            "run", "--pull=never", "--rm", "--network", self.network, *self.env(""),
+            "run", "--pull=never", "--rm", "--network", self.network, *self.env(),
             *mount(bundle / "sql", "/opt/nexent/sql"),
             "--entrypoint", "/opt/nexent/scripts/run-sql-migrations.sh", images["runtime"], "--migrate",
         ).stdout
 
-    def start_services(self, images, bundle, historical, scope="", *, authenticated=False):
+    def start_services(self, images, bundle, *, authenticated=False):
         for role, (module, _) in SERVICES.items():
             self.start(
-                role, *self.env(scope, authenticated=authenticated), "--env", "NEXENT_SQL_STARTUP_MODE=wait",
+                role, *self.env(authenticated=authenticated), "--env", "NEXENT_SQL_STARTUP_MODE=wait",
                 *mount(bundle / "sql", "/opt/nexent/sql"),
                 *mount(bundle / "docker/assets/official-skills-zip", "/fixture/official"),
-                *mount(historical / "docker/assets/official-skills-zip", "/fixture/historical"),
                 *mount(self.skill_store, "/fixture/skills", writable=True),
                 *mount(FIXTURE, "/fixture/release_fixture.py"),
                 "--entrypoint", "/opt/nexent/scripts/start-backend.sh", images[role], "python", "-m", module,
@@ -122,7 +119,7 @@ class Deployment:
             self.wait_ready(role, port)
         if authenticated:
             self.start(
-                "gateway", *self.env(scope, authenticated=True),
+                "gateway", *self.env(authenticated=True),
                 "--env", "GATEWAY_MANAGEMENT_URL=http://management:5010",
                 "--env", "GATEWAY_RUNTIME_URL=http://runtime:5014",
                 "--entrypoint", "python", images["gateway"], "-m", "backend.http.gateway_service",
@@ -233,11 +230,11 @@ def test_release_image_upgrade_and_rollback(deployment, tmp_path, record_testsui
     fixture = "/fixture/release_fixture.py"
     migration_status = f"SELECT status || ':' || executed_at FROM nexent.schema_migrations WHERE migration_id = '{MIGRATION}'"
     shared_columns = ("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'nexent' "
-                      "AND column_name IN ('official_package', 'uses_shared_tool_config')")
+                      "AND column_name IN ('is_skill_dependency_only', 'uses_shared_tool_config', 'selected_tool_ids')")
     deployment.migrate_sql(baseline, old)
     assert deployment.sql(migration_status) == ""
     assert deployment.sql(shared_columns) == "0"
-    deployment.start_services(baseline, old, old)
+    deployment.start_services(baseline, old)
     seeded = deployment.service_json("management", [fixture, "seed"], seed=True)
     agent_id = seeded["agent_id"]
     shared = f"SELECT uses_shared_tool_config FROM nexent.ag_skill_instance_t WHERE agent_id={agent_id} AND version_no=0"
@@ -249,27 +246,17 @@ def test_release_image_upgrade_and_rollback(deployment, tmp_path, record_testsui
     assert f"apply {MIGRATION}" in deployment.migrate_sql(candidate, new)
     applied = deployment.sql(migration_status)
     assert applied.startswith("applied:")
-    assert deployment.sql(shared_columns) == "2"
+    assert deployment.sql(shared_columns) == "3"
     assert f"skip {MIGRATION}" in deployment.migrate_sql(candidate, new)
     assert deployment.sql(migration_status) == applied
     protected = protected_rows(deployment, 2)
     assert all(protected)
     assert deployment.sql(shared) == "f"
-    deployment.start_services(candidate, new, old)
-    review = ("--repair-provenance", "--skill-id", str(seeded["skill_id"]))
-    mismatch, = deployment.cli(*review, expected=1)
-    assert mismatch["reason"] == "installed_skill_content_mismatch"
-    historical = ("--archive-dir", "/fixture/historical")
-    preview, = deployment.cli(*review, *historical)
-    assert preview["status"] == "would_verify" and preview["repair_relation"]
-    verified, = deployment.cli(*review, *historical, *apply)
-    assert verified["status"] == "verified" and verified["sha256"] == preview["sha256"]
-    denied, = deployment.cli(*apply, expected=1)
-    assert denied["reason"] == "official_skill_rollout_disabled"
-    assert deployment.sql(shared) == "f"
-    deployment.stop_services()
-
-    deployment.start_services(candidate, new, old, scope=SCOPE, authenticated=True)
+    deployment.start_services(candidate, new, authenticated=True)
+    refreshed = deployment.service_json("management", [fixture, "refresh"])
+    assert refreshed["skill_id"] == seeded["skill_id"]
+    updated_files = deployment.service_json("management", [fixture, "read"])["files"]
+    assert updated_files
     pending, = deployment.cli()
     assert pending["status"] == "would_migrate"
     migrated, = deployment.cli(*apply)
@@ -291,17 +278,17 @@ def test_release_image_upgrade_and_rollback(deployment, tmp_path, record_testsui
     published_rows = protected_rows(deployment, version)
     deployment.stop_services()
 
-    deployment.start_services(candidate, new, old)
+    deployment.start_services(candidate, new)
     restore, = deployment.cli("--rollback", *apply)
     assert restore["status"] == "restored" and deployment.sql(shared) == "f"
     assert deployment.cli("--rollback", *apply) == []
     deployment.stop_services()
-    deployment.start_services(baseline, old, old)
+    deployment.start_services(baseline, old)
     recovered = deployment.service_json("management", [fixture, "read"])
     assert recovered == {
         "values": {"max_results": 11, "image_filter": False}, "legacy_contains_key": False,
         "tool_ids": [seeded["tool_id"]], "tool_values": {"max_results": 11, "image_filter": False},
-        "has_tool_key": True, "files": legacy["files"],
+        "has_tool_key": True, "files": updated_files,
     }
     assert deployment.resolved_tools(agent_id) == current_tools
     assert deployment.resolved_tools(agent_id, version) == frozen_tools

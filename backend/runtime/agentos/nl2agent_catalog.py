@@ -14,6 +14,7 @@ from infrastructure.local_tool_catalog import (
 from infrastructure.nl2agent_catalog import build_creator_catalog
 from infrastructure.official_skill_packages import (
     OFFICIAL_TOOL_PACKAGES,
+    is_official_tool_skill,
     installed_manifest_exists,
     read_official_declaration,
 )
@@ -47,7 +48,7 @@ def project_creator_catalog(records: dict, tenant_id: str) -> list[dict]:
         paths = SkillConfigPaths(directory, allowed_root=root)
         skills = [
             ({**skill, "official_manifest_available": installed_manifest_exists(directory, skill["name"])}
-             if isinstance(skill.get("official_package"), dict) else overlay_skill_config_files(
+             if is_official_tool_skill(skill.get("source"), skill.get("name")) else overlay_skill_config_files(
                 skill, paths.files_for(skill["name"]), cache=skill_yaml_cache,
                 parse_config=_parse_skill_params_from_config_bytes, parse_schema=_parse_skill_schema_from_yaml_bytes,
                 logger=logger,

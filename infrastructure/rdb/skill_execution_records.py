@@ -65,7 +65,6 @@ class SkillInfo(TableBase):
         JSON, doc="Runtime parameter values from config/config.yaml")
     source = Column(String(30), nullable=False, default="official",
                     doc="Skill source: official, custom, etc.")
-    official_package = Column(JSONB, doc="Trusted bundled install identity and installed content digest")
     group_ids = Column(String, doc="Skill group IDs list")
     ingroup_permission = Column(String(30), doc="In-group permission: EDIT, READ_ONLY, PRIVATE")
 

@@ -220,7 +220,8 @@ async def recommend_installed_resources(
                     actual, bound_tool_params, (selected_skill_tools or {}).get(supplied.candidate_ref),
                 )
                 expected = {email[name] for name in supplied.email_operations if name in email}
-                ready = bool(ready_refs) and expected.issubset(ready_refs) and len(expected) == len(supplied.email_operations)
+                ready = (exists and bool(ready_refs) and expected.issubset(ready_refs)
+                         and len(expected) == len(supplied.email_operations))
                 resource.is_bound = ready
             elif pair:
                 ready = (supplied.candidate_ref in shared_bound_skill_refs and pair in bound_tool_params
@@ -230,7 +231,8 @@ async def recommend_installed_resources(
             if ready and pair:
                 resource.is_bound = True
             binding_facts[supplied.candidate_ref] = {
-                "is_bound": exists, "readiness": "ready" if ready else "not_ready" if exists else "unbound",
+                "is_bound": ready if email else exists,
+                "readiness": "ready" if ready else "not_ready" if exists else "unbound",
             }
         resources.append(resource)
     return RecommendResourcesOutput(resources=resources)

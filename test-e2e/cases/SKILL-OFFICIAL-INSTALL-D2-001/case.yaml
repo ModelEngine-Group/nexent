@@ -29,7 +29,7 @@ case:
     expected: A structured ambiguity error is returned and the installed relation and files are untouched.
   - order: 4
     action: Install each repository-bundled single-Tool archive with its eligible tenant catalog record.
-    expected: The recorded provenance and unique relation name the package and its Tool, and the installed guide, examples and constructor YAML match the bundle.
+    expected: The canonical Skill has official source and one local dependency. Installed files match the bundled guide, examples and constructor configuration.
   expected_results:
   - The API reports missing and ambiguous dependencies as distinct errors.
   - A successful install returns a single name and a single relation to the eligible Tool.

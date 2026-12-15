@@ -10,7 +10,7 @@ from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_ED
 from contracts.errors.exceptions import ValidationError, WorkbenchError
 from contracts.roles import has_any_role
 from infrastructure.official_email_skill import EMAIL_OPERATIONS, email_binding_changes, validate_email_tool_parameters
-from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES, OFFICIAL_TOOL_PACKAGES
+from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
 from infrastructure.shared_tool_configuration import merge_shared_values
 from infrastructure.skill_execution import merge_skill_tool_parameters
 
@@ -70,7 +70,7 @@ def resolve_skill_permission(
 
 
 def select_workbench_skill_ids(
-    names: Mapping[int, str], explicit_ids: Collection[int], official_packages: Mapping[int, str | None] | None = None,
+    names: Mapping[int, str], explicit_ids: Collection[int],
 ) -> list[int]:
     """Choose a complete skill per name before resolving configs, tools or files."""
     selected: dict[str, int] = {}
@@ -84,16 +84,7 @@ def select_workbench_skill_ids(
             if previous_is_explicit:
                 continue
         selected[name] = skill_id
-    # A renamed tenant installation may replace a legacy platform default that
-    # predates package metadata. Never infer a tenant package from its display name.
-    packages = official_packages or {}
-    explicit_packages = {
-        packages[i] for i in explicit_ids if packages.get(i) in OFFICIAL_TOOL_PACKAGES
-    }
-    return [
-        i for i in selected.values()
-        if i in explicit_ids or i not in packages or (packages[i] or names[i]) not in explicit_packages
-    ]
+    return list(selected.values())
 
 
 def resolve_skill_config(schemas, defaults, published, runtime):
@@ -133,9 +124,8 @@ def resolve_skill_config(schemas, defaults, published, runtime):
     return values
 
 
-def trusted_official_skill(source, package):
-    return (source == "official" and isinstance(package, dict)
-            and package.get("name") in OFFICIAL_SINGLE_TOOL_PACKAGES)
+def trusted_official_skill(source, name):
+    return source == "official" and name in OFFICIAL_SINGLE_TOOL_PACKAGES
 
 
 def workbench_shared_tool(trusted, tool_ids, mounted, requires_binding):

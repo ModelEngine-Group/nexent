@@ -50,7 +50,6 @@ def catalog(tmp_path, monkeypatch):
             skill_table = SkillInfo.__table__.to_metadata(MetaData())
             skill_table.indexes.clear()
             # Keep PostgreSQL JSONB mappings intact outside this SQLite fixture.
-            skill_table.c.official_package.type = JSON()
             instance_table = SkillInstance.__table__.to_metadata(MetaData())
             instance_table.c.selected_tool_ids.type = JSON()
             for table in (skill_table, instance_table, SkillToolRelation.__table__):

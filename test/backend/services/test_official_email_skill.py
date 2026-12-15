@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from contracts.constants import environment
 from contracts.errors.exceptions import ValidationError
 from infrastructure.agent_preparation_tools import merge_runtime_tool_records
 from infrastructure.nl2agent_binding_facts import verified_binding_facts, verified_binding_refs
@@ -117,18 +116,16 @@ def test_email_binding_facts_report_only_the_configured_selected_operation():
 
 
 @pytest.mark.asyncio
-async def test_email_recommendation_evidence_survives_reauthorization(monkeypatch):
+async def test_email_recommendation_evidence_survives_reauthorization():
     tenant = "fixture-tenant"
-    monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", f"{tenant}/email-utils")
-    monkeypatch.setattr(environment, "OFFICIAL_SKILL_RECOMMENDATION_SCOPE", f"{tenant}/email-utils")
     tool = {"candidate_ref": "tool:11", "resource_type": "tool", "source": "LOCAL_TOOL",
             "name": "get_email", "description": "Read inbox", "installed": True,
             "interfaces": ["imap_server"]}
     skill = {"candidate_ref": "skill:2", "resource_type": "skill", "source": "INSTALLED_SKILL",
              "name": "email-utils", "description": "Email via IMAP and SMTP", "installed": True,
-             "official_package_name": "email-utils", "email_tool_refs": {"get_email": "tool:11"}}
+             "email_tool_refs": {"get_email": "tool:11"}}
     raw = [tool, skill]
-    authorized, _ = recommendation_catalogs(raw, [], tenant_id=tenant)
+    authorized, _ = recommendation_catalogs(raw, [])
     row = {
         "query": "查收邮件",
         "installed": [_candidate(item, 0.9) for item in authorized],
@@ -151,3 +148,35 @@ async def test_email_recommendation_evidence_survives_reauthorization(monkeypatc
     ]
     with pytest.raises(ResourceStateError, match="resource_evidence_changed"):
         await _authorized_batch_result(scope, state, sources=sources)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operations,selected,ready", [
+    (["get_email"], [11], True),
+    (["send_email"], [11], False),
+    (["get_email", "send_email"], [11], False),
+    (["get_email", "send_email"], [11, 12], True),
+    (["get_email"], [12], False),
+])
+async def test_recommendation_requires_each_requested_email_operation(operations, selected, ready):
+    from contracts.nl2agent_resource_tools import ResourceCandidate
+    from infrastructure.nl2agent_resource_recommendation import recommend_installed_resources
+    from infrastructure.official_email_skill import EMAIL_OPERATIONS
+
+    ref = "skill:2"
+    base = dict(candidate_ref=ref, resource_type="skill", source="INSTALLED_SKILL",
+                name="email-utils", description="mail")
+    record = dict(base, config=[], email_tool_refs={"get_email": "tool:11", "send_email": "tool:12"})
+    facts = {}
+    instances = [
+        {"tool_id": tool_id, "params": {key: "ok" for key in EMAIL_OPERATIONS[name][3]}}
+        for tool_id, name in [(11, "get_email"), (12, "send_email")]
+    ]
+    candidate = ResourceCandidate(**base, score=.9, requirement_ids=["r1"], email_operations=operations)
+    result = await recommend_installed_resources(
+        catalog=[record], candidates=[candidate], recommended_refs=[ref], bound_instances=instances,
+        bound_skill_params={ref: {}}, load_knowledge=None, draft_description=None, binding_facts=facts,
+        shared_bound_skill_refs={ref}, selected_skill_tools={ref: selected},
+    )
+    assert result.resources[0].is_bound is ready
+    assert facts[ref] == {"is_bound": ready, "readiness": "ready" if ready else "not_ready"}

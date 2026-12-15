@@ -187,16 +187,10 @@ def _resolve_skill_mounts(
 
     names = {skill_id: str(skill.get("name") or skill_id) for skill_id, (skill, _) in candidates.items()}
     resolved = []
-    packages = {
-        i: skill.get("official_package_name") for i, (skill, _) in candidates.items()
-        if skill.get("source") == "official"
-    }
-    for skill_id in select_workbench_skill_ids(names, runtime_mounts, packages):
+    for skill_id in select_workbench_skill_ids(names, runtime_mounts):
         skill, resource_owner = candidates[skill_id]
         tool_ids = tuple(int(value) for value in skill.get("tool_ids") or [])
-        if skill.get("official_package_name") == OFFICIAL_EMAIL_PACKAGE:
-            if skill.get("source") != "official":
-                raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
+        if skill.get("source") == "official" and skill.get("name") == OFFICIAL_EMAIL_PACKAGE:
             definitions = [tool for tool in query_tools_by_ids(list(tool_ids))
                            if tool.get("author") == resource_owner and tool.get("source") == "local"
                            and tool.get("is_available") is True and tool.get("tool_id") in tool_ids]

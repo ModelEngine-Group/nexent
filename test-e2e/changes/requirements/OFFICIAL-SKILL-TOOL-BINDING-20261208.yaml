@@ -4,7 +4,7 @@ change:
   change_type: requirement
   requirement_id: OFFICIAL-SKILL-TOOL-BINDING-20261208
   title: Validate official Skill dependencies and share paired Tool configuration
-  description: Validates bundled dependencies, persists trusted install provenance, and binds a shared Tool configuration to the Agent draft.
+  description: Validate bundled dependencies and share each authorized Tool configuration in the Agent draft.
   affected_features:
     existing: [F-072]
     added: []
@@ -18,7 +18,7 @@ change:
   traditional_ut:
     decision: add
     behaviors:
-    - An explicitly mounted verified package with a tenant alias takes precedence over the same official default, including legacy platform defaults without package metadata.
+    - Explicit Workbench mounts take precedence over the same named platform default.
     - Workbench resolves only enabled email operations, keeps their overrides separate, and verifies each selected local dependency. Single-tool packages retain their existing mount contract.
     - Disabling a mail operation discards only its pending fields, preserving other changes and persisted credentials.
     - Draft editors can list Dify datasets and iData spaces and datasets with a matching saved connection. Refuse mismatched providers, tenants, endpoints or identities without sending the key.
@@ -37,10 +37,10 @@ change:
     - Publication validates trusted official Skill bindings even before their draft is marked as migrated.
     - Read-only Agent viewers cannot publish through the Management route.
     - The Agent's group must include a non-owner without an administrator role before the group edit setting grants mutation and publication.
-    - Historical official provenance requires a reviewed record, a full archive match and the uniquely declared tenant Tool; custom and modified copies stay unverified.
+    - Official source and exact Skill name identify a target. Refresh preserves the Skill ID. Conflicts leave custom records untouched.
     - Workbench mount credentials are sealed to their execution scope and masked in public configuration projections.
     - First-turn Workbench queue recovery restores credentials only for the reserved conversation scope.
-    - Shared writes and recommendation preference are independently enabled for an exact tenant and trusted package; a closed recommendation scope leaves eligible Local Tools visible.
+    - Shared writes and preference work by default. Email readiness follows each requested operation. Knowledge forms use the linked Tool provider.
     - The shared Tool editor computes its patch against the values loaded into its own dialog and waits for the save response.
     - The Skill selection drawer sends edited shared fields, preserves legacy Skill configuration and reads back the linked Tool before updating the editor.
     - Selecting a Tool from a Skill-derived binding uses the persisted fields, saves only changed values and exposes only the independent selection in the Agent editor.
@@ -54,7 +54,6 @@ change:
     - test/sdk/core/tools/test_workbench_skill_readers.py
     - test/backend/services/test_shared_skill_tool_config.py
     - test/backend/services/test_official_skill_draft_migration.py
-    - test/backend/services/test_official_skill_provenance.py
     - test/backend/services/test_workbench_mount_credentials.py
     - test/backend/runtime/test_first_conversation.py::test_first_worker_restores_credentials_only_for_the_queued_conversation
     - test/backend/services/test_workbench_debug_runtime_grant.py::test_debug_grant_seals_credentials_until_membership_is_confirmed

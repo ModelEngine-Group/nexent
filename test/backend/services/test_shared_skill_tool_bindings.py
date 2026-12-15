@@ -28,7 +28,6 @@ def bindings(mocker):
     mocker.patch.object(shared_tool, "lock_agent_versions", return_value=[object()])
     mocker.patch.object(shared_tool, "require_skill_allowed")
     mocker.patch.object(shared_tool, "require_tool_allowed")
-    mocker.patch.object(shared_tool, "shared_write_enabled", return_value=True)
     tool_write = mocker.patch.object(
         shared_tool, "create_or_update_tool_by_tool_info",
         side_effect=lambda request, *_args, **_kwargs: request.model_dump(),
@@ -48,7 +47,7 @@ def search_tool():
 
 
 def official_skill(package="search-web-tavily"):
-    return SkillInfo(skill_id=71, skill_name=package, official_package={"name": package})
+    return SkillInfo(skill_id=71, skill_name=package, source="official")
 
 
 class ScalarRows(list):
@@ -94,27 +93,17 @@ def test_tool_edit_uses_skill_values_then_becomes_explicit(bindings):
     assert write.call_args.kwargs == {"db_session": session, "is_skill_dependency_only": False}
 
 
-@pytest.mark.parametrize("package,enabled,error", [
-    (None, True, None),
-    ("search-web-tavily", True, "official_skill_rollout_disabled"),
-    ("search-web-tavily", False, None),
-    (None, False, None),
-])
-def test_tool_save_respects_package_ownership(bindings, package, enabled, error):
+@pytest.mark.parametrize("package", [None, "search-web-tavily"])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_tool_save_respects_package_ownership(bindings, package, enabled):
     session, write, _ = bindings
     session.scalar.side_effect = [official_skill(), search_tool()]
     current = ToolInstance(enabled=True, is_skill_dependency_only=False, params={"tavily_api_key": "secret"})
     session.scalars.side_effect = [rows(current), rows(*([package] if package else []))]
-    shared_tool.shared_write_enabled.return_value = False
     request = ToolInstanceInfoRequest(agent_id=42, tool_id=7, enabled=enabled, params={"max_results": 2})
-    if error:
-        with pytest.raises(ResourceBindingError, match=error):
-            shared_tool.save_scoped_tool(request, "tenant", "editor")
-        write.assert_not_called()
-    else:
-        shared_tool.save_scoped_tool(request, "tenant", "editor")
-        assert write.call_args.args[0].enabled == (enabled or bool(package))
-        assert write.call_args.kwargs["is_skill_dependency_only"] is bool(package)
+    shared_tool.save_scoped_tool(request, "tenant", "editor")
+    assert write.call_args.args[0].enabled == (enabled or bool(package))
+    assert write.call_args.kwargs["is_skill_dependency_only"] is (bool(package) and not enabled)
 
 
 @pytest.mark.parametrize("explicit", [False, True])
@@ -149,7 +138,7 @@ def test_disabling_skill_releases_only_its_unshared_dependency(bindings, depende
     tool_write.assert_not_called()
 
 
-@pytest.mark.parametrize("scenario", ["published", "custom", "disabled_rollout", "existing", "duplicate", "no_draft"])
+@pytest.mark.parametrize("scenario", ["published", "custom", "duplicate", "no_draft"])
 def test_binding_fallback_and_conflicts(bindings, scenario):
     session, write_tool, write_skill = bindings
     request = {"agent_id": 42, "skill_id": 71, "enabled": True}
@@ -160,15 +149,11 @@ def test_binding_fallback_and_conflicts(bindings, scenario):
         request["version_no"] = 3
     elif scenario == "custom":
         session.scalar.return_value = None
-    elif scenario in {"disabled_rollout", "existing"}:
-        shared_tool.shared_write_enabled.return_value = False
-        if scenario == "existing":
-            session.scalars.return_value = rows(current)
     elif scenario == "duplicate":
         session.scalars.return_value = rows(current, current)
     else:
         shared_tool.lock_agent_versions.return_value = []
-    errors = {"disabled_rollout": "official_skill_rollout_disabled", "duplicate": "duplicate_resource_binding"}
+    errors = {"duplicate": "duplicate_resource_binding"}
     if scenario == "no_draft":
         with pytest.raises(AgentDraftEditError, match="agent_not_found"):
             shared_tool.save_skill_binding(request, "tenant", "editor")
@@ -180,24 +165,22 @@ def test_binding_fallback_and_conflicts(bindings, scenario):
         assert saved["skill_id"] == 71
         if scenario == "published":
             assert write_skill.call_args.kwargs == {"version_no": 3}
-        if scenario == "existing":
-            assert saved["enabled"] is True
-            write_skill.assert_not_called()
     write_tool.assert_not_called()
 
 
-def test_email_skill_records_only_enabled_operation_and_releases_previous_one(bindings):
+@pytest.mark.parametrize("was_enabled", [False, True])
+def test_email_skill_records_only_enabled_operation_and_releases_previous_one(bindings, was_enabled):
     session, write_tool, _ = bindings
     send = ToolInfo(tool_id=8, name="send_email", params=[
         {"name": name, "type": "string", "optional": False} for name in ("smtp_server", "username", "password")
     ])
-    current = SkillInstance(enabled=True, uses_shared_tool_config=True, selected_tool_ids=[7])
+    current = SkillInstance(enabled=was_enabled, uses_shared_tool_config=True, selected_tool_ids=[7])
     receive_binding = ToolInstance(enabled=True, is_skill_dependency_only=True)
     session.scalar.side_effect = [
         official_skill("email-utils"), ToolInfo(tool_id=7, name="get_email"), send,
     ]
     session.scalars.side_effect = [
-        rows(current), rows(7, 8), rows(), rows(),
+        rows(current), rows(7, 8), rows(),
         rows(receive_binding), rows(),
     ]
     values = {"smtp_server": "mail.example", "username": "test", "password": "secret"}
@@ -224,7 +207,7 @@ def test_email_projection_and_legacy_binding_keep_operation_choices(bindings):
     result = shared_tool.save_skill_binding({"agent_id": 42, "skill_id": 71}, "tenant", "editor")
     assert result["uses_shared_tool_config"] is False
     skill_write.assert_not_called()
-    skill = {"skill_id": 71, "config_source": "tool", "official_package_name": "email-utils"}
+    skill = {"skill_id": 71, "config_source": "tool", "name": "email-utils"}
     assert shared_tool.project_skill_config(skill, "tenant", version_no=1, instance={"uses_shared_tool_config": True}) is None
     result = shared_tool.project_skill_config(skill, "tenant", agent_id=42, instance={"selected_tool_ids": [7]})
     assert result["config_values"] == {"email_receive_enabled": True}
@@ -252,7 +235,7 @@ def test_tool_form_and_export_redact_only_scoped_tools(bindings, scope):
     assert external.params == values
 
 
-@pytest.mark.parametrize("scenario", ["ok", "disabled", "missing", "duplicate", "unverified", "email", "legacy_email", "stale_email"])
+@pytest.mark.parametrize("scenario", ["ok", "missing", "duplicate", "unverified", "email", "legacy_email", "stale_email"])
 def test_publication_validates_current_tool_binding(bindings, scenario):
     session, *_ = bindings
     email = scenario in {"email", "legacy_email", "stale_email"}
@@ -268,12 +251,11 @@ def test_publication_validates_current_tool_binding(bindings, scenario):
     verified = [] if scenario == "unverified" else [skill]
     links = [] if scenario == "missing" else [linked]
     session.scalars.side_effect = [rows(*verified), rows(7), rows(*links)]
-    shared_tool.shared_write_enabled.return_value = scenario != "disabled"
     instances = [instance, instance] if scenario == "duplicate" else [instance]
     if scenario == "duplicate":
         session.scalars.side_effect = [rows(skill), rows(7), rows(linked)]
     errors = {
-        "disabled": "official_skill_rollout_disabled", "missing": "official_skill_requires_tool",
+        "missing": "official_skill_requires_tool",
         "duplicate": "duplicate_resource_binding", "unverified": "official_skill_dependency_unavailable",
         "stale_email": "official_skill_dependency_unavailable",
     }

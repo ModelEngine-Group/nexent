@@ -1516,7 +1516,6 @@ def test_official_skill_replaces_local_tool_until_access_is_revoked(monkeypatch,
     from contracts.nl2agent_resources import ResourceCardAction
     from contracts.resource_denylist import TenantDenylistUpdate
     from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
-    from infrastructure.skill_execution import read_skill_directory, skill_bundle_digest
     from management.api.skill import skill as skill_api
     from management.services.configuration import resource_denylist
     from management.services.skill import service as skill_service, shared_tool, transfer
@@ -1558,8 +1557,8 @@ def test_official_skill_replaces_local_tool_until_access_is_revoked(monkeypatch,
                 ],
             )
             legacy = SkillInfo(
-                tenant_id=tenant, skill_name=package_name, source="official",
-                skill_description="Unverified historical record", skill_content="Keep this content.",
+                tenant_id=tenant, skill_name="customer-copy", source="custom",
+                skill_description="Unrelated document", skill_content="Keep this content.",
                 created_by=owner, ingroup_permission="PRIVATE",
             )
             session.add_all([tool, legacy])
@@ -1585,14 +1584,6 @@ def test_official_skill_replaces_local_tool_until_access_is_revoked(monkeypatch,
 
         install_ref = f"nexent_official_skill:{package_name}"
         tool_ref = f"tool:{tool_id}"
-        rollout = f"{tenant}/{package_name}"
-        monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", "unrelated-tenant/*")
-        monkeypatch.setattr(environment, "OFFICIAL_SKILL_RECOMMENDATION_SCOPE", rollout)
-        discover([tool_ref], [], purpose="generate")
-        monkeypatch.setattr(environment, "OFFICIAL_SKILL_SHARED_WRITE_SCOPE", rollout)
-        monkeypatch.setattr(environment, "OFFICIAL_SKILL_RECOMMENDATION_SCOPE", "")
-        discover([tool_ref], [install_ref], purpose="generate")
-        monkeypatch.setattr(environment, "OFFICIAL_SKILL_RECOMMENDATION_SCOPE", rollout)
         install_cid, install_card = discover([], [install_ref], purpose="generate")
         assert install_card["requirements"][0]["coverage_status"] == "installable"
         assert install_card["requirements"][0]["installable_resources"][0]["source"] == "NEXENT_OFFICIAL_SKILL"
@@ -1605,20 +1596,17 @@ def test_official_skill_replaces_local_tool_until_access_is_revoked(monkeypatch,
         assert claimed.status_code == 200, claimed.text
         assert claimed.json()["status"] == "claimed" and claimed.json()["target_name"] == package_name
 
-        alias = f"{package_name}_1"
         installed = runtime.client.post("/api/skills/install", json={"skill_names": [package_name]}, headers=auth)
         assert installed.status_code == 200, installed.text
-        assert installed.json()["installed"] == [alias]
-        installed_bundle = root / tenant / alias
+        assert installed.json()["installed"] == [package_name]
+        installed_bundle = root / tenant / package_name
         assert (installed_bundle / "SKILL.md").is_file()
         with sessions() as session:
             legacy = session.get(SkillInfo, legacy_id)
-            assert legacy.skill_content == "Keep this content." and legacy.official_package is None
-            skill = session.scalars(select(SkillInfo).where(SkillInfo.skill_name == alias)).one()
+            assert legacy.skill_content == "Keep this content." and legacy.source == "custom"
+            skill = session.scalars(select(SkillInfo).where(SkillInfo.skill_name == package_name)).one()
             skill_id = skill.skill_id
-            assert skill.official_package == {
-                "name": package_name, "sha256": skill_bundle_digest(read_skill_directory(installed_bundle)),
-            }
+            assert skill.source == "official"
             relation = session.scalars(select(SkillToolRelation).where(SkillToolRelation.skill_id == skill_id)).one()
             assert relation.tool_id == tool_id
 

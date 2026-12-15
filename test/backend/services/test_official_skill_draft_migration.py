@@ -64,11 +64,10 @@ def draft(mocker):
     mocker.patch.object(migration, "require_skill_allowed")
     mocker.patch.object(migration, "require_tool_allowed")
     mocker.patch.object(migration.shared_tool, "_dependency", return_value={**TOOL, "tool_id": 7})
-    mocker.patch.object(migration.shared_tool, "shared_write_enabled", return_value=True)
     agent = SimpleNamespace(agent_origin="USER", created_by="owner")
     skill = SimpleNamespace(
         skill_id=71, skill_name="search-web-tavily", config_values={"tavily_api_key": "legacy"},
-        official_package={"name": "search-web-tavily", "sha256": "a" * 64},
+        source="official",
     )
     instance = SimpleNamespace(
         enabled=True, uses_shared_tool_config=False, user_id="editor",
@@ -147,7 +146,6 @@ def test_rollback_keeps_skill_fields_and_does_not_copy_tool_secrets(draft, apply
     ("ambiguous_catalog", {"status": "blocked", "reason": "official_skill_dependency_unavailable"}),
     ("shared_missing_tool", {"status": "blocked", "reason": "official_skill_requires_tool"}),
     ("shared_invalid_tool", {"status": "blocked", "reason": "tool_validation_failed"}),
-    ("rollout_disabled", {"status": "blocked", "reason": "official_skill_rollout_disabled"}),
     ("ambiguous_implicit", {"status": "blocked", "reason": "ambiguous_implicit_tool_binding"}),
     ("missing_required", {"status": "blocked", "reason": "invalid_or_missing_tool_fields",
                          "fields": ["tavily_api_key"], "conflict_fields": []}),
@@ -163,9 +161,9 @@ def test_draft_migration_reports_unsafe_or_unchanged_states_without_writing(draf
     elif state == "removed":
         migration.shared_tool._single_instance.return_value = None
     elif state == "unverified":
-        skill.official_package["sha256"] = "invalid"
+        skill.source = "custom"
     elif state == "wrong_package":
-        skill.official_package["name"] = "other"
+        skill.skill_name = "other"
     elif state == "ambiguous_catalog":
         session.scalars.return_value = [7, 8]
     elif state in {"shared_missing_tool", "shared_invalid_tool", "already_shared"}:
@@ -173,9 +171,6 @@ def test_draft_migration_reports_unsafe_or_unchanged_states_without_writing(draf
         if state != "shared_missing_tool":
             saved = {"tavily_api_key": "fixture"} if state == "already_shared" else {}
             migration.shared_tool._tool_instance.return_value = SimpleNamespace(enabled=True, params=saved)
-    elif state == "rollout_disabled":
-        session.scalar.side_effect = [skill]
-        migration.shared_tool.shared_write_enabled.return_value = False
     elif state == "ambiguous_implicit":
         migration.read_tool_skill_pairs.return_value *= 2
     elif state == "missing_required":
@@ -184,7 +179,7 @@ def test_draft_migration_reports_unsafe_or_unchanged_states_without_writing(draf
         instance.config_values = ["unknown"]
     elif state == "database_error":
         migration.shared_tool._tool_instance.side_effect = SQLAlchemyError("database details")
-    row, = run_migration(apply=state == "rollout_disabled", rollback=state == "already_compatible")["rows"]
+    row, = run_migration(rollback=state == "already_compatible")["rows"]
     assert row == {"agent_id": 42, "skill_id": 71, **expected}
     write.assert_not_called()
     assert not hasattr(instance, "updated_by")

@@ -15,6 +15,10 @@ OFFICIAL_TOOL_PACKAGES = OFFICIAL_SINGLE_TOOL_PACKAGES | {OFFICIAL_EMAIL_PACKAGE
 _MAX_MANIFEST_BYTES = 128 * 1024
 
 
+def is_official_tool_skill(source, name):
+    return source == "official" and isinstance(name, str) and name in OFFICIAL_TOOL_PACKAGES
+
+
 def read_official_declaration(directory, name):
     """Read only the bounded root manifest of a bundled archive."""
     if name not in OFFICIAL_TOOL_PACKAGES or not directory:

@@ -184,7 +184,7 @@ def test_management_email_mount_checks_selected_tool_policy(catalog, monkeypatch
     from infrastructure.resource_denylist import ToolDenylist
 
     rows, _, definitions, _ = catalog
-    rows[2].update(name="email-utils", source="official", official_package_name="email-utils",
+    rows[2].update(name="email-utils", source="official",
                    config_source="tool", tool_ids=[20, 21])
     for tool_id, name in [(20, "get_email"), (21, "send_email")]:
         definitions[tool_id] = dict(tool_id=tool_id, source="local", name=name, author="tenant", is_available=True)
@@ -204,15 +204,14 @@ def test_verified_renamed_install_replaces_legacy_official_default(catalog, monk
 
     rows, capture, definitions, _ = catalog
     rows[1]["source"] = "official"
-    rows[2].update(name="analyze-image_1", source="official", config_source="tool",
-                   official_package_name="analyze-image")
+    rows[2].update(name="analyze-image", source="official", config_source="tool")
     definitions[20]["source"] = "local"
     monkeypatch.setattr(workbench, "load_tool_denylist", lambda _: ToolDenylist(frozenset(), frozenset()))
     chosen, = resolve(({"skill_id": 2},))
-    assert (chosen.name, chosen.tool_ids) == ("analyze-image_1", (20,))
-    capture.assert_called_once_with("analyze-image_1", "tenant")
+    assert (chosen.name, chosen.tool_ids) == ("analyze-image", (20,))
+    capture.assert_called_once_with("analyze-image", "tenant")
     default, = resolve()
     assert (default.name, default.tool_ids) == ("analyze-image", (10,))
-    rows[2].pop("official_package_name")
+    rows[2]["name"] = "analyze-image_1"
     with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_TOOL_CONFLICT"):
         resolve(({"skill_id": 2},))

@@ -19,7 +19,7 @@ PACKAGE = "search-web-tavily"
 TENANT = "tenant-1"
 
 
-def _extract_fixture(content, name, root, *, tenant_id, file_overrides, local_skills_dir):
+def _extract_fixture(content, name, root, *, tenant_id, file_overrides=None, local_skills_dir):
     staged = Path(local_skills_dir) / name
     staged.mkdir()
     member = f"{root}/SKILL.md"
@@ -47,7 +47,6 @@ def official_install(mocker, tmp_path, skill_modules):
     create_skill = mocker.patch.object(repository, "create_skill", side_effect=lambda data, tenant, **kwargs: data.copy())
     update_skill = mocker.patch.object(repository, "update_skill", side_effect=lambda name, data, *args, **kw: data)
     manager = mocker.patch.object(service, "get_skill_manager").return_value
-    mocker.patch.object(repository, "find_official_install", create=True, return_value=None)
     mocker.patch.object(service, "get_db_session", return_value=nullcontext(object()))
     mocker.patch.object(service.SkillService, "_local_skills_dir", return_value=str(tmp_path / "installed"))
     mocker.patch.object(service.SkillService, "_resolve_local_skills_dir_for_overlay", return_value=None)
@@ -103,22 +102,28 @@ def test_official_zip_rejects_invalid_manifest_before_writing(official_install, 
 
 
 
-@pytest.mark.parametrize("alias", [False, True])
-def test_official_zip_records_the_unique_local_dependency(official_install, skill_modules, mocker, alias):
+@pytest.mark.parametrize("custom_conflict", [False, True])
+def test_official_zip_records_the_unique_local_dependency(official_install, skill_modules, mocker, custom_conflict):
     service, transfer = skill_modules
     write, find, create, update, manager, extract, delete = official_install
     write("allowed-tools: [tavily_search]")
     resolve = mocker.patch.object(service.skill_db, "find_available_local_tool_ids", create=True, return_value=[7])
-    if alias:
+    if custom_conflict:
         find.side_effect = lambda name, tenant: {"source": "custom"} if name == PACKAGE else None
-    install_name = f"{PACKAGE}_1" if alias else PACKAGE
+        with pytest.raises(service.AppException, match="custom Skill"):
+            transfer.install_skills_from_zip_for_tenant([PACKAGE], TENANT)
+        create.assert_not_called()
+        update.assert_not_called()
+        extract.assert_not_called()
+        return
+    install_name = PACKAGE
 
     assert transfer.install_skills_from_zip_for_tenant([PACKAGE], TENANT) == [install_name]
 
     resolve.assert_called_once_with("tavily_search", TENANT)
     assert create.call_args.args[0]["name"] == install_name
     assert create.call_args.args[0]["tool_ids"] == [7]
-    assert create.call_args.kwargs["official_package"]["name"] == PACKAGE
+    assert create.call_args.kwargs["from_bundle"] is True
     manager.save_skill.assert_not_called()
     extract.assert_called_once()
     update.assert_not_called()
@@ -129,7 +134,6 @@ def test_official_zip_refresh_rejects_ambiguous_dependency(official_install, ski
     service, transfer = skill_modules
     write, find, create, update, manager, extract, delete = official_install
     find.return_value = {"source": "official", "tool_ids": [7]}
-    service.skill_db.find_official_install.return_value = PACKAGE
     write("allowed-tools: [tavily_search]")
     mocker.patch.object(service.skill_db, "find_available_local_tool_ids", create=True, return_value=[7, 8])
 
@@ -150,14 +154,12 @@ def test_official_refresh_restores_existing_files_if_commit_fails(
 ):
     service, transfer = skill_modules
     write, find, create, update, *_ = official_install
-    alias = f"{PACKAGE}_1"
-    target = tmp_path / "installed" / alias
+    target = tmp_path / "installed" / PACKAGE
     target.mkdir(parents=True)
     previous = target / "SKILL.md"
     previous.write_text("old guide", encoding="utf-8")
     write("allowed-tools: [tavily_search]")
-    find.return_value = {"name": alias, "source": "official"}
-    service.skill_db.find_official_install.return_value = alias
+    find.return_value = {"name": PACKAGE, "source": "official"}
     mocker.patch.object(service.skill_db, "find_available_local_tool_ids", return_value=[7])
 
     @contextmanager
@@ -172,14 +174,14 @@ def test_official_refresh_restores_existing_files_if_commit_fails(
             transfer.install_skills_from_zip_for_tenant([PACKAGE], TENANT)
         assert previous.read_text(encoding="utf-8") == "old guide"
     else:
-        assert transfer.install_skills_from_zip_for_tenant([PACKAGE], TENANT) == [alias]
-        assert f'name: "{alias}"' in previous.read_text(encoding="utf-8")
-    assert update.call_args.args[0] == alias
-    assert update.call_args.kwargs["official_package"]["name"] == PACKAGE
+        assert transfer.install_skills_from_zip_for_tenant([PACKAGE], TENANT) == [PACKAGE]
+        assert f"name: {PACKAGE}" in previous.read_text(encoding="utf-8")
+    assert update.call_args.args[0] == PACKAGE
+    assert update.call_args.kwargs["from_bundle"] is True
     create.assert_not_called()
 
 
-def test_official_status_uses_trusted_alias_and_validates_installable_declaration(
+def test_official_status_uses_canonical_name_and_validates_installable_declaration(
     official_install, skill_modules, mocker, tmp_path,
 ):
     service, transfer = skill_modules
@@ -193,15 +195,17 @@ def test_official_status_uses_trusted_alias_and_validates_installable_declaratio
     assert row["description"] == "Test search"
     assert row["declared_tool_name"] == "tavily_search"
 
-    alias = f"{PACKAGE}_1"
-    service.skill_db.find_official_install.side_effect = lambda _, name: alias if name == PACKAGE else None
-    find.side_effect = lambda name, tenant: {"skill_id": 71} if name == alias and tenant == TENANT else None
+    find.side_effect = lambda name, tenant: (
+        {"skill_id": 71, "source": "official"} if name == PACKAGE and tenant == TENANT else None
+    )
     manager = mocker.patch.object(transfer, "get_skill_manager").return_value
     manager.resolve_tenant_dir.return_value = str(tmp_path)
-    (tmp_path / alias).mkdir()
+    (tmp_path / PACKAGE).mkdir()
     row, = transfer.get_official_skills_with_status(tenant_id=TENANT, include_dependency=True)
     assert (row["name"], row["skill_id"], row["status"]) == (PACKAGE, 71, "installed")
     assert "declared_tool_name" not in row
+    find.side_effect = lambda name, tenant: {"source": "custom"} if name == PACKAGE and tenant == TENANT else None
+    assert transfer.get_official_skills_with_status(tenant_id=TENANT, include_dependency=True) == []
 
 
 @pytest.mark.parametrize("registered", [[], [8]])
@@ -266,7 +270,7 @@ def test_trusted_install_rejects_malformed_archive_without_writing(
         kind = "zip"
     with pytest.raises(service.AppException) as caught:
         service.SkillService()._save_skill_upload(content, PACKAGE, kind, tenant_id=tenant, user_id=None,
-                                                  official_package_name=PACKAGE)
+                                                  bundle_name=PACKAGE)
     assert caught.value.details["reason"] == "invalid_official_skill_manifest"
     create.assert_not_called()
     update.assert_not_called()

@@ -14,7 +14,6 @@ import {
   getToolTypeForSkill,
   skillRequiresKbSelection as checkSkillRequiresKb,
   getKbParamNameForSkill,
-  ToolKbType,
 } from "@/components/tool-config";
 import { useIdataSpaces, useKnowledgeBasesForToolConfig } from "@/hooks/useKnowledgeBaseSelector";
 import {
@@ -80,15 +79,9 @@ export default function SkillConfigModal({
     return checkSkillRequiresKb(initialParams || []);
   }, [initialParams]);
 
-  // Derive the correct toolType based on skill name
-  const skillToolType = useMemo<ToolKbType>(() => {
-    return getToolTypeForSkill(skill?.name || "");
-  }, [skill?.name]);
-
-  // Get the KB param name for the current skill (index_names or dataset_ids)
-  const kbParamName = useMemo(() => {
-    return getKbParamNameForSkill(skill?.name || "");
-  }, [skill?.name]);
+  const toolName = skill?.tool_name ?? initialParams?.[0]?.bindingToolName;
+  const skillToolType = getToolTypeForSkill(skill?.name || "", toolName);
+  const kbParamName = getKbParamNameForSkill(skill?.name || "", toolName);
 
   // Compute the set of param indices that should be visible, based on depends_on.
   // A param is hidden when its dependency's current value is falsy.

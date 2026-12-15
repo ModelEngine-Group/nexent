@@ -17,13 +17,18 @@ const isMissingValue = (value: unknown): boolean =>
   (typeof value === "number" && Number.isNaN(value));
 
 export const validateNl2AgentResourceConfig = (
-  params: Nl2AgentResourceParam[]
+  params: Nl2AgentResourceParam[],
+  operations: readonly ("get_email" | "send_email")[] = []
 ): Nl2AgentConfigFieldError[] => {
   const values = new Map(params.map((param) => [param.name, param.value]));
   const emailOptions = ["email_receive_enabled", "email_send_enabled"].filter((name) => values.has(name));
-  const selectionErrors = emailOptions.length && !emailOptions.some((name) => values.get(name) === true)
-    ? [{ field: emailOptions[0], message: "Select at least one email operation" }]
-    : [];
+  const selectionErrors = operations
+    .map((operation) => operation === "get_email" ? "email_receive_enabled" : "email_send_enabled")
+    .filter((name) => values.get(name) !== true)
+    .map((field) => ({ field, message: "Configure the requested email operation" }));
+  if (!operations.length && emailOptions.length && !emailOptions.some((name) => values.get(name) === true)) {
+    selectionErrors.push({ field: emailOptions[0], message: "Select at least one email operation" });
+  }
   return [...selectionErrors, ...params.flatMap((param) => {
     if (param.depends_on && !values.get(param.depends_on)) return [];
     if (!param.required || !isMissingValue(param.value) ||

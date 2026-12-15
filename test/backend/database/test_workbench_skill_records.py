@@ -99,7 +99,6 @@ def test_tenant_official_mount_needs_an_available_authorized_dependency(session,
     tool_name = read_official_declaration(directory, package)["declared_tool_name"]
     mounted = skill(2, source="official")
     mounted.skill_name = package
-    mounted.official_package = {"name": package, "sha256": "a" * 64}
     mounted.config_values = {"tavily_api_key": "legacy-credential"}
     session.execute.side_effect = [[], [(2, 20)]]
     session.scalars.return_value = [mounted]
@@ -127,7 +126,7 @@ def test_email_mount_routes_only_selected_overrides(session, mocker, receive, se
     from infrastructure.resource_denylist import ToolDenylist
 
     mounted = skill(2, source="official")
-    mounted.official_package = {"name": "email-utils"}
+    mounted.skill_name = "email-utils"
     session.execute.side_effect = [[], [(2, 20), (2, 21)]]
     session.scalars.return_value = [mounted]
     definitions = {
@@ -157,7 +156,7 @@ def test_published_mail_uses_only_the_pinned_selection(session, mocker):
     from infrastructure.resource_denylist import ToolDenylist
 
     installed = skill(1, source="official")
-    installed.official_package = {"name": "email-utils"}
+    installed.skill_name = "email-utils"
     session.scalars.return_value = [installed]
     session.execute.side_effect = [[(1, {}, True, [20])], [(1, 20), (1, 21)]]
     session.get.side_effect = lambda _, i: SimpleNamespace(
