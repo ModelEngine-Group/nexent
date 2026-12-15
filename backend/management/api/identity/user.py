@@ -9,10 +9,11 @@ from http import HTTPStatus
 from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from pydantic import BaseModel, Field, SecretStr, StringConstraints
+from pydantic import StringConstraints
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
 
+from contracts.constants.constants import SU_ROLES
 from contracts.errors.exceptions import (
     AccountConflictError,
     ForbiddenError,
@@ -22,7 +23,15 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
     tenant_resource_limit_error_payload,
 )
-from contracts.identity import UserListRequest, UserUpdateRequest
+from contracts.identity import (
+    ManagedUserSelection,
+    PasswordResetProof,
+    PasswordResetRequest,
+    PasswordResetVerification,
+    UserListRequest,
+    UserUpdateRequest,
+)
+from contracts.roles import has_any_role, roles_from_record
 from management.services.permission.identity.session import (
     extract_session_id_from_authorization,
     get_current_user_context,
@@ -32,7 +41,6 @@ from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.services.monitor.audit import record_security_event
 from management.services.permission.identity.roles import assignable_roles
 from management.services.permission.identity.managed_deletion import (
-    MAX_BULK_USERS,
     BulkUserOperationBusy,
     UserDeletionRejected,
     delete_managed_users,
@@ -49,6 +57,7 @@ from management.services.permission.identity.user_import_cache import ImportBatc
 from management.services.permission.identity.user_import_workbook import (
     MAX_WORKBOOK_BYTES, WORKBOOK_TYPE, ImportWorkbookError, write_import_template,
 )
+from permissions.role_assignment import check_managed_target
 
 logger = logging.getLogger("user_app")
 router = APIRouter(prefix="/users", tags=["users"])
@@ -182,24 +191,6 @@ async def update_user_endpoint(
         logger.error(f"Unexpected error updating user {user_id}: {str(exc)}")
         # Include the actual error message for debugging
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=f"Failed to update user: {str(exc)}")
-
-
-class ManagedUserSelection(BaseModel):
-    tenant_id: Annotated[str, StringConstraints(min_length=1, max_length=100)]
-    user_ids: Annotated[list[Annotated[str, StringConstraints(min_length=1, max_length=100)]],
-                        Field(min_length=1, max_length=MAX_BULK_USERS)]
-
-
-class PasswordResetVerification(BaseModel):
-    password: SecretStr
-
-
-class PasswordResetProof(BaseModel):
-    proof: SecretStr
-
-
-class PasswordResetRequest(PasswordResetProof):
-    password: SecretStr
 
 
 def _import_owner(tenant_id: Annotated[str, Query(min_length=1, max_length=100)], authorization: Optional[str] = Header(None)):
@@ -399,6 +390,15 @@ async def delete_user_endpoint(
             raise ValueError(f"User {user_id} not found")
 
         tenant_id = user_tenant["tenant_id"]
+
+        actor = get_user_tenant_by_user_id(current_user_id)
+        if not actor:
+            raise UnauthorizedError("User not found")
+        # Preserve tenant-admin denials. The locked deletion check also covers platform admins.
+        if not has_any_role(roles_from_record(actor), SU_ROLES):
+            check_managed_target(actor, user_tenant)
+        if current_user_id == user_id:
+            raise RoleAssignmentConflict("Cannot delete your own managed identity")
 
         await delete_managed_users(current_user_id, tenant_id, [user_id])
 

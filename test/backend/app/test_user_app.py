@@ -442,7 +442,10 @@ class TestDeleteUserEndpoint:
              patch('management.api.identity.user.delete_managed_users') as mock_cleanup:
 
             mock_get_user_id.return_value = ("deleter123", "tenant1")
-            mock_get_tenant.return_value = {"tenant_id": "tenant1", "user_id": "user1", "user_roles": ["USER"]}
+            mock_get_tenant.side_effect = [
+                {"tenant_id": "tenant1", "user_id": "user1", "user_roles": ["USER"]},
+                {"tenant_id": "tenant1", "user_id": "deleter123", "user_roles": ["ADMIN"]},
+            ]
             mock_cleanup.return_value = None
 
             response = client.delete(
@@ -454,7 +457,7 @@ class TestDeleteUserEndpoint:
             data = response.json()
             assert data["message"] == "User deleted successfully"
             mock_get_user_id.assert_called_once_with("Bearer token123")
-            mock_get_tenant.assert_called_once_with("user1")
+            assert [call.args for call in mock_get_tenant.call_args_list] == [("user1",), ("deleter123",)]
             mock_cleanup.assert_awaited_once_with("deleter123", "tenant1", ["user1"])
 
     def test_delete_user_validation_error(self):
@@ -481,7 +484,10 @@ class TestDeleteUserEndpoint:
              patch('management.api.identity.user.delete_managed_users') as mock_cleanup:
 
             mock_get_user_id.return_value = ("deleter123", "tenant1")
-            mock_get_tenant.return_value = {"tenant_id": "tenant1", "user_id": "user1", "user_roles": ["USER"]}
+            mock_get_tenant.side_effect = [
+                {"tenant_id": "tenant1", "user_id": "user1", "user_roles": ["USER"]},
+                {"tenant_id": "tenant1", "user_id": "deleter123", "user_roles": ["ADMIN"]},
+            ]
             mock_cleanup.side_effect = Exception("Database connection failed")
 
             response = client.delete(
@@ -502,7 +508,10 @@ class TestDeleteUserEndpoint:
              patch('management.api.identity.user.delete_managed_users') as mock_delete:
 
             mock_get_user.return_value = ("admin-1", "operator-tenant")
-            mock_get_user_tenant.return_value = {"user_id": "user-9", "tenant_id": "tenant-9", "user_roles": ["USER"]}
+            mock_get_user_tenant.side_effect = [
+                {"user_id": "user-9", "tenant_id": "tenant-9", "user_roles": ["USER"]},
+                {"user_id": "admin-1", "tenant_id": "operator-tenant", "user_roles": ["SU"]},
+            ]
             mock_delete.return_value = None
 
             with caplog.at_level(logging.INFO, logger="audit.security"):

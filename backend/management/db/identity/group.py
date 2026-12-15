@@ -781,7 +781,7 @@ def remove_user_from_all_groups(user_id: str, removed_by: str, *, db_session=Non
     Returns:
         int: Number of group memberships removed
     """
-    with get_db_session(db_session) as session:
+    with (get_db_session() if db_session is None else get_db_session(db_session)) as session:
         result = (
             session.query(TenantGroupUser)
             .filter(TenantGroupUser.user_id == user_id, TenantGroupUser.delete_flag == "N")

@@ -102,7 +102,7 @@ def tenant_exists(tenant_id: str, *, db_session=None) -> bool:
     by the cascade delete, so it is the authoritative existence signal. A
     stale TENANT_NAME-only row does not make a tenant exist.
     """
-    with get_db_session(db_session) as session:
+    with (get_db_session() if db_session is None else get_db_session(db_session)) as session:
         result = (
             session.query(TenantConfig.tenant_id)
             .filter(

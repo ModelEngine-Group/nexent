@@ -1555,7 +1555,7 @@ def soft_delete_all_conversations_by_user(user_id: str, *, db_session=None) -> i
 
     Returns the number of conversations marked as deleted.
     """
-    with get_db_session(db_session) as session:
+    with (get_db_session() if db_session is None else get_db_session(db_session)) as session:
         update_data = {"delete_flag": "Y", "update_time": func.current_timestamp()}
 
         # 1) Find all conversation ids created by the user

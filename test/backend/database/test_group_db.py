@@ -1174,11 +1174,11 @@ def test_remove_user_from_all_groups_success(monkeypatch, mock_session):
     # Verify the filter was called
     query.filter.assert_called_once()
     # Verify update was called with correct parameters
-    mock_update.assert_called_once_with({
-        "delete_flag": "Y",
-        "updated_by": "admin_user",
-        "update_time": "NOW()"
-    })
+    mock_update.assert_called_once()
+    update = mock_update.call_args.args[0]
+    assert update["delete_flag"] == "Y"
+    assert update["updated_by"] == "admin_user"
+    assert update["update_time"] is sqlalchemy_mock.func.now.return_value
 
 
 def test_remove_user_from_all_groups_no_memberships(monkeypatch, mock_session):
@@ -1204,11 +1204,11 @@ def test_remove_user_from_all_groups_no_memberships(monkeypatch, mock_session):
 
     assert result == 0
     # Verify update was still called even with 0 affected rows
-    mock_update.assert_called_once_with({
-        "delete_flag": "Y",
-        "updated_by": "admin_user",
-        "update_time": "NOW()"
-    })
+    mock_update.assert_called_once()
+    update = mock_update.call_args.args[0]
+    assert update["delete_flag"] == "Y"
+    assert update["updated_by"] == "admin_user"
+    assert update["update_time"] is sqlalchemy_mock.func.now.return_value
 
 
 def test_remove_user_from_all_groups_database_error(monkeypatch, mock_session):

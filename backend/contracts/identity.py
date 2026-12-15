@@ -1,8 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from typing import Any, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints, field_validator, model_validator
 
 from contracts.roles import normalize_roles
 
@@ -473,3 +473,24 @@ class InvitationUseResponse(BaseModel):
     invitation_id: int = Field(..., description="Invitation ID")
     code_type: str = Field(..., description="Code type")
     group_ids: Optional[List[int]] = Field(None, description="Associated group IDs")
+
+
+MAX_BULK_USERS = 500
+
+
+class ManagedUserSelection(BaseModel):
+    tenant_id: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    user_ids: Annotated[list[Annotated[str, StringConstraints(min_length=1, max_length=100)]],
+                        Field(min_length=1, max_length=MAX_BULK_USERS)]
+
+
+class PasswordResetVerification(BaseModel):
+    password: SecretStr
+
+
+class PasswordResetProof(BaseModel):
+    proof: SecretStr
+
+
+class PasswordResetRequest(PasswordResetProof):
+    password: SecretStr

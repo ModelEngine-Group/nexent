@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from contracts.constants.constants import ASSET_OWNER_ROLE, SU_ROLES, TENANT_ADMIN_ROLES
 from contracts.constants.environment import ENABLE_AIDP_KNOWLEDGE
 from contracts.errors.exceptions import ForbiddenError, RoleAssignmentConflict
+from contracts.identity import MAX_BULK_USERS
 from contracts.roles import has_any_role, roles_from_record
 from infrastructure.rdb.client import db_client, get_db_session
 from management.db.identity.membership import active_admin_count, lock_tenants, locked_members
@@ -21,7 +22,6 @@ from management.services.knowledge_base.management import KnowledgeBaseManagemen
 from management.services.permission.identity.users import delete_managed_user_records
 
 logger = logging.getLogger(__name__)
-MAX_BULK_USERS = 500
 
 
 class BulkUserOperationBusy(RoleAssignmentConflict):

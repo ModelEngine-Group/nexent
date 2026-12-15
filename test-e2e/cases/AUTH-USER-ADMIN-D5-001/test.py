@@ -10,7 +10,7 @@ from psycopg2 import sql
 from local_auth import disposable_database
 
 pytestmark = [pytest.mark.case_id("AUTH-USER-ADMIN-D5-001"), pytest.mark.stage("D5")]
-MIGRATION = Path(__file__).resolve().parents[3] / "deploy/sql/migrations/v2.9.0_021_permission_evolution.sql"
+MIGRATION = Path(__file__).resolve().parents[3] / "deploy/sql/migrations/v2.9.1_023_permission_evolution.sql"
 
 
 def test_permission_schema_backfills_legacy_access_and_replays_safely():

@@ -2,9 +2,6 @@
 """Reauthenticate administrators before replacing another account's password."""
 
 import hmac
-from datetime import UTC, datetime, timedelta
-
-import jwt
 
 from contracts.constants.constants import ASSET_OWNER_ROLE, SU_ROLES, TENANT_ADMIN_ROLES
 from contracts.constants.environment import JWT_SECRET
@@ -19,16 +16,17 @@ from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.utils.account_passwords import (
     generate_temporary_password, hash_password, validate_password_strength, verify_login_password, verify_password,
 )
+from management.utils.password_reset_proof import (
+    INVALID_RESET_PROOF, RESET_PROOF_AUDIENCE, issue_reset_proof, verify_reset_proof,
+)
 
-_RESET_AUDIENCE = "nexent-admin-password-reset"
 _ENTERPRISE_ACCOUNT = "Enterprise sign-in accounts do not have a password to reset"
-_INVALID_PROOF = "Password reset verification expired or was already used"
 
 
 def _signing_key() -> bytes:
     if not JWT_SECRET:
         raise RuntimeError("Password reset verification is not configured")
-    return hmac.digest(JWT_SECRET.encode(), _RESET_AUDIENCE.encode(), "sha256")
+    return hmac.digest(JWT_SECRET.encode(), RESET_PROOF_AUDIENCE.encode(), "sha256")
 
 
 def _check_scope(actor_id, target_id, actor_member, target_member):
@@ -64,42 +62,25 @@ def verify_reset_actor(actor_id: str, target_id: str, session_id: str | None, pa
     if not verify_login_password(actor, password):
         raise AppException(ErrorCode.PROFILE_INVALID_CREDENTIALS)
     target = _target_account(target_id)
-    return jwt.encode({
-        "aud": _RESET_AUDIENCE,
-        "exp": datetime.now(UTC) + timedelta(minutes=5),
-        "sub": actor_id,
-        "sid": session_id,
-        "target": target_id,
-        "actor_ver": actor["token_version"],
-        "target_ver": target["token_version"],
-    }, _signing_key(), algorithm="HS256")
-
-
-def _decode_proof(proof, actor_id, target_id, session_id):
-    try:
-        claims = jwt.decode(proof, _signing_key(), audience=_RESET_AUDIENCE, algorithms=["HS256"],
-                            options={"require": ["aud", "exp", "sub", "target", "actor_ver", "target_ver"]})
-    except jwt.InvalidTokenError:
-        raise ForbiddenError(_INVALID_PROOF) from None
-    if claims["sub"] != actor_id or claims["target"] != target_id or claims.get("sid") != session_id:
-        raise ForbiddenError(_INVALID_PROOF)
-    return claims
+    return issue_reset_proof(
+        _signing_key(), actor_id, target_id, session_id, actor["token_version"], target["token_version"],
+    )
 
 
 def _check_revisions(claims, actor, target):
     if not actor or claims["actor_ver"] != actor["token_version"] or claims["target_ver"] != target["token_version"]:
-        raise ForbiddenError(_INVALID_PROOF)
+        raise ForbiddenError(INVALID_RESET_PROOF)
 
 
 def propose_reset_password(actor_id: str, target_id: str, session_id: str | None, proof: str) -> str:
-    claims = _decode_proof(proof, actor_id, target_id, session_id)
+    claims = verify_reset_proof(_signing_key(), proof, actor_id, target_id, session_id)
     _check_scope(actor_id, target_id, get_user_tenant_by_user_id(actor_id), get_user_tenant_by_user_id(target_id))
     _check_revisions(claims, get_account(actor_id), _target_account(target_id))
     return generate_temporary_password()
 
 
 def reset_user_password(actor_id: str, target_id: str, session_id: str | None, proof: str, password: str) -> None:
-    claims = _decode_proof(proof, actor_id, target_id, session_id)
+    claims = verify_reset_proof(_signing_key(), proof, actor_id, target_id, session_id)
     if not validate_password_strength(password):
         raise AppException(ErrorCode.PROFILE_PASSWORD_WEAK)
 
