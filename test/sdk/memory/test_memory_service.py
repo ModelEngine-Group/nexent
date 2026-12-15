@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Unit tests for ``sdk.nexent.memory.service`` (MemoryService facade).
 
 These tests focus on memory_service.store_memory / search_memory and the

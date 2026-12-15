@@ -3337,9 +3337,11 @@ class TestFilterMcpServersAndTools:
 
         result = filter_mcp_servers_and_tools(mock_agent_config, mcp_info_dict)
 
-        assert len(result) == 2
-        assert "http://server1.example.com" in result
-        assert "http://server2.example.com" in result
+        assert sorted(result) == [
+            "http://server1.example.com",
+            "http://server2.example.com",
+        ]
+
 
 class TestFormatMinioFilesForContent:
     """Tests for the _format_minio_files_for_content function"""

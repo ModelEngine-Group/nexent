@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Network-isolated unit tests for the bundled Mem0 provider."""
 
 from __future__ import annotations

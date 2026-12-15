@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Unit tests for aidp_client.AidpClient and AidpAdapterError.
 
 Covers every public method with happy-path and error-path scenarios.

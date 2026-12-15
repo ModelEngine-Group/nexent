@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Unit tests for the rerank modality adapters (base + OpenAI/Jina/Cohere)."""
 
 from unittest.mock import AsyncMock, MagicMock

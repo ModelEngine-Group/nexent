@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Unit tests for the HTTP / WebSocket transport mixins."""
 
 from unittest.mock import AsyncMock

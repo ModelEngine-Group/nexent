@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 from datetime import datetime
 from unittest.mock import ANY, MagicMock, patch

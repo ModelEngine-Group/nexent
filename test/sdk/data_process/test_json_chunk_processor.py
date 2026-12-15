@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 

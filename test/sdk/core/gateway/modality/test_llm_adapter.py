@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Unit tests for the LLM modality adapters (base + OpenAI standard/long-context)."""
 
 from unittest.mock import AsyncMock, MagicMock

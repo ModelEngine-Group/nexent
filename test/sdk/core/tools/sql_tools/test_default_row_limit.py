@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Regression tests for unlimited SQL results unless a row limit is requested."""
 
 import json

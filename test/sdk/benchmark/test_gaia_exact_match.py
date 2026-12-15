@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 from sdk.benchmark.generic.evaluators.gaia_exact_match import (
     _compare,
     _extract_final_answer,

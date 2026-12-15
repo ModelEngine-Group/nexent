@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Unit tests for ``sdk.nexent.memory.providers.external_http_provider``.
 
 These tests verify the HTTP-based external memory provider:

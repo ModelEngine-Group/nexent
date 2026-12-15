@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Tests for embedding model metadata and the embedding client factory."""
 
 from unittest.mock import MagicMock
