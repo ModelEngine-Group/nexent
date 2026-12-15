@@ -213,3 +213,28 @@ def test_profile_email_change_normalizes_and_keeps_current_identity(session, moc
     assert query.params["user_roles"] == ["DEV"]
     assert "user_role" not in query.params
     assert query.params["updated_by"] == "actor"
+
+def test_username_index_reads_canonical_keys_and_active_account_owners(session):
+    assert account.username_keys(set(), session) == {}
+    assert account.username_owners(set(), session) == {}
+    session.execute.assert_not_called()
+
+    session.execute.return_value.all.return_value = [("Alice", "alice"), ("用户", "用户")]
+    assert account.username_keys({"用户", "Alice"}, session) == {"Alice": "alice", "用户": "用户"}
+    assert session.execute.call_args.args[1] == {"names": ["Alice", "用户"]}
+
+    session.execute.return_value.all.return_value = [("alice", "owner")]
+    assert account.username_owners({"alice"}, session) == {"alice": "owner"}
+    statement = compiled(session.execute.call_args.args[0])
+    assert statement.params["delete_flag_1"] == "N"
+    assert "lower(nexent.user_account_t.username)" in str(statement)
+
+
+def test_rename_fails_when_account_is_no_longer_available(session, mocker):
+    from contracts.errors.exceptions import UnauthorizedError
+
+    mocker.patch.object(account, "get_account_by_username", return_value=None)
+    session.execute.return_value.rowcount = 0
+    with pytest.raises(UnauthorizedError, match="Account is unavailable"):
+        account.update_account_username("missing", "Available Name", db_session=session)
+    assert compiled(session.execute.call_args.args[0]).params["user_id_1"] == "missing"
