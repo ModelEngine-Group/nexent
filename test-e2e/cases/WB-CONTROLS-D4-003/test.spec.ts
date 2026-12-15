@@ -91,22 +91,21 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
     await expect(toggle).toHaveAttribute("aria-checked", String(enabled));
   };
   const settledBounds = async (locator: Locator) => {
-    // Measure in the same frame as the scale check. Select starts animating
-    // after it becomes visible, which can move the top edge of an upward popup.
-    let bounds: Awaited<ReturnType<Locator["boundingBox"]>>;
-    await expect.poll(async () => {
-      bounds = await locator.evaluate((element: HTMLElement) => {
-        const { x, y, width, height } = element.getBoundingClientRect();
-        if (
-          !height ||
-          Math.abs(height - element.offsetHeight) > 1 ||
-          element.getAnimations().some((a) => a.playState === "running")
-        ) return null;
-        return { x, y, width, height };
-      });
-      return bounds;
-    }).not.toBeNull();
-    return bounds!;
+    await expect
+      .poll(() =>
+        locator.evaluate(
+          (element) =>
+            element
+              .getAnimations()
+              .filter((animation) => animation.playState === "running").length,
+        ),
+      )
+      .toBe(0);
+    return locator.evaluate((element: HTMLElement) => {
+      const { x, y, height } = element.getBoundingClientRect();
+      // The entrance animation can scale the painted bounds, not the layout width.
+      return { x, y, height, width: element.offsetWidth };
+    });
   };
   const choose = async (label: string, verifyLayout = false) => {
     await open();
@@ -117,8 +116,9 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
     const effortBefore = verifyLayout ? await settledBounds(effort) : undefined;
     await effort.click();
     await expect(popup).toBeVisible();
+    // Select is visible during enter preparation, before getAnimations() can see it.
     const dropdown = page
-      .locator(".ant-select-dropdown:visible")
+      .locator(".ant-select-dropdown:visible:not(.ant-slide-up)")
       .filter({ has: popup });
     const popupBefore = verifyLayout
       ? await settledBounds(dropdown)
