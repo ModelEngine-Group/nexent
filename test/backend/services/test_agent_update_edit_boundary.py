@@ -6,7 +6,7 @@ import pytest
 
 from contracts.agent import AgentInfoRequest
 from contracts.authentication import AuthenticatedIdentity
-from contracts.errors.exceptions import AgentNotFoundError, ForbiddenError
+from contracts.errors.exceptions import AgentNotFoundError, AppException, ForbiddenError, ValidationError
 from infrastructure import agent_debug_access
 from management.services.agent import authorization, service
 from management.services.skill import shared_tool
@@ -102,3 +102,102 @@ async def test_bulk_tool_save_checks_current_draft_membership_before_writes(mock
         bulk.assert_not_called()
     tool_write.assert_not_called()
     memberships.assert_called_once_with("developer", "tenant")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, "shared", "ordinary", "overlap"])
+async def test_mixed_tool_save_commits_only_after_all_updates(boundary, mocker, failure):
+    from infrastructure.rdb import client
+    from management.db.agent import version
+    from management.services.tool import configuration
+
+    _, writes, _ = boundary
+    session = mocker.Mock()
+    mocker.patch.object(client.db_client, "session_maker", return_value=session)
+    lock = mocker.patch.object(version, "lock_agent_versions")
+    tools = [{"tool_id": n, "enabled": True} for n in (7, 9)]
+    mocker.patch.object(service, "query_tools_by_ids", return_value=tools)
+    mocker.patch.object(service, "query_tool_instances_by_agent_id", return_value=tools)
+
+    def apply_shared(*args):
+        lock.assert_called_once_with(session, 1, "tenant", 0)
+        assert client.current_ambient_session() is session
+        assert args[-1] == {7: {"max_results": 3}}
+        if failure == "shared":
+            raise ValidationError("Invalid shared configuration")
+        return set(), {7}
+
+    mocker.patch.object(shared_tool, "apply_bulk_shared_bindings", side_effect=apply_shared)
+    ordinary = mocker.patch.object(configuration, "update_tool_info_impl")
+    if failure == "ordinary":
+        ordinary.side_effect = ValidationError("Invalid ordinary configuration")
+    request = AgentInfoRequest(
+        agent_id=1, enabled_tool_ids=[7, 9], shared_tool_params={7: {"max_results": 3}},
+        tool_params={7 if failure == "overlap" else 9: {"limit": 4}},
+    )
+    identity = AuthenticatedIdentity("user", "tenant")
+    if failure:
+        with pytest.raises(AppException, match="Invalid|non-shared"):
+            await service.save_agent_draft(request, identity)
+        session.rollback.assert_called_once()
+        session.commit.assert_not_called()
+    else:
+        assert await service.save_agent_draft(request, identity) == {"agent_id": 1}
+        session.commit.assert_called_once()
+        session.rollback.assert_not_called()
+    if failure in ("shared", "overlap"):
+        ordinary.assert_not_called()
+    else:
+        ordinary.assert_called_once()
+        item, tenant, user = ordinary.call_args.args
+        assert (item.agent_id, item.tool_id, item.enabled, item.params) == (1, 9, True, {"limit": 4})
+        assert (tenant, user) == ("tenant", "user")
+    writes[2].assert_not_called()
+    assert client.current_ambient_session() is None
+
+
+@pytest.mark.asyncio
+async def test_resource_save_rejects_published_version_but_metadata_skips_resource_lock(mocker):
+    from management.db import repository_transactions
+
+    transaction = mocker.patch.object(repository_transactions, "repository_unit_of_work")
+    update = mocker.patch.object(service, "update_agent_info_impl")
+    identity = AuthenticatedIdentity("user", "tenant")
+    with pytest.raises(AppException, match="Only draft resources"):
+        await service.save_agent_draft(AgentInfoRequest(agent_id=1, version_no=2, enabled_tool_ids=[]), identity)
+    update.assert_not_called()
+    request = AgentInfoRequest(agent_id=1, name="renamed")
+    await service.save_agent_draft(request, identity)
+    update.assert_awaited_once_with(request, identity)
+    transaction.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_agent_detail_redacts_shared_defaults_and_legacy_skill_values(mocker):
+    from management.db.models import ToolInfo
+
+    mocker.patch.object(service, "search_agent_info_by_agent_id", return_value={"agent_id": 1})
+    for name in ("query_sub_agents_id_list", "query_sub_agent_relations", "query_external_sub_agents"):
+        mocker.patch.object(service, name, return_value=[])
+    mocker.patch.object(service, "check_agent_availability", return_value=(True, []))
+    mocker.patch.object(service, "enrich_cas_usernames")
+    mocker.patch.object(service, "tool_has_deleted_model", return_value=False)
+    specs = [{"name": "tavily_api_key", "default": "private"}, {"name": "max_results", "default": 4}]
+    mocker.patch.object(service, "search_tools_for_sub_agent", return_value=[
+        {"source": "local", "tool_id": 7, "params": specs},
+        {"source": "local", "tool_id": 8, "params": [{"name": "limit", "default": 2}]},
+    ])
+    skills = mocker.patch.object(service, "SkillService").return_value
+    skills.list_skill_instances.return_value = [{"skill_id": 71, "config_values": {"api_key": "private"}}]
+    mocker.patch.object(service.skill_db, "get_valid_skill_ids", return_value={71})
+    session = mocker.patch.object(shared_tool, "get_db_session").return_value.__enter__.return_value
+    session.scalar.side_effect = [71, None]
+    session.get.return_value = ToolInfo(tool_id=7, name="tavily_search", params=specs)
+    session.scalars.return_value = [71]
+    detail = await service.get_agent_info_impl(1, "tenant")
+    shared, ordinary = detail["tools"]
+    assert shared["configured_fields"] == ["tavily_api_key"]
+    assert [p["default"] for p in shared["params"]] == [None, 4]
+    assert ordinary["params"] == [{"name": "limit", "default": 2}]
+    assert detail["skills"][0]["config_values"] == {}
+    assert "private" not in str(detail)

@@ -8,7 +8,7 @@ from sqlalchemy.dialects import postgresql
 
 from contracts.errors.exceptions import AgentDraftEditError, ResourceBindingError, ValidationError
 from contracts.skill import SkillInstanceInfoRequest
-from contracts.tool import ToolInstanceInfoRequest
+from contracts.tool import ToolInstanceInfoRequest, ToolValidateRequest
 from management.db.models import SkillInfo, SkillInstance, ToolInfo, ToolInstance
 from management.services.skill import shared_tool
 
@@ -353,3 +353,192 @@ def test_dependency_missing_or_blocked_prevents_skill_publication(bindings):
     session.scalars.return_value = rows(official_skill())
     shared_tool.validate_publication(session, "tenant", 42, [{"skill_id": 72, "enabled": True}])
     shared_tool.require_skill_allowed.assert_not_called()
+
+
+@pytest.fixture
+def legacy_search(bindings):
+    session, *_ = bindings
+    skill = official_skill()
+    skill.config_values = {"tavily_api_key": "legacy-key", "max_results": 5}
+    instance = SkillInstance(skill_id=71, enabled=True, uses_shared_tool_config=False,
+                             config_values={"max_results": 3, "unrelated": "keep"})
+    session.execute.return_value.all.return_value = [(skill, instance)]
+    return instance
+
+
+@pytest.fixture
+def draft_access(mocker):
+    return mocker.patch("management.services.agent.authorization.require_agent_draft_edit")
+
+
+@pytest.fixture
+def saved_request(draft_access):
+    return ToolValidateRequest(agent_id=42, tool_id=7, source="local", name="tavily_search",
+                               use_saved_config=True, params={"max_results": 2})
+
+
+def test_legacy_skill_and_tool_forms_ignore_stale_disabled_tool(bindings, legacy_search, draft_access):
+    session, write, _ = bindings
+    session.scalar.return_value = search_tool()
+    stale = ToolInstance(enabled=False, params={"max_results": 8, "tavily_api_key": "old-key"})
+    session.scalars.side_effect = [rows(7), rows(stale), rows(7), rows(7)]
+    skill = shared_tool.project_skill_config(
+        {"skill_id": 71, "config_source": "tool"}, "tenant", agent_id=42,
+        instance={"uses_shared_tool_config": False},
+    )
+    tool = shared_tool.implicit_tool_config(42, 7, "tenant", "editor")
+    draft_access.assert_called_once_with(agent_id=42, tenant_id="tenant", user_id="editor")
+    assert skill["config_values"] == tool["params"] == {"max_results": 3}
+    assert skill["configured_fields"] == tool["configured_fields"] == ["tavily_api_key"]
+    assert tool["is_skill_dependency_only"]
+    assert "legacy-key" not in str(skill)
+    assert not legacy_search.uses_shared_tool_config
+    write.assert_not_called()
+
+
+def test_manual_tool_adopts_legacy_options_only_after_valid_save(bindings, legacy_search):
+    session, write, _ = bindings
+    session.scalar.side_effect = [official_skill(), search_tool()] * 2
+    session.scalars.side_effect = [rows(), rows(7), rows(), rows(7)]
+    skill, _ = session.execute.return_value.all.return_value[0]
+    skill.config_values = {}
+    request = ToolInstanceInfoRequest(agent_id=42, tool_id=7, enabled=True, params={})
+    with pytest.raises(ValidationError, match="tavily_api_key"):
+        shared_tool.save_scoped_tool(request, "tenant", "editor")
+    write.assert_not_called()
+    assert not legacy_search.uses_shared_tool_config
+    request.params = {"tavily_api_key": "new-key"}
+    result = shared_tool.save_scoped_tool(request, "tenant", "editor")
+    assert write.call_args.args[0].params == {"tavily_api_key": "new-key", "max_results": 3}
+    assert "new-key" not in str(result)
+    assert legacy_search.config_values == {"unrelated": "keep"}
+    assert legacy_search.uses_shared_tool_config and legacy_search.updated_by == "editor"
+
+
+@pytest.mark.parametrize("count, reason", [(2, "ambiguous_implicit_tool_binding"),
+                                            (1, "official_skill_dependency_unavailable")])
+def test_implicit_binding_requires_one_unambiguous_dependency(bindings, legacy_search, count, reason):
+    session, *_ = bindings
+    session.execute.return_value.all.return_value *= count
+    session.scalars.return_value = rows(7, 8)
+    with pytest.raises(ResourceBindingError, match=reason):
+        shared_tool.implicit_tool_config(42, 7, "tenant", "editor")
+
+
+@pytest.mark.parametrize("mode", ["manual", "dependency", "legacy"])
+def test_saved_validation_applies_temporary_changes_without_saving(bindings, legacy_search, saved_request, mode):
+    session, write, _ = bindings
+    session.scalar.side_effect = [search_tool(), official_skill(), 71]
+    current = ToolInstance(enabled=mode != "legacy", is_skill_dependency_only=mode == "dependency",
+                           params={"tavily_api_key": "tool-key", "max_results": 4})
+    session.scalars.side_effect = [rows(current), rows(7 if mode == "legacy" else "search-web-tavily")]
+    params = shared_tool.saved_test_config(saved_request, "tenant", "editor")
+    assert params == {"tavily_api_key": "legacy-key" if mode == "legacy" else "tool-key", "max_results": 2}
+    shared_tool.require_tool_allowed.assert_called_once_with("tenant", "tavily_search", 7, session=session)
+    if mode == "manual":
+        shared_tool.require_skill_allowed.assert_not_called()
+    else:
+        shared_tool.require_skill_allowed.assert_called_once_with("tenant", "search-web-tavily", 71, session=session)
+    assert current.params["max_results"] == 4
+    assert legacy_search.config_values["max_results"] == 3
+    write.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["remote", "wrong-name", "orphan", "disabled", "revoked"])
+def test_saved_validation_rejects_inaccessible_bindings(bindings, saved_request, case, draft_access):
+    session, *_ = bindings
+    session.scalar.side_effect = [search_tool(), official_skill()]
+    session.scalars.side_effect = [rows(ToolInstance(enabled=case != "disabled", is_skill_dependency_only=True)), rows()]
+    session.execute.return_value.all.return_value = []
+    expected = ResourceBindingError
+    if case == "remote":
+        saved_request.source = "mcp"
+        expected = ValidationError
+    elif case == "wrong-name":
+        saved_request.name = "exa_search"
+    elif case == "revoked":
+        draft_access.side_effect = AgentDraftEditError("agent_read_only")
+        expected = AgentDraftEditError
+    with pytest.raises(expected):
+        shared_tool.saved_test_config(saved_request, "tenant", "editor")
+    if case in ("remote", "revoked"):
+        session.scalar.assert_not_called()
+
+
+@pytest.mark.parametrize("name,field", [
+    ("send_email", "smtp_server"), ("get_email", "imap_server"), ("terminal", "ssh_host"),
+])
+def test_changed_mail_or_ssh_destination_requires_fresh_credentials(name, field):
+    tool = {"name": name, "params": []}
+    saved = {field: "old", "password": "existing"}
+    shared_tool._check_connection(tool, saved, {field: "old"})
+    for masked in ("", "********"):
+        with pytest.raises(ValidationError, match="API key or password"):
+            shared_tool._check_connection(tool, saved, {field: "new", "password": masked})
+    shared_tool._check_connection(tool, saved, {field: "new", "password": "replacement"})
+
+
+def test_legacy_idata_connection_pins_provider_user_and_server(bindings):
+    session, *_ = bindings
+    skill = official_skill("search-idata")
+    skill.config_values = {"server_url": "https://kb.example", "api_key": "fixture", "user_id": "alice"}
+    tool = ToolInfo(tool_id=7, name="idata_search", params=[
+        {"name": key, "type": "string"} for key in skill.config_values
+    ])
+    session.execute.return_value.all.return_value = [(skill, SkillInstance())]
+    session.scalar.side_effect = [skill, tool] * 3
+    session.scalars.side_effect = [rows(), rows(7)] * 3
+    request = SimpleNamespace(tool_id=7, agent_id=42, provider="idata_search",
+                              server_url="https://kb.example", provider_user="alice")
+    assert shared_tool.saved_knowledge_connection(request, "tenant") == skill.config_values
+    for change in ({"provider_user": "bob"}, {"server_url": "https://other.example"}):
+        with pytest.raises(ResourceBindingError, match="resource_not_visible"):
+            shared_tool.saved_knowledge_connection(SimpleNamespace(**{**vars(request), **change}), "tenant")
+
+
+def test_draft_projection_removes_only_official_configuration(bindings):
+    session, *_ = bindings
+    session.scalars.return_value = rows(71)
+    custom = {"skill_id": 72, "config_values": {"option": "keep"}}
+    items = [{"skill_id": 71, "config_values": {"api_key": "private"}, "config_schemas": [{"value": "private"}]},
+             dict(custom)]
+    shared_tool.protect_agent_skill_configs("tenant", items)
+    assert items == [{"skill_id": 71, "config_source": "tool", "config_values": {}, "config_schemas": []}, custom]
+
+
+def test_bulk_rejects_conflicting_skill_and_tool_before_writes(bindings):
+    session, tool_write, skill_write = bindings
+    session.scalar.side_effect = [official_skill(), search_tool()]
+    session.scalars.side_effect = [rows(7), rows(), rows(71), rows(7)]
+    request = SkillInstanceInfoRequest(agent_id=42, skill_id=71, config_values={"max_results": 3})
+    with pytest.raises(ValidationError, match="Conflicting"):
+        shared_tool.apply_bulk_shared_bindings(42, "tenant", "editor", [request], None, [7], {7: {"max_results": 4}})
+    tool_write.assert_not_called()
+    skill_write.assert_not_called()
+
+
+def test_bulk_skill_and_tool_merge_complementary_fields_once(bindings, mocker):
+    session, _, _ = bindings
+    session.scalar.return_value = official_skill()
+    current = ToolInstance(tool_id=7, enabled=True, is_skill_dependency_only=False)
+    session.scalars.side_effect = [rows(7), rows(), rows(71), rows(7), rows(current), rows(7)]
+    save = mocker.patch.object(shared_tool, "save_skill_binding")
+    request = SkillInstanceInfoRequest(agent_id=42, skill_id=71, config_values={"max_results": 3})
+    patch = {7: {"tavily_api_key": "new-key"}}
+    mocker.patch.object(shared_tool, "_local_tool", return_value={"tool_id": 7})
+    persist = mocker.patch.object(shared_tool, "_save_tool")
+    handled = shared_tool.apply_bulk_shared_bindings(42, "tenant", "editor", [request], None, [7], patch)
+    assert handled == ({71}, {7})
+    assert save.call_args.args[0].config_values == {"max_results": 3, "tavily_api_key": "new-key"}
+    assert save.call_args.kwargs["db_session"] is session
+    assert persist.call_args.args[2].params == {}
+
+
+def test_bulk_does_not_rewrite_unchanged_bindings(bindings):
+    session, tool_write, skill_write = bindings
+    current = SkillInstance(skill_id=71, enabled=True, uses_shared_tool_config=True)
+    linked = ToolInstance(tool_id=7, enabled=True, is_skill_dependency_only=False)
+    session.scalars.side_effect = [rows(current), rows(71), rows(linked), rows(7)]
+    assert shared_tool.apply_bulk_shared_bindings(42, "tenant", "editor", None, [71], [7]) == ({71}, {7})
+    tool_write.assert_not_called()
+    skill_write.assert_not_called()
