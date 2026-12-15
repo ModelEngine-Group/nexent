@@ -8,12 +8,15 @@ from unittest.mock import Mock
 
 import pytest
 from nexent.core.agents.context.models import ContextItemInput, ContextItemType
+from nexent.core.agents.contracts.adapter import UnsupportedAgentCoreConfig
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
-from nexent.core.agents.contracts.adapter import UnsupportedAgentCoreConfig
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
 from nexent.core.agents.cores.jiuwen.messages import resource_view
-from nexent.core.agents.cores.jiuwen.protocol import EXECUTION_TOOL, NATIVE_EXECUTION_TOOL
+from nexent.core.agents.cores.jiuwen.protocol import (
+    EXECUTION_TOOL,
+    NATIVE_EXECUTION_TOOL,
+)
 from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel
 from nexent.core.concurrency import RunCancellationScope
 from nexent.core.utils.observer import MessageObserver
@@ -25,7 +28,7 @@ saved_profile = _saved_profile
 @pytest.mark.parametrize("text_mode", [False, True])
 @pytest.mark.parametrize("allocated", [False, True])
 def test_executor_registration_owns_sandbox_and_keeps_self_out_of_bindings(mocker, text_mode, allocated):
-    executor = Mock()
+    executor = Mock(_nexent_backend="docker")
     executor_result = SimpleNamespace(output="created.docx", logs="written", is_final_answer=False)
     execute = mocker.patch("nexent.core.agents.sandbox.execution._execute_with_tool_context", return_value=executor_result)
     build = mocker.patch("nexent.core.agents.sandbox.execution.build_python_executor", return_value=executor)
@@ -43,20 +46,21 @@ def test_executor_registration_owns_sandbox_and_keeps_self_out_of_bindings(mocke
     adapter.resource_bridge = SimpleNamespace(bindings=Mock(return_value={"upload_to_s3": Mock()}))
     handler = mocker.patch.object(adapter, "_business_handler", side_effect=lambda name, fn, **kwargs: fn)
     adapter._bind_text_executor()
-    if allocated:
-        build.assert_not_called()
-    else:
-        assert build.call_args.args[0] is config
-        assert build.call_args.kwargs == {"host_tools_exist": True, "cancellation_scope": adapter.scope}
-        assert adapter.resources._sandbox_executors == [executor]
-        assert adapter.resources._sandbox_scope == config.scope.value
-    assert adapter.resources.agent.python_executor is executor
+    build.assert_not_called()
+    assert adapter.resources.agent.python_executor is (executor if allocated else None)
     card, _ = adapter.native_agent.ability_manager.add_ability.call_args.args
     assert card.name == (EXECUTION_TOOL if text_mode else NATIVE_EXECUTION_TOOL)
     assert card.input_params["additionalProperties"] is False
     assert card.properties["resilience"]["timeout_s"] == 900
     assert handler.call_args.kwargs["lane"] == "sandbox"
     result = json.loads(handler.call_args.args[1]("print('created.docx')"))
+    if allocated:
+        build.assert_not_called()
+    else:
+        assert build.call_args.args[0].failure_policy == "error"
+        assert build.call_args.kwargs == {"host_tools_exist": True, "cancellation_scope": adapter.scope}
+        assert adapter.resources._sandbox_executors == [executor]
+        assert adapter.resources._sandbox_scope == config.scope.value
     execute.assert_called_once_with(executor, "print('created.docx')")
     executor.send_tools.assert_called_once_with(adapter.resource_bridge.bindings())
     assert result == {"output": "created.docx", "logs": "written", "is_final_answer": False}

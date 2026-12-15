@@ -242,6 +242,77 @@ def test_retained_operations_release_only_after_both_confirm_exit(docker_owner):
     owner.cleanup.assert_not_called()
 
 
+@pytest.mark.parametrize("scope", [sandbox.SandboxScope.SESSION, sandbox.SandboxScope.SYSTEM])
+@pytest.mark.parametrize("confirmation", ["exit", "removed", "restarted", "stopped"])
+def test_pool_rechecks_lost_exec_without_replaying_or_releasing_early(docker_owner, mocker, scope, confirmation):
+    from docker.errors import NotFound
+
+    pool, original, owner, _, _ = docker_owner
+    config = replace(original, scope=scope)
+    owner._nexent_sandbox_config = config
+    if scope == sandbox.SandboxScope.SESSION:
+        mocker.patch.object(pool, "_build_docker_executor", return_value=sandbox._SessionDockerContainerGroup(owner))
+    api = owner.container.client.api
+    api.exec_create.return_value = {"Id": "lost-exec"}
+    api.exec_start.side_effect = OSError("disconnected")
+    api.exec_inspect.side_effect = OSError("no response")
+    api.inspect_container.side_effect = OSError("offline")
+    with pool.acquire_environment(config, LOGGER) as lease:
+        runner = sandbox.SandboxSkillScriptRunner(owner, environment_lease=lease)
+        clock = SimpleNamespace(monotonic=Mock(side_effect=[0, 500]))
+        mocker.patch.object(sandbox, "time", clock)
+        with pytest.raises(OSError, match="disconnected"):
+            runner._run_script_process(["script"])
+    assert pool._has_environment_reference(owner)
+    pool._clean_stale(LOGGER)
+    assert pool._has_environment_reference(owner)
+    api.inspect_container.side_effect = None
+    state = {"Status": "running", "StartedAt": "test-generation"}
+    api.inspect_container.return_value = {"State": state}
+    api.exec_inspect.side_effect = None
+    api.exec_inspect.return_value = {"Running": True, "ExitCode": None}
+    pool._clean_stale(LOGGER)
+    assert pool._has_environment_reference(owner)
+    owner.cleanup.assert_not_called()
+    if confirmation == "exit":
+        api.exec_inspect.return_value = {"Running": False, "ExitCode": 0}
+    elif confirmation == "removed":
+        api.inspect_container.side_effect = NotFound("container gone")
+    elif confirmation == "restarted":
+        state["StartedAt"] = "new-generation"
+    else:
+        state["Status"] = "exited"
+    pool._clean_stale(LOGGER)
+    pool._clean_stale(LOGGER)
+    assert not pool._has_environment_reference(owner)
+    api.exec_start.assert_called_once()
+    if scope == sandbox.SandboxScope.SESSION:
+        owner.cleanup.assert_called_once()
+    else:
+        owner.cleanup.assert_not_called()
+
+
+def test_system_retry_reconciles_a_stopped_generation_before_next_pool_sweep(docker_owner, mocker):
+    pool, config, owner, build, _ = docker_owner
+    with pool.acquire_environment(config, LOGGER) as lease:
+        lease.defer_docker_execution("lost-exec", lease.retain_execution())
+    owner.container.status = "exited"
+    api = owner.container.client.api
+    api.exec_inspect.side_effect = OSError("offline")
+    api.inspect_container.return_value = {"State": {"Status": "exited"}}
+    replacement = SimpleNamespace(
+        container=Mock(id="new-id", status="running", attrs={"State": {"StartedAt": "new"}}),
+        base_url="https://replacement", _nexent_sandbox_config=config,
+    )
+    build.return_value = replacement
+    destroy = mocker.patch.object(pool, "_destroy_executor")
+    with pool.acquire_environment(config, LOGGER) as current:
+        assert current.connection is replacement
+    api.inspect_container.assert_called_once_with("fixture-id")
+    destroy.assert_called_once_with(owner, LOGGER)
+    assert not pool._has_environment_reference(owner)
+
+
 def test_shutdown_reclaims_owned_session_with_unconfirmed_execution(docker_owner, mocker):
     pool, original, owner, _build, _kernel = docker_owner
     config = replace(original, scope=sandbox.SandboxScope.SESSION)

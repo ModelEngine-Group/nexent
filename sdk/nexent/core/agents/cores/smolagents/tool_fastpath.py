@@ -14,16 +14,19 @@ from typing import Any
 from smolagents.default_tools import FinalAnswerTool
 from smolagents.local_python_executor import LocalPythonExecutor
 
+from nexent.core.agents.output.python_actions import is_delegation_action, parallel_delegation_targets
 from nexent.core.agents.sandbox.execution_policy import (
     OFFICIAL_FASTPATH_TOOL_CLASSES as OFFICIAL_FASTPATH_TOOL_CLASSES,
 )
 from nexent.core.agents.sandbox.execution_policy import (
     official_fastpath_tools as official_fastpath_tools,
 )
+from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
 
 
 _INTERNAL_VARIABLES = frozenset({"__name__", "_operations_count", "_print_outputs"})
 _JSON_FUNCTIONS = {"loads": json.loads, "dumps": json.dumps}
+_MAX_KNOWLEDGE_QUERIES = 8
 
 
 def _json_import_target(value: Any) -> str | None:
@@ -56,6 +59,9 @@ def _json_import_bindings(statement: ast.AST) -> dict[str, str]:
 def is_simple_whitelisted_action(
     code: str, allowed_tool_names: set[str], variables: Mapping[str, Any],
     imports: Mapping[str, str] | None = None,
+    *, knowledge_search_names: frozenset[str] = frozenset(),
+    delegate_names: frozenset[str] = frozenset(),
+    parallel_delegation: bool = False,
 ) -> bool:
     """Admit a complete positive grammar before executing any part of an action."""
     if not isinstance(code, str) or len(code.encode("utf-8")) > 65536:
@@ -66,9 +72,27 @@ def is_simple_whitelisted_action(
         return False
     if not tree.body or len(tree.body) > 64 or sum(1 for _ in ast.walk(tree)) > 1000:
         return False
+    knowledge_search_names = knowledge_search_names & allowed_tool_names
+    delegate_names = delegate_names & allowed_tool_names
+    reserved = allowed_tool_names | {"print", "final_answer"} | _INTERNAL_VARIABLES
+    if parallel_delegation and any(
+        isinstance(node, ast.Name) and node.id == "parallel_executor" for node in ast.walk(tree)
+    ):
+        # Only one literal batch of bound collaborators is eligible. Local variables
+        # can shadow tools when the interpreter resolves the tuple's first element.
+        if "parallel_executor" in variables or "print" in variables:
+            return False
+        if any(isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+               and (node.id in reserved or node.id.startswith("__") or node.id in (imports or {}))
+               for node in ast.walk(tree)):
+            return False
+        return bool(parallel_delegation_targets(code, delegate_names - variables.keys()))
+    if delegate_names and any(
+        isinstance(node, ast.Name) and node.id in delegate_names for node in ast.walk(tree)
+    ) and not is_delegation_action(code, delegate_names):
+        return False
     available = set(variables) - _INTERNAL_VARIABLES
     assigned: set[str] = set()
-    reserved = allowed_tool_names | {"print", "final_answer"} | _INTERNAL_VARIABLES
     bindings = {
         name: target for name, target in (imports or {}).items()
         if _json_import_target(variables.get(name)) == target
@@ -120,7 +144,14 @@ def is_simple_whitelisted_action(
             return json_call(node) and call(node, False)
         return False
 
+    def is_knowledge_call(node: ast.AST) -> bool:
+        return (
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id in knowledge_search_names and call(node, False)
+        )
+
     def call(node: ast.Call, terminal: bool) -> bool:
+        print_call = False
         if not json_call(node):
             if not isinstance(node.func, ast.Name):
                 return False
@@ -131,10 +162,60 @@ def is_simple_whitelisted_action(
                 return False
             if name == "final_answer" and not terminal:
                 return False
-        return all(data(arg) for arg in node.args) and all(
+            if name in delegate_names:
+                if len(node.args) + len(node.keywords) != 1:
+                    return False
+                if node.keywords and node.keywords[0].arg != "task":
+                    return False
+                task = node.args[0] if node.args else node.keywords[0].value
+                return isinstance(task, ast.Constant) and type(task.value) is str
+            print_call = name == "print"
+        return all(data(arg) or (
+            print_call and isinstance(arg, ast.Call) and isinstance(arg.func, ast.Name)
+            and arg.func.id in knowledge_search_names | delegate_names and call(arg, False)
+        ) for arg in node.args) and all(
             keyword.arg is not None and data(keyword.value) for keyword in node.keywords
         )
 
+    def bind(target: ast.AST) -> bool:
+        if not isinstance(target, ast.Name):
+            return False
+        name = target.id
+        if name in reserved or name in bindings or name.startswith("__"):
+            return False
+        available.add(name)
+        assigned.add(name)
+        return True
+
+    def knowledge_batch(loop: ast.For) -> bool:
+        # Admit only a fixed number of strings and one trusted search per iteration.
+        if (
+            not knowledge_search_names or loop.orelse
+            or not isinstance(loop.iter, (ast.List, ast.Tuple))
+            or not 1 <= len(loop.iter.elts) <= _MAX_KNOWLEDGE_QUERIES
+            or not all(isinstance(item, ast.Constant) and type(item.value) is str for item in loop.iter.elts)
+            or not bind(loop.target)
+        ):
+            return False
+        searches = 0
+        for statement in loop.body:
+            if isinstance(statement, ast.Assign):
+                if len(statement.targets) != 1 or not is_knowledge_call(statement.value) or not bind(statement.targets[0]):
+                    return False
+                searches += 1
+            elif isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
+                expression = statement.value
+                if is_knowledge_call(expression):
+                    searches += 1
+                elif isinstance(expression.func, ast.Name) and expression.func.id == "print" and call(expression, False):
+                    searches += sum(is_knowledge_call(arg) for arg in expression.args)
+                else:
+                    return False
+            else:
+                return False
+        return searches == 1
+
+    batch_seen = False
     for index, statement in enumerate(tree.body):
         if isinstance(statement, (ast.Import, ast.ImportFrom)):
             imported = _json_import_bindings(statement)
@@ -151,16 +232,15 @@ def is_simple_whitelisted_action(
             available.difference_update(imported)
             assigned.difference_update(imported)
         elif isinstance(statement, ast.Assign):
-            if len(statement.targets) != 1 or not isinstance(statement.targets[0], ast.Name):
-                return False
-            name = statement.targets[0].id
-            if name in reserved or name in bindings or name.startswith("__"):
-                return False
             value = statement.value
             if not (call(value, False) if isinstance(value, ast.Call) else data(value)):
                 return False
-            available.add(name)
-            assigned.add(name)
+            if len(statement.targets) != 1 or not bind(statement.targets[0]):
+                return False
+        elif isinstance(statement, ast.For):
+            if batch_seen or not knowledge_batch(statement):
+                return False
+            batch_seen = True
         elif isinstance(statement, ast.Expr):
             value = statement.value
             if not isinstance(value, ast.Call) or not call(value, index == len(tree.body) - 1):
@@ -179,12 +259,20 @@ class DeferredToolExecutor:
         release_executor: Callable[[Any], None],
         allowed_tools: Mapping[str, Any],
         stop_event: threading.Event | None = None,
+        *, delegates: Mapping[str, Any] | None = None,
+        parallel_executor: Any = None,
     ) -> None:
         self.local = LocalPythonExecutor(additional_authorized_imports=["json"])
         self.remote: Any = None
         self._create_executor = create_executor
         self._release_executor = release_executor
         self._allowed_tools = dict(allowed_tools)
+        self._parallel_executor = parallel_executor
+        self._delegate_names = frozenset(delegates or {})
+        self._allowed_tools.update(delegates or {})
+        self.knowledge_search_names = frozenset(
+            name for name, tool in allowed_tools.items() if type(tool) is KnowledgeBaseSearchTool
+        )
         self._tools: dict[str, Any] = {}
         self._variable_names: set[str] = set()
         self._imports: dict[str, str] = {}
@@ -221,6 +309,8 @@ class DeferredToolExecutor:
                 name: tool for name, tool in tools.items()
                 if self._allowed_tools.get(name) is tool
             }
+            if self._parallel_executor is not None and tools.get("parallel_executor") is self._parallel_executor:
+                admitted["parallel_executor"] = self._parallel_executor
             final_answer = tools.get("final_answer")
             if type(final_answer) is FinalAnswerTool:
                 admitted["final_answer"] = final_answer
@@ -274,7 +364,15 @@ class DeferredToolExecutor:
                     if self._tools.get(name) is tool
                 }
                 # final_answer is a framework primitive only when its real tool is bound.
-                admitted = is_simple_whitelisted_action(code, allowed, self.local.state, self._active_imports())
+                admitted = is_simple_whitelisted_action(
+                    code, allowed, self.local.state, self._active_imports(),
+                    knowledge_search_names=self.knowledge_search_names,
+                    delegate_names=self._delegate_names,
+                    parallel_delegation=(
+                        self._parallel_executor is not None
+                        and self._tools.get("parallel_executor") is self._parallel_executor
+                    ),
+                )
                 if admitted and any(
                     isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "final_answer"
                     for node in ast.walk(ast.parse(code))
@@ -283,8 +381,8 @@ class DeferredToolExecutor:
                 if admitted:
                     statements = ast.parse(code).body
                     self._variable_names.update(
-                        node.targets[0].id
-                        for node in statements if isinstance(node, ast.Assign)
+                        node.id for statement in statements for node in ast.walk(statement)
+                        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
                     )
                     import_names = set(self._imports)
                     for statement in statements:

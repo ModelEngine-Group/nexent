@@ -7,14 +7,12 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from nexent.core.agents.resources import workspace as workspace_resources
-
 import pytest
-
-from nexent.core.agents.cores.smolagents import agent as agent_module
-from nexent.core.agents.sandbox import execution as sandbox
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
+from nexent.core.agents.cores.smolagents import agent as agent_module
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
+from nexent.core.agents.resources import workspace as workspace_resources
+from nexent.core.agents.sandbox import execution as sandbox
 from nexent.core.utils.observer import MessageObserver
 
 
@@ -129,9 +127,10 @@ def test_cleanup_failure_does_not_hide_construction_failure(construction, caplog
 
 
 @pytest.mark.parametrize("level", [sandbox.SandboxLevel.DOCKER, sandbox.SandboxLevel.KUBERNETES])
-def test_allowed_local_fallback_clears_mappings_and_warns(construction, mocker, level):
+def test_eager_python_rejects_local_fallback_and_keeps_run_mapping(construction, mocker, level):
     c = construction
     c.factory.sandbox_config.level = level
+    c.factory.sandbox_config.scope = sandbox.SandboxScope.SYSTEM
     c.factory.sandbox_config.failure_policy = 'local'
     c.executor._nexent_backend = 'local'
     tool = Mock(name='file-tool')
@@ -145,12 +144,13 @@ def test_allowed_local_fallback_clears_mappings_and_warns(construction, mocker, 
     ]
     mocker.patch.object(c.factory, 'create_tool', side_effect=[tool, plain_tool])
     mocker.patch.object(agent_module, '_wrap_tool_with_monitoring', side_effect=lambda tool, _, *, observer=None: tool)
-    result = c.factory.create_single_agent(c.config)
-    assert result is c.core.return_value
-    assert c.factory.workspace_mapping is None
-    assert tool.workspace_mapping is None
-    c.factory.observer.add_message.assert_called_once()
-    c.cleanup.assert_not_called()
+    with pytest.raises(ValueError, match='configured isolated backend'):
+        c.factory.create_single_agent(c.config)
+    assert c.build.call_args.kwargs['config'].failure_policy == 'error'
+    assert c.factory.workspace_mapping is tool.workspace_mapping
+    c.executor.assert_not_called()
+    c.core.assert_not_called()
+    c.cleanup.assert_called_once()
 
 
 @pytest.mark.parametrize('error', [RuntimeError('warm failed'), CancelledError('cancelled')])
@@ -203,14 +203,14 @@ def test_deferred_strict_mode_rejects_local_executor(construction, mocker):
     c.factory.create_single_agent(c.config)
     wrapper = c.core.call_args.kwargs['executor']
     c.build.assert_not_called()
-    with pytest.raises(RuntimeError, match='phase=warmup'):
+    with pytest.raises(RuntimeError, match='configured isolated backend'):
         wrapper('import math')
     assert wrapper.remote is None
     assert c.factory._sandbox_executors == []
     release.assert_called_once()
 
 
-def test_deferred_local_fallback_clears_mapping_and_warns(construction, mocker):
+def test_deferred_local_fallback_is_rejected_without_changing_mapping(construction, mocker):
     c = construction
     c.factory.tool_fastpath_enabled = True
     c.factory.sandbox_config.failure_policy = 'local'
@@ -227,11 +227,12 @@ def test_deferred_local_fallback_clears_mapping_and_warns(construction, mocker):
     wrapper = c.core.call_args.kwargs['executor']
     assert c.factory.workspace_mapping is not None
     c.build.assert_not_called()
-    wrapper('import math')
-    assert wrapper._nexent_backend == 'local'
-    assert c.factory.workspace_mapping is None
-    assert tool.workspace_mapping is None
-    c.factory.observer.add_message.assert_called_once()
+    with pytest.raises(RuntimeError, match='configured isolated backend'):
+        wrapper('import math')
+    assert c.build.call_args.kwargs['config'].failure_policy == 'error'
+    assert wrapper.remote is None
+    assert c.factory.workspace_mapping is tool.workspace_mapping
+    c.executor.assert_not_called()
     wrapper.cleanup()
     release.assert_called_once()
 
@@ -250,7 +251,7 @@ def test_deferred_activation_preserves_workspace_and_factory_contract(constructi
     wrapper('import math')
     assert c.build.call_args.kwargs['worker_agents_exist'] is False
     assert 'managed_agents_exist' not in c.build.call_args.kwargs
-    assert runner.call_args.kwargs['workspace_mapping'] is c.factory.workspace_mapping
+    runner.assert_not_called()
     push.assert_called_once_with(containers=[c.executor.container])
     initialize.assert_called_once_with(executors=[c.executor])
     wrapper('print(1)')

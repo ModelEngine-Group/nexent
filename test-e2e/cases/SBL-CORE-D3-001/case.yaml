@@ -1,0 +1,93 @@
+schema_version: '1.0'
+stage: D3
+module: RUNTIME-SANDBOX
+case:
+  case_id: SBL-CORE-D3-001
+  feature_id: SBL-001
+  business_rule_ids: [SBL-R01, SBL-R02, SBL-R03, SBL-R04]
+  title: Agent core paths acquire Docker resources only for protected actions
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Exercise Jiuwen tool preparation and execution through a real sandbox owner and Jupyter kernel.
+  preconditions:
+    - A local Docker Linux engine and a compatible preloaded Nexent sandbox image are available.
+    - The fixture owns its isolated container names and test workspace.
+  test_data:
+    scopes: Docker SESSION and Docker SYSTEM
+    actions: Prepare the Python ability, execute bounded in-memory Python, then execute a follow-up reading its state.
+  steps:
+    - order: 1
+      action: Register Jiuwen's execution ability against a fresh fixture and inspect the Docker engine before the ability runs.
+      expected: No owned sandbox container exists at registration.
+    - order: 2
+      action: Invoke the registered ability twice through its tool handler and read the real Jupyter Gateway kernel list each time.
+      expected: One container and one kernel appear after the first call. The second call uses the same kernel and sees the previously assigned value.
+    - order: 3
+      action: Request an unavailable image, then use a fresh pool with conflicting SYSTEM memory limits for lazy Python and Skill execution. Allow local fallback in the input configuration.
+      expected: Registration stays cold. Protected calls fail without local fallback, new kernels, cached leases or removal of the existing owner.
+    - order: 4
+      action: Close the run resources and shut down the fixture's sandbox pool.
+      expected: The SESSION owner is removed when released. SYSTEM has no live kernel after release and is removed by fixture shutdown.
+    - order: 5
+      action: Invoke the official Skill tool with an authorized fixture script and inspect Docker, Jupyter Gateway and the bound workspace.
+      expected: One environment is allocated with no kernel. The script writes into the bound output directory and cannot see the host fixture's private file.
+    - order: 6
+      action: Let a parent register without executing code and start two child tool calls using the parent's trusted SESSION holder.
+      expected: Both children use one container and distinct kernels. Closing the children preserves the parent-owned container until the parent closes.
+    - order: 7
+      action: Run an approved Skill read and a fixed-list batch of knowledge searches on Docker SESSION and an already-existing Docker SYSTEM, then execute ordinary Python using their results.
+      expected: The read and each search run exactly once without a new acquisition or kernel. Promotion preserves both results and leases one isolated kernel.
+  expected_results:
+    - Tool registration creates no sandbox and protected Python executes only after actual invocation.
+    - State and kernel identity are preserved across protected calls.
+    - Unavailable protection fails closed. Fixture-owned kernel and container lifecycles are verifiable.
+    - Calls requesting only an isolated script create no kernel and use the designated workspace.
+    - Lazy child initialization preserves the Agent tree's container identity and kernel isolation.
+    - A fixed batch of calls to the trusted knowledge search implementation runs without acquiring Docker or a kernel.
+    - The smolagents whole-step fast path continues to promote prior state without repeating the trusted tool.
+  forbidden_side_effects:
+    - No eager container or kernel creation.
+    - No local execution after protected initialization failure and no resources left by the fixture.
+  integration_boundary:
+    - Jiuwen core execution ability and run resources
+    - SDK sandbox pool and Docker Engine
+    - Real TLS Jupyter Gateway and dedicated Python kernels
+  observations:
+    - Owned container IDs, live kernel IDs, and observed code output.
+    - Rejected allocation, local executor factory calls, and owned resource cleanup.
+  cleanup:
+    - Drain only the fixture's tool worker and sandbox pool.
+    - Verify owned containers are absent and remove only remaining fixture-prefixed resources after failure.
+  execution:
+    profiles:
+      - name: mock
+        required_services: []
+    timeout_seconds: 300
+  acceptance:
+    - id: AC-01
+      description: Jiuwen registers a callable ability without acquiring Docker and allocates one reusable kernel at actual execution.
+      steps: [1, 2]
+      expected_results: [1, 2]
+      forbidden_side_effects: [1]
+    - id: AC-02
+      description: Protection failure cannot execute the payload locally and normal cleanup respects sandbox ownership.
+      steps: [3, 4]
+      expected_results: [3]
+      forbidden_side_effects: [2]
+    - id: AC-03
+      description: The authorized Skill script uses a Docker workspace without an implicit Python kernel.
+      steps: [5]
+      expected_results: [4]
+      forbidden_side_effects: [1, 2]
+    - id: AC-04
+      description: Child Python calls initialize one shared SESSION owner with independent kernels.
+      steps: [6]
+      expected_results: [5]
+      forbidden_side_effects: [1, 2]
+    - id: AC-05
+      description: smolagents promotes a mixed run without allocating for or replaying its approved action.
+      steps: [7]
+      expected_results: [6, 7]
+      forbidden_side_effects: [1, 2]

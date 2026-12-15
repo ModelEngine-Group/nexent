@@ -1,0 +1,40 @@
+schema_version: '1.0'
+change:
+  change_id: SBL-SCRIPT-BACKEND-20261214
+  change_type: bugfix
+  bug_id: SBL-SCRIPT-BACKEND-20261214
+  title: Report observed Runtime and sandbox execution separately for each tool call
+  description: Jiuwen procurement conversations 14 and 19 on Kubernetes SYSTEM misidentified script execution or omitted upload and configuration locations.
+  observed_behavior: Static descriptions named Docker and the model lacked worker evidence for Runtime tools.
+  expected_behavior: Supply agent-local execution location and timing for observed tools without changing results or dispatch. Separate Runtime, script and kernel process identities.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Lifecycle checks did not examine model input after a script, Python action or repeated concurrent Runtime calls.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SBL-001]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SBL-CORE-D3-001, SBL-JIUWEN-K8S-D3-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Derive backend facts only from bound executors and keep the raw script payload intact.
+    - Do not announce a successful backend on initial binding or a raised runner error.
+    - Avoid provider-specific text in the English and Chinese tool descriptions.
+    - Keep distinct call identifiers and times for concurrent Runtime actions and exclude tool arguments and results.
+    - Reject lookalike bindings and keep evidence scoped to one agent.
+    reason: Model-facing context is deterministic at the SDK boundary. Real answers require additional live checks.
+    test_selectors:
+    - test/sdk/core/agents/test_jiuwen_adapter_wiring.py
+    - test/sdk/core/agents/test_nexent_agent.py
+    - test/sdk/core/agents/test_core_agent.py
+    - test/sdk/core/agents/test_sandbox.py
+    - test/sdk/core/tools/test_run_skill_script_tool.py
+  notes: Reuse SBL-001 isolation and lifecycle coverage for regression. Compare the assistant response with Runtime completion logs on Kubernetes and Docker SYSTEM. Both D3 scenarios cover resources independently of model wording.

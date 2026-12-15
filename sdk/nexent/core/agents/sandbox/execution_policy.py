@@ -2,9 +2,24 @@
 
 """Classify trusted tool bindings without changing their authorization."""
 
+import logging
 from collections.abc import Sequence
 from enum import Enum
 from typing import Any
+
+
+logger = logging.getLogger(__name__)
+
+
+class RemoteIsolationUnavailableError(PermissionError):
+    """The current remote transport cannot prove the isolation required by Runtime."""
+
+
+def check_remote_isolation(required: bool) -> None:
+    """Require isolation proof before dispatch through an unverified transport."""
+    if required:
+        logger.warning("event=remote_execution_denied reason=isolation_unverified")
+        raise RemoteIsolationUnavailableError("Remote execution refused because isolation cannot be verified")
 
 
 class ExecutionType(str, Enum):

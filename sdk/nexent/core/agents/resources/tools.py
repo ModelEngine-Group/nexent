@@ -381,6 +381,11 @@ class ToolResources:
             tool_obj = self.create_builtin_tool(tool_config)
         else:
             raise ValueError(f"unsupported tool source: {source}")
+        if class_name == "RunSkillScriptTool" and source in {"builtin", "local"}:
+            from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
+
+            if type(tool_obj) is RunSkillScriptTool:
+                tool_obj.requires_isolation = True
         mapping = getattr(self, "workspace_mapping", None)
         if mapping is not None and class_name in {
             "CreateFileTool", "ReadFileTool", "DeleteFileTool", "DownloadFromS3Tool", "UploadToS3Tool",
