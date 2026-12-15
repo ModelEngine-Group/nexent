@@ -3847,7 +3847,6 @@
   "agentAutomation.page.actualFireAt": "实际触发时间",
   "agentAutomation.page.viewFullConversation": "查看完整对话",
   "agentAutomation.page.noAgentOutput": "暂无 Agent 输出",
-  "agentAutomation.page.noConversationMessages": "对话无消息记录",
   "agentAutomation.page.expandPrompt": "展开 Prompt",
   "agentAutomation.page.collapsePrompt": "折叠 Prompt",
   "agentAutomation.status.DRAFT": "草稿",
