@@ -15,6 +15,13 @@ from starlette.responses import StreamingResponse
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from contracts.agentos import AgentResume, CompatibilityConversationRun
 from contracts.constants.constants import DEFAULT_EN_TITLE
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import (
+    AppException,
+    RuntimeMetadataVersionConflict,
+    WorkbenchConfigVersionConflict,
+    WorkbenchError,
+)
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionRequestConflict, AdmissionScopeError
 from runtime.agentos import first_conversation
@@ -308,6 +315,12 @@ async def test_first_receipt_omits_missing_message_header_and_uses_english_title
     (HTTPException(422, detail={"code": "model_capacity_not_configured"}), "model_capacity_not_configured"),
     (HTTPException(409, detail={"code": "model_unavailable", "details": "private"}), "model_unavailable"),
     (HTTPException(422, detail={"code": "RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE"}), "RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE"),
+    (RuntimeMetadataVersionConflict(2), "CHAT_METADATA_VERSION_CONFLICT"),
+    (AppException(ErrorCode.CHAT_METADATA_VERSION_CONFLICT), "CHAT_METADATA_VERSION_CONFLICT"),
+    (AppException(ErrorCode.CHAT_METADATA_INVALID), None),
+    (WorkbenchConfigVersionConflict(2, {"mode": "generic_chat"}), "WORKBENCH_CONFIG_VERSION_CONFLICT"),
+    (WorkbenchError("WORKBENCH_KNOWLEDGE_UNAVAILABLE"), "WORKBENCH_KNOWLEDGE_UNAVAILABLE"),
+    (WorkbenchError("internal_error"), None),
     (HTTPException(422, detail={"code": "another_error"}), None),
     (HTTPException(503, detail="private"), None),
     (ThreadCapacityExceeded("control-io", 48, 32), "THREAD_POOL_CAPACITY_FULL"),

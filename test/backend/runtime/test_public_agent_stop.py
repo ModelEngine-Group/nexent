@@ -170,6 +170,21 @@ def test_numeric_stop_cancels_queued_first_turn_before_execution_exists(client, 
     active.assert_not_awaited()
 
 
+def test_numeric_stop_is_idempotent_without_a_queued_or_active_run(client, monkeypatch):
+    active = AsyncMock(return_value=AgentActiveRun(run_id=None))
+    stop = AsyncMock()
+    monkeypatch.setattr(agent_stop, "_stop_legacy_creator", AsyncMock(return_value=None))
+    monkeypatch.setattr(agent_stop, "find_active", active)
+    monkeypatch.setattr(agent_stop, "stop_run", stop)
+
+    response = client.get("/agent/stop/42")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "success", "message": "No active run found", "already_stopped": True}
+    active.assert_awaited_once_with(CompatibilityStop(conversation_id=42), ACTOR)
+    stop.assert_not_awaited()
+
+
 def test_first_turn_stop_store_failure_is_not_a_success(client, monkeypatch):
     monkeypatch.setattr(agent_stop, "stop_queued_turn", Mock(side_effect=SQLAlchemyError("internal")))
     response = client.get(f"/agent/stop/{RUN_ID}")

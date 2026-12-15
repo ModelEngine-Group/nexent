@@ -125,23 +125,25 @@ def test_first_receipt_returns_only_public_fields(client, mocker, title):
     status.assert_awaited_once_with(ACTOR, FIRST_KEY)
 
 
-@pytest.mark.parametrize(("state", "saved", "exposed"), [
-    ("stopped", True, True), ("failed", True, True), ("failed", False, False),
-    ("queued", True, False), ("admitted", True, False),
+@pytest.mark.parametrize(("state", "saved", "code", "expected"), [
+    ("stopped", True, "model_unavailable", {"configuration_saved": True}),
+    ("failed", True, None, {"configuration_saved": True}),
+    ("failed", True, "model_unavailable", {"configuration_saved": True, "error_code": "model_unavailable"}),
+    ("failed", False, "model_unavailable", {"error_code": "model_unavailable"}),
+    ("queued", True, None, {}),
+    ("admitted", True, None, {}),
 ])
-def test_first_receipt_confirms_configuration_only_for_staged_terminal_failures(client, mocker, state, saved, exposed):
+def test_first_receipt_exposes_only_applicable_terminal_fields(client, mocker, state, saved, code, expected):
     receipt = {"conversation_id": 42, "run_id": RUN_ID, "status": state}
     mocker.patch.object(conversation_run, "first_submission_status", return_value={
-        **receipt, "configuration_saved": saved, "opening_events": ["private"],
+        **receipt, "configuration_saved": saved, "error_code": code, "opening_events": ["private"],
     })
     path = PATH + "/submission"
     claims = {"user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id, "kind": "session"}
     signature = sign_identity(claims, "runtime", "GET", path, b"")
     response = client.get(path, headers={IDENTITY_HEADER: signature, "Idempotency-Key": FIRST_KEY})
     assert response.status_code == 200
-    if exposed:
-        receipt["configuration_saved"] = True
-    assert response.json() == receipt
+    assert response.json() == {**receipt, **expected}
 
 
 @pytest.mark.parametrize(("kind", "key", "expected"), [

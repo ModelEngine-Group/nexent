@@ -83,6 +83,28 @@ def test_pending_first_turn_rejects_changes_under_conversation_lock(session, wri
     session.execute.assert_not_called()
 
 
+def test_pending_first_turn_allows_reading_model_preferences_without_locking(session):
+    from management.db.conversation.model_preferences import model_preferences
+
+    saved = {"selected_model_id": 9, "model_parameter_preferences": {"9": {"temperature": 0}}}
+    session.scalars.return_value.first.return_value = SimpleNamespace(**saved)
+    session.scalar.return_value = True
+
+    assert model_preferences(7, "owner") == saved
+    assert "FOR UPDATE" not in str(session.scalars.call_args.args[0])
+    session.scalar.assert_not_called()
+    session.flush.assert_not_called()
+
+
+def test_missing_owned_conversation_skips_admission_check_and_knowledge_update(session):
+    from management.db.conversation import repository
+
+    session.scalar.return_value = None
+    assert repository.update_conversation_knowledge_scope(7, None, "other-owner") is False
+    session.scalar.assert_called_once()
+    session.execute.assert_not_called()
+
+
 def test_first_turn_guard_allows_edits_after_confirmation(session):
     from management.db.conversation import repository
 
