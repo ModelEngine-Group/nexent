@@ -5,6 +5,11 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { App } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
+import {
+  bindModelDrafts,
+  patchModelDraft,
+  readModelDraft,
+} from "@/lib/conversationModelDrafts";
 const api = vi.hoisted(() => ({
   getConversationModelSelection: vi.fn(),
   patchConversationModelSelection: vi.fn(),
@@ -60,6 +65,209 @@ it("SU-AC-01 selects a model without creating a second parameter state", () => {
   expect(result.current).not.toHaveProperty("deepThinking");
   act(() => result.current.onModelChange("2"));
   expect(result.current.snapshot).toEqual({ model_id: 2 });
+});
+
+function startFirstTurn(scope: string) {
+  const options = [...models, { id: "3", name: "C" }];
+  const hook = renderHook(
+    ({ id, pending }) =>
+      useConversationModelControls(options, scope, "1", undefined, id, pending),
+    {
+      wrapper: Wrapper,
+      initialProps: {
+        id: undefined as number | undefined,
+        pending: undefined as "local" | "restoring" | undefined,
+      },
+    }
+  );
+  act(() => hook.result.current.onModelChange("2"));
+  hook.rerender({ id: 701, pending: "local" });
+  return hook;
+}
+
+it("keeps the selected first-turn model until its preferences are ready", async () => {
+  const { result, rerender } = startFirstTurn("first-queued");
+  expect(api.getConversationModelSelection).not.toHaveBeenCalled();
+  expect(result.current.selectedModelId).toBe("2");
+  expect(result.current.canSend).toBe(false);
+  act(() => result.current.onModelChange("3"));
+  expect(result.current.selectedModelId).toBe("2");
+  expect(api.patchConversationModelSelection).not.toHaveBeenCalled();
+
+  rerender({ id: 701, pending: undefined });
+  expect(result.current.selectedModelId).toBe("2");
+  expect(result.current.canSend).toBe(false);
+  await waitFor(() => expect(result.current.canSend).toBe(true));
+  expect(result.current.snapshot).toEqual({ model_id: 2 });
+  expect(api.getConversationModelSelection).toHaveBeenCalledTimes(1);
+  act(() => result.current.onModelChange("3"));
+  await waitFor(() => expect(result.current.selectedModelId).toBe("3"));
+  expect(api.patchConversationModelSelection).toHaveBeenCalledWith(701, 3);
+  expect(result.current.snapshot).toEqual({ model_id: 3 });
+});
+
+it("acknowledges only saved parameters in the owning thread after a lost receipt", async () => {
+  const thread = "receipt-missing";
+  patchModelDraft(thread, 2, { enable_thinking: true, temperature: 0.7 }, []);
+  bindModelDrafts(thread, 701);
+  api.getConversationModelSelection.mockResolvedValue({
+    selected_model_id: 2,
+    model_parameter_preferences: {
+      "2": { enable_thinking: true, temperature: 0.3 },
+    },
+  });
+  const { result, rerender } = renderHook(
+    (id) =>
+      useConversationModelControls(
+        models,
+        "selection",
+        "1",
+        undefined,
+        id,
+        undefined,
+        thread
+      ),
+    { wrapper: Wrapper, initialProps: 702 }
+  );
+  await waitFor(() => expect(result.current.canSend).toBe(true));
+  expect(readModelDraft(thread, 2)).toEqual({
+    enable_thinking: true,
+    temperature: 0.7,
+  });
+  rerender(701);
+  await waitFor(() => expect(result.current.canSend).toBe(true));
+  expect(readModelDraft(thread, 2)).toEqual({ temperature: 0.7 });
+});
+
+it("retains a stopped first-turn choice without changing null inheritance in history", async () => {
+  api.getConversationModelSelection.mockResolvedValue({
+    selected_model_id: null,
+  });
+  const { result, rerender } = startFirstTurn("first-stopped");
+  rerender({ id: 701, pending: undefined });
+  await waitFor(() => expect(result.current.canSend).toBe(true));
+  expect(result.current.error).toBeUndefined();
+  expect(result.current.confirmModelSelection).toBeDefined();
+  expect(result.current.selectedModelId).toBe("2");
+  rerender({ id: 702, pending: "restoring" });
+  expect(result.current.canSend).toBe(false);
+  rerender({ id: 702, pending: undefined });
+  await waitFor(() => expect(result.current.canSend).toBe(true));
+  expect(result.current.selectedModelId).toBe("1");
+  expect(result.current.confirmModelSelection).toBeUndefined();
+  rerender({ id: 701, pending: undefined });
+  expect(result.current.selectedModelId).toBe("2");
+  expect(api.patchConversationModelSelection).not.toHaveBeenCalled();
+});
+
+it("commits a stopped first-turn selection only on the next send for its own conversation", async () => {
+  api.getConversationModelSelection.mockResolvedValueOnce({
+    selected_model_id: null,
+  });
+  const { result, rerender } = startFirstTurn("stopped-follow-up");
+  rerender({ id: 701, pending: undefined });
+  await waitFor(() => expect(result.current.canSend).toBe(true));
+  const confirm = result.current.confirmModelSelection!;
+  await confirm(702, 2);
+  await confirm(701, 3);
+  expect(api.patchConversationModelSelection).not.toHaveBeenCalled();
+  await act(() => confirm(701, 2));
+  expect(api.patchConversationModelSelection).toHaveBeenCalledExactlyOnceWith(
+    701,
+    2
+  );
+  await waitFor(() =>
+    expect(result.current.confirmModelSelection).toBeUndefined()
+  );
+  expect(result.current.selectedModelId).toBe("2");
+});
+
+it("keeps a delayed follow-up bound to its original conversation after switching threads", async () => {
+  api.getConversationModelSelection
+    .mockResolvedValueOnce({ selected_model_id: null })
+    .mockResolvedValue({ selected_model_id: 1 });
+  const { result, rerender } = startFirstTurn("delayed-follow-up");
+  rerender({ id: 701, pending: undefined });
+  await waitFor(() => expect(result.current.canSend).toBe(true));
+  const confirm = result.current.confirmModelSelection!;
+  rerender({ id: 702, pending: undefined });
+  await waitFor(() => expect(result.current.canSend).toBe(true));
+  await act(() => confirm(701, 2));
+  expect(api.patchConversationModelSelection).toHaveBeenCalledExactlyOnceWith(
+    701,
+    2
+  );
+  expect(result.current.selectedModelId).toBe("1");
+});
+
+it.each(["2", "3"])(
+  "allows explicitly confirming model %s after first-turn preferences were not committed",
+  async (choice) => {
+    api.getConversationModelSelection.mockResolvedValueOnce({
+      selected_model_id: null,
+    });
+    const { result, rerender } = startFirstTurn(`first-retry-${choice}`);
+    rerender({ id: 701, pending: undefined });
+    await waitFor(() => expect(result.current.canSend).toBe(true));
+    expect(result.current.error).toBeUndefined();
+    expect(api.patchConversationModelSelection).not.toHaveBeenCalled();
+    act(() => result.current.onModelChange(choice));
+    await waitFor(() => expect(result.current.canSend).toBe(true));
+    expect(api.patchConversationModelSelection).toHaveBeenCalledWith(
+      701,
+      Number(choice)
+    );
+    expect(result.current.snapshot).toEqual({ model_id: Number(choice) });
+  }
+);
+
+it("preserves the first-turn choice but blocks sending if preference restoration fails", async () => {
+  api.getConversationModelSelection.mockRejectedValueOnce(new Error("offline"));
+  const { result, rerender } = startFirstTurn("first-read-failed");
+  rerender({ id: 701, pending: undefined });
+  await waitFor(() =>
+    expect(result.current.error).toBe("modelProfile.preferencesFailed")
+  );
+  expect(result.current.selectedModelId).toBe("2");
+  expect(result.current.canSend).toBe(false);
+  act(() => result.current.onModelChange("2"));
+  await waitFor(() => expect(result.current.canSend).toBe(true));
+  expect(result.current.selectedModelId).toBe("2");
+  expect(api.getConversationModelSelection).toHaveBeenCalledTimes(2);
+  expect(api.patchConversationModelSelection).not.toHaveBeenCalled();
+});
+
+it("never applies an unbound draft to a restoring history with null preferences", async () => {
+  api.getConversationModelSelection.mockResolvedValue({
+    selected_model_id: null,
+  });
+  const { result, rerender } = renderHook(
+    ({ id, pending }) =>
+      useConversationModelControls(
+        models,
+        "restored-null",
+        "1",
+        undefined,
+        id,
+        pending
+      ),
+    {
+      wrapper: Wrapper,
+      initialProps: {
+        id: undefined as number | undefined,
+        pending: undefined as "restoring" | undefined,
+      },
+    }
+  );
+  act(() => result.current.onModelChange("2"));
+  rerender({ id: 703, pending: "restoring" });
+  expect(api.getConversationModelSelection).not.toHaveBeenCalled();
+  expect(result.current.selectedModelId).toBeUndefined();
+  expect(result.current.canSend).toBe(false);
+  rerender({ id: 703, pending: undefined });
+  expect(result.current.selectedModelId).toBeUndefined();
+  await waitFor(() => expect(result.current.canSend).toBe(true));
+  expect(result.current.selectedModelId).toBe("1");
 });
 
 it("SU-AC-04 isolates selections by thread and keeps explicit choices through delayed defaults", () => {

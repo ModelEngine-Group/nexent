@@ -57,10 +57,12 @@ async def read_first_submission(
     receipt = await first_submission_status(
         ServicePrincipal(identity["user_id"], identity["tenant_id"]), idempotency_key,
     )
-    return JSONResponse(
-        {key: receipt[key] for key in ("conversation_id", "run_id", "status", "title") if key in receipt},
-        headers={"Cache-Control": "no-store"},
-    )
+    public = {key: receipt[key] for key in ("conversation_id", "run_id", "status", "title") if key in receipt}
+    if receipt["status"] in ("stopped", "failed") and receipt.get("configuration_saved") is True:
+        public["configuration_saved"] = True
+    if receipt["status"] == "failed" and receipt.get("error_code"):
+        public["error_code"] = receipt["error_code"]
+    return JSONResponse(public, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/run")

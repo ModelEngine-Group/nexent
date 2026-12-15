@@ -5,8 +5,14 @@ import { patchConversationModelPreferences } from "@/services/modelProfileServic
 import { withoutModelTokenLimits } from "./modelParameterLayers";
 
 // Unsent choices belong to one local thread, never to browser-wide preferences.
-const drafts = new Map<string, Map<number, Record<string, unknown>>>();
-const selections = new Map<string, string>();
+const drafts = new Map<
+  string,
+  { conversationId?: number; models: Map<number, Record<string, unknown>> }
+>();
+const selections = new Map<
+  string,
+  { modelId: string; conversationId?: number }
+>();
 const preferenceSaves = new Map<number, Promise<void>>();
 
 export function enqueueConversationPreferenceSave(
@@ -36,16 +42,45 @@ export async function waitForConversationPreferenceSaves(
   }
 }
 
-export function readModelSelectionDraft(scope: string) {
-  return selections.get(scope);
+export function readModelSelectionDraft(
+  scope: string,
+  conversationId?: number
+) {
+  const draft = selections.get(scope);
+  return draft?.conversationId === conversationId ? draft?.modelId : undefined;
 }
 
 export function selectModelDraft(scope: string, modelId: string) {
-  selections.set(scope, modelId);
+  selections.set(scope, { modelId });
 }
 
-export function readModelDraft(scope: string, modelId: number) {
-  return withoutModelTokenLimits({ ...drafts.get(scope)?.get(modelId) });
+export function bindModelSelectionDraft(scope: string, conversationId: number) {
+  const draft = selections.get(scope);
+  if (draft) draft.conversationId ??= conversationId;
+}
+
+export function acknowledgeModelSelectionDraft(
+  scope: string,
+  conversationId: number
+) {
+  if (selections.get(scope)?.conversationId === conversationId)
+    selections.delete(scope);
+}
+
+/** The first receipt identifies the owner before the server confirms the values. */
+export function bindModelDrafts(scope: string, conversationId: number) {
+  const draft = drafts.get(scope);
+  if (draft) draft.conversationId ??= conversationId;
+}
+
+export function readModelDraft(
+  scope: string,
+  modelId: number,
+  conversationId?: number
+): Record<string, unknown> {
+  const draft = drafts.get(scope);
+  if (conversationId && draft?.conversationId !== conversationId) return {};
+  return withoutModelTokenLimits({ ...draft?.models.get(modelId) });
 }
 
 export function patchModelDraft(
@@ -57,32 +92,32 @@ export function patchModelDraft(
   const next = readModelDraft(scope, modelId);
   deleted.forEach((key) => delete next[key]);
   Object.assign(next, values);
-  const models = drafts.get(scope) ?? new Map();
+  const draft = drafts.get(scope) ?? { models: new Map() };
+  const { models } = draft;
   if (Object.keys(next).length) models.set(modelId, next);
   else models.delete(modelId);
-  if (models.size) drafts.set(scope, models);
+  if (models.size) drafts.set(scope, draft);
   else drafts.delete(scope);
 }
 
-/** Persist existing-conversation drafts before running; failed patches retain intent. */
+/** A retained draft for another model must not block this turn. */
 export async function persistModelDrafts(
   scope: string,
-  conversationId?: number
+  conversationId: number | undefined,
+  modelId: number | undefined
 ) {
-  const snapshot = [...(drafts.get(scope)?.entries() ?? [])].map(
-    ([id, values]) => [id, withoutModelTokenLimits(values)] as const
-  );
-  if (!snapshot.length) return conversationId;
-  if (!conversationId) return undefined;
-  const id = conversationId;
-  for (const [modelId, values] of snapshot) {
-    await patchConversationModelPreferences(id, modelId, {
-      parameter_values: values,
-      delete_parameters: [],
-    });
-  }
-  acknowledgeModelDrafts(scope, Object.fromEntries(snapshot));
-  return id;
+  if (!conversationId || modelId === undefined) return conversationId;
+  const draft = drafts.get(scope);
+  if (draft?.conversationId && draft.conversationId !== conversationId)
+    return conversationId;
+  const values = readModelDraft(scope, modelId);
+  if (!Object.keys(values).length) return conversationId;
+  await patchConversationModelPreferences(conversationId, modelId, {
+    parameter_values: values,
+    delete_parameters: [],
+  });
+  acknowledgeModelDrafts(scope, { [modelId]: values });
+  return conversationId;
 }
 
 /** Freeze the first-turn intent without creating a conversation of the wrong mode. */
@@ -90,25 +125,28 @@ export function snapshotModelDrafts(
   scope: string
 ): Record<string, Record<string, unknown>> {
   return Object.fromEntries(
-    [...(drafts.get(scope)?.entries() ?? [])].map(([id, values]) => [
+    [...(drafts.get(scope)?.models.entries() ?? [])].map(([id, values]) => [
       String(id),
       structuredClone(values),
     ])
   );
 }
 
-/** A response identity confirms persistence; edits made during the request remain drafts. */
+/** Only confirmed values are removed; edits made during the request remain drafts. */
 export function acknowledgeModelDrafts(
   scope: string,
-  sent: Record<string, Record<string, unknown>>
+  sent: Record<string, Record<string, unknown>>,
+  conversationId?: number
 ) {
+  if (conversationId && drafts.get(scope)?.conversationId !== conversationId)
+    return;
   for (const [id, values] of Object.entries(sent)) {
     const current = readModelDraft(scope, Number(id));
     for (const [key, value] of Object.entries(values)) {
       if (JSON.stringify(current[key]) === JSON.stringify(value))
         delete current[key];
     }
-    const models = drafts.get(scope);
+    const models = drafts.get(scope)?.models;
     if (Object.keys(current).length) models?.set(Number(id), current);
     else models?.delete(Number(id));
     if (!models?.size) drafts.delete(scope);

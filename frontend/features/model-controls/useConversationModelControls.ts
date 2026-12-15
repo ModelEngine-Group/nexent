@@ -14,6 +14,9 @@ import type { ModelOption } from "@/app/newchat/ui/model-selector";
 import { automaticModelId } from "@/lib/modelSelection";
 import { subscribeRejectedSelection } from "./rejectedSelection";
 import {
+  acknowledgeModelDrafts,
+  acknowledgeModelSelectionDraft,
+  bindModelSelectionDraft,
   readModelSelectionDraft,
   selectModelDraft,
 } from "@/lib/conversationModelDrafts";
@@ -23,7 +26,9 @@ export function useConversationModelControls(
   sessionKey: string,
   defaultModelId?: string,
   controlledModelId?: string,
-  conversationId?: number
+  conversationId?: number,
+  firstTurnPending?: "local" | "restoring",
+  parameterScope?: string
 ) {
   const client = useQueryClient();
   const { message } = App.useApp();
@@ -38,19 +43,24 @@ export function useConversationModelControls(
     queryKey,
     queryFn: ({ signal }) =>
       getConversationModelSelection(conversationId!, signal),
-    enabled: persisted,
+    enabled: persisted && !firstTurnPending,
     retry: false,
     refetchOnWindowFocus: false,
   });
+  // A delayed send must update the conversation and cache it started with.
+  const saveSelection = async (modelId: string) => {
+    const result = await patchConversationModelSelection(
+      conversationId!,
+      Number(modelId)
+    );
+    client.setQueryData(queryKey, result);
+    await client.invalidateQueries({
+      queryKey: ["conversation-model-preferences", conversationId],
+    });
+  };
   const save = useMutation({
-    mutationFn: (modelId: string) =>
-      patchConversationModelSelection(conversationId!, Number(modelId)),
-    onSuccess: async (result) => {
-      client.setQueryData(queryKey, result);
-      await client.invalidateQueries({
-        queryKey: ["conversation-model-preferences", conversationId],
-      });
-    },
+    mutationKey: queryKey,
+    mutationFn: saveSelection,
     onError: async () => {
       message.error(t("modelProfile.preferencesFailed"));
       await client.invalidateQueries({ queryKey });
@@ -58,15 +68,61 @@ export function useConversationModelControls(
   });
   const [, refreshDraft] = useState(0);
   const [rejected, setRejected] = useState<Record<string, boolean>>({});
+  const savedId =
+    persisted && !firstTurnPending
+      ? selection.data?.selected_model_id?.toString()
+      : undefined;
+  // Binding an existing history must never promote an unrelated local selection.
+  useEffect(() => {
+    if (!conversationId || !persisted) return;
+    if (firstTurnPending === "local")
+      bindModelSelectionDraft(sessionKey, conversationId);
+    else if (savedId) {
+      acknowledgeModelSelectionDraft(sessionKey, conversationId);
+      // A lost receipt can leave already-saved parameters in the local draft.
+      const saved = selection.data?.model_parameter_preferences;
+      if (parameterScope && saved)
+        acknowledgeModelDrafts(parameterScope, saved, conversationId);
+    }
+  }, [
+    conversationId,
+    persisted,
+    firstTurnPending,
+    sessionKey,
+    savedId,
+    parameterScope,
+    selection.data,
+  ]);
+  const draftId = readModelSelectionDraft(sessionKey, conversationId);
+  // A cancelled first turn can leave a real conversation with no saved selection.
+  // Persist only when the user actually continues this conversation.
+  const confirmModelSelection =
+    persisted &&
+    !firstTurnPending &&
+    draftId &&
+    selection.data?.selected_model_id === null
+      ? async (id: number, modelId: number | undefined) => {
+          if (id === conversationId && modelId === Number(draftId))
+            await saveSelection(draftId);
+        }
+      : undefined;
+  const canInherit =
+    !persisted ||
+    firstTurnPending === "local" ||
+    (!firstTurnPending && !!selection.data);
   const selectedId =
     controlledModelId ??
-    (persisted
-      ? selection.data?.selected_model_id?.toString()
-      : readModelSelectionDraft(sessionKey)) ??
-    (models.some((model) => model.id === defaultModelId)
-      ? defaultModelId
-      : automaticModelId(models));
-  const model = models.find((item) => item.id === selectedId);
+    savedId ??
+    draftId ??
+    (firstTurnPending === "local"
+      ? readModelSelectionDraft(sessionKey)
+      : undefined) ??
+    (!canInherit
+      ? undefined
+      : models.some((model) => model.id === defaultModelId)
+        ? defaultModelId
+        : automaticModelId(models));
+  const modelId = models.find((item) => item.id === selectedId)?.id;
   const scope = JSON.stringify([sessionKey, selectedId]);
   useEffect(
     () =>
@@ -77,20 +133,26 @@ export function useConversationModelControls(
     [selectedId, scope]
   );
   const snapshot = useMemo(
-    () => (model ? { model_id: Number(model.id) } : undefined),
-    [model?.id]
+    () => (modelId ? { model_id: Number(modelId) } : undefined),
+    [modelId]
   );
   return {
     models,
     error:
-      (selectedId && !model) || rejected[scope]
+      (selectedId && !modelId) || rejected[scope]
         ? t("modelProfile.modelUnavailable")
-        : persisted && selection.isError
+        : persisted && !firstTurnPending && selection.isError
           ? t("modelProfile.preferencesFailed")
           : undefined,
     selectedModelId: selectedId,
+    confirmModelSelection,
     onModelChange: (modelId: string) => {
-      if (!models.some((item) => item.id === modelId)) return;
+      if (firstTurnPending || !models.some((item) => item.id === modelId))
+        return;
+      if (persisted && selection.isError) {
+        void selection.refetch();
+        return;
+      }
       setRejected((current) => ({
         ...current,
         [JSON.stringify([sessionKey, modelId])]: false,
@@ -103,7 +165,8 @@ export function useConversationModelControls(
       }
     },
     canSend:
-      Boolean(model) &&
+      Boolean(modelId) &&
+      !firstTurnPending &&
       !rejected[scope] &&
       !save.isPending &&
       (!persisted || (!selection.isError && !!selection.data)),

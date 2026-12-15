@@ -306,6 +306,8 @@ async def test_first_receipt_omits_missing_message_header_and_uses_english_title
     (None, None),
     (ProviderCapabilityUnknown("private"), "model_capacity_not_configured"),
     (HTTPException(422, detail={"code": "model_capacity_not_configured"}), "model_capacity_not_configured"),
+    (HTTPException(409, detail={"code": "model_unavailable", "details": "private"}), "model_unavailable"),
+    (HTTPException(422, detail={"code": "RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE"}), "RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE"),
     (HTTPException(422, detail={"code": "another_error"}), None),
     (HTTPException(503, detail="private"), None),
     (ThreadCapacityExceeded("control-io", 48, 32), "THREAD_POOL_CAPACITY_FULL"),

@@ -2,14 +2,19 @@
 
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { firstTurnErrorMessage } from "@/lib/conversationRunError";
 import { safeUUID } from "@/lib/utils";
 import { readWorkbenchDraft, workbenchDraftKey, writeWorkbenchDraft } from "@/lib/workbenchDrafts";
 import { conversationService } from "@/services/conversationService";
 
+import { useConversationScopedState } from "./useConversationScopedState";
+import type { ConversationDetailLoader } from "@/types/conversation";
+
 type PendingFirstTurn = {
+  threadId?: string;
   id: string;
   body: string;
   text: string;
@@ -54,9 +59,12 @@ function writePending(key: string | undefined, record?: PendingFirstTurn) {
 }
 
 export function useFirstConversationSubmission({
-  identity, entrypoint, ready, canRestore, onTitle,
+  identity, entrypoint, ready, canRestore, onTitle, activeThreadId, activeConversationId, conversationDetails,
 }: {
   identity?: string;
+  activeThreadId?: string;
+  activeConversationId?: string;
+  conversationDetails?: Pick<ConversationDetailLoader, "load" | "refresh" | "invalidate">;
   entrypoint: "workbench" | "chat";
   ready: boolean;
   canRestore: boolean;
@@ -67,7 +75,87 @@ export function useFirstConversationSubmission({
   const [restoring, setRestoring] = useState<PendingFirstTurn | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [retryAvailable, setRetryAvailable] = useState(false);
-  const [titleReceipt, setTitleReceipt] = useState<{ id: string; conversationId: string }>();
+  const currentSubmission = useRef<string | undefined>(undefined);
+  const [firstTurn, setFirstTurn] = useConversationScopedState<{
+    conversationId: string;
+    local: boolean;
+    status: "queued" | "admitted" | "stopped" | "failed";
+    configurationSaved?: boolean;
+    errorCode?: string;
+  } | undefined>(activeThreadId ?? "", undefined);
+  const [retryRead, setRetryRead] = useState(0);
+  const remoteId = Number(activeConversationId) > 0 ? activeConversationId : undefined;
+  const active = firstTurn?.conversationId === remoteId ? firstTurn : undefined;
+  const awaitingReceipt = active?.status === "queued";
+  const [detailState, setDetailState] = useConversationScopedState<"loading" | "ready" | "error">(
+    JSON.stringify([remoteId, awaitingReceipt, retryRead]), "loading"
+  );
+  const detailFailed = detailState === "error";
+  const configurationPending = remoteId && (awaitingReceipt || (conversationDetails && detailState !== "ready"))
+    ? active?.local ? "local" as const : "restoring" as const
+    : undefined;
+
+  // A second new chat can start before the previous worker confirms its drafts.
+  // Each receipt finishes its own snapshot, but only the current ID drives the UI.
+  const watchers = useRef(new Set<() => void>());
+  useEffect(() => {
+    const pending = watchers.current;
+    return () => {
+      pending.forEach((cancel) => cancel());
+      pending.clear();
+    };
+  }, [storageKey]);
+  const watchReceipt = useCallback((
+    id: string, conversationId: string, confirmDraft?: () => void
+  ) => {
+    setFirstTurn({ conversationId, local: !!confirmDraft, status: "queued" });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cancel = () => clearTimeout(timer);
+    const pending = watchers.current;
+    pending.add(cancel);
+    const deadline = Date.now() + 60_000;
+    let named = false;
+    let settled = false;
+    let missingReceipts = 0;
+    let delay = 500;
+    const refreshReceipt = async () => {
+      const receipt = await conversationService.getFirstSubmission(id);
+      if (!pending.has(cancel)) return;
+      if (receipt && String(receipt.conversation_id) === conversationId) {
+        missingReceipts = 0;
+        if (!named && receipt.title) {
+          named = true;
+          onTitle(conversationId, receipt.title);
+        }
+        if (!settled && receipt.status !== "queued") {
+          settled = true;
+          const saved = receipt.status === "admitted" || receipt.configuration_saved === true;
+          if (saved) confirmDraft?.();
+          conversationDetails?.invalidate(conversationId);
+          setFirstTurn((turn) => turn?.conversationId === conversationId
+            ? { ...turn, status: receipt.status, configurationSaved: saved, errorCode: receipt.error_code }
+            : turn);
+        }
+      } else {
+        missingReceipts++;
+      }
+      // Once an ID exists, the history reader can check readiness without
+      // replaying the submission or treating an unavailable receipt as success.
+      const useHistory = !settled && missingReceipts >= 2;
+      if (useHistory) {
+        conversationDetails?.invalidate(conversationId);
+        setFirstTurn((turn) => turn?.conversationId === conversationId ? undefined : turn);
+      }
+      if (useHistory || (settled && (named || Date.now() >= deadline))) {
+        pending.delete(cancel);
+        if (readPending(storageKey)?.id === id) writePending(storageKey);
+        return;
+      }
+      timer = setTimeout(refreshReceipt, settled ? 2000 : delay);
+      delay = Math.min(delay * 2, 4000);
+    };
+    void refreshReceipt();
+  }, [onTitle, storageKey, conversationDetails, setFirstTurn]);
 
   useEffect(() => {
     if (!storageKey || !ready || checked === storageKey) return;
@@ -75,55 +163,66 @@ export function useFirstConversationSubmission({
     const pending = readPending(storageKey);
     const linkedId = new URLSearchParams(window.location.search).get("conversation_id");
     if (pending?.conversationId && pending.conversationId === linkedId) {
-      setTitleReceipt({ id: pending.id, conversationId: linkedId });
+      watchReceipt(pending.id, linkedId);
     } else if (canRestore) setRestoring(pending);
-  }, [canRestore, checked, ready, storageKey]);
+  }, [canRestore, checked, ready, storageKey, watchReceipt]);
 
   const handle = useMemo(() => ({
-    begin(body: string, text: string) {
+    begin(body: string, text: string, threadId?: string) {
       if (entrypoint === "chat") clearFirstConversationRoute();
       const pending = readPending(storageKey);
-      if (pending?.body === body) return pending.id;
-      const record = { id: "first-" + safeUUID().replace(/-/g, ""), body, text };
+      if (pending?.body === body && !pending.conversationId && pending.threadId === threadId) {
+        currentSubmission.current = pending.id;
+        return pending.id;
+      }
+      const record = { id: "first-" + safeUUID().replace(/-/g, ""), body, text, threadId };
+      currentSubmission.current = record.id;
       writePending(storageKey, record);
       return record.id;
     },
-    acknowledged(id: string, conversationId: string, titleManaged?: boolean) {
+    acknowledged(id: string, conversationId: string, titleManaged?: boolean, confirmDraft?: () => void) {
+      if (currentSubmission.current !== id) return;
       const record = readPending(storageKey);
       if (record?.id === id) writePending(storageKey, { ...record, conversationId });
-      if (titleManaged) setTitleReceipt({ id, conversationId });
+      if (titleManaged) watchReceipt(id, conversationId, confirmDraft);
+    },
+    continued(conversationId: string) {
+      setFirstTurn((turn) =>
+        turn?.conversationId === conversationId && !turn.local && turn.status === "failed"
+          ? undefined
+          : turn
+      );
     },
     rejected(id: string) {
       const record = readPending(storageKey);
       if (record?.id === id && !record.conversationId) writePending(storageKey);
     },
-  }), [entrypoint, storageKey]);
+  }), [entrypoint, storageKey, watchReceipt, setFirstTurn]);
 
+  // Another tab may have no receipt. Share the history read with the page and
+  // re-read only while the server explicitly reports pending configuration.
   useEffect(() => {
-    if (!titleReceipt) return;
-    let stopped = false;
+    if (!remoteId || awaitingReceipt || !conversationDetails) return;
+    let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = Date.now() + 60_000;
-    const refreshTitle = async () => {
-      const receipt = await conversationService.getFirstSubmission(titleReceipt.id);
-      if (stopped) return;
-      const title = receipt && String(receipt.conversation_id) === titleReceipt.conversationId ? receipt.title : null;
-      if (title) onTitle(titleReceipt.conversationId, title);
-      if (title || Date.now() >= deadline) {
-        const linkedId = new URLSearchParams(window.location.search).get("conversation_id");
-        if (linkedId === titleReceipt.conversationId && readPending(storageKey)?.id === titleReceipt.id) {
-          writePending(storageKey);
-        }
-        return;
+    const check = async (refresh: boolean) => {
+      const detail = await (refresh ? conversationDetails.refresh : conversationDetails.load)(remoteId)
+        .catch(() => undefined);
+      if (cancelled) return;
+      if (!detail) {
+        setDetailState("error");
+      } else if (detail.first_turn_pending) {
+        timer = setTimeout(() => void check(true), 1000);
+      } else {
+        setDetailState("ready");
       }
-      timer = setTimeout(refreshTitle, 2000);
     };
-    void refreshTitle();
+    void check(false);
     return () => {
-      stopped = true;
+      cancelled = true;
       clearTimeout(timer);
     };
-  }, [onTitle, storageKey, titleReceipt]);
+  }, [remoteId, awaitingReceipt, conversationDetails, setDetailState]);
 
   useEffect(() => {
     if (!restoring || !storageKey || !canRestore) return;
@@ -167,6 +266,11 @@ export function useFirstConversationSubmission({
   }, [canRestore, entrypoint, identity, restoring, storageKey]);
 
   const retry = useCallback(async () => {
+    if (detailFailed && remoteId) {
+      conversationDetails?.invalidate(remoteId);
+      setRetryRead((count) => count + 1);
+      return;
+    }
     if (!restoring || retrying) return;
     setRetrying(true);
     try {
@@ -176,9 +280,10 @@ export function useFirstConversationSubmission({
     } finally {
       setRetrying(false);
     }
-  }, [restoring, retrying]);
+  }, [restoring, retrying, detailFailed, remoteId, conversationDetails]);
 
   const discardReceipt = useCallback(() => {
+    currentSubmission.current = undefined;
     writePending(storageKey);
     setRestoring(null);
     setRetryAvailable(false);
@@ -186,22 +291,28 @@ export function useFirstConversationSubmission({
 
   return {
     handle,
+    configurationPending,
     discardReceipt,
-    waiting: !!restoring && canRestore,
+    retainLocalScope: active?.local && active.configurationSaved === false,
+    retainLocalMetadata: active?.local && (active.status === "stopped" || active.status === "failed"),
+    recoveryError: !active?.local && active?.status === "failed" ? firstTurnErrorMessage(active.errorCode) : undefined,
+    waiting: (!!restoring && canRestore) || (!!remoteId && detailFailed),
     checking: !!storageKey && checked !== storageKey && canRestore,
     retry,
-    retryAvailable,
+    detailFailed,
+    retryAvailable: retryAvailable || detailFailed,
     retrying,
   };
 }
 
 export function FirstConversationRecovery({
-  retry, retryAvailable, retrying,
-}: Pick<ReturnType<typeof useFirstConversationSubmission>, "retry" | "retryAvailable" | "retrying">) {
+  retry, retryAvailable, retrying, recoveryError, detailFailed,
+}: Pick<ReturnType<typeof useFirstConversationSubmission>, "retry" | "retryAvailable" | "retrying" | "recoveryError" | "detailFailed">) {
   const { t } = useTranslation();
+  if (recoveryError && !detailFailed) return <div role="alert" className="px-4 py-2 text-sm">{recoveryError}</div>;
   return (
     <div role="status" className="flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
-      {t("chatInterface.firstSubmissionPending")}
+      {t(detailFailed ? "chatInterface.errorFetchingConversationDetailsError" : "chatInterface.firstSubmissionPending")}
       {retryAvailable && (
         <Button size="sm" variant="outline" disabled={retrying} onClick={() => void retry()}>
           {t("chatInterface.firstSubmissionRetry")}

@@ -7,13 +7,29 @@ import type { AssistantRuntime } from "@assistant-ui/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import Home from "@/app/newchat/page";
 import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-adapter";
-import { conversationService } from "@/services/conversationService";
+import * as agentConfigService from "@/services/agentConfigService";
+import {
+  CONVERSATION_HISTORY_TURN_LIMIT,
+  conversationService,
+} from "@/services/conversationService";
+import type { useFirstConversationSubmission } from "@/hooks/chat/useFirstConversationSubmission";
 import type { ApiConversationDetail } from "@/types/conversation";
+import type { KnowledgeScopeResolution } from "@/types/knowledgeScope";
 
 const fixture = vi.hoisted(() => ({
   user: { id: "user", tenantId: "tenant" },
   router: { replace: vi.fn() },
-  agents: [{ id: "7", agent_id: 7, name: "Analyst", current_version_no: 3 }],
+  agents: [7, 8].map((id) => ({
+    id: String(id),
+    agent_id: id,
+    name: id === 7 ? "Analyst" : "Researcher",
+    current_version_no: 3,
+    description: "Test agent",
+    model: "test-model",
+    max_step: 1,
+    provide_run_summary: false,
+    tools: [],
+  })),
 }));
 let runtime: AssistantRuntime;
 let chat: ComponentProps<typeof import("@/app/newchat/assistant-ui/chat").Chat>;
@@ -41,13 +57,6 @@ vi.mock("@/components/providers/AuthorizationProvider", () => ({
 }));
 vi.mock("@/components/providers/deploymentProvider", () => ({
   useDeployment: () => ({ enableAidpKnowledge: false }),
-}));
-vi.mock("@/hooks/agent/usePublishedAgentList", () => ({
-  usePublishedAgentList: () => ({
-    agents: fixture.agents,
-    availableMainAgents: fixture.agents,
-    isLoading: false,
-  }),
 }));
 vi.mock("@/hooks/chat/useComposerResources", () => ({
   useComposerKnowledgeBases: () => ({ dataUpdatedAt: 0 }),
@@ -125,6 +134,9 @@ beforeEach(() => {
   window.history.replaceState({}, "", "/zh/newchat?conversation_id=42");
   sessionStorage.clear();
   fixture.user = { id: "user", tenantId: "tenant" };
+  vi.spyOn(agentConfigService, "fetchPublishedAgentForChat").mockImplementation(
+    async (id) => fixture.agents.find((agent) => agent.agent_id === id) ?? null
+  );
   vi.spyOn(conversationService, "getById").mockImplementation(async (id) =>
     detail(id)
   );
@@ -156,7 +168,9 @@ it("shares route, actual history, metadata, scope and late resume reads per Agen
   const client = new QueryClient();
   const first = mount(client);
   await restored("42");
-  expect(conversationService.getById).toHaveBeenCalledExactlyOnceWith("42");
+  expect(conversationService.getById).toHaveBeenCalledExactlyOnceWith("42", {
+    turnLimit: CONVERSATION_HISTORY_TURN_LIMIT,
+  });
   expect(conversationService.getDetail).not.toHaveBeenCalled();
   await act(async () => {
     await runtime.threads.switchToThread("43");
@@ -184,15 +198,7 @@ it("keeps successive Agent drafts distinct in the real thread runtime", async ()
   window.history.replaceState({}, "", "/zh/newchat");
   mount();
   await waitFor(() => expect(chat.readOnly).toBe(false));
-  const firstAgent = {
-    ...fixture.agents[0],
-    description: "Test agent",
-    model: "test-model",
-    max_step: 1,
-    provide_run_summary: false,
-    tools: [],
-  } satisfies NonNullable<typeof chat.selectedAgent>;
-  const secondAgent = { ...firstAgent, id: "8", name: "Researcher" };
+  const [firstAgent, secondAgent] = fixture.agents;
   await act(async () => {
     await chat.onAgentSelected?.(firstAgent);
   });
@@ -227,14 +233,7 @@ it.each([false, true])(
     mount();
     await waitFor(() => expect(chat.readOnly).toBe(false));
     await act(async () => {
-      await chat.onAgentSelected?.({
-        ...fixture.agents[0],
-        description: "Test agent",
-        model: "test-model",
-        max_step: 1,
-        provide_run_summary: false,
-        tools: [],
-      });
+      await chat.onAgentSelected?.(fixture.agents[0]);
     });
     expect(runtime.threads.mainItem.getState().remoteId).toMatch(
       /^agent-draft:/
@@ -271,6 +270,99 @@ it.each([false, true])(
       threadId: "42",
       automationEntry: false,
     });
+  }
+);
+
+it.each(["save", "follow-up", "switch"] as const)(
+  "protects an uncommitted knowledge scope on tab return until %s",
+  async (action) => {
+    window.history.replaceState({}, "", "/zh/newchat");
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    vi.spyOn(conversationService, "getFirstSubmission").mockResolvedValue({
+      conversation_id: 61,
+      run_id: "run",
+      status: action === "save" ? "failed" : "stopped",
+      title: "First",
+    });
+    const get = vi.mocked(conversationService.getById);
+    get.mockImplementation(async (id) =>
+      id === "61" ? { ...detail(id), knowledge_scope: null } : detail(id)
+    );
+    mount();
+    await waitFor(() => expect(chat.readOnly).toBe(false));
+    await act(async () => {
+      await chat.onAgentSelected?.(fixture.agents[0]);
+    });
+    const draft = detail("17").knowledge_scope!;
+    await act(async () => chat.onKnowledgeScopeChange?.(draft));
+    const send = async () => {
+      await act(async () => {
+        runtime.thread.composer.setText("Use selected knowledge");
+        runtime.thread.composer.send();
+      });
+      return vi.mocked(remoteChatModelAdapter.run).mock.lastCall![0].runConfig
+        .custom as {
+        firstSubmission: ReturnType<
+          typeof useFirstConversationSubmission
+        >["handle"];
+        onServerConversationId: (
+          id: string,
+          query: string,
+          managed: boolean
+        ) => void;
+        onKnowledgeScopeResolved: (value: KnowledgeScopeResolution) => void;
+        knowledgeScope: typeof draft;
+      };
+    };
+    const first = await send();
+    await act(async () => {
+      const id = first.firstSubmission.begin("{}", "First");
+      first.firstSubmission.acknowledged(id, "61", true, vi.fn());
+      first.onServerConversationId("61", "First", true);
+    });
+    await waitFor(() => {
+      expect(chat.conversationId).toBe(61);
+      expect(chat.firstTurnPending).toBeUndefined();
+      expect(chat.knowledgeScope).toEqual(draft);
+    });
+    const showTab = () =>
+      act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    await showTab();
+    expect(chat.knowledgeScope).toEqual(draft);
+
+    if (action === "save") {
+      vi.spyOn(conversationService, "updateKnowledgeScope").mockResolvedValue({
+        desired_scope: draft,
+        effective_preview: null,
+        warnings: [],
+      });
+      await act(async () => chat.onKnowledgeScopeChange?.(draft));
+    } else if (action === "follow-up") {
+      const next = await send();
+      expect(next.knowledgeScope).toEqual(draft);
+      act(() =>
+        next.onKnowledgeScopeResolved({
+          warnings: [],
+          effective: {
+            local: {
+              disabled: false,
+              knowledge_ids: ["17"],
+              display_names: ["Docs"],
+            },
+            aidp: { disabled: true, kds_ids: [], display_names: [] },
+          },
+        })
+      );
+    } else {
+      await act(async () => runtime.threads.switchToThread("42"));
+      await restored("42");
+    }
+    const current = action === "switch" ? "42" : "61";
+    get.mockResolvedValueOnce({ ...detail(current), knowledge_scope: null });
+    await showTab();
+    await waitFor(() => expect(chat.knowledgeScope).toBeNull());
   }
 );
 

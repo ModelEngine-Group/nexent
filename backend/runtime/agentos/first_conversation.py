@@ -29,7 +29,7 @@ from nexent.core.concurrency import run_blocking
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from runtime.agentos.capacity import THREAD_CAPACITY_ERRORS, runtime_capacity_code
 from runtime.agentos.conversation_ingress import admit_staged_conversation, project_conversation, sign_outputs
-from runtime.agentos.conversation_preparation import _stage_claimed
+from runtime.agentos.conversation_preparation import _stage_claimed, first_turn_error_code
 from runtime.agentos.conversation_title import generate_first_title
 from runtime.agentos.resume import resume_run
 from contracts.constants.environment import NEXENT_AGENT_CORE
@@ -162,12 +162,12 @@ async def _prepare_job(job):
         prepared = await _stage_claimed(job.payload, request, job.actor, first_job=job)
         await admit_staged_conversation(prepared, job.actor)
     except Exception as exc:
-        error_code = "model_capacity_not_configured" if isinstance(exc, ProviderCapabilityUnknown) else None
-        if isinstance(exc, THREAD_CAPACITY_ERRORS):
+        if isinstance(exc, ProviderCapabilityUnknown):
+            error_code = "model_capacity_not_configured"
+        elif isinstance(exc, THREAD_CAPACITY_ERRORS):
             error_code = runtime_capacity_code(exc)
-        if isinstance(exc, HTTPException) and isinstance(exc.detail, dict):
-            if exc.detail.get("code") == "model_capacity_not_configured":
-                error_code = "model_capacity_not_configured"
+        else:
+            error_code = first_turn_error_code(exc)
         logger.warning("First conversation preparation failed run_id=%s error=%s status=%s",
                        job.reference.run_id, type(exc).__name__, getattr(exc, "status_code", None))
         if error_code in AGENT_THREAD_POOL_TERMINATION_MESSAGES:

@@ -1,0 +1,52 @@
+schema_version: '1.0'
+stage: D4
+module: CHAT-MESSAGE
+case:
+  case_id: CHAT-MODEL-CONTROLS-D4-004
+  feature_id: CHAT-MODEL-CONTROLS
+  requirement_ids: [SESSION-MODEL-UNIFY-20261020, SESSION-CONTROLS-BOUNDARY-20261026]
+  business_rule_ids: [CHAT-MODEL-CONTROLS-RULE-002, CHAT-MODEL-CONTROLS-RULE-005]
+  title: 首发异步确认期间保留智能体会话和工作台的显式模型
+  type: E2E
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify selection from a blank composer through ID assignment, deferred admission and the next request in both chat entry points.
+  preconditions:
+  - Local frontend with an authorized mock tenant, default model 1 and a second available model 3.
+  test_data:
+    profile: mock
+    entries: [newchat, workbench]
+  steps:
+  - order: 1
+    action: In a blank Agent chat select model 3 before sending. Return an ID and a title while the worker is queued, then admit the turn and send again.
+    expected: Keep the stop button enabled and model 3 locked through the wait, then read its saved value and submit the second question with the same model and the assigned ID.
+  - order: 2
+    action: Repeat the delayed first send in a blank Workbench conversation using a separate ID and history.
+    expected: Keep the Workbench entry point and model 3 for the first request with cancellation available while queued. The second request uses model 3 and the Workbench ID.
+  expected_results:
+  - Agent chat can be stopped while queued and keeps the explicit model through confirmation.
+  - Workbench can be stopped while queued and keeps the explicit model through confirmation.
+  forbidden_side_effects:
+  - No preference reads before admission, no implicit writes, no additional runs and no real service calls.
+  actor: Authorized mock tenant user
+  journey: [Select non-default model, Send, Wait for queued receipt, Confirm, Send again]
+  final_business_result:
+  - Both routes preserve the user selection through first conversation creation.
+  failure_evidence:
+  - Browser trace and request assertions.
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  acceptance:
+  - id: AC-01
+    description: Agent chat preserves its explicit first choice through asynchronous creation and continuation.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Workbench preserves its explicit first choice through asynchronous creation and continuation.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]

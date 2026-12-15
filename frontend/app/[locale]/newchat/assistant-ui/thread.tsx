@@ -285,6 +285,7 @@ export interface ThreadProps {
   welcomeSuggestions?: readonly WelcomeSuggestion[];
   welcomeContent?: ReactNode;
   conversationId?: number;
+  firstTurnPending?: "local" | "restoring";
   modelPreferenceConversationId?: number;
   newChatDesign?: boolean;
   onBack?: () => void;
@@ -347,6 +348,7 @@ export const Thread: FC<ThreadProps> = ({
   welcomeSuggestions,
   welcomeContent,
   conversationId,
+  firstTurnPending,
   modelPreferenceConversationId = conversationId,
   newChatDesign = false,
   onBack,
@@ -401,14 +403,15 @@ export const Thread: FC<ThreadProps> = ({
     `${user?.tenantId ?? ""}:${user?.id ?? ""}:${agent.id}:${modelThreadKey}`,
     selectedModelId,
     onModelChange ? (selectedModelId ?? "") : undefined,
-    modelPreferenceConversationId
+    modelPreferenceConversationId,
+    firstTurnPending,
+    modelThreadKey
   );
   const effectiveSelectedModelId = onModelChange
     ? (selectedModelId ?? "")
     : controls.selectedModelId;
-  const modelIsValid =
-    models.some((model) => model.id === effectiveSelectedModelId) &&
-    controls.canSend;
+  const hasSelectedModel = models.some((model) => model.id === effectiveSelectedModelId);
+  const modelIsValid = hasSelectedModel && controls.canSend;
   const handleModelChange = (id: string) => {
     controls.onModelChange(id);
     onModelChange?.(id);
@@ -635,8 +638,9 @@ export const Thread: FC<ThreadProps> = ({
               welcomeContent={welcomeContent}
               onBack={onBack}
               models={models}
-              selectedModelId={modelIsValid ? effectiveSelectedModelId : ""}
+              selectedModelId={hasSelectedModel ? effectiveSelectedModelId : ""}
               onModelChange={handleModelChange}
+              confirmModelSelection={controls.confirmModelSelection}
               chatMode={chatMode}
               onChatModeChange={onChatModeChange}
               showModelSelector={showModelSelector}
@@ -653,7 +657,8 @@ export const Thread: FC<ThreadProps> = ({
               runtimeMetadata={runtimeMetadata}
               onRuntimeMetadataChange={onRuntimeMetadataChange}
               readOnly={readOnly || (showModelSelector && !modelIsValid)}
-              modelSelectionDisabled={readOnly}
+              // Running already locks model changes. Keep the stop button enabled.
+              modelSelectionDisabled={readOnly || (!!firstTurnPending && !isRunning)}
               readOnlyReason={
                 readOnlyReason ??
                 (showModelSelector ? controls.error : undefined)
@@ -671,7 +676,7 @@ export const Thread: FC<ThreadProps> = ({
               displayName={displayName}
               conversationTitle={conversationTitle}
               conversationId={conversationId}
-              modelPreferenceConversationId={modelPreferenceConversationId}
+              modelPreferenceConversationId={firstTurnPending ? undefined : modelPreferenceConversationId}
               newChatDesign={newChatDesign}
               isRunning={isRunning}
               isShareMode={isShareMode}
@@ -763,6 +768,7 @@ interface ThreadViewProps {
   models: readonly ModelOption[];
   selectedModelId?: string;
   onModelChange?: (modelId: string) => void;
+  confirmModelSelection?: (id: number, modelId: number | undefined) => Promise<void>;
   chatMode: ChatMode;
   onChatModeChange?: (mode: ChatMode) => void;
   showModelSelector: boolean;
@@ -828,6 +834,7 @@ const ThreadView: FC<ThreadViewProps> = ({
   models,
   selectedModelId,
   onModelChange,
+  confirmModelSelection,
   chatMode,
   onChatModeChange,
   showModelSelector,
@@ -1274,6 +1281,7 @@ const ThreadView: FC<ThreadViewProps> = ({
               models={models}
               selectedModelId={selectedModelId}
               onModelChange={onModelChange}
+              confirmModelSelection={confirmModelSelection}
               chatMode={chatMode}
               onChatModeChange={onChatModeChange}
               showModelSelector={showModelSelector}

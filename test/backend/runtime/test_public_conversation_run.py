@@ -125,6 +125,25 @@ def test_first_receipt_returns_only_public_fields(client, mocker, title):
     status.assert_awaited_once_with(ACTOR, FIRST_KEY)
 
 
+@pytest.mark.parametrize(("state", "saved", "exposed"), [
+    ("stopped", True, True), ("failed", True, True), ("failed", False, False),
+    ("queued", True, False), ("admitted", True, False),
+])
+def test_first_receipt_confirms_configuration_only_for_staged_terminal_failures(client, mocker, state, saved, exposed):
+    receipt = {"conversation_id": 42, "run_id": RUN_ID, "status": state}
+    mocker.patch.object(conversation_run, "first_submission_status", return_value={
+        **receipt, "configuration_saved": saved, "opening_events": ["private"],
+    })
+    path = PATH + "/submission"
+    claims = {"user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id, "kind": "session"}
+    signature = sign_identity(claims, "runtime", "GET", path, b"")
+    response = client.get(path, headers={IDENTITY_HEADER: signature, "Idempotency-Key": FIRST_KEY})
+    assert response.status_code == 200
+    if exposed:
+        receipt["configuration_saved"] = True
+    assert response.json() == receipt
+
+
 @pytest.mark.parametrize(("kind", "key", "expected"), [
     (None, FIRST_KEY, 401),
     ("api_key", FIRST_KEY, 401),

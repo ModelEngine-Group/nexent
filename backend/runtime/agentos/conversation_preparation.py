@@ -108,6 +108,32 @@ def _active_conflict():
     )
 
 
+# First-turn failures are delivered after the HTTP response has started.
+# Only public categories may cross the receipt and SSE boundaries.
+_FIRST_TURN_ERROR_CODES = {
+    "model_capacity_not_configured", "model_not_available", "model_unavailable",
+    "model_controls_invalid", "model_type_invalid", "RUNTIME_SKILL_FORBIDDEN",
+    "RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE", "WORKBENCH_CONFIG_VERSION_CONFLICT",
+    "WORKBENCH_KNOWLEDGE_UNAVAILABLE", "CHAT_METADATA_VERSION_CONFLICT",
+}
+
+
+def first_turn_error_code(exc) -> str | None:
+    if isinstance(exc, RuntimeMetadataVersionConflict) or (
+        isinstance(exc, AppException) and exc.error_code == ErrorCode.CHAT_METADATA_VERSION_CONFLICT
+    ):
+        return "CHAT_METADATA_VERSION_CONFLICT"
+    if isinstance(exc, WorkbenchConfigVersionConflict):
+        return "WORKBENCH_CONFIG_VERSION_CONFLICT"
+    if isinstance(exc, HTTPException) and isinstance(exc.detail, dict):
+        code = exc.detail.get("code")
+    elif isinstance(exc, WorkbenchError):
+        code = exc.code
+    else:
+        return None
+    return code if isinstance(code, str) and code in _FIRST_TURN_ERROR_CODES else None
+
+
 def _preparation_error(exc):
     if isinstance(exc, (AdmissionScopeError, ForbiddenError)):
         return _not_owned()

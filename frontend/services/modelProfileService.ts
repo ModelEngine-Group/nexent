@@ -178,7 +178,10 @@ export async function patchConversationModelPreferences(
 export async function getConversationModelSelection(
   conversationId: number,
   signal?: AbortSignal
-): Promise<{ selected_model_id: number | null }> {
+): Promise<{
+  selected_model_id: number | null;
+  model_parameter_preferences?: Record<string, Record<string, unknown>>;
+}> {
   return profileData(
     API_ENDPOINTS.conversation.modelSelection(conversationId),
     undefined,

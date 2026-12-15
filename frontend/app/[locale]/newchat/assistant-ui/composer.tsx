@@ -168,6 +168,7 @@ export interface ComposerProps {
   models: readonly ModelOption[];
   selectedModelId?: string;
   onModelChange?: (modelId: string) => void;
+  confirmModelSelection?: (id: number, modelId: number | undefined) => Promise<void>;
   chatMode: ChatMode;
   onChatModeChange?: (mode: ChatMode) => void;
   showModelSelector?: boolean;
@@ -329,6 +330,7 @@ export const Composer: FC<ComposerProps> = ({
   models,
   selectedModelId,
   onModelChange,
+  confirmModelSelection,
   chatMode,
   onChatModeChange,
   showModelSelector = true,
@@ -432,6 +434,12 @@ export const Composer: FC<ComposerProps> = ({
         }
       },
     });
+    const sendConfig = {
+      ...config.custom,
+      ...feedback,
+      modelPreferenceScope: modelParameterScope,
+      confirmModelSelection,
+    };
     if (!pendingAnnotations.length) {
       // Ordinary send: keep the library-managed composer submit untouched.
       // The explicit undefined drops any annotation payload left on the
@@ -439,9 +447,7 @@ export const Composer: FC<ComposerProps> = ({
       thread.composer.setRunConfig({
         ...config,
         custom: {
-          ...config.custom,
-          ...feedback,
-          modelPreferenceScope: modelParameterScope,
+          ...sendConfig,
           messageAnnotations: undefined,
         },
       });
@@ -463,9 +469,7 @@ export const Composer: FC<ComposerProps> = ({
       thread.composer.setRunConfig({
         ...config,
         custom: {
-          ...config.custom,
-          ...feedback,
-          modelPreferenceScope: modelParameterScope,
+          ...sendConfig,
           messageAnnotations: annotationItems,
         },
       });
@@ -494,9 +498,7 @@ export const Composer: FC<ComposerProps> = ({
       runConfig: {
         ...config,
         custom: {
-          ...config.custom,
-          ...feedback,
-          modelPreferenceScope: modelParameterScope,
+          ...sendConfig,
           messageAnnotations: annotationItems,
         },
       },

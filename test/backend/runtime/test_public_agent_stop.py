@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import FastAPI
@@ -141,7 +141,7 @@ def test_numeric_stop_signals_legacy_creator_without_http(client, monkeypatch):
 def test_pending_first_turn_stops_without_opening_a_journal(client, monkeypatch):
     def stop_queued(actor, run_id):
         assert (actor, run_id) == (ACTOR, RUN_ID)
-        return True
+        return RUN_ID
 
     stop_run = AsyncMock()
     monkeypatch.setattr(agent_stop, "stop_queued_turn", stop_queued)
@@ -152,3 +152,26 @@ def test_pending_first_turn_stops_without_opening_a_journal(client, monkeypatch)
     assert response.status_code == 200
     assert response.json()["run_status"] == "stopped"
     stop_run.assert_not_awaited()
+
+
+def test_numeric_stop_cancels_queued_first_turn_before_execution_exists(client, monkeypatch):
+    stop_queued = Mock(return_value=RUN_ID)
+    active = AsyncMock(return_value=AgentActiveRun(run_id=None))
+    monkeypatch.setattr(agent_stop, "_stop_legacy_creator", AsyncMock(return_value=None))
+    monkeypatch.setattr(agent_stop, "find_active", active)
+    monkeypatch.setattr(agent_stop, "stop_queued_turn", stop_queued)
+
+    response = client.get("/agent/stop/42")
+
+    assert response.status_code == 200
+    stop_queued.assert_called_once_with(ACTOR, 42)
+    assert response.json()["run_id"] == RUN_ID
+    assert response.json()["cancellation_requested"] is True
+    active.assert_not_awaited()
+
+
+def test_first_turn_stop_store_failure_is_not_a_success(client, monkeypatch):
+    monkeypatch.setattr(agent_stop, "stop_queued_turn", Mock(side_effect=SQLAlchemyError("internal")))
+    response = client.get(f"/agent/stop/{RUN_ID}")
+    assert response.status_code == 503
+    assert "internal" not in response.text

@@ -1,0 +1,59 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-FIRST-TURN-CONSISTENCY-20261215
+  change_type: bugfix
+  bug_id: CHAT-FIRST-TURN-CONSISTENCY-20261215
+  title: Preserve first-turn choices and isolate new chat submissions
+  description: Keep durable submission, configuration confirmation and execution cancellation distinct in Agent chat and Workbench.
+  observed_behavior: A queued receipt exposes an ID before preferences are ready. Reads reset controls, concurrent edits can be overwritten, repeated requests can reuse a different thread, and a queued stop or preparation error can be lost.
+  expected_behavior: Keep explicit choices until confirmed, enforce scoped edits, cancel the intended run, distinguish a new submission from a retry and surface safe failure codes.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: First binding used the default model and immediately committed preferences. The original journey never selected a model before a deferred first acknowledgement.
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-MODEL-CONTROLS, WB-CONTROLS, CHAT-SIDEBAR, F-065]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [WB-EXECUTION-RECOVERY-D4-001, CHAT-RUN-STATUS-D4-001, CHAT-MODEL-CONTROLS-D3-001]
+    added: [CHAT-MODEL-CONTROLS-D4-004]
+    modified: [WB-CONTROLS-D4-003, CHAT-MODEL-CONTROLS-D3-002]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Isolate two local submissions with identical text and retain the original key for recovery.
+    - After a queued stop, save the explicit selection on the next send and preserve unsaved knowledge choices on tab activation.
+    - Restore only confirmed values, preserve unsaved choices, and reject writes during first-turn preparation.
+    - Stop exact queued runs, keep detached runs alive and expose only safe preparation failures.
+    - Fall back to conversation details after repeated receipt failures, without resending or prematurely confirming pending settings.
+    - Reconcile confirmed parameters without discarding edits or repeating writes after a receipt outage.
+    - Only save the current model on later turns so that rejected model drafts cannot block a different selection.
+    reason: Exercise timing, storage, failure and cancellation boundaries separately from the browser journey.
+    test_selectors:
+    - frontend/tests/workbench/FirstSubmissionTitle.test.tsx
+    - frontend/tests/workbench/AgentChatDetailRequests.test.tsx
+    - frontend/tests/workbench/ConversationResume.test.tsx
+    - frontend/tests/workbench/CreatorConversationRuntime.test.tsx
+    - frontend/tests/workbench/ConversationModelControls.test.tsx
+    - frontend/tests/workbench/StreamCancellation.test.ts
+    - frontend/tests/workbench/ConversationModelDrafts.test.ts
+    - frontend/tests/component/savedModelPreferences.test.tsx
+    - frontend/tests/workbench/ModelParameterField.test.tsx
+    - test/backend/database/test_first_turn_configuration.py
+    - test/backend/runtime/test_first_turn_cancellation.py
+    - test/backend/runtime/test_public_conversation_run.py
+    - test/backend/runtime/test_first_conversation.py
+    - test/backend/runtime/test_public_agent_stop.py
+  notes: >-
+    Reuse the model-controls SPEC (CHAT-MODEL-CONTROLS-RULE-002/005/006) and CHAT-SUBMISSION-LIFECYCLE-20261208.
+    WB-CONTROLS-D4-003 covers synchronous binding and layout. Add an independent queued receipt journey for both entries because the original fixture does not distinguish ID assignment from admission. Its browser context owns the synthetic tenant, mock API routes
+    and in-memory preferences and releases them on teardown. No shared factories or persistent data.
+    Check that the queued composer still allows stopping in both entries. Verify receipt outages and rejected model changes in frontend tests.
+    Keep the creator follow-up regression on the same message providers as the application.
+    Reuse the runtime model, navigation recovery and status journeys. Align the existing Workbench fixture with first-run receipts and server preferences.
+    Verify compact layout and distinguish inherited reasoning from an explicit auto choice.
+    Give each runtime fixture its own thread manager and event follower for the lifetime of its server. The partial index accelerates the same readiness check without changing its results.

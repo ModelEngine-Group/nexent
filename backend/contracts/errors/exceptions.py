@@ -299,6 +299,13 @@ class WorkbenchError(ValidationError, ValueError):
         super().__init__(code)
 
 
+class FirstTurnPendingError(AppException):
+    """Conversation configuration is owned by an unconfirmed first turn."""
+
+    def __init__(self):
+        super().__init__(ErrorCode.CHAT_FIRST_TURN_PENDING)
+
+
 class WorkbenchConfigVersionConflict(ValueError):
     """Raised when a Workbench optimistic-lock check fails."""
 

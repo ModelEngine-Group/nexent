@@ -11,6 +11,7 @@ import log from "@/lib/logger";
 const service = vi.hoisted(() => ({ getById: vi.fn() }));
 vi.mock("@/services/conversationService", () => ({
   CONVERSATION_PAGE_SIZE: 20,
+  CONVERSATION_HISTORY_TURN_LIMIT: 20,
   conversationService: service,
 }));
 vi.mock(
