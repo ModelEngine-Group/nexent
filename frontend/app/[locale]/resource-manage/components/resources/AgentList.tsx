@@ -26,6 +26,8 @@ import {
   Eye,
 } from "lucide-react";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
+import { useTablePageSize } from "@/hooks/useTablePageSize";
+import { PAGE_SIZE_OPTIONS } from "@/lib/pagination";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { useAgentList } from "@/hooks/agent/useAgentList";
@@ -119,6 +121,9 @@ export default function AgentList({
   const [statusFilters, setStatusFilters] = useState<string[]>([]);
   const [groupFilters, setGroupFilters] = useState<number[]>([]);
   const [officialModalOpen, setOfficialModalOpen] = useState(false);
+  // Client-side pagination of the filtered rows.
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useTablePageSize("resource-manage.agents");
 
   // Fetch groups for group name mapping and selection
   const { data: groupData } = useGroupList(tenantId);
@@ -571,7 +576,21 @@ export default function AgentList({
           rowKey="id"
           loading={isLoading}
           size="small"
-          pagination={{ pageSize: 10 }}
+          pagination={{
+            current: page,
+            pageSize,
+            showSizeChanger: true,
+            pageSizeOptions: PAGE_SIZE_OPTIONS,
+            onChange: (nextPage, nextPageSize) => {
+              // A new page size restarts from page 1.
+              if (nextPageSize !== pageSize) {
+                setPageSize(nextPageSize);
+                setPage(1);
+              } else {
+                setPage(nextPage);
+              }
+            },
+          }}
           locale={{ emptyText: t("space.noAgents") }}
           scroll={{ y: "calc(100vh - 480px)" }}
           className="[&_.ant-table]:h-full"
