@@ -227,6 +227,8 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
         app_version: "test",
         status: "success",
       };
+    } else if (pathname === "/api/ops/v1/monitoring/latency-percentiles") {
+      json = { data: { summary: { sample_count: 0, p50_ms: null, p95_ms: null, p99_ms: null }, days: [] } };
     } else if (pathname === "/api/ops/scope") {
       reads.push(`scope:${tenantId ?? "*"}`);
       if (holdOverviewScope && tenantId === "b") await delayedOverviewScope;

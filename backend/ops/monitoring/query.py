@@ -431,6 +431,31 @@ def _filtered_mcp_inventory(tenant, groups, server_id, server_type, resource_gro
     return inventory
 
 
+def mcp_fact_constraints(tenant, groups, server_id, server_type, tool_name, resource_group, *, inventory=None):
+    """Apply the same registered-service and built-in scope to daily rows and facts."""
+    criteria = []
+    if groups or resource_group is not None:
+        if inventory is None:
+            inventory = _filtered_mcp_inventory(tenant, groups, server_id, server_type, resource_group)
+        allowed = sorted({entry["mcp_server_id"] for entry in inventory if entry["mcp_server_id"] is not None})
+        criteria.append({"terms": {"mcp_server_id": allowed}})
+    if server_id is not None:
+        criteria.append({"term": {"mcp_server_id": server_id}})
+    if tool_name:
+        criteria.append({"term": {"tool_name": tool_name}})
+    if server_id is None and server_type == "builtin":
+        criteria.append({"bool": {"should": [
+            {"term": {"mcp_server_type": "builtin"}},
+            {"bool": {"filter": [
+                {"term": {"mcp_server_type": "api_convert"}},
+                {"term": {"mcp_server_name": LOCAL_MCP_NAME}},
+            ], "must_not": [{"exists": {"field": "mcp_server_id"}}]}},
+        ], "minimum_should_match": 1}})
+    elif server_type:
+        criteria.append({"term": {"mcp_server_type": server_type}})
+    return criteria
+
+
 def read_mcp_tools(service, *, tenant, start: date, end: date, groups, server_id, server_type, tool_name,
                    resource_group=None, include_tool_directory=False):
     """Read published MCP daily documents and the selected registered inventory.
@@ -440,12 +465,12 @@ def read_mcp_tools(service, *, tenant, start: date, end: date, groups, server_id
     """
     write_failed = service.store.has_failed_batches(tenant, "mcp_tool", start, end)
     inventory = _filtered_mcp_inventory(tenant, groups, server_id, server_type, resource_group)
-    allowed_ids = sorted({entry["mcp_server_id"] for entry in inventory
-                          if entry["mcp_server_id"] is not None})
+    criteria = mcp_fact_constraints(tenant, groups, server_id, server_type, tool_name, resource_group,
+                                    inventory=inventory)
     rows = []
     with service.publication_snapshot(tenant, "mcp_tool", start, end) as (states, point):
         published = [row for row in states if row["publish_id"]]
-        if point is not None and (resource_group is None or allowed_ids):
+        if point is not None and (resource_group is None or inventory):
             for offset in range(0, len(published), 250):
                 selection = {"bool": {"should": [
                     filters(tenant_id=state["tenant_id"], statistic_date=state["statistic_date"].isoformat(),
@@ -453,21 +478,7 @@ def read_mcp_tools(service, *, tenant, start: date, end: date, groups, server_id
                     for state in published[offset:offset + 250]
                 ], "minimum_should_match": 1}}
                 constraints = filters(fact_kind="mcp_tool")
-                if groups or resource_group is not None:
-                    constraints["bool"]["filter"].append({"terms": {"mcp_server_id": allowed_ids}})
-                for name, value in (("mcp_server_id", server_id), ("tool_name", tool_name)):
-                    if value:
-                        constraints["bool"]["filter"].extend(filters(**{name: value})["bool"]["filter"])
-                if server_id is None and server_type == "builtin":
-                    constraints["bool"]["filter"].append({"bool": {"should": [
-                        {"term": {"mcp_server_type": "builtin"}},
-                        {"bool": {"filter": [
-                            {"term": {"mcp_server_type": "api_convert"}},
-                            {"term": {"mcp_server_name": LOCAL_MCP_NAME}},
-                        ], "must_not": [{"exists": {"field": "mcp_server_id"}}]}},
-                    ], "minimum_should_match": 1}})
-                elif server_type:
-                    constraints["bool"]["filter"].append({"term": {"mcp_server_type": server_type}})
+                constraints["bool"]["filter"].extend(criteria)
                 constraints["bool"]["filter"].append(selection)
                 rows.extend(point.documents(constraints))
     available = sorted({row["statistic_date"] for row in published})

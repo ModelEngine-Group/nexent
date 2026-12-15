@@ -25,6 +25,7 @@ from gateway.identity.context import trusted_identity
 from infrastructure.rdb.account_access import filter_tenant_group_ids
 from management.services.permission.identity.session import authenticate
 from ops.monitoring.agent_tokens import read_agent_tokens
+from ops.monitoring.latency import METRICS, LatencyMetric, read_latency_percentiles
 from ops.monitoring.mcp_tool import summarize as summarize_mcp_tool
 from ops.monitoring.model import summarize
 from ops.monitoring.query import (
@@ -214,6 +215,38 @@ def _resource_group(scope, tenant: str | None) -> ResourceGroup | None:
     if not filter_tenant_group_ids([group_id], tenant):
         raise HTTPException(404, "Resource group not found in tenant")
     return group_id
+
+
+@ops_router.get("/latency-percentiles")
+def latency_percentiles(
+    request: Request, principal: Annotated[OpsPrincipal, Depends(ops_principal)],
+    metric: LatencyMetric, start_date: date, end_date: date, tenant_id: str | None = None,
+    resource_group: ResourceGroupQuery = None, agent_id: PositiveResourceId | None = None,
+    model_id: PositiveResourceId | None = None, server_id: PositiveResourceId | None = None,
+    server_type: McpServerType | None = None, tool_name: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
+):
+    tenant = ops_scoped_tenant(principal, tenant_id)
+    _validate_range(start_date, end_date, None)
+    kind, _ = METRICS[metric]
+    if ((agent_id is not None and kind != "agent") or (model_id is not None and kind != "model")
+            or (kind != "mcp_tool" and any(value is not None for value in (server_id, server_type, tool_name)))
+            or (kind == "model" and resource_group is not None)):
+        raise HTTPException(422, "Resource filters do not match the latency metric")
+    scope = MonitoringSelection(tenant_id=tenant_id, start_date=start_date, end_date=end_date, group_ids=[],
+                                resource_group=resource_group)
+    group = _resource_group(scope, tenant)
+    service = getattr(request.app.state, "monitoring", None)
+    if service is None:
+        raise HTTPException(503, "Latency percentiles are unavailable")
+    try:
+        data = read_latency_percentiles(
+            service, metric=metric, tenant=tenant, start=start_date, end=end_date, resource_group=group,
+            agent_id=agent_id, model_id=model_id, server_id=server_id, server_type=server_type, tool_name=tool_name,
+        )
+    except Exception as error:
+        logger.warning("Latency percentile query failed error=%s", type(error).__name__)
+        raise HTTPException(503, "Latency percentiles are temporarily unavailable") from None
+    return {"data": data}
 
 
 def _read(request, scope, tenant):

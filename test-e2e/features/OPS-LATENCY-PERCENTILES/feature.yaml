@@ -1,0 +1,28 @@
+schema_version: '1.0'
+module:
+  id: OPS-PLATFORM
+  name: Operations platform
+feature:
+  feature_id: OPS-LATENCY-PERCENTILES
+  name: Ops latency percentiles
+  status: active
+  description: Inspect percentile distributions of Agent, model and MCP latency in Ops.
+  business_rules:
+  - rule_id: OPS-LATENCY-PERCENTILES-RULE-SAMPLES
+    description: Compute exact P50, P95 and P99 from retained formal facts under the authorized scope. Match the
+      current average sample policy for each of the five measurements and use the recorded Ops statistic date.
+  - rule_id: OPS-LATENCY-PERCENTILES-RULE-DISPLAY
+    description: The overview defaults to Agent execution latency. The selected measurement shows its range percentiles,
+      sample count and daily values with gaps. Resource views preserve tenant and dates and use the local resource
+      filters.
+  - rule_id: OPS-LATENCY-PERCENTILES-RULE-LOAD
+    description: Compare exact results and query cost with retained fact samples under representative short and
+      long read ranges before confirming release coverage.
+  required_test_stages:
+  - D2
+  - D4
+  - D5
+  source:
+    requirement_ids:
+    - OPS-LATENCY-PERCENTILES-20261214
+    spec_path: nexent/management-platform-monitoring/changes/ops-dashboard-metric-expansion/proposal.md

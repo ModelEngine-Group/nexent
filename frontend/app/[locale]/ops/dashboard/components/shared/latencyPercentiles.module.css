@@ -1,0 +1,40 @@
+.values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: 1rem;
+  margin: 1rem 0;
+}
+
+.values dt,
+.note {
+  color: var(--color-text-secondary);
+}
+
+.values dd {
+  margin: 0;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.daily {
+  overflow: auto;
+  margin: 0.5rem 0;
+}
+
+.daily summary {
+  cursor: pointer;
+}
+
+.daily table {
+  margin-block: 0.5rem;
+  border-collapse: collapse;
+}
+
+.daily th,
+.daily td {
+  padding: 0.35rem 0.65rem;
+  text-align: end;
+  white-space: nowrap;
+  border-block-end: 1px solid var(--color-border-separator-subtle);
+}

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-740-rows",
+  "revision": "generated-741-rows",
   "routes": [
     {
       "method": "GET",
@@ -4951,6 +4951,17 @@
       "target": "ops",
       "source": "backend/ops/api/monitoring.py",
       "route_id": "ops-agent-monitoring-trends",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/ops/v1/monitoring/latency-percentiles",
+      "transport": "http",
+      "target": "ops",
+      "source": "backend/ops/api/monitoring.py",
+      "route_id": "ops-monitoring-latency-percentiles",
       "credential_kinds": [
         "session"
       ]

@@ -1,0 +1,40 @@
+schema_version: '1.0'
+change:
+  change_id: OPS-LATENCY-PERCENTILES-20261214
+  change_type: requirement
+  requirement_id: OPS-LATENCY-PERCENTILES-20261214
+  title: Add latency percentiles to the Ops dashboard
+  description: Compute exact P50, P95 and P99 from retained formal facts under the authorized scope. Match the current
+    average sample policy for each of the five measurements and use the recorded Ops statistic date.
+  affected_features:
+    existing:
+    - OPS-AGENT-FACTS
+    - OPS-MODEL-MONITORING
+    - OPS-MCP-TOOL-MONITORING
+    added:
+    - OPS-LATENCY-PERCENTILES
+    modified: []
+    retired: []
+  affected_cases:
+    existing:
+    - OPS-AGENT-FACTS-D3-001
+    - OPS-MODEL-MONITORING-D3-001
+    - OPS-MCP-TOOL-MONITORING-D3-001
+    added:
+    - OPS-LATENCY-PERCENTILES-D2-001
+    - OPS-LATENCY-PERCENTILES-D4-001
+    - OPS-LATENCY-PERCENTILES-D5-001
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    test_selectors:
+    - test/backend/ops/test_latency_percentiles.py
+    - frontend/tests/component/monitoringOverview.test.tsx
+    behaviors:
+    - Exercise exact range and daily percentiles, null and zero, filters and incomplete searches.
+    - Verify MCP resource query serialization and Retry affordance.
+    reason: Existing Ops UT verifies sample eligibility and averages. D2 covers the API and D4 covers the browser;
+      no additional D1 boundary is needed.
+  notes: D5 is blocked on representative retained data and engineering verification of release targets. The three
+    existing D3 cases remain the fact-production evidence.

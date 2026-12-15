@@ -1,11 +1,13 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MonitoringOverview } from "@/app/ops/dashboard/components/overview/MonitoringOverview";
 import { countOverviewResources } from "@/app/ops/dashboard/components/overview/overviewCounts";
+import { LatencyPercentiles } from "@/app/ops/dashboard/components/shared/LatencyPercentiles";
 import { fetchWithAuth } from "@/lib/auth";
+import { getLatencyPercentiles } from "@/services/latencyMonitoringService";
 import { getModelMonitoringTrends } from "@/services/modelMonitoringService";
 import { listOperationsResources } from "@/services/operationsService";
 import type { OperationsResource } from "@/types/operations";
@@ -210,12 +212,67 @@ describe("Overview trend empty states", () => {
     );
 
     for (const key of ["agentTrend", "modelTrend", "mcpTrend", "skillTrend"]) {
-      const title = await screen.findByText(
-        `ops.monitoring.overview.${key}`
-      );
+      const title = await screen.findByText(`ops.monitoring.overview.${key}`);
       const panel = title.closest("section")!;
       expect(await within(panel).findByText("ops.empty")).toBeVisible();
       expect(within(panel).queryByText("—")).not.toBeInTheDocument();
     }
+  });
+});
+
+describe("Latency percentile monitoring", () => {
+  it("passes the scoped MCP service, tool, and cancellation signal to the percentiles endpoint", async () => {
+    const fetch = vi.mocked(fetchWithAuth);
+    const signal = new AbortController().signal;
+    const payload = {
+      data: {
+        summary: { sample_count: 0, p50_ms: null, p95_ms: null, p99_ms: null },
+        days: [],
+      },
+    };
+    fetch.mockReset();
+    fetch.mockResolvedValueOnce(new Response(JSON.stringify(payload)));
+    const scope = {
+      tenantId: "a&b",
+      startDate: "2026-12-01",
+      endDate: "2026-12-03",
+      serverId: 4,
+      toolName: "tool/lookup",
+      resourceGroup: "ungrouped",
+    };
+    await expect(
+      getLatencyPercentiles("mcp_duration", scope, signal)
+    ).resolves.toEqual(payload);
+    const [url, options] = fetch.mock.calls[0];
+    const parsed = new URL(url, "http://localhost");
+    expect(parsed.pathname).toBe("/api/ops/v1/monitoring/latency-percentiles");
+    expect(Object.fromEntries(parsed.searchParams)).toEqual({
+      metric: "mcp_duration",
+      tenant_id: "a&b",
+      start_date: "2026-12-01",
+      end_date: "2026-12-03",
+      server_id: "4",
+      tool_name: "tool/lookup",
+      resource_group: "ungrouped",
+    });
+    expect(options?.signal).toBe(signal);
+  });
+
+  it("shows the unavailable state and lets the operator retry it", () => {
+    const retry = vi.fn();
+    render(
+      <LatencyPercentiles
+        metric="mcp_duration"
+        metrics={["mcp_duration"]}
+        onChange={vi.fn()}
+        failed
+        loading={false}
+        hasRange
+        onRetry={retry}
+      />
+    );
+    expect(screen.getByText("ops.loadError")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "common.refresh" }));
+    expect(retry).toHaveBeenCalledOnce();
   });
 });

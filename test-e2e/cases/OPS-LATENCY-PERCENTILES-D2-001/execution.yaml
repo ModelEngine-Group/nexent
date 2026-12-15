@@ -1,0 +1,11 @@
+schema_version: '1.0'
+case_id: OPS-LATENCY-PERCENTILES-D2-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: ''
+acceptance_bindings:
+  AC-01: [test_range_and_daily_contract]
+  AC-02: [test_tenant_and_filter_rejections_do_not_read_facts]
+preparation:
+  families: []

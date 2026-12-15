@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 
-import { useIsFetching, useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
@@ -18,6 +18,13 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { hasRole } from "@/lib/roles";
+import { getLatencyPercentiles } from "@/services/latencyMonitoringService";
+import {
+  latencyMetrics,
+  type LatencyMetric,
+  type LatencyResource,
+  type LatencySelection,
+} from "@/types/latencyMonitoring";
 import type {
   McpMonitoringQueryKey,
   McpMonitoringRow,
@@ -39,6 +46,7 @@ import { getMcpDrilldownService } from "./components/mcp/mcpMonitoringValues";
 import { ModelMonitoringDetails } from "./components/model/ModelMonitoringDetails";
 import { ModelMonitoringPanels } from "./components/model/ModelMonitoringPanels";
 import { MonitoringOverview } from "./components/overview/MonitoringOverview";
+import { LatencyPercentiles } from "./components/shared/LatencyPercentiles";
 import { SkillMonitoring } from "./components/skill/SkillMonitoring";
 import {
   dateFormat,
@@ -121,6 +129,8 @@ function MonitoringScope({
 }) {
   const { t } = useTranslation("common");
   const [tab, setTab] = useState<MonitoringTab>("overview");
+  const [selectedLatency, setSelectedLatency] =
+    useState<LatencyMetric>("agent_duration");
   const [filters, dispatch] = useReducer(
     updateMonitoringFilters,
     initialMonitoringFilters
@@ -420,6 +430,80 @@ function MonitoringScope({
   const modelFetching = useIsFetching({ queryKey: modelQueryKey }) > 0;
   const skillFetching = useIsFetching({ queryKey: skillQueryKey }) > 0;
   const queryClient = useQueryClient();
+  const overviewQueryKey = ["monitoringOverview", userId, userTenant];
+  const overviewFetching = useIsFetching({ queryKey: overviewQueryKey }) > 0;
+  const metricOptions: readonly LatencyMetric[] =
+    tab === "overview"
+      ? Object.values(latencyMetrics).flat()
+      : tab === "skill"
+        ? []
+        : latencyMetrics[tab];
+  const metric = metricOptions.includes(selectedLatency)
+    ? selectedLatency
+    : metricOptions[0];
+  const latencySelection: LatencySelection | null =
+    tab === "overview"
+      ? range && directories.tenant !== undefined
+        ? {
+            tenantId: directories.tenant,
+            startDate: range[0],
+            endDate: range[1],
+          }
+        : null
+      : (selection ??
+        modelSelection ??
+        (mcpSelection
+          ? {
+              ...mcpSelection,
+              tenantId: mcpTenant ?? mcpSelection.tenantId,
+              serverId: mcpSelection.serviceId,
+            }
+          : null));
+  const latencyQuery = useQuery({
+    queryKey: [
+      "latencyPercentiles",
+      userId,
+      userTenant,
+      metric,
+      latencySelection,
+    ],
+    enabled: Boolean(metric && latencySelection),
+    queryFn: ({ signal }) =>
+      getLatencyPercentiles(metric, latencySelection!, signal),
+  });
+  const latencyResource: LatencyResource = metric?.startsWith("model_")
+    ? "model"
+    : metric === "mcp_duration"
+      ? "mcp"
+      : "agent";
+  const latencyPanel = metric && (
+    <LatencyPercentiles
+      metric={metric}
+      metrics={metricOptions}
+      onChange={setSelectedLatency}
+      payload={latencyQuery.data}
+      loading={
+        latencyQuery.isFetching ||
+        Boolean(range && scopePending && !directories.scope.isError)
+      }
+      failed={latencyQuery.isError || directories.scope.isError}
+      hasRange={Boolean(range)}
+      onRetry={() => {
+        if (directories.scope.isError) void directories.refresh();
+        else if (latencySelection) void latencyQuery.refetch();
+      }}
+      onDrilldown={
+        onOverview
+          ? () => {
+              dispatch({ type: "group", value: "" });
+              dispatch({ type: "resource", tab: latencyResource, value: "" });
+              setTab(latencyResource);
+              requestAnimationFrame(() => resourceHeading.current?.focus());
+            }
+          : undefined
+      }
+    />
+  );
   const scopeLoading = Boolean(
     range && scopePending && !directories.scope.isError
   );
@@ -485,39 +569,45 @@ function MonitoringScope({
           })
         }
       />
-      {!onOverview && (
-        <Button
-          icon={<RefreshCw size={15} aria-hidden />}
-          loading={
-            directories.fetching ||
-            agentMonitoring.fetching ||
-            modelFetching ||
-            skillFetching ||
-            mcpFetching
-          }
-          onClick={() => {
-            void directories.refresh();
-            if (selection) void agentMonitoring.refresh();
-            if (modelSelection)
-              void queryClient.refetchQueries({
-                queryKey: modelQueryKey,
-                type: "active",
-              });
-            if (skillSelection)
-              void queryClient.refetchQueries({
-                queryKey: skillQueryKey,
-                type: "active",
-              });
-            if (mcpSelection)
-              void queryClient.refetchQueries({
-                queryKey: mcpQueryKey,
-                type: "active",
-              });
-          }}
-        >
-          {t("common.refresh")}
-        </Button>
-      )}
+      <Button
+        icon={<RefreshCw size={15} aria-hidden />}
+        loading={
+          directories.fetching ||
+          agentMonitoring.fetching ||
+          modelFetching ||
+          skillFetching ||
+          mcpFetching ||
+          (onOverview && overviewFetching) ||
+          latencyQuery.isFetching
+        }
+        onClick={() => {
+          void directories.refresh();
+          if (onOverview)
+            void queryClient.refetchQueries({
+              queryKey: overviewQueryKey,
+              type: "active",
+            });
+          if (latencySelection) void latencyQuery.refetch();
+          if (selection) void agentMonitoring.refresh();
+          if (modelSelection)
+            void queryClient.refetchQueries({
+              queryKey: modelQueryKey,
+              type: "active",
+            });
+          if (skillSelection)
+            void queryClient.refetchQueries({
+              queryKey: skillQueryKey,
+              type: "active",
+            });
+          if (mcpSelection)
+            void queryClient.refetchQueries({
+              queryKey: mcpQueryKey,
+              type: "active",
+            });
+        }}
+      >
+        {t("common.refresh")}
+      </Button>
     </div>
   );
   const dateLabel = (
@@ -612,16 +702,22 @@ function MonitoringScope({
         <Alert type="error" title={t("ops.loadError")} showIcon />
       )}
       {onOverview ? (
-        <MonitoringOverview
-          userId={userId}
-          userTenant={userTenant}
-          directories={directories}
-          canReadInventory={canReadInventory}
-          scopeLabel={scopeLabel}
-          range={range}
-          dateControls={dateControls}
-          dateLabel={dateLabel}
-        />
+        <>
+          <MonitoringOverview
+            userId={userId}
+            userTenant={userTenant}
+            directories={directories}
+            canReadInventory={canReadInventory}
+            scopeLabel={scopeLabel}
+            range={range}
+            dateControls={dateControls}
+            dateLabel={dateLabel}
+          />
+          <h2 className={styles.sectionHeading}>
+            {t("ops.monitoring.latency.operations")}
+          </h2>
+          {latencyPanel}
+        </>
       ) : (
         <>
           <h2
@@ -636,6 +732,7 @@ function MonitoringScope({
             {resourceTenant ? tenantLabel(resourceTenant) : scopeLabel}
           </h2>
           {dateLabel}
+          {latencyPanel}
           {tab === "agent" ? (
             <>
               <AgentMonitoringPanels
