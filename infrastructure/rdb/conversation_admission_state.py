@@ -26,6 +26,7 @@ from infrastructure.rdb.conversation_message_write import (
 )
 from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
+from infrastructure.workbench_credentials import public_workbench_config
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 
 
@@ -40,6 +41,7 @@ class PreparedTurn:
     memory_agent_id: int | None = None
     message_source: MessageSource = MessageSource.CHAT
     source_user_message_id: int | None = None
+    metrics_started_ns: int | None = None
 
 
 @dataclass(frozen=True)
@@ -93,7 +95,7 @@ def prepared_turn_scope(reference: AgentRunReference, user_id: str, tenant_id: s
 
 def close_prepared_turn(
     session, conversation, reference: AgentRunReference, user_id: str, tenant_id: str,
-    *, failure_status: str | None = None, only_unconfirmed: bool = False,
+    *, failure_status: str | None = None, only_unconfirmed: bool = False, error_code: str | None = None,
 ) -> None:
     """Close the exact turn after the caller has locked the scoped conversation."""
     conversation_id = reference.conversation_id
@@ -103,6 +105,11 @@ def close_prepared_turn(
     if row.prepared_assistant_id is None:
         row.status = "rejected"
         row.journal_available = False
+        if conversation is not None and (row.prepared_user_turn or {}).get("first_submission"):
+            insert_conversation_message(session, {
+                "conversation_id": conversation_id, "message_idx": row.prepared_message_index,
+                "role": "assistant", "content": "",
+            }, user_id, status=failure_status or "failed")
         if (conversation is not None and (row.prepared_user_turn or {}).get("new_conversation")
                 and next_message_index_in_session(session, conversation_id) == 0):
             conversation.delete_flag = "Y"
@@ -122,11 +129,16 @@ def close_prepared_turn(
         ) if key in memory_context
     } if (row.prepared_assistant_id is not None and "omitted_user_query" in memory_context
           and memory_context.get("memory_agent_id") is not None) else None
+    if row.status == "rejected" and memory_context.get("first_submission") and error_code is not None:
+        row.prepared_user_turn = {
+            "first_user_message_id": memory_context.get("source_user_message_id"),
+            "first_error_code": error_code,
+        }
     row.prepared_automation_context = None
     row.prepared_message_index = None
 
 
-def reject_unconfirmed_turn(reference: AgentRunReference, user_id: str, tenant_id: str) -> None:
+def reject_unconfirmed_turn(reference: AgentRunReference, user_id: str, tenant_id: str, *, error_code: str | None = None) -> None:
     """Release an owned staging record that Runtime definitively refused to admit."""
     with get_db_session() as session:
         if not tenant_membership_matches(session, user_id, tenant_id):
@@ -134,7 +146,8 @@ def reject_unconfirmed_turn(reference: AgentRunReference, user_id: str, tenant_i
         conversation = owned_conversation(session, reference.conversation_id, user_id, lock=True)
         if conversation is None:
             raise AdmissionScopeError
-        close_prepared_turn(session, conversation, reference, user_id, tenant_id, only_unconfirmed=True)
+        close_prepared_turn(session, conversation, reference, user_id, tenant_id,
+                            only_unconfirmed=True, error_code=error_code)
 
 
 def prepared_turn_view(row, session, *, message_index=None):
@@ -153,6 +166,7 @@ def prepared_turn_view(row, session, *, message_index=None):
         (row.prepared_user_turn or {}).get("memory_agent_id"),
         MessageSource(source or "CHAT"),
         (row.prepared_user_turn or {}).get("source_user_message_id"),
+        (row.prepared_user_turn or {}).get("metrics_started_ns"),
     )
 
 
@@ -376,7 +390,7 @@ def require_metadata_version(conversation: ConversationRecord, expected: int) ->
 def require_workbench_version(conversation: ConversationRecord, expected: int, config: dict) -> None:
     current = conversation.workbench_config_version or 0
     if current != expected:
-        raise WorkbenchConfigVersionConflict(current, deepcopy(conversation.workbench_config))
+        raise WorkbenchConfigVersionConflict(current, public_workbench_config(conversation.workbench_config))
     assert_workbench_topology(conversation, config)
 
 
@@ -471,8 +485,11 @@ def confirm_turn_in_session(session, conversation, turn: PreparedTurn) -> Prepar
         row.prepared_user_turn = {
             key: user_turn[key]
             for key in ("memory_agent_id", "workbench_skill_root", "source_user_message_source",
-                        "source_user_message_id", "background_run") if key in user_turn
+                        "background_run", "first_opening_events", "metrics_started_ns")
+            if key in user_turn
         } or None
+        if source_message_id is not None:
+            row.prepared_user_turn = {**(row.prepared_user_turn or {}), "source_user_message_id": source_message_id}
         if omitted_user and user_turn.get("memory_agent_id") is not None:
             row.prepared_user_turn = {**(row.prepared_user_turn or {}), "omitted_user_query": user_turn["query"]}
         if row.prepared_automation_context is not None:

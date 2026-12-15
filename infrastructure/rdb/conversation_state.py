@@ -2,8 +2,10 @@
 
 import json
 
-from contracts.constants.constants import ASSET_OWNER_ROLE, ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID
-from sqlalchemy import and_, func, or_, select
+from contracts.constants.constants import (
+    ASSET_OWNER_ROLE, ASSET_OWNER_TENANT_ID, DEFAULT_EN_TITLE, DEFAULT_TENANT_ID, DEFAULT_ZH_TITLE,
+)
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import aliased
 
 from infrastructure.rdb.account_record import UserTenant
@@ -42,6 +44,21 @@ def conversation_belongs_to(conversation_id: int, *, user_id: str, tenant_id: st
                 ConversationRecord.delete_flag == "N",
             )
         ) is not None
+
+
+def save_first_conversation_title(conversation_id: int, title: str, user_id: str, tenant_id: str) -> None:
+    """Replace the default title only while its initial revision is current."""
+    record = ConversationRecord
+    with get_db_session() as session:
+        if not tenant_membership_matches(session, user_id, tenant_id):
+            return
+        session.execute(update(record).where(
+            record.conversation_id == conversation_id,
+            record.created_by == user_id,
+            record.delete_flag == "N",
+            record.title_version == 0,
+            record.conversation_title.in_((DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE)),
+        ).values(conversation_title=title[:100], title_version=1, updated_by=user_id))
 
 
 def load_execution_result_record(user_id: str, tenant_id: str, conversation_id: int,

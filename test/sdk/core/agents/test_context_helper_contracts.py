@@ -1,7 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 from dataclasses import dataclass
 from enum import Enum
-from html import unescape
 from types import SimpleNamespace
 
 import pytest
@@ -184,19 +183,6 @@ def test_formatting_empty_and_tool_variants():
     assert "presigned_url" in en_description
 
 
-def test_ut_sdk_fps_017_memory_renders_data_without_legacy_guidance():
-    result_text = "Found 1 relevant memories:\n[1] Existing preference"
-    item = _direct_item(
-        "memory:0", ContextItemType.MEMORY,
-        {"memory": result_text, "memory_level": "agent", "score": 0.8},
-        {"render_group": "memory", "language": "en"},
-    )
-    rendered = ContextItemRenderer().render([item])
-    assert rendered[0]["role"] == "user"
-    assert rendered[0]["content"][0]["text"] == "## Retrieved Memory\n" + result_text
-    assert "Memory Usage Guidelines" not in str(rendered)
-
-
 def test_ut_sdk_fps_017_long_term_memory_markdown_is_preserved():
     markdown = "## Preferences\n\n- concise\n- use English"
     item = _direct_item(
@@ -303,14 +289,10 @@ def test_renderer_current_action_without_raw_messages():
         ContextItemType.CURRENT_ACTION,
         {"step_number": 1, "result": "done"},
     )
-    message = ContextItemRenderer().render([action])[0]
-    assert message["role"] == "assistant"
-    text = message["content"][0]["text"]
-    assert '<completed_action>' in text
-    assert "index: 1" in text
-    assert "recorded_result:\ndone" in text
-    assert "Step 1:" not in text
-    assert not text.lstrip().startswith("{")
+    message, = ContextItemRenderer().render([action])
+
+    assert message["role"] == "tool-response"
+    assert message["content"][0]["text"] == "<RESULT>\n<RETURN_VALUE>done</RETURN_VALUE>\n</RESULT>"
 
 
 def test_renderer_current_action_preserves_raw_messages():
@@ -324,7 +306,7 @@ def test_renderer_current_action_preserves_raw_messages():
     assert ContextItemRenderer().render([action]) == messages
 
 
-def test_renderer_current_action_compact_with_tool_calls():
+def test_renderer_current_action_preserves_output_and_return_value():
     action = _direct_item(
         "action",
         ContextItemType.CURRENT_ACTION,
@@ -336,18 +318,16 @@ def test_renderer_current_action_compact_with_tool_calls():
             "result": "answer is 42",
         },
     )
-    message = ContextItemRenderer().render([action])[0]
-    text = "\n".join(m["content"][0]["text"] for m in ContextItemRenderer().render([action]))
-    assert "index: 3" in text
-    assert "input:\n" in text and "<code>" not in text
-    assert 'tool: search' in text and '"q": "foo"' in unescape(text)
-    assert "outcome:\nfound 5 results" in text
-    assert "recorded_result:\nanswer is 42" in text
-    assert "Called tool" not in text
-    assert not text.lstrip().startswith("{")
+    message, = ContextItemRenderer().render([action])
+
+    assert message["role"] == "tool-response"
+    assert message["content"][0]["text"] == (
+        "<RESULT>\n<OUTPUT>found 5 results</OUTPUT>\n"
+        "<RETURN_VALUE>answer is 42</RETURN_VALUE>\n</RESULT>"
+    )
 
 
-def test_renderer_current_action_compact_with_single_tool_call_dict():
+def test_renderer_current_action_single_non_python_call_dict_yields_one_observation():
     action = _direct_item(
         "action",
         ContextItemType.CURRENT_ACTION,
@@ -357,10 +337,11 @@ def test_renderer_current_action_compact_with_single_tool_call_dict():
             "result": "1",
         },
     )
-    message = ContextItemRenderer().render([action])[0]
-    text = message["content"][0]["text"]
-    assert "input:\n" in text and "<code>" not in text
-    assert 'tool: execute' in text and '"code": "print(1)"' in unescape(text)
+
+    message, = ContextItemRenderer().render([action])
+
+    assert message["role"] == "tool-response"
+    assert message["content"][0]["text"] == "<RESULT>\n<RETURN_VALUE>1</RETURN_VALUE>\n</RESULT>"
 
 
 def test_renderer_current_action_preserves_string_tool_arguments():
@@ -377,13 +358,12 @@ def test_renderer_current_action_preserves_string_tool_arguments():
         },
     )
 
-    message = ContextItemRenderer().render([action])[0]
-    text = message["content"][0]["text"]
+    code, observation = ContextItemRenderer().render([action])
 
-    assert message["role"] == "assistant"
-    assert "<code>" not in text
-    assert "result = search(query=" in text and "GAIA" in text and "print(result)" in text
-    assert "python_interpreter'()" not in text
+    assert code["role"] == "assistant"
+    assert code["content"][0]["text"] == "<code>result = search(query='GAIA')\nprint(result)</code>"
+    assert observation["role"] == "tool-response"
+    assert observation["content"][0]["text"] == "<RESULT>\n<OUTPUT>evidence</OUTPUT>\n</RESULT>"
 
 
 def test_renderer_current_action_without_step_number():
@@ -396,12 +376,10 @@ def test_renderer_current_action_without_step_number():
         },
     )
 
-    text = "\n".join(m["content"][0]["text"] for m in ContextItemRenderer().render([action]))
+    message, = ContextItemRenderer().render([action])
 
-    assert "index:" not in text
-    assert 'tool: search\ninput:\n' in text
-    assert "<code>" not in text
-    assert "recorded_result:\ndone" in text
+    assert message["role"] == "tool-response"
+    assert message["content"][0]["text"] == "<RESULT>\n<RETURN_VALUE>done</RETURN_VALUE>\n</RESULT>"
 
 
 def test_renderer_summary_legacy_dict_renders_markdown():
@@ -463,34 +441,18 @@ def test_renderer_summary_legacy_dict_all_empty_falls_back_to_json():
     assert "task_overview" in text
 
 
-def test_renderer_current_action_compact_non_standard_tool_calls():
+@pytest.mark.parametrize("tool_calls", ["raw_tool_call_string", ["not_a_dict_tool_call"]])
+def test_renderer_current_action_keeps_result_without_turning_unknown_calls_into_code(tool_calls):
     action = _direct_item(
         "action",
         ContextItemType.CURRENT_ACTION,
-        {
-            "step_number": 4,
-            "tool_calls": "raw_tool_call_string",
-            "result": "done",
-        },
+        {"tool_calls": tool_calls, "error": "execution failed"},
     )
-    message = ContextItemRenderer().render([action])[0]
-    text = message["content"][0]["text"]
-    assert "tool_record:" in text
 
+    message, = ContextItemRenderer().render([action])
 
-def test_renderer_current_action_compact_list_tool_call_non_dict():
-    action = _direct_item(
-        "action",
-        ContextItemType.CURRENT_ACTION,
-        {
-            "step_number": 5,
-            "tool_calls": ["not_a_dict_tool_call"],
-            "result": "done",
-        },
-    )
-    message = ContextItemRenderer().render([action])[0]
-    text = message["content"][0]["text"]
-    assert "tool_record:" in text
+    assert message["role"] == "tool-response"
+    assert message["content"][0]["text"] == "<RESULT>\n<ERROR>execution failed</ERROR>\n</RESULT>"
 
 
 def test_context_manager_management_and_diagnostic_helpers():

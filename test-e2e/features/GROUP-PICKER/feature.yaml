@@ -1,0 +1,48 @@
+schema_version: '1.0'
+module:
+  id: GROUP-PICKER
+  name: Group picker and display
+feature:
+  feature_id: GROUP-PICKER
+  name: Unified group tree selection and duplicate-name display across consuming positions
+  status: active
+  description: Every position that selects or displays a user group uses a shared checkable
+    tree dropdown fed by POST /groups/tree, and displays names with parent-path disambiguation
+    only when a name is duplicated in the tenant. Acceptance is manual browser verification with
+    screenshots (reply 10); no automated end-to-end or frontend unit case is added. RULE-008
+    (unaffected positions) is proven by existing backend UT and interface regression.
+  business_rules:
+  - rule_id: GROUP-PICKER-RULE-001
+    description: All group-selection UIs use a checkable tree dropdown searchable by name; each
+      item shows the group name with its full path in small text beneath.
+  - rule_id: GROUP-PICKER-RULE-002
+    description: When a name is unique in the tenant only the name is shown; when duplicated it
+      shows "parent name / name", and if still ambiguous continues up one level until distinct.
+      Duplication is judged by the frontend from the whole tree.
+  - rule_id: GROUP-PICKER-RULE-003
+    description: Selection and display positions fetch all tenant groups once via POST /groups/tree
+      and assemble the tree on the frontend; the endpoint is provided by GROUP-TREE-API.
+  - rule_id: GROUP-PICKER-RULE-004
+    description: The edit-user dialog replaces the flat multi-select with the shared tree dropdown
+      under RULE-001.
+  - rule_id: GROUP-PICKER-RULE-005
+    description: Invitation-code creation replaces the flat group multi-select with the shared tree
+      dropdown and preselects the tenant default group; other invitation rules are unchanged. The
+      invitation list group column displays names under RULE-002. No "set default group" entry is
+      added in this version.
+  - rule_id: GROUP-PICKER-RULE-007
+    description: After a super admin selects a tenant in the resource-management tenant switcher,
+      every position shows the groups of the currently selected tenant.
+  - rule_id: GROUP-PICKER-RULE-008
+    description: The group members tab, the creation step-2 user list and resource authorization
+      judgments are unchanged by this feature. The member list shows email/name/role; authorization
+      considers only directly joined groups and the related backend methods are not modified.
+  required_test_stages: []
+  source:
+    requirement_ids:
+    - GROUP-HIERARCHY-20261208
+    notes: SDD handoff package group-hierarchy/management-group-picker. RULE-001..005/007 are
+      accepted manually in the browser with archived screenshots (reply 10). RULE-008 is proven by
+      existing backend UT and interface regression (traditional_ut in the change record), confirming
+      the related methods are unchanged. Per-rule automation exclusion rationale is in the change
+      record. Frontend product code is owned by another session and is not touched here.

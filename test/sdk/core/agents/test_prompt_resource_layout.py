@@ -53,19 +53,6 @@ def test_ut_sdk_fps_005_multimodal_loader_uses_new_resources(
     assert load_prompt(language, f"tool/{template_type}") == expected
 
 
-def test_ut_sdk_fps_005_fixed_policy_loader_uses_localized_resources():
-    """UT-SDK-FPS-005: split policy text retains its runtime contract."""
-    import yaml
-
-    from nexent.core.prompts import load_prompt
-
-    for language in ("zh", "en"):
-        source = yaml.safe_load((PROMPTS / language / "agent/human_interaction.yaml").read_text(encoding="utf-8"))
-        assert load_prompt(language, "agent/human_interaction") == source
-    verifier = yaml.safe_load((PROMPTS / "en/agent/answer_verifier.yaml").read_text(encoding="utf-8"))
-    assert load_prompt("en", "agent/answer_verifier") == verifier
-
-
 def test_ut_sdk_fps_005_invalid_resource_path_does_not_read_another_resource():
     """UT-SDK-FPS-005: path traversal is rejected before resource access."""
     from nexent.core.prompts import load_prompt

@@ -9,7 +9,7 @@ Nexent separates the web frontend, configuration management, agent runtime, MCP,
 Nexent's software architecture follows layered design principles, structured into the following core layers from top to bottom:
 
 ### 🌐 Frontend Layer
-- **Technology Stack**: Next.js + React + TypeScript
+- **Technology stack** — React, React Router and TypeScript. Vite builds the static files served by Nginx.
 - **Functions**: Agent generation and configuration, chat interaction, resource management, and multimodal file uploads
 - **Features**: Responsive design, SSE streaming results, WebSocket voice communication, and internationalization (i18n)
 
@@ -209,7 +209,7 @@ Service Decomposition Strategy:
 ├── nexent-data-process (5012)
 │   └── Document processing, vectorization, Celery workers
 ├── nexent-web (3000)
-│   └── Frontend Next.js application
+│   └── Nginx serves the static Web application and proxies browser API requests
 ├── nexent-sandbox (created according to the runtime strategy)
 │   └── Isolated execution of model-generated code and Skill scripts
 └── Optional Services
@@ -255,7 +255,7 @@ Docker Compose Orchestration:
 
 ### 📥 User Request Flow
 ```
-User Input → Web Frontend → nexent-config or nexent-northbound
+User Input → React Web application → Nginx → Gateway → Application API
     → App Layer Validation → Service Layer Orchestration
     → Data Access (Database Layer) → PostgreSQL/Elasticsearch/Redis/MinIO
 ```

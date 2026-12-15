@@ -41,10 +41,15 @@ RUN curl -fsSL --proto '=https' -o /litellm_models.json \
     https://cdn.jsdelivr.net/gh/BerriAI/litellm@main/model_prices_and_context_window.json \
     || echo '{}' > /litellm_models.json
 
+FROM base AS tiktoken-cache
+ARG TIKTOKEN_HF_ENDPOINT=https://huggingface.co
+ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
+RUN --mount=type=bind,source=deploy/images/cache_tiktoken.py,target=/tmp/cache_tiktoken.py,readonly \
+    python /tmp/cache_tiktoken.py "$TIKTOKEN_HF_ENDPOINT"
+
 FROM base AS builder
 ARG MIRROR
 ARG TARGETARCH
-ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /uvx /usr/local/bin/
 WORKDIR /opt/backend
@@ -58,8 +63,6 @@ RUN --mount=type=cache,id=nexent-main-uv-${TARGETARCH},target=/root/.cache/uv,sh
     uv export --locked --only-group management --no-emit-project --no-hashes \
         $(test -n "$MIRROR" && echo "-i $MIRROR") \
         -o /opt/backend/management-requirements.txt
-RUN mkdir -p "$TIKTOKEN_CACHE_DIR" && \
-    /opt/backend/.venv/bin/python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
 # Layer 1: reinstall the sdk with its performance extra (non-editable)
 COPY sdk /opt/sdk
 RUN --mount=type=cache,id=nexent-main-uv-${TARGETARCH},target=/root/.cache/uv,sharing=locked \
@@ -73,7 +76,7 @@ ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
 WORKDIR /opt/backend
 
 COPY --from=builder /opt/backend/.venv /opt/backend/.venv
-COPY --from=builder /opt/tiktoken-cache /opt/tiktoken-cache
+COPY --from=tiktoken-cache /opt/tiktoken-cache /opt/tiktoken-cache
 COPY --from=litellm-models /litellm_models.json /opt/nexent/litellm_models.json
 COPY infrastructure /opt/infrastructure
 COPY backend/http/rotating_file_handler.py /opt/backend/http/
@@ -111,14 +114,20 @@ RUN --mount=type=bind,from=builder,source=/usr/local/bin/uv,target=/tmp/uv \
 
 FROM management-base AS management
 
+COPY frontend/public/modelengine-logo.png frontend/public/modelengine-logo2.png /opt/frontend/public/
+COPY frontend/public/locales/zh/custom.json /opt/frontend/public/locales/zh/
+COPY frontend/public/locales/en/custom.json /opt/frontend/public/locales/en/
+
 ENV NEXENT_SQL_STARTUP_MODE=migrate
 COPY deploy/sql/tools/supabase_to_postgres /opt/deploy/sql/tools/supabase_to_postgres
 COPY deploy/sql/migrations/v2.9.0_merged_migrations.sql /opt/deploy/sql/migrations/v2.9.0_merged_migrations.sql
+COPY deploy/sql/migrations/v2.9.2_001_skill_tool_binding.sql /opt/deploy/sql/migrations/
 COPY deploy/common/run-sql-migrations.sh /opt/nexent/scripts/
 RUN chmod +x /opt/nexent/scripts/run-sql-migrations.sh
 
 COPY backend/__init__.py /opt/backend/
 COPY backend/management /opt/backend/management
+COPY backend/scripts/migrate_official_skill_drafts.py /opt/backend/scripts/
 COPY backend/contracts /opt/backend/contracts
 COPY backend/configs /opt/backend/configs
 COPY backend/permissions /opt/backend/permissions
@@ -164,6 +173,7 @@ COPY backend/ext_components/aidp/consts /opt/backend/ext_components/aidp/consts
 COPY backend/ext_components/aidp/database /opt/backend/ext_components/aidp/database
 COPY backend/ext_components/aidp/services/__init__.py \
     backend/ext_components/aidp/services/aidp_access_service.py \
+    backend/ext_components/aidp/services/aidp_client.py \
     backend/ext_components/aidp/services/aidp_permission_service.py \
     backend/ext_components/aidp/services/aidp_service.py /opt/backend/ext_components/aidp/services/
 COPY backend/http/client.py backend/http/logging.py /opt/backend/http/

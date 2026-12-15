@@ -7,6 +7,34 @@ import { withoutModelTokenLimits } from "./modelParameterLayers";
 // Unsent choices belong to one local thread, never to browser-wide preferences.
 const drafts = new Map<string, Map<number, Record<string, unknown>>>();
 const selections = new Map<string, string>();
+const preferenceSaves = new Map<number, Promise<void>>();
+
+export function enqueueConversationPreferenceSave(
+  conversationId: number,
+  save: () => Promise<void>
+): Promise<void> {
+  const previous = preferenceSaves.get(conversationId) ?? Promise.resolve();
+  const pending = previous.catch(() => undefined).then(save);
+  preferenceSaves.set(conversationId, pending);
+  const cleanup = () => {
+    if (preferenceSaves.get(conversationId) === pending)
+      preferenceSaves.delete(conversationId);
+  };
+  void pending.then(cleanup, cleanup);
+  return pending;
+}
+
+export async function waitForConversationPreferenceSaves(
+  conversationId: number
+) {
+  let pending = preferenceSaves.get(conversationId);
+  while (pending) {
+    await pending;
+    const next = preferenceSaves.get(conversationId);
+    if (next === pending) return;
+    pending = next;
+  }
+}
 
 export function readModelSelectionDraft(scope: string) {
   return selections.get(scope);

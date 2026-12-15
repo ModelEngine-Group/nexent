@@ -1,5 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import i18n from "i18next";
+
 import { STATUS_CODES } from "@/const/auth";
 import { ErrorCode } from "@/const/errorCode";
 import { withBasePath } from "@/lib/basePath";
@@ -7,18 +9,40 @@ import { handleSessionExpired } from "@/lib/session";
 import log from "@/lib/logger";
 import type {
   AgentRepositoryListingListParams,
-  MyEditableAgentListParams,
 } from "@/types/agentRepository";
 import type {
   MyEditableSkillListParams,
   SkillRepositoryListingListParams,
 } from "@/types/skillRepository";
-import type { MarketAgentListParams } from "@/types/market";
 import type { NotificationListParams } from "@/types/notification";
 
 export const API_BASE_URL = withBasePath("/api");
 
 export const API_ENDPOINTS = {
+  resourceReviews: {
+    list: (query: {
+      type: string;
+      status: string;
+      search: string;
+      page: number;
+      page_size: number;
+    }) => {
+      const params = new URLSearchParams({
+        type: query.type,
+        status: query.status,
+        search: query.search,
+        page: String(query.page),
+        page_size: String(query.page_size),
+      });
+      return `${API_BASE_URL}/reviews?${params.toString()}`;
+    },
+    submit: `${API_BASE_URL}/reviews`,
+    detail: (id: string) => `${API_BASE_URL}/reviews/${encodeURIComponent(id)}`,
+    legacyDetail: (type: string, id: string) =>
+      `${API_BASE_URL}/reviews/${encodeURIComponent(type)}/${encodeURIComponent(id)}`,
+    decision: (id: string) =>
+      `${API_BASE_URL}/reviews/${encodeURIComponent(id)}/decision`,
+  },
   systemConfigurations: `${API_BASE_URL}/system_configurations`,
   resourceDenylist: {
     global: `${API_BASE_URL}/system_configurations/resource_denylist`,
@@ -117,6 +141,18 @@ export const API_ENDPOINTS = {
     rename: `${API_BASE_URL}/conversation/rename`,
     branch: `${API_BASE_URL}/conversation/branch`,
     detail: (id: number) => `${API_BASE_URL}/conversation/${id}`,
+    historyPage: (id: number, turnLimit: number, cursor?: string, newerCursor?: string) => {
+      const query = new URLSearchParams({ turn_limit: String(turnLimit) });
+      if (cursor) query.set("cursor", cursor);
+      if (newerCursor) query.set("newer_cursor", newerCursor);
+      return `${API_BASE_URL}/conversation/${id}?${query.toString()}`;
+    },
+    historyWindow: (id: number, messageId: number) =>
+      `${API_BASE_URL}/conversation/${id}?around_message_id=${messageId}`,
+    questions: (id: number, cursor?: string) =>
+      `${API_BASE_URL}/conversation/${id}/questions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+    questionPreview: (id: number, messageId: number) =>
+      `${API_BASE_URL}/conversation/${id}/questions/${messageId}/preview`,
     target: (id: number) => `${API_BASE_URL}/conversation/${id}/target`,
     knowledgeScope: (id: number) =>
       `${API_BASE_URL}/conversation/${id}/knowledge-scope`,
@@ -149,6 +185,7 @@ export const API_ENDPOINTS = {
   },
   agent: {
     run: `${API_BASE_URL}/agent/run`,
+    firstSubmission: `${API_BASE_URL}/agent/run/submission`,
     nl2agentRun: `${API_BASE_URL}/agent/nl2agent/run`,
     nl2agentResourceInstallations: `${API_BASE_URL}/agent/nl2agent/resource_installations`,
     nl2agentResourceInstallationAttempts: `${API_BASE_URL}/agent/nl2agent/resource_installation_attempts`,
@@ -158,6 +195,7 @@ export const API_ENDPOINTS = {
     list: `${API_BASE_URL}/agent/list`,
     listPage: `${API_BASE_URL}/agent/list/page`,
     publishedList: `${API_BASE_URL}/agent/published_list`,
+    collaboratorCandidates: `${API_BASE_URL}/agent/collaborator_candidates`,
     publishedDiscovery: `${API_BASE_URL}/agent/published_list/page`,
     publishedDetail: (agentId: number) =>
       `${API_BASE_URL}/agent/${agentId}/published`,
@@ -212,6 +250,8 @@ export const API_ENDPOINTS = {
     run: (taskId: number) => `${API_BASE_URL}/agent/automations/${taskId}/run`,
     runs: (taskId: number) =>
       `${API_BASE_URL}/agent/automations/${taskId}/runs`,
+    runResult: (runId: number) =>
+      `${API_BASE_URL}/agent/automations/runs/${runId}/result`,
     cancelRun: (runId: number) =>
       `${API_BASE_URL}/agent/automations/runs/${runId}/cancel`,
     deleteRun: (runId: number) =>
@@ -228,6 +268,7 @@ export const API_ENDPOINTS = {
     list: `${API_BASE_URL}/tool/list`,
     update: `${API_BASE_URL}/tool/update`,
     search: `${API_BASE_URL}/tool/search`,
+    knowledgeOptions: `${API_BASE_URL}/tool/knowledge-options`,
     updateTool: `${API_BASE_URL}/tool/scan_tool`,
     validate: `${API_BASE_URL}/tool/validate`,
     loadConfig: (toolId: number) =>
@@ -501,11 +542,21 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/bound_agents`,
     knowledgeBases: `${API_BASE_URL}/aidp-mgmt/knowledge-bases`,
     kbCount: `${API_BASE_URL}/aidp-mgmt/knowledge-bases/count`,
+    kbBatchRead: `${API_BASE_URL}/aidp-mgmt/knowledge-bases/batch-read`,
     kbDetail: (id: string) => `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}`,
     kbDocuments: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/documents`,
     kbFiles: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/files`,
+    /** One folder level: direct folders + server-paginated files. */
+    kbFolderTree: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/folders/tree`,
+    kbFolders: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/folders`,
+    kbFolderMove: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/folders/move`,
+    kbFileMove: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/files/move`,
     kbUploadTasks: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/upload-tasks`,
     retryKbUploadTasks: (id: string) =>
@@ -524,6 +575,67 @@ export const API_ENDPOINTS = {
     /** PATCH endpoint for the per-KB in-group permission. */
     kbPermission: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/aidp-permissions/${id}`,
+    /** Semantic chunks of one ingested file: list, add, read, edit, remove. */
+    kbChunks: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/chunks`,
+    /** FusionSearch-backed chunk content search scoped to one file. */
+    kbChunkSearch: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/chunks/search`,
+    kbChunkDetail: (id: string, chunkId: number | string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/chunks/${encodeURIComponent(String(chunkId))}`,
+    /** Image chunk's picture bytes via AIDP ViewImage (READ). */
+    kbChunkImage: (id: string, fileId: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/images/${encodeURIComponent(fileId)}`,
+    /** DELETE with a `chunk_ids` JSON body; AIDP answers 204 No Content. */
+    removeKbChunks: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/chunks`,
+    /** Batch user-metadata/tag edit; sync caps chunk_id_list at 300 ids. */
+    batchUpdateKbChunks: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/chunks/batch-metadata`,
+    /** One file's AIDP summary (READ). */
+    kbFileSummary: (id: string, fileUuid: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/documents/${encodeURIComponent(fileUuid)}/summary`,
+    ontology: {
+      domains: `${API_BASE_URL}/aidp-mgmt/ontology/domains`,
+      domain: (id: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(id)}`,
+      entities: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/entities`,
+      entity: (domainId: string, entityId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/entities/${encodeURIComponent(entityId)}`,
+      bindings: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/bindings`,
+      // AIDP has no BindingId: a row is addressed by (domain_id, kds_id).
+      unbind: (domainId: string, kdsId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/bindings/${encodeURIComponent(kdsId)}`,
+      tasks: `${API_BASE_URL}/aidp-mgmt/ontology/tasks`,
+      metadataFields: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/metadata-fields`,
+      metadataField: (domainId: string, fieldRef: string | number) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/metadata-fields/${encodeURIComponent(fieldRef)}`,
+      metadataBatchUnbindSync: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/metadata/batch-unbind-sync`,
+      chunkMetadataExport: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/chunks/metadata/export`,
+      chunkMetadataImport: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/chunks/metadata/import`,
+      tagSync: `${API_BASE_URL}/aidp-mgmt/ontology/tags/sync`,
+      rules: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/rules`,
+      ruleCount: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/rules/count`,
+      rule: (domainId: string, ruleId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/rules/${encodeURIComponent(ruleId)}`,
+      export: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/export`,
+      import: (domainId: string) =>
+        `${API_BASE_URL}/aidp-mgmt/ontology/domains/${encodeURIComponent(domainId)}/import`,
+    },
+    /** Shared AIDP sensitive word dictionary, fixed to the upstream `aidp` namespace. */
+    sensitiveWords: (kdsId: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(kdsId)}/sensitive-words`,
+    sensitiveWord: (kdsId: string, id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(kdsId)}/sensitive-words/${encodeURIComponent(id)}`,
   },
   config: {
     frontend: `${API_BASE_URL}/frontend-config`,
@@ -607,6 +719,7 @@ export const API_ENDPOINTS = {
     upload: `${API_BASE_URL}/skills/upload`,
     get: (skillName: string) => `${API_BASE_URL}/skills/${skillName}`,
     getById: (skillId: number) => `${API_BASE_URL}/skills/${skillId}`,
+    exportById: (skillId: number) => `${API_BASE_URL}/skills/${skillId}/export`,
     update: (skillName: string) => `${API_BASE_URL}/skills/${skillName}`,
     updateById: (skillId: number) => `${API_BASE_URL}/skills/${skillId}`,
     updateUpload: (skillName: string) =>
@@ -619,6 +732,7 @@ export const API_ENDPOINTS = {
       const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
       return `${API_BASE_URL}/skills/${skillName}/files/${encodedPath}`;
     },
+    instance: `${API_BASE_URL}/skills/instance`,
     instanceList: `${API_BASE_URL}/skills/instance/list`,
     instanceUpdate: `${API_BASE_URL}/skills/instance/update`,
     scan: `${API_BASE_URL}/skills/scan_skill`,
@@ -632,10 +746,10 @@ export const API_ENDPOINTS = {
     communityPublish: `${API_BASE_URL}/mcp-tools/community/publish`,
     communityUpdate: `${API_BASE_URL}/mcp-tools/community/update`,
     communityDelete: `${API_BASE_URL}/mcp-tools/community/delete`,
+    batchDelete: `${API_BASE_URL}/mcp-tools/batch_delete`,
+    communityStatus: (id: number) =>
+      `${API_BASE_URL}/mcp-tools/community/${id}/status`,
     communityMine: `${API_BASE_URL}/mcp-tools/community/mine`,
-    communityReviewList: `${API_BASE_URL}/mcp-tools/community/review/list`,
-    communityReviewApprove: `${API_BASE_URL}/mcp-tools/community/review/approve`,
-    communityReviewReject: `${API_BASE_URL}/mcp-tools/community/review/reject`,
     communityTagsStats: `${API_BASE_URL}/mcp-tools/community/tags/stats`,
     communityDownload: (marketId: number) =>
       `${API_BASE_URL}/mcp-tools/community/${marketId}/download`,
@@ -694,6 +808,7 @@ export const API_ENDPOINTS = {
   agentRepository: {
     listings: (params?: AgentRepositoryListingListParams) => {
       const queryParams = new URLSearchParams();
+      if (params?.ownership) queryParams.append("ownership", params.ownership);
       if (params?.status) queryParams.append("status", params.status);
       if (params?.agent_id != null) {
         queryParams.append("agent_id", String(params.agent_id));
@@ -720,46 +835,15 @@ export const API_ENDPOINTS = {
         );
       }
       if (params?.tag?.trim()) queryParams.append("tag", params.tag.trim());
+      if (params?.sort_by_published_time)
+        queryParams.append("sort_by_published_time", "true");
+      if (params?.sort_by_downloads)
+        queryParams.append("sort_by_downloads", "true");
       if (params?.sort_by_update_time) {
         queryParams.append("sort_by_update_time", "true");
       }
       const queryString = queryParams.toString();
       return `${API_BASE_URL}/repository/agent${queryString ? `?${queryString}` : ""}`;
-    },
-    mineAgents: (params?: MyEditableAgentListParams) => {
-      const queryParams = new URLSearchParams();
-      if (params?.ownership) {
-        queryParams.append("ownership", params.ownership);
-      }
-      if (params?.page != null) {
-        queryParams.append("page", String(params.page));
-      }
-      if (params?.page_size != null) {
-        queryParams.append("page_size", String(params.page_size));
-      }
-      if (params?.search?.trim()) {
-        queryParams.append("search", params.search.trim());
-      }
-      if (params?.new_agent_padding) {
-        queryParams.append("new_agent_padding", "true");
-      }
-      if (params?.agent_id != null) {
-        queryParams.append("agent_id", String(params.agent_id));
-      }
-      if (params?.tag_predicates?.length) {
-        queryParams.append(
-          "tag_predicates",
-          JSON.stringify(params.tag_predicates)
-        );
-      }
-      if (params?.search_tag_predicates?.length) {
-        queryParams.append(
-          "search_tag_predicates",
-          JSON.stringify(params.search_tag_predicates)
-        );
-      }
-      const queryString = queryParams.toString();
-      return `${API_BASE_URL}/repository/agent/mine${queryString ? `?${queryString}` : ""}`;
     },
     detail: (agentRepositoryId: number) =>
       `${API_BASE_URL}/repository/agent/${agentRepositoryId}`,
@@ -781,8 +865,14 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/repository/agent/${agentId}/versions/${versionNo}/icon`,
   },
   skillRepository: {
+    deleteLocal: (skillId: number) =>
+      `${API_BASE_URL}/repository/skill/local/${skillId}`,
+    uninstallCopy: (repositoryId: number, skillId: number) =>
+      `${API_BASE_URL}/repository/skill/${repositoryId}/installations/${skillId}`,
+
     listings: (params?: SkillRepositoryListingListParams) => {
       const queryParams = new URLSearchParams();
+      if (params?.ownership) queryParams.append("ownership", params.ownership);
       if (params?.status) queryParams.append("status", params.status);
       if (params?.skill_id != null) {
         queryParams.append("skill_id", String(params.skill_id));
@@ -806,9 +896,13 @@ export const API_ENDPOINTS = {
         );
       }
       if (params?.tag?.trim()) queryParams.append("tag", params.tag.trim());
+      if (params?.sort_by_published_time)
+        queryParams.append("sort_by_published_time", "true");
       if (params?.sort_by_update_time) {
         queryParams.append("sort_by_update_time", "true");
       }
+      if (params?.include_installations)
+        queryParams.append("include_installations", "true");
       const queryString = queryParams.toString();
       return `${API_BASE_URL}/repository/skill${queryString ? `?${queryString}` : ""}`;
     },
@@ -848,27 +942,6 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/repository/skill/${skillRepositoryId}/status`,
     createListing: (skillId: number) =>
       `${API_BASE_URL}/repository/skill/${skillId}`,
-  },
-  market: {
-    agents: (params?: MarketAgentListParams) => {
-      const queryParams = new URLSearchParams();
-      if (params?.page) queryParams.append("page", params.page.toString());
-      if (params?.page_size)
-        queryParams.append("page_size", params.page_size.toString());
-      if (params?.category) queryParams.append("category", params.category);
-      if (params?.tag) queryParams.append("tag", params.tag);
-      if (params?.search) queryParams.append("search", params.search);
-      if (params?.lang) queryParams.append("lang", params.lang);
-
-      const queryString = queryParams.toString();
-      return `${API_BASE_URL}/market/agents${queryString ? `?${queryString}` : ""}`;
-    },
-    agentDetail: (agentId: number) =>
-      `${API_BASE_URL}/market/agents/${agentId}`,
-    categories: `${API_BASE_URL}/market/categories`,
-    tags: `${API_BASE_URL}/market/tags`,
-    mcpServers: (agentId: number) =>
-      `${API_BASE_URL}/market/agents/${agentId}/mcp_servers`,
   },
   tenant: {
     list: `${API_BASE_URL}/tenants/tenant-list`,
@@ -914,14 +987,22 @@ export const API_ENDPOINTS = {
   groups: {
     create: `${API_BASE_URL}/groups`,
     list: `${API_BASE_URL}/groups/list`,
+    tree: `${API_BASE_URL}/groups/tree`,
     detail: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
     update: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
     delete: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
+    move: (groupId: number) => `${API_BASE_URL}/groups/${groupId}/parent`,
+    batchDelete: `${API_BASE_URL}/groups/batch/delete`,
+    deleteImpact: `${API_BASE_URL}/groups/delete-impact`,
+    batchMove: `${API_BASE_URL}/groups/batch/parent`,
+    batchAddMembers: `${API_BASE_URL}/groups/members/batch`,
     // Group members
     members: (groupId: number) => `${API_BASE_URL}/groups/${groupId}/members`,
     addMember: (groupId: number) => `${API_BASE_URL}/groups/${groupId}/members`,
     removeMember: (groupId: number, userId: string) =>
       `${API_BASE_URL}/groups/${groupId}/members/${userId}`,
+    batchRemoveMembers: (groupId: number) =>
+      `${API_BASE_URL}/groups/${groupId}/members/batch/delete`,
     default: (tenantId: string) =>
       `${API_BASE_URL}/groups/tenants/${tenantId}/default`,
   },
@@ -962,7 +1043,10 @@ export class ApiError extends Error {
   constructor(
     public code: string | number,
     message: string,
-    public details?: Record<string, unknown> | null
+    public details?: Record<string, unknown> | null,
+    // Raw parsed error body, kept for endpoints with structured rejection
+    // payloads (e.g. group delete HAS_CHILDREN / HAS_MEMBERS).
+    public payload?: Record<string, unknown> | null
   ) {
     super(message);
     this.name = "ApiError";
@@ -985,7 +1069,11 @@ export const fetchWithErrorHandling = async (
   options: RequestInit = {}
 ) => {
   try {
-    const response = await fetch(url, options);
+    const headers = new Headers(options.headers);
+    if (!headers.has("Accept-Language")) {
+      headers.set("Accept-Language", i18n.language || "zh-CN");
+    }
+    const response = await fetch(url, { ...options, headers });
 
     // Handle HTTP errors
     if (!response.ok) {
@@ -993,10 +1081,12 @@ export const fetchWithErrorHandling = async (
       let errorCode = response.status;
       let errorMessage = `Request failed: ${response.status}`;
       let errorDetails: Record<string, unknown> | null | undefined;
+      let errorPayload: Record<string, unknown> | null | undefined;
       const errorText = await response.text();
 
       try {
         const errorData = JSON.parse(errorText);
+        errorPayload = errorData;
         const errorDetail =
           errorData?.detail && typeof errorData.detail === "object"
             ? errorData.detail
@@ -1087,7 +1177,7 @@ export const fetchWithErrorHandling = async (
         );
       }
 
-      throw new ApiError(errorCode, errorMessage, errorDetails);
+      throw new ApiError(errorCode, errorMessage, errorDetails, errorPayload);
     }
 
     return response;

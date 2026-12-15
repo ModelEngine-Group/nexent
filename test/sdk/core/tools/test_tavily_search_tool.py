@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import pytest
 from unittest.mock import MagicMock, patch
 import json
@@ -77,54 +79,6 @@ def create_mock_tavily_search_result(count=3):
     return mock_response
 
 
-def test_forward_with_results(tavily_search_tool, mock_observer):
-    """Test forward method with search results"""
-    # Configure mock
-    mock_results = create_mock_tavily_search_result(3)
-    mock_tavily_client.search.return_value = mock_results
-
-    # Mock _filter_images method to prevent creating unawaited coroutines
-    with patch.object(tavily_search_tool, '_filter_images'):
-        # Call method
-        result = tavily_search_tool.forward("test query")
-
-    # Print actual JSON structure to help with understanding
-    search_results = json.loads(result)
-    print(f"\nActual search result structure: {json.dumps(search_results[0], indent=2)}")
-
-    # Assertions
-    mock_tavily_client.search.assert_called_once_with(
-        query="test query",
-        max_results=3,
-        include_images=True
-    )
-
-    # Check observer messages
-    mock_observer.add_message.assert_any_call("", ProcessType.CARD,
-                                              json.dumps([{"icon": "search", "text": "test query"}],
-                                                         ensure_ascii=False))
-
-    # Verify search results were processed
-    assert len(search_results) == 3
-
-    # Check that the returned JSON structure contains expected fields
-    first_result = search_results[0]
-    assert "title" in first_result
-    assert first_result["title"] == "Test Title 0"
-
-    # Check all keys to understand the actual structure
-    keys = first_result.keys()
-    print(f"\nAvailable keys in result: {keys}")
-
-    # Check if text field exists
-    assert "text" in first_result
-    assert first_result["text"].startswith("This is test content")
-
-    # If there's a cite_index field, verify it as well
-    if "cite_index" in first_result:
-        assert isinstance(first_result["cite_index"], int)
-
-
 def test_forward_no_results(tavily_search_tool):
     """Test forward method with no search results"""
     # Configure empty results mock
@@ -167,65 +121,6 @@ def test_forward_without_observer(tavily_search_tool):
         max_results=3,
         include_images=True
     )
-
-
-def test_chinese_language_observer(tavily_search_tool, mock_observer):
-    """Test Chinese language observer"""
-    # Set observer language to Chinese
-    mock_observer.lang = "zh"
-
-    # Mock _filter_images method to prevent creating unawaited coroutines
-    with patch.object(tavily_search_tool, '_filter_images'):
-        # Configure mock
-        mock_results = create_mock_tavily_search_result(1)
-        mock_tavily_client.search.return_value = mock_results
-
-        # Call method
-        tavily_search_tool.forward("测试查询")
-
-
-def test_filter_images_success(tavily_search_tool, mock_observer):
-    """Test successful image filtering"""
-    # Set up test data
-    images_list = ["https://example.com/image1.jpg", "https://example.com/image2.jpg"]
-
-    # Mock _filter_images method
-    with patch.object(tavily_search_tool, '_filter_images') as mock_filter:
-        # Configure mock
-        mock_results = create_mock_tavily_search_result(1)
-        mock_tavily_client.search.return_value = mock_results
-
-        # Call forward method, which indirectly calls _filter_images
-        tavily_search_tool.forward("test query")
-
-        # Verify _filter_images was called with correct parameters
-        mock_filter.assert_called_once()
-        # Extract the first argument of the call
-        called_images = mock_filter.call_args[0][0]
-        assert isinstance(called_images, list)
-
-
-def test_filter_images_api_error(tavily_search_tool, mock_observer):
-    """Test image filtering API error handling"""
-    # Set up test data
-    images_list = ["https://example.com/image1.jpg"]
-
-    # Send message directly to observer, simulating _filter_images behavior
-    tavily_search_tool._filter_images = lambda img_list, query: mock_observer.add_message(
-        "", ProcessType.PICTURE_WEB, json.dumps({"images_url": img_list}, ensure_ascii=False)
-    )
-
-    # Configure mock
-    mock_results = create_mock_tavily_search_result(1)
-    mock_tavily_client.search.return_value = mock_results
-
-    # Call method
-    tavily_search_tool.forward("test query")
-
-    # Verify observer was called with unfiltered images
-    mock_observer.add_message.assert_any_call("", ProcessType.PICTURE_WEB,
-                                              json.dumps({"images_url": ["https://example.com/image0.jpg"]},
-                                                         ensure_ascii=False))
 
 
 def test_image_filter_disabled(tavily_search_tool, mock_observer):

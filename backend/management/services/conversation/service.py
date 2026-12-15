@@ -22,12 +22,12 @@ from contracts.conversation import (
     MESSAGE_ANNOTATIONS_UNIT_TYPE,
     MessageRequest,
     MessageUnit,
+    encode_history_cursor,
     normalize_message_annotations,
     parse_message_annotation_unit,
 )
 from contracts.errors.exceptions import AppException, ConversationNotFoundError, ValidationError
 from contracts.constants.constants import CHAT_MODE_VALUES
-from infrastructure.trace.trajectory_runtime import request_conversation_cleanup
 from management.db.conversation.repository import branch_conversation, create_conversation, create_conversation_message, create_message_unit, create_source_image, create_source_search, delete_conversation, delete_conversations_batch, get_conversation, get_conversation_history, get_historical_context, get_latest_assistant_message_id, get_latest_user_message_id, get_message_id_by_index, get_source_images_by_conversation, get_source_images_by_message, get_source_searches_by_conversation, get_source_searches_by_message, persist_assistant_run_batch as persist_assistant_run_batch_db, rename_conversation, save_history_summary, update_conversation_agent_id, update_conversation_chat_mode, update_conversation_knowledge_scope, replace_conversation_workbench_config, replace_conversation_workbench_and_metadata, update_conversation_message_content, update_conversation_message_status, update_message_minio_files, update_message_opinion, update_message_unit_content, update_message_unit_status
 # Public read facade consumed by Agent subscriptions; these are intentional re-exports.
 from management.db.conversation.repository import (  # noqa: F401
@@ -44,6 +44,7 @@ from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 from management.services.model.text import remove_think_blocks
 from management.services.conversation.runtime_output import is_runtime_event, project_runtime_history
 from management.services.conversation.nexent_output import normalize_nexent_history
+from infrastructure.workbench_credentials import public_workbench_config
 
 logger = logging.getLogger("conversation_management_service")
 monitoring_manager = get_monitoring_manager()
@@ -440,6 +441,7 @@ def branch_conversation_service(
     user_id: str,
     source_message_id: Optional[int] = None,
     answer_index: Optional[int] = None,
+    first_user_message_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Branch a conversation into a new one up to and including the given turn
@@ -465,6 +467,8 @@ def branch_conversation_service(
             target["source_message_id"] = source_message_id
         if answer_index is not None:
             target["answer_index"] = answer_index
+        if first_user_message_id is not None:
+            target["first_user_message_id"] = first_user_message_id
         conversation_data = branch_conversation(
             conversation_id, turn_index, user_id=user_id, **target
         )
@@ -621,7 +625,7 @@ def update_conversation_knowledge_scope_service(
         from management.services.agent.workbench import assert_workbench_version
 
         assert_workbench_version(conversation, expected_workbench_config_version)
-        next_config = {**canonical, "knowledge_scope": knowledge_scope}
+        next_config = {**public_workbench_config(canonical), "knowledge_scope": knowledge_scope}
         updated = update_conversation_workbench_config_service(
             conversation_id=conversation_id,
             config=next_config,
@@ -668,6 +672,11 @@ def update_conversation_knowledge_scope_service(
                 "disabled": resolved.aidp_disabled,
                 "kds_ids": resolved.aidp_kds_ids,
                 "display_names": resolved.aidp_display_names,
+                **(
+                    {"metadata_filter": resolved.aidp_metadata_filter}
+                    if resolved.aidp_metadata_filter.get("enabled")
+                    else {}
+                ),
             },
         }
     elif knowledge_scope is not None:
@@ -724,22 +733,6 @@ def rename_conversation_service(conversation_id: int, name: str, user_id: str,
         raise Exception(str(e))
 
 
-def _request_trajectory_cleanup(conversation_ids, user_id):
-    """Keep committed deletes successful; maintenance retries a missed handoff."""
-    if not conversation_ids:
-        return
-    try:
-        if request_conversation_cleanup(conversation_ids, user_id):
-            return
-    except Exception as error:  # noqa: BLE001 - A telemetry handoff cannot roll back the committed conversation delete.
-        logger.warning(
-            "trajectory.conversation_cleanup_deferred count=%s exception_type=%s",
-            len(conversation_ids), type(error).__name__,
-        )
-        return
-    logger.warning("trajectory.conversation_cleanup_deferred count=%s", len(conversation_ids))
-
-
 async def delete_conversation_service(conversation_id: int, user_id: str, tenant_id: str) -> bool:
     """
     Delete specified conversation
@@ -769,7 +762,6 @@ async def delete_conversation_service(conversation_id: int, user_id: str, tenant
         # instead of collapsing into a generic 500.
         raise ConversationNotFoundError(f"Conversation {conversation_id} does not exist or has been deleted")
 
-    _request_trajectory_cleanup([conversation_id], user_id)
     return True
 
 
@@ -812,7 +804,6 @@ async def delete_conversations_batch_service(conversation_ids: List[int], user_i
             )
 
         deleted_ids = delete_conversations_batch(conversation_ids, user_id)
-        _request_trajectory_cleanup(deleted_ids, user_id)
         deleted_set = set(deleted_ids)
         failed_ids = [cid for cid in conversation_ids if cid not in deleted_set]
 
@@ -854,7 +845,16 @@ def _build_streaming_message(message_records: List[Dict[str, Any]]) -> Optional[
     return None
 
 
-def get_conversation_history_service(conversation_id: int, user_id: str) -> List[Dict[str, Any]]:
+def get_conversation_history_service(
+    conversation_id: int,
+    user_id: str,
+    *,
+    turn_limit: int | None = None,
+    before_turn: int | None = None,
+    after_turn: int | None = None,
+    assistant_message_id: int | None = None,
+    around_message_id: int | None = None,
+) -> List[Dict[str, Any]]:
     """
     Get complete history of specified conversation
 
@@ -867,7 +867,16 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
     """
     try:
         # Get original conversation history data
-        history_data = get_conversation_history(conversation_id, user_id)
+        scope = {}
+        if turn_limit is not None:
+            scope.update(turn_limit=turn_limit, before_turn=before_turn)
+        if after_turn is not None:
+            scope["after_turn"] = after_turn
+        if assistant_message_id is not None:
+            scope["assistant_message_id"] = assistant_message_id
+        if around_message_id is not None:
+            scope["around_message_id"] = around_message_id
+        history_data = get_conversation_history(conversation_id, user_id, **scope)
 
         if not history_data:
             logging.debug(
@@ -982,10 +991,22 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                     message_content, message_units
                 )
                 processed_units = []
+                turn_metrics = None
                 for unit in message_units:
                     unit_id = unit.get('unit_id')
                     unit_type = unit.get('unit_type')
+                    if unit_type == 'history_summary_pending':
+                        continue
                     unit_content = unit.get('unit_content')
+
+                    if unit_type == "turn_metrics_pending":
+                        continue
+                    if unit_type == "turn_metrics":
+                        try:
+                            turn_metrics = json.loads(unit_content)
+                        except (TypeError, ValueError):
+                            logger.warning("Invalid turn metrics unit_id=%s", unit_id)
+                        continue
 
                     if unit_type == 'history_summary':
                         try:
@@ -997,6 +1018,9 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                                 "Skipping invalid history summary unit_id=%s",
                                 unit_id,
                             )
+                            continue
+                        if summary_payload.get("trigger") in {"deferred_completed_turn", "provider_overflow_recovery"}:
+                            # The adopting reply owns the visible history_summary_display unit.
                             continue
                         if covered_message_id != int(message_id):
                             logger.warning(
@@ -1064,6 +1088,9 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                     'opinion_flag': msg['opinion_flag']
                 }
 
+                if isinstance(turn_metrics, dict):
+                    message_item["turn_metrics"] = turn_metrics
+
                 # Add minio_files field (if any, e.g., skill-generated attachments)
                 if 'minio_files' in msg and msg['minio_files']:
                     message_item['minio_files'] = msg['minio_files']
@@ -1121,6 +1148,16 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
         streaming_message = _build_streaming_message(history_data['message_records'])
         if streaming_message:
             formatted_history['streaming_message'] = streaming_message
+        if around_message_id is not None or (turn_limit is not None and after_turn is None):
+            next_turn = history_data.get("next_before_turn")
+            formatted_history["next_cursor"] = (
+                encode_history_cursor(conversation_id, next_turn) if next_turn is not None else None
+            )
+        if around_message_id is not None or after_turn is not None:
+            next_turn = history_data.get("next_after_turn")
+            formatted_history["newer_cursor"] = (
+                encode_history_cursor(conversation_id, next_turn) if next_turn is not None else None
+            )
 
         return [formatted_history]
 

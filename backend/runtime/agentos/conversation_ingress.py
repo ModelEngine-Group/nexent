@@ -33,10 +33,11 @@ from infrastructure.agent_output.artifacts import (
 )
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
-from infrastructure.rdb.conversation_admission_state import reject_unconfirmed_turn
+from infrastructure.rdb.conversation_admission_state import PreparedTurn, reject_unconfirmed_turn
 from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavailable, release_workbench_debug_grant
 from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
+from runtime.agentos.capacity import runtime_capacity_code, runtime_capacity_response
 from runtime.agentos.conversation_confirmation import confirm_conversation
 from runtime.agentos.conversation_preparation import prepare_conversation
 from runtime.agentos.conversation_projection import project_conversation
@@ -56,11 +57,14 @@ async def sign_outputs(task, artifacts):
     )
 
 
-async def _reject_turn(reference, actor):
+async def _reject_turn(reference, actor, *, error_code=None):
+    options = {"lane": "control-io"}
+    if error_code is not None:
+        options = {"lane": "run-finalization", "error_code": error_code}
     try:
         await run_blocking(
             "agentos-reject-prepared-turn", reject_unconfirmed_turn, reference, actor.user_id, actor.tenant_id,
-            lane="control-io", owner="runtime",
+            owner="runtime", **options,
         )
     except (AdmissionScopeError, SQLAlchemyError, ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
         logger.warning("Deferred rejected conversation cleanup run_id=%s error=%s",
@@ -75,18 +79,15 @@ async def open_conversation(payload: CompatibilityConversationRun, actor: Servic
     return await open_staged_conversation(staged, actor)
 
 
-async def open_staged_conversation(
-    staged, actor, *, include_journal_controls=True, complete_answer=False,
-) -> Response:
+async def admit_staged_conversation(staged, actor: ServicePrincipal) -> PreparedTurn | Response:
+    """Admit and confirm a saved turn before exposing a live journal."""
     snapshot = staged.snapshot
     reference = AgentRunReference(conversation_id=snapshot.conversation_id, run_id=snapshot.run_id)
     try:
         admitted = await start_prepared_run(snapshot, actor)
-    except (AgentRunConcurrencyExceededError, ThreadCapacityExceeded, ThreadQueueTimedOut):
-        await _reject_turn(reference, actor)
-        return JSONResponse({
-            "code": "RUNTIME_CAPACITY_FULL", "message": "Agent runtime is at capacity.", "retryable": True,
-        }, status_code=429, headers={"Retry-After": "1", "X-AgentOS-Run-ID": reference.run_id})
+    except (AgentRunConcurrencyExceededError, ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+        await _reject_turn(reference, actor, error_code=runtime_capacity_code(exc))
+        return runtime_capacity_response(exc, run_id=reference.run_id)
     except HTTPException as exc:
         code = exc.detail.get("code") if isinstance(exc.detail, dict) else None
         if exc.status_code in {400, 401, 403, 404, 409, 413, 422, 429} or (
@@ -101,12 +102,29 @@ async def open_staged_conversation(
     if admitted != reference:
         raise RuntimeServiceUnavailableError("Runtime admitted a different conversation run")
 
-    confirmed = await confirm_conversation(reference, actor)
-    if confirmed != reference:
+    try:
+        confirmed = await confirm_conversation(reference, actor)
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+        return runtime_capacity_response(exc, run_id=reference.run_id)
+    if confirmed.reference != reference:
         raise RuntimeServiceUnavailableError("Confirmed a different conversation run")
 
+    return confirmed
+
+
+async def open_staged_conversation(
+    staged, actor, *, include_journal_controls=True, complete_answer=False,
+) -> Response:
+    confirmed = await admit_staged_conversation(staged, actor)
+    if isinstance(confirmed, Response):
+        return confirmed
+    reference = confirmed.reference
+    snapshot = staged.snapshot
     cursor = AgentResume(**reference.model_dump())
-    upstream = await resume_run(cursor, actor)
+    try:
+        upstream = await resume_run(cursor, actor)
+    except (ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+        return runtime_capacity_response(exc, run_id=reference.run_id)
 
     response = present_public_resume(
         upstream, cursor, actor.user_id, on_terminal=partial(project_conversation, reference, actor), created=staged.created,
@@ -117,9 +135,9 @@ async def open_staged_conversation(
     if include_journal_controls:
         response.headers["run_id"] = reference.run_id
     response.headers["Cache-Control"] = "no-store"
-    if staged.source_user_message_id is not None:
-        response.headers["X-User-Message-Id"] = str(staged.source_user_message_id)
-        response.headers["X-User-Message-Index"] = str(staged.source_user_message_index)
+    if confirmed.source_user_message_id is not None:
+        response.headers["X-User-Message-Id"] = str(confirmed.source_user_message_id)
+        response.headers["X-User-Message-Index"] = str(confirmed.message_index - 1)
     if staged.workbench_version is not None:
         response.headers["X-Workbench-Config-Version"] = str(staged.workbench_version)
     if snapshot.runtime_metadata_version is not None:
@@ -129,12 +147,13 @@ async def open_staged_conversation(
 
 async def resume_conversation(cursor: AgentResume, actor: ServicePrincipal) -> Response:
     upstream = await resume_run(cursor, actor)
+    reference = AgentRunReference(conversation_id=cursor.conversation_id, run_id=cursor.run_id)
     replay = None
     if cursor.after_event_id is not None and NEXENT_AGENT_CORE == "jiuwen":
         replay = partial(resume_run, cursor.model_copy(update={"after_event_id": None}), actor)
     return present_public_resume(
         upstream, cursor, actor.user_id, replay_from_start=replay, sign_outputs=sign_outputs,
-        agent_core=NEXENT_AGENT_CORE,
+        on_terminal=partial(project_conversation, reference, actor), agent_core=NEXENT_AGENT_CORE,
     )
 
 

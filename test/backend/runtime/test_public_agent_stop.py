@@ -26,6 +26,7 @@ def client(monkeypatch):
     monkeypatch.setattr(agent_stop, "trusted_identity", lambda: {
         "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id, "kind": "session",
     })
+    monkeypatch.setattr(agent_stop, "stop_queued_turn", lambda actor, run_id: False)
     app = FastAPI()
     app.include_router(agent_stop.router)
     return TestClient(app)
@@ -135,3 +136,19 @@ def test_numeric_stop_signals_legacy_creator_without_http(client, monkeypatch):
     assert control_io.await_args.args == (
         "creator-stop", agent_stop.creator_runtime_state_service.cancel_creator_run, ACTOR.user_id, 42, RUN_ID,
     )
+
+
+def test_pending_first_turn_stops_without_opening_a_journal(client, monkeypatch):
+    def stop_queued(actor, run_id):
+        assert (actor, run_id) == (ACTOR, RUN_ID)
+        return True
+
+    stop_run = AsyncMock()
+    monkeypatch.setattr(agent_stop, "stop_queued_turn", stop_queued)
+    monkeypatch.setattr(agent_stop, "stop_run", stop_run)
+
+    response = client.get(f"/agent/stop/{RUN_ID}")
+
+    assert response.status_code == 200
+    assert response.json()["run_status"] == "stopped"
+    stop_run.assert_not_awaited()

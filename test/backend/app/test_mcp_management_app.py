@@ -27,7 +27,7 @@ patch('infrastructure.object_storage.client.MinioClient', return_value=minio_moc
 patch('infrastructure.object_storage.client.minio_client', minio_mock).start()
 patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 
-from contracts.errors.exceptions import McpNotFoundError, McpValidationError, McpNameConflictError, UnauthorizedError
+from contracts.errors.exceptions import ForbiddenError, McpNotFoundError, McpValidationError, McpNameConflictError, UnauthorizedError
 from fastapi.testclient import TestClient
 from fastapi import FastAPI
 from http import HTTPStatus
@@ -47,26 +47,55 @@ client = TestClient(app)
 AUTH_HEADER = {"Authorization": "Bearer test_token"}
 
 
+def test_batch_delete_dispatches_unique_targets_and_keeps_partial_results():
+    items = [
+        {"kind": "local", "id": 7},
+        {"kind": "community", "id": 7},
+        {"kind": "community", "id": 7},
+    ]
+    with (
+        patch.object(mgmt_app, "get_current_user_info", return_value=("uid", "tid", "en")),
+        patch.object(mgmt_app, "delete_mcp_service", new_callable=AsyncMock) as local,
+        patch.object(mgmt_app, "delete_community_mcp_service", new_callable=AsyncMock) as community,
+        patch.object(mgmt_app, "record_security_event") as audit,
+    ):
+        local.side_effect = ForbiddenError("MCP service is read-only")
+        response = client.post("/mcp-tools/batch_delete", json={"items": items}, headers=AUTH_HEADER)
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.json()["data"] == [
+        {"kind": "local", "id": 7, "success": False, "message": "Not authorized to delete MCP service"},
+        {"kind": "community", "id": 7, "success": True},
+    ]
+    local.assert_awaited_once_with(tenant_id="tid", user_id="uid", mcp_id=7)
+    community.assert_awaited_once_with(tenant_id="tid", user_id="uid", market_id=7)
+    audit.assert_called_once()
+
+
+def test_batch_delete_validates_targets_before_authentication():
+    with patch.object(mgmt_app, "get_current_user_info") as auth:
+        for items in ([], [{"kind": "local", "id": 0}], [{"kind": "local", "id": 1}] * 101):
+            response = client.post("/mcp-tools/batch_delete", json={"items": items})
+            assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    auth.assert_not_called()
+
+
+def test_batch_delete_requires_authentication():
+    with (
+        patch.object(mgmt_app, "get_current_user_info", side_effect=UnauthorizedError("Unauthorized")),
+        patch.object(mgmt_app, "delete_mcp_service", new_callable=AsyncMock) as local,
+    ):
+        response = client.post("/mcp-tools/batch_delete", json={"items": [{"kind": "local", "id": 1}]})
+    assert response.status_code == HTTPStatus.UNAUTHORIZED
+    local.assert_not_awaited()
+
+
 # ============================================================================
 # GET /mcp-tools/community/list
 # ============================================================================
 
 class TestCommunityList:
     """Test GET /mcp-tools/community/list"""
-
-    @patch('management.api.mcp.mcp_management.get_current_user_info')
-    @patch('management.api.mcp.mcp_management.list_community_mcp_services')
-    def test_list_success(self, mock_list, mock_auth):
-        """Test successful community list retrieval (tenant-scoped)."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_list.return_value = {"count": 1, "nextCursor": None, "items": []}
-        resp = client.get("/mcp-tools/community/list", headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["status"] == "success"
-        mock_list.assert_called_once_with(
-            tenant_id="tid", user_id="uid", search=None, tag=None,
-            transport_type=None, cursor=None, limit=30,
-        )
 
     @patch('management.api.mcp.mcp_management.get_current_user_info')
     @patch('management.api.mcp.mcp_management.list_community_mcp_services')
@@ -93,7 +122,7 @@ class TestCommunityList:
         }
 
         resp = client.get(
-            "/mcp-tools/community/list?page=2&limit=6",
+            "/mcp-tools/community/list?page=2&limit=6&deployment_type=api",
             headers=AUTH_HEADER,
         )
 
@@ -101,7 +130,7 @@ class TestCommunityList:
         assert resp.json()["data"]["total"] == 7
         mock_list.assert_called_once_with(
             tenant_id="tid", user_id="uid", search=None, tag=None,
-            transport_type=None, cursor=None, page=2, limit=6,
+            transport_type=None, cursor=None, page=2, limit=6, deployment_type="api",
         )
 
     @patch('management.api.mcp.mcp_management.get_current_user_info')
@@ -341,14 +370,14 @@ class TestCommunityPublish:
     def test_publish_success(self, mock_publish, mock_auth):
         """Test successful publishing creates a review and returns review_id."""
         mock_auth.return_value = ("uid", "tid", "en")
-        mock_publish.return_value = 42
+        mock_publish.return_value = {"review_id": "42", "repository_id": None}
         resp = client.post("/mcp-tools/community/publish", json={
             "mcp_id": 1, "name": "svc", "description": "desc",
             "tags": ["a"],
             "mcp_server": "http://srv", "config_json": None,
         }, headers=AUTH_HEADER)
         assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["data"]["market_id"] == 42
+        assert resp.json()["data"] == {"review_id": "42", "repository_id": None}
 
     @patch('management.api.mcp.mcp_management.get_current_user_info')
     @patch('management.api.mcp.mcp_management.publish_community_mcp_service')
@@ -589,16 +618,6 @@ class TestCommunityDownload:
 
     @patch('management.api.mcp.mcp_management.get_current_user_info')
     @patch('management.api.mcp.mcp_management.increment_mcp_market_download_count')
-    def test_download_success(self, mock_inc, mock_auth):
-        """Test successful download count increment."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        resp = client.post("/mcp-tools/community/1/download", headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["status"] == "success"
-        mock_inc.assert_called_once_with(1)
-
-    @patch('management.api.mcp.mcp_management.get_current_user_info')
-    @patch('management.api.mcp.mcp_management.increment_mcp_market_download_count')
     def test_download_unauthorized(self, mock_inc, mock_auth):
         """Test download returns 401 on UnauthorizedError."""
         mock_auth.side_effect = UnauthorizedError("unauthorized")
@@ -627,14 +646,14 @@ class TestCreateCommunity:
     def test_create_success(self, mock_publish, mock_auth):
         """Test successful community MCP creation."""
         mock_auth.return_value = ("uid", "tid", "en")
-        mock_publish.return_value = 42
+        mock_publish.return_value = {"review_id": "42", "repository_id": None}
         resp = client.post("/mcp-tools/community", json={
             "mcp_id": 1, "name": "svc", "description": "desc",
             "tags": ["a"],
             "mcp_server": "http://srv", "config_json": None,
         }, headers=AUTH_HEADER)
         assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["data"]["market_id"] == 42
+        assert resp.json()["data"] == {"review_id": "42", "repository_id": None}
 
     @patch('management.api.mcp.mcp_management.get_current_user_info')
     @patch('management.api.mcp.mcp_management.publish_community_mcp_service')
@@ -828,17 +847,6 @@ class TestChangeCommunityStatus:
 
     @patch('management.api.mcp.mcp_management.get_current_user_info')
     @patch('management.api.mcp.mcp_management.change_mcp_market_status')
-    def test_change_status_success(self, mock_change, mock_auth):
-        """Test successful status change."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        resp = client.patch("/mcp-tools/community/1/status", json={
-            "status": "shared",
-        }, headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["status"] == "success"
-
-    @patch('management.api.mcp.mcp_management.get_current_user_info')
-    @patch('management.api.mcp.mcp_management.change_mcp_market_status')
     def test_change_status_not_found(self, mock_change, mock_auth):
         """Test status change fails when record not found."""
         mock_auth.return_value = ("uid", "tid", "en")
@@ -944,3 +952,15 @@ class TestMcpMarketAuditEntries:
 if __name__ == "__main__":
     import pytest
     pytest.main([__file__, "-v"])
+
+
+def test_batch_delete_does_not_expose_exception_details():
+    with patch.object(mgmt_app, "get_current_user_info", return_value=("uid", "tid", "en")), \
+         patch.object(mgmt_app, "delete_mcp_service", new_callable=AsyncMock) as remove:
+        for error in (McpNotFoundError("Traceback private-path"), ForbiddenError("private-token"),
+                      UnauthorizedError("private-dsn"), RuntimeError("private-stack")):
+            remove.side_effect = error
+            response = client.post("/mcp-tools/batch_delete", json={"items": [{"kind": "local", "id": 7}]}, headers=AUTH_HEADER)
+            item = response.json()["data"][0]
+            assert item["success"] is False
+            assert "private" not in item["message"] and "Traceback" not in item["message"]

@@ -1307,8 +1307,7 @@ function EvaluatorsTab() {
       formData.append("file", file);
       const resp = await fetch(API_ENDPOINTS.evaluators.import, {
         method: "POST",
-        // 不设 Content-Type：multipart 需由浏览器自动生成 boundary；
-        // Authorization 已由 server.js 代理根据 cookie 自动注入。
+        // The browser sets the multipart boundary and sends its session cookie to Gateway.
         headers: { "User-Agent": "AgentFrontEnd/1.0" },
         body: formData,
       });
@@ -2511,7 +2510,7 @@ function SetsTab() {
       setNewTurn(null);
       loadSetCasesPage(detailSet.evaluation_set_id, setCasePage);
     } catch {
-      message.error("Network error");
+      message.error(t("agentEvaluation.uploadErrorNetwork"));
     }
   };
   const saveEditCase = async () => {
@@ -2545,7 +2544,7 @@ function SetsTab() {
       setEditingCase(null);
       loadSetCasesPage(detailSet.evaluation_set_id, setCasePage);
     } catch {
-      message.error("Network error");
+      message.error(t("agentEvaluation.uploadErrorNetwork"));
     }
   };
   const startEdit = (r: any) => {
@@ -2836,7 +2835,7 @@ function SetsTab() {
                   }
                   loadSetCasesPage(detailSet.evaluation_set_id, setCasePage);
                 } catch {
-                  message.error("Network error");
+                  message.error(t("agentEvaluation.uploadErrorNetwork"));
                 }
               }}
             >
@@ -3365,7 +3364,7 @@ function SetsTab() {
                     setSelKeys([]);
                     loadSetCasesPage(detailSet.evaluation_set_id, setCasePage);
                   } catch {
-                    message.error("Network error");
+                    message.error(t("agentEvaluation.uploadErrorNetwork"));
                   } finally {
                     setBatchDeleting(false);
                   }

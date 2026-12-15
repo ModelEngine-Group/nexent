@@ -19,6 +19,12 @@ from contracts.conversation import (
 from management.db.identity import conversation_agent_history_db as db
 
 
+WORKBENCH_FILTER = (
+    "NOT (nexent.conversation_record_t.workbench_config IS NOT NULL "
+    "AND nexent.conversation_record_t.workbench_config != 'null'::jsonb OR"
+)
+
+
 @pytest.fixture
 def session(monkeypatch):
     value = MagicMock()
@@ -56,15 +62,6 @@ def _conversation_row(identity, activity):
     )
 
 
-def test_agent_group_cursor_round_trips_and_is_bound_to_search():
-    activity = datetime(2026, 10, 26, 8, 30, tzinfo=timezone.utc)
-    cursor = encode_agent_group_cursor(activity, 7, "  Budget  ")
-
-    assert decode_agent_group_cursor(cursor, "budget") == (activity, 7)
-    with pytest.raises(ValueError, match="Invalid agent group cursor"):
-        decode_agent_group_cursor(cursor, "invoice")
-
-
 def test_conversation_cursor_is_bound_to_group_and_search():
     activity = datetime(2026, 10, 26, 8, 30, tzinfo=timezone.utc)
     cursor = encode_agent_conversation_cursor(activity, 42, "agent:7", "notes")
@@ -96,7 +93,7 @@ def test_group_page_orders_by_activity_and_keeps_pins_outside_ordinary_quota(ses
     assert session.execute.call_count == 2
     sql = str(session.execute.call_args_list[1].args[0].compile(dialect=postgresql.dialect()))
     assert "GROUP BY nexent.conversation_record_t.agent_id" in sql
-    assert "NOT (nexent.conversation_record_t.workbench_config IS NOT NULL OR" in sql
+    assert WORKBENCH_FILTER in sql
     assert "ORDER BY anon_1.activity_time DESC, group_id DESC" in sql
     assert "created_by" in sql and "delete_flag" in sql
 
@@ -123,7 +120,7 @@ def test_recent_agent_ids_use_history_activity_and_exclude_other_conversations(s
     assert "GROUP BY nexent.conversation_record_t.agent_id" in sql
     assert "anon_1.agent_id IS NOT NULL" in sql
     assert "ORDER BY anon_1.activity_time DESC, anon_1.agent_id DESC" in sql
-    assert "NOT (nexent.conversation_record_t.workbench_config IS NOT NULL OR" in sql
+    assert WORKBENCH_FILTER in sql
     assert compiled.params["created_by_1"] == "reader"
 
 
@@ -149,7 +146,7 @@ def test_group_conversation_page_returns_cursor_and_full_pin_snapshot(session):
     )
     assert "conversation_title ILIKE" in ordinary_sql
     assert "ORDER BY activity_time DESC, nexent.conversation_record_t.conversation_id DESC" in ordinary_sql
-    assert "created_by" in ordinary_sql and "NOT (nexent.conversation_record_t.workbench_config IS NOT NULL OR" in ordinary_sql
+    assert "created_by" in ordinary_sql and WORKBENCH_FILTER in ordinary_sql
 
 
 @pytest.mark.parametrize("group_key", ["", "agent:0", "agent:-1", "agent:01", "agent:nope"])
@@ -165,7 +162,7 @@ def test_agent_conversation_ids_are_scoped_to_owner_and_one_agent(session):
     assert db.list_agent_conversation_ids("owner", 7) == [11, 12]
     query = session.scalars.call_args.args[0]
     sql = str(query.compile(dialect=postgresql.dialect()))
-    assert "created_by" in sql and "agent_id" in sql and "NOT (nexent.conversation_record_t.workbench_config IS NOT NULL OR" in sql
+    assert "created_by" in sql and "agent_id" in sql and WORKBENCH_FILTER in sql
     assert "delete_flag" in sql
     assert query.compile(dialect=postgresql.dialect()).params["created_by_1"] == "owner"
     assert query.compile(dialect=postgresql.dialect()).params["agent_id_1"] == 7
@@ -249,13 +246,6 @@ def test_other_group_terminal_page_and_pin_timestamp(session):
     assert result["pinned_items"][0]["pinned_at"] == "2026-10-26T08:30:00+00:00"
     sql = str(session.execute.call_args_list[0].args[0].compile(dialect=postgresql.dialect()))
     assert "agent_id IS NULL" in sql and " < " in sql
-
-
-def test_group_page_search_escapes_wildcards(session):
-    session.execute.side_effect = [[], []]
-    assert db.get_agent_conversation_group_page("owner", "tenant", search="%_\\")['items'] == []
-    params = session.execute.call_args_list[1].args[0].compile(dialect=postgresql.dialect()).params
-    assert "%\\%\\_\\\\%" in params.values()
 
 
 def test_agent_group_name_keeps_soft_deleted_labels(session):

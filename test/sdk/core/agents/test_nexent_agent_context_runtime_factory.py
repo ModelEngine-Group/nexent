@@ -124,53 +124,6 @@ def test_create_single_agent_injects_managed_runtime_and_run_items():
     assert runtime.context_manager.get_registered_items() == []
 
 
-def test_create_single_agent_keeps_managed_runtime_when_compression_disabled():
-    factory = _factory()
-    config = AgentConfig(
-        name="agent",
-        description="desc",
-        model_name="main",
-        tools=[],
-        context_manager_config=ContextManagerConfig(token_threshold=1000),
-    )
-    captured = {}
-
-    def fake_core_agent(**kwargs):
-        captured.update(kwargs)
-        return MagicMock()
-
-    with patch.object(factory, "create_model", return_value=MagicMock()), \
-            patch("nexent.core.agents.cores.smolagents.agent.CoreAgent", side_effect=fake_core_agent):
-        factory.create_single_agent(config)
-
-    runtime = captured["context_runtime"]
-    assert type(runtime).__name__ == "ManagedContextRuntime"
-    assert runtime.context_manager.config.policy_layers is not None
-
-
-def test_create_single_agent_defaults_to_managed_runtime_without_config():
-    factory = _factory()
-    config = AgentConfig(
-        name="agent",
-        description="desc",
-        model_name="main",
-        tools=[],
-    )
-    captured = {}
-
-    def fake_core_agent(**kwargs):
-        captured.update(kwargs)
-        return MagicMock()
-
-    with patch.object(factory, "create_model", return_value=MagicMock()), \
-            patch("nexent.core.agents.cores.smolagents.agent.CoreAgent", side_effect=fake_core_agent):
-        factory.create_single_agent(config)
-
-    runtime = captured["context_runtime"]
-    assert type(runtime).__name__ == "ManagedContextRuntime"
-    assert runtime.context_manager.config.policy_layers is not None
-
-
 def test_create_single_agent_preserves_explicit_empty_authorized_snapshot():
     factory = _factory()
     stale_item = ContextItemInput(

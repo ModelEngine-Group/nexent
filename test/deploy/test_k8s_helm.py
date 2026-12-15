@@ -1,4 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import base64
 import os
 import shlex
 import shutil
@@ -882,26 +883,88 @@ def test_web_chart_declares_delayed_startup_probe() -> None:
     }
 
 
-def test_web_mounts_persistent_project_configuration(chart_dirs: dict[str, Path]) -> None:
+@pytest.mark.parametrize("mode,scheme", [("disabled", "HTTP"), ("self-signed", "HTTPS"), ("custom", "HTTPS")])
+def test_web_exposes_one_port_and_matching_probes(chart_dirs, mode, scheme):
+    args = [*_application_dynamic_args(), "--set", f"global.webHttpsMode={mode}",
+            "--set", "global.webBasePath=/team/web", "--set-string", "nexent-web.config.authCookieSecure=false"]
+    if scheme == "HTTPS":
+        args.extend(["--set", "nexent-web.tls.cert=test-cert,nexent-web.tls.key=test-key"])
+    rendered = _template(chart_dirs["application"], "nexent", args)
+    assert rendered.returncode == 0, rendered.stderr
+    resources = {(x["kind"], x["metadata"]["name"]): x for x in _documents(rendered.stdout)}
+    assert ("Deployment", "nexent-nginx") not in resources
+    assert all(kind != "Ingress" for kind, _ in resources)
+    service = resources["Service", "nexent-web"]["spec"]
+    assert service["type"] == "NodePort" and "allocateLoadBalancerNodePorts" not in service
+    assert service["ports"] == [{"port": 3000, "targetPort": 3000, "nodePort": 30000, "name": "web"}]
+    config = resources["ConfigMap", "nexent-config"]["data"]
+    assert config["CAS_CALLBACK_BASE_URL"] == config["OAUTH_CALLBACK_BASE_URL"] == f"{scheme.lower()}://localhost:30000/team/web"
+    deployment = resources["Deployment", "nexent-web"]["spec"]
+    assert deployment["strategy"] == {"type": "Recreate"}
+    web = deployment["template"]["spec"]["containers"][0]
+    assert [entry["containerPort"] for entry in web["ports"]] == [3000]
+    assert {
+        "name": "nexent-web-routes", "mountPath": "/etc/nexent-web/routes.d", "readOnly": True,
+    } in web["volumeMounts"]
+    assert {
+        "name": "nexent-web-routes", "configMap": {"name": "nexent-web-routes", "optional": True},
+    } in deployment["template"]["spec"]["volumes"]
+    assert ("ConfigMap", "nexent-web-routes") not in resources
+    for probe in ("startupProbe", "livenessProbe", "readinessProbe"):
+        assert web[probe]["httpGet"] == {"path": "/healthz", "port": 3000, "scheme": scheme}
+    assert (("Secret", "nexent-web-tls") in resources) == (scheme == "HTTPS")
+    gateway = resources["Deployment", "nexent-gateway"]["spec"]["template"]["spec"]["containers"][0]
+    env = {item["name"]: item["value"] for item in gateway["env"] if "value" in item}
+    assert env["NEXENT_AUTH_COOKIE_SECURE"] == str(scheme == "HTTPS").lower()
+
+
+@pytest.mark.parametrize("service_type", ["ClusterIP", "LoadBalancer"])
+def test_explicit_web_service_types_keep_the_cluster_port(chart_dirs, service_type):
+    rendered = _template(chart_dirs["application"], "nexent", [
+        *_application_dynamic_args(), "--set", f"nexent-web.services.web.type={service_type}",
+        "--set", "nexent-common.config.oauth.callbackBaseUrl=https://oauth.example.test:3000",
+        "--set", "nexent-common.config.cas.callbackBaseUrl=https://cas.example.test:3000",
+    ])
+    assert rendered.returncode == 0, rendered.stderr
+    resources = {(doc["kind"], doc["metadata"]["name"]): doc for doc in _documents(rendered.stdout)}
+    config = resources["ConfigMap", "nexent-config"]["data"]
+    assert config["OAUTH_CALLBACK_BASE_URL"] == "https://oauth.example.test:3000"
+    assert config["CAS_CALLBACK_BASE_URL"] == "https://cas.example.test:3000"
+    service = resources["Service", "nexent-web"]["spec"]
+    assert service["type"] == service_type
+    assert service["ports"] == [{"port": 3000, "targetPort": 3000, "name": "web"}]
+    if service_type == "LoadBalancer":
+        assert service["allocateLoadBalancerNodePorts"] is False
+    else:
+        assert "allocateLoadBalancerNodePorts" not in service
+
+
+def test_management_mounts_persistent_project_configuration(chart_dirs: dict[str, Path]) -> None:
     dynamic = _template(
         chart_dirs["application"],
         "nexent",
         _application_dynamic_args(),
     )
     assert dynamic.returncode == 0, dynamic.stderr
-    web = next(
+    management = next(
         document
         for document in _documents(dynamic.stdout)
         if document.get("kind") == "Deployment"
-        and document["metadata"]["name"] == "nexent-web"
+        and document["metadata"]["name"] == "nexent-config"
     )
-    container = web["spec"]["template"]["spec"]["containers"][0]
+    web = next(d for d in _documents(dynamic.stdout)
+               if d.get("kind") == "Deployment" and d["metadata"]["name"] == "nexent-web")
+    web_pod = web["spec"]["template"]["spec"]
+    assert all(mount["name"] != "nexent-project-config" and mount["mountPath"] != "/mnt/nexent-data/project-config"
+               for container in web_pod["containers"] for mount in container.get("volumeMounts", []))
+    assert all(volume["name"] != "nexent-project-config" for volume in web_pod.get("volumes", []))
+    container = management["spec"]["template"]["spec"]["containers"][0]
     assert all(("value" in item) != ("valueFrom" in item) for item in container["env"])
     env = {item["name"]: item["value"] for item in container["env"] if "value" in item}
     mounts = {item["name"]: item["mountPath"] for item in container["volumeMounts"]}
     volumes = {
         item["name"]: item["persistentVolumeClaim"]["claimName"]
-        for item in web["spec"]["template"]["spec"]["volumes"]
+        for item in management["spec"]["template"]["spec"]["volumes"] if "persistentVolumeClaim" in item
     }
     assert env["PROJECT_CONFIG_DIR"] == "/mnt/nexent-data/project-config"
     assert env["FILE_UPLOAD_SIZE_LIMIT"] == "10"
@@ -915,7 +978,7 @@ def test_web_mounts_persistent_project_configuration(chart_dirs: dict[str, Path]
     )
     assert project_config_pvc["spec"]["resources"]["requests"]["storage"] == "1Gi"
 
-    local = _template(chart_dirs["application"], "nexent", [])
+    local = _template(chart_dirs["application"], "nexent", ["--set", "global.sharedStorage.mode=local,global.sandboxSingleNodeDevelopment=true"])
     assert local.returncode == 0, local.stderr
     project_config_pv = next(
         document
@@ -933,15 +996,15 @@ def test_web_mounts_persistent_project_configuration(chart_dirs: dict[str, Path]
         _application_existing_args(),
     )
     assert existing.returncode == 0, existing.stderr
-    existing_web = next(
+    existing_management = next(
         document
         for document in _documents(existing.stdout)
         if document.get("kind") == "Deployment"
-        and document["metadata"]["name"] == "nexent-web"
+        and document["metadata"]["name"] == "nexent-config"
     )
     existing_volume = next(
         item
-        for item in existing_web["spec"]["template"]["spec"]["volumes"]
+        for item in existing_management["spec"]["template"]["spec"]["volumes"]
         if item["name"] == "nexent-project-config"
     )
     assert (
@@ -1042,8 +1105,14 @@ def test_default_deploy_bootstraps_while_paused_then_activates_application(
     isolated_k8s_project: tuple[Path, dict[str, str], Path],
 ) -> None:
     project, env, mock_log = isolated_k8s_project
+    with (project / "deploy/env/.env").open("a", encoding="utf-8") as config:
+        config.write("OAUTH_CALLBACK_BASE_URL=https://identity.example.test/web\n")
     result = _run(_deploy_command(project), check=False, env=env)
     assert result.returncode == 0, result.stdout + result.stderr
+    secrets_path = project / "deploy/k8s/helm/nexent/generated-secrets-values.yaml"
+    root_data = yaml.safe_load(secrets_path.read_text(encoding="utf-8"))["nexent-common"]["envFiles"]["rootData"]
+    assert base64.b64decode(root_data["CAS_CALLBACK_BASE_URL"]).decode() == "http://localhost:30000"
+    assert base64.b64decode(root_data["OAUTH_CALLBACK_BASE_URL"]).decode() == "https://identity.example.test/web"
     commands = mock_log.read_text(encoding="utf-8").splitlines()
 
     infrastructure_helm = next(

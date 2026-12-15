@@ -79,8 +79,8 @@ export function collectConversationArtifacts(
 
     attachments.forEach((attachment, index) => {
       artifacts.push({
-        // Attachment ids restart per streaming chunk, so the position within
-        // the message keeps the key unique when several chunks contribute.
+        // The position also keeps the key unique for older attachment lists
+        // that contain repeated IDs.
         key: `${message.id}:${attachment.id}:${index}`,
         messageId: message.id,
         createdAt: Number.isNaN(createdAt?.getTime()) ? undefined : createdAt,

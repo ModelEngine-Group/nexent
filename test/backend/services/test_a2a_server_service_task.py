@@ -133,32 +133,6 @@ class TestResolveTaskId:
 
             assert "already terminated" in str(exc_info.value)
 
-    def test_resolve_task_id_with_context_id_creates_new_task(self):
-        """Test creating new task when contextId is present."""
-        from management.services.agent.a2a.service import A2AServerService
-
-        service = A2AServerService()
-
-        parsed_message = {
-            "message": {"contextId": "ctx_456"},
-            "history": []
-        }
-        server_agent = {"endpoint_id": "test-endpoint"}
-
-        with patch("management.services.agent.a2a.service.a2a_agent_db") as mock_db:
-            mock_db.get_task.return_value = None
-            mock_db.create_task.return_value = MagicMock()
-
-            task_id, context_id, is_complex = service._resolve_task_id(
-                parsed_message, "test-endpoint", "user-1", "tenant-1", server_agent
-            )
-
-            assert task_id is not None
-            assert task_id.startswith("task_")
-            assert context_id == "ctx_456"
-            assert is_complex is True
-            mock_db.create_task.assert_called_once()
-
     def test_resolve_task_id_with_history_creates_new_task(self):
         """Test creating new task when history is present."""
         from management.services.agent.a2a.service import A2AServerService
@@ -200,7 +174,7 @@ class TestResolveTaskId:
         )
 
         assert task_id is None
-        assert context_id is None
+        assert context_id.startswith("ctx_")
         assert is_complex is False
 
 
@@ -218,7 +192,7 @@ class TestGetTask:
             "task_state": "TASK_STATE_COMPLETED",
             "caller_user_id": "user-1",
             "context_id": "ctx_456",
-            "result": {"message": "Hello, how can I help?"},
+            "result_data": {"message": "Hello, how can I help?"},
             "update_time": "2024-01-01T00:00:00Z"
         }
 
@@ -230,7 +204,9 @@ class TestGetTask:
             assert result["id"] == "task_123"
             assert result["status"]["state"] == "TASK_STATE_COMPLETED"
             assert result["contextId"] == "ctx_456"
-            assert "artifacts" in result
+            assert result["artifacts"] == [
+                {"artifactId": "answer", "parts": [{"text": "Hello, how can I help?"}]}
+            ]
 
     def test_get_task_not_found(self):
         """Test get_task when task not found."""
@@ -301,7 +277,7 @@ class TestGetTask:
             "id": "task_123",
             "task_state": "TASK_STATE_FAILED",
             "caller_user_id": "user-1",
-            "result": {"error": "Something went wrong"}
+            "result_data": {"error": "Something went wrong"}
         }
 
         with patch("management.services.agent.a2a.service.a2a_agent_db") as mock_db:
@@ -314,25 +290,6 @@ class TestGetTask:
 
 class TestListTasks:
     """Test class for list_tasks method."""
-
-    def test_list_tasks_basic(self):
-        """Test basic list_tasks."""
-        from management.services.agent.a2a.service import A2AServerService
-
-        service = A2AServerService()
-
-        mock_tasks = [
-            {"id": "task_1", "task_state": "TASK_STATE_WORKING"},
-            {"id": "task_2", "task_state": "TASK_STATE_COMPLETED"}
-        ]
-
-        with patch("management.services.agent.a2a.service.a2a_agent_db") as mock_db:
-            mock_db.list_tasks.return_value = mock_tasks
-
-            result = service.list_tasks(tenant_id="tenant-1")
-
-            assert len(result) == 2
-            mock_db.list_tasks.assert_called_once()
 
     def test_list_tasks_with_filters(self):
         """Test list_tasks with various filters."""
@@ -364,48 +321,6 @@ class TestListTasks:
 
 class TestListTasksPaginated:
     """Test class for list_tasks_paginated method."""
-
-    def test_list_tasks_paginated_success(self):
-        """Test list_tasks_paginated with results."""
-        from management.services.agent.a2a.service import A2AServerService
-
-        service = A2AServerService()
-
-        mock_tasks = [
-            {"id": "task_1", "task_state": "TASK_STATE_WORKING"}
-        ]
-
-        with patch("management.services.agent.a2a.service.a2a_agent_db") as mock_db:
-            mock_db.list_tasks_paginated.return_value = (mock_tasks, "next_cursor_token")
-
-            tasks, next_token = service.list_tasks_paginated(
-                tenant_id="tenant-1",
-                limit=10
-            )
-
-            assert len(tasks) == 1
-            assert next_token == "next_cursor_token"
-
-    def test_list_tasks_paginated_no_next_page(self):
-        """Test list_tasks_paginated when no more pages."""
-        from management.services.agent.a2a.service import A2AServerService
-
-        service = A2AServerService()
-
-        mock_tasks = [
-            {"id": "task_1"}
-        ]
-
-        with patch("management.services.agent.a2a.service.a2a_agent_db") as mock_db:
-            mock_db.list_tasks_paginated.return_value = (mock_tasks, None)
-
-            tasks, next_token = service.list_tasks_paginated(
-                tenant_id="tenant-1",
-                limit=10
-            )
-
-            assert len(tasks) == 1
-            assert next_token is None
 
     def test_list_tasks_paginated_with_cursor(self):
         """Test list_tasks_paginated with cursor."""

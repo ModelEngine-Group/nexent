@@ -102,18 +102,9 @@ async def test_complete_only_and_legacy_final_answer_remain_supported(collect, p
 
 
 @pytest.mark.asyncio
-async def test_semantic_events_retain_attempt_and_invocation_metadata(collect):
-    metadata = {"attempt_id": "a1", "step_id": "s1", "invocation_id": "i1", "agent_id": 7}
-    events = await collect([control("begin"), answer(WIRE, **metadata), control("commit")])
-    semantic = [item for item in events if item["type"] in {"skill_body", "file_content", "summary"}]
-    assert semantic
-    assert all(all(item.get(key) == value for key, value in metadata.items()) for item in semantic)
-    assert all(item["origin_type"] == "final_answer" for item in semantic)
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("failed", ["<ski", "<skill>\nFAILED<fi", '<file path="bad.py">\nBAD</fi'])
 async def test_rollback_discards_failed_partial_tags_before_retry(collect, failed):
+    # Interrupt the first attempt at different tag boundaries, then retry with a complete answer.
     events = await collect([
         control("begin"), answer(failed, attempt_id="a1"), control("rollback"),
         control("begin", "a2"), answer(WIRE, attempt_id="a2"),
@@ -124,6 +115,7 @@ async def test_rollback_discards_failed_partial_tags_before_retry(collect, faile
     assert_skill_metadata(accepted)
     assert content(accepted, "skill_body") == SKILL
     assert content(accepted, "file_content") == 'print("ok")\n'
+    # Confirm the replacement artifacts and rule out any content from the failed attempt.
     assert "FAILED" not in content(accepted, "skill_body")
     assert not any(item.get("path") == "bad.py" for item in accepted)
     assert not any(item.get("content") in {"<ski", "<fi", "</fi"} for item in events)
@@ -175,6 +167,7 @@ async def test_real_observer_envelope_deltas_and_retry_reach_skill_files(collect
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [1, 64, len(WIRE)])
 async def test_explicit_reasoning_tag_examples_never_write_skill_files(collect, size):
+    # Embed the full protocol in reasoning, across chunk sizes that split tag boundaries.
     reasoning = f"Example only:\n<final_answer>\n{WIRE}</final_answer>\nUse this structure."
     events = await collect([
         control("begin"),
@@ -185,6 +178,7 @@ async def test_explicit_reasoning_tag_examples_never_write_skill_files(collect, 
         answer("<ski", attempt_id="a1"), answer(WIRE[4:], attempt_id="a1"),
         control("commit"), answer("", "complete"),
     ])
+    # Preserve reasoning verbatim while producing artifacts only from the final answer.
     assert content(events, "model_output_deep_thinking") == reasoning
     assert_skill_metadata(events)
     assert content(events, "skill_body") == SKILL

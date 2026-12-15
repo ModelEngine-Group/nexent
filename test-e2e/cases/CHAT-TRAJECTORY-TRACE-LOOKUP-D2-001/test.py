@@ -362,7 +362,8 @@ def test_trace_lookup_run_pages_keep_publication_and_invalidate_after_cleanup(lo
     root = next(node for node in archived["nodes"] if node["id"] == old.root)
     content = "/contents/" + root["output"]["content_id"]
     lookup.now[0] += timedelta(days=2)
-    assert lookup.store.cleanup(old.identity)["deleted_runs"] == 1
+    assert data(get(lookup, conversation, content))["text"] == "fixture answer"
+    assert lookup.store.cleanup(old.identity, before_days=30)["deleted_runs"] == 1
     stale = get(lookup, conversation, cursor=page["next_cursor"])
     assert stale.status_code == 409 and stale.json() == {"detail": {"code": "snapshot_reset"}}
     assert get(lookup, conversation, content).status_code == 410
@@ -495,6 +496,8 @@ def test_trace_lookup_retention_reports_separate_archive_and_chat_coverage(looku
     archive_body = "/contents/" + root["output"]["content_id"]
     assert data(get(lookup, conversation, archive_body))["text"] == "fixture answer"
     lookup.now[0] += timedelta(days=31)
+    assert data(get(lookup, conversation, archive_body))["text"] == "fixture answer"
+    assert lookup.store.cleanup(first.identity, before_days=30, scheduled=True)["deleted_runs"] == 1
     message = add_message(conversation, "fresh")
     archive_run(lookup, conversation, message)
     view = data(get(lookup, conversation, include="messages", limit=1))
@@ -505,6 +508,7 @@ def test_trace_lookup_retention_reports_separate_archive_and_chat_coverage(looku
     assert "expired" in view["coverage"]["conversation"]["reasons"]
     assert get(lookup, conversation, archive_body).status_code == 410
     lookup.now[0] += timedelta(days=31)
+    assert lookup.store.cleanup(first.identity, before_days=30, scheduled=True)["deleted_runs"] == 1
     expired = data(get(lookup, conversation, include="messages"))
     assert expired["trace_id"] == conversation and expired["availability"] == "expired"
     assert [row["preview"] for row in expired["messages"]] == ["first", "fresh"]

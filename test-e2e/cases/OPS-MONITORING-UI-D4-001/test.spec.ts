@@ -16,6 +16,11 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
     { tenant_id: "a", kind: "mcp", id: 4, name: "文件服务", group_ids: [10] },
     { tenant_id: "b", kind: "mcp", id: 5, name: "研发服务" },
   ];
+  const registeredTools: Record<number, string[]> = {
+    3: ["语义检索", "读索引"],
+    4: ["查阅文件"],
+    5: ["研发检索"],
+  };
   const user = {
     user_id: "monitoring-fixture",
     tenant_id: "a",
@@ -285,7 +290,10 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
           data: [
             ...resources
               .filter((row) => row.kind === "mcp" && (!tenantId || tenantId === row.tenant_id))
-              .map((row) => ({ service_id: row.id, name: row.name, type: "remote", group_ids: row.group_ids })),
+              .map((row) => ({
+                service_id: row.id, name: row.name, type: "remote",
+                group_ids: row.group_ids ?? null, tool_names: registeredTools[row.id],
+              })),
             { service_id: null, name: "内置服务", type: "builtin", group_ids: null,
               instance_count: tenantId ? 1 : new Set(resources.filter((row) => row.kind === "mcp").map((row) => row.tenant_id)).size },
           ],
@@ -351,11 +359,9 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
                 metrics: { request_count: index, avg_duration_ms: index },
               }))
             : [];
-          const toolNames = serviceId === "3"
-            ? ["语义检索", "读索引"]
-            : serviceId === "4"
-              ? ["查阅文件"]
-              : serviceId === "5" ? ["研发工具"] : [];
+          const toolNames = serviceId === "5"
+            ? ["研发工具", ...registeredTools[5]]
+            : registeredTools[Number(serviceId)] ?? [];
           const service = serviceRows.find((row) => String(row.mcp_server_id) === serviceId);
           const onlyUngrouped = view === "list" && dimension === "services" && ungrouped;
           const rows = onlyUngrouped
@@ -394,14 +400,9 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
         }
       }
     } else if (pathname === "/api/mcp/tools") {
-      const service = searchParams.get("mcp_id");
-      reads.push(`tools:${service}`);
-      if (service !== "3" && service !== "4")
-        unexpected.push(`tools:${service}`);
-      json = {
-        status: "success",
-        tools: [{ name: service === "3" ? "语义检索" : "查阅文件" }],
-      };
+      unexpected.push(`${request.method()} ${pathname}`);
+      await route.fulfill({ status: 503, json: { detail: "Live MCP server unavailable" } });
+      return;
     } else if (
       pathname === "/api/ops/v1/monitoring/skills/summary" ||
       pathname === "/api/ops/v1/monitoring/skills/trends" ||
@@ -879,7 +880,7 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
       .locator(".ant-select-item-option")
       .getByText(name, { exact: true });
   const picker = page.locator(".ant-picker-dropdown:visible");
-  const heading = page.getByRole("heading", { name: "监控", exact: true });
+  const heading = page.getByRole("heading", { name: "运维看板", exact: true });
   const allTools = page
     .getByRole("tabpanel", { name: "MCP" })
     .getByText("全部工具", { exact: true });
@@ -895,7 +896,6 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
     await page.screenshot({
       path: join(contract.caseDir, `monitoring-${name}.png`),
       animations: "disabled",
-      style: "nextjs-portal { visibility: hidden; }",
     });
   };
 
@@ -1328,7 +1328,11 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
 
     await choose("租户", "全部租户");
     await choose("MCP", "研发服务 · 研发中心");
-    await expect(select("MCP 工具")).toBeDisabled();
+    await select("MCP 工具").click();
+    await expect(option("研发检索")).toBeVisible();
+    await expect(option("研发工具")).toHaveCount(0);
+    await expect(option("查阅文件")).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await toolTop.getByRole("button", { name: "研发工具" }).click();
     await expect(mcp.getByRole("heading", { name: "研发服务 / 研发工具 · 研发中心" })).toBeVisible();
     await expect.poll(() => mcpReads.trends.at(-1)).toMatchObject({
@@ -1336,7 +1340,7 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
       start_date: "2026-11-07", end_date: "2026-11-12",
     });
     await expect(select("MCP 工具")).toBeEnabled();
-    expect(reads).not.toContain("tools:5");
+    expect(unexpected).toEqual([]);
     await choose("租户", "运营中心");
     await expect(
       mcp.getByRole("heading", { name: "全部服务 · 运营中心" }),
@@ -1452,7 +1456,7 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
       .poll(() => reads.slice(start).sort())
       .toEqual([
         "groups:a", "mcp:catalog:a", "mcp:list:a", "mcp:rankings:a",
-        "mcp:summary:a", "mcp:trends:a", "scope:a", "tenants", "tools:4",
+        "mcp:summary:a", "mcp:trends:a", "scope:a", "tenants",
       ]);
     expect(mcpReads.summary.at(-1)).toEqual({
       tenant_id: "a", server_id: "4",
@@ -1524,9 +1528,9 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
     overview.getByText(title, { exact: true }).locator("..").locator("dd");
   const trend = page.getByRole("region", { name: "调用趋势", exact: true });
   const table = page.getByRole("region", { name: "智能体明细", exact: true });
-  const displayNameSearch = "搜索展示名称或内部名称";
+  const displayNameSearch = "搜索智能体名称或智能体变量名";
   const searchTrigger = table
-    .getByRole("columnheader", { name: /展示名称/ })
+    .getByRole("columnheader", { name: /智能体名称/ })
     .getByRole("button", { name: displayNameSearch });
   const detailSearch = page.getByRole("searchbox", { name: displayNameSearch });
   const openDetailSearch = async () => {
@@ -1917,10 +1921,15 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
         start_date: "2026-11-17",
       });
     await expect(rankRows).toHaveCount(5);
+    await expect(refresh).toBeEnabled();
     outcomeFixture = true;
     const beforeSingle = rankingReads.length;
     const beforeSummary = stats.length;
-    await choose("智能体", "智能问答助手");
+    const agentFilter = select("智能体");
+    await agentFilter.click();
+    await agentFilter.fill("智能问答助手");
+    await expect(option("智能问答助手")).toBeVisible();
+    await agentFilter.press("Enter");
     await expect(ranking).toHaveCount(0);
     await expect(
       distribution.getByText("次纳入统计", { exact: true }),
@@ -2218,8 +2227,8 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
         "groups:a",
         "groups:b",
         "skills:a",
-        "tools:3",
-        "tools:4",
+        "mcp:catalog:a",
+        "mcp:catalog:b",
       ]),
     );
     await expect(allTools).toBeVisible();
@@ -2345,8 +2354,8 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
     await expect(
       page.getByRole("heading", { name: "文件服务 · 运营中心" }),
     ).toBeVisible();
-    expect(reads.filter((read) => read.startsWith("tools:")).sort()).toEqual(
-      expect.arrayContaining(["tools:3", "tools:4"]),
+    expect(mcpReads.catalog).toEqual(
+      expect.arrayContaining([{}, { tenant_id: "a" }, { tenant_id: "b" }]),
     );
     expect(mcpReads.list).toEqual(expect.arrayContaining([
       expect.objectContaining({ dimension: "services", page: "2" }),

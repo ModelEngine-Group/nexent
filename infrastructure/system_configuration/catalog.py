@@ -76,6 +76,10 @@ class SystemConfigurationCatalog:
                 f"Unmanaged configuration key: {key}"
             ) from exc
 
+    def validate_value(self, key: str, value: ConfigValue) -> ConfigValue:
+        """Validate one managed value on its own, without a whole snapshot."""
+        return self._validate_value(self.definition(key), value)
+
     def build_snapshot(
         self, values: Mapping[str, ConfigValue]
     ) -> SystemConfigurationSnapshot:
@@ -151,6 +155,13 @@ DEFAULT_CATALOG = SystemConfigurationCatalog(
             1000,
             "systemConfig.effect.createGroup",
             "systemConfig.unit.group",
+        ),
+        _integer(
+            "MAX_GROUP_MEMBERS",
+            "tenant",
+            1000,
+            "systemConfig.effect.addGroupMember",
+            "systemConfig.unit.user",
         ),
         _integer(
             "MAX_ADMINS_PER_TENANT",

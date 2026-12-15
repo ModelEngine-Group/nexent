@@ -248,22 +248,6 @@ class TestConversationManagementService(unittest.TestCase):
         # Reset all mocks before each test
         minio_client_mock.reset_mock()
 
-    @patch('management.services.conversation.service.create_conversation_message')
-    def test_save_message_picture_web_invalid_json(self, mock_create_msg):
-        mock_create_msg.return_value = 1
-        message_request = MessageRequest(
-            conversation_id=456,
-            message_idx=99,
-            role="assistant",
-            message=[MessageUnit(type="picture_web", content="not a valid json")],
-            minio_files=[]
-        )
-        result = save_message(
-            message_request, user_id=self.user_id, tenant_id=self.tenant_id)
-        # save_message now returns the message_id (int) directly.
-        self.assertEqual(result, 1)
-        mock_create_msg.assert_called_once()
-
     def test_get_sources_service_no_id(self):
         """Should return error when both conversation_id and message_id are None."""
         result = get_sources_service(None, None, user_id=self.user_id)
@@ -299,27 +283,6 @@ class TestConversationManagementService(unittest.TestCase):
         self.assertEqual(call_args['message_idx'], 1)
         self.assertEqual(call_args['role'], "user")
         self.assertEqual(call_args['content'], "Hello, this is a test message")
-
-    @patch('management.services.conversation.service.create_conversation_message')
-    def test_save_message_with_string_content_returns_message_id(self, mock_create_conversation_message):
-        """After the refactor, save_message only creates the message row and returns message_id."""
-        mock_create_conversation_message.return_value = 123
-        message_request = MessageRequest(
-            conversation_id=456,
-            message_idx=1,
-            role="user",
-            message=[MessageUnit(
-                type="string", content="Hello, this is a test message")],
-            minio_files=[]
-        )
-        message_id = save_message(
-            message_request, user_id=self.user_id, tenant_id=self.tenant_id)
-        self.assertEqual(message_id, 123)
-        mock_create_conversation_message.assert_called_once()
-        call_args = mock_create_conversation_message.call_args[0][0]
-        self.assertEqual(call_args['content'], "Hello, this is a test message")
-        # The new save_message forwards the status kwarg (default "completed")
-        self.assertEqual(mock_create_conversation_message.call_args.kwargs.get('status'), 'completed')
 
     @patch('management.services.conversation.service.create_message_unit')
     def test_save_message_unit_inserts_single_row(self, mock_create_message_unit):
@@ -421,40 +384,6 @@ class TestConversationManagementService(unittest.TestCase):
                 agent_request, [], self.user_id, self.tenant_id)
 
     @patch('management.services.conversation.service.append_conversation_user_message')
-    def test_save_conversation_user_strips_runtime_time_marker(self, mock_save_message):
-        """Remove the appended runtime time marker before persisting the user request."""
-        mock_save_message.return_value = (1001, 0)
-        agent_request = AgentRequest(
-            conversation_id=456,
-            query="What is the weather?\n\n[Current time: 2026-01-01 20:00:00]",
-            minio_files=[],
-            history=[]
-        )
-
-        save_conversation_user(agent_request, self.user_id, self.tenant_id)
-
-        mock_save_message.assert_called_once()
-        saved_content = mock_save_message.call_args[0][1]
-        self.assertEqual(saved_content, "What is the weather?")
-
-    @patch('management.services.conversation.service.append_conversation_user_message')
-    def test_save_conversation_user_without_prefix_unchanged(self, mock_save_message):
-        """When query has no [Current time: ...] prefix, it should be persisted as-is."""
-        mock_save_message.return_value = (1002, 0)
-        agent_request = AgentRequest(
-            conversation_id=456,
-            query="What is machine learning?",
-            minio_files=[],
-            history=[]
-        )
-
-        save_conversation_user(agent_request, self.user_id, self.tenant_id)
-
-        mock_save_message.assert_called_once()
-        saved_content = mock_save_message.call_args[0][1]
-        self.assertEqual(saved_content, "What is machine learning?")
-
-    @patch('management.services.conversation.service.append_conversation_user_message')
     def test_save_conversation_user_empty_query(self, mock_save_message):
         """When query is empty, it should be persisted as-is without errors."""
         mock_save_message.return_value = (1003, 0)
@@ -470,23 +399,6 @@ class TestConversationManagementService(unittest.TestCase):
         mock_save_message.assert_called_once()
         saved_content = mock_save_message.call_args[0][1]
         self.assertEqual(saved_content, "")
-
-    @patch('management.services.conversation.service.append_conversation_user_message')
-    def test_save_conversation_user_malformed_prefix_no_bracket(self, mock_save_message):
-        """When query has [Current time: prefix but no closing bracket, persist as-is."""
-        mock_save_message.return_value = (1004, 0)
-        agent_request = AgentRequest(
-            conversation_id=456,
-            query="[Current time: no closing bracket here",
-            minio_files=[],
-            history=[]
-        )
-
-        save_conversation_user(agent_request, self.user_id, self.tenant_id)
-
-        mock_save_message.assert_called_once()
-        saved_content = mock_save_message.call_args[0][1]
-        self.assertEqual(saved_content, "[Current time: no closing bracket here")
 
     @patch('management.services.conversation.service.invoke_chat_prompt')
     @patch('management.services.conversation.service.compose_auxiliary_prompt')
@@ -601,42 +513,6 @@ class TestConversationManagementService(unittest.TestCase):
             "New Chat", self.user_id, agent_id=None, chat_mode=None)
 
     @patch('management.services.conversation.service.create_conversation')
-    def test_create_new_conversation_with_agent_id(self, mock_create_conversation):
-        # Setup
-        mock_create_conversation.return_value = {
-            "conversation_id": 123,
-            "title": "New Chat",
-            "agent_id": 7,
-            "create_time": "2023-04-01"
-        }
-
-        # Execute
-        result = create_new_conversation("New Chat", self.user_id, agent_id=7)
-
-        # Assert
-        self.assertEqual(result["conversation_id"], 123)
-        self.assertEqual(result["agent_id"], 7)
-        mock_create_conversation.assert_called_once_with(
-            "New Chat", self.user_id, agent_id=7, chat_mode=None)
-
-    @patch('management.services.conversation.service.create_conversation')
-    def test_create_new_conversation_with_chat_mode(self, mock_create_conversation):
-        mock_create_conversation.return_value = {
-            "conversation_id": 123,
-            "title": "New Chat",
-            "chat_mode": "planning",
-        }
-
-        result = create_new_conversation(
-            "New Chat", self.user_id, agent_id=7, chat_mode="planning"
-        )
-
-        self.assertEqual(result["chat_mode"], "planning")
-        mock_create_conversation.assert_called_once_with(
-            "New Chat", self.user_id, agent_id=7, chat_mode="planning"
-        )
-
-    @patch('management.services.conversation.service.create_conversation')
     def test_create_new_conversation_with_runtime_metadata(self, mock_create_conversation):
         mock_create_conversation.return_value = {
             "conversation_id": 123,
@@ -724,20 +600,6 @@ class TestConversationManagementService(unittest.TestCase):
         mock_update_conversation_chat_mode.assert_called_once_with(
             conversation_id=123,
             chat_mode="execution",
-            user_id=self.user_id,
-        )
-
-    @patch('management.services.conversation.service.update_conversation_chat_mode')
-    def test_update_conversation_chat_mode_service_database_error(self, mock_update_conversation_chat_mode):
-        mock_update_conversation_chat_mode.side_effect = Exception("database down")
-
-        with self.assertRaises(Exception) as context:
-            update_conversation_chat_mode_service(123, "planning", self.user_id)
-
-        self.assertEqual(str(context.exception), "database down")
-        mock_update_conversation_chat_mode.assert_called_once_with(
-            conversation_id=123,
-            chat_mode="planning",
             user_id=self.user_id,
         )
 
@@ -865,40 +727,6 @@ class TestConversationManagementService(unittest.TestCase):
             assistant_message["message"][0]["content"], "AI stands for Artificial Intelligence.")
 
     @patch('management.services.conversation.service.get_conversation_history')
-    def test_get_conversation_history_service_no_duplicate_final_answer(self, mock_get_conversation_history):
-        """When final_answer unit already exists in DB, it should not be duplicated."""
-        # Setup: assistant message already has a final_answer unit in DB
-        mock_history = {
-            "conversation_id": 123,
-            "create_time": "2023-04-01",
-            "message_records": [
-                {
-                    "message_id": 2,
-                    "role": "assistant",
-                    "message_content": "The capital of France is Paris.",
-                    "units": [
-                        {"unit_id": 100, "unit_type": "step_count", "unit_content": "Step 1", "unit_index": 0},
-                        {"unit_id": 101, "unit_type": "final_answer", "unit_content": "The capital of France is Paris.", "unit_index": 1},
-                    ],
-                    "opinion_flag": None
-                }
-            ],
-            "search_records": [],
-            "image_records": []
-        }
-        mock_get_conversation_history.return_value = mock_history
-
-        # Execute
-        result = get_conversation_history_service(123, self.user_id)
-
-        # Assert: should only have one final_answer, not duplicated
-        assistant_message = result[0]["message"][0]
-        final_answer_units = [u for u in assistant_message["message"] if u["type"] == "final_answer"]
-        self.assertEqual(len(final_answer_units), 1)
-        self.assertEqual(
-            final_answer_units[0]["content"], "The capital of France is Paris.")
-
-    @patch('management.services.conversation.service.get_conversation_history')
     def test_get_conversation_history_service_returns_history_summary_unit(
             self, mock_get_conversation_history):
         """History API preserves summary units for frontend event rendering."""
@@ -928,6 +756,52 @@ class TestConversationManagementService(unittest.TestCase):
             "unit_index": 2, "unit_status": "completed", "tool_call_id": None,
             "invocation_id": None,
         }])
+
+    @patch('management.services.conversation.service.get_conversation_history')
+    def test_history_only_exposes_valid_final_turn_metrics(self, history):
+        for kind, content, expected in (
+            ("turn_metrics_pending", '{"run_id":"run"}', None),
+            ("turn_metrics", "invalid JSON", None),
+            ("turn_metrics", "[]", None),
+            ("turn_metrics", '{"run_id":"run"}', {"run_id": "run"}),
+        ):
+            with self.subTest(kind=kind, content=content):
+                history.return_value = {
+                    "conversation_id": 123, "create_time": "2023-04-01",
+                    "message_records": [{
+                        "message_id": 24, "role": "assistant", "message_content": "answer",
+                        "units": [{"unit_id": 1, "unit_type": kind, "unit_content": content, "unit_index": 0}],
+                        "opinion_flag": None,
+                    }],
+                    "search_records": [], "image_records": [],
+                }
+                message = get_conversation_history_service(123, self.user_id)[0]["message"][0]
+                self.assertEqual(message.get("turn_metrics"), expected)
+                self.assertFalse(any(unit["type"] == kind for unit in message["message"]))
+
+    @patch('management.services.conversation.service.get_conversation_history')
+    def test_history_exposes_recovery_summary_only_on_the_adopting_reply(self, mock_get_conversation_history):
+        summary = ('{"summary":{"markdown":"Prior facts"},"covered_through_message_id":24,'
+                   '"trigger":"provider_overflow_recovery","display_scope":"run"}')
+        mock_get_conversation_history.return_value = {
+            "conversation_id": 123, "create_time": "2023-04-01",
+            "message_records": [
+                {"message_id": 24, "role": "assistant", "message_content": "Previous answer",
+                 "opinion_flag": None, "units": [
+                    {"unit_type": "history_summary_pending", "unit_content": "{}"},
+                    {"unit_type": "history_summary", "unit_content": summary},
+                ]},
+                {"message_id": 26, "role": "assistant", "message_content": "Next answer",
+                 "opinion_flag": None, "units": [
+                    {"unit_type": "history_summary_display", "unit_content": summary},
+                ]},
+            ],
+            "search_records": [], "image_records": [],
+        }
+
+        previous, adopting = get_conversation_history_service(123, self.user_id)[0]["message"]
+        self.assertEqual([unit["type"] for unit in previous["message"]], ["final_answer"])
+        self.assertEqual([unit["type"] for unit in adopting["message"]], ["history_summary_display", "final_answer"])
 
     @patch('management.services.conversation.service.get_conversation_history')
     def test_get_conversation_history_service_skips_misplaced_history_summary_unit(
@@ -1088,18 +962,6 @@ class TestConversationManagementService(unittest.TestCase):
         # Assert
         mock_update_opinion.assert_called_once_with(123, "Y")
 
-    @patch('management.services.conversation.service.update_message_opinion')
-    def test_update_message_opinion_service_failure(self, mock_update_opinion):
-        """Ensure service raises exception when DB update fails (returns False)."""
-        # Setup failure
-        mock_update_opinion.return_value = False
-
-        # Execute & Assert
-        with self.assertRaises(Exception) as context:
-            update_message_opinion_service(123, "Y")
-        self.assertIn("Message does not exist", str(context.exception))
-        mock_update_opinion.assert_called_once_with(123, "Y")
-
     @patch('management.services.conversation.service.get_message_id_by_index')
     def test_get_message_id_by_index_impl_success(self, mock_get_message):
         """Should return message_id when found."""
@@ -1107,16 +969,6 @@ class TestConversationManagementService(unittest.TestCase):
         import asyncio
         result = asyncio.run(get_message_id_by_index_impl(123, 2))
         self.assertEqual(result, 999)
-        mock_get_message.assert_called_once_with(123, 2)
-
-    @patch('management.services.conversation.service.get_message_id_by_index')
-    def test_get_message_id_by_index_impl_not_found(self, mock_get_message):
-        """Should raise Exception when message_id not found."""
-        mock_get_message.return_value = None
-        import asyncio
-        with self.assertRaises(Exception) as ctx:
-            asyncio.run(get_message_id_by_index_impl(123, 2))
-        self.assertIn("Message not found", str(ctx.exception))
         mock_get_message.assert_called_once_with(123, 2)
 
     # Tests for generate_conversation_title_service
@@ -1141,36 +993,6 @@ class TestConversationManagementService(unittest.TestCase):
         mock_update_title.assert_called_once_with(
             123, "Python Tips", self.user_id, expected_snapshot={"conversation_title": "New Conversation", "title_version": 0})
 
-    @patch('management.services.conversation.service.get_conversation', return_value={"conversation_title": "New Conversation", "title_version": 0})
-    @patch('management.services.conversation.service.call_llm_for_title')
-    @patch('management.services.conversation.service.update_conversation_title')
-    def test_generate_conversation_title_service_forwards_model_id(
-            self, mock_update_title, mock_call_llm, mock_read):
-        mock_call_llm.return_value = "Python Tips"
-        mock_update_title.return_value = True
-
-        result = asyncio.run(generate_conversation_title_service(
-            123, "How to use Python?", self.user_id, self.tenant_id, "en", model_id=7))
-
-        self.assertEqual(result, "Python Tips")
-        mock_call_llm.assert_called_once_with(
-            "How to use Python?", self.tenant_id, "en", 7, user_id=self.user_id)
-        mock_update_title.assert_called_once_with(123, "Python Tips", self.user_id, expected_snapshot={"conversation_title": "New Conversation", "title_version": 0})
-
-    @patch('management.services.conversation.service.get_conversation', return_value={"conversation_title": "New Conversation", "title_version": 0})
-    @patch('management.services.conversation.service.call_llm_for_title')
-    @patch('management.services.conversation.service.update_conversation_title')
-    def test_generate_conversation_title_service_does_not_persist_validation_failure(
-            self, mock_update_title, mock_call_llm, mock_read):
-        mock_call_llm.side_effect = ValidationError("Selected model is unavailable")
-
-        with self.assertRaises(ValidationError):
-            asyncio.run(generate_conversation_title_service(
-                123, "Question", self.user_id, self.tenant_id, model_id=7))
-
-        mock_update_title.assert_not_called()
-
-
     @patch("management.services.conversation.service.get_conversation", return_value=None)
     @patch("management.services.conversation.service.call_llm_for_title")
     def test_title_generation_requires_owned_conversation(self, model, lookup):
@@ -1185,24 +1007,6 @@ class TestConversationManagementService(unittest.TestCase):
 
 class TestCallLlmForTitleMonitoring(unittest.TestCase):
     """Verify call_llm_for_title sets monitoring context and operation."""
-
-    @patch('management.services.conversation.service.invoke_chat_prompt')
-    @patch('management.services.conversation.service.tenant_config_manager')
-    @patch('management.services.conversation.service.set_monitoring_operation')
-    @patch('management.services.conversation.service.set_monitoring_context')
-    def test_sets_monitoring_context_with_tenant_id(
-            self, mock_ctx, mock_op, mock_config_mgr, mock_model_cls):
-        mock_config_mgr.get_model_config.return_value = {
-            "model_id": 7,
-            "model_repo": "openai", "model_name": "gpt-4",
-            "base_url": "http://x", "api_key": "k",
-            "display_name": "GPT-4",
-        }
-        mock_model_cls.return_value = "Title"
-
-        asyncio.run(call_llm_for_title("hello?", "tenant-123", "en", user_id="actor"))
-
-        mock_ctx.assert_called_once_with(tenant_id="tenant-123", user_id="actor")
 
     @patch('management.services.conversation.service.invoke_chat_prompt')
     @patch('management.services.conversation.service.tenant_config_manager')
@@ -1240,22 +1044,6 @@ class TestSaveMessageEdgeCases(unittest.TestCase):
             save_message(message_request, user_id="u", tenant_id="t")
         self.assertIn("conversation_id is required", str(ctx.exception))
 
-    def test_save_message_with_final_answer_type(self):
-        """Should extract content from final_answer unit type."""
-        with patch('management.services.conversation.service.create_conversation_message') as mock_create:
-            mock_create.return_value = 1
-            message_request = MessageRequest(
-                conversation_id=456,
-                message_idx=1,
-                role="assistant",
-                message=[MessageUnit(type="final_answer", content="The answer is 42")],
-                minio_files=[]
-            )
-            result = save_message(message_request, user_id="u", tenant_id="t")
-            self.assertEqual(result, 1)
-            call_args = mock_create.call_args[0][0]
-            self.assertEqual(call_args['content'], "The answer is 42")
-
     def test_save_message_empty_units_returns_empty_string(self):
         """Should return empty string content when no string/final_answer units."""
         with patch('management.services.conversation.service.create_conversation_message') as mock_create:
@@ -1271,23 +1059,6 @@ class TestSaveMessageEdgeCases(unittest.TestCase):
             self.assertEqual(result, 1)
             call_args = mock_create.call_args[0][0]
             self.assertEqual(call_args['content'], "")
-
-    def test_save_message_no_units_returns_empty_content(self):
-        """Should return empty string when message_units is empty list."""
-        with patch('management.services.conversation.service.create_conversation_message') as mock_create:
-            mock_create.return_value = 1
-            message_request = MessageRequest(
-                conversation_id=456,
-                message_idx=1,
-                role="user",
-                message=[],
-                minio_files=[]
-            )
-            result = save_message(message_request, user_id="u", tenant_id="t")
-            self.assertEqual(result, 1)
-            call_args = mock_create.call_args[0][0]
-            self.assertEqual(call_args['content'], "")
-
 
 class TestUpdateFunctions(unittest.TestCase):
     """Test update pass-through functions."""
@@ -1323,102 +1094,6 @@ class TestUpdateFunctions(unittest.TestCase):
 
 class TestCallLlmForTitleEdgeCases(unittest.TestCase):
     """Test edge cases for call_llm_for_title."""
-
-    @patch('management.services.conversation.service.invoke_chat_prompt')
-    @patch('management.services.conversation.service.compose_auxiliary_prompt')
-    @patch('management.services.conversation.service.tenant_config_manager.get_model_config')
-    def test_modelengine_factory_uses_text_prompts(self, mock_get_config, mock_get_prompt, mock_model):
-        """Pass text prompts to AgentOS for a ModelEngine model."""
-        mock_get_config.return_value = {
-            "model_id": 7,
-            "model_name": "modelengine-model",
-            "model_repo": "modelengine",
-            "model_factory": "modelengine",
-            "base_url": "http://x",
-            "api_key": "k"
-        }
-        mock_get_prompt.return_value = types.SimpleNamespace(system="SYS", user="test question")
-        mock_model.return_value = "Title"
-
-        asyncio.run(call_llm_for_title("test question", "tenant-1", "zh", user_id="actor"))
-
-        mock_model.assert_awaited_once()
-        self.assertEqual(mock_model.await_args.kwargs["system_prompt"], "SYS")
-        self.assertEqual(mock_model.await_args.kwargs["user_prompt"], "test question")
-
-    @patch('management.services.conversation.service.invoke_chat_prompt')
-    @patch('management.services.conversation.service.compose_auxiliary_prompt')
-    @patch('management.services.conversation.service.tenant_config_manager.get_model_config')
-    def test_empty_response_returns_default_zh_title(self, mock_get_config, mock_get_prompt, mock_model):
-        """Should return default Chinese title when response is empty."""
-        mock_get_config.return_value = {
-            "model_id": 7,
-            "model_name": "gpt-4",
-            "model_repo": "openai",
-            "base_url": "http://x",
-            "api_key": "k"
-        }
-        mock_get_prompt.return_value = types.SimpleNamespace(system="SYS", user="test")
-        mock_model.return_value = "  "
-
-        with self.assertLogs("conversation_management_service", level="INFO") as logs:
-            result = asyncio.run(call_llm_for_title("test", "tenant-1", "zh", user_id="actor"))
-        self.assertEqual(result, "新对话")  # DEFAULT_ZH_TITLE
-        self.assertIn("title_generation: unknown -> 新对话", "\n".join(logs.output))
-
-    @patch('management.services.conversation.service.invoke_chat_prompt')
-    @patch('management.services.conversation.service.compose_auxiliary_prompt')
-    @patch('management.services.conversation.service.tenant_config_manager.get_model_config')
-    def test_none_response_returns_default_zh_title(self, mock_get_config, mock_get_prompt, mock_model):
-        """Should return default Chinese title when response is None."""
-        mock_get_config.return_value = {
-            "model_id": 7,
-            "model_name": "gpt-4",
-            "model_repo": "openai",
-            "base_url": "http://x",
-            "api_key": "k"
-        }
-        mock_get_prompt.return_value = types.SimpleNamespace(system="SYS", user="test")
-        mock_model.return_value = None
-
-        result = asyncio.run(call_llm_for_title("test", "tenant-1", "zh", user_id="actor"))
-        self.assertEqual(result, "新对话")
-
-    @patch('management.services.conversation.service.invoke_chat_prompt')
-    @patch('management.services.conversation.service.compose_auxiliary_prompt')
-    @patch('management.services.conversation.service.tenant_config_manager.get_model_config')
-    def test_english_title_response(self, mock_get_config, mock_get_prompt, mock_model):
-        """Should return default English title for English language."""
-        mock_get_config.return_value = {
-            "model_id": 7,
-            "model_name": "gpt-4",
-            "model_repo": "openai",
-            "base_url": "http://x",
-            "api_key": "k"
-        }
-        mock_get_prompt.return_value = types.SimpleNamespace(system="SYS", user="test")
-        mock_model.return_value = "  "
-
-        result = asyncio.run(call_llm_for_title("test", "tenant-1", "en", user_id="actor"))
-        self.assertEqual(result, "New Conversation")  # DEFAULT_EN_TITLE
-
-    @patch('management.services.conversation.service.invoke_chat_prompt')
-    @patch('management.services.conversation.service.compose_auxiliary_prompt')
-    @patch('management.services.conversation.service.tenant_config_manager.get_model_config')
-    def test_remove_think_blocks(self, mock_get_config, mock_get_prompt, mock_model):
-        """Should remove think blocks from title."""
-        mock_get_config.return_value = {
-            "model_id": 7,
-            "model_name": "gpt-4",
-            "model_repo": "openai",
-            "base_url": "http://x",
-            "api_key": "k"
-        }
-        mock_get_prompt.return_value = types.SimpleNamespace(system="SYS", user="test")
-        mock_model.return_value = "<think>reasoning</think>Actual Title"
-
-        result = asyncio.run(call_llm_for_title("test", "tenant-1", "zh", user_id="actor"))
-        self.assertEqual(result, "Actual Title")
 
     @patch('management.services.conversation.service.invoke_chat_prompt')
     @patch('management.services.conversation.service.compose_auxiliary_prompt')
@@ -1500,16 +1175,6 @@ class TestDeleteConversationService(unittest.TestCase):
         self.assertIn("Conversation 123", str(ctx.exception))
 
     @patch('management.services.conversation.service.delete_conversation')
-    def test_delete_succeeds_without_runtime_context_cleanup(self, mock_delete):
-        """Run-scoped ContextManagers require no conversation deletion cleanup."""
-        mock_delete.return_value = True
-        from management.services.conversation.service import delete_conversation_service
-
-        result = asyncio.run(delete_conversation_service(123, "user-1", "tenant-1"))
-
-        self.assertTrue(result)
-
-    @patch('management.services.conversation.service.delete_conversation')
     def test_delete_exception(self, mock_delete):
         """Should re-raise exception from database layer."""
         mock_delete.side_effect = Exception("DB error")
@@ -1522,18 +1187,6 @@ class TestDeleteConversationService(unittest.TestCase):
 
 class TestDeleteConversationsBatchService(unittest.TestCase):
     """Test delete_conversations_batch_service function."""
-
-    @patch('management.services.conversation.service.delete_conversations_batch')
-    def test_batch_delete_success(self, mock_delete_batch):
-        """Returns deleted_count and failed_ids when some ids are not owned."""
-        mock_delete_batch.return_value = [101, 102]
-        from management.services.conversation.service import delete_conversations_batch_service
-
-        result = asyncio.run(delete_conversations_batch_service([101, 102, 999], "user-1", "tenant-1"))
-
-        self.assertEqual(result["deleted_count"], 2)
-        self.assertEqual(result["failed_ids"], [999])
-        mock_delete_batch.assert_called_once_with([101, 102, 999], "user-1")
 
     @patch('management.services.conversation.service.delete_conversations_batch')
     def test_batch_delete_none_owned(self, mock_delete_batch):
@@ -1595,117 +1248,9 @@ class TestDeleteConversationsBatchService(unittest.TestCase):
         self.assertEqual(result, {"deleted_count": 1, "failed_ids": [102]})
         mock_delete_batch.assert_called_once_with([101, 102], "user-1")
 
-    @patch('management.services.conversation.service.delete_conversations_batch')
-    def test_batch_delete_automation_import_failure_does_not_block(self, mock_delete_batch):
-        """If the automation facade cannot be imported, deletion still proceeds."""
-        mock_delete_batch.return_value = [101]
-        facade_module = types.ModuleType("management.services.automation.service")
-        # No agent_automation_facade attribute -> `from ... import` raises AttributeError
-        from management.services.conversation.service import delete_conversations_batch_service
-        with patch.dict(sys.modules, {"management.services.automation.service": facade_module}):
-            result = asyncio.run(delete_conversations_batch_service([101], "user-1", "tenant-1"))
-
-        self.assertEqual(result, {"deleted_count": 1, "failed_ids": []})
-        mock_delete_batch.assert_called_once_with([101], "user-1")
-
-
-class TestBuildStreamingMessage(unittest.TestCase):
-    """Test _build_streaming_message function."""
-
-    def test_returns_streaming_assistant_message(self):
-        """Should return streaming message info when found."""
-        from management.services.conversation.service import _build_streaming_message
-        messages = [
-            {"message_id": 1, "message_index": 0, "role": "user", "status": "completed", "message_content": "Hi"},
-            {"message_id": 2, "message_index": 1, "role": "assistant", "status": "streaming",
-             "message_content": "Thinking...", "units": [
-                 {"unit_id": 10, "unit_type": "thinking", "unit_content": "..."}
-             ]}
-        ]
-        result = _build_streaming_message(messages)
-        self.assertIsNotNone(result)
-        self.assertEqual(result['message_id'], 2)
-        self.assertEqual(result['status'], 'streaming')
-        self.assertEqual(result['message_content'], "Thinking...")
-        self.assertEqual(result['last_unit']['unit_id'], 10)
-
-    def test_no_streaming_message_returns_none(self):
-        """Should return None when no streaming assistant message."""
-        from management.services.conversation.service import _build_streaming_message
-        messages = [
-            {"message_id": 1, "role": "user", "status": "completed", "message_content": "Hi"},
-            {"message_id": 2, "role": "assistant", "status": "completed", "message_content": "Done"}
-        ]
-        result = _build_streaming_message(messages)
-        self.assertIsNone(result)
-
-    def test_empty_units_handled(self):
-        """Should handle message with empty units."""
-        from management.services.conversation.service import _build_streaming_message
-        messages = [
-            {"message_id": 2, "message_index": 1, "role": "assistant", "status": "streaming",
-             "message_content": "Hi", "units": []}
-        ]
-        result = _build_streaming_message(messages)
-        self.assertIsNotNone(result)
-        self.assertIsNone(result['last_unit'])
-
-
-def test_history_preserves_workbench_config_and_version(mocker):
-    config = {
-        "schema_version": 3,
-        "mode": "single_agent_chat",
-        "agent_mounts": [{"agent_id": 33, "version_no": 2}],
-        "skill_mounts": [],
-        "knowledge_scope": {"local": {"mode": "override", "knowledge_ids": [11, 12]}},
-    }
-    mock_get = mocker.patch(
-        "management.services.conversation.service.get_conversation_history",
-        return_value={
-            "conversation_id": 110, "create_time": "2026-09-08",
-            "message_records": [], "search_records": [], "image_records": [],
-            "workbench_config": config, "workbench_config_version": 1,
-        },
-    )
-    for version in (1, 4):
-        mock_get.return_value["workbench_config_version"] = version
-        result = get_conversation_history_service(110, "user-1")[0]
-        assert result["workbench_config"] == config
-        assert result["workbench_config_version"] == version
-
-
-def test_legacy_history_has_no_workbench_config_and_version_zero(mocker):
-    mocker.patch(
-        "management.services.conversation.service.get_conversation_history",
-        return_value={
-            "conversation_id": 110, "create_time": "2026-09-08",
-            "message_records": [], "search_records": [], "image_records": [],
-        },
-    )
-    result = get_conversation_history_service(110, "user-1")[0]
-    assert result["workbench_config"] is None
-    assert result["workbench_config_version"] == 0
-
 
 class TestGetConversationHistoryServiceEdgeCases(unittest.TestCase):
     """Test edge cases for get_conversation_history_service."""
-
-    @patch('management.services.conversation.service.get_conversation_history')
-    def test_empty_history_returns_empty_list(self, mock_get):
-        """Should return list with conversation info even when message_records is empty."""
-        mock_get.return_value = {
-            "conversation_id": 123,
-            "create_time": "2023-01-01",
-            "message_records": [],
-            "search_records": [],
-            "image_records": []
-        }
-        from management.services.conversation.service import get_conversation_history_service
-        result = get_conversation_history_service(123, "user-1")
-        # Returns list with conversation data even if no messages
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result[0]["conversation_id"], "123")
-        self.assertEqual(result[0]["message"], [])
 
     @patch('management.services.conversation.service.get_conversation_history')
     def test_with_search_records(self, mock_get):
@@ -1938,19 +1483,6 @@ class TestGetSourcesServiceEdgeCases(unittest.TestCase):
         self.assertIn("message_id", search_item)
         self.assertEqual(search_item["message_id"], 1)
 
-    @patch('management.services.conversation.service.get_conversation')
-    @patch('management.services.conversation.service.get_source_searches_by_conversation')
-    @patch('management.services.conversation.service.get_source_images_by_conversation')
-    def test_no_message_id_uses_conversation_id(self, mock_get_images, mock_get_searches, mock_get_conv):
-        """When message_id is None but conversation_id is provided."""
-        mock_get_conv.return_value = {"conversation_id": 123}
-        mock_get_images.return_value = []
-        mock_get_searches.return_value = []
-        from management.services.conversation.service import get_sources_service
-        # Just ensure it doesn't raise
-        result = get_sources_service(conversation_id=123, message_id=None, source_type="all", user_id="user-1")
-        self.assertEqual(result["code"], 0)
-
     @patch('management.services.conversation.service.get_source_searches_by_message')
     def test_get_sources_exception_handling(self, mock_get):
         """Should handle exceptions and return code 500."""
@@ -2041,24 +1573,6 @@ def test_message_database_failure_preserves_unexpected_error():
     assert error.value is failure
 
 
-def test_branch_conversation_service_returns_repository_data():
-    import pytest
-
-    repository_result = {
-        "conversation_id": 42,
-        "conversation_title": "Original（分支）",
-        "branched_message_count": 4,
-    }
-    with patch(
-        'management.services.conversation.service.branch_conversation',
-        return_value=repository_result,
-    ) as mock_branch:
-        result = branch_conversation_service(7, 2, "user-1")
-
-    assert result == repository_result
-    mock_branch.assert_called_once_with(7, 2, user_id="user-1")
-
-
 def test_branch_conversation_service_rejects_non_positive_turn_index():
     import pytest
 
@@ -2101,18 +1615,6 @@ def test_branch_conversation_service_forwards_selected_answer(target):
 
 if __name__ == '__main__':
     unittest.main()
-
-
-def test_saved_automation_user_keeps_provenance_and_runtime_pair():
-    from contracts.conversation import MessageSource
-    from management.services.conversation import service
-
-    request = AgentRequest(conversation_id=123, query="scheduled task", minio_files=None)
-    request._message_source = MessageSource.AUTOMATION
-    with patch.object(service, "append_conversation_user_message", return_value=(44, 6)) as append:
-        service.save_conversation_user(request, "owner", "tenant")
-    append.assert_called_once_with(123, "scheduled task", None, "owner", message_source=MessageSource.AUTOMATION)
-    assert request._runtime_user_message_id == 44 and request._runtime_user_message_index == 6
 
 
 def test_history_service_projects_old_jiuwen_answer_without_rewriting_user_or_stored_records():

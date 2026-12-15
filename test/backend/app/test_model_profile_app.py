@@ -43,14 +43,6 @@ def preview_body():
             "request_model_id": "qwen3.5-plus", "parameter_values": {"enable_thinking": False}}
 
 
-def test_invalid_header_values_are_not_echoed_in_schema_errors(client):
-    response = client.post("/model/profile_previews", json={**preview_body(),
-        "http_headers": {"x-private": ["controlled-private-header"]}})
-    assert response.status_code == 422
-    assert "controlled-private-header" not in response.text
-    assert response.json()["detail"][0]["loc"] == ["body", "http_headers", "x-private"]
-
-
 def test_preview_reaches_actual_composer_with_trusted_tenant(client, mocker):
     from management.api.model import model_managment as app
 

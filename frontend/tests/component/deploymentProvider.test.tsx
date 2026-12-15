@@ -33,20 +33,29 @@ function setAuthenticated(isAuthenticated: boolean, isAuthChecking = false) {
   } as ReturnType<typeof useAuthenticationContext>);
 }
 
-function deploymentResponse() {
+function deploymentResponse(overrides: Record<string, unknown> = {}) {
   return Response.json({
     app_version: "v-test",
     deployment_version: "full",
     enable_agent_workbench: true,
+    ...overrides,
   });
 }
 
 function DeploymentStatus() {
-  const { isDeploymentReady, appVersion, enableAgentWorkbench } =
-    useDeployment();
+  const {
+    isDeploymentReady,
+    appVersion,
+    enableAgentWorkbench,
+    enableInvitation,
+    invitationState,
+    hideHomePage,
+  } = useDeployment();
   return (
     <div role="status">
-      {isDeploymentReady ? `${appVersion} ${enableAgentWorkbench}` : "Loading"}
+      {isDeploymentReady
+        ? `${appVersion} ${enableAgentWorkbench} ${enableInvitation} ${invitationState} ${hideHomePage}`
+        : "Loading"}
     </div>
   );
 }
@@ -65,7 +74,7 @@ describe("deployment configuration authentication", () => {
     setAuthenticated(false);
   });
 
-  it("renders guest defaults and fetches only after login", async () => {
+  it("keeps guest registration hidden until the config arrives, then enables on a legacy response", async () => {
     setAuthenticated(false, true);
     request.mockResolvedValue(deploymentResponse());
     const { rerender } = render(<App />);
@@ -76,29 +85,66 @@ describe("deployment configuration authentication", () => {
     setAuthenticated(false);
     rerender(<App />);
 
-    expect(request).not.toHaveBeenCalled();
+    // Guests are released with defaults immediately; registration entries
+    // stay hidden ("unknown") while the pre-login fetch is in flight.
     expect(screen.getByRole("status")).toHaveTextContent(
-      `${APP_VERSION} false`
+      `${APP_VERSION} false false unknown false`
     );
-
-    setAuthenticated(true);
-    rerender(<App />);
-
-    expect(screen.getByRole("status")).toHaveTextContent("Loading");
-    expect(await screen.findByText("v-test true")).toBeVisible();
     expect(request).toHaveBeenCalledExactlyOnceWith(
       API_ENDPOINTS.tenantConfig.deploymentVersion,
       { signal: expect.any(AbortSignal) }
     );
+
+    // A successful legacy response without the field keeps invitations
+    // enabled (compatibility with backends that predate the flag).
+    expect(
+      await screen.findByText("v-test false true enabled false")
+    ).toBeVisible();
+
+    setAuthenticated(true);
+    rerender(<App />);
+    expect(
+      await screen.findByText("v-test true true enabled false")
+    ).toBeVisible();
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
-  it("releases startup with defaults if the request fails for a restored session", async () => {
+  it("exposes the deployed version to guests while keeping guest home defaults", async () => {
+    setAuthenticated(false);
+    request.mockResolvedValue(
+      deploymentResponse({
+        hide_home_page: true,
+        enable_agent_workbench: true,
+        app_version: "v-backend",
+        enable_invitation: true,
+      })
+    );
+    render(<App />);
+
+    expect(
+      await screen.findByText("v-backend false true enabled false")
+    ).toBeVisible();
+  });
+
+  it("exposes the disabled state when the deployment turns invitations off", async () => {
+    setAuthenticated(false);
+    request.mockResolvedValue(deploymentResponse({ enable_invitation: false }));
+    render(<App />);
+
+    expect(
+      await screen.findByText("v-test false false disabled false")
+    ).toBeVisible();
+  });
+
+  it("keeps invitations unknown when the request fails for a restored session", async () => {
     setAuthenticated(true);
     request.mockRejectedValue(new Error("Deployment config unavailable"));
     render(<App />);
 
     expect(screen.getByRole("status")).toHaveTextContent("Loading");
-    expect(await screen.findByText(`${APP_VERSION} false`)).toBeVisible();
+    expect(
+      await screen.findByText(`${APP_VERSION} false false unknown false`)
+    ).toBeVisible();
     expect(request).toHaveBeenCalledTimes(1);
   });
 
@@ -113,33 +159,40 @@ describe("deployment configuration authentication", () => {
     setAuthenticated(true);
     rerender(<App />);
 
-    expect(await screen.findByText("v-test true")).toBeVisible();
+    expect(
+      await screen.findByText("v-test true true enabled false")
+    ).toBeVisible();
     expect(request).toHaveBeenCalledTimes(1);
   });
 
-  it("discards an in-flight response after logout and reloads after relogin", async () => {
+  it("aborts an in-flight response across logout and refetches as a guest", async () => {
     setAuthenticated(true);
     let completeRequest!: (response: Response) => void;
     request.mockImplementationOnce(
       () => new Promise((resolve) => (completeRequest = resolve))
     );
+    request.mockResolvedValueOnce(deploymentResponse());
     const { rerender } = render(<App />);
     const signal = request.mock.calls[0][1]?.signal;
 
     setAuthenticated(false);
     rerender(<App />);
     expect(signal?.aborted).toBe(true);
-    await act(async () => completeRequest(deploymentResponse()));
-    expect(screen.getByRole("status")).toHaveTextContent(
-      `${APP_VERSION} false`
+    // Logout re-runs the fetch as a guest so pre-login pages stay current.
+    expect(request).toHaveBeenCalledTimes(2);
+    await act(async () =>
+      completeRequest(deploymentResponse({ app_version: "v-stale" }))
     );
-    expect(request).toHaveBeenCalledTimes(1);
+    // The aborted response is discarded; the guest fetch result is used.
+    expect(
+      await screen.findByText("v-test false true enabled false")
+    ).toBeVisible();
 
-    request.mockResolvedValueOnce(deploymentResponse());
     setAuthenticated(true);
     rerender(<App />);
-    expect(screen.getByRole("status")).toHaveTextContent("Loading");
-    expect(await screen.findByText("v-test true")).toBeVisible();
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(
+      await screen.findByText("v-test true true enabled false")
+    ).toBeVisible();
+    expect(request).toHaveBeenCalledTimes(3);
   });
 });

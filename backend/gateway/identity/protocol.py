@@ -58,22 +58,29 @@ def _binding(method, path, query):
     return hashlib.sha256(method.encode() + b"\n" + canonical_path(path).encode() + b"\n" + query).hexdigest()
 
 
-def sign_identity(identity, audience, method, path, query, *, key=None):
+def sign_identity(identity, audience, method, path, query, *, key=None, public_base_url=None):
     if audience not in {"management", "runtime", "mcp", "ops"}:
         raise IdentityError("Unknown identity audience")
     if identity is None and not is_public_request(method, path):
         raise IdentityError("Identity is required")
-    return _encode("gateway:identity" if identity else "gateway:anonymous", audience,
-                   {"identity": identity, "request": _binding(method, path, query)}, key)
+    claims = {"identity": identity, "request": _binding(method, path, query)}
+    if public_base_url is not None:
+        claims["public_base_url"] = public_base_url
+    return _encode("gateway:identity" if identity else "gateway:anonymous", audience, claims, key)
 
 
 def verify_identity(token, audience, method, path, query, *, key=None):
+    return verify_request_claims(token, audience, method, path, query, key=key).get("identity")
+
+
+def verify_request_claims(token, audience, method, path, query, *, key=None):
+    """Validate the signature, request binding and principal before exposing request metadata."""
     claims = _decode(token, audience, key)
     if claims.get("request") != _binding(method, path, query):
         raise IdentityError("Identity request mismatch")
     identity = claims.get("identity")
     if claims["scope"] == "gateway:anonymous" and identity is None and is_public_request(method, path):
-        return None
+        return claims
     if claims["scope"] != "gateway:identity" or not isinstance(identity, dict):
         raise IdentityError("Invalid identity scope")
     if any(not isinstance(identity.get(field), str) or not identity[field].strip()
@@ -86,7 +93,7 @@ def verify_identity(token, audience, method, path, query, *, key=None):
         expected = "api_key" if path.startswith("/nb/") else "session"
         if identity["kind"] != expected:
             raise IdentityError("Credential policy mismatch")
-    return identity
+    return claims
 
 
 def sign_lookup(body: bytes, *, key=None):

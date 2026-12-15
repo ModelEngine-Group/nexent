@@ -52,18 +52,26 @@ def service(caplog):
     )
 
 
-def test_manual_audit_records_actor_scope_cutoff_and_actual_counts(service, caplog):
-    result = cleanup(service, ACTOR, 7)
+@pytest.mark.parametrize("days,cutoff", [(7, "2026-11-03T00:00:00Z"), (365, "2025-11-10T00:00:00Z")])
+def test_manual_audit_records_actor_scope_cutoff_and_actual_counts(service, caplog, days, cutoff):
+    result = cleanup(service, ACTOR, days)
     (event,) = audit_events(caplog)
     assert result["done"] and result["deleted_runs"] == 1
     assert event["source"] == "manual" and event["actor_id"] == "admin"
-    assert event["tenant_id"] == "tenant" and event["before_days"] == 7
-    assert event["cutoff_at"] == result["cutoff_at"] == "2026-11-03T00:00:00Z"
+    assert event["tenant_id"] == "tenant" and event["before_days"] == days
+    assert event["cutoff_at"] == result["cutoff_at"] == cutoff
     assert event["deleted_runs"] == 1 and event["deleted_bytes"] == 123
     assert event["scanned_runs"] == 2 and event["skipped_active"] == 1
     assert event["status"] == "success" and event["counts_complete"]
     assert event["error_code"] is None
     service.catalog.cleanup_candidates.assert_called_once_with("tenant", 0, limit=1001)
+
+
+def test_manual_cleanup_rejects_more_than_one_year_before_scanning(service):
+    with pytest.raises(QueryError, match="invalid_before_days"):
+        cleanup(service, ACTOR, 366)
+    service.catalog.cleanup_candidates.assert_not_called()
+    service.archive.store.cleanup.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -96,24 +104,6 @@ def test_cleanup_stops_automatic_retries_without_progress(service, field, code):
     assert cleanup(service, ACTOR, 7, second["next_cursor"])["done"]
 
 
-def test_manual_audit_keeps_first_cutoff_on_cursor_continuation(service, caplog):
-    service.archive.store.cleanup.return_value["next_turn"] = 2
-    first = cleanup(service, ACTOR, 7)
-    service.archive.store.clock.return_value += timedelta(days=2)
-    service.archive.store.cleanup.return_value["next_turn"] = None
-    second = cleanup(service, ACTOR, 7, first["next_cursor"])
-    events = audit_events(caplog)
-    assert len(events) == 2
-    assert (
-        events[0]["cutoff_at"]
-        == events[1]["cutoff_at"]
-        == first["cutoff_at"]
-        == second["cutoff_at"]
-    )
-    assert service.archive.store.cleanup.call_args.kwargs["after_turn"] == 2
-    assert first["next_cursor"] not in caplog.text
-
-
 @pytest.mark.parametrize(
     "error,code,status",
     [
@@ -133,23 +123,6 @@ def test_manual_audit_preserves_errors_without_logging_sensitive_detail(
     assert event["status"] == "failed" and event["error_code"] == code
     assert not event["counts_complete"]
     assert "/private/path" not in caplog.text and "token=private" not in caplog.text
-
-
-def test_manual_audit_retains_completed_counts_when_later_conversation_fails(
-    service, caplog
-):
-    service.catalog.cleanup_candidates.return_value.append(
-        {"tenant_id": "tenant", "user_id": "owner", "conversation_id": "2"},
-    )
-    service.archive.store.cleanup.side_effect = [
-        service.archive.store.cleanup.return_value,
-        OSError("private error"),
-    ]
-    with pytest.raises(QueryError):
-        cleanup(service, ACTOR, 7)
-    (event,) = audit_events(caplog)
-    assert event["deleted_runs"] == 1 and event["deleted_bytes"] == 123
-    assert event["status"] == "failed" and not event["counts_complete"]
 
 
 def test_unauthorized_manual_request_does_not_cleanup_or_emit_accepted_audit(

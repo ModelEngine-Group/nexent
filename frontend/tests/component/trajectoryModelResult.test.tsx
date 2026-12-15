@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { App } from "antd";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { TrajectoryNodeDetail } from "@/app/observability/components/TrajectoryNodeDetail";
@@ -98,9 +98,9 @@ it("shows response fields and nested provider choices and copies the original re
   ).toBeVisible();
 });
 
-it("renders merged output only after its final chunk is loaded", async () => {
+it("automatically reads a second chunk when the first contains no response fields", async () => {
   const text = JSON.stringify({ choices: [{ delta: { content: markdown } }] });
-  const first = text.slice(0, 32);
+  const first = text.slice(0, 4);
   content
     .mockResolvedValueOnce({
       text: first,
@@ -122,20 +122,121 @@ it("renders merged output only after its final chunk is loaded", async () => {
     });
   renderNode({ output: body(first, false) });
   const output = section("output");
-  const source = await within(output).findByText(
-    (_, element) =>
-      element?.tagName === "CODE" && !!element.textContent?.includes("content")
-  );
-  expect(
-    within(output).queryByRole("radio", { name: "trajectory.table" })
-  ).toBeNull();
-  fireEvent.wheel(source.closest("pre")!, { deltaY: 1 });
   const table = await within(output).findByRole("table", {
     name: "trajectory.output",
   });
   expect(table).toHaveTextContent("Pen");
   expect(content.mock.calls.map((call) => call[2])).toEqual([0, first.length]);
 });
+
+it.each(["\\n", "\\r\\n"])(
+  "recovers escaped table rows while preserving cell contents and the original response",
+  async (separator) => {
+    const user = userEvent.setup();
+    const text = [
+      "### Inventory",
+      "",
+      "| Item | Count |",
+      "| --- | --- |",
+      "| C:\\notes.txt | literal\\r\\n |",
+      "| `literal\\n` | 2 |",
+    ].join(separator);
+    const source = JSON.stringify(
+      JSON.stringify({ choices: [{ message: { content: text } }] })
+    );
+    renderNode({ output: body(source) });
+    const output = section("output");
+    const choices = within(output).getByRole("table", { name: "choices" });
+    expect(
+      within(choices).getByRole("heading", { name: "Inventory" })
+    ).toBeVisible();
+    const table = within(choices).getByRole("table");
+    const rows = within(table).getAllByRole("row");
+    expect(rows).toHaveLength(3);
+    expect(
+      within(rows[1])
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent)
+    ).toEqual(["C:\\notes.txt", "literal\\r\\n"]);
+    expect(within(rows[2]).getByText("literal\\n").tagName).toBe("CODE");
+    expect(within(rows[2]).getByRole("cell", { name: "2" })).toBeVisible();
+    await user.click(
+      within(output).getByRole("button", { name: "trajectory.copy" })
+    );
+    expect(await navigator.clipboard.readText()).toBe(source);
+    await user.click(
+      within(within(output).getByRole("radiogroup")).getByText(
+        "trajectory.text"
+      )
+    );
+    expect(output.querySelector("pre code")?.textContent).toBe(source);
+  }
+);
+
+it.each([
+  ["Item | Count", "--- | ---", "Pen | 2"],
+  ["| Item | Count", "| --- | ---", "| Pen | 2"],
+  ["Item | Count |", " --- | --- |", "Pen | 2 |"],
+  ["| Item | Count |", "--- | ---", "| Pen | 2 |"],
+])("recovers complete rows with optional GFM outer pipes", (...lines) => {
+  renderNode({ output: body(lines.join("\\n")) });
+  const table = within(section("output")).getByRole("table", {
+    name: "trajectory.output",
+  });
+  const row = within(table).getByRole("row", { name: "Pen 2" });
+  expect(
+    within(row)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent)
+  ).toEqual(["Pen", "2"]);
+});
+
+it("preserves literal escapes in the header and body of a one-column table", () => {
+  const source = [
+    "| C:\\new |",
+    "| :--- |",
+    "| \\n |",
+    "| C:\\notes.txt |",
+    "| before\\n\\nafter |",
+    "",
+    "See C:\\notes.txt",
+  ].join("\\n");
+  renderNode({ output: body(source) });
+  const output = section("output");
+  const table = within(output)
+    .getByRole("columnheader", { name: "C:\\new" })
+    .closest("table")!;
+  expect(
+    within(table)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent)
+  ).toEqual(["\\n", "C:\\notes.txt", "before\\n\\nafter"]);
+  expect(within(output).getByText("See C:\\notes.txt")).toBeVisible();
+});
+
+it.each([
+  [
+    "A literal\\nsequence | outside a table",
+    "A literal\\nsequence | outside a table",
+  ],
+  [
+    "| Label |\\n| Invalid separator |\\n| Value |",
+    "| Label |\\n| Invalid separator |\\n| Value |",
+  ],
+  ["| Label |\\\\n| --- |\\\\n| Value |", "| Label |\\n| --- |\\n| Value |"],
+  [
+    "Name | File\\n--- | ---\\nA | C:\\notes.txt\\nB | value",
+    "Name | File\\n--- | ---\\nA | C:\\notes.txt\\nB | value",
+  ],
+] as const)(
+  "keeps literal escapes without a recoverable table",
+  (value, visible) => {
+    renderNode({ output: body(value) });
+    const output = section("output");
+    expect(within(output).getAllByRole("table")).toHaveLength(1);
+    expect(within(output).getByText(visible)).toBeVisible();
+  }
+);
 
 it("renders stored text parts for model thinking and preserves the raw text view", async () => {
   const user = userEvent.setup();
@@ -212,17 +313,18 @@ it("displays the unavailable state for missing model thinking", () => {
   ).toBeNull();
 });
 
-it.each(["{}", "null", JSON.stringify("x".repeat(128 * 1024 + 1))])(
-  "falls back to JSON when the model response is empty or beyond the preview limit",
-  (raw) => {
-    renderNode({ output: body(raw) });
-    const output = section("output");
-    expect(
-      within(output).queryByRole("radio", { name: "trajectory.table" })
-    ).toBeNull();
-    expect(output.querySelector("pre code")?.textContent).toBe(raw);
-  }
-);
+it.each([
+  ["{}", "tableUnsupportedFormat"],
+  ["null", "tableUnsupportedFormat"],
+])("falls back to JSON when the model response is empty", (raw, reason) => {
+  renderNode({ output: body(raw) });
+  const output = section("output");
+  expect(
+    within(output).queryByRole("radio", { name: "trajectory.table" })
+  ).toBeNull();
+  expect(output.querySelector("pre code")?.textContent).toBe(raw);
+  expect(within(output).getByText("trajectory." + reason)).toBeVisible();
+});
 
 it("does not interpret HTML or fetch Markdown images from a model result", () => {
   const text =

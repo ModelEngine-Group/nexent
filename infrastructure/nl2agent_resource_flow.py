@@ -25,6 +25,8 @@ from contracts.nl2agent_resources import (
     VerificationCheck,
 )
 from infrastructure import nl2agent_semantic_retrieval as semantic
+from infrastructure.nl2agent_catalog import recommendation_catalogs
+from infrastructure.official_email_skill import email_operations_for_requirement
 from infrastructure.redis.nl2agent_retrieval_progress import ProgressPublisher
 from infrastructure.redis.nl2agent_state import (
     ResourceScope,
@@ -50,6 +52,23 @@ class ResourceSources:
         [ResourceScope, list[ResourceCandidate], list[str], list[dict], dict[str, dict]],
         Awaitable[RecommendResourcesOutput],
     ]
+    bound_refs: Callable[[ResourceScope], Awaitable[set[str]]] | None = None
+
+
+async def _current_recommendations(scope, sources, *, installed=None, include_installable=True):
+    if installed is None and include_installable:
+        installed, installable = await asyncio.gather(sources.installed(scope), sources.installable(scope))
+    else:
+        if installed is None:
+            installed = await sources.installed(scope)
+        installable = await sources.installable(scope) if include_installable else []
+    ready = set()
+    if sources.bound_refs is not None and (
+        any(item.get("paired_tool_ref") for item in installed)
+        or any(item.get("declared_tool_name") for item in installable)
+    ):
+        ready = await sources.bound_refs(scope)
+    return recommendation_catalogs(installed, installable, ready_refs=ready)
 
 
 class VerificationBatchRetry(ResourceStateError):
@@ -108,15 +127,29 @@ def apply_requirement_edits(state: ResourceState, edits: list[RequirementEdit]) 
             "pending_links": {}, "batch": None}
 
 
-def _candidate(resource: dict, score: float) -> dict:
+def _candidate(resource: dict, score: float | None) -> dict:
     return {
         "candidate_ref": resource["candidate_ref"],
         "resource_type": resource["resource_type"],
         "source": resource["source"],
         "name": resource["name"],
         "description": resource["description"],
-        "retrieval_score": round(max(0.0, min(1.0, score)), 4),
+        **({"user_confirmed": True} if score is None else {"retrieval_score": round(max(0.0, min(1.0, score)), 4)}),
         "capability_evidence": "installed_declaration" if resource["installed"] else "repository_declaration",
+        **({"email_tool_refs": resource["email_tool_refs"]} if resource.get("email_tool_refs") else {}),
+    }
+
+
+def confirm_installed_resources(row: dict, selected: dict[str, dict]) -> None:
+    """Record a user's coverage choice using the authorized installed catalog."""
+    existing = {item["candidate_ref"]: item for item in row.get("installed", [])}
+    existing.update({ref: _candidate(resource, None) for ref, resource in selected.items()})
+    row["installed"] = list(existing.values())
+    row["accepted"] = list(dict.fromkeys([*row.get("accepted", []), *selected]))
+    row.pop("needs_link_verification", None)
+    row["resource_revisions"] = {
+        **row.get("resource_revisions", {}),
+        **{ref: semantic.resource_revision(resource) for ref, resource in selected.items()},
     }
 
 
@@ -180,16 +213,40 @@ def _candidates_in_batch(row: dict) -> list[dict]:
     return candidates[start:start + MAX_REFS_PER_REQUIREMENT_BATCH]
 
 
+def _prefer_email_for_requirement(row, installed, installable, accepted):
+    inventory = [*row.get("installed", []), *row.get("installable", [])]
+    candidate = next((item for item in inventory if item.get("email_tool_refs")), None)
+    if candidate is None:
+        return installed, installable
+    dependencies = candidate["email_tool_refs"]
+    verified = {name for name, ref in dependencies.items() if ref in accepted}
+    operations = email_operations_for_requirement(row["query"], verified)
+    ref = candidate["candidate_ref"]
+    installed = [item for item in installed if item["candidate_ref"] != ref]
+    installable = [item for item in installable if item["candidate_ref"] != ref]
+    if operations - dependencies.keys() or not (verified or ref in accepted):
+        return installed, installable
+    hidden = {dependencies[name] for name in operations}
+    installed = [item for item in installed if item["candidate_ref"] not in hidden]
+    preferred = {**candidate, "email_operations": sorted(operations)}
+    if candidate["source"] == "INSTALLED_SKILL":
+        return [preferred, *installed], installable
+    return installed, [preferred, *installable]
+
+
 def coverage_rows(state: ResourceState) -> list[dict]:
     rows = []
     for requirement_id, row in state["requirements"].items():
         accepted = set(row.get("accepted", []))
         installed = [item for item in row.get("installed", []) if item["candidate_ref"] in accepted]
-        installed = sorted(installed, key=lambda item: (-item.get("retrieval_score", -1), item["candidate_ref"]))
+        installed.sort(key=lambda item: (
+            not item.get("user_confirmed", False), -item.get("retrieval_score", -1), item["candidate_ref"],
+        ))
         installable = sorted(
             [item for item in row.get("installable", []) if item["candidate_ref"] in accepted],
             key=lambda item: (-item.get("retrieval_score", -1), item["candidate_ref"]),
         )
+        installed, installable = _prefer_email_for_requirement(row, installed, installable, accepted)
         status = "covered" if installed else "installable" if installable else "uncovered"
         rows.append({
             "requirement_id": requirement_id,
@@ -236,31 +293,41 @@ async def _authorized_batch_result(
 ) -> dict:
     """Cached batches must pass current source authorization before disclosure."""
     result = _batch_result(state)
-    rows = [item for row in result["requirements"]
+    rows = [{key: value for key, value in item.items() if key != "email_operations"}
+            for row in result["requirements"]
             for field in ("installed_candidates", "installable_candidates",
                           "covered_resources", "installable_resources")
             for item in row.get(field, [])]
     if not rows:
         return result
-    # Reuse only source reads from this call; callers must not retain catalogs across stages.
-    if catalogs is None:
-        catalogs = {}
-    actual = []
-    if any(row["capability_evidence"] == "installed_declaration" for row in rows):
-        if "installed" not in catalogs:
-            catalogs["installed"] = await sources.installed(scope)
-        actual.extend(catalogs["installed"])
-    if any(row["capability_evidence"] == "repository_declaration" for row in rows):
-        if "installable" not in catalogs:
-            catalogs["installable"] = await sources.installable(scope)
-        actual.extend(catalogs["installable"])
-    latest = {row["candidate_ref"]: row for row in actual}
     revisions = {}
     for row in state["requirements"].values():
         for ref, revision in row.get("resource_revisions", {}).items():
             revisions.setdefault(ref, set()).add(revision)
+    # Both sources matter: a newly eligible Skill can invalidate an earlier Local Tool candidate.
+    if catalogs is None:
+        catalogs = {}
+    if "installed" not in catalogs or "installable" not in catalogs:
+        installed_rows = [item for item in rows if item["capability_evidence"] == "installed_declaration"]
+        raw_installed = await sources.installed(scope) if installed_rows else None
+        if raw_installed is not None:
+            by_ref = {item["candidate_ref"]: item for item in raw_installed}
+            for item in installed_rows:
+                ref = item["candidate_ref"]
+                raw = by_ref.get(ref)
+                if raw is None or _candidate(raw, item.get("retrieval_score")) != item:
+                    raise ResourceStateError("resource_evidence_changed", retryable=True)
+                if (not (raw.get("paired_tool_ref") or raw.get("email_tool_refs")) and ref in revisions
+                        and {semantic.resource_revision(raw)} != revisions[ref]):
+                    raise ResourceStateError("resource_evidence_changed", retryable=True)
+        include_installable = any(item["source"] == "LOCAL_TOOL" or
+                                  item["capability_evidence"] == "repository_declaration" for item in rows)
+        catalogs["installed"], catalogs["installable"] = await _current_recommendations(
+            scope, sources, installed=raw_installed, include_installable=include_installable,
+        )
+    latest = {row["candidate_ref"]: row for group in catalogs.values() for row in group}
     if any(item["candidate_ref"] not in latest or
-           _candidate(latest[item["candidate_ref"]], item["retrieval_score"]) != item or
+           _candidate(latest[item["candidate_ref"]], item.get("retrieval_score")) != item or
            (item["candidate_ref"] in revisions and
             {semantic.resource_revision(latest[item["candidate_ref"]])} != revisions[item["candidate_ref"]])
            for item in rows):
@@ -340,11 +407,8 @@ async def discover(
         })
         # Resolution failure does not prove that semantic retrieval was configured.
         await _progress(publisher, "searching_text")
-    installed, installable = await asyncio.gather(
-        sources.installed(scope),
-        sources.installable(scope),
-    )
-    original_revisions = {item["candidate_ref"]: semantic._text(item)
+    installed, installable = await _current_recommendations(scope, sources)
+    original_revisions = {item["candidate_ref"]: semantic.resource_revision(item)
                           for item in [*installed, *installable]}
     semantic_results = None
     await _progress(publisher, "searching_hybrid" if model is not None else "searching_text")
@@ -373,14 +437,11 @@ async def discover(
             raise
     text_results = await text_task
     # Sources, not the search index, authorize disclosure after awaited work.
-    current_installed, current_installable = await asyncio.gather(
-        sources.installed(scope),
-        sources.installable(scope),
-    )
+    current_installed, current_installable = await _current_recommendations(scope, sources)
     current_groups = {"installed": current_installed, "installable": current_installable}
     for label, current in current_groups.items():
         allowed = {item["candidate_ref"]: item for item in current
-                   if original_revisions.get(item["candidate_ref"]) == semantic._text(item)}
+                   if original_revisions.get(item["candidate_ref"]) == semantic.resource_revision(item)}
         for key in missing:
             if any(item["candidate_ref"] not in allowed for item in text_results[key][label]):
                 raise ResourceStateError("resource_evidence_changed", retryable=True)
@@ -393,9 +454,9 @@ async def discover(
                 semantic_results[key][label] = [(score, allowed[item["candidate_ref"]])
                     for score, item in semantic_results[key][label] if item["candidate_ref"] in allowed]
     installed = [item for item in current_installed
-                 if original_revisions.get(item["candidate_ref"]) == semantic._text(item)]
+                 if original_revisions.get(item["candidate_ref"]) == semantic.resource_revision(item)]
     installable = [item for item in current_installable
-                   if original_revisions.get(item["candidate_ref"]) == semantic._text(item)]
+                   if original_revisions.get(item["candidate_ref"]) == semantic.resource_revision(item)]
     if semantic_results is None:
         await _progress(publisher, "searching_text")
     ranked = {
@@ -557,17 +618,16 @@ async def verify(scope: ResourceScope, batch_id: str, checks: list[VerificationC
         for item in snapshot["requirements"][key]["installed"] + snapshot["requirements"][key]["installable"]
         if item["candidate_ref"] in refs
     }
-    catalogs = {}
-    actual = []
-    if any(item["capability_evidence"] == "installed_declaration" for item in selected.values()):
-        catalogs["installed"] = await sources.installed(scope)
-        actual.extend(catalogs["installed"])
-    if any(item["capability_evidence"] == "repository_declaration" for item in selected.values()):
-        catalogs["installable"] = await sources.installable(scope)
-        actual.extend(catalogs["installable"])
-    latest = {item["candidate_ref"]: item for item in actual}
+    installed, installable = await _current_recommendations(scope, sources)
+    catalogs = {"installed": installed, "installable": installable}
+    latest = {item["candidate_ref"]: item for item in [*installed, *installable]}
     if any(
         ref not in latest or _candidate(latest[ref], old["retrieval_score"]) != old
+        or any(
+            row.get("resource_revisions", {}).get(ref, semantic.resource_revision(latest[ref]))
+            != semantic.resource_revision(latest[ref])
+            for row in snapshot["requirements"].values()
+        )
         for ref, old in selected.items()
     ):
         raise ResourceStateError("resource_evidence_changed", retryable=True)
@@ -653,12 +713,17 @@ async def show_card(scope: ResourceScope, *, sources: ResourceSources) -> dict |
                 ref = item["candidate_ref"]
                 if ref in candidates:
                     candidates[ref].requirement_ids.append(row["requirement_id"])
+                    if item.get("email_operations"):
+                        candidates[ref].email_operations = sorted(
+                            set(candidates[ref].email_operations) | set(item["email_operations"]),
+                        )
                 else:
                     candidates[ref] = ResourceCandidate(
                         candidate_ref=ref, resource_type=item["resource_type"], source=item["source"],
                         name=item["name"], description=item["description"],
-                        requirement_ids=[row["requirement_id"]], score=item["retrieval_score"],
+                        requirement_ids=[row["requirement_id"]], score=item.get("retrieval_score", 0.0),
                         knowledge_queries=[row["query"]],
+                        email_operations=item.get("email_operations", []),
                     )
         if candidates:
             binding_facts = {}
@@ -751,7 +816,7 @@ async def apply_card_action(
                 "confirmed_requirements": updated.get("confirmed_requirements", [])}
     state = await read_resource_state(scope)
     if (
-        resume_confirmation and action == "confirm_requirements"
+        resume_confirmation and action in {"confirm_requirements", "refresh_user_confirmed_coverage"}
         and subtype == "requirement_resources"
         and state and state["card"] is None
     ):
@@ -769,6 +834,8 @@ async def apply_card_action(
         return await continue_requirements(scope, updated, action)
 
     state = require_current_card(state, scope, subtype, data)
+    if action == "use_recommendation":
+        await authorized_batch(scope, state)
     rechecks = (
         await repository_rechecks(scope, state, data.requirements)
         if action == "confirm_requirements" and data.requirements else {}
@@ -784,7 +851,7 @@ async def apply_card_action(
         actual = await bound_refs(scope)
         confirmed_requirements = [
             {"query": row["query"], "required": row["required"],
-             "bound": any(item["candidate_ref"] in actual for item in row["covered_resources"])}
+             "bound": any(_candidate_is_bound(item, actual) for item in row["covered_resources"])}
             for row in rows
         ]
         selected = set(data.selected_resource_refs)
@@ -812,6 +879,11 @@ async def apply_card_action(
         elif subtype == "requirement_resources" and action == "continue":
             current = {**current, "continuation": {"id": data.card_id, "version": data.state_version},
                        "confirmed_requirements": confirmed_requirements}
+        elif action == "refresh_user_confirmed_coverage":
+            if data.requirements is not None or data.selected_resource_refs is not None or not any(
+                item.get("user_confirmed") for row in coverage_rows(current) for item in row["covered_resources"]
+            ):
+                raise ResourceStateError("invalid_resource_action")
         elif action != "continue":
             raise ResourceStateError("invalid_resource_action")
         return {**current, "previous_card_id": data.card_id, "card": None, "submitted_batches": {}, "version": current["version"] + 1}
@@ -820,10 +892,15 @@ async def apply_card_action(
         accept(state)
         return {"validated": True}
     updated = await update_resource_state(scope, accept)
-    if action in {"confirm_requirements", "use_recommendation"}:
+    if action in {"confirm_requirements", "use_recommendation", "refresh_user_confirmed_coverage"}:
         return await continue_requirements(scope, updated, action)
     return {"purpose": updated["purpose"], "action": action,
             **({"confirmed_requirements": updated["confirmed_requirements"]} if action == "continue" else {})}
+
+
+def _candidate_is_bound(item, actual):
+    ref = item["candidate_ref"]
+    return ref in actual and all(f"{ref}:{name}" in actual for name in item.get("email_operations", ()))
 
 
 async def continue_confirmed_requirements(scope: ResourceScope, state: ResourceState, action: str, *, card_for_scope) -> dict:

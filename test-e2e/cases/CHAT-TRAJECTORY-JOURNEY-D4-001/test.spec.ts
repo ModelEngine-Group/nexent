@@ -8,7 +8,7 @@ import {
   installTrajectoryFixture,
   modelInput,
   modelOutput,
-} from "./fixture";
+} from "../../infra/automation/d4/fixtures/trajectory";
 
 journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
   const state = await installTrajectoryFixture(page, (request, status) =>
@@ -237,6 +237,9 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
       response
         .getByRole("table", { name: "choices", exact: true })
         .getByRole("heading", { name: "Storage recommendation" }),
+    ).toBeVisible();
+    await expect(
+      response.getByRole("cell", { name: "Keep records", exact: true }),
     ).toBeVisible();
     const outputModes = output.getByRole("radiogroup");
     await nodeDetail.evaluate((detail) => {
@@ -756,13 +759,19 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     state.cleanupEmpty = true;
     const refreshBeforeEmpty = state.records.length;
     await openCleanup("manual");
-    await page.getByRole("button", { name: "确认清理", exact: true }).click();
+    const days = page.getByRole("dialog").getByRole("spinbutton");
+    const confirm = page.getByRole("button", { name: "确认清理", exact: true });
+    await expect(days).toHaveValue("30");
+    await days.fill("366");
+    await expect(confirm).toBeDisabled();
+    await days.fill("365");
+    await confirm.click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect
       .poll(() => state.records.length)
       .toBeGreaterThan(refreshBeforeEmpty);
     expect(state.cleanups.slice(9)).toEqual([
-      { before_days: 30, tenant_id: "tenant" },
+      { before_days: 365, tenant_id: "tenant" },
     ]);
     state.cleanupEmpty = false;
     state.cleanupPartial = true;
@@ -896,11 +905,11 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
     const input = dialog.getByRole("spinbutton");
     await expect(input).toHaveValue("30");
     await expect(dialog.getByText("每天 00:00 执行")).toBeVisible();
-    await input.fill("31");
+    await input.fill("366");
     await expect(
       dialog.getByRole("button", { name: "保存设置", exact: true }),
     ).toBeDisabled();
-    await input.fill("7");
+    await input.fill("365");
     state.scheduleFailure = true;
     await dialog.getByRole("button", { name: "保存设置", exact: true }).click();
     await expect(
@@ -908,21 +917,21 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
         exact: false,
       }),
     ).toBeVisible();
-    await expect(input).toHaveValue("7");
+    await expect(input).toHaveValue("365");
     state.scheduleFailure = false;
     await dialog.getByRole("button", { name: "重试", exact: true }).click();
     await expect(dialog.getByText("设置已保存")).toBeVisible();
     expect(state.scheduleSaves.at(-1)).toEqual({
       tenant_id: "tenant",
       enabled: true,
-      retention_days: 7,
+      retention_days: 365,
     });
     await dialog
       .getByRole("button", { name: "关闭", exact: true })
       .last()
       .click();
     await openCleanup("schedule");
-    await expect(page.getByRole("spinbutton")).toHaveValue("7");
+    await expect(page.getByRole("spinbutton")).toHaveValue("365");
     await page
       .getByRole("dialog")
       .getByRole("button", { name: "关闭", exact: true })

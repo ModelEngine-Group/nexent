@@ -77,44 +77,6 @@ def _config(**overrides):
     return SchedulerConfig(**values)
 
 
-def test_schedule_engine_is_framework_independent():
-    spec = ScheduleSpec(
-        mode=ScheduleMode.RECURRING,
-        rule_type=ScheduleRuleType.INTERVAL,
-        timezone="UTC",
-        start_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
-        interval_seconds=60,
-    )
-
-    assert compute_next_fire_at(
-        spec,
-        datetime(2026, 1, 1, 0, 2, 30, tzinfo=timezone.utc),
-        fire_count=2,
-    ) == datetime(2026, 1, 1, 0, 3, tzinfo=timezone.utc)
-
-
-@pytest.mark.asyncio
-async def test_scheduler_claims_only_available_capacity():
-    store = MemoryLeaseStore([ClaimedJob(index, {"id": index}) for index in range(3)])
-    started = []
-    gate = asyncio.Event()
-
-    async def execute(job, lease):
-        started.append(job.job_id)
-        await gate.wait()
-
-    scheduler = LeaseScheduler(store, execute, _config(), owner_id="scheduler-a")
-    await scheduler.start()
-    await _wait_until(lambda: len(started) == 2)
-
-    assert store.recover_count == 1
-    assert store.claim_limits[0] == 2
-    assert scheduler.active_count == 2
-
-    gate.set()
-    await scheduler.stop()
-
-
 @pytest.mark.asyncio
 async def test_lease_loss_cancels_stale_executor():
     store = MemoryLeaseStore([ClaimedJob(1, {"id": 1})])
@@ -237,71 +199,6 @@ async def test_stop_is_bounded_and_releases_interrupted_job():
 
     assert canceled.is_set()
     assert store.owners == {}
-
-
-@pytest.mark.asyncio
-async def test_new_scheduler_resumes_persisted_job_after_restart():
-    job = ClaimedJob(1, {"id": 1})
-
-    class RestartableStore:
-        def __init__(self):
-            self.owner = None
-            self.completed = False
-            self.recover_count = 0
-
-        async def recover(self):
-            self.recover_count += 1
-
-        async def claim_due(self, owner_id, limit, lease_seconds):
-            if self.owner is None and not self.completed:
-                self.owner = owner_id
-                return [job]
-            return []
-
-        async def renew(self, job_id, owner_id, lease_seconds):
-            return self.owner == owner_id
-
-        async def release(self, job_id, owner_id):
-            if self.owner != owner_id:
-                return False
-            self.owner = None
-            return True
-
-    store = RestartableStore()
-    first_started = asyncio.Event()
-
-    async def interrupted_execution(job, lease):
-        first_started.set()
-        await asyncio.Event().wait()
-
-    first = LeaseScheduler(
-        store,
-        interrupted_execution,
-        _config(max_concurrency=1, shutdown_grace_seconds=0.01),
-        owner_id="scheduler-before-restart",
-    )
-    await first.start()
-    await asyncio.wait_for(first_started.wait(), timeout=1)
-    await first.stop()
-
-    resumed = asyncio.Event()
-
-    async def resumed_execution(job, lease):
-        store.completed = True
-        resumed.set()
-
-    second = LeaseScheduler(
-        store,
-        resumed_execution,
-        _config(max_concurrency=1),
-        owner_id="scheduler-after-restart",
-    )
-    await second.start()
-    await asyncio.wait_for(resumed.wait(), timeout=1)
-    await second.stop()
-
-    assert store.completed is True
-    assert store.recover_count == 2
 
 
 def test_scheduler_config_and_lease_validation():

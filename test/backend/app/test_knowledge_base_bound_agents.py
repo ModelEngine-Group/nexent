@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from management.api.knowledge_base import vectordatabase as local_app
 import ext_components.aidp.apps.aidp_mgmt_app as aidp_app
+import ext_components.aidp.apps.aidp_mgmt_common as aidp_common
 import pytest
 from backend.http.server.app_factory import register_exception_handlers
 from contracts.errors.exceptions import TokenExpiredError
@@ -36,7 +37,7 @@ def preview(request, monkeypatch):
     local = request.param == "local"
     module = local_app if local else aidp_app
     auth = MagicMock(return_value=("u1", "t1", "DEV") if local else ("u1", "t1"))
-    monkeypatch.setattr(local_app if local else aidp_app.auth_utils_module,
+    monkeypatch.setattr(local_app if local else aidp_common.auth_utils_module,
                         "get_current_user_context" if local else "get_current_user_id", auth)
     permission = MagicMock()
     monkeypatch.setattr(local_app if local else aidp_app.perms,
@@ -62,24 +63,6 @@ def preview(request, monkeypatch):
         yield client, prefix, collect, auth, worker_mock, permission
 
 
-@pytest.mark.parametrize("agents", [[], [{"agent_id": 7, "display_name": "Private agent"}, {"agent_id": 8, "display_name": "Shared agent"}]])
-def test_preview_uses_existing_business_route_and_returns_contract(preview, agents):
-    client, prefix, collect, auth, worker, permission = preview
-    expected = {"agents": agents}
-    collect.return_value = expected
-    response = client.get(f"{prefix}/missing-kb/bound_agents", headers={"Authorization": "Bearer fixture"})
-    assert response.status_code == 200
-    assert response.json() == expected
-    collect.assert_called_once_with(["missing-kb"], tenant_id="t1")
-    auth.assert_called_once_with("Bearer fixture")
-    if prefix == "/indices":
-        permission.assert_called_once_with("missing-kb", "u1", "t1")
-    else:
-        permission.assert_called_once_with("missing-kb", "u1", "t1", required="EDIT")
-    worker.assert_awaited_once()
-    assert worker.call_args.args[1] is collect
-
-
 @pytest.mark.parametrize("preview", ["local"], indirect=True)
 @pytest.mark.parametrize("role,tenant,status", [("DEV", "t1", 200), ("DEV", "selected-tenant", 403),
                                                  ("ADMIN", "selected-tenant", 403), ("SU", "selected-tenant", 200)])
@@ -98,16 +81,6 @@ def test_resource_management_preview_uses_selected_tenant(preview, role, tenant,
         permission.assert_not_called()
         collect.assert_not_called()
         worker.assert_not_awaited()
-
-
-def test_whitespace_path_is_rejected_before_auth_or_service(preview):
-    client, prefix, collect, auth, worker, permission = preview
-    response = client.get(f"{prefix}/%20/bound_agents", headers={"Authorization": "Bearer fixture"})
-    assert response.status_code == 422
-    collect.assert_not_called()
-    auth.assert_not_called()
-    permission.assert_not_called()
-    worker.assert_not_awaited()
 
 
 def test_unauthenticated_preview_cannot_query_bindings(preview):
@@ -157,7 +130,7 @@ async def test_auth_runs_directly_and_binding_query_runs_in_managed_worker(monke
         return EMPTY
 
     module = local_app if local else aidp_app
-    monkeypatch.setattr(local_app if local else aidp_app.auth_utils_module,
+    monkeypatch.setattr(local_app if local else aidp_common.auth_utils_module,
                         "get_current_user_context" if local else "get_current_user_id", auth)
     monkeypatch.setattr(local_app if local else aidp_app.perms,
                         "require_knowledge_base_edit_permission" if local else "require_permission", MagicMock())

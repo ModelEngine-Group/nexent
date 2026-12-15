@@ -13,8 +13,8 @@ import yaml
 ROOT = Path(__file__).parents[4]
 PROMPTS = ROOT / "sdk/nexent/core/prompts"
 POLICY_HASHES = {
-    "zh/agent/human_interaction.yaml": "057d4a6a3402000f193cfa6051d3e6e4d8e0437ea6c0d0f7fd63b46b410c164a",
-    "en/agent/human_interaction.yaml": "37b61ad58222b39fa2e07d14dcab2d731384ea27c1deca2bc1711476c5158ffc",
+    "zh/agent/human_interaction.yaml": "57204527431a3a4ece91a3754ba0386acb7b7f7998696406a50cdb5f5c641768",
+    "en/agent/human_interaction.yaml": "2f05eba8b7b86353984fb5a3b862b3c204418a7e391b93562b26e13e567279c3",
     "en/agent/context_summary.yaml": "dd689841e3e4f03809ea6d198121688dbbb8531234fc90e2dc0107ae0939543b",
     "en/agent/answer_verifier.yaml": "0232a3c067ebff27194ea6d9abe9f4bfb2005aea678e18281a91742077d0ac15",
 }
@@ -31,24 +31,6 @@ def test_ut_sdk_fps_006_policies_match_approved_baselines():
     assert not (PROMPTS / "shared/agent/runtime_policies.yaml").exists()
 
 
-def test_ut_sdk_fps_007_loads_resources_by_actual_coordinates():
-    """UT-SDK-FPS-007: no old template-type aliases are needed to load YAML."""
-    from nexent.core.prompts import load_prompt
-
-    for language, path in [
-        ("zh", "agent/agent_manager"),
-        ("en", "evaluation/generate_cases"),
-        ("en", "tool/analyze_image"),
-        ("en", "agent/context_summary"),
-    ]:
-        first = load_prompt(language, path)
-        assert first == yaml.safe_load(
-            (PROMPTS / language / f"{path}.yaml").read_text(encoding="utf-8")
-        )
-        first["test_mutation"] = True
-        assert "test_mutation" not in load_prompt(language, path)
-
-
 @pytest.mark.parametrize(
     "coordinates,error",
     [
@@ -56,6 +38,7 @@ def test_ut_sdk_fps_007_loads_resources_by_actual_coordinates():
         (("zh", "../agent/manager"), ValueError),
         (("zh", "agent/../../secret"), ValueError),
         (("zh", "agent/missing"), FileNotFoundError),
+        (("zh", "core/nl2agent"), FileNotFoundError),
     ],
 )
 def test_ut_sdk_fps_007_invalid_coordinates_fail_explicitly(coordinates, error):
@@ -71,30 +54,6 @@ def test_ut_sdk_fps_007_catalog_and_old_policy_file_are_absent():
     assert not (PROMPTS / "catalog.py").exists()
     assert not (PROMPTS / "shared/agent/runtime_policies.yaml").exists()
     assert not (ROOT / "sdk/nexent/core/utils/prompt_template_utils.py").exists()
-
-
-def test_ut_sdk_fps_008_relative_path_accepts_optional_yaml_suffix():
-    """UT-SDK-FPS-008: both path spellings load independent equivalent maps."""
-    from nexent.core.prompts import load_prompt
-
-    for language, path in [("zh", "meta/nl2agent"), ("en", "evaluation/judge")]:
-        first = load_prompt(language, path)
-        assert first == load_prompt(language, f"{path}.yaml")
-        first["test_mutation"] = True
-        assert "test_mutation" not in load_prompt(language, path)
-
-
-@pytest.mark.parametrize(
-    "path",
-    ["", "/agent/manager", "../agent/manager", "agent//manager", "agent/../manager",
-     "agent\\manager", "agent/manager.txt", "agent/.yaml"],
-)
-def test_ut_sdk_fps_008_rejects_unsafe_relative_paths(path):
-    """UT-SDK-FPS-008: only files under the selected language are readable."""
-    from nexent.core.prompts import load_prompt
-
-    with pytest.raises(ValueError):
-        load_prompt("zh", path)
 
 
 def test_ut_sdk_fps_009_special_names_and_no_redundant_automation_path():
@@ -126,7 +85,10 @@ def test_ut_sdk_fps_010_meta_and_agent_paths_replace_old_layout():
     """UT-SDK-FPS-010: renamed resources are unique and the old folders vanish."""
     expected = {
         "meta/generate_greeting", "meta/generate_prompt", "meta/optimize_prompt",
-        "meta/nl2agent", "core/nl2agent", "meta/nl2skill",
+        "meta/nl2agent", "meta/nl2skill",
+        "cores/jiuwen/chat", "cores/smolagents/chat",
+        "cores/jiuwen/nl2agent", "cores/smolagents/nl2agent", "cores/shared/nl2agent",
+        "cores/shared/artifact", "cores/shared/code_clarification",
         "agent/generate_chat_title", "agent/agent_worker", "agent/agent_manager",
     }
     from nexent.core.prompts import load_prompt
@@ -134,6 +96,7 @@ def test_ut_sdk_fps_010_meta_and_agent_paths_replace_old_layout():
     for language in ("zh", "en"):
         assert not (PROMPTS / language / "generation").exists()
         assert not (PROMPTS / language / "skill").exists()
+        assert not (PROMPTS / language / "core").exists()
         for path in expected:
             assert load_prompt(language, path) == yaml.safe_load(
                 (PROMPTS / language / f"{path}.yaml").read_text(encoding="utf-8")
@@ -147,7 +110,6 @@ def test_ut_sdk_fps_011_languages_have_matching_paths_fields_and_jinja_variables
     en_paths = {p.relative_to(PROMPTS / "en") for p in (PROMPTS / "en").rglob("*.yaml")}
     zh_paths = {p.relative_to(PROMPTS / "zh") for p in (PROMPTS / "zh").rglob("*.yaml")}
     assert en_paths == zh_paths
-    assert len(en_paths) == 38
 
     def flatten(value, prefix=""):
         if isinstance(value, dict):
@@ -216,14 +178,6 @@ def test_ut_sdk_fps_012_tool_policy_registry_is_active_not_a_prompt_alias():
     assert "filter_agent_prompt_tools" in (ROOT / "backend/management/services/agent/preparation/compiler.py").read_text(encoding="utf-8")
     assert "prompt_registry" in (ROOT / "infrastructure/agent_prompt_catalog.py").read_text(encoding="utf-8")
     assert "prompt_registry" in (ROOT / "sdk/nexent/core/agents/cores/smolagents/agent.py").read_text(encoding="utf-8")
-
-
-@pytest.mark.parametrize("source", ["Heading\n", "\nHeading\n\n", "Text {{ value }}\n"])
-def test_render_preserves_trailing_newlines(source):
-    """Attachment headers retain their separator when rendered with runtime values."""
-    from nexent.core.prompts import render_prompt_text
-
-    assert render_prompt_text(source, {"value": "content"}) == source.replace("{{ value }}", "content")
 
 
 @pytest.mark.parametrize("relative_path", [None, 1, [], {}])

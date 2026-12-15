@@ -28,13 +28,15 @@ bash build.sh \
 # Build one or more explicit images when needed
 bash build.sh --web --docs --version v2.5.0 --dry-run
 
-# Build without Docker cache
+# Rebuild all Web image layers
 bash build.sh --web --version v2.5.0 --no-cache
 ```
 
 The root `build.sh` forwards image builds to `deploy/images/build.sh`. Use `bash build.sh --package ...` to forward to the offline package builder. When run in a terminal without arguments, `build.sh` prompts for images, image version (`latest` or root `VERSION`), and image source. The interactive defaults are images `management,runtime,ops,gateway,web` and version `latest`. Use `--interactive` to force the same prompts.
 
-`--platform` and `--no-cache` are command-line only. Omit `--platform` to build for the local architecture. The `mainland` web build also uses `--no-cache` automatically to avoid stale frontend dependency caches.
+`--platform` and `--no-cache` are command-line only. Omit `--platform` to build for the local architecture. Web builds using either `general` or `mainland` reuse Docker layers by default. When only frontend source files change, Docker reuses the dependency installation layer and recompiles the frontend. Pass `--no-cache` to rebuild every layer.
+
+On the same BuildKit builder, npm and Alpine packages can still be installed from their download caches.
 
 Variant options:
 - `--dependency-variant cpu|gpu` controls data-process dependencies and defaults to `cpu`. `gpu` builds GPU/CUDA dependencies and uses the `-gpu` image-name suffix.
@@ -112,13 +114,6 @@ docker build --progress=plain -t nexent/nexent-data-process-gpu -f deploy/images
 # 🌐 Build web frontend image (current architecture only)
 docker build --progress=plain -t nexent/nexent-web -f deploy/images/dockerfiles/web/Dockerfile .
 
-# Deploy the frontend under a custom subpath (replace /your-subpath as needed)
-# CONFIGURED_BASE_PATH must be / or start with / without a trailing slash
-docker build --progress=plain --build-arg CONFIGURED_BASE_PATH=/your-subpath -t nexent/nexent-web -f deploy/images/dockerfiles/web/Dockerfile .
-
-# Git Bash on Windows converts arguments that start with /; disable conversion to preserve the custom subpath
-MSYS_NO_PATHCONV=1 docker build --progress=plain --build-arg CONFIGURED_BASE_PATH=/your-subpath -t nexent/nexent-web -f deploy/images/dockerfiles/web/Dockerfile .
-
 # 📚 Build documentation image (current architecture only)
 docker build --progress=plain -t nexent/nexent-docs -f deploy/images/dockerfiles/docs/Dockerfile .
 
@@ -132,7 +127,9 @@ docker build --progress=plain -t nexent/nexent-ubuntu-terminal -f deploy/images/
 docker build --progress=plain -t nexent/nexent-ubuntu-terminal-conda -f deploy/images/dockerfiles/terminal/Dockerfile --build-arg TERMINAL_VARIANT=conda .
 ```
 
-Here, `CONFIGURED_BASE_PATH` is used to deploy the frontend under a reverse proxy subpath.
+Root and subpath deployments use the same Web image. Set `NEXT_PUBLIC_BASE_PATH` in `deploy/env/.env` at deployment time. Leave it empty or set it to `/` for the root. A subpath starts with a slash and has no trailing slash, for example `/team_1/web-v2~x`. Each segment allows only ASCII letters, digits, underscores, hyphens, and tildes.
+
+Nginx removes the deployment prefix before matching site routes. In a subpath deployment, browser URLs for pages, assets, and APIs use that prefix. The health check uses the root path `/healthz`.
 
 ### 🧹 Clean up Docker resources
 
@@ -154,9 +151,12 @@ docker builder prune -f && docker system prune -f
 - Handles document parsing and vectorization
 
 #### Web Frontend Image (nexent/nexent-web)
-- Contains Next.js frontend application
-- Built from `deploy/images/dockerfiles/web/Dockerfile`
-- Provides user interface
+
+- The build stage in `deploy/images/dockerfiles/web/Dockerfile` uses Node.js and Vite to compile the React application into static files.
+- Nginx serves those files and forwards browser API requests to Gateway. The Web container listens on port 3000 using either HTTP or built-in HTTPS.
+- The site configuration lives in `deploy/images/dockerfiles/web/site.conf.template`. The frontend build generates the page routes. After deployment, run `docker exec nexent-web nginx -T` to see the full configuration in the container.
+- Browser HTTP APIs, SSE, and voice WebSockets share `/api/` and use `PROXY_TIMEOUT_MS`. Nginx serves public configuration at `/api/frontend-config` directly. The northbound routes `/nb/` and `/api/nb/` use `SSE_PROXY_TIMEOUT_MS` for reads. Both timeouts default to 10 minutes.
+- Web serves the selected protocol, HTTP or HTTPS, on port 3000. Browser and northbound APIs both use `nexent-gateway:5013`. At startup, Nginx resolves Gateway and `nexent-minio:9000` using the system resolver. If you replace an upstream independently and its IP changes, restart Web to resolve it again. The Web attachment path is `/nexent/attachments/` under the site prefix and uses `nexent-minio:9000` as the signing Host.
 
 #### Documentation Image (nexent/nexent-docs)
 - Contains Vitepress documentation site
@@ -198,7 +198,7 @@ Repository selection depends on `--registry` and `--push`:
 All images include:
 - `nexent/nexent-management`, `nexent/nexent-runtime`, and `nexent/nexent-ops` - Backend services
 - `nexent/nexent-data-process` - Data processing service
-- `nexent/nexent-web` - Next.js frontend application
+- `nexent/nexent-web` - Nginx serving the static Web application
 - `nexent/nexent-docs` - Vitepress documentation site
 - `nexent/nexent-mcp` - MCP server proxy service
 - `nexent/nexent-ubuntu-terminal` - OpenSSH development server container

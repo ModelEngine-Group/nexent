@@ -17,6 +17,7 @@ def load_agent_prompt_bundle(
     is_manager: bool,
     language: str,
     template_override: Mapping | None = None,
+    portable: bool = False,
 ) -> AgentPromptBundle:
     """Select a YAML template and delegate its contract validation to the SDK."""
     role = "manager" if is_manager else "managed"
@@ -26,6 +27,7 @@ def load_agent_prompt_bundle(
         role=role,
         language=language,
         template_override=template_override,
+        portable=portable,
     )
 
 

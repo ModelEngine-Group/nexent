@@ -250,13 +250,16 @@ async def test_terminal_projection_only_closes_the_bound_assistant(flow, mocker,
     receipt = {"owned": (61, "completed"), "wrong-message": (62, "completed"), "missing": None}[case]
     lookup = mocker.patch.object(prepared_turn, "get_prepared_projection_receipt", return_value=receipt)
     project = mocker.patch.object(prepared_turn, "resume_assistant_projection")
+    metrics = mocker.patch.object(prepared_turn, "finalize_turn_metrics", return_value=None)
     if case == "wrong-message":
         with pytest.raises(RuntimeServiceUnavailableError, match="does not match the reserved message"):
             await prepared_turn.finish_conversation_projection(turn, runtime)
         prepared_turn.store.close_turn.assert_not_called()
+        metrics.assert_not_called()
     else:
         await prepared_turn.finish_conversation_projection(turn, runtime)
         prepared_turn.store.close_turn.assert_called_once_with(turn)
+        metrics.assert_called_once_with(turn)
     lookup.assert_called_once_with(
         projection_run_id=REFERENCE.run_id, conversation_id=42, message_index=9,
         message_source=MessageSource.AUTOMATION, user_id=ACTOR[0], tenant_id=ACTOR[1],

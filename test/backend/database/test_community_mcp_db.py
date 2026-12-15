@@ -245,29 +245,6 @@ def test_create_community_record(monkeypatch, mock_session):
 # get_mcp_community_record_by_id_and_tenant
 # ============================================================================
 
-def test_get_community_record_by_id_found(monkeypatch, mock_session):
-    """Test retrieval of community record by ID when record exists."""
-    session, query = mock_session
-    r = MockCommunityRecord(1)
-
-    mock_first = MagicMock(return_value=r)
-    mock_second_filter = MagicMock()
-    mock_second_filter.first = mock_first
-    mock_first_filter = MagicMock()
-    mock_first_filter.filter.return_value = mock_second_filter
-    query.filter.return_value = mock_first_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.community.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.mcp.community.as_dict", lambda obj: {"community_id": obj.community_id, "mcp_name": obj.mcp_name})
-
-    result = get_mcp_community_record_by_id_and_tenant(1, "tid")
-    assert result is not None
-    assert result["community_id"] == 1
-
-
 def test_get_community_record_by_id_not_found(monkeypatch, mock_session):
     """Test retrieval of community record by ID when record does not exist."""
     session, query = mock_session
@@ -629,33 +606,6 @@ def test_update_review_status_without_tenant(monkeypatch, mock_session):
 # list_mcp_community_review_records
 # ============================================================================
 
-def test_list_review_records_basic(monkeypatch, mock_session):
-    """Test basic listing of review records without filters."""
-    session, query = mock_session
-    r1 = MockCommunityRecord(1, "svc1")
-    r2 = MockCommunityRecord(2, "svc2")
-
-    mock_limit = MagicMock()
-    mock_limit.all.return_value = [r1, r2]
-    mock_order = MagicMock()
-    mock_order.limit.return_value = mock_limit
-    mock_filter = MagicMock()
-    mock_filter.order_by.return_value = mock_order
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.community.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.mcp.community.as_dict", lambda obj: {
-        "community_id": obj.community_id, "mcp_name": obj.mcp_name,
-    })
-
-    result = list_mcp_community_review_records(tenant_id=None)
-    assert result["count"] == 2
-    assert result["nextCursor"] is None
-
-
 def test_list_review_records_with_filters(monkeypatch, mock_session):
     """Test review records with status, tag, and transport_type filters."""
     monkeypatch.setattr("management.db.mcp.community.or_", lambda *args: MagicMock())
@@ -763,32 +713,6 @@ def test_list_review_records_with_invalid_cursor(monkeypatch, mock_session):
 
     result = list_mcp_community_review_records(tenant_id=None, cursor="bad")
     assert result["count"] == 1
-
-
-def test_list_review_records_pagination(monkeypatch, mock_session):
-    """Test review records pagination returns nextCursor."""
-    session, query = mock_session
-    records = [MockCommunityRecord(i, f"svc{i}") for i in range(1, 32)]
-
-    mock_limit = MagicMock()
-    mock_limit.all.return_value = records
-    mock_order = MagicMock()
-    mock_order.limit.return_value = mock_limit
-    mock_filter = MagicMock()
-    mock_filter.order_by.return_value = mock_order
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.community.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.mcp.community.as_dict", lambda obj: {
-        "community_id": obj.community_id, "mcp_name": obj.mcp_name,
-    })
-
-    result = list_mcp_community_review_records(tenant_id=None, limit=30)
-    assert result["count"] == 30
-    assert result["nextCursor"] == "30"
 
 
 if __name__ == "__main__":

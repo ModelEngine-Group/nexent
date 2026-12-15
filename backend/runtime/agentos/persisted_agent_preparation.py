@@ -70,7 +70,7 @@ from infrastructure.agent_portable_tools import (
 )
 from infrastructure.agent_preparation_skill_tools import build_fixed_skill_tools
 from infrastructure.agent_preparation_tools import (
-    merge_runtime_tool_records,
+    merge_workbench_tool_records,
     read_runtime_tool_records,
 )
 from infrastructure.agent_prompt_catalog import (
@@ -94,6 +94,7 @@ from infrastructure.agent_tool_config import (
 )
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.knowledge_search import MANAGED_KNOWLEDGE_TOOL_CLASSES
+from infrastructure.official_email_skill import email_runtime_description
 from infrastructure.rdb.a2a_execution_records import read_external_agent_bindings
 from infrastructure.rdb.agent_snapshot_records import (
     read_child_agent_relations,
@@ -165,16 +166,13 @@ def compile_workbench_snapshot(
     agent_id, version = identity.agent_id, identity.version_no
     info = plan.root.published_snapshot
     skills = runtime_skill_snapshot(plan)
-    definitions = [definition for skill in skills for definition in skill["tool_definitions"]]
-    records = merge_runtime_tool_records(
-        read_agent_tools(agent_id, tenant, version_no=version),
-        ((None, skill) for skill in skills), lambda _: definitions, use_snapshot_definitions=True,
-    )
+    records = merge_workbench_tool_records(read_agent_tools(agent_id, tenant, version_no=version), skills)
     knowledge_tools = knowledge_context = None
     if config.knowledge_scope is not None:
         resolved, knowledge_tools = knowledge if knowledge is not None else resolve_runtime_workbench_knowledge(
             config.knowledge_scope, agent_id, version, tenant_id=tenant, user_id=user,
             request_tool_params=tool_params,
+            **({"runtime_records": records} if any(skill.get("shared_tool") for skill in skills) else {}),
         )
         if deny_unavailable_knowledge and any(warning["code"] == "KNOWLEDGE_SCOPE_ITEM_UNAVAILABLE" for warning in resolved.warnings):
             raise WorkbenchError("WORKBENCH_KNOWLEDGE_UNAVAILABLE")
@@ -218,6 +216,7 @@ def compile_native_conversation_snapshot(
     language: str = _LANGUAGE, interactive: InteractiveAgentOptions | None = None,
     knowledge: tuple[ResolvedKnowledgeScope, dict] | None = None,
     debug: bool = False,
+    northbound_run: bool = False,
     authorized_agent: dict | None = None,
 ) -> PreparedAgentRun | PreparedEvaluationRun:
     tenant, user = actor.tenant_id, actor.user_id
@@ -247,6 +246,7 @@ def compile_native_conversation_snapshot(
         conversation_id=scope.conversation_id if scope else None, run_input=run_input, prepared_conversation=scope,
         agent_model_overrides=overrides, catalog_model_versions=versions, model_parameter_preferences=preferences,
         allow_debug_planning=debug,
+        northbound_run=northbound_run,
     )
 
 
@@ -383,11 +383,14 @@ class _PersistedAgentPreparation:
 
         tool_policy = info.get("prompt_tool_policy_snapshot")
         is_manager = bool(children or external)
-        bundle = load_agent_prompt_bundle(is_manager=is_manager, language=self.language)
+        bundle = load_agent_prompt_bundle(is_manager=is_manager, language=self.language, portable=True)
         verification, local_python = resolve_prompt_runtime_flags(info)
         prompt_tools = filter_agent_prompt_tools(tools, tool_policy)
+        prompt = localized_system_prompt(info, self.language)
+        if any(skill.get("selected_tool_ids") is not None for skill in skills):
+            prompt = f"{prompt}\n\n{email_runtime_description(prompt_tools, self.language)}".strip()
         context = build_context_inputs(
-            prompt=localized_system_prompt(info, self.language), language=self.language, is_manager=is_manager,
+            prompt=prompt, language=self.language, is_manager=is_manager,
             verification_enabled=verification.enabled, tools=prompt_tools, enable_planning=enable_planning,
             enable_automation_tool_policy=should_enable_automation_tool_policy(prompt_tools),
             skills=[{"name": skill["name"], "description": skill["description"]} for skill in skills],
@@ -420,7 +423,7 @@ class _PersistedAgentPreparation:
             runtime_ref=root_identity.runtime_ref if root_identity else f"agent:{agent_id}:v{version}",
             origin=root_identity.origin if root_identity else "PERSISTED",
             description=info["description"] if info["description"] is not None else "undefined",
-            prompt_templates=AgentPromptComposer(bundle).compatibility_templates(),
+            prompt_templates=AgentPromptComposer(bundle).portable_stage_templates(),
             tools=tools, max_steps=info.get("max_steps", 15), model_name=model_name, worker_agents=children,
             provide_run_summary=info.get("provide_run_summary", False),
             allow_chat_metadata=info.get("allow_chat_metadata", False),

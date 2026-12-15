@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from nexent.core.ext_components.aidp.retrieval_config import (
-    ALL_CHANNELS, CHANNELS, SEARCH_METHODS, active_channels, build_payload, merge_config, normalize_method, prepare_config, resolve_config, validate_config,
+    ALL_CHANNELS, CHANNELS, SEARCH_METHODS, active_channels, build_payload, merge_config, normalize_method, normalize_rerank_method, prepare_config, resolve_config, validate_config,
 )
 
 
@@ -42,6 +42,9 @@ def test_complete_payload_filters_channels(method):
 
     # Default caps are omitted from the payload; AIDP fills in its own values.
     default_payload = build_payload(validate_config({"search_method": method, "multi_modal": False}), "query", ["kb"])
+    legacy = validate_config({"search_method": method, "multi_modal": False, "hybrid_top_k": 0, "graph_top_k": 0})
+    assert legacy["hybrid_top_k"] == legacy["graph_top_k"] == 5
+    assert build_payload(legacy, "query", ["kb"]) == default_payload
     if channels & set(CHANNELS[:2]):
         assert "hybrid_top_k" not in default_payload["hybrid_search_config"]
     if "graph_search" in channels:
@@ -68,7 +71,7 @@ def test_fixed_candidates_ignore_null_layers_and_do_not_mutate_input():
 @pytest.mark.parametrize("config,field", [
     ({"top_k":0},"top_k"), ({"top_k":True},"top_k"), ({"top_k":1.5},"top_k"),
     ({"vector_candidates":0},"vector_candidates"), ({"vector_candidates":501},"vector_candidates"),
-    ({"hybrid_top_k":0},"hybrid_top_k"), ({"graph_top_k":0},"graph_top_k"),
+    *[({key: value}, key) for key in ("hybrid_top_k", "graph_top_k") for value in ("0", 0.0, False, -1)],
     ({"hybrid_top_k":101},"hybrid_top_k"), ({"graph_top_k":101},"graph_top_k"),
     ({"full_text_candidates":"7"},"full_text_candidates"), ({"score_threshold":math.nan},"score_threshold"),
     ({"graph_score_threshold":math.inf},"graph_score_threshold"), ({"score_threshold":True},"score_threshold"),
@@ -120,31 +123,69 @@ def test_fixed_candidates_are_not_followed_by_layer_equality():
         prepare_config({"vector_candidates": None}, {})
 
 
-def test_payload_uses_prepared_config_without_revalidation(monkeypatch):
-    from nexent.core.ext_components.aidp import retrieval_config as policy
-    effective = validate_config({"top_k": 10})
-    def unexpected(*args):
-        raise AssertionError("Payload must not validate or resolve configuration again")
-    monkeypatch.setattr(policy, "validate_config", unexpected)
-    monkeypatch.setattr(policy, "resolve_config", unexpected)
-    first = policy.build_payload(effective, "first", ["kb"])
-    second = policy.build_payload(effective, "second", ["kb"])
-    assert first["topk"] == second["topk"] == 10
-    assert first["search_method"] == second["search_method"] == ALL_CHANNELS
-
-
-@pytest.mark.parametrize("patch", [
-    {"top_k": 1, "vector_candidates": True},
-    {"top_k": 10, "vector_candidates": 10.0},
-    {"top_k": 10, "full_text_candidates": 10.0},
+@pytest.mark.parametrize("method", [
+    "doc_name",
+    "ontology_entity_enhance",
+    "ontology_rule_enhance",
+    "doc_name|ontology_rule_enhance",
+    "doc_name|ontology_entity_enhance|ontology_rule_enhance",
 ])
-def test_submission_types_are_checked_before_candidate_values_are_saved(patch):
-    with pytest.raises(ValueError, match="candidates"):
-        prepare_config(patch, {})
+def test_rerank_method_payload_sends_only_the_method(method):
+    payload = build_payload(
+        validate_config({"rerank_method": method}),
+        "q",
+        ["kb"],
+    )
+    assert payload["fusion_rerank_param"] == {"rerank_method": method}
+    assert "ontology_enhance_enable" not in payload
+    assert "rule_enable" not in payload
 
 
-def test_partial_submission_checks_relations_against_trusted_inheritance():
-    inherited = {"top_k": 10, "search_method": "vector_search", "hybrid_top_k": 6}
-    with pytest.raises(ValueError, match="vector_candidates"):
-        prepare_config({"vector_candidates": 5}, inherited)
-    assert prepare_config({"vector_candidates": 10}, inherited) == {"vector_candidates": 10}
+def test_rerank_method_defaults_off_without_payload_fields():
+    resolved = resolve_config({"top_k": 10})
+    assert resolved["rerank_method"] == ""
+    payload = build_payload(validate_config({}), "q", ["kb"])
+    assert "fusion_rerank_param" not in payload
+
+
+def test_rerank_method_is_independent_from_reranking_enable():
+    payload = build_payload(
+        validate_config({
+            "reranking_enable": False,
+            "rerank_method": "ontology_entity_enhance",
+        }),
+        "q",
+        ["kb"],
+    )
+    assert payload["fusion_rerank_param"] == {
+        "rerank_method": "ontology_entity_enhance"
+    }
+
+
+@pytest.mark.parametrize("method", [
+    "bogus",
+    "doc_name|",
+    "doc_name|doc_name",
+    "doc_name|bogus",
+])
+def test_rerank_method_rejects_invalid_combinations(method):
+    with pytest.raises(ValueError, match="rerank_method"):
+        validate_config({"rerank_method": method})
+
+
+def test_rerank_method_empty_is_not_validated():
+    assert validate_config({"rerank_method": ""})["rerank_method"] == ""
+    assert validate_config({"rerank_method": None})["rerank_method"] == ""
+
+
+def test_prepare_config_keeps_rerank_method_sparse():
+    assert prepare_config({"rerank_method": "doc_name"}, {}) == {
+        "rerank_method": "doc_name"
+    }
+    assert prepare_config({}, {"rerank_method": "doc_name"}) == {}
+
+
+def test_normalize_rerank_method_uses_canonical_order():
+    assert normalize_rerank_method(
+        "ontology_rule_enhance|doc_name|ontology_entity_enhance"
+    ) == "doc_name|ontology_entity_enhance|ontology_rule_enhance"

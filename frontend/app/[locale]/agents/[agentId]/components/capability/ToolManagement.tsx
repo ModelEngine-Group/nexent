@@ -138,7 +138,7 @@ export default function ToolManagement({
   // the user-facing selected-tools list.
   const visibleSelectedTools = useMemo(() => {
     return selectedTools.filter((tool) => {
-      if (isManagedKnowledgeTool(tool)) return false;
+      if (tool.is_skill_dependency_only || isManagedKnowledgeTool(tool)) return false;
       const canonicalTool = availableTools.find(
         (availableTool: Tool) => String(availableTool.id) === String(tool.id)
       );

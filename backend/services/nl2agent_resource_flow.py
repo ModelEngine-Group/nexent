@@ -47,7 +47,7 @@ async def _recommend_installed(scope, candidates, recommended_refs, catalog, bin
 
 
 def _sources() -> flow.ResourceSources:
-    return flow.ResourceSources(_installed, _installable, _repository_mcp_installation_status, _recommend_installed)
+    return flow.ResourceSources(_installed, _installable, _repository_mcp_installation_status, _recommend_installed, _bound_refs)
 
 
 async def _authorized_batch_result(scope, state, *, catalogs=None):
@@ -100,10 +100,12 @@ async def _repository_tools_to_recheck(scope, state, edits):
 
 
 async def _bound_refs(scope):
+    from infrastructure.nl2agent_binding_facts import verified_binding_refs
+
     _, bound = await legacy._load_verified_nl2agent_state(
         agent_id=scope.agent_id, tenant_id=scope.tenant_id, user_id=scope.user_id,
     )
-    return {f'{item["resource_type"]}:{item["resource_id"]}' for item in bound}
+    return verified_binding_refs(bound)
 
 
 async def apply_card_action(
@@ -203,12 +205,21 @@ async def installation_attempt(scope: ResourceScope, request: ResourceInstallati
         "nl2agent-installation-lookup", _lookup_installation, scope, candidate, target_name,
         lane="control-io", owner="services.nl2agent_resource_flow",
     )
+    from infrastructure.official_skill_packages import OFFICIAL_TOOL_PACKAGES
+
+    scoped_official = candidate["source"] == "NEXENT_OFFICIAL_SKILL" and candidate["name"] in OFFICIAL_TOOL_PACKAGES
     if result:
+        if scoped_official:
+            ref = f"skill:{result['resource_id']}"
+            if not any(item["candidate_ref"] == ref for item in await _installed(scope)):
+                raise ResourceStateError("installed_resource_not_visible", retryable=True)
         if previous is None and candidate["source"] != "NEXENT_OFFICIAL_SKILL" and request.target_name:
             raise ResourceStateError("installation_name_conflict")
         return {"status": "installed", **result}
     if previous and request.operation != "release":
         return {"status": "pending", "target_name": target_name}
+    if scoped_official and request.operation == "claim":
+        await _authorized_batch_result(scope, state)
     claim_id = uuid4().hex
 
     def reserve(current):
@@ -271,7 +282,10 @@ async def link_installed_resource(scope: ResourceScope, request: ResourceLinkReq
             "nl2agent-linked-mcp", get_mcp_record_by_id_and_tenant, request.resource_id, scope.tenant_id,
             lane="control-io", owner="services.nl2agent_resource_flow",
         )
-        service_name = mcp.get("mcp_name") if mcp and mcp.get("created_by") == scope.user_id else None
+        service_name = mcp.get("mcp_name") if (
+            mcp and mcp.get("created_by") == scope.user_id
+            and (not request.user_confirmed or mcp.get("enabled") is True)
+        ) else None
         linked = [
             item["candidate_ref"] for item in installed
             if service_name and item["source"] == "MCP_TOOL" and item.get("mcp_service_name") == service_name
@@ -308,8 +322,12 @@ async def link_installed_resource(scope: ResourceScope, request: ResourceLinkReq
             return {**current, "pending_links": pending}
         requirements = {**current["requirements"]}
         row = {**requirements[request.requirement_id]}
-        row["linked_refs"] = list(dict.fromkeys([*row.get("linked_refs", []), *linked]))
-        row["needs_link_verification"] = True
+        if request.user_confirmed:
+            selected = {item["candidate_ref"]: item for item in installed if item["candidate_ref"] in linked}
+            flow.confirm_installed_resources(row, selected)
+        else:
+            row["linked_refs"] = list(dict.fromkeys([*row.get("linked_refs", []), *linked]))
+            row["needs_link_verification"] = True
         requirements[request.requirement_id] = row
         return {**current, "requirements": requirements}
 

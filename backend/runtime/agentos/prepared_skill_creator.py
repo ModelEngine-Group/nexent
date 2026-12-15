@@ -13,6 +13,7 @@ from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.contracts.run import AgentHistory, AgentRunInfo
 from nexent.core.agents.context import ContextItemInput, ContextItemType
 from nexent.core.agents.context.authorized_input import build_authorized_context_input
+from nexent.core.agents.cores.nl2skill_prompt import NL2SKILL_PROMPT_ID
 from nexent.core.agents.prompt.meta import compose_nl2skill
 from nexent.core.utils.observer import MessageObserver, ProcessType
 from runtime.adapters.nexent.factory import build_run_info
@@ -46,27 +47,16 @@ def create_nl2skill_agent_config(
         name=NL2SKILL_NAME,
         display_name="技能创建助手",
         description="Ephemeral natural-language skill builder",
-        # A non-empty mapping disables CodeAgent's default English templates.
-        # Keep the rendered prompt in context_items to preserve literal Jinja syntax.
-        prompt_templates={
-            "system_prompt": "",
-            "planning": {
-                "initial_plan": "",
-                "update_plan_pre_messages": "",
-                "update_plan_post_messages": "",
-            },
-            "managed_agent": {"task": "", "report": ""},
-            "final_answer": {"pre_messages": "", "post_messages": "{{task}}"},
-        },
         tools=[],
         max_steps=5,
         model_name=model_name,
         response_mode="artifact",
         output_protocol="final_envelope",
+        enable_protocol_repair_retry=True,
         provide_run_summary=False,
         context_items=[
             ContextItemInput(
-                id="system:nl2skill_prompt",
+                id=NL2SKILL_PROMPT_ID,
                 type=ContextItemType.SYSTEM,
                 content={"text": system_prompt},
                 source=("prompt:nl2skill",),

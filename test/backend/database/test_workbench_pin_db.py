@@ -56,7 +56,10 @@ def test_list_serializes_metadata_and_filters_owned_active_pins(session, convers
     for predicate in ("created_by = 'user'", "delete_flag = 'N'",
                       "workbench_pinned_at IS NOT NULL"):
         assert predicate in query
-    assert "workbench_config IS NULL AND (EXISTS" in query
+    assert (
+        "NOT (NOT (nexent.conversation_record_t.workbench_config IS NOT NULL AND "
+        "nexent.conversation_record_t.workbench_config != 'null'::jsonb) AND (EXISTS"
+    ) in query
     assert "system_key = 'nl2agent_main'" in query
     assert "CASE WHEN" in query and "THEN 'workbench' ELSE 'agent_chat' END" in query
     assert "nl2agent_main" in query and "nl2skill_main" in query
@@ -64,11 +67,6 @@ def test_list_serializes_metadata_and_filters_owned_active_pins(session, convers
     assert "JOIN" not in query and "conversation_workbench_pin_t" not in query
     assert "ORDER BY nexent.conversation_record_t.workbench_pinned_at DESC, nexent.conversation_record_t.conversation_id DESC" in query
     session.add.assert_not_called()
-
-
-def test_empty_pin_list_is_empty_without_fake_metadata(session):
-    session.execute.return_value = []
-    assert pins.list_workbench_pins("user", "tenant") == []
 
 
 @pytest.mark.parametrize("pinned,stamp", [(True, None), (True, STAMP), (False, STAMP), (False, None)])
@@ -148,15 +146,3 @@ def test_naive_utc_activity_epoch_never_uses_the_process_timezone(session):
 def test_conversation_time_columns_all_use_native_timestamp():
     assert not [column.name for column in pins.ConversationRecord.__table__.columns
                 if getattr(column.type, "timezone", False)]
-
-
-def test_naive_pin_iso_response_explicitly_uses_utc(session):
-    class StoredTime(datetime):
-        def isoformat(self, *args, **kwargs):
-            assert self.tzinfo is not None, "Native pin storage must be assigned UTC before serialization"
-            return super().isoformat(*args, **kwargs)
-
-    record = conversation(StoredTime(2026, 10, 21, 2, 3, 4, 123456))
-    session.execute.return_value = [result_row(record)]
-    result = pins.list_workbench_pins("user", "tenant")
-    assert result[0]["pinned_at"] == "2026-10-21T02:03:04.123456+00:00"

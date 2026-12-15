@@ -13,17 +13,20 @@ import {
   useMemo,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "next/navigation";
 
-import { App, Modal, theme, Button, Input } from "antd";
 import {
-  ArrowLeftOutlined,
-  ExclamationCircleFilled,
-  WarningFilled,
-} from "@ant-design/icons";
-import {
-  DOCUMENT_ACTION_TYPES,
-  KNOWLEDGE_BASE_ACTION_TYPES,
-} from "@/const/knowledgeBase";
+  App,
+  ConfigProvider,
+  Modal,
+  Drawer,
+  theme,
+  Button,
+  Input,
+} from "antd";
+import { ArrowLeft, FolderOpen, FolderPlus } from "lucide-react";
+import { ExclamationCircleFilled, WarningFilled } from "@ant-design/icons";
+import { KNOWLEDGE_BASE_ACTION_TYPES } from "@/const/knowledgeBase";
 import { ErrorCode } from "@/const/errorCode";
 import { getKnowledgeResourceLimitMessage } from "@/const/errorMessageI18n";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
@@ -35,6 +38,8 @@ import { KnowledgeBase } from "@/types/knowledgeBase";
 import { useConfig } from "@/hooks/useConfig";
 import { useModelList } from "@/hooks/model/useModelList";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { ModelEditDialog } from "@/components/model/ModelEditDialog";
+import type { ModelOption } from "@/types/modelConfig";
 import { SETUP_PAGE_CONTAINER, STANDARD_CARD } from "@/const/layoutConstants";
 import { QUOTA_USAGE_CHANGED_EVENT } from "@/lib/quotaEvents";
 import quotaService from "@/services/quotaService";
@@ -55,6 +60,14 @@ import {
 import { useUIContext, UIProvider } from "./contexts/UIStateContext";
 
 const EMBEDDING_MODEL_OPTION_DELIMITER = "::";
+// Address parameter that keeps the open knowledge base across refreshes.
+const KNOWLEDGE_BASE_URL_PARAM = "kb";
+
+function readBrowserKnowledgeBaseId() {
+  return new URLSearchParams(window.location.search).get(
+    KNOWLEDGE_BASE_URL_PARAM
+  );
+}
 const normalizeEmbeddingModelType = (type: string) =>
   (type || "").trim().toLowerCase();
 
@@ -161,9 +174,14 @@ export default function DataConfigWrapper({
   isActive = false,
 }: DataConfigWrapperProps) {
   return (
-    <AppProvider>
-      <DataConfig isActive={isActive} />
-    </AppProvider>
+    // The root provider disables drawer mask dismissal globally; the knowledge
+    // page opts back in so file preview and tag sidebars collapse on outside
+    // clicks, mirroring the resource repository page.
+    <ConfigProvider drawer={{ mask: { closable: true } }}>
+      <AppProvider>
+        <DataConfig isActive={isActive} />
+      </AppProvider>
+    </ConfigProvider>
   );
 }
 
@@ -266,7 +284,6 @@ function DataConfig({ isActive }: DataConfigProps) {
     fetchDocuments,
     uploadDocuments,
     deleteDocument,
-    dispatch: docDispatch,
   } = useDocumentContext();
 
   const { state: uiState, setDragging, dispatch: uiDispatch } = useUIContext();
@@ -284,18 +301,10 @@ function DataConfig({ isActive }: DataConfigProps) {
     useState<boolean>(true);
   const [newKbQuotaBytes, setNewKbQuotaBytes] = useState<number | null>(null);
   const [newKbEmbeddingModel, setNewKbEmbeddingModel] = useState<string>(""); // Selected embedding model for new KB
-  // v2.6.0: per-KB embedding model params override
-  const [newKbEmbeddingParamsOverride, setNewKbEmbeddingParamsOverride] =
-    useState<
-      Record<
-        string,
-        {
-          temperature?: number | null;
-          top_p?: number | null;
-          extra_params?: Record<string, unknown> | null;
-        }
-      >
-    >({});
+  const [editingEmbeddingModel, setEditingEmbeddingModel] =
+    useState<ModelOption | null>(null);
+  const [modelEditorContainer, setModelEditorContainer] =
+    useState<HTMLDivElement | null>(null);
   const [uploadFiles, setUploadFiles] = useState<File[]>([]);
   const [hasClickedUpload, setHasClickedUpload] = useState(false);
   const [showEmbeddingWarning, setShowEmbeddingWarning] = useState(false);
@@ -303,25 +312,22 @@ function DataConfig({ isActive }: DataConfigProps) {
   const [newlyCreatedKbId, setNewlyCreatedKbId] = useState<string | null>(null); // Track newly created KB waiting for documents
 
   // Embedding models are only needed once the create dialog is open.
-  const { models, isSuccess: modelsLoaded } = useModelList({
+  const {
+    models,
+    isSuccess: modelsLoaded,
+    isFetching: modelsFetching,
+    refetch: refetchModels,
+  } = useModelList({
     enabled: isCreatingMode,
   });
 
   // Search and filter state
   const [searchQuery, setSearchQuery] = useState("");
-  const [sourceFilter, setSourceFilter] = useState<string[]>([]);
-  const [modelFilter, setModelFilter] = useState<string[]>([]);
   const [tagFilter, setTagFilter] = useState<TagResourcePredicate[]>([]);
   const [listPage, setListPage] = useState(1);
   const [listPageSize, setListPageSize] = useState(12);
   const initialLoadStartedRef = useRef(false);
-  const listRequestKey = JSON.stringify([
-    listPage,
-    listPageSize,
-    searchQuery,
-    sourceFilter,
-    modelFilter,
-  ]);
+  const listRequestKey = JSON.stringify([listPage, listPageSize, searchQuery]);
   const [completedListRequestKey, setCompletedListRequestKey] = useState<
     string | null
   >(null);
@@ -336,8 +342,6 @@ function DataConfig({ isActive }: DataConfigProps) {
         initialLoadStartedRef.current = true;
         void fetchKnowledgeBases(!initial, false, initial, {
           keyword: searchQuery,
-          sources: sourceFilter,
-          models: modelFilter,
           offset: (listPage - 1) * listPageSize,
           limit: listPageSize,
         })
@@ -359,9 +363,118 @@ function DataConfig({ isActive }: DataConfigProps) {
     listRequestKey,
     listPage,
     listPageSize,
-    modelFilter,
     searchQuery,
-    sourceFilter,
+  ]);
+
+  // The open knowledge base is mirrored into the address (`?kb=<id>`) so that
+  // a refresh or a shared link reopens it instead of falling back to the list.
+  const searchParams = useSearchParams();
+  // The router notifies us of navigation, but native history updates do not
+  // immediately update its query snapshot.
+  const urlKnowledgeBaseId =
+    typeof window === "undefined"
+      ? searchParams.get(KNOWLEDGE_BASE_URL_PARAM)
+      : readBrowserKnowledgeBaseId();
+  const activeKnowledgeBaseId = kbState.activeKnowledgeBase?.id ?? null;
+  // Last values this effect has already reacted to. The address starts as
+  // `undefined` so that an id present on load counts as a change.
+  const handledUrlKnowledgeBaseIdRef = useRef<string | null | undefined>(
+    undefined
+  );
+  const handledActiveKnowledgeBaseIdRef = useRef<string | null>(null);
+  const restoreRequestIdRef = useRef(0);
+  const dataMateEndpoint = configData?.app?.datamateUrl ?? null;
+
+  const writeUrlKnowledgeBaseId = useCallback((id: string | null) => {
+    const url = new URL(window.location.href);
+    if (id) {
+      url.searchParams.set(KNOWLEDGE_BASE_URL_PARAM, id);
+    } else {
+      url.searchParams.delete(KNOWLEDGE_BASE_URL_PARAM);
+    }
+    const query = url.searchParams.toString();
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${url.pathname}${query ? `?${query}` : ""}${url.hash}`
+    );
+    // The router re-renders with this value; remember it so that render and a
+    // later external address change are told apart.
+    handledUrlKnowledgeBaseIdRef.current = id;
+  }, []);
+
+  const selectKnowledgeBase = useCallback(
+    (knowledgeBase: KnowledgeBase | null) => {
+      restoreRequestIdRef.current += 1;
+      writeUrlKnowledgeBaseId(knowledgeBase?.id ?? null);
+      setActiveKnowledgeBase(knowledgeBase);
+    },
+    [setActiveKnowledgeBase, writeUrlKnowledgeBaseId]
+  );
+
+  useEffect(() => {
+    const urlChanged =
+      urlKnowledgeBaseId !== handledUrlKnowledgeBaseIdRef.current;
+    handledUrlKnowledgeBaseIdRef.current = urlKnowledgeBaseId;
+    const activeChanged =
+      activeKnowledgeBaseId !== handledActiveKnowledgeBaseIdRef.current;
+    handledActiveKnowledgeBaseIdRef.current = activeKnowledgeBaseId;
+
+    if (urlChanged) {
+      // The address changed outside this page (page load, pasted link, or a
+      // navigation back to the plain list address): apply it to the page.
+      const requestId = ++restoreRequestIdRef.current;
+      if (urlKnowledgeBaseId === activeKnowledgeBaseId) return;
+      if (urlKnowledgeBaseId === null) {
+        setActiveKnowledgeBase(null);
+        return;
+      }
+      const restore = async () => {
+        try {
+          const knowledgeBase = await knowledgeBaseService.getKnowledgeBase(
+            urlKnowledgeBaseId,
+            dataMateEndpoint
+          );
+          if (
+            requestId !== restoreRequestIdRef.current ||
+            readBrowserKnowledgeBaseId() !== urlKnowledgeBaseId
+          ) {
+            return;
+          }
+          if (knowledgeBase?.id === urlKnowledgeBaseId) {
+            setActiveKnowledgeBase(knowledgeBase);
+            void fetchDocuments(knowledgeBase.id, false, knowledgeBase.source);
+          } else {
+            // Deleted or not visible to the current user: show the list.
+            selectKnowledgeBase(null);
+          }
+        } catch (error) {
+          if (requestId !== restoreRequestIdRef.current) return;
+          // Keep the id in the address so that a reload can try again.
+          log.error(
+            "Failed to restore the knowledge base from the address:",
+            error
+          );
+        }
+      };
+      void restore();
+      return;
+    }
+
+    if (activeChanged && activeKnowledgeBaseId !== urlKnowledgeBaseId) {
+      // The open knowledge base changed inside the page: mirror it into the
+      // address and drop any restore that is still in flight.
+      restoreRequestIdRef.current += 1;
+      writeUrlKnowledgeBaseId(activeKnowledgeBaseId);
+    }
+  }, [
+    urlKnowledgeBaseId,
+    activeKnowledgeBaseId,
+    setActiveKnowledgeBase,
+    fetchDocuments,
+    selectKnowledgeBase,
+    writeUrlKnowledgeBaseId,
+    dataMateEndpoint,
   ]);
 
   const availableEmbeddingModels = useMemo(() => {
@@ -475,7 +588,7 @@ function DataConfig({ isActive }: DataConfigProps) {
       if (knowledgeBase) {
         setIsCreatingMode(false);
         setHasClickedUpload(false);
-        setActiveKnowledgeBase(knowledgeBase);
+        selectKnowledgeBase(knowledgeBase);
         fetchDocuments(knowledgeBase.id, false, knowledgeBase.source);
       }
     };
@@ -493,7 +606,7 @@ function DataConfig({ isActive }: DataConfigProps) {
     };
   }, [
     kbState.knowledgeBases,
-    setActiveKnowledgeBase,
+    selectKnowledgeBase,
     fetchDocuments,
     setIsCreatingMode,
     setHasClickedUpload,
@@ -542,7 +655,7 @@ function DataConfig({ isActive }: DataConfigProps) {
 
     // If switching knowledge base, update active state and clear newly created flag
     if (isChangingKB) {
-      setActiveKnowledgeBase(kb);
+      selectKnowledgeBase(kb);
       // Clear newly created flag when switching to a different knowledge base
       if (newlyCreatedKbId !== null && newlyCreatedKbId !== kb.id) {
         setNewlyCreatedKbId(null);
@@ -552,45 +665,11 @@ function DataConfig({ isActive }: DataConfigProps) {
     // Set active knowledge base ID to polling service
     knowledgeBasePollingService.setActiveKnowledgeBase(kb.id);
 
-    // Call knowledge base switch handling function
-    handleKnowledgeBaseChange(kb);
-  };
-
-  // Handle knowledge base change event
-  const handleKnowledgeBaseChange = async (kb: KnowledgeBase) => {
-    try {
-      // Set loading state before fetching documents
-      docDispatch({
-        type: DOCUMENT_ACTION_TYPES.SET_LOADING_DOCUMENTS,
-        payload: true,
-      });
-
-      // Get latest document data
-      const documents = await knowledgeBaseService.getAllFiles(
-        kb.id,
-        kb.source
+    void fetchDocuments(kb.id, true, kb.source)
+      .then(() => fetchKnowledgeBases(false, true))
+      .catch((error) =>
+        log.error("Failed to refresh the knowledge base catalog:", error)
       );
-
-      // Trigger document update event
-      knowledgeBasePollingService.triggerDocumentsUpdate(kb.id, documents);
-
-      // Background update knowledge base statistics, but don't duplicate document fetching
-      setTimeout(async () => {
-        try {
-          // Directly call fetchKnowledgeBases to update knowledge base list data
-          await fetchKnowledgeBases(false, true);
-        } catch (error) {
-          log.error("鑾峰彇鐭ヨ瘑搴撴渶鏂版暟鎹け璐?", error);
-        }
-      }, 100);
-    } catch (error) {
-      log.error("鑾峰彇鏂囨。鍒楄〃澶辫触:", error);
-      message.error(t("knowledgeBase.message.getDocumentsFailed"));
-      docDispatch({
-        type: "ERROR",
-        payload: t("knowledgeBase.message.getDocumentsFailed"),
-      });
-    }
   };
 
   // Add a drag and drop upload related handler function
@@ -622,7 +701,11 @@ function DataConfig({ isActive }: DataConfigProps) {
   // Handle knowledge base deletion
   const handleDelete = async (id: string) => {
     // Find the knowledge base to check its source
-    const kb = kbState.knowledgeBases.find((kb) => kb.id === id);
+    const kb =
+      kbState.knowledgeBases.find((kb) => kb.id === id) ??
+      (kbState.activeKnowledgeBase?.id === id
+        ? kbState.activeKnowledgeBase
+        : undefined);
 
     if (kb?.source === "datamate") {
       // Show informational message for DataMate knowledge bases
@@ -832,30 +915,21 @@ function DataConfig({ isActive }: DataConfigProps) {
     ? `Storage full — ${quotaUsage?.total_readable || "0"} / ${quotaUsage?.hard_limit_readable || "?"}. Uploads are blocked.`
     : undefined;
 
-  // Refresh the catalog page after card tags change, keeping the current
+  // Refresh the catalog page after detail changes, keeping the current
   // keyword, filters and page.
   const refreshKnowledgeBaseCatalog = useCallback(() => {
     void fetchKnowledgeBases(false, true, false, {
       keyword: searchQuery,
-      sources: sourceFilter,
-      models: modelFilter,
       offset: (listPage - 1) * listPageSize,
       limit: listPageSize,
     });
-  }, [
-    fetchKnowledgeBases,
-    listPage,
-    listPageSize,
-    modelFilter,
-    searchQuery,
-    sourceFilter,
-  ]);
+  }, [fetchKnowledgeBases, listPage, listPageSize, searchQuery]);
 
   // Handle new knowledge base creation
   const handleCreateNew = () => {
     // Clear active knowledge base selection when entering create mode
     // This prevents issues with chunk loading from previously selected KB
-    setActiveKnowledgeBase(null);
+    selectKnowledgeBase(null);
 
     // Generate the default name without probing hidden tenant knowledge bases.
     const defaultName = generateVisibleKbName(kbState.knowledgeBases);
@@ -863,11 +937,10 @@ function DataConfig({ isActive }: DataConfigProps) {
     setNewKbIngroupPermission("READ_ONLY");
     setNewKbGroupIds([]);
     setNewKbPreserveSourceFile(true);
+    setNewKbQuotaBytes(null);
     // Clear the previous choice; the load effect picks the default once the
     // embedding models have actually arrived.
     setNewKbEmbeddingModel("");
-    // v2.6.0: reset embedding model params override when entering create mode
-    setNewKbEmbeddingParamsOverride({});
     setIsCreatingMode(true);
     setHasClickedUpload(false); // Reset upload button click state
     setUploadFiles([]); // Reset upload files array, clear all pending upload files
@@ -929,6 +1002,7 @@ function DataConfig({ isActive }: DataConfigProps) {
       }
 
       setHasClickedUpload(true);
+      let knowledgeBaseCreated = false;
 
       try {
         const nameExistsResult =
@@ -959,21 +1033,22 @@ function DataConfig({ isActive }: DataConfigProps) {
           t("knowledgeBase.description.default"),
           "elasticsearch",
           newKbIngroupPermission,
-          newKbGroupIds,
+          newKbIngroupPermission === "PRIVATE" ? [] : newKbGroupIds,
           selectedModelId,
           newKbPreserveSourceFile,
           newKbQuotaBytes
         );
+        knowledgeBaseCreated = true;
+        knowledgeBasePollingService.triggerKnowledgeBaseListUpdate(true);
 
         setIsCreatingMode(false);
-        setActiveKnowledgeBase(newKB);
+        selectKnowledgeBase(newKB);
         knowledgeBasePollingService.setActiveKnowledgeBase(newKB.id);
         setHasClickedUpload(false);
         setNewlyCreatedKbId(filesToUpload.length > 0 ? newKB.id : null); // Mark this KB as newly created when files need processing
 
         if (!filesToUpload.length) {
           setUploadFiles([]);
-          knowledgeBasePollingService.triggerKnowledgeBaseListUpdate(true);
           return;
         }
 
@@ -987,20 +1062,26 @@ function DataConfig({ isActive }: DataConfigProps) {
             0,
             filesToUpload.length,
             (populatedKB) => {
-              setActiveKnowledgeBase(populatedKB);
+              if (readBrowserKnowledgeBaseId() === newKB.id) {
+                setActiveKnowledgeBase(populatedKB);
+              }
               knowledgeBasePollingService.triggerKnowledgeBaseListUpdate(true);
               // Clear the newly created flag when documents are ready
-              setNewlyCreatedKbId(null);
+              setNewlyCreatedKbId((pending) => pending === newKB.id ? null : pending);
             }
           )
           .catch((pollingError) => {
             log.error("Knowledge base creation polling failed:", pollingError);
             // Clear the flag even on error to avoid stuck loading state
-            setNewlyCreatedKbId(null);
+            setNewlyCreatedKbId((pending) => pending === newKB.id ? null : pending);
           });
       } catch (error) {
         message.error(
-          getKnowledgeBaseCreateErrorMessage(error, newKbName.trim(), t)
+          knowledgeBaseCreated
+            ? t("knowledgeBase.message.createdUploadFailed", {
+                reason: getKnowledgeBaseUploadErrorMessage(error, t),
+              })
+            : getKnowledgeBaseCreateErrorMessage(error, newKbName.trim(), t)
         );
         setHasClickedUpload(false);
         // Clear the waiting flag so a failed upload cannot leave the page
@@ -1027,6 +1108,7 @@ function DataConfig({ isActive }: DataConfigProps) {
 
       await uploadDocuments(kbId, filesToUpload);
       setUploadFiles([]);
+      message.success(t("knowledgeBase.message.uploadSubmitted"));
 
       knowledgeBasePollingService.triggerKnowledgeBaseListUpdate(true);
 
@@ -1120,42 +1202,65 @@ function DataConfig({ isActive }: DataConfigProps) {
   };
 
   const handleCloseCreateModal = () => {
+    setEditingEmbeddingModel(null);
     setIsCreatingMode(false);
     setHasClickedUpload(false);
     setUploadFiles([]);
   };
+  const canDismissCreateDrawer =
+    !editingEmbeddingModel && !hasClickedUpload && !docState.isUploading;
+
+  const refreshEditedEmbeddingModel = async (model: ModelOption) => {
+    const refreshed = await refetchModels();
+    const updatedModel = refreshed.data?.find(({ id }) => id === model.id);
+    if (refreshed.isError || !updatedModel) return;
+
+    const previousValue = toEmbeddingModelOptionValue(
+      model.displayName,
+      model.type
+    );
+    const updatedValue = toEmbeddingModelOptionValue(
+      updatedModel.displayName,
+      updatedModel.type
+    );
+    setNewKbEmbeddingModel((current) =>
+      current === previousValue ? updatedValue : current
+    );
+  };
+
+  const pageClassName = `h-full w-full p-6${
+    kbState.activeKnowledgeBase ? " bg-[var(--navigation-surface)]" : ""
+  }`;
+  const contentStyle = kbState.activeKnowledgeBase
+    ? {
+        maxWidth: SETUP_PAGE_CONTAINER.MAX_WIDTH,
+        padding: `0 ${SETUP_PAGE_CONTAINER.HORIZONTAL_PADDING}`,
+      }
+    : undefined;
 
   // If Embedding model is not configured, show warning container instead of content
   if (showEmbeddingWarning) {
     return (
-      <div
-        className="w-full h-full mx-auto relative"
-        style={{
-          maxWidth: kbState.activeKnowledgeBase
-            ? SETUP_PAGE_CONTAINER.MAX_WIDTH
-            : undefined,
-          padding: kbState.activeKnowledgeBase
-            ? `0 ${SETUP_PAGE_CONTAINER.HORIZONTAL_PADDING}`
-            : undefined,
-        }}
-      >
-        <div
-          className={STANDARD_CARD.BASE_CLASSES}
-          style={{
-            height: SETUP_PAGE_CONTAINER.MAIN_CONTENT_HEIGHT,
-            padding: STANDARD_CARD.PADDING,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <div className="text-center">
-            <WarningFilled
-              className="text-yellow-500 mb-4"
-              style={{ fontSize: 48 }}
-            />
-            <div className="text-base text-gray-800 font-semibold">
-              {t("embedding.knowledgeBaseDisabledWarningModal.title")}
+      <div className={pageClassName}>
+        <div className="w-full h-full mx-auto relative" style={contentStyle}>
+          <div
+            className={STANDARD_CARD.BASE_CLASSES}
+            style={{
+              height: SETUP_PAGE_CONTAINER.MAIN_CONTENT_HEIGHT,
+              padding: STANDARD_CARD.PADDING,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <div className="text-center">
+              <WarningFilled
+                className="text-yellow-500 mb-4"
+                style={{ fontSize: 48 }}
+              />
+              <div className="text-base text-gray-800 font-semibold">
+                {t("embedding.knowledgeBaseDisabledWarningModal.title")}
+              </div>
             </div>
           </div>
         </div>
@@ -1164,17 +1269,10 @@ function DataConfig({ isActive }: DataConfigProps) {
   }
 
   return (
-    <>
+    <div className={pageClassName}>
       <div
         className="w-full h-full mx-auto relative"
-        style={{
-          maxWidth: kbState.activeKnowledgeBase
-            ? SETUP_PAGE_CONTAINER.MAX_WIDTH
-            : undefined,
-          padding: kbState.activeKnowledgeBase
-            ? `0 ${SETUP_PAGE_CONTAINER.HORIZONTAL_PADDING}`
-            : undefined,
-        }}
+        style={contentStyle}
         ref={contentRef}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -1200,13 +1298,10 @@ function DataConfig({ isActive }: DataConfigProps) {
                 onRetry={() => {
                   void fetchKnowledgeBases(true, false, false);
                 }}
-                availableSources={listPagination.facets.sources}
-                availableModels={listPagination.facets.models}
                 quotaUsage={quotaUsage}
                 serverFiltered
                 initialLoadPending={initialListPending}
                 onClick={handleKnowledgeBaseClick}
-                onDelete={handleDelete}
                 onSync={handleSync}
                 onCreateNew={handleCreateNew}
                 onDataMateConfig={handleDataMateConfig}
@@ -1215,16 +1310,6 @@ function DataConfig({ isActive }: DataConfigProps) {
                 containerHeight={SETUP_PAGE_CONTAINER.MAIN_CONTENT_HEIGHT}
                 onKnowledgeBaseChange={() => {}} // No need to trigger repeatedly here as it's already handled in handleKnowledgeBaseClick
                 onCatalogRefresh={refreshKnowledgeBaseCatalog}
-                onKnowledgeBaseUpdate={(updatedKnowledgeBase) => {
-                  // Update knowledge base in list and active knowledge base
-                  updateKnowledgeBase(updatedKnowledgeBase);
-                  if (
-                    kbState.activeKnowledgeBase &&
-                    kbState.activeKnowledgeBase.id === updatedKnowledgeBase.id
-                  ) {
-                    setActiveKnowledgeBase(updatedKnowledgeBase);
-                  }
-                }}
                 // Search and filter props
                 tagFilter={tagFilter}
                 onTagFilterChange={(values) => {
@@ -1236,24 +1321,24 @@ function DataConfig({ isActive }: DataConfigProps) {
                   setSearchQuery(value);
                   setListPage(1);
                 }}
-                sourceFilter={sourceFilter}
-                onSourceFilterChange={(values) => {
-                  setSourceFilter(
-                    Array.isArray(values) ? values : values ? [values] : []
-                  );
-                  setListPage(1);
-                }}
-                modelFilter={modelFilter}
-                onModelFilterChange={(values) => {
-                  setModelFilter(
-                    Array.isArray(values) ? values : values ? [values] : []
-                  );
-                  setListPage(1);
-                }}
               />
-              <Modal
+              <Drawer
                 open={isCreatingMode}
-                title={null}
+                title={
+                  <div className="flex items-center gap-3">
+                    <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-[var(--color-select)] text-[var(--color-brand)]">
+                      <FolderPlus size={21} aria-hidden />
+                    </span>
+                    <div>
+                      <h2 className="text-lg font-semibold">
+                        {t("document.title.createNew")}
+                      </h2>
+                      <p className="mt-1 text-body-1 font-normal text-[var(--color-text-secondary)]">
+                        {t("knowledgeBase.create.subtitle")}
+                      </p>
+                    </div>
+                  </div>
+                }
                 footer={
                   <div className="flex justify-end gap-3">
                     <Button
@@ -1269,93 +1354,109 @@ function DataConfig({ isActive }: DataConfigProps) {
                         !newKbName.trim() ||
                         !newKbEmbeddingModel ||
                         !uploadFiles.length ||
+                        modelsFetching ||
                         hasClickedUpload ||
                         docState.isUploading
                       }
-                      onClick={() => void handleFileUpload(uploadFiles)}
+                      onClick={() => {
+                        void handleFileUpload(uploadFiles).catch(() => {
+                          // The upload handler reports creation and upload errors.
+                        });
+                      }}
                     >
                       {t("knowledgeBase.create.submit")}
                     </Button>
                   </div>
                 }
-                width={640}
-                centered
+                placement="right"
+                size="min(800px, 100vw)"
+                closable={{
+                  placement: "end",
+                  disabled: hasClickedUpload || docState.isUploading,
+                }}
+                keyboard={canDismissCreateDrawer}
                 mask={{ closable: false }}
                 destroyOnHidden
-                onCancel={handleCloseCreateModal}
+                onClose={handleCloseCreateModal}
                 styles={{
-                  container: { padding: 0 },
                   body: { padding: 0 },
-                  footer: {
-                    margin: 0,
-                    padding: "12px 20px 16px",
-                    borderTop: "1px solid #f0f0f0",
-                  },
+                  header: { padding: "20px 24px" },
+                  footer: { padding: "12px 24px" },
                 }}
-                getContainer={() => contentRef.current || document.body}
               >
-                <div className="overflow-visible">
-                  <DocumentList
-                    key="create-mode"
-                    documents={[]}
-                    onDelete={() => {}}
-                    knowledgeBaseSource=""
-                    isCreatingMode={true}
-                    knowledgeBaseId=""
-                    knowledgeBaseName={newKbName}
-                    onNameChange={handleNameChange}
-                    selectedFiles={uploadFiles}
-                    containerHeight={SETUP_PAGE_CONTAINER.MAIN_CONTENT_HEIGHT}
-                    hasDocuments={hasClickedUpload || docState.isUploading}
-                    // Group permission and user groups for create mode
-                    ingroupPermission={newKbIngroupPermission}
-                    onIngroupPermissionChange={setNewKbIngroupPermission}
-                    selectedGroupIds={newKbGroupIds}
-                    onSelectedGroupIdsChange={setNewKbGroupIds}
-                    preserveSourceFile={newKbPreserveSourceFile}
-                    onPreserveSourceFileChange={setNewKbPreserveSourceFile}
-                    quotaLimitBytes={newKbQuotaBytes}
-                    onQuotaLimitBytesChange={setNewKbQuotaBytes}
-                    // Embedding model for create mode
-                    availableEmbeddingModels={availableEmbeddingModels}
-                    selectedEmbeddingModel={newKbEmbeddingModel}
-                    onEmbeddingModelChange={setNewKbEmbeddingModel}
-                    // v2.6.0: embedding model params override
-                    embeddingModelParamsOverride={newKbEmbeddingParamsOverride}
-                    onEmbeddingModelParamsOverrideChange={
-                      setNewKbEmbeddingParamsOverride
+                <DocumentList
+                  key="create-mode"
+                  documents={[]}
+                  onDelete={() => {}}
+                  knowledgeBaseSource=""
+                  isCreatingMode={true}
+                  knowledgeBaseId=""
+                  knowledgeBaseName={newKbName}
+                  onNameChange={handleNameChange}
+                  selectedFiles={uploadFiles}
+                  hasDocuments={hasClickedUpload || docState.isUploading}
+                  // Group permission and user groups for create mode
+                  ingroupPermission={newKbIngroupPermission}
+                  onIngroupPermissionChange={setNewKbIngroupPermission}
+                  selectedGroupIds={newKbGroupIds}
+                  onSelectedGroupIdsChange={setNewKbGroupIds}
+                  preserveSourceFile={newKbPreserveSourceFile}
+                  onPreserveSourceFileChange={setNewKbPreserveSourceFile}
+                  quotaLimitBytes={newKbQuotaBytes}
+                  onQuotaLimitBytesChange={setNewKbQuotaBytes}
+                  // Embedding model for create mode
+                  availableEmbeddingModels={availableEmbeddingModels}
+                  selectedEmbeddingModel={newKbEmbeddingModel}
+                  onEmbeddingModelChange={setNewKbEmbeddingModel}
+                  onEditEmbeddingModel={setEditingEmbeddingModel}
+                  // Upload related props
+                  isDragging={uiState.isDragging}
+                  onDragOver={handleDragOver}
+                  onDragLeave={handleDragLeave}
+                  onDrop={handleDrop}
+                  onFileSelect={handleFileSelect}
+                  onUpload={handleFileUpload}
+                  isUploading={docState.isUploading}
+                  uploadStorageBlocked={uploadStorageBlocked}
+                  uploadStorageBlockedMessage={uploadStorageBlockedMessage}
+                />
+                <div ref={setModelEditorContainer} />
+                {editingEmbeddingModel && modelEditorContainer && (
+                  <ModelEditDialog
+                    key={editingEmbeddingModel.id}
+                    model={editingEmbeddingModel}
+                    defaultAdvancedOpen
+                    portalContainer={modelEditorContainer}
+                    onClose={() => setEditingEmbeddingModel(null)}
+                    onSuccess={() =>
+                      void refreshEditedEmbeddingModel(editingEmbeddingModel)
                     }
-                    // Upload related props
-                    isDragging={uiState.isDragging}
-                    onDragOver={handleDragOver}
-                    onDragLeave={handleDragLeave}
-                    onDrop={handleDrop}
-                    onFileSelect={handleFileSelect}
-                    onUpload={handleFileUpload}
-                    isUploading={docState.isUploading}
-                    uploadStorageBlocked={uploadStorageBlocked}
-                    uploadStorageBlockedMessage={uploadStorageBlockedMessage}
                   />
-                </div>
-              </Modal>
+                )}
+              </Drawer>
             </>
           ) : (
-            <div className="flex h-full min-h-0 flex-col gap-3">
-              <div className="flex shrink-0 items-center">
+            <div className="flex h-full min-h-0 flex-col">
+              <header className="flex min-h-16 shrink-0 items-center border-b border-gray-200 bg-[var(--navigation-surface)] py-3">
                 <Button
                   type="text"
-                  className="!px-1 text-gray-500 hover:!text-blue-600"
-                  icon={<ArrowLeftOutlined />}
+                  className="!inline-flex !h-10 min-w-0 max-w-full !gap-2 !rounded-lg !bg-white !px-3 hover:!bg-[var(--color-select)]"
+                  aria-label={t("knowledgeBase.page.back")}
+                  title={t("knowledgeBase.page.back")}
                   onClick={() => {
-                    setActiveKnowledgeBase(null);
+                    selectKnowledgeBase(null);
                     setIsCreatingMode(false);
                     setHasClickedUpload(false);
                     setUploadFiles([]);
                   }}
                 >
-                  {t("knowledgeBase.page.back")}
+                  <ArrowLeft size={14} className="shrink-0" aria-hidden />
+                  <span className="flex size-5 shrink-0 items-center justify-center rounded bg-[var(--color-select)] text-[var(--color-brand)]">
+                    <FolderOpen size={14} aria-hidden />
+                  </span>
+                  <span className="truncate">{viewingKbName}</span>
                 </Button>
-              </div>
+              </header>
               <div className="min-h-0 flex-1">
                 <DocumentList
                   key={`kb-${kbState.activeKnowledgeBase.id}`}
@@ -1364,11 +1465,21 @@ function DataConfig({ isActive }: DataConfigProps) {
                   knowledgeBaseSource={kbState.activeKnowledgeBase?.source}
                   knowledgeBaseId={kbState.activeKnowledgeBase.id}
                   knowledgeBaseName={viewingKbName}
+                  catalogKnowledgeBase={kbState.activeKnowledgeBase}
+                  onCatalogRefresh={refreshKnowledgeBaseCatalog}
+                  onDeleteKnowledgeBase={() =>
+                    void handleDelete(kbState.activeKnowledgeBase!.id)
+                  }
+                  onCatalogKnowledgeBaseChange={(updatedKnowledgeBase) => {
+                    updateKnowledgeBase(updatedKnowledgeBase);
+                    if (readBrowserKnowledgeBaseId() === updatedKnowledgeBase.id) {
+                      setActiveKnowledgeBase(updatedKnowledgeBase);
+                    }
+                  }}
                   quotaStatus={activeKnowledgeBaseQuota}
                   knowledgeBaseModel={
                     kbState.activeKnowledgeBase.embeddingModel
                   }
-                  containerHeight={SETUP_PAGE_CONTAINER.MAIN_CONTENT_HEIGHT}
                   hasDocuments={viewingDocuments.length > 0}
                   isNewlyCreatedAndWaiting={isNewlyCreatedAndWaiting}
                   onChunkCountChange={() => {
@@ -1403,7 +1514,9 @@ function DataConfig({ isActive }: DataConfigProps) {
                             summaryFrequency: frequency,
                           };
                           updateKnowledgeBase(updatedKB);
-                          setActiveKnowledgeBase(updatedKB);
+                          if (readBrowserKnowledgeBaseId() === updatedKB.id) {
+                            setActiveKnowledgeBase(updatedKB);
+                          }
                         })
                         .catch((error) => {
                           log.error(
@@ -1503,6 +1616,6 @@ function DataConfig({ isActive }: DataConfigProps) {
           </div>
         </div>
       </Modal>
-    </>
+    </div>
   );
 }

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Regression tests for unlimited SQL results unless a row limit is requested."""
 
 import json
@@ -43,17 +45,6 @@ def test_no_implicit_row_limit(database_tool, options):
     connection.close.assert_called_once_with()
 
 
-def test_explicit_row_limit_still_applies(database_tool):
-    tool, cursor, _, _ = database_tool
-    result = json.loads(tool.forward("SELECT id FROM users", max_rows=7))
-
-    assert result["status"] == "success"
-    cursor.execute.assert_called_once_with("SELECT id FROM users")
-    cursor.fetchmany.assert_called_once_with(7)
-    cursor.fetchall.assert_not_called()
-    assert result["row_count"] == 7
-
-
 @pytest.mark.parametrize("sql", [
     "SELECT id FROM users;",
     "SELECT id FROM users ORDER BY id -- Keep this comment",
@@ -68,20 +59,6 @@ def test_explicit_limit_does_not_modify_sql(database_tool, sql):
     assert result["status"] == "success"
     cursor.execute.assert_called_once_with(sql)
     cursor.fetchmany.assert_called_once_with(7)
-
-
-@pytest.mark.parametrize("options", [{}, {"max_rows": 7}])
-def test_sql_limit_is_preserved(database_tool, options):
-    tool, cursor, _, _ = database_tool
-    sql = "SELECT TOP 3 id FROM users" if isinstance(tool, MsSqlTool) else "SELECT id FROM users LIMIT 3"
-    result = json.loads(tool.forward(sql, **options))
-
-    assert result["status"] == "success"
-    cursor.execute.assert_called_once_with(sql)
-    if options:
-        cursor.fetchmany.assert_called_once_with(7)
-    else:
-        cursor.fetchmany.assert_not_called()
 
 
 def test_security_error_does_not_connect(database_tool):

@@ -1,0 +1,33 @@
+# Copy to the test home's config/web-static-d5.yaml.
+# Set provider to incus with a VM/snapshot name, or orbstack with a dedicated
+# template machine name. Each sample clones and deletes its own VM.
+# The snapshot contains a single offline Linux node, Docker Engine + Compose,
+# Kubernetes/containerd/Helm for the Helm sample, and the extracted current offline
+# package below. No Nexent stack is installed in the baseline snapshot.
+# Configure the package with lab-only database credentials, a JWT secret,
+# and the dedicated super administrator password.
+# The fixture host must reach the cloned VM on Docker port 3000 or Kubernetes NodePort 30000.
+# The Kubernetes API and PVC provisioner must be ready in the single-node VM.
+# Set NEXENT_WEB_D5_IMAGE to the locally loaded candidate Web image, and set
+# the test administrator password through the named environment variable.
+enabled: false
+labs:
+  development: &docker
+    provider: incus
+    snapshot: nexent-offline-lab/clean
+    bundle: /opt/nexent-d5/current
+    admin_email: suadmin@nexent.com
+    admin_password_env: NEXENT_WEB_D5_ADMIN_PASSWORD
+    # Only for nested Linux guests whose default overlay cannot extract OCI whiteouts.
+    # docker_storage_driver: vfs
+  production: *docker
+  helm:
+    <<: *docker
+    snapshot: nexent-offline-k8s/clean
+    storage_class: lab-shared
+    # For a clean single-node K3s VM, start the service after cloning.
+    # local uses the product's existing single-node hostPath deployment.
+    start_k3s: false
+    persistence_mode: dynamic
+    # Match the node's CRI driver if ctr imports use a different snapshotter.
+    # containerd_snapshotter: native

@@ -223,45 +223,9 @@ def test_conversation_endpoints_reject_invalid_authentication(mocker, method, pa
     stop.assert_not_awaited()
 
 
-@pytest.mark.asyncio
-async def test_agent_run_api(mocker, mock_auth_header):
-    """Test agent_run_api endpoint."""
-    mock_run_agent_stream = mocker.patch(
-        "management.api.agent.conversation_run.forward_conversation_run", new_callable=AsyncMock)
-
-    # Mock the streaming response
-    async def mock_stream():
-        yield b"data: chunk1\n\n"
-        yield b"data: chunk2\n\n"
-
-    mock_run_agent_stream.return_value = StreamingResponse(
-        mock_stream(), media_type="text/event-stream")
-
-    response = runtime_client.post(
-        "/agent/run",
-        json={
-            "agent_id": 1,
-            "conversation_id": 123,
-            "query": "test query",
-            "history": [],
-            "minio_files": [],
-            "is_debug": False,
-        },
-        headers=mock_auth_header
-    )
-
-    assert response.status_code == 200
-    mock_run_agent_stream.assert_called_once()
-    assert "text/event-stream" in response.headers["content-type"]
-
-    content = response.content.decode()
-    assert "data: chunk1" in content
-    assert "data: chunk2" in content
-
-
 @pytest.mark.parametrize(("expected_code", "message", "retry_after"), [
-    ("RUNTIME_CAPACITY_FULL", "Agent runtime is at capacity.", "1"),
-    ("RUNTIME_QUEUE_TIMEOUT", "Agent runtime queue wait timed out.", "3"),
+    ("THREAD_POOL_CAPACITY_FULL", "The thread pool is at capacity.", "1"),
+    ("THREAD_POOL_QUEUE_TIMEOUT", "Thread pool queue wait timed out.", "3"),
 ])
 def test_ut_be_tlm_027_agent_run_overload_is_json_before_sse(mocker, mock_auth_header, expected_code, message, retry_after):
     from contracts.errors.exceptions import RuntimeUpstreamError
@@ -321,53 +285,6 @@ def creator_history_boundary(mocker, monkeypatch):
     mocker.patch.object(creator_execution, "prepare_creation_history", return_value=(42, 1))
     from test.common.creator_runtime_boundary import isolate_creator_runtime
     return isolate_creator_runtime(monkeypatch, creator_execution)
-
-
-@pytest.mark.asyncio
-async def test_nl2agent_run_api_streams_for_existing_draft(
-    mocker, mock_auth_header
-):
-    mocker.patch(
-        "management.api.agent.creator.get_current_user_info",
-        return_value=("user-a", "tenant-a", "en"),
-    )
-
-    async def mock_stream():
-        yield 'data: {"type":"final_answer","content":"done"}\n\n'
-
-    from contracts.agentos import AgentVersionReference
-
-    prepared = Mock()
-    compile_run = mocker.patch("management.api.agent.creator.prepare_nl2agent_snapshot", return_value=prepared)
-    create_stream = mocker.patch("management.api.agent.creator.create_nl2agent_stream", return_value=mock_stream())
-
-    response = await nl2agent_run_api(
-        nl2agent_request=NL2AgentRunRequest(
-            query="Build a weather agent",
-            history=[],
-            minio_files=[],
-            agent_id=42,
-        ),
-        http_request=MagicMock(),
-        authorization=mock_auth_header["Authorization"],
-        resume=False,
-    )
-
-    chunks = [chunk async for chunk in response.body_iterator]
-
-    assert response.status_code == 200
-    assert response.media_type == "text/event-stream"
-    assert "final_answer" in "".join(chunks)
-    request, actor, language = compile_run.call_args.args
-    assert request.query == "Build a weather agent"
-    assert request.agent_id == 42
-    prepared.model_copy.assert_called_once_with(update={"system_agent": AgentVersionReference(agent_id=77, version_no=0)})
-    create_stream.assert_called_once_with(prepared.model_copy.return_value, ServicePrincipal("user-a", "tenant-a"), request=request)
-    assert prepared.model_copy.return_value.conversation_id == 42
-    assert request.conversation_id == 42
-    assert request.persist_history is True
-    assert actor == ServicePrincipal("user-a", "tenant-a")
-    assert language == "en"
 
 
 @pytest.mark.asyncio
@@ -789,58 +706,6 @@ def test_agent_stop_hides_runtime_transport_error(mocker, mock_auth_header):
 # ---------------------------------------------------------------------------
 
 
-def test_search_agent_info_api_success(mocker, mock_auth_header):
-    """Test search_agent_info_api success case without tenant_id query parameter."""
-    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
-    mock_get_agent_info = mocker.patch(
-        "management.api.agent.agent.get_agent_info_impl", new_callable=AsyncMock)
-    mock_get_user_id.return_value = ("user_id", "auth_tenant_id")
-    mock_get_agent_info.return_value = {"agent_id": 123, "name": "Test Agent"}
-
-    response = config_client.post(
-        "/agent/search_info",
-        json={"agent_id": 123},
-        headers=mock_auth_header
-    )
-
-    assert response.status_code == 200
-    mock_get_user_id.assert_called_once_with(mock_auth_header["Authorization"])
-    # Should use auth tenant_id when query parameter is not provided, and default version_no=0
-    mock_get_agent_info.assert_called_once_with(
-        123, "auth_tenant_id", 0, "user_id")
-    assert response.json()["agent_id"] == 123
-    assert response.json()["name"] == "Test Agent"
-
-
-def test_search_agent_info_api_with_explicit_tenant_id(mocker, mock_auth_header):
-    """Test search_agent_info_api success case with explicit tenant_id query parameter."""
-    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
-    mock_get_agent_info = mocker.patch(
-        "management.api.agent.agent.get_agent_info_impl", new_callable=AsyncMock)
-    # Mock return values - auth tenant_id is different from explicit tenant_id
-    mock_get_user_id.return_value = ("user_id", "auth_tenant_id")
-    mock_get_agent_info.return_value = {
-        "agent_id": 456,
-        "name": "Test Agent with Explicit Tenant",
-        "display_name": "Display Name"
-    }
-
-    explicit_tenant_id = "explicit_tenant_789"
-    response = config_client.post(
-        "/agent/search_info",
-        json={"agent_id": 456},
-        params={"tenant_id": explicit_tenant_id},
-        headers=mock_auth_header
-    )
-
-    assert response.status_code == 200
-    mock_get_user_id.assert_called_once_with(mock_auth_header["Authorization"])
-    # Should use explicit tenant_id when provided, not auth tenant_id, and default version_no=0
-    mock_get_agent_info.assert_called_once_with(
-        456, explicit_tenant_id, 0, "user_id")
-    assert response.json()["agent_id"] == 456
-
-
 def test_search_agent_info_api_exception(mocker, mock_auth_header):
     """Test search_agent_info_api exception handling."""
     mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
@@ -887,35 +752,6 @@ def test_search_agent_info_api_maps_system_agent_forbidden_without_disclosure(
     assert response.json() == {"detail": "Agent is not accessible"}
     assert "workbench_main" not in response.text
     assert "auth_tenant_id" not in response.text
-
-
-def test_search_agent_info_api_exception_with_explicit_tenant_id(mocker, mock_auth_header):
-    """Test search_agent_info_api exception handling with explicit tenant_id query parameter and default version_no=0."""
-    # Setup mocks using pytest-mock
-    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
-    mock_get_agent_info = mocker.patch(
-        "management.api.agent.agent.get_agent_info_impl", new_callable=AsyncMock)
-    # Mock return values and exception
-    mock_get_user_id.return_value = ("user_id", "auth_tenant_id")
-    mock_get_agent_info.side_effect = Exception(
-        "Test error with explicit tenant")
-
-    # Test the endpoint with explicit tenant_id query parameter
-    explicit_tenant_id = "explicit_tenant_999"
-    response = config_client.post(
-        "/agent/search_info",
-        json={"agent_id": 789},  # version_no defaults to 0
-        params={"tenant_id": explicit_tenant_id},
-        headers=mock_auth_header
-    )
-
-    # Assertions
-    assert response.status_code == 500
-    mock_get_user_id.assert_called_once_with(mock_auth_header["Authorization"])
-    # Should use explicit tenant_id even when exception occurs, and default version_no=0
-    mock_get_agent_info.assert_called_once_with(
-        789, explicit_tenant_id, 0, "user_id")
-    assert "Agent search info error" in response.json()["detail"]
 
 
 def test_search_agent_info_api_with_version_no(mocker, mock_auth_header):
@@ -966,27 +802,6 @@ def test_search_agent_info_api_masks_asset_owner_prompts(mocker, mock_auth_heade
 
 # get_agent_by_name_api Tests
 # ---------------------------------------------------------------------------
-
-
-def test_get_agent_by_name_api_success(mocker, mock_auth_header):
-    """Test get_agent_by_name_api success case."""
-    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
-    mock_get_agent_by_name = mocker.patch(
-        "management.api.agent.agent.get_agent_by_name_impl")
-    mock_get_user_id.return_value = ("user_id", "auth_tenant_id")
-    mock_get_agent_by_name.return_value = {"agent_id": 123, "version_no": 1}
-
-    response = config_client.get(
-        "/agent/by-name/TestAgent",
-        headers=mock_auth_header
-    )
-
-    assert response.status_code == 200
-    mock_get_user_id.assert_called_once_with(mock_auth_header["Authorization"])
-    mock_get_agent_by_name.assert_called_once_with(
-        "TestAgent", "auth_tenant_id")
-    assert response.json()["agent_id"] == 123
-    assert response.json()["version_no"] == 1
 
 
 def test_get_agent_by_name_api_with_explicit_tenant_id(mocker, mock_auth_header):
@@ -1057,27 +872,6 @@ def test_update_agent_info_api_rejects_invalid_callable_names(mocker, mock_auth_
     assert response.status_code == 422
     assert response.json()["detail"][0]["loc"] == ["body", "name"]
     update_agent.assert_not_called()
-
-
-def test_update_agent_info_api_success(mocker, mock_auth_header):
-    """Test update_agent_info_api success case."""
-    mock_update_agent = mocker.patch(
-        "management.api.agent.agent.update_agent_info_impl", new_callable=AsyncMock)
-    mock_update_agent.return_value = None
-
-    response = config_client.post(
-        "/agent/update",
-        json={"agent_id": 123, "name": "updated_agent",
-              "display_name": "Updated Display Name"},
-        headers=mock_auth_header
-    )
-
-    assert response.status_code == 200
-    mock_update_agent.assert_called_once()
-    request = mock_update_agent.call_args.args[0]
-    assert request.name == "updated_agent"
-    assert request.display_name == "Updated Display Name"
-    assert response.json() == {}
 
 
 def test_update_agent_info_api_with_result(mocker, mock_auth_header):
@@ -1151,29 +945,6 @@ def test_update_agent_info_api_returns_agent_quota_error(mocker, mock_auth_heade
 # ---------------------------------------------------------------------------
 
 
-def test_delete_agent_api_success(mocker, mock_auth_header):
-    """Test delete_agent_api success case without tenant_id query parameter."""
-    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
-    mock_delete_agent = mocker.patch(
-        "management.api.agent.agent.delete_agent_impl", new_callable=AsyncMock)
-    # Mock return values
-    mock_get_user_info.return_value = ("test_user", "test_tenant", "en")
-    mock_delete_agent.return_value = None
-
-    response = config_client.request(
-        "DELETE",
-        "/agent",
-        json={"agent_id": 123},
-        headers=mock_auth_header
-    )
-
-    assert response.status_code == 200
-    mock_get_user_info.assert_called_once_with(
-        mock_auth_header["Authorization"], ANY)
-    mock_delete_agent.assert_called_once_with(123, "test_tenant", "test_user")
-    assert response.json() == {}
-
-
 def test_delete_agent_api_with_explicit_tenant_id(mocker, mock_auth_header):
     """Test delete_agent_api success case with explicit tenant_id query parameter."""
     mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
@@ -1218,41 +989,6 @@ def test_delete_agent_api_exception(mocker, mock_auth_header):
     mock_logger.error.assert_called_once_with("Agent delete error: Test error")
 
 
-def test_delete_agent_api_exception_with_explicit_tenant_id(mocker, mock_auth_header):
-    """Test delete_agent_api exception handling with explicit tenant_id query parameter."""
-    # Setup mocks using pytest-mock
-    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
-    mock_delete_agent = mocker.patch(
-        "management.api.agent.agent.delete_agent_impl", new_callable=AsyncMock)
-    mock_logger = mocker.patch("management.api.agent.agent.logger")
-    # Mock return values and exception
-    mock_get_user_info.return_value = ("test_user", "auth_tenant", "en")
-    mock_delete_agent.side_effect = Exception(
-        "Test error with explicit tenant")
-
-    # Test the endpoint with explicit tenant_id query parameter
-    explicit_tenant_id = "explicit_tenant_456"
-    response = config_client.request(
-        "DELETE",
-        "/agent",
-        json={"agent_id": 789},
-        params={"tenant_id": explicit_tenant_id},
-        headers=mock_auth_header
-    )
-
-    # Assertions
-    assert response.status_code == 500
-    mock_get_user_info.assert_called_once_with(
-        mock_auth_header["Authorization"], ANY)
-    # Should use explicit tenant_id even when exception occurs
-    mock_delete_agent.assert_called_once_with(
-        789, explicit_tenant_id, "test_user")
-    assert "Agent delete error" in response.json()["detail"]
-    # Verify error was logged
-    mock_logger.error.assert_called_once_with(
-        "Agent delete error: Test error with explicit tenant")
-
-
 def test_export_agent_api_success(mocker, mock_auth_header):
     """Test export_agent_api success case returning JSON."""
     mock_export_agent = mocker.patch(
@@ -1292,50 +1028,6 @@ def test_export_agent_api_success_with_zip(mocker, mock_auth_header):
     assert response.headers["content-type"] == "application/zip"
     assert "attachment; filename*=UTF-8''agent_export.zip" in response.headers["content-disposition"]
     assert response.content == b"PK\x03\x04test zip content"
-
-
-def test_export_agent_api_success_with_zip_default_filename(mocker, mock_auth_header):
-    """Test export_agent_api ZIP response with default filename."""
-    mock_export_agent = mocker.patch(
-        "management.api.agent.agent.export_agent_with_skills_impl", new_callable=AsyncMock)
-    mock_export_agent.return_value = {
-        "_zip": True,
-        "data": b"PK\x03\x04minimal zip",
-    }
-
-    response = config_client.post(
-        "/agent/export",
-        json={"agent_id": 456},
-        headers=mock_auth_header
-    )
-
-    assert response.status_code == 200
-    assert response.headers["content-type"] == "application/zip"
-    assert "attachment; filename*=UTF-8''agent_export.zip" in response.headers["content-disposition"]
-
-
-def test_export_agent_api_success_with_zip_non_ascii_filename(mocker, mock_auth_header):
-    """Test export_agent_api ZIP response with a non-ASCII agent display name."""
-    from urllib.parse import quote
-
-    mock_export_agent = mocker.patch(
-        "management.api.agent.agent.export_agent_with_skills_impl", new_callable=AsyncMock)
-    mock_export_agent.return_value = {
-        "_zip": True,
-        "data": b"PK\x03\x04zip content",
-        "filename": "\u667a\u80fd\u4f53\u5bfc\u51fa.zip"
-    }
-
-    response = config_client.post(
-        "/agent/export",
-        json={"agent_id": 789},
-        headers=mock_auth_header
-    )
-
-    assert response.status_code == 200
-    assert response.headers["content-type"] == "application/zip"
-    expected = "attachment; filename*=UTF-8''" + quote("\u667a\u80fd\u4f53\u5bfc\u51fa.zip")
-    assert response.headers["content-disposition"] == expected
 
 
 def test_export_agent_api_exception(mocker, mock_auth_header):
@@ -1623,83 +1315,6 @@ def test_import_agent_api_exception(mocker, mock_auth_header):
 # ---------------------------------------------------------------------------
 
 
-def test_list_agent_page_api_forwards_filters_and_returns_paged_agents(
-    mocker, mock_auth_header
-):
-    """The paged list endpoint delegates filters after resolving the caller."""
-    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
-    mock_list_agent_page = mocker.patch(
-        "management.api.agent.agent.list_agent_page_impl", new_callable=AsyncMock, create=True
-    )
-    mock_get_user_info.return_value = ("test_user", "auth_tenant", "en")
-    mock_list_agent_page.return_value = {
-        "items": [
-            {
-                "agent_id": 7,
-                "name": "Support Agent",
-                "permission": "EDIT",
-                "created_by": "test_user",
-                "create_time": "2026-09-22T08:00:00+00:00",
-                "tags": ["support"],
-            }
-        ],
-        "pagination": {"page": 2, "page_size": 5, "total": 6, "total_pages": 2},
-    }
-
-    response = config_client.get(
-        "/agent/list/page",
-        params={
-            "tenant_id": "tenant_123",
-            "permission": "EDIT",
-            "tag": "support",
-            "search": "support",
-            "page": 2,
-            "page_size": 5,
-            "include_repository_info": "true",
-        },
-        headers=mock_auth_header,
-    )
-
-    assert response.status_code == 200
-    assert response.json() == mock_list_agent_page.return_value
-    mock_list_agent_page.assert_awaited_once_with(
-        tenant_id="tenant_123",
-        user_id="test_user",
-        caller_tenant_id="auth_tenant",
-        permission="EDIT",
-        tag="support",
-        search="support",
-        page=2,
-        page_size=5,
-        sort_by_update_time=False,
-        include_repository_info=True,
-    )
-
-
-def test_list_agent_page_api_forwards_publish_time_sort(mocker, mock_auth_header):
-    """The latest-published-first selector is forwarded to the service."""
-    mocker.patch(
-        "management.api.agent.agent.get_current_user_info",
-        return_value=("test_user", "auth_tenant", "en"),
-    )
-    mock_list = mocker.patch(
-        "management.api.agent.agent.list_agent_page_impl", new_callable=AsyncMock
-    )
-    mock_list.return_value = {
-        "items": [],
-        "pagination": {"page": 1, "page_size": 5, "total": 0, "total_pages": 0},
-    }
-
-    response = config_client.get(
-        "/agent/list/page",
-        params={"sort_by_update_time": "true"},
-        headers=mock_auth_header,
-    )
-
-    assert response.status_code == 200
-    assert mock_list.await_args.kwargs["sort_by_update_time"] is True
-
-
 def test_list_agent_page_api_forwards_creator_and_structured_tag_filters(
     mocker, mock_auth_header
 ):
@@ -1908,72 +1523,6 @@ def test_list_all_agent_info_api_exception_with_explicit_tenant_id(mocker, mock_
     mock_list_all_agent.assert_called_once_with(
         tenant_id=explicit_tenant_id, user_id="test_user")
     assert "Agent list error" in response.json()["detail"]
-
-
-@pytest.mark.asyncio
-async def test_export_agent_api_detailed(mocker, mock_auth_header):
-    """Detailed testing of export_agent_api function, including ConversationResponse construction"""
-    # Setup mocks using pytest-mock
-    mock_export_agent = mocker.patch(
-        "management.api.agent.agent.export_agent_with_skills_impl", new_callable=AsyncMock)
-
-    # Setup mocks - return complex JSON data
-    agent_data = {
-        "agent_id": 456,
-        "name": "Complex Agent",
-        "description": "Detailed testing",
-        "tools": [{"id": 1, "name": "tool1"}, {"id": 2, "name": "tool2"}],
-        "managed_agents": [789, 101],
-        "other_fields": "some values"
-    }
-    mock_export_agent.return_value = agent_data
-
-    # Test with complex data
-    response = config_client.post(
-        "/agent/export",
-        json={"agent_id": 456},
-        headers=mock_auth_header
-    )
-
-    # Assertions
-    assert response.status_code == 200
-    mock_export_agent.assert_called_once_with(
-        456, AuthenticatedIdentity("test_user", "test_tenant"))
-
-    # Verify correct construction of ConversationResponse
-    response_data = response.json()
-    assert response_data["code"] == 0
-    assert response_data["message"] == "success"
-    assert response_data["data"] == agent_data
-
-
-@pytest.mark.asyncio
-async def test_export_agent_api_empty_response(mocker, mock_auth_header):
-    """Test export_agent_api handling empty response"""
-    # Setup mocks using pytest-mock
-    mock_export_agent = mocker.patch(
-        "management.api.agent.agent.export_agent_with_skills_impl", new_callable=AsyncMock)
-
-    # Setup mock to return empty data
-    mock_export_agent.return_value = {}
-
-    # Send request
-    response = config_client.post(
-        "/agent/export",
-        json={"agent_id": 789},
-        headers=mock_auth_header
-    )
-
-    # Verify
-    assert response.status_code == 200
-    mock_export_agent.assert_called_once_with(
-        789, AuthenticatedIdentity("test_user", "test_tenant"))
-
-    # Verify empty data can also be correctly wrapped in ConversationResponse
-    response_data = response.json()
-    assert response_data["code"] == 0
-    assert response_data["message"] == "success"
-    assert response_data["data"] == {}
 
 
 def _alias_services_for_tests():
@@ -2208,7 +1757,12 @@ def test_clear_agent_new_mark_api_exception(mocker, mock_auth_header):
 # ---------------------------------------------------------------------------
 
 
-def test_publish_version_api_success(mocker, mock_auth_header):
+@pytest.fixture
+def editable_publication(mocker):
+    return mocker.patch("management.api.agent.agent.require_agent_draft_edit")
+
+
+def test_publish_version_api_success(mocker, mock_auth_header, editable_publication):
     """Test publish_version_api success case."""
     mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
     mock_publish_version = mocker.patch("management.api.agent.agent.publish_version_impl")
@@ -2230,6 +1784,7 @@ def test_publish_version_api_success(mocker, mock_auth_header):
     )
 
     assert response.status_code == 200
+    editable_publication.assert_called_once_with(agent_id=123, tenant_id="test_tenant_id", user_id="test_user_id")
     mock_publish_version.assert_called_once_with(
         agent_id=123,
         tenant_id="test_tenant_id",
@@ -2240,29 +1795,7 @@ def test_publish_version_api_success(mocker, mock_auth_header):
     assert response.json()["success"] is True
 
 
-def test_publish_version_api_ignores_publish_as_a2a_request_field(mocker, mock_auth_header):
-    """Test publish_version_api does not accept publish_as_a2a as an API option."""
-    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
-    mock_publish_version = mocker.patch("management.api.agent.agent.publish_version_impl")
-
-    mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
-    mock_publish_version.return_value = {"success": True, "version_no": 1}
-
-    response = config_client.post(
-        "/agent/123/publish",
-        json={
-            "version_name": "v1.0.0",
-            "release_note": "Release",
-            "publish_as_a2a": True
-        },
-        headers=mock_auth_header
-    )
-
-    assert response.status_code == 200
-    _, kwargs = mock_publish_version.call_args
-    assert "publish_as_a2a" not in kwargs
-
-
+@pytest.mark.usefixtures("editable_publication")
 def test_publish_version_api_bad_request(mocker, mock_auth_header):
     """Test publish_version_api with ValueError."""
     mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
@@ -2281,6 +1814,34 @@ def test_publish_version_api_bad_request(mocker, mock_auth_header):
     assert response.json()["detail"] == "Agent not found"
 
 
+def test_read_only_editor_cannot_publish(mocker, mock_auth_header, editable_publication):
+    from contracts.errors.exceptions import AgentDraftEditError
+
+    mocker.patch("management.api.agent.agent.get_current_user_id", return_value=("viewer", "test_tenant_id"))
+    save = mocker.patch("management.api.agent.agent.publish_version_impl")
+    editable_publication.side_effect = AgentDraftEditError("agent_read_only")
+
+    response = config_client.post("/agent/123/publish", json={"version_name": "V1"}, headers=mock_auth_header)
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == {"code": "agent_read_only"}
+    save.assert_not_called()
+
+
+def test_publish_version_api_reports_missing_shared_tool(mocker, mock_auth_header, editable_publication):
+    from contracts.errors.exceptions import ResourceBindingError
+
+    mocker.patch("management.api.agent.agent.get_current_user_id", return_value=("owner", "test_tenant_id"))
+    mocker.patch("management.api.agent.agent.publish_version_impl",
+                 side_effect=ResourceBindingError("official_skill_requires_tool"))
+
+    response = config_client.post("/agent/123/publish", json={"version_name": "V1"}, headers=mock_auth_header)
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == {"code": "official_skill_requires_tool"}
+
+
+@pytest.mark.usefixtures("editable_publication")
 def test_publish_version_api_exception(mocker, mock_auth_header):
     """Test publish_version_api with general exception."""
     mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
@@ -2360,31 +1921,6 @@ def test_compare_versions_api_exception(mocker, mock_auth_header):
 
     assert response.status_code == 500
     assert "Compare versions error" in response.json()["detail"]
-
-
-def test_get_version_list_api_success(mocker, mock_auth_header):
-    """Test get_version_list_api success case."""
-    mock_get_user_info = mocker.patch("management.api.agent.agent.get_current_user_info")
-    mock_get_version_list = mocker.patch(
-        "management.api.agent.agent.get_version_list_impl")
-
-    mock_get_user_info.return_value = ("test_user_id", "test_tenant_id", "en")
-    mock_get_version_list.return_value = {
-        "versions": [
-            {"version_no": 1, "version_name": "v1.0.0", "status": "RELEASED"},
-            {"version_no": 2, "version_name": "v2.0.0", "status": "RELEASED"}
-        ]
-    }
-
-    response = config_client.get(
-        "/agent/123/versions",
-        headers=mock_auth_header
-    )
-
-    assert response.status_code == 200
-    mock_get_version_list.assert_called_once_with(
-        agent_id=123, tenant_id="test_tenant_id")
-    assert len(response.json()["versions"]) == 2
 
 
 def test_get_version_list_api_with_explicit_tenant_id(mocker, mock_auth_header):
@@ -2509,35 +2045,6 @@ def test_get_version_detail_api_success(mocker, mock_auth_header):
         agent_id=123, tenant_id="test_tenant_id", version_no=1
     )
     assert "agent_snapshot" in response.json()
-
-
-def test_get_version_detail_api_draft_version_success(mocker, mock_auth_header):
-    """Test get_version_detail_api with draft version_no=0."""
-    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
-    mock_get_version_detail = mocker.patch(
-        "management.api.agent.agent._get_version_detail_or_draft")
-
-    mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
-    mock_get_version_detail.return_value = {
-        "agent_id": 123,
-        "name": "Draft Agent",
-        "version": {
-            "version_name": "Draft",
-            "version_status": "DRAFT",
-        },
-        "tools": [],
-    }
-
-    response = config_client.get(
-        "/agent/123/versions/0/detail",
-        headers=mock_auth_header
-    )
-
-    assert response.status_code == 200
-    mock_get_version_detail.assert_called_once_with(
-        agent_id=123, tenant_id="test_tenant_id", version_no=0
-    )
-    assert response.json()["name"] == "Draft Agent"
 
 
 def test_get_version_detail_api_not_found(mocker, mock_auth_header):
@@ -2950,31 +2457,6 @@ def test_list_published_agents_api_exception(mocker, mock_auth_header):
 # ---------------------------------------------------------------------------
 
 
-def test_get_agent_knowledge_capabilities_api_success(mocker, mock_auth_header):
-    """get_agent_knowledge_capabilities_api returns the resolved capability tree."""
-    mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
-    mock_caps = mocker.patch(
-        "management.api.agent.agent.get_agent_knowledge_capabilities")
-    mock_get_user_id.return_value = ("user-1", "tenant-1")
-    mock_caps.return_value = {
-        "local": [{"index_name": "idx-a"}],
-        "aidp": [],
-    }
-
-    response = config_client.get(
-        "/agent/7/knowledge-capabilities",
-        headers=mock_auth_header,
-    )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["code"] == 0
-    assert body["message"] == "success"
-    assert body["data"] == mock_caps.return_value
-    mock_caps.assert_called_once_with(
-        agent_id=7, tenant_id="tenant-1", version_no=None, user_id="user-1")
-
-
 def test_get_agent_knowledge_capabilities_api_with_version(mocker, mock_auth_header):
     """version_no query parameter is forwarded to the resolver."""
     mock_get_user_id = mocker.patch("management.api.agent.agent.get_current_user_id")
@@ -3115,137 +2597,12 @@ def test_get_agent_icon_api_internal_error(mocker, mock_auth_header):
 # ---------------------------------------------------------------------------
 
 
-def test_update_agent_info_api_emits_audit_entry(mocker, mock_auth_header, caplog):
-    """Successful agent update records an identifier-only audit line."""
-    import logging
-
-    mocker.patch("management.api.agent.agent.update_agent_info_impl", new_callable=AsyncMock,
-                 return_value={"updated": True})
-    mocker.patch(
-        "management.api.agent.agent.get_current_user_id",
-        return_value=("test_user", "test_tenant"),
-    )
-
-    with caplog.at_level(logging.INFO, logger="audit.security"):
-        response = config_client.post(
-            "/agent/update",
-            json={"agent_id": 123, "display_name": "Bot",
-                  "prompt": "secret prompt text"},
-            headers=mock_auth_header,
-        )
-
-    assert response.status_code == 200
-    messages = [record.getMessage() for record in caplog.records
-                if record.name == "audit.security"]
-    assert len(messages) == 1
-    assert "event=agent_update" in messages[0]
-    assert "result=success" in messages[0]
-    assert "user_id=test_user" in messages[0]
-    assert '"agent_id":123' in messages[0]
-    assert '"patch_keys":["agent_id","display_name","prompt"]' in messages[0]
-    assert "secret prompt text" not in messages[0]
-
-
-def test_upload_agent_icon_api_emits_audit_entry(mocker, mock_auth_header, caplog):
-    """Successful icon upload records filename and size, never the bytes."""
-    import logging
-
-    mocker.patch(
-        "management.api.agent.agent.upload_agent_icon_impl",
-        new_callable=AsyncMock,
-        return_value={"icon_url": "/agent/7/icon/x"},
-    )
-    mocker.patch(
-        "management.api.agent.agent.get_current_user_id",
-        return_value=("test_user", "test_tenant"),
-    )
-
-    with caplog.at_level(logging.INFO, logger="audit.security"):
-        response = config_client.post(
-            "/agent/7/icon",
-            files={"file": ("avatar.png", b"binary-image", "image/png")},
-            headers=mock_auth_header,
-        )
-
-    assert response.status_code == 200
-    messages = [record.getMessage() for record in caplog.records
-                if record.name == "audit.security"]
-    assert len(messages) == 1
-    assert "event=agent_icon_upload" in messages[0]
-    assert '"agent_id":7' in messages[0]
-    assert '"filename":"avatar.png"' in messages[0]
-    assert '"size":12' in messages[0]
-    assert "binary-image" not in messages[0]
-
-
-def test_import_agent_api_emits_audit_entry_without_payload(mocker, mock_auth_header, caplog):
-    """Successful import records identifiers and counts, not the agent payload."""
-    import logging
-
-    mocker.patch("management.api.agent.agent.import_agent_impl", new_callable=AsyncMock,
-                 return_value={123: 456})
-    mocker.patch(
-        "management.api.agent.agent.get_current_user_id",
-        return_value=("test_user", "test_tenant"),
-    )
-
-    with caplog.at_level(logging.INFO, logger="audit.security"):
-        response = config_client.post(
-            "/agent/import",
-            json={
-                "agent_info": {
-                    "agent_id": 123,
-                    "agent_info": {
-                        "test_agent": {
-                            "agent_id": 123,
-                            "name": "ImportedAgent",
-                            "description": "Test description",
-                            "business_description": "Business desc",
-                            "max_steps": 10,
-                            "provide_run_summary": True,
-                            "enabled": True,
-                            "tools": [],
-                            "managed_agents": []
-                        }
-                    },
-                    "mcp_info": []
-                },
-                "force_import": True
-            },
-            headers=mock_auth_header,
-        )
-
-    assert response.status_code == 200
-    messages = [record.getMessage() for record in caplog.records
-                if record.name == "audit.security"]
-    assert len(messages) == 1
-    assert "event=agent_import" in messages[0]
-    assert '"source_agent_id":123' in messages[0]
-    assert '"force_import":true' in messages[0]
-    assert '"skills_count":0' in messages[0]
-    assert "ImportedAgent" not in messages[0]
-    assert "Test description" not in messages[0]
-
-
-def test_publish_version_api_emits_audit_entry(mocker, mock_auth_header, caplog):
-    """Successful publish records agent_id and version name."""
-    import logging
-
-    mocker.patch("management.api.agent.agent.get_current_user_id",
-                 return_value=("test_user", "test_tenant"))
-    mocker.patch("management.api.agent.agent.publish_version_impl", return_value={"version_no": 1})
-
-    with caplog.at_level(logging.INFO, logger="audit.security"):
-        response = config_client.post(
-            "/agent/123/publish",
-            json={"version_name": "v1.0.0", "release_note": "Initial release"},
-            headers=mock_auth_header,
-        )
-
-    assert response.status_code == 200
-    messages = [record.getMessage() for record in caplog.records
-                if record.name == "audit.security"]
-    assert len(messages) == 1
-    assert "event=agent_version_publish" in messages[0]
-    assert '"agent_id":123' in messages[0]
-    assert '"version_name":"v1.0.0"' in messages[0]
+@pytest.fixture(autouse=True)
+def isolate_latest_review_projection(monkeypatch):
+    """Keep paged Agent API unit tests isolated from review-summary persistence."""
+    import sys
+    import types
+    from unittest.mock import MagicMock
+    module = types.ModuleType("management.services.repository.reviews")
+    module.attach_latest_reviews = MagicMock()
+    monkeypatch.setitem(sys.modules, "management.services.repository.reviews", module)

@@ -18,15 +18,15 @@ case:
     locale: zh
   steps:
   - order: 1
-    action: Open each page and send a new question through a controlled held stream, then complete it.
+    action: Open each page and send a new question through a controlled held stream, then complete it while the page is hidden.
     expected: The owning history row shows a running spinner and then one unread completion dot on both pages.
       A step-limit event appears as a localized warning with an icon, with the following answer still visible.
   - order: 2
     action: Hover the completed row and focus its action menu, then leave the row and interact with the conversation input.
     expected: The status is hidden while row actions are available, returns after hover without interaction, and clears after conversation interaction without a new execution.
   - order: 3
-    action: Regenerate the answer, complete it, and select that history row again.
-    expected: Retry uses the same running-to-completed transition and row reselection clears the completion dot without creating a new conversation or replaying another run.
+    action: Regenerate the answer and keep the owning conversation visible until the reply completes.
+    expected: Retry shows a running spinner and the visible completion leaves the history row read without creating a new conversation or replaying another run.
   - order: 4
     action: Inspect each long history title at rest, hover its title, then focus the action button and leave the row.
     expected: Both pages show the full overflow title in the same tooltip, align time and actions at the same trailing right edge and vertical center, display only one of them, and retain identical title width before, during and after hover or focus.

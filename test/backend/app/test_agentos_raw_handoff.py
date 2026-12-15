@@ -143,7 +143,8 @@ async def test_deleted_analysis_model_returns_actionable_error(public_client, mo
     client, _ = public_client
     lookup = mocker.patch.object(agent_preparation_analysis, "get_model_by_model_id", return_value=None)
 
-    async def prepare_run(*args):
+    async def prepare_run(*args, metrics_started_ns):
+        assert metrics_started_ns > 0
         tool = ToolConfig(
             name="analyze_image", class_name="AnalyzeImageTool", params={"selected_model_id": "37"},
         )

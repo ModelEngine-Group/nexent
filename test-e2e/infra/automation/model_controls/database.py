@@ -20,11 +20,13 @@ from model_controls.api import CAPABILITY, BUDGET
 
 
 @contextmanager
-def database_fixture(monkeypatch, provider):
+def database_fixture(monkeypatch, provider, *, base_engine=None):
     schema = "model_controls_test_" + uuid4().hex
     tenant = "model-controls-" + uuid4().hex
     owner = "model-control-owner-" + uuid4().hex
-    engine = client.db_client.engine.execution_options(schema_translate_map={"nexent": schema})
+    if base_engine is None:
+        base_engine = client.db_client.engine
+    engine = base_engine.execution_options(schema_translate_map={"nexent": schema})
     def rewrite_schema(connection, cursor, statement, parameters, context, executemany):
         # Product text queries need the same isolation as ORM-compiled queries.
         return statement.replace('"nexent".', f'"{schema}".').replace("nexent.", schema + "."), parameters
@@ -52,8 +54,10 @@ def database_fixture(monkeypatch, provider):
         if existing is not None:
             yield existing
             return
-        with Session(engine) as session, session.begin():
+        # Match product sessions, including repositories that commit and then read back rows.
+        with Session(engine) as session:
             yield session
+            session.commit()
 
     original_session = client.get_db_session
     # Conversation DAC resolves this table lazily; load it before session routing.

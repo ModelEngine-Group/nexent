@@ -74,6 +74,9 @@ from infrastructure.automation_chat_confirmation import route_chat_confirmation
 from infrastructure.mcp_snapshot_headers import prepare_bound_mcp_header_metadata
 from infrastructure.monitoring.runtime_catalog import prepare_runtime_monitoring_catalog
 from infrastructure.rdb import conversation_staging as store
+from infrastructure.workbench_credentials import (
+    conversation_mount_scope, open_workbench_config, prepare_workbench_config_input, public_workbench_config,
+)
 from infrastructure.rdb.agent_admission import (
     AdmissionScopeError,
     conversation_claim_scope,
@@ -91,7 +94,7 @@ from infrastructure.rdb.conversation_history import (
     read_northbound_input_history,
 )
 from infrastructure.rdb.model_records import get_model_by_model_id, get_resolved_model_record
-from infrastructure.workbench_plan import resolve_runtime_workbench_plan
+from infrastructure.workbench_plan import read_shared_workbench_records, resolve_runtime_workbench_plan
 
 
 async def _io(name, fn, *args, **kwargs):
@@ -200,18 +203,26 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
                 raise ForbiddenError("Conversation history boundary is not accessible")
     workbench = plan = knowledge = None
     old_workbench_version = conversation.get("workbench_config_version") or 0
+    workbench_changed = False
     if request.entrypoint == "workbench":
         current = conversation.get("workbench_config")
         if conversation and request.expected_workbench_config_version != old_workbench_version:
-            raise WorkbenchConfigVersionConflict(old_workbench_version, current)
-        supplied = request.workbench or WorkbenchSessionConfig.model_validate(current)
+            raise WorkbenchConfigVersionConflict(old_workbench_version, public_workbench_config(current))
+        credential_scope = conversation_mount_scope(user, reference.conversation_id)
+        supplied = WorkbenchSessionConfig.model_validate(prepare_workbench_config_input(
+            request.workbench.model_dump(mode="json") if request.workbench is not None else None,
+            current, credential_scope,
+        ))
         workbench, plan = resolve_runtime_workbench_plan(supplied, actor)
+        workbench_changed = workbench.model_dump(mode="json") != open_workbench_config(current, credential_scope)
         root = plan.root.identity
         policy = plan.root.published_snapshot
         if workbench.knowledge_scope is not None:
+            records = read_shared_workbench_records(plan, tenant)
             knowledge = resolve_runtime_workbench_knowledge(
                 workbench.knowledge_scope, root.agent_id, root.version_no,
                 tenant_id=tenant, user_id=user, request_tool_params=request.tool_params,
+                **({"runtime_records": records} if records is not None else {}),
             )
     else:
         version = resolve_root_version(request.agent_id, tenant, request.version_no, is_debug=False)
@@ -237,8 +248,7 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
     scope = PreparedConversationScope(
         **reference.model_dump(), automation_proposal_only=True if confirmation or request.entrypoint == "automation" else None,
         historical_context=history, runtime_metadata=metadata, runtime_metadata_version=metadata_version,
-        workbench_config_version=(old_workbench_version + int(workbench.model_dump(mode="json") != conversation.get("workbench_config"))
-                                  if workbench is not None else None),
+        workbench_config_version=old_workbench_version + int(workbench_changed) if workbench is not None else None,
     )
     query = prepend_current_time(
         format_annotations_for_llm(request.query, request.annotations), payload.timezone, language=payload.language,
@@ -255,7 +265,10 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
         ),
     }
     if workbench is None:
-        snapshot = compile_native_conversation_snapshot(request.agent_id, version, scope, resolved_input, actor, **options)
+        snapshot = compile_native_conversation_snapshot(
+            request.agent_id, version, scope, resolved_input, actor,
+            northbound_run=northbound, **options,
+        )
     else:
         snapshot = compile_workbench_snapshot(
             workbench, scope, resolved_input, actor, plan=plan, deny_unavailable_knowledge=False, **options,
@@ -270,16 +283,19 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
     return ConversationSnapshot(snapshot, knowledge[0] if knowledge else None, workbench, old_workbench_version)
 
 
-async def _stage_claimed(payload, request, actor, *, northbound=False):
+async def _stage_claimed(payload, request, actor, *, northbound=False, first_job=None):
     user, tenant = actor.user_id, actor.tenant_id
     scope = conversation_claim_scope(user, tenant, payload.idempotency_key)
     try:
-        saved_user = None
+        saved_user = first_job.source if first_job is not None else None
         created = request.conversation_id is None
         if created and request.clarification_response is not None:
             raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Clarification requires an existing conversation")
         if created:
-            conversation_id = await _io("prepared-turn-sequence", store.allocate_conversation_id)
+            conversation_id = (
+                first_job.reference.conversation_id if first_job is not None
+                else await _io("prepared-turn-sequence", store.allocate_conversation_id)
+            )
             conversation, boundary = {}, 0
         else:
             conversation_id = request.conversation_id
@@ -325,6 +341,8 @@ async def _stage_claimed(payload, request, actor, *, northbound=False):
         if not created and (await find_active(CompatibilityStop(conversation_id=conversation_id), actor)).run_id is not None:
             raise _active_conflict()
         user_turn, opening_events = _turn_record(request, prepared, snapshot, conversation, confirmation)
+        if payload.metrics_started_ns is not None:
+            user_turn["metrics_started_ns"] = payload.metrics_started_ns
         initial_title = (DEFAULT_EN_TITLE if payload.language == "en" else DEFAULT_ZH_TITLE) if created else None
         if northbound and created:
             initial_title = "New Conversation"
@@ -332,7 +350,8 @@ async def _stage_claimed(payload, request, actor, *, northbound=False):
             "prepared-turn-stage", store.stage_turn, scope, reference, user, tenant, boundary, user_turn,
             initial_title=initial_title, selected_model_id=None if northbound else request.model_id,
             model_parameter_preferences=request.model_parameter_preferences,
-            **({"saved_user": saved_user, "retry_user": True} if saved_user is not None else {}),
+            **({"saved_user": saved_user, "retry_user": first_job is None} if saved_user is not None else {}),
+            **({"first_lease": first_job.lease, "first_opening_events": opening_events} if first_job is not None else {}),
         )
         return PreparedConversationIngress(
             snapshot=snapshot, created=created, opening_events=opening_events, workbench_version=snapshot.workbench_config_version,
@@ -340,10 +359,11 @@ async def _stage_claimed(payload, request, actor, *, northbound=False):
             source_user_message_index=saved_user.message_index if saved_user else None,
         )
     except Exception as exc:
-        await _io(
-            "prepared-turn-reject-claim", set_conversation_admission, scope, payload.claimed_run_id, user, tenant,
-            conversation_id=None, journal_available=False,
-        )
+        if first_job is None:
+            await _io(
+                "prepared-turn-reject-claim", set_conversation_admission, scope, payload.claimed_run_id, user, tenant,
+                conversation_id=None, journal_available=False,
+            )
         error = _preparation_error(exc)
         if error is not None:
             raise error from exc

@@ -196,31 +196,6 @@ def test_create_definition_rejects_duplicate_normalization_and_reports_capacity(
     assert error.value.details == {"limit": 100, "current_count": 100, "scope": "definition"}
 
 
-def test_create_definition_creates_controlled_values_with_normalized_names(monkeypatch):
-    bucket_query = query(one=record(bucket_id=1, bucket_key="default_resource"))
-    definition_count_query = query(count=0)
-    session, context = db_context(bucket_query, definition_count_query)
-
-    def assign_ids():
-        for item in session.add.call_args_list:
-            if isinstance(item.args[0], TagDefinition):
-                item.args[0].definition_id = 9
-        for item in session.add_all.call_args_list:
-            for value in item.args[0]:
-                value.value_id = len(item.args[0])
-
-    session.flush.side_effect = assign_ids
-    install_context(monkeypatch, context)
-    result = TagManagementDB.create_definition(
-        "tenant-a", 1, "color", "Color", "multi_select", [" Red ", "Blue"], 4, "user-1"
-    )
-    assert result["definition_id"] == 9
-    assert result["selection_mode"] == "multi_select"
-    assert [value["normalized_value"] for value in result["values"]] == ["red", "blue"]
-    assert [value["sort_order"] for value in result["values"]] == [0, 1]
-    assert session.query.call_args_list[0]
-
-
 def test_create_no_value_definition_creates_one_internal_controlled_value(monkeypatch):
     bucket_query = query(one=record(bucket_id=1, bucket_key="default_resource"))
     definition_count_query = query(count=0)

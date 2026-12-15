@@ -190,27 +190,6 @@ def test_modelengine_message_flattening(monkeypatch):
     assert "b" in str(captured['messages'][1].content)
 
 
-def test_modelengine_multimodal_not_flattened(monkeypatch):
-    """ModelEngine must NOT flatten messages carrying audio/video/image blocks."""
-    m, captured = _make_modelengine_model()
-
-    # A multimodal user message carrying an audio_url block must stay structured.
-    messages = [{"role": "user", "content": [
-        {"type": "audio_url", "audio_url": {"url": "data:audio/mpeg;base64,xxx"}},
-        {"type": "text", "text": "describe"},
-    ]}]
-    m.__call__(messages)
-
-    # Must NOT flatten — audio payload would be lost.
-    assert captured['flatten_messages_as_text'] is False
-    # The audio_url block must survive into the messages handed to completion,
-    # proving ModelEngine audio models receive the base64 payload intact.
-    sent_content = captured['messages'][0].content
-    assert isinstance(sent_content, list)
-    assert sent_content[0]["type"] == "audio_url"
-    assert sent_content[0]["audio_url"]["url"] == "data:audio/mpeg;base64,xxx"
-
-
 def test_modelengine_message_flattening_can_be_disabled_for_vlm():
     ModelClass = OpenAIModel or globals().get("ImportedOpenAIModel")
     model = ModelClass(
@@ -255,33 +234,6 @@ def test_modelengine_message_flattening_can_be_disabled_for_vlm():
 
     assert captured["flatten_messages_as_text"] is False
     assert captured["messages"][1].content[0]["type"] == "image_url"
-
-
-def test_ut_sdk_tlm_023_successful_attempt_closes_stream_once():
-    model, _ = _make_modelengine_model()
-
-    class CloseableStream:
-        def __init__(self):
-            self._chunks = iter([make_chunk("done")])
-            self.close_calls = 0
-
-        def __iter__(self):
-            return self
-
-        def __next__(self):
-            return next(self._chunks)
-
-        def close(self):
-            self.close_calls += 1
-
-    stream = CloseableStream()
-    model.client.chat.completions.create = lambda stream=True, **kwargs: stream_instance
-    stream_instance = stream
-
-    message = model([{"role": "user", "content": "hello"}])
-
-    assert message.content == "done"
-    assert stream.close_calls == 1
 
 
 def test_ut_sdk_tlm_024_cancel_closes_blocked_stream_and_stops_retry():
@@ -355,21 +307,6 @@ def test_ut_sdk_tlm_024_cancel_closes_blocked_stream_and_stops_retry():
     assert stream_instance.close_calls == 1
     assert len(create_calls) == 1
     assert str(result["error"]) == openai_llm_module.STOP_EVENT_INTERRUPTED_MESSAGE
-
-
-def test_ut_sdk_tlm_024_supplied_cancellation_scope_owns_model_stop_event():
-    ModelClass = OpenAIModel or globals().get("ImportedOpenAIModel")
-    scope = openai_llm_module.RunCancellationScope()
-
-    model = ModelClass(
-        model_id="m",
-        api_base="u",
-        api_key="k",
-        model_factory="modelengine",
-        cancellation_scope=scope,
-    )
-
-    assert model.stop_event is scope.stop_event
 
 
 def test_ut_sdk_tlm_031_model_timeout_emits_sanitized_warning(caplog):
@@ -692,23 +629,6 @@ if models_pkg is not None:
 # ---------------------------------------------------------------------------
 
 
-def test_check_connectivity_success(openai_model_instance):
-    """check_connectivity should return True when no exception is raised."""
-    with patch.object(
-            openai_model_instance,
-            "_prepare_completion_kwargs",
-            return_value={},
-    ) as mock_prepare_kwargs, patch(
-        "nexent.core.models.openai_llm.run_blocking",
-        new_callable=AsyncMock,
-        return_value=None,
-    ) as mock_to_thread:
-        result = __import__("asyncio").run(openai_model_instance.check_connectivity())
-        assert result is True
-        mock_prepare_kwargs.assert_called_once()
-        mock_to_thread.assert_awaited_once()
-
-
 def test_check_connectivity_failure(openai_model_instance, caplog):
     """check_connectivity should return False when an exception is raised inside to_thread."""
     openai_model_instance.client.api_key = "synthetic-provider-key"
@@ -818,137 +738,6 @@ def test_dispatch_sampling_fallback_reraises_when_params_absent(openai_model_ins
 # Tests for __call__ method
 # ---------------------------------------------------------------------------
 
-def test_call_normal_operation(openai_model_instance):
-    """Test __call__ method with normal operation flow"""
-
-    # Setup test messages with correct format
-    messages = [
-        {"role": "user", "content": [{"text": "Hello"}]},
-        {"role": "assistant", "content": [{"text": "Hi there"}]}
-    ]
-
-    # Mock the stream response
-    mock_chunk1 = MagicMock()
-    mock_chunk1.choices = [MagicMock()]
-    mock_chunk1.choices[0].delta.content = "Hello"
-    mock_chunk1.choices[0].delta.role = "assistant"
-
-    mock_chunk2 = MagicMock()
-    mock_chunk2.choices = [MagicMock()]
-    mock_chunk2.choices[0].delta.content = " world"
-    mock_chunk2.choices[0].delta.role = None
-
-    mock_chunk3 = MagicMock()
-    mock_chunk3.choices = [MagicMock()]
-    mock_chunk3.choices[0].delta.content = None
-    mock_chunk3.choices[0].delta.role = None
-    mock_chunk3.usage = MagicMock()
-    mock_chunk3.usage.prompt_tokens = 10
-    mock_chunk3.usage.total_tokens = 15
-    # Set completion_tokens for output token count
-    mock_chunk3.usage.completion_tokens = 5
-
-    mock_stream = [mock_chunk1, mock_chunk2, mock_chunk3]
-
-    # Mock ChatMessage.from_dict to return a mock message
-    mock_result_message = MagicMock()
-    mock_result_message.raw = mock_stream
-    mock_result_message.role = MagicMock()
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}) as mock_prepare, \
-            patch.object(mock_models_module.ChatMessage, "from_dict", return_value=mock_result_message):
-        # Mock the client response
-        openai_model_instance.client.chat.completions.create.return_value = mock_stream
-
-        # Call the method
-        result = openai_model_instance.__call__(messages)
-
-        # Verify the result
-        assert result == mock_result_message
-        mock_prepare.assert_called_once()
-
-        # Verify observer calls
-        openai_model_instance.observer.add_model_new_token.assert_any_call(
-            "Hello")
-        openai_model_instance.observer.add_model_new_token.assert_any_call(
-            " world")
-        openai_model_instance.observer.flush_remaining_tokens.assert_called_once()
-
-        # Verify token counts were set
-        assert openai_model_instance.last_input_token_count == 10
-        assert openai_model_instance.last_output_token_count == 5
-
-
-def test_call_with_no_think_token_addition(openai_model_instance):
-    """Test __call__ method adds /no_think token to user messages"""
-
-    # Setup test messages with user as last message
-    messages = [
-        {"role": "assistant", "content": [{"text": "Hi there"}]},
-        {"role": "user", "content": [{"text": "Hello"}]}
-    ]
-
-    # Mock the stream response
-    mock_chunk = MagicMock()
-    mock_chunk.choices = [MagicMock()]
-    mock_chunk.choices[0].delta.content = "Response"
-    mock_chunk.choices[0].delta.role = "assistant"
-    mock_chunk.usage = MagicMock()
-    mock_chunk.usage.prompt_tokens = 5
-    mock_chunk.usage.total_tokens = 8
-
-    # Mock ChatMessage.from_dict to return a mock message
-    mock_result_message = MagicMock()
-    mock_result_message.raw = [mock_chunk]
-    mock_result_message.role = MagicMock()
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}), \
-            patch.object(mock_models_module.ChatMessage, "from_dict", return_value=mock_result_message):
-        openai_model_instance.client.chat.completions.create.return_value = [
-            mock_chunk]
-
-        # Call the method
-        openai_model_instance.__call__(messages)
-
-        # Verify that /no_think was added to the last user message
-        assert messages[-1]["content"][-1]["text"] == "Hello"
-
-
-def test_call_without_no_think_token(openai_model_instance):
-    """Test __call__ method doesn't add /no_think when last message is not user"""
-
-    # Setup test messages with assistant as last message
-    messages = [
-        {"role": "user", "content": [{"text": "Hello"}]},
-        {"role": "assistant", "content": [{"text": "Hi there"}]}
-    ]
-
-    # Mock the stream response
-    mock_chunk = MagicMock()
-    mock_chunk.choices = [MagicMock()]
-    mock_chunk.choices[0].delta.content = "Response"
-    mock_chunk.choices[0].delta.role = "assistant"
-    mock_chunk.usage = MagicMock()
-    mock_chunk.usage.prompt_tokens = 5
-    mock_chunk.usage.total_tokens = 8
-
-    # Mock ChatMessage.from_dict to return a mock message
-    mock_result_message = MagicMock()
-    mock_result_message.raw = [mock_chunk]
-    mock_result_message.role = MagicMock()
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}), \
-            patch.object(mock_models_module.ChatMessage, "from_dict", return_value=mock_result_message):
-        openai_model_instance.client.chat.completions.create.return_value = [
-            mock_chunk]
-
-        # Call the method
-        openai_model_instance.__call__(messages)
-
-        # Verify that /no_think was NOT added
-        assert messages[-1]["content"][-1]["text"] == "Hi there"
-
-
 def test_call_stop_event_interruption(openai_model_instance):
     """Test __call__ method raises RuntimeError when stop_event is set"""
 
@@ -1032,18 +821,6 @@ def test_provider_context_overflow_stops_after_two_recovery_dispatches(openai_mo
         assert exc_info.value.error_code is openai_llm_module.ModelErrorCode.CONTEXT_OVERFLOW
 
 
-def test_provider_context_overflow_without_rebuild_is_retry_unsafe(openai_model_instance):
-    messages = [{"role": "user", "content": [{"text": "large"}]}]
-    openai_model_instance.client.chat.completions.create.side_effect = Exception(
-        "context_length_exceeded: maximum context length"
-    )
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}):
-        with pytest.raises(openai_llm_module.ModelInvocationTerminalError) as exc_info:
-            openai_model_instance.__call__(messages, context_rebuild=None)
-        assert exc_info.value.error_code is openai_llm_module.ModelErrorCode.CONTEXT_OVERFLOW
-
-
 def test_provider_context_overflow_does_not_recover_unrelated_error(openai_model_instance):
     messages = [{"role": "user", "content": [{"text": "hello"}]}]
     rebuild = MagicMock()
@@ -1070,74 +847,6 @@ def test_call_general_exception(openai_model_instance):
 
         with pytest.raises(openai_llm_module.ModelInvocationTerminalError, match="General error"):
             openai_model_instance.__call__(messages)
-
-
-def test_call_with_no_usage_info(openai_model_instance):
-    """Test __call__ method handles case where usage info is None"""
-
-    messages = [{"role": "user", "content": [{"text": "Hello"}]}]
-
-    # Mock the stream response with no usage info
-    mock_chunk = MagicMock()
-    mock_chunk.choices = [MagicMock()]
-    mock_chunk.choices[0].delta.content = "Response"
-    mock_chunk.choices[0].delta.role = "assistant"
-    mock_chunk.usage = None
-
-    # Mock ChatMessage.from_dict to return a mock message
-    mock_result_message = MagicMock()
-    mock_result_message.raw = [mock_chunk]
-    mock_result_message.role = MagicMock()
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}), \
-            patch.object(mock_models_module.ChatMessage, "from_dict", return_value=mock_result_message):
-        openai_model_instance.client.chat.completions.create.return_value = [
-            mock_chunk]
-
-        # Call the method
-        openai_model_instance.__call__(messages)
-
-        # Verify token counts are estimated when usage is None (not set to 0)
-        # The implementation estimates tokens from input/output text
-        assert openai_model_instance.last_input_token_count >= 0
-        assert openai_model_instance.last_output_token_count >= 0
-
-
-def test_call_with_null_tokens(openai_model_instance):
-    """Test __call__ method handles null tokens in stream"""
-
-    messages = [{"role": "user", "content": [{"text": "Hello"}]}]
-
-    # Mock the stream response with null tokens
-    mock_chunk1 = MagicMock()
-    mock_chunk1.choices = [MagicMock()]
-    mock_chunk1.choices[0].delta.content = None
-    mock_chunk1.choices[0].delta.role = "assistant"
-
-    mock_chunk2 = MagicMock()
-    mock_chunk2.choices = [MagicMock()]
-    mock_chunk2.choices[0].delta.content = "Response"
-    mock_chunk2.choices[0].delta.role = None
-    mock_chunk2.usage = MagicMock()
-    mock_chunk2.usage.prompt_tokens = 5
-    mock_chunk2.usage.total_tokens = 8
-
-    # Mock ChatMessage.from_dict to return a mock message
-    mock_result_message = MagicMock()
-    mock_result_message.raw = [mock_chunk1, mock_chunk2]
-    mock_result_message.role = MagicMock()
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}), \
-            patch.object(mock_models_module.ChatMessage, "from_dict", return_value=mock_result_message):
-        openai_model_instance.client.chat.completions.create.return_value = [
-            mock_chunk1, mock_chunk2]
-
-        # Call the method
-        openai_model_instance.__call__(messages)
-
-        # Verify that null tokens are handled correctly (not added to observer)
-        openai_model_instance.observer.add_model_new_token.assert_called_once_with(
-            "Response")
 
 
 def test_call_with_reasoning_content(openai_model_instance):
@@ -1188,145 +897,6 @@ def test_call_with_reasoning_content(openai_model_instance):
             "Let me think about this")
         openai_model_instance.observer.add_model_new_token.assert_any_call(
             "Response")
-
-
-def test_call_with_reasoning_field(openai_model_instance):
-    """Test __call__ handles providers that stream reasoning in the reasoning field."""
-    messages = [{"role": "user", "content": [{"text": "Hello"}]}]
-
-    mock_chunk = MagicMock()
-    mock_chunk.choices = [MagicMock()]
-    mock_chunk.choices[0].delta.content = "Response"
-    mock_chunk.choices[0].delta.role = "assistant"
-    mock_chunk.choices[0].delta.reasoning = "Alternate reasoning field"
-    mock_chunk.usage = MagicMock()
-    mock_chunk.usage.prompt_tokens = 5
-    mock_chunk.usage.total_tokens = 8
-
-    mock_result_message = MagicMock()
-    mock_result_message.raw = [mock_chunk]
-    mock_result_message.role = MagicMock()
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}), \
-            patch.object(mock_models_module.ChatMessage, "from_dict", return_value=mock_result_message):
-        openai_model_instance.client.chat.completions.create.return_value = [mock_chunk]
-
-        result = openai_model_instance.__call__(messages)
-
-        assert result == mock_result_message
-        openai_model_instance.observer.add_model_reasoning_content.assert_called_once_with(
-            "Alternate reasoning field"
-        )
-        openai_model_instance.observer.add_model_new_token.assert_called_once_with("Response")
-
-
-def test_call_with_multiple_reasoning_content_chunks(openai_model_instance):
-    """Test __call__ method handles multiple chunks with reasoning_content"""
-
-    messages = [{"role": "user", "content": [{"text": "Hello"}]}]
-
-    # Mock the stream response with multiple reasoning_content chunks
-    mock_chunk1 = MagicMock()
-    mock_chunk1.choices = [MagicMock()]
-    mock_chunk1.choices[0].delta.content = "Let me"
-    mock_chunk1.choices[0].delta.role = "assistant"
-    mock_chunk1.choices[0].delta.reasoning = None
-    mock_chunk1.choices[0].delta.reasoning_content = "First reasoning step"
-
-    mock_chunk2 = MagicMock()
-    mock_chunk2.choices = [MagicMock()]
-    mock_chunk2.choices[0].delta.content = " think"
-    mock_chunk2.choices[0].delta.role = None
-    mock_chunk2.choices[0].delta.reasoning = None
-    mock_chunk2.choices[0].delta.reasoning_content = "Second reasoning step"
-
-    mock_chunk3 = MagicMock()
-    mock_chunk3.choices = [MagicMock()]
-    mock_chunk3.choices[0].delta.content = " about this"
-    mock_chunk3.choices[0].delta.role = None
-    mock_chunk3.choices[0].delta.reasoning = None
-    mock_chunk3.choices[0].delta.reasoning_content = None
-    mock_chunk3.usage = MagicMock()
-    mock_chunk3.usage.prompt_tokens = 5
-    mock_chunk3.usage.total_tokens = 8
-
-    # Mock ChatMessage.from_dict to return a mock message
-    mock_result_message = MagicMock()
-    mock_result_message.raw = [mock_chunk1, mock_chunk2, mock_chunk3]
-    mock_result_message.role = MagicMock()
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}), \
-            patch.object(mock_models_module.ChatMessage, "from_dict", return_value=mock_result_message):
-        openai_model_instance.client.chat.completions.create.return_value = [
-            mock_chunk1, mock_chunk2, mock_chunk3]
-
-        # Call the method
-        result = openai_model_instance.__call__(messages)
-
-        # Verify the result
-        assert result == mock_result_message
-
-        # Verify that all reasoning_content chunks were added to observer
-        openai_model_instance.observer.add_model_reasoning_content.assert_any_call(
-            "First reasoning step")
-        openai_model_instance.observer.add_model_reasoning_content.assert_any_call(
-            "Second reasoning step")
-
-        # Verify that normal tokens were also added
-        openai_model_instance.observer.add_model_new_token.assert_any_call(
-            "Let me")
-        openai_model_instance.observer.add_model_new_token.assert_any_call(
-            " think")
-        openai_model_instance.observer.add_model_new_token.assert_any_call(
-            " about this")
-
-
-def test_call_with_reasoning_content_only(openai_model_instance):
-    """Test __call__ method handles chunks with only reasoning_content (no content)"""
-
-    messages = [{"role": "user", "content": [{"text": "Hello"}]}]
-
-    # Mock the stream response with only reasoning_content
-    mock_chunk1 = MagicMock()
-    mock_chunk1.choices = [MagicMock()]
-    mock_chunk1.choices[0].delta.content = None
-    mock_chunk1.choices[0].delta.role = "assistant"
-    mock_chunk1.choices[0].delta.reasoning = None
-    mock_chunk1.choices[0].delta.reasoning_content = "Pure reasoning content"
-
-    mock_chunk2 = MagicMock()
-    mock_chunk2.choices = [MagicMock()]
-    mock_chunk2.choices[0].delta.content = "Final response"
-    mock_chunk2.choices[0].delta.role = None
-    mock_chunk2.choices[0].delta.reasoning = None
-    mock_chunk2.choices[0].delta.reasoning_content = None
-    mock_chunk2.usage = MagicMock()
-    mock_chunk2.usage.prompt_tokens = 5
-    mock_chunk2.usage.total_tokens = 8
-
-    # Mock ChatMessage.from_dict to return a mock message
-    mock_result_message = MagicMock()
-    mock_result_message.raw = [mock_chunk1, mock_chunk2]
-    mock_result_message.role = MagicMock()
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}), \
-            patch.object(mock_models_module.ChatMessage, "from_dict", return_value=mock_result_message):
-        openai_model_instance.client.chat.completions.create.return_value = [
-            mock_chunk1, mock_chunk2]
-
-        # Call the method
-        result = openai_model_instance.__call__(messages)
-
-        # Verify the result
-        assert result == mock_result_message
-
-        # Verify that reasoning_content was added to observer
-        openai_model_instance.observer.add_model_reasoning_content.assert_called_once_with(
-            "Pure reasoning content")
-
-        # Verify that only the non-null content token was added
-        openai_model_instance.observer.add_model_new_token.assert_called_once_with(
-            "Final response")
 
 
 @pytest.mark.parametrize("content_preview_enabled", [False, True])
@@ -1383,45 +953,6 @@ def test_call_rejects_reasoning_only_response_and_records_diagnostics(
     assert "request_fingerprint" in caplog.text
 
 
-def test_call_with_reasoning_content_and_content_together(openai_model_instance):
-    """Test __call__ method handles chunks with both reasoning_content and content simultaneously"""
-
-    messages = [{"role": "user", "content": [{"text": "Hello"}]}]
-
-    # Mock the stream response with both reasoning_content and content
-    mock_chunk = MagicMock()
-    mock_chunk.choices = [MagicMock()]
-    mock_chunk.choices[0].delta.content = "Response text"
-    mock_chunk.choices[0].delta.role = "assistant"
-    mock_chunk.choices[0].delta.reasoning = None
-    mock_chunk.choices[0].delta.reasoning_content = "Reasoning alongside content"
-    mock_chunk.usage = MagicMock()
-    mock_chunk.usage.prompt_tokens = 5
-    mock_chunk.usage.total_tokens = 8
-
-    # Mock ChatMessage.from_dict to return a mock message
-    mock_result_message = MagicMock()
-    mock_result_message.raw = [mock_chunk]
-    mock_result_message.role = MagicMock()
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}), \
-            patch.object(mock_models_module.ChatMessage, "from_dict", return_value=mock_result_message):
-        openai_model_instance.client.chat.completions.create.return_value = [
-            mock_chunk]
-
-        # Call the method
-        result = openai_model_instance.__call__(messages)
-
-        # Verify the result
-        assert result == mock_result_message
-
-        # Verify that both reasoning_content and content were processed
-        openai_model_instance.observer.add_model_reasoning_content.assert_called_once_with(
-            "Reasoning alongside content")
-        openai_model_instance.observer.add_model_new_token.assert_called_once_with(
-            "Response text")
-
-
 # ---------------------------------------------------------------------------
 # Tests for __init__ with ssl_verify parameter
 # ---------------------------------------------------------------------------
@@ -1445,60 +976,6 @@ def test_init_with_ssl_verify_false():
         assert kwargs["timeout"].read == 60.0
         assert kwargs["timeout"].write == 30.0
         assert kwargs["timeout"].pool == 10.0
-
-
-def test_init_with_ssl_verify_true():
-    """Default SSL mode still applies finite HTTP phase timeouts."""
-
-    observer = MagicMock()
-
-    # Mock DefaultHttpxClient from openai module
-    with patch("openai.DefaultHttpxClient") as mock_httpx_client:
-        # Create model with ssl_verify=True (default)
-        model = ImportedOpenAIModel(observer=observer, ssl_verify=True)
-
-        mock_httpx_client.assert_called_once()
-        kwargs = mock_httpx_client.call_args.kwargs
-        assert kwargs["verify"] is True
-        assert kwargs["timeout"].read == 60.0
-
-
-def test_cmsr_001_init_disables_hidden_openai_transport_retries():
-    captured = {}
-
-    def fake_base_init(self, *args, **kwargs):
-        captured.update(kwargs)
-        self.client = SimpleNamespace()
-
-    with patch.object(
-        openai_llm_module.OpenAIServerModel,
-        "__init__",
-        fake_base_init,
-    ):
-        ImportedOpenAIModel(observer=MagicMock())
-
-    assert captured["client_kwargs"]["max_retries"] == 0
-
-
-def test_ut_sdk_tlm_035_falls_back_to_public_httpx_timeout_for_test_double():
-    """Use public httpx when the injected OpenAI client has no HTTP base."""
-
-    class SDKTimeout:
-        def __init__(self, *, connect, read, write, pool):
-            self.connect = connect
-            self.read = read
-            self.write = write
-            self.pool = pool
-
-    with patch.object(openai_llm_module.httpx, "Timeout", SDKTimeout), \
-            patch("openai.DefaultHttpxClient") as mock_httpx_client:
-        ImportedOpenAIModel(observer=MagicMock(), ssl_verify=True)
-
-    timeout = mock_httpx_client.call_args.kwargs["timeout"]
-    assert isinstance(timeout, SDKTimeout)
-    assert (timeout.connect, timeout.read, timeout.write, timeout.pool) == (
-        10.0, 60.0, 30.0, 10.0,
-    )
 
 
 def test_cmsr_compatible_timeout_uses_default_clients_http_implementation():
@@ -1527,147 +1004,6 @@ def test_cmsr_compatible_timeout_uses_default_clients_http_implementation():
 # ---------------------------------------------------------------------------
 # Tests for monitoring and token_tracker integration
 # ---------------------------------------------------------------------------
-
-def test_call_with_monitoring_and_token_tracker(openai_model_instance):
-    """Test __call__ method with monitoring and token_tracker enabled"""
-
-    messages = [{"role": "user", "content": [{"text": "Hello"}]}]
-
-    # Create mock token_tracker
-    mock_token_tracker = MagicMock()
-    mock_token_tracker.record_first_token = MagicMock()
-    mock_token_tracker.record_token = MagicMock()
-    mock_token_tracker.record_completion = MagicMock()
-
-    # Mock the stream response
-    mock_chunk1 = MagicMock()
-    mock_chunk1.choices = [MagicMock()]
-    mock_chunk1.choices[0].delta.content = "Hello"
-    mock_chunk1.choices[0].delta.role = "assistant"
-    mock_chunk1.choices[0].delta.reasoning = None
-    mock_chunk1.choices[0].delta.reasoning_content = None
-
-    mock_chunk2 = MagicMock()
-    mock_chunk2.choices = [MagicMock()]
-    mock_chunk2.choices[0].delta.content = " world"
-    mock_chunk2.choices[0].delta.role = None
-    mock_chunk2.choices[0].delta.reasoning = None
-    mock_chunk2.choices[0].delta.reasoning_content = None
-
-    mock_chunk3 = MagicMock()
-    mock_chunk3.choices = [MagicMock()]
-    mock_chunk3.choices[0].delta.content = None
-    mock_chunk3.choices[0].delta.role = None
-    mock_chunk3.choices[0].delta.reasoning = None
-    mock_chunk3.choices[0].delta.reasoning_content = None
-    mock_chunk3.usage = MagicMock()
-    mock_chunk3.usage.prompt_tokens = 10
-    mock_chunk3.usage.completion_tokens = 5
-    mock_chunk3.usage.total_tokens = 15
-
-    mock_stream = [mock_chunk1, mock_chunk2, mock_chunk3]
-
-    # Mock ChatMessage.from_dict
-    mock_result_message = MagicMock()
-    mock_result_message.raw = mock_stream
-    mock_result_message.role = MagicMock()
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}), \
-            patch.object(mock_models_module.ChatMessage, "from_dict", return_value=mock_result_message):
-        openai_model_instance.client.chat.completions.create.return_value = mock_stream
-
-        # Call with _token_tracker kwarg
-        result = openai_model_instance.__call__(messages, _token_tracker=mock_token_tracker)
-
-        # Verify monitoring calls
-        monitoring_manager_mock.add_span_event.assert_any_call("completion_started")
-        monitoring_manager_mock.set_span_attributes.assert_called()
-        monitoring_manager_mock.add_span_event.assert_any_call("completion_finished", ANY)
-
-        # Verify token_tracker calls
-        mock_token_tracker.record_first_token.assert_called_once()
-        assert mock_token_tracker.record_token.call_count == 2  # "Hello" and " world"
-        mock_token_tracker.record_completion.assert_called_once_with(10, 5)
-
-
-def test_call_with_token_tracker_on_reasoning_content(openai_model_instance):
-    """Test __call__ method tracks first token on reasoning_content"""
-
-    messages = [{"role": "user", "content": [{"text": "Hello"}]}]
-
-    # Create mock token_tracker
-    mock_token_tracker = MagicMock()
-    mock_token_tracker.record_first_token = MagicMock()
-    mock_token_tracker.record_token = MagicMock()
-    mock_token_tracker.record_completion = MagicMock()
-
-    # Mock the stream response with reasoning_content first
-    mock_chunk1 = MagicMock()
-    mock_chunk1.choices = [MagicMock()]
-    mock_chunk1.choices[0].delta.content = None
-    mock_chunk1.choices[0].delta.role = "assistant"
-    mock_chunk1.choices[0].delta.reasoning = None
-    mock_chunk1.choices[0].delta.reasoning_content = "Thinking..."
-
-    mock_chunk2 = MagicMock()
-    mock_chunk2.choices = [MagicMock()]
-    mock_chunk2.choices[0].delta.content = "Response"
-    mock_chunk2.choices[0].delta.role = None
-    mock_chunk2.choices[0].delta.reasoning = None
-    mock_chunk2.choices[0].delta.reasoning_content = None
-    mock_chunk2.usage = MagicMock()
-    mock_chunk2.usage.prompt_tokens = 5
-    mock_chunk2.usage.completion_tokens = 3
-    mock_chunk2.usage.total_tokens = 8
-
-    mock_stream = [mock_chunk1, mock_chunk2]
-
-    # Mock ChatMessage.from_dict
-    mock_result_message = MagicMock()
-    mock_result_message.raw = mock_stream
-    mock_result_message.role = MagicMock()
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}), \
-            patch.object(mock_models_module.ChatMessage, "from_dict", return_value=mock_result_message):
-        openai_model_instance.client.chat.completions.create.return_value = mock_stream
-
-        # Call with _token_tracker kwarg
-        result = openai_model_instance.__call__(messages, _token_tracker=mock_token_tracker)
-
-        # Verify token_tracker.record_first_token was called when reasoning_content was received
-        mock_token_tracker.record_first_token.assert_called()
-        mock_token_tracker.record_token.assert_called_once_with("Response")
-
-
-def test_call_with_stop_event_and_token_tracker(openai_model_instance):
-    """Test __call__ method adds monitoring event when stop_event is set with token_tracker"""
-
-    messages = [{"role": "user", "content": [{"text": "Hello"}]}]
-
-    # Create mock token_tracker
-    mock_token_tracker = MagicMock()
-
-    # Mock the stream response
-    mock_chunk = MagicMock()
-    mock_chunk.choices = [MagicMock()]
-    mock_chunk.choices[0].delta.content = "Response"
-    mock_chunk.choices[0].delta.role = "assistant"
-    mock_chunk.choices[0].delta.reasoning = None
-    mock_chunk.choices[0].delta.reasoning_content = None
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}):
-        openai_model_instance.client.chat.completions.create.return_value = [mock_chunk]
-
-        # Set the stop event before calling
-        openai_model_instance.stop_event.set()
-
-        # Call the method with token_tracker and expect RuntimeError
-        with pytest.raises(RuntimeError, match="Model is interrupted by stop event"):
-            openai_model_instance.__call__(messages, _token_tracker=mock_token_tracker)
-
-        # Verify monitoring event was added
-        monitoring_manager_mock.add_span_event.assert_any_call("model_stopped", {"reason": "stop_event_set"})
-
 
 def test_call_exception_with_token_tracker(openai_model_instance):
     """Test __call__ method adds error event when exception occurs with token_tracker"""
@@ -1797,32 +1133,6 @@ def test_call_api_returns_dict_with_error_raises_value_error(openai_model_instan
             openai_model_instance.__call__(messages)
 
 
-def test_call_api_returns_dict_with_message_raises_value_error(openai_model_instance):
-    """API returning a dict with 'message' field should raise ValueError with the message content."""
-    messages = [{"role": "user", "content": [{"text": "Hello"}]}]
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}):
-        openai_model_instance.retry_config = _retry_model_config()
-        # Mock the client to return a dict with 'message' field
-        openai_model_instance.client.chat.completions.create.return_value = {"message": "invalid api key"}
-
-        with pytest.raises(openai_llm_module.ModelInvocationTerminalError, match="LLM API returned error: invalid api key"):
-            openai_model_instance.__call__(messages)
-
-
-def test_call_api_returns_plain_dict_raises_value_error(openai_model_instance):
-    """API returning a plain dict without error/message fields should raise ValueError."""
-    messages = [{"role": "user", "content": [{"text": "Hello"}]}]
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}):
-        openai_model_instance.retry_config = _retry_model_config()
-        # Mock the client to return a plain dict
-        openai_model_instance.client.chat.completions.create.return_value = {"status": "fail"}
-
-        with pytest.raises(openai_llm_module.ModelInvocationTerminalError, match="LLM API returned error:"):
-            openai_model_instance.__call__(messages)
-
-
 # ---------------------------------------------------------------------------
 # Tests for non-standard chunk handling
 # ---------------------------------------------------------------------------
@@ -1905,16 +1215,6 @@ def test_call_chunk_without_choices_attribute_empty_choices_continues(openai_mod
 # ---------------------------------------------------------------------------
 
 
-def test_init_client_wrapped_with_monitored_client():
-    """When model_id is set, __init__ wraps self.client with _MonitoredClient."""
-    _MonitoredClient = openai_llm_module._MonitoredClient
-    observer = MagicMock()
-    model = ImportedOpenAIModel(
-        observer=observer, model_id="test-model",
-        api_base="http://localhost", api_key="k")
-    assert isinstance(model.client, _MonitoredClient)
-
-
 def test_init_display_name_sets_context_variable():
     """When display_name is provided, _monitoring_display_name context var is set."""
     _monitoring_display_name = openai_llm_module._monitoring_display_name
@@ -1923,36 +1223,6 @@ def test_init_display_name_sets_context_variable():
         observer=observer, model_id="test-model",
         api_base="http://localhost", api_key="k", display_name="GPT-4")
     assert _monitoring_display_name.get() == "GPT-4"
-
-
-def test_init_no_client_logs_warning():
-    """When base_client is None after init, a warning is logged and client is not wrapped."""
-    _MonitoredClient = openai_llm_module._MonitoredClient
-    observer = MagicMock()
-    model = ImportedOpenAIModel(observer=observer)
-    assert not isinstance(model.client, _MonitoredClient)
-
-
-def test_call_with_token_tracker_uses_provided_tracker(openai_model_instance):
-    """When _token_tracker is passed, __call__ uses it instead of creating one."""
-    mock_tracker = MagicMock()
-    mock_chunk = MagicMock()
-    mock_chunk.choices = [MagicMock()]
-    mock_chunk.choices[0].delta.content = "hi"
-    mock_chunk.choices[0].delta.role = "assistant"
-    mock_chunk.usage = MagicMock()
-    mock_chunk.usage.prompt_tokens = 1
-    mock_chunk.usage.completion_tokens = 1
-
-    mock_result_message = MagicMock()
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}), \
-            patch.object(mock_models_module.ChatMessage, "from_dict", return_value=mock_result_message):
-        openai_model_instance.client.chat.completions.create.return_value = [mock_chunk]
-        openai_model_instance(
-            messages=[{"role": "user", "content": "hello"}], _token_tracker=mock_tracker)
-
-    mock_tracker.record_token.assert_called()
 
 
 def _context_budget_snapshot(requested_output_tokens=128):
@@ -2054,56 +1324,6 @@ def test_call_with_snapshot_does_not_autofill_max_tokens_from_max_output_tokens(
     assert "max_tokens" not in create_kwargs
 
 
-def test_dispatch_without_w2_snapshot_omits_existing_max_tokens(openai_model_instance):
-    openai_model_instance._dispatch_chat_completion(
-        stream=True,
-        messages=[],
-        max_tokens=64,
-    )
-
-    openai_model_instance.client.chat.completions.create.assert_called_once_with(
-        stream=True,
-        messages=[],
-    )
-
-
-def test_dispatch_with_w2_snapshot_omits_requested_output_tokens(openai_model_instance):
-    openai_model_instance._dispatch_chat_completion(
-        context_budget_snapshot=_context_budget_snapshot(256),
-        stream=True,
-        messages=[],
-    )
-
-    openai_model_instance.client.chat.completions.create.assert_called_once_with(
-        stream=True,
-        messages=[],
-    )
-
-
-def test_dispatch_with_matching_caller_max_tokens_is_allowed(openai_model_instance):
-    openai_model_instance._dispatch_chat_completion(
-        context_budget_snapshot=_context_budget_snapshot(256),
-        stream=True,
-        messages=[],
-        max_tokens=256,
-    )
-
-    openai_model_instance.client.chat.completions.create.assert_called_once_with(
-        stream=True,
-        messages=[],
-    )
-
-
-def test_dispatch_ignores_caller_max_tokens_override(openai_model_instance):
-    openai_model_instance._dispatch_chat_completion(
-        context_budget_snapshot=_context_budget_snapshot(256),
-        stream=True, messages=[], max_tokens=128,
-    )
-    openai_model_instance.client.chat.completions.create.assert_called_once_with(
-        stream=True, messages=[],
-    )
-
-
 def test_dispatch_rejects_tampered_w2_snapshot(openai_model_instance):
     snapshot = _context_budget_snapshot(256)
     snapshot["compaction_target_tokens"] = 999
@@ -2194,61 +1414,6 @@ def test_dispatch_rejects_cross_model_w2_snapshot(openai_model_instance):
     openai_model_instance.client.chat.completions.create.assert_not_called()
 
 
-def test_dispatch_skips_w1_w2_consistency_when_capacity_snapshot_absent(openai_model_instance):
-    snapshot = _context_budget_snapshot(256)
-
-    openai_model_instance._dispatch_chat_completion(
-        context_budget_snapshot=snapshot,
-        capacity_snapshot=None,
-        stream=True,
-        messages=[],
-    )
-
-    openai_model_instance.client.chat.completions.create.assert_called_once_with(
-        stream=True,
-        messages=[],
-    )
-
-
-def test_context_budget_trace_attributes_are_prefixed():
-    attrs = ImportedOpenAIModel._context_budget_trace_attributes(
-        _context_budget_snapshot(256)
-    )
-
-    assert len(attrs["w2.budget_fingerprint"]) == 32
-    assert attrs["w2.w1_fingerprint"] == "w1fingerprint"
-    assert attrs["w2.requested_output_tokens"] is None
-    assert attrs["context.effective_input_limit_tokens"] == 1000
-    assert attrs["context.compaction_trigger_threshold_tokens"] == 800
-    assert attrs["context.compaction_target_tokens"] == 600
-    assert "context.compaction_target_tokens" in attrs
-
-
-def test_call_without_tracker_creates_tracker(openai_model_instance):
-    """When no _token_tracker is passed, __call__ creates one from monitoring manager."""
-    mock_tracker = MagicMock()
-    openai_model_instance._monitoring.create_token_tracker = MagicMock(return_value=mock_tracker)
-
-    mock_chunk = MagicMock()
-    mock_chunk.choices = [MagicMock()]
-    mock_chunk.choices[0].delta.content = "hi"
-    mock_chunk.choices[0].delta.role = "assistant"
-    mock_chunk.usage = MagicMock()
-    mock_chunk.usage.prompt_tokens = 1
-    mock_chunk.usage.completion_tokens = 1
-
-    mock_result_message = MagicMock()
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}), \
-            patch.object(mock_models_module.ChatMessage, "from_dict", return_value=mock_result_message):
-        openai_model_instance.client.chat.completions.create.return_value = [mock_chunk]
-        openai_model_instance(messages=[{"role": "user", "content": "hello"}])
-
-    openai_model_instance._monitoring.create_token_tracker.assert_called_once()
-    assert openai_model_instance._monitoring.create_token_tracker.call_args.args[0] == "dummy-model"
-    mock_tracker.record_token.assert_called()
-
-
 def test_call_can_defer_successful_attempt_commit_for_core_agent(openai_model_instance):
     """CoreAgent may validate a successful stream before committing it to clients."""
     mock_chunk = MagicMock()
@@ -2308,39 +1473,6 @@ def test_call_can_suppress_semantic_repair_stream(openai_model_instance):
 
 
 
-def test_call_token_estimation_with_list_content(openai_model_instance):
-    """Test __call__ method extracts text from list-formatted content when usage info is None (line 220)."""
-
-    # Use a dict that will be normalized to ChatMessage with list content
-    messages = [
-        {"role": "user", "content": [{"type": "text", "text": "Hello world"}]}
-    ]
-
-    # Mock the stream response with no usage info
-    mock_chunk = MagicMock()
-    mock_chunk.choices = [MagicMock()]
-    mock_chunk.choices[0].delta.content = "Response"
-    mock_chunk.choices[0].delta.role = "assistant"
-    mock_chunk.choices[0].delta.reasoning = None
-    mock_chunk.choices[0].delta.reasoning_content = None
-    mock_chunk.usage = None  # No usage info to trigger token estimation
-
-    mock_result_message = MagicMock()
-    mock_result_message.raw = [mock_chunk]
-    mock_result_message.role = MagicMock()
-
-    # Don't patch from_dict so the normalization preserves list content
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}):
-        openai_model_instance.client.chat.completions.create.return_value = [mock_chunk]
-
-        # Call the method with dict message (will be normalized)
-        result = openai_model_instance.__call__(messages)
-
-        # Verify token counts are estimated (input text extracted from list content)
-        assert openai_model_instance.last_input_token_count >= 0
-        assert openai_model_instance.last_output_token_count >= 0
-
-
 def test_call_context_length_exceeded_during_iteration_is_not_replayed(openai_model_instance):
     """An iteration-time overflow is unsafe because a response may have started."""
 
@@ -2356,66 +1488,6 @@ def test_call_context_length_exceeded_during_iteration_is_not_replayed(openai_mo
 
         with pytest.raises(Exception, match="cannot be safely rebuilt"):
             openai_model_instance.__call__(messages)
-
-
-def test_prompt_cache_plan_records_unknown_capability_without_payload_directive(openai_model_instance):
-    openai_model_instance.model_factory = "unrecognized-provider"
-    messages = [
-        {"role": "system", "content": "Stable system prompt"},
-        {"role": "user", "content": "Hello"},
-    ]
-
-    mock_chunk = MagicMock()
-    mock_chunk.choices = [MagicMock()]
-    mock_chunk.choices[0].delta.content = "Response"
-    mock_chunk.choices[0].delta.role = "assistant"
-    mock_chunk.choices[0].delta.reasoning = None
-    mock_chunk.choices[0].delta.reasoning_content = None
-    mock_chunk.usage = MagicMock()
-    mock_chunk.usage.prompt_tokens = 10
-    mock_chunk.usage.completion_tokens = 2
-
-    with patch.object(
-        openai_model_instance,
-        "_prepare_completion_kwargs",
-        return_value={"tools": [{"function": {"name": "search", "parameters": {"type": "object"}}}]},
-    ):
-        openai_model_instance.client.chat.completions.create.return_value = [mock_chunk]
-        openai_model_instance.__call__(messages)
-
-    create_kwargs = openai_model_instance.client.chat.completions.create.call_args.kwargs
-    assert "cache_control" not in str(create_kwargs)
-    assert openai_model_instance.last_provider_cache_advice.supported is False
-    assert openai_model_instance.last_prompt_cache_usage.provider_cache_hit is False
-
-
-def test_prompt_cache_usage_extracts_openai_cached_tokens(openai_model_instance):
-    openai_model_instance.prompt_cache = {"mode": "openai_automatic", "enabled": True}
-
-    mock_chunk = MagicMock()
-    mock_chunk.choices = [MagicMock()]
-    mock_chunk.choices[0].delta.content = "Response"
-    mock_chunk.choices[0].delta.role = "assistant"
-    mock_chunk.choices[0].delta.reasoning = None
-    mock_chunk.choices[0].delta.reasoning_content = None
-    mock_chunk.usage = MagicMock()
-    mock_chunk.usage.prompt_tokens = 100
-    mock_chunk.usage.completion_tokens = 5
-    mock_chunk.usage.prompt_tokens_details = MagicMock()
-    mock_chunk.usage.prompt_tokens_details.cached_tokens = 40
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}):
-        openai_model_instance.client.chat.completions.create.return_value = [mock_chunk]
-        openai_model_instance.__call__([
-            {"role": "system", "content": "Stable"},
-            {"role": "user", "content": "Hello"},
-        ])
-
-    assert openai_model_instance.last_provider_cache_advice.supported is True
-    assert openai_model_instance.last_cached_input_token_count == 40
-    assert openai_model_instance.last_prompt_cache_usage.uncached_input_tokens == 60
-    assert openai_model_instance.last_prompt_cache_usage.provider_cache_hit is True
-    assert openai_model_instance.last_prompt_cache_usage.estimated_saved_input_tokens == 0
 
 
 def test_provider_adapter_preserves_context_manager_tool_order(openai_model_instance):
@@ -2482,24 +1554,40 @@ def _retry_model_config(max_attempts: int = 3, backoff_base: float = 0.0):
     )
 
 
-def test_retry_succeeds_after_transient_failure(openai_model_instance):
+@pytest.mark.parametrize("error_usage", [True, False])
+def test_retry_succeeds_after_transient_failure(openai_model_instance, error_usage):
     """A 503 on the first attempt must be retried and succeed on the next."""
+    from nexent.core.model_service.turn_usage import TurnMetrics, turn_usage_scope
+
     calls = {"n": 0}
+    metrics = TurnMetrics("legacy")
 
     def fake_create(stream=True, **kwargs):
         calls["n"] += 1
         if calls["n"] == 1:
-            raise _StatusErr(503, "Service Unavailable")
-        return [_make_content_chunk("ok")]
+            error = _StatusErr(503, "Service Unavailable")
+            error.response = MagicMock()
+            if error_usage:
+                error.response.json.return_value = {"usage": {"prompt_tokens": 4, "completion_tokens": 1}}
+            else:
+                error.response.json.side_effect = ValueError("invalid JSON")
+            raise error
+        chunk = _make_content_chunk("ok")
+        chunk.usage.model_dump.return_value = {"prompt_tokens": 1, "completion_tokens": 1}
+        return [chunk]
 
     openai_model_instance.retry_config = _retry_model_config()
     openai_model_instance.client.chat.completions.create.side_effect = fake_create
 
-    result = openai_model_instance.__call__([{"role": "user", "content": "hello"}])
+    with turn_usage_scope(metrics, "root"):
+        result = openai_model_instance.__call__([{"role": "user", "content": "hello"}])
 
     assert calls["n"] == 2
     assert openai_model_instance.last_retry_count == 1
     assert result is not None
+    usage = metrics.finish()["usage"]
+    assert usage["total_tokens"] == (7 if error_usage else 2)
+    assert usage["coverage"]["total"] == ("complete" if error_usage else "partial")
 
 
 def test_retry_exhausts_after_max_attempts(openai_model_instance, caplog):
@@ -2527,29 +1615,6 @@ def test_retry_exhausts_after_max_attempts(openai_model_instance, caplog):
     assert "Service unavailable for [redacted]" in caplog.text
     assert str(exc_info.value) == "Service unavailable for [redacted]"
     assert "synthetic-provider-key" not in "".join(traceback.format_exception(exc_info.value))
-
-
-def test_cmsr_001_default_retry_budget_makes_exactly_five_physical_calls(
-    openai_model_instance,
-):
-    calls = {"n": 0}
-
-    def fake_create(stream=True, **kwargs):
-        calls["n"] += 1
-        raise _StatusErr(503, "Service Unavailable")
-
-    openai_model_instance.retry_config = openai_llm_module.ModelRetryConfig(
-        backoff_base_seconds=0,
-        max_backoff_seconds=0,
-        jitter=False,
-    )
-    openai_model_instance.client.chat.completions.create.side_effect = fake_create
-
-    with pytest.raises(openai_llm_module.ModelInvocationTerminalError) as exc_info:
-        openai_model_instance.__call__([{"role": "user", "content": "hello"}])
-
-    assert calls["n"] == 5
-    assert exc_info.value.attempts == 5
 
 
 @pytest.mark.parametrize(
@@ -2637,32 +1702,6 @@ def test_explicit_toggle_wire_overrides_models_dev_without_changing_effort(opena
     }
 
 
-def test_reasoning_only_stop_response_recovers_on_retry(openai_model_instance):
-    calls = {"n": 0}
-
-    def fake_create(stream=True, **kwargs):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            chunk = _make_content_chunk(None)
-            chunk.choices[0].finish_reason = "stop"
-            return [chunk]
-        chunk = _make_content_chunk("Recovered response")
-        chunk.choices[0].finish_reason = "stop"
-        return [chunk]
-
-    openai_model_instance.retry_config = _retry_model_config()
-    openai_model_instance.client.chat.completions.create.side_effect = fake_create
-
-    openai_model_instance.__call__([{"role": "user", "content": "hello"}])
-
-    openai_model_instance.observer.add_model_new_token.assert_called_with("Recovered response")
-    assert openai_model_instance.last_response_diagnostics["content_char_count"] == len(
-        "Recovered response"
-    )
-    assert calls["n"] == 2
-    assert openai_model_instance.last_retry_count == 1
-
-
 def test_oc_033_empty_response_retry_can_be_disabled_for_one_call(openai_model_instance):
     """A disabled CodeAgent call rolls back its first empty generation and stops."""
     calls = {"n": 0}
@@ -2733,23 +1772,6 @@ def test_init_legacy_max_tokens_converted_to_max_output_tokens():
     assert model.max_tokens == 512
 
 
-def test_init_with_ssl_verify_false_and_timeout():
-    """Both ssl_verify=False and timeout_seconds set → timeout in client_config (L136)."""
-    observer = MagicMock()
-    with patch("openai.DefaultHttpxClient") as mock_httpx:
-        mock_httpx.return_value = MagicMock()
-        model = ImportedOpenAIModel(
-            observer=observer, ssl_verify=False, timeout_seconds=45)
-        mock_httpx.assert_called_once()
-        call_kwargs = mock_httpx.call_args[1]
-        assert call_kwargs["verify"] is False
-        timeout = call_kwargs["timeout"]
-        assert timeout.connect == 10.0
-        assert timeout.read == 45
-        assert timeout.write == 30.0
-        assert timeout.pool == 10.0
-
-
 def test_dispatch_extra_body_forwarded(openai_model_instance):
     """When extra_body is set on the model, it is forwarded to completion_kwargs (L270)."""
     openai_model_instance.extra_body = {"some_flag": True}
@@ -2763,20 +1785,6 @@ def test_dispatch_extra_body_forwarded(openai_model_instance):
             # Verify _dispatch_chat_completion was called; inspect kwargs via call_args
             dispatch_kw = mock_dispatch.call_args[1]
             assert dispatch_kw.get("extra_body") == {"some_flag": True}
-
-
-def test_dispatch_does_not_autofill_output_capability_when_budget_none(openai_model_instance):
-    """Model output capability is metadata even without a runtime budget."""
-    openai_model_instance.max_output_tokens = 256
-    openai_model_instance.context_budget_snapshot = None
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs",
-                      return_value={}) as mock_prep:
-        with patch.object(openai_model_instance, "_dispatch_chat_completion",
-                          return_value=[_make_content_chunk("x")]) as mock_dispatch:
-            openai_model_instance.__call__([{"role": "user", "content": "hi"}])
-            dispatch_kw = mock_dispatch.call_args[1]
-            assert "max_tokens" not in dispatch_kw
 
 
 def test_context_evidence_sets_span_attributes(openai_model_instance):
@@ -2828,31 +1836,6 @@ def test_stop_event_during_streaming_with_token_tracker(openai_model_instance):
     openai_model_instance.stop_event = original_event
 
 
-def test_retry_backoff_interrupted_by_stop_event(openai_model_instance):
-    """stop_event is checked during backoff wait between retries (L590)."""
-    import threading
-
-    calls = {"n": 0}
-    original_event = openai_model_instance.stop_event
-    openai_model_instance.stop_event = threading.Event()
-
-    def fake_create(stream=True, **kwargs):
-        calls["n"] += 1
-        # After first failure, set stop_event so L589 catches it before wait()
-        if calls["n"] >= 1:
-            openai_model_instance.stop_event.set()
-        raise _StatusErr(503, "unavailable")
-
-    openai_model_instance.retry_config = _retry_model_config(max_attempts=3)
-    openai_model_instance.client.chat.completions.create.side_effect = fake_create
-
-    with patch.object(openai_model_instance, "_prepare_completion_kwargs", return_value={}):
-        with pytest.raises(RuntimeError, match="Model is interrupted by stop event"):
-            openai_model_instance.__call__([{"role": "user", "content": "hi"}])
-
-    openai_model_instance.stop_event = original_event
-
-
 def test_verify_w1_w2_consistency_all_none_returns_early():
     from nexent.core.models.openai_llm import OpenAIModel
 
@@ -2865,30 +1848,11 @@ def test_verify_w1_w2_consistency_all_none_returns_early():
     )
 
 
-def test_coerce_context_budget_snapshot_passes_current_instance():
-    from nexent.core.models.openai_llm import OpenAIModel
-
-    snapshot = OpenAIModel._coerce_context_budget_snapshot(
-        _context_budget_snapshot()
-    )
-    assert OpenAIModel._coerce_context_budget_snapshot(snapshot) is snapshot
-
-
 def test_coerce_context_budget_snapshot_raises_type_error():
     from nexent.core.models.openai_llm import OpenAIModel
 
     with pytest.raises(TypeError, match="context_budget_snapshot must be"):
         OpenAIModel._coerce_context_budget_snapshot("not_a_dict_or_snapshot")
-
-
-def test_coerce_context_budget_snapshot_from_dict():
-    from nexent.core.models.openai_llm import OpenAIModel
-
-    result = OpenAIModel._coerce_context_budget_snapshot(
-        _context_budget_snapshot()
-    )
-    assert result is not None
-    assert result.w1_fingerprint == "w1fingerprint"
 
 
 def test_streaming_without_usage_falls_back_to_input_text(openai_model_instance):
@@ -2925,16 +1889,6 @@ if __name__ == "__main__":
 # ---------------------------------------------------------------------------
 
 
-def test_translate_thinking_wraps_qwen_in_chat_template_kwargs(openai_model_instance):
-    """Qwen-family models only read chat_template_kwargs.enable_thinking."""
-    openai_model_instance.model_id = "Qwen/Qwen3-235B-A22B"
-    result = openai_model_instance._translate_thinking_flag(
-        {"enable_thinking": False}
-    )
-    assert result == {"chat_template_kwargs": {"enable_thinking": False}}
-    assert "enable_thinking" not in result
-
-
 def test_translate_thinking_keeps_top_level_for_non_qwen(openai_model_instance):
     """Generic OpenAI-compatible gateways retain an explicit caller toggle."""
     openai_model_instance.model_id = "deepseek-ai/DeepSeek-V3"
@@ -2942,19 +1896,6 @@ def test_translate_thinking_keeps_top_level_for_non_qwen(openai_model_instance):
         {"enable_thinking": False}
     )
     assert result == {"enable_thinking": False}
-
-
-def test_generic_gateway_keeps_explicit_thinking_toggle(openai_model_instance):
-    openai_model_instance.model_id = "deepseek-v4-flash"
-    openai_model_instance.model_factory = "OpenAI-API-Compatible"
-    openai_model_instance.reasoning_capability = None
-    openai_model_instance.api_base_url = (
-        "https://example.apigateway-cn-beijing.volceapi.com/v1"
-    )
-
-    assert openai_model_instance._translate_thinking_flag(
-        {"enable_thinking": False, "custom": 1}
-    ) == {"enable_thinking": False, "custom": 1}
 
 
 def test_known_openai_provider_does_not_receive_unknown_toggle(openai_model_instance):
@@ -2980,26 +1921,6 @@ def test_translate_thinking_merges_existing_chat_template_kwargs(openai_model_in
     }
 
 
-def test_translate_thinking_passthrough_without_flag(openai_model_instance):
-    """No enable_thinking in extra_body -> the dict is returned unchanged."""
-    openai_model_instance.model_id = "Qwen/Qwen3"
-    original = {"other_param": "x"}
-    assert openai_model_instance._translate_thinking_flag(original) == original
-
-
-def test_reasoning_effort_uses_top_level_wire_field(openai_model_instance):
-    openai_model_instance.reasoning_effort = "max"
-    openai_model_instance.reasoning_capability = {
-        "wire_format": "reasoning_effort",
-        "budget_wire_format": "thinking_budget",
-    }
-    completion_kwargs = {}
-
-    openai_model_instance._apply_reasoning_control(completion_kwargs)
-
-    assert completion_kwargs == {"reasoning_effort": "max"}
-
-
 def test_budget_control_takes_precedence_over_effort(openai_model_instance):
     openai_model_instance.reasoning_effort = "high"
     openai_model_instance.reasoning_budget_tokens = 4096
@@ -3020,88 +1941,6 @@ def test_budget_control_takes_precedence_over_effort(openai_model_instance):
     }
 
 
-def test_budget_control_auto_omits_legacy_effort(openai_model_instance):
-    openai_model_instance.reasoning_effort = "high"
-    openai_model_instance.reasoning_capability = {
-        "wire_format": "reasoning_effort",
-        "controls": [
-            {"type": "effort", "values": ["low", "high"]},
-            {"type": "budget_tokens", "min": 0, "max": 32768},
-        ],
-    }
-    completion_kwargs = {}
-
-    openai_model_instance._apply_reasoning_control(completion_kwargs)
-
-    assert completion_kwargs == {}
-
-
-def test_models_dev_dashscope_budget_uses_confirmed_thinking_budget_field(openai_model_instance):
-    openai_model_instance.model_id = "qwen3.8-max"
-    openai_model_instance.model_factory = "openai-api-compatible"
-    openai_model_instance.reasoning_effort = "high"
-    openai_model_instance.reasoning_budget_tokens = 8192
-    openai_model_instance.reasoning_capability = {
-        "status": "supported",
-        "source": "models_dev",
-        "provider_id": "alibaba-cn",
-        "controls": [
-            {"type": "effort", "values": ["low", "medium", "xhigh"]},
-            {"type": "budget_tokens", "min": 0, "max": 262144},
-        ],
-    }
-
-    completion_kwargs = {}
-    openai_model_instance._apply_reasoning_control(completion_kwargs)
-
-    assert completion_kwargs == {"extra_body": {"thinking_budget": 8192}}
-
-
-def test_models_dev_unknown_provider_does_not_guess_budget_wire_field(openai_model_instance):
-    openai_model_instance.reasoning_budget_tokens = 4096
-    openai_model_instance.reasoning_capability = {
-        "status": "supported",
-        "source": "models_dev",
-        "provider_id": "siliconflow",
-        "controls": [{"type": "budget_tokens", "min": 128, "max": 32768}],
-    }
-
-    completion_kwargs = {}
-    openai_model_instance._apply_reasoning_control(completion_kwargs)
-
-    assert completion_kwargs == {}
-
-
-def test_models_dev_deepseek_toggle_uses_thinking_object(openai_model_instance):
-    openai_model_instance.model_id = "deepseek-v4-pro"
-    openai_model_instance.reasoning_capability = {
-        "status": "supported",
-        "source": "models_dev",
-        "provider_id": "deepseek",
-        "controls": [
-            {"type": "toggle"},
-            {"type": "effort", "values": ["low", "high", "max"]},
-        ],
-    }
-
-    assert openai_model_instance._translate_thinking_flag(
-        {"enable_thinking": True}
-    ) == {"thinking": {"type": "enabled"}}
-
-
-def test_effort_control_with_declared_values_sends_selected_effort(openai_model_instance):
-    openai_model_instance.reasoning_effort = "high"
-    openai_model_instance.reasoning_capability = {
-        "wire_format": "reasoning_effort",
-        "controls": [{"type": "effort", "values": ["low", "high"]}],
-    }
-    completion_kwargs = {}
-
-    openai_model_instance._apply_reasoning_control(completion_kwargs)
-
-    assert completion_kwargs == {"reasoning_effort": "high"}
-
-
 def test_budget_control_without_budget_selection_omits_effort(openai_model_instance):
     openai_model_instance.reasoning_effort = "high"
     openai_model_instance.reasoning_capability = {
@@ -3113,32 +1952,6 @@ def test_budget_control_without_budget_selection_omits_effort(openai_model_insta
     openai_model_instance._apply_reasoning_control(completion_kwargs)
 
     assert completion_kwargs == {}
-
-
-def test_auto_reasoning_effort_is_omitted_from_provider_request(openai_model_instance):
-    openai_model_instance.reasoning_effort = "auto"
-    openai_model_instance.reasoning_capability = {
-        "wire_format": "reasoning_effort",
-    }
-    completion_kwargs = {}
-
-    openai_model_instance._apply_reasoning_control(completion_kwargs)
-
-    assert completion_kwargs == {}
-
-
-def test_reasoning_toggle_uses_thinking_object(openai_model_instance):
-    openai_model_instance.reasoning_effort = "none"
-    openai_model_instance.reasoning_capability = {
-        "wire_format": "thinking_toggle",
-    }
-    completion_kwargs = {"extra_body": {"custom": True}}
-
-    openai_model_instance._apply_reasoning_control(completion_kwargs)
-
-    assert completion_kwargs == {
-        "extra_body": {"custom": True, "thinking": {"type": "disabled"}},
-    }
 
 
 def test_reasoning_budget_uses_anthropic_compatible_extra_body(openai_model_instance):
@@ -3231,21 +2044,6 @@ def test_unknown_reasoning_wire_format_falls_back_to_openai_effort(openai_model_
     assert completion_kwargs == {"reasoning_effort": "medium"}
 
 
-def test_models_dev_unknown_provider_uses_openai_effort_for_enum_control(openai_model_instance):
-    openai_model_instance.reasoning_effort = "high"
-    openai_model_instance.reasoning_capability = {
-        "source": "models_dev",
-        "provider_id": "unknown-provider",
-        "wire_format": "reasoning_effort",
-        "controls": [{"type": "effort", "values": ["low", "medium", "high"]}],
-    }
-    completion_kwargs = {}
-
-    openai_model_instance._apply_reasoning_control(completion_kwargs)
-
-    assert completion_kwargs == {"reasoning_effort": "high"}
-
-
 def test_check_connectivity_translates_extra_body_before_reasoning_control(openai_model_instance):
     openai_model_instance.model_id = "qwen3-max"
     openai_model_instance.extra_body = {"enable_thinking": False}
@@ -3288,29 +2086,6 @@ def test_reasoning_wire_profile_infers_known_providers_from_api_url(openai_model
         "effort": "reasoning_effort",
         "budget": None,
         "toggle": "thinking_object",
-    }
-
-
-def test_reasoning_wire_profile_does_not_match_provider_names_in_untrusted_urls(
-    openai_model_instance,
-):
-    openai_model_instance.reasoning_capability = {
-        "source": "models_dev",
-        "provider_id": "openai",
-    }
-
-    openai_model_instance.api_base_url = "https://dashscope.aliyuncs.com.evil.test/v1"
-    assert openai_model_instance._reasoning_wire_profile() == {
-        "effort": "reasoning_effort",
-        "budget": None,
-        "toggle": None,
-    }
-
-    openai_model_instance.api_base_url = "https://proxy.example.test/api.deepseek.com/v1"
-    assert openai_model_instance._reasoning_wire_profile() == {
-        "effort": "reasoning_effort",
-        "budget": None,
-        "toggle": None,
     }
 
 

@@ -47,7 +47,8 @@ export function RegisterModal() {
     register,
     authServiceUnavailable,
   } = useAuthenticationContext();
-  const { isSpeedMode } = useDeployment();
+  const { isSpeedMode, enableInvitation } = useDeployment();
+  const open = isRegisterModalOpen && enableInvitation;
 
   const router = useRouter();
   const pathname = usePathname();
@@ -145,7 +146,7 @@ export function RegisterModal() {
   };
 
   useEffect(() => {
-    if (!isRegisterModalOpen) return;
+    if (!open) return;
 
     setEmailError("");
     setPasswordError({ target: "", message: "" });
@@ -156,7 +157,7 @@ export function RegisterModal() {
     } else if (isOAuthCompletion) {
       form.setFieldsValue({ email: "" });
     }
-  }, [form, isOAuthCompletion, isRegisterModalOpen, registerModalOptions]);
+  }, [form, isOAuthCompletion, open, registerModalOptions]);
 
   const handleSubmit = async (values: AuthFormValues) => {
     setIsLoading(true);
@@ -338,6 +339,16 @@ export function RegisterModal() {
             value: values.inviteCode,
           },
         ]);
+      } else if (errorType === "INVITATION_REGISTRATION_DISABLED") {
+        const errorMsg = t("auth.registrationDisabled");
+        message.error(errorMsg);
+        form.setFields([
+          {
+            name: "inviteCode",
+            errors: [errorMsg],
+            value: values.inviteCode,
+          },
+        ]);
       }
       // Invalid email format
       else if (errorType === "INVALID_EMAIL_FORMAT") {
@@ -488,12 +499,12 @@ export function RegisterModal() {
             : t("auth.registerTitle")}
         </div>
       }
-      open={isRegisterModalOpen}
+      open={open}
       onCancel={handleCancel}
       footer={null}
       width={420}
       centered
-      forceRender
+      destroyOnHidden
     >
       <div className="relative bg-white p-4 rounded-lg">
         <Form

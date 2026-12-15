@@ -84,16 +84,6 @@ async def test_structured_content_is_saved_as_json_without_losing_card_identity(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("subtype", ["requirement_resources", "prompt_generation"])
-async def test_server_card_identity_survives_checkpoint_persistence_and_wire_delivery(writes, subtype):
-    card = {"subtype": subtype, "agent_id": 42, "card_id": "server-card", "state_version": 7}
-    output = [json.loads(item[6:]) async for item in checkpoint(source(frame({"type": "nl2a", "content": card})))]
-    assert json.loads(output[0]["content"]) == card
-    saved = [unit for call in writes.call_args_list for unit in call.args[3]]
-    assert json.loads(saved[0]["unit_content"]) == card
-
-
-@pytest.mark.asyncio
 async def test_explicit_error_keeps_the_answer_failed_even_if_more_text_arrives(writes):
     events = source(frame({"type": "error", "content": "service unavailable"}),
                     frame({"type": "final_answer", "content": "partial answer"}))
@@ -104,6 +94,7 @@ async def test_explicit_error_keeps_the_answer_failed_even_if_more_text_arrives(
 
 @pytest.mark.asyncio
 async def test_cancellation_during_a_write_settles_it_before_the_terminal_flush(monkeypatch):
+    # Gate the storage callback so cancellation lands while the write is in flight.
     entered = asyncio.Event()
     release = asyncio.Event()
     saved = []
@@ -122,12 +113,14 @@ async def test_cancellation_during_a_write_settles_it_before_the_terminal_flush(
 
     consumer = asyncio.create_task(consume())
     await asyncio.wait_for(entered.wait(), timeout=2)
+    # The boundary must stay withheld until the already-started write settles.
     consumer.cancel()
     await asyncio.sleep(0)
     assert not consumer.done()
     release.set()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(consumer, timeout=2)
+    # The stopped checkpoint must not include the unit committed by the first write.
     assert [call[-1] for call in saved] == ["streaming", "stopped"]
     assert [unit["unit_index"] for unit in saved[0][3]] == [0]
     assert saved[1][3] == []

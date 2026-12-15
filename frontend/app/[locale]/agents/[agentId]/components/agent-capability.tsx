@@ -25,7 +25,7 @@ import type { MyEditableSkillItem } from "@/types/skillRepository";
 import { ResourceAddButton } from "@/components/common/ResourceAddButton";
 import type { ResourceSectionProps } from "./resource-section.types";
 import ToolManagement from "./capability/ToolManagement";
-import SkillBuildModal from "../../components/capability/SkillBuildModal";
+import SkillBuildModal from "@/components/skill/SkillBuildModal";
 import SelectedSkillManagement from "./capability/SelectedSkillManagement";
 import McpConfigModal from "./capability/McpConfigModal";
 import { ToolDrawer } from "@/components/resource-picker/ToolDrawer";
@@ -98,7 +98,7 @@ export function AgentToolCapability({
       <Button
         type="link"
         disabled={isReadOnly}
-        onClick={() => router.push(`/${locale}/mcp-space`)}
+        onClick={() => router.push(`/${locale}/resource-space?tab=mcp`)}
         className="!h-[22px] !p-0 !text-sm !font-normal !leading-[22px] !tracking-[0px] !text-[#2673e5]"
       >
         <span className="inline-flex items-center gap-1">
@@ -367,7 +367,11 @@ export function AgentSkillCapability({
         key={currentAgentId ?? "new"}
         open={isSkillSelectOpen}
         selectedSkills={selectedAgentSkills}
-        onConfirm={(skills) => useAgentStore.getState().updateSkills(skills)}
+        onConfirm={async (skills, configEdits) => {
+          if (!(await useAgentStore.getState().saveSkillSelection(skills, configEdits))) {
+            message.warning(t("nl2agent.resourceBinding.syncFailed"));
+          }
+        }}
         onClose={() => setIsSkillSelectOpen(false)}
         onEditSkill={handleOpenSkillEditor}
         currentAgentId={currentAgentId ?? undefined}

@@ -1,0 +1,61 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: SKILL-OFFICIAL-WEB-SEARCH-D3-001
+  feature_id: F-072
+  requirement_ids: [OFFICIAL-SKILL-TOOL-BINDING-20261208]
+  business_rule_ids: [F-072-RULE-03, F-072-RULE-04, F-072-RULE-05]
+  title: Exa and Linkup Skills call the configured Tool from published chat and Workbench
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Verify official Exa and Linkup bindings reach their respective clients in both Cores, preserve the published configuration after draft edits and honor Workbench temporary parameters.
+  preconditions:
+  - Disposable PostgreSQL and Redis connections and the pinned Jiuwen runtime are available.
+  - Each case owns its model, search provider and signed AgentOS loopback services.
+  test_data:
+    profile: mock
+    packages: [search-web-exa, search-web-linkup]
+    cores: [smolagents, jiuwen]
+  steps:
+  - order: 1
+    action: Register the SDK Tool, install the repository archive, enable the Skill and publish the Agent with a result limit of two.
+    expected: The released version contains one enabled Tool and a shared Skill pointing to it.
+  - order: 2
+    action: Change the draft limit to one and start an ordinary conversation on the released version. Instruct the controlled model to invoke the Tool once.
+    expected: The selected Core receives one registered Tool, the actual provider client sends one authenticated search for the expected query, and the model receives two results from the published version.
+  - order: 3
+    action: Start a Workbench conversation using the same official Skill as a temporary mount with a result limit of three.
+    expected: The selected Core registers one Tool and returns three results from one authenticated provider request using the temporary Skill configuration.
+  - order: 4
+    action: Fetch both persisted bindings after the conversations and inspect the public streams and model inputs.
+    expected: Draft and published configuration retain their distinct limits and Workbench creates no durable Tool or Skill binding. No provider credential is exposed.
+  expected_results:
+  - Exa receives its configured result limit in the HTTP request.
+  - Linkup receives the SDK search options and its results are limited locally before reaching the model.
+  - Both Core executions use the published shared binding and preserve the draft and release snapshots.
+  - The two Cores honor the Workbench temporary Tool configuration without persisting it to either Agent version.
+  forbidden_side_effects:
+  - No real external provider is contacted. The test does not persist Tool changes from conversation execution or disclose credentials in the answer or model inputs.
+  integration_boundary:
+  - Official ZIP installation, Management publication and chat routes, signed Workbench preparation, both actual Core executors and the Exa and Linkup SDK clients.
+  observations: [Published binding, Prepared Tool configuration, HTTP search requests, Model Tool result, Persisted draft and release]
+  cleanup: [Drop the case-owned schema and temporary archives, and close all loopback servers and workers.]
+  acceptance:
+  - id: AC-EXA-WIRE
+    description: Exa sends the published version's result limit to the search provider through both Core executors.
+    steps: [1, 2, 4]
+    expected_results: [1, 3]
+    forbidden_side_effects: [1]
+  - id: AC-LINKUP-WIRE
+    description: Linkup limits the actual search results before they reach the model in both Core executors.
+    steps: [1, 2, 4]
+    expected_results: [2, 3]
+    forbidden_side_effects: [1]
+  - id: AC-WORKBENCH-WIRE
+    description: A temporary Workbench mount reaches the providers through both Cores without modifying the published or draft bindings.
+    steps: [3, 4]
+    expected_results: [4]
+    forbidden_side_effects: [1]

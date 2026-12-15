@@ -6,6 +6,15 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 
+class McpDeleteTarget(BaseModel):
+    kind: Literal["local", "community"]
+    id: int = Field(gt=0, strict=True)
+
+
+class McpBatchDeleteRequest(BaseModel):
+    items: list[McpDeleteTarget] = Field(min_length=1, max_length=100)
+
+
 class AgentToolParamsRequest(BaseModel):
     """Request-scoped tool parameter overrides for a single agent."""
 
@@ -37,6 +46,18 @@ class ToolInstanceSearchRequest(BaseModel):
     agent_id: int
 
 
+class KnowledgeOptionsRequest(BaseModel):
+    """Match the editor to a saved connection without accepting credentials."""
+
+    agent_id: int = Field(gt=0)
+    tool_id: int = Field(gt=0)
+    provider: Literal["dify_search", "idata_search"]
+    kind: Literal["spaces", "datasets"]
+    server_url: str = Field(min_length=1)
+    provider_user: str | None = None
+    knowledge_space_id: str | None = None
+
+
 class ToolSourceEnum(Enum):
     LOCAL = "local"
     MCP = "mcp"
@@ -62,6 +83,10 @@ class ToolInfo(BaseModel):
 
 class ToolValidateRequest(BaseModel):
     """Request model for tool validation"""
+
+    agent_id: Optional[int] = Field(None, gt=0)
+    tool_id: Optional[int] = Field(None, gt=0)
+    use_saved_config: bool = False
 
     language: Literal["zh", "en"] = Field(
         "zh", description="Current frontend language for this validation run"
@@ -332,7 +357,9 @@ class CommunityListRequest(BaseModel):
     transport_type: Optional[str] = Field(
         None, description="Filter by transport: url or container"
     )
+    deployment_type: Optional[Literal["remote_link", "container", "api"]] = None
     cursor: Optional[str] = Field(None, description="Pagination cursor")
+    sort_by_published_time: bool = False
     page: Optional[int] = Field(None, ge=1, description="Offset pagination page")
     limit: int = Field(default=30, ge=1, le=100, description="Items per page")
 

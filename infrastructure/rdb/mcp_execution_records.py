@@ -13,11 +13,13 @@ from sqlalchemy import (
     Sequence,
     String,
     Text,
+    false,
     select,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 from infrastructure.rdb.base import SCHEMA, TableBase
+from infrastructure.rdb.repository_review_fields import RepositoryReviewFields
 from infrastructure.rdb.skill_execution_records import (
     SkillInfo,
     SkillInstance,
@@ -134,6 +136,10 @@ class ToolInstance(TableBase):
     user_id = Column(String(100), doc="User ID")
     tenant_id = Column(String(100), doc="Tenant ID")
     enabled = Column(Boolean, doc="Enabled")
+    is_skill_dependency_only = Column(
+        Boolean, nullable=False, server_default=false(),
+        doc="Enabled for a Skill dependency without an independent Agent Tool selection",
+    )
     version_no = Column(Integer, default=0, primary_key=True, nullable=False,
                         doc="Version number. 0 = draft/editing state, >=1 = published snapshot")
 
@@ -226,7 +232,7 @@ def read_mcp_execution_servers(tenant_id: str) -> list[dict]:
         return [dict(row) for row in rows]
 
 
-class McpMarketRecord(TableBase):
+class McpMarketRecord(RepositoryReviewFields, TableBase):
     """MCP market (community) record — single table covering all listing states."""
 
     __tablename__ = "mcp_market_record_t"

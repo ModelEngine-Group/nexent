@@ -35,19 +35,6 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 backend_dir = os.path.abspath(os.path.join(current_dir, "../../../backend"))
 sys.path.insert(0, backend_dir)
 
-# Import test utilities from app_factory tests - the pattern that works
-from test.backend.app.test_app_factory import (
-    TestCreateApp,
-    TestRegisterExceptionHandlers,
-    TestExceptionMappingToHttpStatus,
-    TestMonitoringIntegration,
-    TestCORSConfiguration,
-    TestAppExceptionResponseFormat,
-    TestMultipleExceptionHandlers,
-    TestMonitoringImportFailure,
-    TestGenericExceptionHandlerAppExceptionCheck
-)
-
 
 class TestConfigAppIntegration:
     """Test class for config_app module integration with app_factory."""
@@ -145,7 +132,9 @@ class TestConfigAppRouterConfiguration:
             "management.api.automation.agent_automation": {"router": APIRouter(), "conversation_automation_router": APIRouter()},
             "management.api.agent.agent_repository": {"agent_repository_router": APIRouter()},
             "management.api.skill.skill_repository": {"skill_repository_router": APIRouter()},
+            "management.api.repository.reviews": {"router": APIRouter()},
             "management.api.configuration.config_sync": {"router": APIRouter()},
+            "management.api.configuration.web_branding": {"router": APIRouter()},
             "management.api.knowledge_base.datamate": {"router": APIRouter()},
             "management.api.knowledge_base.vectordatabase": {"router": APIRouter()},
             "management.api.knowledge_base.dify": {"router": APIRouter()},
@@ -374,8 +363,9 @@ class TestConfigAppRouterConfiguration:
             "/api-keys",
             "/api-keys/refresh",
         }
-        assert [route[0] for route in config_app.app.get_routes] == [
-            "/internal/thread-capacity"
+        assert config_app.app.get_routes == [
+            ("/internal/thread-capacity", {"include_in_schema": False}, config_app.thread_capacity),
+            ("/ops/v1/thread-capacity/management", {}, config_app.management_capacity_for_operator),
         ]
         assert asyncio.run(config_app.thread_capacity()) == {
             "service_name": "config",

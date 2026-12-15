@@ -13,8 +13,8 @@ import {
   unstable_memoizeMarkdownComponents as memoizeMarkdownComponents,
   useIsMarkdownCodeBlock,
 } from "@assistant-ui/react-markdown";
-import { useAuiState } from "@assistant-ui/react";
-import { type FC, memo, useEffect, useMemo, useState } from "react";
+import { type CompleteAttachment, useAuiState } from "@assistant-ui/react";
+import { createContext, type FC, memo, useContext, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { defaultUrlTransform, type UrlTransform } from "react-markdown";
@@ -45,6 +45,11 @@ import {
 } from "./message-sources";
 import { getCitationKey, getCitationLabel } from "./sources-panel";
 import { searchImagesRegistry } from "../adapter/remote-chat-model-adapter";
+import { resolveArtifactDownload } from "../utils/artifact-download";
+
+export const MessageFilesContext = createContext<
+  readonly CompleteAttachment[] | undefined
+>(undefined);
 
 const markdownUrlTransform: UrlTransform = (url) => {
   // React Markdown rejects non-web protocols by default. s3:// is Nexent's
@@ -154,6 +159,7 @@ const CiteComponent = memo(function CiteComponent({
   const { t } = useTranslation();
   if (!citekey) return null;
   const source = findMessageSource(model, citekey);
+  if (!source) return null;
   const sourceIndex =
     source?.citeIndex ??
     (Number.parseInt(citekey.replace(/^[a-z]+/i, ""), 10) || 0);
@@ -193,7 +199,6 @@ const CiteComponent = memo(function CiteComponent({
             })
           : undefined
       }
-      loading={!source}
       onClick={
         source && messageId
           ? (citationElement) =>
@@ -405,7 +410,12 @@ const PermanentFileLink: FC<React.ComponentProps<"a">> = ({
   className,
   ...props
 }) => {
-  const resolvedHref = getLocalFileDownloadUrl(href) || href;
+  const files = useContext(MessageFilesContext);
+  const label = typeof props.children === "string" ? props.children.trim() : undefined;
+  const resolvedHref =
+    resolveArtifactDownload(href, label, files) ||
+    getLocalFileDownloadUrl(href) ||
+    href;
   return (
     <a
       href={resolvedHref}

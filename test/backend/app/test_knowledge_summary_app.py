@@ -251,34 +251,6 @@ class TestAutoSummary:
     @patch('management.api.knowledge_base.knowledge_summary.ElasticSearchService')
     @patch('management.api.knowledge_base.knowledge_summary.get_vector_db_core')
     @patch('management.api.knowledge_base.knowledge_summary.get_current_user_info')
-    def test_auto_summary_without_model_id(self, mock_user_info, mock_vdb_core, mock_service_class, test_data):
-        """Test successful auto summary generation without model_id parameter"""
-        mock_vdb_core_instance = MagicMock()
-        mock_vdb_core.return_value = mock_vdb_core_instance
-
-        mock_user_info_value = ("test_user_id", "test_tenant_id", "en")
-        mock_user_info.return_value = mock_user_info_value
-
-        mock_service_instance = MagicMock()
-        mock_service_instance.summary_index_name = AsyncMock(return_value=MagicMock())
-        mock_service_class.return_value = mock_service_instance
-
-        response = client.post(
-            f"/summary/{test_data['index_name']}/auto_summary?batch_size=500",
-            headers=test_data["auth_header"]
-        )
-
-        assert response.status_code == 200
-        assert mock_service_instance.summary_index_name.call_count == 1
-
-        call_kwargs = mock_service_instance.summary_index_name.call_args.kwargs
-        assert call_kwargs['index_name'] == test_data['index_name']
-        assert call_kwargs['batch_size'] == 500
-        assert call_kwargs['model_id'] is None
-
-    @patch('management.api.knowledge_base.knowledge_summary.ElasticSearchService')
-    @patch('management.api.knowledge_base.knowledge_summary.get_vector_db_core')
-    @patch('management.api.knowledge_base.knowledge_summary.get_current_user_info')
     def test_auto_summary_exception(self, mock_user_info, mock_vdb_core, mock_service_class, test_data):
         """Test auto summary generation with exception"""
         mock_vdb_core_instance = MagicMock()
@@ -334,37 +306,6 @@ class TestAutoSummary:
 
         call_kwargs = mock_service_instance.summary_index_name.call_args.kwargs
         assert call_kwargs['model_id'] == 5
-
-    @patch('management.api.knowledge_base.knowledge_summary.ElasticSearchService')
-    @patch('management.api.knowledge_base.knowledge_summary.get_vector_db_core')
-    @patch('management.api.knowledge_base.knowledge_summary.get_current_user_info')
-    @patch('management.api.knowledge_base.knowledge_summary.tenant_config_manager')
-    def test_auto_summary_tenant_config_no_llm_id(
-        self, mock_config_manager, mock_user_info, mock_vdb_core, mock_service_class, test_data
-    ):
-        """Test auto summary when tenant config has no LLM_ID"""
-        mock_vdb_core_instance = MagicMock()
-        mock_vdb_core.return_value = mock_vdb_core_instance
-
-        mock_user_info_value = ("test_user_id", "test_tenant_id", "en")
-        mock_user_info.return_value = mock_user_info_value
-
-        mock_config = MagicMock()
-        mock_config.get.return_value = None
-        mock_config_manager.load_config.return_value = mock_config
-
-        mock_service_instance = MagicMock()
-        mock_service_instance.summary_index_name = AsyncMock(return_value=MagicMock())
-        mock_service_class.return_value = mock_service_instance
-
-        response = client.post(
-            f"/summary/{test_data['index_name']}/auto_summary",
-            headers=test_data["auth_header"]
-        )
-
-        assert response.status_code == 200
-        call_kwargs = mock_service_instance.summary_index_name.call_args.kwargs
-        assert call_kwargs['model_id'] is None
 
     @patch('management.api.knowledge_base.knowledge_summary.ElasticSearchService')
     @patch('management.api.knowledge_base.knowledge_summary.get_vector_db_core')

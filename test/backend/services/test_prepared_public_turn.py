@@ -77,13 +77,14 @@ async def test_stage_conversation_returns_snapshot_before_runtime_admission(flow
     operations, compile_snapshot, client, turn = flow
     staged = await prepared_turn.stage_conversation_turn(
         PAYLOAD, AgentRequest.model_validate(PAYLOAD.request), *ACTOR,
-        find_active_run=client.find_active_run,
+        find_active_run=client.find_active_run, metrics_started_ns=12345,
     )
 
     assert staged.turn is turn
     assert staged.snapshot is compile_snapshot.return_value
     assert staged.created is False
     assert operations == ["stage"]
+    assert prepared_turn.store.stage_turn.call_args.args[5]["metrics_started_ns"] == 12345
     client.find_active_run.assert_awaited_once_with(REFERENCE.conversation_id, *ACTOR)
     client.start_prepared_run.assert_not_awaited()
     client.resume.assert_not_awaited()
@@ -194,12 +195,14 @@ async def test_restart_confirms_a_lost_ack_and_projects_into_the_reserved_messag
     ))
     mocker.patch.object(prepared_turn, "get_prepared_projection_receipt", return_value=None)
     project = mocker.patch.object(prepared_turn, "resume_assistant_projection")
+    finalize_metrics = mocker.patch.object(prepared_turn, "finalize_turn_metrics", return_value=None)
 
     await prepared_turn.reconcile_turn(staged, client)
 
     client.inspect_run.assert_awaited_once_with(AgentRunLookup(**REFERENCE.model_dump()), *ACTOR)
     assert project.await_args.args[1:] == (REFERENCE, *ACTOR)
     assert project.await_args.kwargs["assistant_message_id"] == 61
+    assert finalize_metrics.call_args.args[0].assistant_message_id == 61
     assert operations == ["confirm", "close"]
     client.start_prepared_run.assert_not_awaited()
 
@@ -475,19 +478,6 @@ async def test_first_prepared_turn_compiles_before_creating_a_conversation(flow,
 
 
 @pytest.mark.asyncio
-async def test_unexportable_first_turn_never_creates_a_conversation(flow, mocker):
-    operations, compile_snapshot, client, _ = flow
-    mocker.patch.object(prepared_turn.store, "allocate_conversation_id", return_value=REFERENCE.conversation_id)
-    compile_snapshot.return_value = None
-    request = AgentRequest(query="question", agent_id=7, enable_automation_tool=False)
-    payload = PAYLOAD.model_copy(update={"request": request.model_dump(mode="json", exclude_none=True)})
-
-    assert await prepared_turn.start_turn(payload, request, *ACTOR, client) is None
-    assert operations == [] and request.conversation_id is None
-    client.start_prepared_run.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["prepared", "unsupported", "ambiguous", "metadata", "active"])
 async def test_northbound_dispatch_never_falls_back_to_legacy_execution(mocker, outcome):
     from management.services.agent import conversation_submission
@@ -528,6 +518,7 @@ async def test_northbound_dispatch_never_falls_back_to_legacy_execution(mocker, 
 
     assert start.await_count == 1
     assert start.await_args.kwargs.get("metadata_from_northbound", False) == metadata_request
+    assert start.await_args.kwargs.get("northbound_run") is True
     assert release.await_count == 0
     fallback.assert_not_awaited()
 
@@ -630,10 +621,15 @@ async def test_prepared_turn_stages_metadata_and_keeps_the_snapshot_version_head
     operations, compile_snapshot, client, _ = flow
     request = AgentRequest.model_validate({**PAYLOAD.request, "metadata": {}})
 
-    response = await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, client, metadata_from_northbound=northbound)
+    response = await prepared_turn.start_turn(
+        PAYLOAD, request, *ACTOR, client,
+        metadata_from_northbound=northbound,
+        northbound_run=northbound,
+    )
 
     assert operations == ["stage", "start", "confirm"]
     assert compile_snapshot.await_args.kwargs.get("metadata_from_northbound", False) is northbound
+    assert compile_snapshot.await_args.kwargs.get("northbound_run", False) is northbound
     assert prepared_turn.store.stage_turn.call_args.args[5]["metadata_update"] == {
         "expected_version": 1, "value": {},
     }

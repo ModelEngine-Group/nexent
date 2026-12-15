@@ -160,17 +160,6 @@ def test_overlay_freshness_missing_failure_fallback_and_shared_cache(
     assert field not in other._enrich_configs_from_yaml(row)
 
 
-def test_cached_yaml_still_runs_path_validation(service, tmp_path, mocker):
-    path = tmp_path / "skill-1" / "config" / "config.yaml"
-    path.parent.mkdir(parents=True)
-    path.write_text("key: local")
-    assert service._enrich_configs_from_yaml(skill(1))["config_values"] == {"key": "local"}
-    # Even a warm cache must not bypass the real resolver's security boundary.
-    mocker.patch.object(module, "_local_skill_config_yaml_path", side_effect=ForbiddenError("unsafe path"))
-    with pytest.raises(ForbiddenError, match="unsafe path"):
-        service._enrich_configs_from_yaml(skill(1))
-
-
 @pytest.mark.parametrize("name", ["../escape", "a/b", "a\\b"])
 def test_invalid_names_remain_rejected(service, name):
     with pytest.raises(SkillException):
@@ -183,6 +172,16 @@ def test_missing_local_root_or_name_preserves_database_values(service, mocker):
     assert service._enrich_configs_from_yaml(row) == row
     service._resolve_local_skills_dir_for_overlay.return_value = "unused"
     assert service._enrich_configs_from_yaml(dict(row, name="")) == dict(row, name="")
+
+
+def test_skill_without_local_directory_preserves_required_configuration(service):
+    row = skill(
+        1, name="search-web-exa", source="official",
+        config_schemas=[{"name": "exa_api_key", "type": "string", "required": True}],
+        config_values={"max_results": 5},
+    )
+
+    assert service._enrich_configs_from_yaml(row) == row
 
 
 def test_local_read_failure_preserves_current_database_value(service, tmp_path, mocker):

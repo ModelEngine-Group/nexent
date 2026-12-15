@@ -9,6 +9,7 @@ from httpx import TimeoutException
 from jsonschema import ValidationError
 
 from nexent.consts.mcp_errors import classify_mcp_failure, mcp_failure_message
+from nexent.core.agents.sandbox.execution_policy import RemoteIsolationUnavailableError
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.model_service.contracts import ModelError
 from nexent.core.model_service.errors import model_error_message
@@ -77,6 +78,8 @@ _PROTOCOL_REASONS = {
                                    "The model generated invalid clarification questions or options."),
     "clarification_question_count": ("模型生成的澄清请求必须包含 1 到 5 个问题。",
                                      "The clarification request must contain one to five questions."),
+    "clarification_text_has_choices": ("模型为文本澄清题提供了选项或“其他”字段。",
+                                       "The model supplied choices or an other-answer field for a text question."),
     "clarification_too_few_choices": ("模型生成的澄清选择题至少需要两个选项。",
                                       "A clarification choice question needs at least two options."),
     "clarification_duplicate_ids": ("模型生成的澄清问题或选项包含重复编号。",
@@ -166,6 +169,12 @@ def protocol_error(category, *, request_id, lang, reason=None):
 def failure_error(error, *, request_id, lang="en", source="agent", name=None, phase="execution"):
     """Attribute known boundaries and expose only controlled diagnostic messages."""
     chain = list(_chain(error))
+    if any(isinstance(item, RemoteIsolationUnavailableError) for item in chain):
+        return ModelError(
+            category="remote_isolation_unverified", scope="protocol", retryable=False, request_id=request_id,
+            safe_message=("无法核验远端的执行隔离，调用已拒绝。" if lang.lower().startswith("zh")
+                          else "Remote execution was refused because isolation could not be verified."),
+        )
     controls = (asyncio.CancelledError, RunTerminated, KeyboardInterrupt, SystemExit)
     if isinstance(error, controls):
         return None

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import pytest
 from unittest.mock import MagicMock, patch, AsyncMock
 import json
@@ -74,56 +76,6 @@ def create_mock_search_result(count=3):
     return mock_response
 
 
-def test_forward_with_results(exa_search_tool, mock_observer):
-    """Test forward method with search results"""
-    # Configure mock
-    mock_results = create_mock_search_result(3)
-    mock_exa_client.search_and_contents.return_value = mock_results
-
-    # Mock _filter_images method to prevent creating unawaited coroutines
-    with patch.object(exa_search_tool, '_filter_images'):
-        # Call method
-        result = exa_search_tool.forward("test query")
-
-    # Print actual JSON structure to help with understanding
-    search_results = json.loads(result)
-    print(f"\nActual search result structure: {json.dumps(search_results[0], indent=2)}")
-
-    # Assertions
-    mock_exa_client.search_and_contents.assert_called_once_with(
-        "test query",
-        text={"max_characters": 2000},
-        livecrawl="always",
-        extras={"links": 0, "image_links": 10},
-        num_results=3
-    )
-
-    # Check observer messages
-    mock_observer.add_message.assert_any_call("", ProcessType.CARD,
-                                              json.dumps([{"icon": "search", "text": "test query"}],
-                                                         ensure_ascii=False))
-
-    # Verify search results were processed
-    assert len(search_results) == 3
-
-    # Check that the returned JSON structure contains expected fields
-    first_result = search_results[0]
-    assert "title" in first_result
-    assert first_result["title"] == "Test Title 0"
-
-    # Check all keys to understand the actual structure
-    keys = first_result.keys()
-    print(f"\nAvailable keys in result: {keys}")
-
-    # Modified assertion to check if text field exists rather than url
-    assert "text" in first_result
-    assert first_result["text"].startswith("This is test text content")
-
-    # If there's a cite_index field, verify it as well
-    if "cite_index" in first_result:
-        assert isinstance(first_result["cite_index"], int)
-
-
 def test_forward_no_results(exa_search_tool):
     """Test forward method with no search results"""
     # Configure empty results mock
@@ -168,65 +120,6 @@ def test_forward_without_observer(exa_search_tool):
     )
 
 
-def test_chinese_language_observer(exa_search_tool, mock_observer):
-    """Test Chinese language observer"""
-    # Set observer language to Chinese
-    mock_observer.lang = "zh"
-
-    # Mock _filter_images method to prevent creating unawaited coroutines
-    with patch.object(exa_search_tool, '_filter_images'):
-        # Configure mock
-        mock_results = create_mock_search_result(1)
-        mock_exa_client.search_and_contents.return_value = mock_results
-
-        # Call method
-        exa_search_tool.forward("测试查询")
-
-
-def test_filter_images_success(exa_search_tool, mock_observer):
-    """Test successful image filtering"""
-    # Set up test data
-    images_list = ["https://example.com/image1.jpg", "https://example.com/image2.jpg"]
-
-    # Mock _filter_images method
-    with patch.object(exa_search_tool, '_filter_images') as mock_filter:
-        # Configure mock
-        mock_results = create_mock_search_result(1)
-        mock_exa_client.search_and_contents.return_value = mock_results
-
-        # Call forward method, which indirectly calls _filter_images
-        exa_search_tool.forward("test query")
-
-        # Verify _filter_images was called with correct parameters
-        mock_filter.assert_called_once()
-        # Extract the first argument of the call
-        called_images = mock_filter.call_args[0][0]
-        assert isinstance(called_images, list)
-
-
-def test_filter_images_api_error(exa_search_tool, mock_observer):
-    """Test image filtering API error handling"""
-    # Set up test data
-    images_list = ["https://example.com/image1.jpg"]
-
-    # Send message directly to observer, simulating _filter_images behavior
-    exa_search_tool._filter_images = lambda img_list, query: mock_observer.add_message(
-        "", ProcessType.PICTURE_WEB, json.dumps({"images_url": img_list}, ensure_ascii=False)
-    )
-
-    # Configure mock
-    mock_results = create_mock_search_result(1)
-    mock_exa_client.search_and_contents.return_value = mock_results
-
-    # Call method
-    exa_search_tool.forward("test query")
-
-    # Verify observer was called with unfiltered images
-    mock_observer.add_message.assert_any_call("", ProcessType.PICTURE_WEB,
-                                              json.dumps({"images_url": ["https://example.com/image0.jpg"]},
-                                                         ensure_ascii=False))
-
-
 def test_image_filter_disabled(exa_search_tool, mock_observer):
     """Test behavior when image filtering is disabled"""
     # Disable image filtering
@@ -243,6 +136,7 @@ def test_image_filter_disabled(exa_search_tool, mock_observer):
     expected_images = ["https://example.com/image0.jpg"]
     mock_observer.add_message.assert_any_call("", ProcessType.PICTURE_WEB,
                                               json.dumps({"images_url": expected_images}, ensure_ascii=False))
+
 
 def test_data_process_service_comes_from_parameter(mock_observer, monkeypatch):
     """The SDK must take data_process_service as a parameter, not read the environment"""

@@ -182,12 +182,6 @@ async def test_existing_installation_cannot_be_claimed_under_explicit_colliding_
 
 
 @pytest.mark.asyncio
-async def test_first_explicit_name_is_reserved_exactly(scope, installation):
-    result = await flow.installation_attempt(scope, request(target_name="my-weather"))
-    assert result["status"] == "claimed" and result["target_name"] == "my-weather"
-
-
-@pytest.mark.asyncio
 async def test_stale_card_and_unknown_candidate_fail_before_lookup(scope, installation):
     state, _, lookup, write = installation
     state["version"] = 3

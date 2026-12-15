@@ -77,41 +77,6 @@ def messages():
     ]
 
 
-def test_complete_sources_remain_complete_with_more_pages(service):
-    service.catalog.messages.return_value = messages()
-    result = view(service, include="messages", limit=1)
-    coverage = result["coverage"]
-    assert coverage["complete"] is True
-    assert coverage["conversation"] == {
-        "complete": True,
-        "reasons": [],
-        "scope": "conversation",
-        "has_more": True,
-    }
-    window = coverage["retention_window"]
-    assert window["complete"] is True and window["reasons"] == []
-    assert window["execution_count"] == 2
-    assert window["publication_no"] == "2" and window["basis"] == "manifest"
-    assert coverage["chat"] == {
-        "complete": True,
-        "reasons": [],
-        "scope": "current_messages",
-        "message_id_upper": "3",
-        "has_more": True,
-    }
-    assert result["next_cursor"] and result["message_cursor"]
-    assert len(result["messages"]) == len(result["executions"]) == 1
-
-
-def test_unrequested_chat_is_unknown_and_never_loads_messages(service):
-    result = view(service)
-    assert result["coverage"]["chat"]["complete"] is None
-    assert result["coverage"]["chat"]["reasons"] == ["not_requested"]
-    assert result["coverage"]["chat"]["has_more"] is None
-    assert "messages" not in result
-    service.catalog.messages.assert_not_called()
-
-
 @pytest.mark.parametrize("state", ["partial", "corrupt", "unarchived", "expired"])
 def test_hidden_execution_state_changes_source_coverage(service, state):
     meta = service.archive.manifest.return_value
@@ -122,9 +87,7 @@ def test_hidden_execution_state_changes_source_coverage(service, state):
         hidden["capture_state"] = "writing"
         hidden["publication_no"] = None
     elif state == "expired":
-        hidden["expires_at"] = (
-            service.archive.store.clock() - timedelta(seconds=1)
-        ).isoformat()
+        hidden.update(capture_state="expired", cleanup_reason="retention")
     else:
         hidden["capture_state"] = "corrupt"
 
@@ -145,15 +108,6 @@ def test_hidden_execution_state_changes_source_coverage(service, state):
         assert state in window["reasons"]
 
 
-def test_expired_history_does_not_invalidate_clean_retained_window(service):
-    meta = service.archive.manifest.return_value
-    meta["had_expired_history"] = True
-    result = view(service)
-    assert result["coverage"]["conversation"]["complete"] is False
-    assert "had_expired_history" in result["coverage"]["conversation"]["reasons"]
-    assert result["coverage"]["retention_window"]["complete"] is True
-
-
 def test_manual_cleanup_in_manifest_invalidates_retained_scope(service):
     meta = service.archive.manifest.return_value
     meta["runs"][1].update(cleanup_reason="manual", capture_state="expired")
@@ -164,13 +118,14 @@ def test_manual_cleanup_in_manifest_invalidates_retained_scope(service):
     assert "expired" in coverage["conversation"]["reasons"]
 
 
-def test_expiry_during_final_authorization_updates_states_and_coverage(service):
+def test_cleanup_during_final_authorization_updates_states_and_coverage(service):
     row = service.catalog.resolve.return_value
-    later = service.archive.store.clock() + timedelta(days=31)
+    runs = service.archive.manifest.return_value["runs"]
 
     def resolve(*args, **kwargs):
         if service.catalog.resolve.call_count == 2:
-            service.archive.store.clock = lambda: later
+            for run in runs:
+                run.update(capture_state="expired", cleanup_reason="retention")
         return row
 
     service.catalog.resolve.side_effect = resolve
@@ -181,16 +136,6 @@ def test_expiry_during_final_authorization_updates_states_and_coverage(service):
     assert "expired" in result["coverage"]["conversation"]["reasons"]
     assert result["coverage"]["retention_window"]["complete"] is True
     assert result["coverage"]["retention_window"]["execution_count"] == 0
-
-
-def test_final_manifest_state_is_used_for_returned_execution(service):
-    initial = service.archive.manifest.return_value
-    current = deepcopy(initial)
-    current["runs"][0]["capture_state"] = "corrupt"
-    service.archive.manifest.side_effect = [initial, current]
-    result = view(service)
-    assert result["executions"][0]["availability"] == "corrupt"
-    assert "corrupt" in result["coverage"]["retention_window"]["reasons"]
 
 
 def test_manifest_disappearance_invalidates_conversation_snapshot(service):

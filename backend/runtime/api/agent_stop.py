@@ -15,9 +15,9 @@ from gateway.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import RunIdentity, request_runtime_creator_stop
 from infrastructure.rdb.conversation_state import conversation_belongs_to
+from infrastructure.rdb.first_conversation_submission import stop_queued_turn
 from infrastructure.redis.run_state import creator_runtime_state_service
 from nexent.core.concurrency import run_blocking
-from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.creator_turn import stop_local_creator
 from runtime.agentos.resume import find_active, stop_run
 
@@ -56,6 +56,13 @@ async def stop_conversation(
             return {"status": "success", "message": "No active run found", "already_stopped": True}
         run_id = active.run_id
 
+    if await run_blocking(
+        "first-conversation-stop", stop_queued_turn, actor, run_id, lane="control-io", owner="runtime",
+    ):
+        return {
+            "status": "success", "message": "Run cancellation requested", "run_id": run_id,
+            "run_status": "stopped", "cancellation_requested": True,
+        }
     state = await stop_run(AgentStop(run_id=run_id, conversation_id=conversation_id), actor)
     result = {
         "status": "success",
@@ -93,5 +100,5 @@ async def _stop_legacy_creator(conversation_id, generation, actor):
         return stopped
     except RedisTimeout as exc:
         raise HTTPException(status_code=504, detail="Creator state timed out") from exc
-    except (SQLAlchemyError, RedisError, ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
+    except (SQLAlchemyError, RedisError) as exc:
         raise HTTPException(status_code=503, detail="Creator state is unavailable") from exc

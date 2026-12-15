@@ -17,15 +17,17 @@ from fastapi import APIRouter
 from management.api.northbound_gates.conversations import nb_conversation_router
 from management.api.northbound_gates.automations import nb_automation_router
 from management.api.northbound_gates.files import nb_file_router
+from management.api.northbound_gates.knowledge import nb_knowledge_router
 
 __all__ = [
     "nb_conversation_router",
     "nb_automation_router",
     "nb_file_router",
+    "nb_knowledge_router",
     "nb_capability_routers",
 ]
 
 
 def nb_capability_routers() -> tuple[APIRouter, ...]:
     """Every northbound gate router, for mounting on the Management app."""
-    return (nb_conversation_router, nb_automation_router, nb_file_router)
+    return (nb_conversation_router, nb_automation_router, nb_file_router, nb_knowledge_router)

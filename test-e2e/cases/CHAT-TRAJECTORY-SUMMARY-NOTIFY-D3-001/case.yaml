@@ -1,0 +1,60 @@
+schema_version: '1.0'
+stage: D3
+module: CHAT-MESSAGE
+case:
+  case_id: CHAT-TRAJECTORY-SUMMARY-NOTIFY-D3-001
+  feature_id: CHAT-TRAJECTORY
+  requirement_ids:
+  - CHAT-TRAJECTORY-SUMMARY-20261113
+  business_rule_ids:
+  - TRJ-RULE-002
+  - TRJ-RULE-006
+  title: Runtime 归档通知触发 Ops 定向更新执行摘要
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: 验证持久发布到 Redis 再到 Ops 和 PostgreSQL 的摘要更新，以及通知丢失后的扫描补偿。
+  preconditions:
+  - 可连接测试 Redis 和 PostgreSQL，使用本用例独立的频道、临时数据库 schema 和轨迹目录。Runtime 和 Ops 使用独立文件存储实例。
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: 等 Ops 完成初次巡检并订阅 Redis 后，Runtime 在同会话发布大轮次和约 700 KiB 的新轮次，旧轮次超过当前摘要投影预算。
+    expected: 新归档持久发布后 5 秒内，新轮次由未归档变为成功并写入完整摘要。旧轮次保持未归档，重复通知不重复写入摘要。
+  - order: 2
+    action: 关闭用例自有 Ops 订阅连接及线程并发布新归档，由新的 Ops 实例执行补偿扫描。
+    expected: 文件可用且未收到通知的执行起初仍未归档，例行扫描补齐其摘要。释放用例自有连接、线程、数据库 schema 和轨迹目录。
+  expected_results:
+  - 新轮次在 5 秒内独立完成摘要，旧轮次状态不变，重复通知不改变摘要更新时间。
+  - 未投递的通知由例行扫描补偿，独占资源释放。
+  forbidden_side_effects:
+  - 不修改其他会话、频道和数据库 schema。
+  acceptance:
+  - id: AC-01
+    description: 已持久发布的新轮次在 5 秒内独立完成摘要，旧轮次和重复通知不产生额外写入。
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: 通知丢失时归档仍可读，例行扫描补齐摘要并释放自有资源。
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  source:
+    spec_path: nexent-doc/docs/Developing/chat-local-file-trajectory/design.md
+    acceptance_criteria:
+    - AC-SUMMARY-NOTIFY-01
+    - AC-SUMMARY-NOTIFY-02
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  integration_boundary:
+  - Runtime 文件持久发布到真实 Redis Pub/Sub，再到 Ops 受管摘要工作线程和真实 PostgreSQL。
+  - 合成执行 Span 隔离模型和工具服务，数据库通过独立 schema 隔离。
+  observations:
+  - 归档字节和发布耗时、Redis 订阅数量、摘要状态和指标、数据库版本、线程及连接释放。
+  cleanup:
+  - 关闭 Redis 客户端与受管线程，删除独立 schema 和轨迹目录，核验已释放。
