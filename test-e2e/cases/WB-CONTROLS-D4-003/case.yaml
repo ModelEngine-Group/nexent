@@ -26,17 +26,19 @@ case:
     profile: mock
   steps:
   - order: 1
-    action: Open Workbench and enable thinking for a model supporting all effort enum values; select each concrete level and
+    action: Open Workbench, check the model menu at desktop and narrow widths, then enable thinking for a model supporting all effort enum values. Select each concrete level and
       explicitly send a message.
-    expected: Localized options match capability values; each run uses the selected raw reasoning_effort from its model preferences.
+    expected: The menu opens next to its trigger, stays in the viewport and dismisses without changing the draft or selected model.
+      Localized options match capability values; each run uses the selected raw reasoning_effort from its model preferences.
       Explicit sampling edits reach the same conversation-scoped preferences alongside unchanged reasoning values. Selected option text and checkmark
       do not overlap; the model panel and effort popup remain anchored when switching among different-length levels. Effort
       trigger stays within 128px, with readable right-aligned text and space for the clear action. Shared reasoning and advanced-setting text
       rows remain compact, with at most 16px between the effort label bottom and advanced label top.
   - order: 2
-    action: Open Agent chat with the same model and disabled saved thinking; enable thinking and select each concrete effort
+    action: Open Agent chat with the same model and disabled saved thinking, check the menu at desktop and narrow widths, then enable thinking and select each concrete effort
       before an explicit send.
-    expected: Options match Workbench despite disabled saved configuration; each selected concrete reasoning_effort reaches the
+    expected: The menu follows the same trigger placement, viewport and dismissal rules as Workbench.
+      Options match Workbench despite disabled saved configuration; each selected concrete reasoning_effort reaches the
       run unchanged through the selected model's conversation-scoped preferences. Selected option text and checkmark do not overlap; the model panel
       and effort popup remain anchored when switching among different-length levels. Effort trigger stays within 128px
       with readable right-aligned text and space for the clear action.

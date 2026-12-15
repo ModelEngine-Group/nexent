@@ -91,21 +91,22 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
     await expect(toggle).toHaveAttribute("aria-checked", String(enabled));
   };
   const settledBounds = async (locator: Locator) => {
-    await expect
-      .poll(() =>
-        locator.evaluate(
-          (element) =>
-            element
-              .getAnimations()
-              .filter((animation) => animation.playState === "running").length,
-        ),
-      )
-      .toBe(0);
-    return locator.evaluate((element: HTMLElement) => {
-      const { x, y, height } = element.getBoundingClientRect();
-      // The entrance animation can scale the painted bounds, not the layout width.
-      return { x, y, height, width: element.offsetWidth };
-    });
+    // Measure in the same frame as the scale check. Select starts animating
+    // after it becomes visible, which can move the top edge of an upward popup.
+    let bounds: Awaited<ReturnType<Locator["boundingBox"]>>;
+    await expect.poll(async () => {
+      bounds = await locator.evaluate((element: HTMLElement) => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        if (
+          !height ||
+          Math.abs(height - element.offsetHeight) > 1 ||
+          element.getAnimations().some((a) => a.playState === "running")
+        ) return null;
+        return { x, y, width, height };
+      });
+      return bounds;
+    }).not.toBeNull();
+    return bounds!;
   };
   const choose = async (label: string, verifyLayout = false) => {
     await open();
@@ -266,27 +267,43 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
       await expect(settings.getByRole("combobox")).toHaveCount(0);
     },
   );
-  await contract.step(contract.expectedIds("steps")[0], async () => {
+  const checkModelMenu = async () => {
     const editor = page.getByRole("textbox", { name: "对话输入", exact: true });
+    await closeSettings();
     for (const width of [1441, 679, 390]) {
-      await page.setViewportSize({ width, height: 1244 });
+      const height = width === 679 ? 480 : 800;
+      await page.setViewportSize({ width, height });
+      await editor.fill("Draft\nSecond line");
       await open();
       const menu = await settledBounds(settings);
-      const input = await editor.boundingBox();
-      expect(input).not.toBeNull();
-      expect(
-        menu.y + menu.height,
-        "The model menu stays above the editor at " + width + "px",
-      ).toBeLessThanOrEqual(input!.y + 1);
-      await editor.click();
+      const button = await settledBounds(trigger);
+      const gap = button.y - (menu.y + menu.height);
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(gap).toBeLessThanOrEqual(10);
+      expect(menu.x).toBeGreaterThanOrEqual(0);
+      expect(menu.x + menu.width).toBeLessThanOrEqual(width + 1);
+      expect(menu.y).toBeGreaterThanOrEqual(0);
+      if (width === 1441) {
+        expect(Math.abs(menu.x + menu.width - button.x - button.width)).toBeLessThanOrEqual(1);
+        await editor.click({ position: { x: 8, y: 8 } });
+      } else {
+        await page.keyboard.press("Escape");
+        await expect(settings).toBeHidden();
+        await editor.click();
+      }
       await expect(editor).toBeFocused();
-      await page.keyboard.type("Editor accepts input");
-      await expect(editor).toHaveValue("Editor accepts input");
       await expect(settings).toBeHidden();
+      await expect(editor).toHaveValue("Draft\nSecond line");
+      await editor.press("Control+End");
+      await page.keyboard.type("!");
+      await expect(editor).toHaveValue("Draft\nSecond line!");
       await expect(trigger).toContainText("Fixture Model");
       await editor.fill("");
     }
     await page.setViewportSize({ width: 1441, height: 1244 });
+  };
+  await contract.step(contract.expectedIds("steps")[0], async () => {
+    await checkModelMenu();
     await setThinking(true);
     await expect(effortValue).toHaveText("中");
     await expect
@@ -327,6 +344,7 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
       .getByRole("button", { name: /Internal Analyst/ })
       .first()
       .click();
+    await checkModelMenu();
     await open();
     await expect(settings.getByRole("combobox")).toHaveCount(0);
     await setThinking(true);
