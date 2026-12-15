@@ -164,7 +164,7 @@ export interface ComposerInputTools {
 
 export interface ComposerProps {
   conversationId?: number;
-  onSendAccepted?: () => void;
+  onSendSubmitting?: () => void;
   models: readonly ModelOption[];
   selectedModelId?: string;
   onModelChange?: (modelId: string) => void;
@@ -325,7 +325,7 @@ const SkillComposerDirectiveChip: FC<LexicalDirectiveChipProps> = ({
 
 export const Composer: FC<ComposerProps> = ({
   conversationId,
-  onSendAccepted,
+  onSendSubmitting,
   models,
   selectedModelId,
   onModelChange,
@@ -362,6 +362,9 @@ export const Composer: FC<ComposerProps> = ({
   );
   const runtime = aui.threads().__internal_getAssistantRuntime?.();
   const [sendError, setSendError] = useState("");
+  const [pendingHistorySend, setPendingHistorySend] = useState<{
+    threadId: string;
+  } | null>(null);
   const [removingResource, setRemovingResource] = useState(false);
   const prepareSend = (event?: { preventDefault: () => void }) => {
     if (historySelection?.blocksSubmit()) {
@@ -386,21 +389,39 @@ export const Composer: FC<ComposerProps> = ({
     const config = composerState.runConfig;
     setSendError("");
     const pendingAnnotations = annotations?.annotations ?? [];
+    const historySend = onSendSubmitting ? { threadId } : null;
+    let stopWatchingHistorySend: (() => void) | undefined;
+    const clearPendingHistorySend = () => {
+      if (!stopWatchingHistorySend) return;
+      stopWatchingHistorySend();
+      stopWatchingHistorySend = undefined;
+      setPendingHistorySend((current) =>
+        current === historySend ? null : current
+      );
+    };
     const feedback = protectOrdinarySend(thread, {
       restoreDraft: true,
+      onSubmitting:
+        historySend && onSendSubmitting
+          ? () => {
+              if (runtime.threads.getState().mainThreadId !== threadId) return;
+              stopWatchingHistorySend = thread.unstable_on("runEnd", clearPendingHistorySend);
+              setPendingHistorySend(historySend);
+              onSendSubmitting();
+            }
+          : undefined,
       // Annotations attach to exactly one outgoing message: consume them
       // once the run accepts them. A rejected send keeps them (together
       // with the restored draft) so the user can retry.
       onStarted: () => {
+        clearPendingHistorySend();
         if (pendingAnnotations.length) {
           annotations?.consumeAnnotations();
           clearComposerMessageAnnotations(thread);
         }
-        if (onSendAccepted && runtime.threads.getState().mainThreadId === threadId) {
-          onSendAccepted();
-        }
       },
       onRejected: (error) => {
+        clearPendingHistorySend();
         clearComposerMessageAnnotations(thread);
         if (runtime.threads.getState().mainThreadId === threadId) {
           setSendError(
@@ -600,6 +621,10 @@ export const Composer: FC<ComposerProps> = ({
   }, [knowledgeModalOpen, onKnowledgeOpenChange]);
   const isThreadRunning = useAuiState((state) => state.thread.isRunning);
   const isRunning = submission?.isRunning ?? isThreadRunning;
+  const isSendingFromHistory =
+    isThreadRunning &&
+    pendingHistorySend !== null &&
+    pendingHistorySend.threadId === modelParameterScope;
   const hasAttachments = useAuiState(
     (state) => state.composer.attachments.length > 0
   );
@@ -1069,6 +1094,14 @@ export const Composer: FC<ComposerProps> = ({
                   />
                 )}
                 {children}
+                {isSendingFromHistory && (
+                  <span
+                    role="status"
+                    className="shrink-0 text-xs text-muted-foreground"
+                  >
+                    {t("chat.composer.sending")}
+                  </span>
+                )}
                 <ComposerSendOrCancel
                   onSend={prepareSend}
                   onCancel={submission?.cancel}

@@ -644,6 +644,7 @@
   "chat.composer.voiceInput": "Start voice input",
   "chat.composer.stopVoiceInput": "Stop voice input",
   "chat.composer.stopGenerating": "Stop generating",
+  "chat.composer.sending": "Sending",
   "chat.composer.send": "Send",
   "chat.composer.addAttachment": "Add attachment",
   "chat.chat.loadingAgents": "Loading agents...",

@@ -25,15 +25,15 @@ case:
     action: Click the unloaded question, scroll within its history window and use the bottom arrow.
     expected: A single targeted read shows the question and nearby history. The directory reveals questions from the window and highlights the current one. The composer stays visible and keeps the draft when using the bottom arrow to return to the latest live message.
   - order: 3
-    action: Open an earlier question on both surfaces, type a follow-up and send using the keyboard in Agent chat and the Send button in Workbench.
-    expected: Typing keeps the history window open. Sending closes it and scrolls to the follow-up and its reply in the same conversation. Any post-send synchronization reads only the newest history page.
+    action: Open an earlier question on both surfaces, try an empty send, then send a follow-up using the keyboard in Agent chat and the Send button in Workbench. Hold the response before rejecting the first attempt. Retry from the history window and hold the response before accepting it.
+    expected: Empty submission and typing preserve the history window. Each valid send scrolls to the follow-up in the live conversation and shows the sending status while response headers are withheld. Rejection clears the status, removes the optimistic message and restores the draft with an error in the live composer. Acceptance clears the status and shows the reply. Any post-send synchronization reads only the newest history page.
   - order: 4
     action: Jump to earlier history and scroll first to the upper edge, then to the lower edge.
     expected: Each edge loads only its adjacent page and keeps the visible messages in place. Reaching a conversation boundary removes its load control.
   expected_results:
   - Directory and preview requests are bounded and independent of history paging on both surfaces.
   - A direct jump can read an old target, track the active question in the window and return to the newest message in the existing live chat.
-  - Each follow-up is sent once to the existing conversation from its live composer.
+  - Each valid attempt is sent once to the existing conversation from its live composer, which immediately shows the pending send and allows retry after rejection.
   - The targeted history window expands in both directions without switching to the live viewport.
   forbidden_side_effects:
   - Reading history, typing and using the return arrow perform no generation or persisted conversation mutation.
@@ -60,7 +60,7 @@ case:
     expected_results: [2]
     forbidden_side_effects: [1]
   - id: AC-03
-    description: The persistent composer sends one follow-up to the same conversation and shows the latest reply.
+    description: On both surfaces the persistent composer returns to the latest position and shows the pending send before response headers. Empty submissions stay in history. Rejected attempts restore the draft with an error, and accepted attempts show the latest reply in the same conversation.
     steps: [3]
     expected_results: [3]
     forbidden_side_effects: [1, 2]

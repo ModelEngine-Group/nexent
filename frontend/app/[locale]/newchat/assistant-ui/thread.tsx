@@ -958,7 +958,7 @@ const ThreadView: FC<ThreadViewProps> = ({
   const { selection: historyWindow, loading: historyLoading, failed: historyFailed, open: openHistoryWindow, close: closeHistoryWindow, paging: historyPaging } =
     useQuestionHistoryWindow(visibleConversationId);
   const returnFromHistory = () => {
-    if (historyWindow) returnToLatest.current = true;
+    if (historyWindow || historyLoading) returnToLatest.current = true;
     closeHistoryWindow();
   };
   const historyRepository = useMemo(
@@ -1001,7 +1001,7 @@ const ThreadView: FC<ThreadViewProps> = ({
     if (historyWindow || !returnToLatest.current || !viewport) return;
     returnToLatest.current = false;
     viewport.scrollTop = viewport.scrollHeight;
-  }, [historyWindow]);
+  }, [historyWindow, historyLoading]);
 
   // Question the viewport is currently scrolled to; highlights the matching
   // directory row so long conversations show "where am I" at a glance.
@@ -1258,7 +1258,7 @@ const ThreadView: FC<ThreadViewProps> = ({
               ))}
             <Composer
               conversationId={modelPreferenceConversationId}
-              onSendAccepted={historyWindow || historyLoading ? returnFromHistory : undefined}
+              onSendSubmitting={historyWindow || historyLoading ? returnFromHistory : undefined}
               inputTools={inputTools}
               knowledgeAgent={
                 onKnowledgeScopeChange &&
