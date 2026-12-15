@@ -93,9 +93,13 @@ async def test_persistent_validation_failure_keeps_bounded_schema_fields_on_each
     with pytest.raises(ModelServiceError) as terminal:
         await bridge.invoke(MESSAGES, tools=tools)
 
-    rejected = [span.attributes for span in local.get_finished_spans()]
+    spans = local.get_finished_spans()
+    prepared = [span for span in spans if span.name == "model.request.prepare"]
+    rejected = [span.attributes for span in spans if span.name == "jiuwen.tool_arguments.rejected"]
     request_ids = [call.args[0].request_id for call in send.await_args_list]
-    assert len(rejected) == len(request_ids) == 2
+    assert len(prepared) == len(rejected) == len(request_ids) == 2
+    assert all(span.attributes["nexent.node.kind"] == "context" and span.status.is_ok for span in prepared)
+    assert all(attrs["nexent.business_status"] == "failed" for attrs in rejected)
     assert [attrs["nexent.logical_request_id"] for attrs in rejected] == request_ids
     assert terminal.value.error.request_id == request_ids[-1]
     assert all(attrs["nexent.missing_fields"] == ("plain", "four", "five") for attrs in rejected)
