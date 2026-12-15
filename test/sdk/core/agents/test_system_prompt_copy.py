@@ -123,7 +123,7 @@ def test_ut_sdk_fps_032_batch_cleanup_keeps_input_contract(filename, class_name,
 def test_ut_sdk_fps_032_builtin_tool_summaries_omit_parameter_rules(language):
     descriptions = _prompt(language, "agent/context_sections.yaml")["builtin_tools"]
     assert descriptions["create_plan"] and descriptions["run_skill_script"]
-    for name in ("create_plan", "update_plan_step"):
+    for name in ("create_plan", "update_plan"):
         assert "status=" not in descriptions[name]
         assert "step-1" not in descriptions[name]
     assert "script_path" not in descriptions["run_skill_script"]

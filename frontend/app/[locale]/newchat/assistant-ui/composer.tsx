@@ -19,12 +19,10 @@ import { SelectedResourceTags } from "@/features/workbench/components/SelectedRe
 import {
   Send,
   CircleStop,
-  Play,
   Check,
   Circle,
   ListChecks,
   ChevronDown,
-  MessageCircleMore,
   Bot,
   Sparkles,
 } from "lucide-react";
@@ -49,11 +47,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import { ModelSelector, type ModelOption } from "../ui/model-selector";
 import { ComposerAttachments } from "../ui/attachment";
 import {
@@ -61,6 +54,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { getRuntimePlanStore } from "@/lib/planStore";
 import {
   planRegistry,
   type PlanData,
@@ -230,9 +224,13 @@ const TooltipWrapper: FC<{
 
 const PlanView: FC<{ className?: string }> = ({ className }) => {
   const { t } = useTranslation();
+  const aui = useAui();
+  const runtime = aui.threads().__internal_getAssistantRuntime?.();
+  const threadId = useAuiState((state) => state.threads.mainThreadId);
+  const store = runtime ? getRuntimePlanStore(runtime, threadId) : planRegistry;
   const plan = useSyncExternalStore<PlanData | null>(
-    planRegistry.subscribe,
-    () => planRegistry.data,
+    store.subscribe,
+    () => store.data,
     () => null
   );
 
@@ -329,7 +327,6 @@ export const Composer: FC<ComposerProps> = ({
   models,
   selectedModelId,
   onModelChange,
-  chatMode,
   onChatModeChange,
   showModelSelector = true,
   children,
@@ -608,7 +605,6 @@ export const Composer: FC<ComposerProps> = ({
   const canSelectKnowledge =
     knowledgeEntryEnabled && (allowsSessionKnowledge || sourceEnabled === true);
   const toolbar = {
-    mode: !creationMode ? onChatModeChange : undefined,
     agent: !creationMode ? workbenchResources?.onSelectAgent : undefined,
     knowledge: knowledgeEntryEnabled,
     skill: !creationMode ? onOpenWorkbenchSkillPicker : undefined,
@@ -988,13 +984,6 @@ export const Composer: FC<ComposerProps> = ({
             )}
             <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1">
-                {toolbar.mode && (
-                  <WorkbenchPlanningMenu
-                    chatMode={chatMode}
-                    onChatModeChange={toolbar.mode}
-                    disabled={isRunning || disabled}
-                  />
-                )}
                 {toolbar.agent && (
                   <Button
                     type="button"
@@ -1182,59 +1171,6 @@ function ResourceCount({ count }: { count: number }) {
     </span>
   );
 }
-
-const WorkbenchPlanningMenu: FC<{
-  chatMode: ChatMode;
-  onChatModeChange: (mode: ChatMode) => void;
-  disabled?: boolean;
-}> = ({ chatMode, onChatModeChange, disabled }) => {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const options: { value: ChatMode; label: string }[] = [
-    { value: "planning", label: t("chat.composer.planningMode") },
-    { value: "execution", label: t("chat.composer.executionMode") },
-  ];
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={disabled}
-          className="h-8 shrink-0 gap-1.5 px-2 text-sm font-normal leading-5 text-foreground"
-        >
-          {chatMode === "planning" ? (
-            <MessageCircleMore className="size-5" />
-          ) : (
-            <Play className="size-5" />
-          )}
-          {chatMode === "planning"
-            ? t("chat.composer.planningMode")
-            : t("chat.composer.executionMode")}
-          <ChevronDown className="size-4 opacity-50" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-56 p-1">
-        {options.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            className="flex h-10 w-full items-center justify-between gap-2 rounded-lg px-2 py-2 text-sm font-normal leading-5 hover:bg-accent"
-            onClick={() => {
-              onChatModeChange(option.value);
-              setOpen(false);
-            }}
-          >
-            {option.label}
-            {chatMode === option.value && <Check className="size-4" />}
-          </button>
-        ))}
-      </PopoverContent>
-    </Popover>
-  );
-};
 
 // `ComposerPrimitive.Cancel` / `Send` forward their internal `onClick` to the
 // direct child via Radix Slot, so the Button MUST be the immediate child for

@@ -5038,7 +5038,7 @@ class TestAdditionalAgentInfoCoverage:
         first_tool = MagicMock()
         first_tool.name = "create_plan"
         second_tool = MagicMock()
-        second_tool.name = "update_plan_step"
+        second_tool.name = "update_plan"
         mock_tool_config.side_effect = [first_tool, second_tool]
 
         try:
@@ -5057,8 +5057,8 @@ class TestAdditionalAgentInfoCoverage:
         mock_tool_config.reset_mock()
         first_tool = MagicMock(name="create_plan")
         first_tool.name = "create_plan"
-        second_tool = MagicMock(name="update_plan_step")
-        second_tool.name = "update_plan_step"
+        second_tool = MagicMock(name="update_plan")
+        second_tool.name = "update_plan"
         mock_tool_config.side_effect = [first_tool, second_tool]
 
         try:
@@ -5071,7 +5071,7 @@ class TestAdditionalAgentInfoCoverage:
         finally:
             mock_tool_config.side_effect = None
 
-        assert [tool.name for tool in tools] == ["create_plan", "update_plan_step"]
+        assert [tool.name for tool in tools] == ["create_plan", "update_plan"]
 
     def test_resolve_runtime_tool_records_rejects_missing_or_unavailable_dependency(self):
         common_patches = (

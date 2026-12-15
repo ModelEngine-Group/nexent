@@ -211,9 +211,10 @@ def _export_resource(
         if not ((allow_public_tools or allow_debug_planning) and agent.enable_planning
                 and len(plan_tools) == len(PLAN_TOOL_NAMES)):
             raise ValueError("Unsupported prepared planning scope")
-        expected = {tool.name: tool.class_name for tool in build_plan_tool_configs()}
+        expected = {tool.name: tool for tool in build_plan_tool_configs()}
         if set(expected) != {tool.name for tool in plan_tools} or any(
-            tool.class_name != expected[tool.name] or tool.source != "builtin" or tool.params or tool.metadata
+            tool.class_name != expected[tool.name].class_name or tool.source != expected[tool.name].source
+            or tool.params or tool.metadata
             for tool in plan_tools
         ):
             raise ValueError("Unsupported prepared planning tools")
@@ -249,7 +250,7 @@ def _export_resource(
     if any((row["source"], row["name"]) not in compiled_tools for row in mounted_tools):
         raise ValueError("Workbench Skill tool was omitted by the compiled scope")
     tools = []
-    mcp_names = [tool.name for tool in agent.tools if tool.source == "mcp"]
+    mcp_names = [tool.name for tool in agent.tools if tool.source == "mcp" and tool.name not in PLAN_TOOL_NAMES]
     candidates = read_bound_mcp_tools(agent.agent_id, agent.version_no, tenant_id, mcp_names) if mcp_names else []
     unresolved = sorted(set(mcp_names) - {row["name"] for row in candidates})
     authorized = {ref.instance_id for ref in skill_refs}
@@ -289,7 +290,9 @@ def _export_resource(
     )
     plugins = discover_langchain_plugin_refs(set(langchain_names)) if langchain_names else {}
     for tool in agent.tools:
-        if tool.source == "mcp":
+        if tool.name in PLAN_TOOL_NAMES:
+            binding = ToolBinding(tool_id=tool.name, version="1")
+        elif tool.source == "mcp":
             binding = _export_mcp_binding(tool, candidates, mcp_servers, agent, tenant_id, tool_servers)
         elif tool.source == "langchain":
             binding = export_langchain_tool(tool, langchain_candidates, plugins, *local_scope)
@@ -308,7 +311,7 @@ def _export_resource(
             binding = _export_analysis_binding(tool)
         elif tool.name == "parallel_executor":
             binding = _export_parallel_executor_binding(tool)
-        elif tool.name in PLAN_TOOL_NAMES or tool.name == AUTOMATION_PROPOSAL_TOOL:
+        elif tool.name == AUTOMATION_PROPOSAL_TOOL:
             binding = ToolBinding(tool_id=tool.name, version="1")
         elif tool.name == STORE_MEMORY_TOOL and allow_memory and tool == build_store_memory_tool(tool.metadata):
             binding = ToolBinding(tool_id=STORE_MEMORY_TOOL, version="1")

@@ -2,6 +2,8 @@
 
 "use client";
 
+import { parseReviewPlan } from "@/lib/planning";
+import type { ReviewPlan } from "@/types/planning";
 import {
   formatNl2AgentActionSummary,
   isCoverageRefreshAction,
@@ -107,18 +109,25 @@ const historicalPlanCache = new Map<string, PlanData | null>();
 type HistoricalChatMode = "planning" | "execution";
 
 let activeHistoricalConversationId: string | undefined;
+let activeHistoricalPlanStore = planRegistry;
 let activeHistoricalChatModeConversationId: string | undefined;
 let historicalChatModeListener:
-  ((mode: HistoricalChatMode) => void) | undefined;
+  | ((mode: HistoricalChatMode) => void)
+  | undefined;
 const historicalChatModeCache = new Map<string, HistoricalChatMode>();
 
-export const restoreHistoricalPlan = (conversationId?: string): void => {
+export const restoreHistoricalPlan = (
+  conversationId?: string,
+  store = planRegistry
+): void => {
   activeHistoricalConversationId = conversationId;
+  activeHistoricalPlanStore = store;
+  store.activate();
   if (!conversationId) {
-    planRegistry.set(null);
+    store.set(null);
     return;
   }
-  planRegistry.set(historicalPlanCache.get(conversationId) ?? null);
+  store.set(historicalPlanCache.get(conversationId) ?? null);
 };
 
 export const setHistoricalChatModeListener = (
@@ -284,7 +293,7 @@ const buildBranchableHistory = (
   const branchableMessages: BranchableHistoryMessage[] = [];
   let visibleHeadId: string | null = null;
 
-  for (let groupStart = 0; groupStart < messages.length;) {
+  for (let groupStart = 0; groupStart < messages.length; ) {
     const role = messages[groupStart].role;
     let groupEnd = groupStart + 1;
     while (
@@ -428,7 +437,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
     const projected = this.projectHistory(detail, remoteId);
     historicalPlanCache.set(remoteId, projected.plan);
     if (activeHistoricalConversationId === remoteId) {
-      planRegistry.set(projected.plan);
+      activeHistoricalPlanStore.set(projected.plan);
     }
     this.nextCursor = detail.next_cursor ?? null;
     if (this.pagingScope && detail.next_cursor !== undefined) {
@@ -500,6 +509,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
     }
 
     for (const [messageIndex, msg] of historyMessages.entries()) {
+      const reviewPlans = new Map<string, ReviewPlan>();
       // Resolve a stable messageId first — every per-message side store
       // (sources registry, metadata bucket) is keyed off this value so it
       // matches the id that assistant-ui later sets on the rendered message.
@@ -602,7 +612,8 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       let historicalCardAction: Nl2AgentCardAction | null = null;
       let historicalWorkflowStates: Nl2AgentStateEvent[] = [];
       let historicalNl2a:
-        import("./remote-chat-model-adapter").Nl2aMessage | null = null;
+        | import("./remote-chat-model-adapter").Nl2aMessage
+        | null = null;
 
       if (msg.role === "user") {
         let text = messageParts
@@ -617,13 +628,18 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
             action.agent_id > 0
           ) {
             historicalCardAction = action;
-            const summaries: Partial<Record<Nl2AgentCardAction["subtype"], string>> =
-              {
-                prompt_generation: action.action === "cancel" ? "Prompt replacement cancelled" : "Prompt application confirmed",
-              };
+            const summaries: Partial<
+              Record<Nl2AgentCardAction["subtype"], string>
+            > = {
+              prompt_generation:
+                action.action === "cancel"
+                  ? "Prompt replacement cancelled"
+                  : "Prompt application confirmed",
+            };
             text = isCoverageRefreshAction(action)
               ? ""
-              : summaries[action.subtype] || formatNl2AgentActionSummary(action.subtype);
+              : summaries[action.subtype] ||
+                formatNl2AgentActionSummary(action.subtype);
           }
         } catch {
           // Ordinary user text is not a structured card action.
@@ -869,9 +885,16 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           }
           if (part.type === "nl2a_state") {
             const state = parseNl2AgentState(part.content);
-            if (state && getCreatorMode(detail) === "agent_create" &&
-                detail.target?.type === "agent" && state.agent_id === detail.target.id) {
-              historicalWorkflowStates = recordNl2AgentState(historicalWorkflowStates, state);
+            if (
+              state &&
+              getCreatorMode(detail) === "agent_create" &&
+              detail.target?.type === "agent" &&
+              state.agent_id === detail.target.id
+            ) {
+              historicalWorkflowStates = recordNl2AgentState(
+                historicalWorkflowStates,
+                state
+              );
             }
             if (
               getCreatorMode(detail) === "agent_create" &&
@@ -998,6 +1021,9 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
                 plan ? "ok" : "null"
               }, steps=${plan?.steps.length ?? 0}`
             );
+            const reviewPlan = parseReviewPlan(part.content);
+            if (reviewPlan)
+              reviewPlans.set(part.invocation_id ?? "root", reviewPlan);
             if (plan) restoredPlan = plan;
             const previous = content.at(-1);
             if (
@@ -1032,7 +1058,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
               previous?.type === "tool-call" &&
               previous.toolName === "tool"
             ) {
-              previous.toolName = "update_plan_step";
+              previous.toolName = "update_plan";
               previous.argsText = part.content;
             }
             continue;
@@ -1179,7 +1205,8 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           if (
             isReasoningChunkType(part.type) ||
             // Older Skill transcripts stored raw Jiuwen intermediate deltas.
-            (part.type === "model_output" && getCreatorMode(detail) === "skill_create")
+            (part.type === "model_output" &&
+              getCreatorMode(detail) === "skill_create")
           ) {
             if (part.content) {
               const top = currentSubAgent(part.invocation_id);
@@ -1284,7 +1311,10 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
               part.content,
               part.unit_index,
               msg.status === "completed",
-              this.clarificationResponses.get(`${msg.message_id}:${part.unit_index}`)
+              this.clarificationResponses.get(
+                `${msg.message_id}:${part.unit_index}`
+              ),
+              reviewPlans.get(part.invocation_id ?? "root")
             );
             continue;
           }
@@ -1427,7 +1457,9 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         ]);
 
         const answerTexts = content.flatMap((part) =>
-          part.type === "text" && typeof part.text === "string" ? [part.text] : []
+          part.type === "text" && typeof part.text === "string"
+            ? [part.text]
+            : []
         );
         content.push(...buildSearchThumbnailParts(restoredImages, answerTexts));
 
@@ -1441,7 +1473,8 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
             if (typeof searchItem === "object" && searchItem !== null) {
               const item = searchItem as Record<string, unknown>;
               const scoreDetails = item.score_details as
-                Record<string, unknown> | undefined;
+                | Record<string, unknown>
+                | undefined;
               const searchImageKey = `${item.tool_sign ?? ""}${item.cite_index ?? ""}`;
               const imageMetadata = parseImageMetadata(item.text);
               if (
@@ -1501,7 +1534,9 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       // An NL2Agent turn may consist only of an interactive card boundary.
       // Keep the message so its restored metadata can render the card.
       if (
-        (historicalCardAction || historicalNl2a || historicalWorkflowStates.length > 0 ||
+        (historicalCardAction ||
+          historicalNl2a ||
+          historicalWorkflowStates.length > 0 ||
           (msg.role === "assistant" && msg.status === "streaming")) &&
         content.length === 0
       ) {
@@ -1537,7 +1572,9 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
             ? { nl2agentCardAction: historicalCardAction }
             : {}),
           ...(historicalNl2a ? { nl2a: historicalNl2a } : {}),
-          ...(historicalWorkflowStates.length ? { nl2agentStates: historicalWorkflowStates } : {}),
+          ...(historicalWorkflowStates.length
+            ? { nl2agentStates: historicalWorkflowStates }
+            : {}),
           // Empty saved usage must not fall back to another turn's live counters.
           stepTokenCounts,
           ...(turnMetrics ? { turnMetrics } : {}),
@@ -1563,7 +1600,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
                 msg.status === "streaming" || msg.status === "pending"
                   ? "completed"
                   : (msg.status ??
-                    (hasRootExecutionError(content) ? "failed" : "completed"))
+                      (hasRootExecutionError(content) ? "failed" : "completed"))
               ),
             }
           : {}),
@@ -1913,7 +1950,9 @@ export const createConversationThreadListAdapter = (
     items: ConversationListItem[],
     pins: WorkbenchPins
   ): RemoteThreadMetadata[] {
-    const loadedIds = new Set(items.map((item) => String(item.conversation_id)));
+    const loadedIds = new Set(
+      items.map((item) => String(item.conversation_id))
+    );
     return pins.items
       .filter(
         (item) =>

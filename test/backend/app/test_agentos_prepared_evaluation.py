@@ -632,7 +632,7 @@ def test_runtime_rejects_invalid_prepared_planning_before_model_lookup(mocker, s
 
     payload = evaluation_payload()
     create = {"tool_id": "create_plan", "version": "1"}
-    update = {"tool_id": "update_plan_step", "version": "1"}
+    update = {"tool_id": "update_plan", "version": "1"}
     tools = [create, update]
     resource = payload["resource"]
     if scope in {"child", "debug_child"}:

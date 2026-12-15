@@ -1,4 +1,6 @@
 {
+  "planningReview.status.completed": "已完成",
+  "planningReview.status.skipped": "已跳过",
   "resourceDenylist": {
     "title": "资源黑名单",
     "tool": "工具",
@@ -8612,5 +8614,12 @@
   "tenantResources.groups.noSubtreeMembers": "本组及下级用户组都没有成员",
   "tenantResources.groups.subtreeMemberReadonly": "该成员来自下级用户组，请到其所在用户组移除",
   "tenantResources.groups.memberTableTotal": "共 {{count}} 人",
-  "tenantResources.groups.subtreePartialFailed": "部分下级用户组的成员没能加载，列表可能不完整。"
+  "tenantResources.groups.subtreePartialFailed": "部分下级用户组的成员没能加载，列表可能不完整。",
+  "chat.planReview.title": "确认执行计划",
+  "chat.planReview.description": "查看计划后可执行、不使用计划执行或取消；选择提出修改意见，让模型重新生成计划后再次确认。",
+  "chat.planReview.invalid": "请检查计划选择、修改意见和消息长度；填写意见时请选择提出修改意见，计划本身不可直接编辑。",
+  "chat.planReview.executeInstruction": "这是我本轮确认的最终计划。请按此计划直接开始完成原任务，不要再次生成待确认计划。",
+  "chat.planReview.directInstruction": "请继续完成原任务，本轮不使用计划，也不要再次要求确认计划。",
+  "chat.planReview.cancelled": "已取消本次计划操作。",
+  "chat.planReview.reviseInstruction": "本轮仅提出修改意见。请结合当前计划和意见重新思考，生成完整新计划后等待我再次确认；不要实施业务，也不要把更早的确认当作对新计划的授权。"
 }

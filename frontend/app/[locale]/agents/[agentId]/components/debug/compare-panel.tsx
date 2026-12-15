@@ -31,6 +31,7 @@ import type { Agent } from "@/types/agentConfig";
 import { isDictationConfigured } from "@/lib/dictationConfig";
 import { compositeAttachmentAdapter } from "@/app/newchat/adapter/attachment-adapter";
 import { ServerDictationAdapter } from "@/app/newchat/adapter/server-dictation-adapter";
+import { getRuntimePlanStore } from "@/lib/planStore";
 import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-adapter";
 import { Composer, type ChatMode } from "@/app/newchat/assistant-ui/composer";
 import { ModelSelector } from "@/app/newchat/ui/model-selector";
@@ -69,7 +70,7 @@ const createSideAdapter = (
           runtimeMode: "agent-debug",
           agentId,
           modelId: String(modelId),
-          enablePlan,
+          enablePlan: options.runConfig?.custom?.enablePlan ?? enablePlan,
         },
       },
     });
@@ -175,6 +176,10 @@ const SideThread: FC<SideThreadProps> = ({
       custom: {
         agentId: Number(agent.id),
         enablePlan,
+        planStore: getRuntimePlanStore(
+          runtime,
+          runtime.threads.getState().mainThreadId
+        ),
         modelId: String(modelId),
       },
     });
@@ -200,7 +205,11 @@ const SideThread: FC<SideThreadProps> = ({
 
       mirroredMessageIds.current.add(latestUserMessage.id);
       const rightRuntime = rightRuntimeRef.current;
-      if (!rightRuntime) return;
+      if (
+        !rightRuntime ||
+        latestUserMessage.metadata?.custom?.clarificationResponse
+      )
+        return;
 
       rightRuntime.thread.append({
         role: "user",

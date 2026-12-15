@@ -5,10 +5,17 @@ implementations:
 - framework: playwright
   file: test.spec.ts
   selector: PW-CHAT-03
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: Owned browser conversation through existing d4_chat preparation; runner owns
+  cleanup. Review/revise/regenerate/reconfirm/direct/cancel use the ordinary agent/run
+  and existing HITL answers. Requires this feature deployed together in Management/Runtime/Web.
 preparation:
   families: []
   anchors: true
   special_assets: false
   d4_groups:
   - chat
+acceptance_bindings:
+  AC-01:
+  - PW-CHAT-03
+  AC-02:
+  - PW-CHAT-03

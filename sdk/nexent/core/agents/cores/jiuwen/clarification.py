@@ -49,10 +49,11 @@ _FORM_REASONS = {
 
 
 class JiuwenClarification:
-    def __init__(self, occupied: set[str], *, workbench: bool = False):
+    def __init__(self, occupied: set[str], *, workbench: bool = False, planning=False):
         self.name = choose_clarification_tool_name(occupied)
         self.schema = ClarificationForm.model_json_schema()
         self.workbench = workbench
+        self.planning = planning
 
     def instructions(self, language="en", *, text_protocol=False):
         render = clarification_policy if text_protocol else native_clarification_policy
@@ -92,6 +93,43 @@ class JiuwenClarification:
         """Validate the complete action before any sibling call can be dispatched."""
         form = None
         try:
+            if self.planning:
+                from nexent.core.agents.contracts.planning import build_plan, build_plan_revision, parse_plan_call, parse_plan_update_call
+
+                for call in calls:
+                    arguments = json.loads(call.arguments)
+                    candidate = None
+                    if call.name == "create_plan":
+                        if text_protocol or set(arguments) - {"title", "steps", "require_confirmation"}:
+                            raise InvalidClarification("plan_call_invalid")
+                        confirm = arguments.get("require_confirmation", True)
+                        if type(confirm) is not bool:
+                            raise InvalidClarification("plan_confirmation_invalid")
+                        candidate = build_plan(arguments["title"], arguments["steps"]), confirm
+                    elif call.name == "update_plan" and ("title" in arguments or "steps" in arguments):
+                        if text_protocol:
+                            raise InvalidClarification("plan_mode_mismatch")
+                        if set(arguments) - {"title", "steps", "require_confirmation"}:
+                            raise InvalidClarification("plan_arguments_invalid")
+                        confirm = arguments.get("require_confirmation", True)
+                        if type(confirm) is not bool:
+                            raise InvalidClarification("plan_confirmation_invalid")
+                        candidate = build_plan_revision(arguments["title"], arguments["steps"]), confirm
+                    elif call.name in {EXECUTION_TOOL, NATIVE_EXECUTION_TOOL}:
+                        candidate = parse_plan_call(arguments["code"])
+                        if candidate is None:
+                            update = parse_plan_update_call(arguments["code"])
+                            if update is not None:
+                                candidate = build_plan_revision(update["title"], update["steps"]), update.get("require_confirmation", True)
+                        if candidate is not None and (not text_protocol or call.name != EXECUTION_TOOL):
+                            raise InvalidClarification("plan_mode_mismatch")
+                    if candidate is not None:
+                        if len(calls) != 1:
+                            raise InvalidClarification("plan_mixed_actions")
+                        # Validate only; the bound backend tool owns the proposal and receipt.
+                        if candidate[1]:
+                            return None
+
             for call in calls:
                 arguments = json.loads(call.arguments)
                 if call.name == self.name:

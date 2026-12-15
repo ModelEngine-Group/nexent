@@ -26,8 +26,9 @@ def build_parallel_executor_tool_config(default_timeout_seconds: int | float) ->
 
 
 _PLAN_TOOLS = (
-    ("create_plan", "CreatePlanTool", '{"title": "string", "steps": "array"}'),
-    ("update_plan_step", "UpdatePlanStepTool", '{"step_id": "string", "status": "string"}'),
+    ("create_plan", "CreatePlanTool",
+     '{"title": "string", "steps": "array", "require_confirmation": "boolean"}'),
+    ("update_plan", "UpdatePlanTool", '{"step_id": "string", "status": "string", "title": "string", "steps": "array", "require_confirmation": "boolean"}'),
 )
 PLAN_TOOL_NAMES = frozenset(name for name, _, _ in _PLAN_TOOLS)
 
@@ -39,7 +40,7 @@ def build_plan_tool_configs() -> list[ToolConfig]:
     return [
         ToolConfig(
             class_name=class_name, name=name, description=prose_en[name], description_zh=prose_zh[name],
-            inputs=inputs, output_type="object", params={}, source="builtin",
+            inputs=inputs, output_type="object", params={}, source="mcp",
         )
         for name, class_name, inputs in _PLAN_TOOLS
     ]

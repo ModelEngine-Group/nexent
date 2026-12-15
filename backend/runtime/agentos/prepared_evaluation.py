@@ -491,7 +491,7 @@ def prepare_run_snapshot(
             conversation_id=None if isinstance(payload, PreparedEphemeralRun) else payload.conversation_id,
             user_id=actor.user_id,
             tenant_id=actor.tenant_id,
-            redis_client=get_redis_client() if agent_config.enable_planning and not debug else None,
+            redis_client=None,
             **({"monitoring_mcp_servers": monitoring_mcp_servers} if monitoring_mcp_servers else {}),
         )
         if isinstance(payload, (PreparedAgentRun, PreparedEphemeralRun)):
@@ -507,6 +507,16 @@ def prepare_run_snapshot(
                     )
         if lifecycle is not None:
             info.__dict__["_runtime_run_lifecycle"] = lifecycle
+        if info.agent_config.enable_planning:
+            from runtime.agentos.planning import PlanningRun
+            scope = ({"tenant_id": str(actor.tenant_id), "user_id": str(actor.user_id),
+                      "conversation_id": info.conversation_id, "run_id": lifecycle.lease.run_id}
+                     if lifecycle is not None and info.conversation_id is not None else None)
+            context = PlanningRun(scope=scope, redis_client=get_redis_client() if not debug else None,
+                                  stop_event=info.stop_event, language=payload.language)
+            bound = {tool.name: tool for tool in context.tool_configs()}
+            info.agent_config.tools = [bound.get(tool.name, tool) for tool in info.agent_config.tools]
+            info.local_tool_context = context
         info.context_input = build_authorized_context_input(info, historical_context)
         cleanup.pop_all()
     return info

@@ -1,0 +1,64 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-AUTO-PLANNING-20261211
+  change_type: requirement
+  requirement_id: CHAT-AUTO-PLANNING
+  title: 双运行时按需计划，修改意见重生成再确认，复用HITL和agent/run
+  description: 实现chat-auto-planning SPEC。保持北向默认false，不新增公开字段/API或后端表单分流；修复索引/下一步事件与快照同步，支持活跃owner快照消费。 2026-12-14纳入Jiuwen，共享状态处理；取消直接编辑，修改意见通过普通run生成新提案并再次确认。
+    本轮update_plan统一进度和结构调整，重大调整复用HITL重新确认，保留终结事实。
+  affected_features:
+    existing:
+    - CHAT-CLARIFICATION-HISTORY
+    modified:
+    - F-059
+    - V5-PW-CHAT-03
+    added: []
+    retired: []
+  affected_cases:
+    existing:
+    - CHAT-CLARIFICATION-HISTORY-D4-001
+    modified:
+    - AGT-025
+    - PW-CHAT-03
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 本地MCP计划工具迁至后端，统一状态/Redis和可信回执；两核心本地绑定，拒绝伪造/重复/迟到回执，工具终结不启动兄弟业务。
+    - 计划工具默认提出待确认计划，显式免确认登记执行；不解析历史表单决定执行。
+    - 终结动作在Python业务执行前验证，混合代码拒绝；旧HITL不变。
+    - 目标和下一步事件、唯一索引、重复更新、停止失败不假完成。
+    - 作用域和版本匹配的同活跃owner快照加载，失败/过期/错误scope拒绝。
+    - 前端只读/修改意见/容量校验、取消零请求、direct关闭规划、普通提交与历史隔离；Jiuwen原生与文本协议的同一计划终结/登记/更新。
+    - update_plan互斥输入、完整候选/免确认更新、终结事实保留、独占动作预检、跨确认新run和两核心同一终结回执。
+    reason: 现有工具/索引/repo UT覆盖旧行为但缺少确认、下一步快照和源隔离断言，沿原suite加强；不复制成新D1。D3/D4验证实际模型与业务旅程，UT不代替。
+    test_selectors:
+    - test/backend/runtime/test_plan_tools.py
+    - test/sdk/core/agents/test_core_agent_planning.py
+    - test/backend/runtime/test_plan_repo.py
+    - test/sdk/core/agents/test_clarification_runtime.py
+    - test/sdk/core/agents/test_clarification_form.py
+    - test/sdk/core/agents/test_clarification_protocol.py
+    - frontend/tests/component/planningReview.test.tsx
+    - frontend/tests/component/clarificationHistory.test.tsx
+    - frontend/tests/workbench/ClarificationRequest.test.ts
+    - frontend/tests/workbench/ClarificationHistoryAdapter.test.ts
+    - frontend/tests/workbench/PlanningScope.test.ts
+    - frontend/tests/workbench/AgentDebugHeader.test.tsx
+    - frontend/tests/workbench/AgentDebugCompare.test.tsx
+    - test/sdk/core/agents/test_agent_prompt_composer.py
+    - test/sdk/core/agents/test_prompt_sdk_assembly.py
+    - test/backend/contracts/test_planning_compatibility.py
+    - frontend/tests/workbench/PlanningStreams.test.ts
+    - test/backend/runtime/test_shared_plan_state.py
+    - test/backend/runtime/test_planning_receipts.py
+    - test/backend/runtime/test_planning_callbacks.py
+    - test/sdk/core/agents/test_jiuwen_plan_review.py
+    - test/sdk/core/agents/test_jiuwen_planning_runtime.py
+    - test/sdk/core/agents/test_jiuwen_adapter_wiring.py
+    - test/sdk/core/agents/test_jiuwen_adapter_preflight.py
+    - test/backend/runtime/test_plan_revisions.py
+    - test/sdk/core/agents/test_plan_revision_runtime.py
+  notes: 责任域沿F-059及V5-PW-CHAT-03现有runtime路由。AGT-025保留独占Agent/MCP和故障wire准备/清理；PW-CHAT-03沿d4_chat准备、独占会话及原runner清理。真实模型和Docker验证未执行前不计PASS。API默认false及通用resolver复用以原UT和必要运行证据检查，不宣称新增D2/D5已完成。
+    AGT-025与PW-CHAT-03登记双核心both，由原runner处理切换和恢复；仅完成Local不得报双核心通过。

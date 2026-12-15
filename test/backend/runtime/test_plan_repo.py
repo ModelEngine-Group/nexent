@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Unit tests for sdk.nexent.core.agents.cores.smolagents.plan_repo.
+"""Unit tests for infrastructure.redis.plan_repo.
 
 PlanRepo is a pure stdlib module: it persists plans to Redis (when a client
 is provided) and always mirrors them to a thread-local in-memory dict as a
@@ -17,36 +17,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
-
-
-def _pkg(name, path):
-    mod = types.ModuleType(name)
-    mod.__path__ = [str(path)]
-    sys.modules.setdefault(name, mod)
-    return mod
-
-
-sdk_pkg = _pkg("sdk", REPO_ROOT / "sdk")
-nexent_pkg = _pkg("sdk.nexent", REPO_ROOT / "sdk" / "nexent")
-core_pkg = _pkg("sdk.nexent.core", REPO_ROOT / "sdk" / "nexent" / "core")
-agents_pkg = _pkg("sdk.nexent.core.agents", REPO_ROOT / "sdk" / "nexent" / "core" / "agents")
-
-sdk_pkg.nexent = nexent_pkg
-nexent_pkg.core = core_pkg
-core_pkg.agents = agents_pkg
-
-
-MODULE_PATH = REPO_ROOT / "sdk/nexent/core/agents/cores/smolagents/plan_repo.py"
-MODULE_NAME = "sdk.nexent.core.agents.cores.smolagents.plan_repo"
-spec = importlib.util.spec_from_file_location(MODULE_NAME, MODULE_PATH)
-plan_repo_module = importlib.util.module_from_spec(spec)
-sys.modules[MODULE_NAME] = plan_repo_module
-assert spec and spec.loader
-spec.loader.exec_module(plan_repo_module)
-agents_pkg.plan_repo = plan_repo_module
-
-PlanRepo = plan_repo_module.PlanRepo
+from infrastructure.redis.plan_repo import PlanRepo
 
 
 # ---------------------------------------------------------------------------
@@ -241,3 +212,37 @@ class TestPlanRepoThreadSafety:
         assert not errors
         # Some plan must be present (last writer wins, but no corruption)
         assert repo.load(1, "u") is not None
+
+
+@pytest.mark.parametrize('change', ['scope', 'revision', 'plan_id', 'corrupt', 'expired'])
+def test_scoped_checkpoint_rejects_foreign_stale_or_invalid_content(change):
+    scope = dict(tenant_id='tenant', user_id='user', conversation_id=1, run_id='run', invocation_id='invocation')
+    redis = MagicMock()
+    repo = PlanRepo(redis_client=redis)
+    plan = _sample_plan()
+    envelope = {'scope': scope.copy(), 'revision': 1, 'plan': plan}
+    if change == 'scope':
+        envelope['scope']['run_id'] = 'other-run'
+    elif change == 'revision':
+        envelope['revision'] = 0
+    elif change == 'plan_id':
+        envelope['plan']['plan_id'] = 'other-plan'
+    redis.get.return_value = ('{broken' if change == 'corrupt' else None if change == 'expired'
+                             else json.dumps(envelope))
+    assert repo.load_checkpoint(scope, 1, 'plan-1') is None
+
+
+def test_scoped_checkpoint_atomic_full_snapshot_has_no_legacy_fallback():
+    scope = dict(tenant_id='tenant', user_id='user', conversation_id=1, run_id='run', invocation_id='invocation')
+    redis = MagicMock()
+    repo = PlanRepo(redis_client=redis)
+    plan = _sample_plan()
+    assert repo.save_checkpoint(scope, 1, plan)
+    key, ttl, raw = redis.setex.call_args.args
+    assert key.startswith('plan:run:') and ttl == 86400
+    redis.get.return_value = raw
+    assert repo.load_checkpoint(scope, 1, plan['plan_id']) == plan
+    redis.get.return_value = None
+    repo.save(plan, 1, 'user')
+    assert repo.load_checkpoint(scope, 1, plan['plan_id']) is None
+    assert repo.checkpoint_key({**scope, 'invocation_id': 'other'}) != key

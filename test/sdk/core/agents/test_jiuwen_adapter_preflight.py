@@ -31,7 +31,7 @@ def info(saved_profile):
 
 
 @pytest.mark.parametrize("option,value", [
-    ("enable_planning", True), ("provide_run_summary", True), ("enable_protocol_repair_retry", True),
+    ("provide_run_summary", True), ("enable_protocol_repair_retry", True),
     ("output_protocol", "final_envelope"), ("verification_config", AgentVerificationConfig(enabled=True)),
 ])
 def test_unsupported_policies_fail_before_preparation(info, option, value, mocker):
@@ -194,4 +194,22 @@ def test_collaborator_name_cannot_shadow_an_authorized_tool(info):
     info.agent_config.tools = [ToolConfig(name="child", class_name="Lookup", source="local")]
     info.agent_config.worker_agents = [AgentConfig(name="child", description="Child", model_name="model", tools=[])]
     with pytest.raises(UnsupportedAgentCoreConfig, match="collaboration tool name"):
+        JiuwenAdapter(info).validate()
+
+
+def test_root_planning_is_supported_without_preparing_resources(info, mocker):
+    info.agent_config.enable_planning = True
+    from runtime.agentos.planning import PlanningRun
+    info.local_tool_context = PlanningRun()
+    resources = mocker.patch("nexent.core.agents.cores.jiuwen.adapter.AgentResources")
+    adapter = JiuwenAdapter(info)
+    adapter.validate()
+    assert "planning" in adapter.capabilities()
+    assert adapter.clarification.planning is True
+    resources.assert_not_called()
+
+
+def test_planning_without_trusted_backend_binding_is_rejected(info):
+    info.agent_config.enable_planning = True
+    with pytest.raises(UnsupportedAgentCoreConfig, match="host-bound local tools"):
         JiuwenAdapter(info).validate()

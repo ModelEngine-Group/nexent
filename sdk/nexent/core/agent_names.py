@@ -14,7 +14,7 @@ from typing import Any
 AGENT_NAME_MAX_LENGTH = 100
 _FRAMEWORK_NAMES = frozenset(dir(builtins)) | {
     "final_answer", "parallel_executor", "metadata", "self", "state",
-    "create_plan", "update_plan_step", "__name__", "_print_outputs", "_operations_count",
+    "create_plan", "update_plan", "__name__", "_print_outputs", "_operations_count",
 }
 _PROTECTED_BINDINGS = {"__builtins__", "__name__", "__package__", "__loader__", "__spec__"}
 

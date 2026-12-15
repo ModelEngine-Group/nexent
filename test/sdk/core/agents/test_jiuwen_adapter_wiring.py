@@ -363,3 +363,45 @@ def test_resource_access_resolver_reads_parallel_access_lazily(adapter, mocker):
     # property re-evaluates and the resolver must observe the new value.
     lazy_tool.parallel_access = ResourceAccess("remote", "fixture", write=False)
     assert resolver({}) == (ResourceAccess("remote", "fixture", write=False),)
+
+
+@pytest.mark.parametrize("text_protocol", [False, True])
+def test_prepare_binds_shared_plan_tools_and_checkpoint_owner(adapter, mocker, text_protocol):
+    from nexent.core.agents.cores.jiuwen import native_dependencies
+    from runtime.agentos.planning import PlanningRun
+
+    context = PlanningRun()
+    configs = context.tool_configs()
+    from nexent.core.agents.resources.compatibility.smolagents_tools import from_langchain
+    tools = [from_langchain(config.metadata) for config in configs]
+    adapter.local_tool_context = context
+    adapter.run_info.local_tool_context = context
+    adapter.run_info.agent_config.enable_planning = True
+    adapter.run_info.agent_config.tools = configs
+    adapter.tool_configs, adapter.visible_tool_names = configs, {config.name for config in configs}
+    adapter.text_protocol = text_protocol
+    resources = Mock()
+    resources.create_tool.side_effect = tools
+    resources._prepare_file_workspace.return_value = "Confirm the plan"
+    mocker.patch("nexent.core.agents.cores.jiuwen.adapter.AgentResources", return_value=resources)
+    capture_registration(adapter, mocker)
+    native = adapter.native_agent
+    mocker.patch.object(native_dependencies, "create_deep_agent", return_value=native)
+    mocker.patch.object(native_dependencies, "create_collaboration_host", return_value=native)
+    mocker.patch("nexent.core.agents.cores.jiuwen.context.JiuwenContextBridge")
+    mocker.patch.object(adapter, "_create_model", return_value=SimpleNamespace())
+    mocker.patch.object(adapter, "_compile_context", return_value="Shared planning policy")
+    mocker.patch.object(adapter, "_bind_skill_sandbox")
+    mocker.patch.object(adapter, "_skill_rails", return_value=[])
+    mocker.patch.object(adapter, "_enable_parallel_skill")
+    mocker.patch.object(adapter, "_bind_text_executor")
+    adapter.context_items = []
+    adapter.prepare()
+    assert adapter.clarification.planning
+    context.begin(adapter.owner_id, adapter.events.output)
+    steps = [{"id": "a", "title": "Input", "description": "Check input"},
+             {"id": "b", "title": "Report", "description": "Check report"}]
+    context.invoke("create_plan", title="Confirmed", steps=steps, require_confirmation=False)
+    context.invoke("update_plan", step_id="a", status="completed")
+    assert adapter.current_step_index == 1
+    assert adapter.current_plan.steps[1].status == "in_progress"

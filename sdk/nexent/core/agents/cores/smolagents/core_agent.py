@@ -67,7 +67,6 @@ from nexent.core.agents.cores.smolagents.output_protocol import (
     is_stray_code_closer_only,
     unicode_category_summary,
 )
-from nexent.core.agents.cores.smolagents.plan_repo import PlanRepo
 from nexent.core.agents.cores.smolagents.verification import (
     VerificationController,
     VerificationResult,
@@ -579,7 +578,9 @@ class CoreAgent(CodeAgent):
         # Pop SDK-specific kwargs before passing the rest to smolagents' CodeAgent.
         self.display_name: Optional[str] = kwargs.pop("display_name", None)
         self.enable_planning: bool = kwargs.pop("enable_planning", False)
-        redis_client = kwargs.pop("redis_client", None)
+        kwargs.pop("redis_client", None)
+        kwargs.pop("plan_scope", None)
+        self.local_tool_context = kwargs.pop("local_tool_context", None)
         self.conversation_id = kwargs.pop("conversation_id", None)
         self.user_id = kwargs.pop("user_id", None)
         self.workspace_path = kwargs.pop("workspace_path", None)
@@ -684,13 +685,8 @@ class CoreAgent(CodeAgent):
         # tags (e.g., ``` and ```). extract_code_from_text iterates all tags as language
         # identifiers; omitting "python" and "py" ensures ```python blocks are not extracted.
         self.code_block_tags = ["", ""]
-        self.plan_repo: Optional[PlanRepo] = None
-        self.current_plan = None
-        self.current_step_index = 0
         self.lang = getattr(self, "lang", "en")
 
-        if self.enable_planning:
-            self.plan_repo = PlanRepo(redis_client=redis_client)
 
     def initialize_system_prompt(self) -> str:
         from nexent.core.agents.prompt.policies import common_behavior_guidance
@@ -1613,6 +1609,68 @@ Additional Args:
                 return
 
             code_action = classified_output.code
+            if self.enable_planning and 'create_plan' in self.tools:
+                from nexent.core.agents.contracts.planning import parse_plan_call, parse_plan_update_call
+                try:
+                    plan_action = parse_plan_call(code_action)
+                    update_action = parse_plan_update_call(code_action) if plan_action is None else None
+                except (ValueError, TypeError, SyntaxError, RecursionError) as exc:
+                    raise ModelOutputProtocolError(
+                        ProtocolErrorReason.MALFORMED_ACTION, 'code_action',
+                        repair_hint="Use standalone create_plan or structural update_plan(title=..., steps=[...], require_confirmation=...) "
+                                    "with literal data only; do not mix it with business actions.",
+                    ) from exc
+                if plan_action is not None or update_action is not None:
+                    if plan_action is not None:
+                        plan, review = plan_action
+                        operation = "create_plan"
+                        arguments = {'title': plan.title, 'steps': [
+                            {'id': step.id, 'title': step.title, 'description': step.description,
+                             **({'status': step.status} if step.status != 'pending' else {})}
+                            for step in plan.steps], 'require_confirmation': review}
+                    else:
+                        operation, arguments = "update_plan", update_action
+                        review = arguments.get("require_confirmation", True)
+                    self._resolve_deferred_model_attempt(memory_step.model_output_message, accepted=True)
+                    self._log_protocol_repair_accepted(memory_step.model_output_message)
+                    getattr(self, '_protocol_repair_messages', []).clear()
+                    self._consecutive_protocol_errors = 0
+                    self._pending_thought_continuation = False
+                    memory_step.code_action = code_action
+                    # Registration also uses the validated literal action, but does not end the run.
+                    if review and not getattr(self, "clarification_tool_name", None):
+                        raise ValueError("Plan proposals require the root interactive chat agent")
+                    tool = self.tools[operation]
+                    controller = getattr(self, 'verification_controller', None)
+                    engine = getattr(controller, 'guardrail_engine', None)
+                    try:
+                        result = (_screened_tool_forward(engine, operation, controller, self.logger,
+                                                         tool.forward, **arguments)
+                                  if engine else tool.forward(**arguments))
+                    except (ValueError, RuntimeError) as error:
+                        message, _ = self._screen_execution_output(str(error), code_action)
+                        raise AgentExecutionError(message, self.logger) from error
+                    terminal = getattr(self.local_tool_context, "terminal_answer", None)
+                    if terminal is not None:
+                        raise RuntimeFinalAnswer(terminal, source="clarification")
+                    # Local planning skips sandbox execution, but its result must
+                    # enter the same model-visible observation channel as other tools.
+                    observation = "Last output from code snippet:\n" + str(result)
+                    screened, masking_result = self._screen_execution_output(observation, code_action)
+                    memory_step.tool_calls = [ToolCall(
+                        name="python_interpreter", arguments=code_action,
+                        id=f"call_{len(self.memory.steps)}",
+                    )]
+                    memory_step.execution_dispatched = True
+                    memory_step.observations = screened
+                    memory_step.action_output = screened if masking_result is not None else result
+                    memory_step.execution_fields = ({"OUTPUT": screened} if masking_result is not None
+                                                    else {"RETURN_VALUE": str(result)})
+                    if masking_result is not None:
+                        self._append_verification_feedback(memory_step, masking_result)
+                    self.observer.add_message(self.agent_name, ProcessType.EXECUTION_LOGS, screened)
+                    yield ActionOutput(output=memory_step.action_output, is_final_answer=False)
+                    return
             form = None
             if getattr(self, "clarification_tool_name", None):
                 try:
@@ -1892,14 +1950,6 @@ Additional Args:
                 fields["RETURN_VALUE"] = value_text
             memory_step.execution_fields = fields
 
-        # v1.4: Plan step state advances entirely via the update_plan_step
-        # tool. _implicit_advance_step is the only fallback we still run here:
-        # if the LLM skipped the tool before returning the final envelope,
-        # we still want to flip the current row from in_progress to completed
-        # so the UI does not get stuck on a half-finished plan.
-        if self.enable_planning and not self.stop_event.is_set():
-            self._implicit_advance_step()
-
         if parent_preparation:
             self._delegation.record_parent_preparation()
         yield ActionOutput(output=memory_step.action_output, is_final_answer=False)
@@ -2097,6 +2147,8 @@ Additional Args:
             status = "cancelled"
             raise
         finally:
+            if self.local_tool_context is not None:
+                self.local_tool_context.close()
             self.context_runtime.finalize_evidence(status=status)
 
     def __call__(self, task: str, **kwargs):
@@ -2157,11 +2209,9 @@ Additional Args:
             else 1
         )
 
-        if self.enable_planning:
-            # v1.4: Plan creation happens lazily via the create_plan tool
-            # during the first LLM code block. No upfront planning step here.
-            self.current_plan = None
-            self.current_step_index = 0
+        if self.local_tool_context is not None:
+            self.local_tool_context.begin(self._execution_owner, lambda kind, content:
+                self.observer.add_message(self.agent_name, kind, content))
 
         while (
             not returned_final_answer
@@ -2513,11 +2563,6 @@ Additional Args:
 
         yield FinalAnswerStep(handle_agent_output_types(final_answer))
 
-        # Persist the final plan state for the whole conversation. The entry
-        # stays in Redis until the PlanRepo TTL expires; explicit replan /
-        # deletion is the responsibility of the caller.
-        if self.enable_planning:
-            self._cleanup_plan()
 
 
     def _finalize_step(self, memory_step):
@@ -2768,83 +2813,15 @@ Additional Args:
     # ------------------------------------------------------------------ #
     # v1.4: Plan callbacks invoked by the plan tools.
     # ------------------------------------------------------------------ #
-    def _on_plan_created(self, plan: "AgentPlan") -> None:
-        """Callback fired by CreatePlanTool.forward after the plan is persisted.
+    @property
+    def current_plan(self):
+        """Read the host's plan for execution observations without owning state."""
+        return getattr(self.local_tool_context, "current_plan", None)
 
-        Stores the plan on the agent and seeds current_step_index. The tool
-        itself already emitted the PLAN event and wrote to Redis; this hook
-        only takes care of the in-memory state on the agent.
-        """
-        self.current_plan = plan
-        self.current_step_index = 0
-
-    def _on_step_updated(self, plan: "AgentPlan", step_id: str, status: str) -> None:
-        """Callback fired by UpdatePlanStepTool.forward after a step changes.
-
-        Advances current_step_index past any completed/skipped steps so the
-        next LLM turn sees the right pointer. Event emission and persistence
-        are handled inside the tool.
-        """
-        self.current_plan = plan
-        self._advance_current_index()
-
-    def _advance_current_index(self) -> None:
-        """Move current_step_index to the next pending / in_progress step.
-
-        Skips steps that are already in a terminal state (completed / skipped).
-        Called after every update_plan_step invocation.
-        """
-        if not self.current_plan:
-            return
-        steps = self.current_plan.steps
-        next_index = self.current_step_index
-        while next_index < len(steps) and steps[next_index].status in ("completed", "skipped"):
-            next_index += 1
-        self.current_step_index = next_index
-        if (
-            next_index < len(steps)
-            and steps[next_index].status == "pending"
-            and self.current_step_index == next_index
-        ):
-            steps[next_index].status = "in_progress"
-
-    def _implicit_advance_step(self) -> None:
-        """Fallback when the LLM skipped update_plan_step.
-
-        If the current step is in_progress and every other step is already in
-        a terminal state, flip it to completed and advance. Mirrors what the
-        tool would have done; only used when the LLM jumped straight to
-        the final envelope without calling update_plan_step.
-        """
-        if not (self.enable_planning and self.current_plan):
-            return
-        steps = self.current_plan.steps
-        idx = self.current_step_index
-        if idx >= len(steps):
-            return
-        cur = steps[idx]
-        if cur.status != "in_progress":
-            return
-        if not all(s.status in ("completed", "skipped") for i, s in enumerate(steps) if i != idx):
-            return
-        cur.status = "completed"
-        try:
-            self.observer.add_message(
-                self.agent_name, ProcessType.PLAN_STEP_UPDATE,
-                json.dumps({"step_id": cur.id, "status": "completed"}, ensure_ascii=False),
-            )
-        except Exception:
-            pass
-        if self.plan_repo:
-            try:
-                self.plan_repo.save(
-                    self.current_plan.model_dump(),
-                    conversation_id=self._get_conversation_id(),
-                    user_id=self._get_user_id(),
-                )
-            except Exception as e:
-                self.logger.log(f"Implicit plan save failed: {e}", level=LogLevel.ERROR)
-        self._advance_current_index()
+    @property
+    def current_step_index(self):
+        plan = self.current_plan
+        return plan.current_step_index if plan is not None else 0
 
     def _get_conversation_id(self) -> int:
         """Return the run-scoped conversation id used for plan persistence."""
@@ -2863,26 +2840,3 @@ Additional Args:
         if context_manager and hasattr(context_manager, "user_id"):
             return str(context_manager.user_id)
         return "anonymous"
-
-    def _cleanup_plan(self) -> None:
-        """Persist the final plan state.
-
-        The plan entry is intentionally kept in Redis so the whole
-        conversation retains its plan history. Cleanup is driven by the
-        ``PlanRepo`` TTL (24 hours by default), not by this method. Callers
-        that need to wipe a plan explicitly (e.g. on user "replan" action)
-        should invoke ``plan_repo.delete(...)`` directly.
-        """
-        if not (self.enable_planning and self.current_plan and self.plan_repo):
-            return
-        conv_id = self._get_conversation_id()
-        user_id = self._get_user_id()
-        try:
-            # Touch the TTL so the conversation's plan window is extended.
-            self.plan_repo.save(
-                self.current_plan.model_dump(),
-                conversation_id=conv_id,
-                user_id=user_id,
-            )
-        except Exception as e:
-            self.logger.log(f"Plan finalization failed: {e}", level=LogLevel.ERROR)

@@ -17,6 +17,7 @@ type InvitationState = "unknown" | "enabled" | "disabled";
 
 interface DeploymentContextType {
   agentCore: "smolagents" | "jiuwen";
+  supportsPlanning: boolean;
   isSpeedMode: boolean;
   isDeploymentReady: boolean;
   appVersion: string;
@@ -31,6 +32,7 @@ interface DeploymentContextType {
 
 const DeploymentContext = createContext<DeploymentContextType>({
   agentCore: "smolagents",
+  supportsPlanning: false,
   isSpeedMode: false,
   isDeploymentReady: false,
   appVersion: APP_VERSION,
@@ -114,6 +116,9 @@ export function DeploymentProvider({ children }: { children: ReactNode }) {
     <DeploymentContext.Provider
       value={{
         agentCore: authenticatedDeployment?.agent_core ?? "smolagents",
+        supportsPlanning:
+          authenticatedDeployment?.agent_core === "smolagents" ||
+          authenticatedDeployment?.agent_core === "jiuwen",
         isSpeedMode: false,
         isDeploymentReady,
         appVersion: deployment?.app_version || APP_VERSION,

@@ -1,4 +1,6 @@
 {
+  "planningReview.status.completed": "Completed",
+  "planningReview.status.skipped": "Skipped",
   "resourceDenylist": {
     "title": "Resource denylist",
     "tool": "Tool",
@@ -8623,5 +8625,12 @@
   "tenantResources.groups.noSubtreeMembers": "No members in this group or its child groups",
   "tenantResources.groups.subtreeMemberReadonly": "This member comes from a child group. Remove them in the group they joined.",
   "tenantResources.groups.memberTableTotal": "{{count}} members in total",
-  "tenantResources.groups.subtreePartialFailed": "Some child groups failed to load, so this list may be incomplete."
+  "tenantResources.groups.subtreePartialFailed": "Some child groups failed to load, so this list may be incomplete.",
+  "chat.planReview.title": "Review execution plan",
+  "chat.planReview.description": "Review this plan, execute, continue without a plan, or cancel. Select Request changes to submit feedback and review a new proposal.",
+  "chat.planReview.invalid": "Check the plan action, feedback and message size. Select Request changes for nonempty feedback; plans are read-only.",
+  "chat.planReview.executeInstruction": "This is the final plan I confirm in this turn. Start the original task using it directly; do not propose it for confirmation again.",
+  "chat.planReview.directInstruction": "Continue the original task without a plan in this turn; do not ask for plan confirmation again.",
+  "chat.planReview.cancelled": "Plan interaction cancelled.",
+  "chat.planReview.reviseInstruction": "This turn requests changes only. Reconsider the current plan using my feedback, propose a complete new plan and wait for my confirmation. Do not execute the business work or treat earlier confirmation as approval of the new plan."
 }

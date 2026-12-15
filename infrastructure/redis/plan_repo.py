@@ -2,15 +2,15 @@
 
 """Plan persistence layer: Redis primary + local memory fallback.
 
-SDK internal use only. Redis client is passed in from the backend
-(via AgentRunInfo), not created from environment variables.
+Runtime-owned plan persistence. Redis client is passed in from the backend
+(via the host planning context), not created from environment variables.
 """
 
+import hashlib
 import json
 import logging
 import threading
 from typing import Optional
-
 
 logger = logging.getLogger(__name__)
 
@@ -118,3 +118,50 @@ class PlanRepo:
                 step["status"] = status
                 break
         self.save(plan, conversation_id, user_id, status="active")
+
+    @staticmethod
+    def checkpoint_key(scope: dict) -> str:
+        """Use an opaque exact owner scope, independent of legacy conversation keys."""
+        required = {"tenant_id", "user_id", "conversation_id", "run_id", "invocation_id"}
+        if set(scope) != required or any(value is None or str(value) == "" for value in scope.values()):
+            raise ValueError("Incomplete trusted plan scope")
+        digest = hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
+        return "plan:run:" + digest
+
+    def save_checkpoint(self, scope: dict, revision: int, plan: dict) -> bool:
+        """Atomically replace a complete checkpoint; failures cannot enable recovery."""
+        if self._redis is None:
+            return False
+        try:
+            return bool(
+                self._redis.setex(
+                    self.checkpoint_key(scope),
+                    self._ttl,
+                    json.dumps({"scope": scope, "revision": revision, "plan": plan}, ensure_ascii=False),
+                )
+            )
+        except Exception:
+            logger.warning("Plan checkpoint save failed", exc_info=False)
+            return False
+
+    def load_checkpoint(self, scope: dict, revision: int, plan_id: str) -> Optional[dict]:
+        """Require the live owner's latest successful checkpoint, never legacy fallback."""
+        if self._redis is None:
+            return None
+        try:
+            raw = self._redis.get(self.checkpoint_key(scope))
+            if not raw or len(raw) > 32768:
+                return None
+            data = json.loads(raw)
+            if (
+                not isinstance(data, dict)
+                or data.get("scope") != scope
+                or type(data.get("revision")) is not int
+                or data["revision"] != revision
+            ):
+                return None
+            plan = data.get("plan")
+            return plan if isinstance(plan, dict) and plan.get("plan_id") == plan_id else None
+        except Exception:
+            logger.warning("Plan checkpoint load failed", exc_info=False)
+            return None

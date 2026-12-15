@@ -139,18 +139,67 @@ async def test_agt_025(tenant_a_admin):
                 assert not fault_calls(marker), 'Failure marker was already used'
                 run_id = None
                 try:
+                    proposal_query = (
+                        'Investigate and propose a dependency-failure test plan for my review. Do not execute yet. '
+                        f'The final execution will call always_fail once with code="{marker}", '
+                        'observe and skip that failed dependency, and report the actual error inline without files.'
+                    )
+                    async with client('runtime', token=tenant_a_admin.access_token, timeout=MODEL_TIMEOUT) as proposal_api:
+                        async with proposal_api.stream('POST', '/agent/run', json={
+                            'agent_id': agent_id, 'history': [], 'is_debug': True, 'enable_plan': True,
+                            'query': proposal_query,
+                        }) as proposal_response:
+                            assert_status(proposal_response, 200)
+                            proposal_events = await read_sse_with_evidence(proposal_response,
+                                f'{CASE_ID}-proposal-{attempt}',
+                                secrets=(tenant_a_admin.access_token, tenant_a_admin.refresh_token))
+                    assert_terminal_event(proposal_events)
+                    proposal_payloads = [event['data'] for event in proposal_events if isinstance(event.get('data'), dict)]
+                    proposals = [json.loads(item['content']) if isinstance(item['content'], str) else item['content']
+                                 for item in proposal_payloads if item.get('type') == 'plan']
+                    assert len(proposals) == 1 and all(step['status'] == 'pending' for step in proposals[0]['steps'])
+                    assert any(item.get('type') == 'human_interaction' for item in proposal_payloads)
+                    assert not fault_calls(marker), 'Proposal executed the business dependency before confirmation'
+                    revision_query = (
+                        'Request changes only (revise_plan), not execution approval: keep exactly three phases, '
+                        'first explain scope, second call the failure probe and skip it if failed, third report. '
+                        f'Add revision marker REVISION_{marker} to the plan title. Do not execute business tools; '
+                        'produce a complete new proposal and wait for my confirmation.'
+                    )
+                    async with client('runtime', token=tenant_a_admin.access_token, timeout=MODEL_TIMEOUT) as revision_api:
+                        async with revision_api.stream('POST', '/agent/run', json={
+                            'agent_id': agent_id, 'is_debug': True, 'enable_plan': True,
+                            'history': [{'role': 'user', 'content': proposal_query},
+                                        {'role': 'assistant', 'content': json.dumps(proposals[0])}],
+                            'query': revision_query,
+                        }) as revised_response:
+                            assert_status(revised_response, 200)
+                            revised_events = await read_sse_with_evidence(revised_response, f'{CASE_ID}-revision-{attempt}',
+                                secrets=(tenant_a_admin.access_token, tenant_a_admin.refresh_token))
+                    assert_terminal_event(revised_events)
+                    revised_payloads = [event['data'] for event in revised_events if isinstance(event.get('data'), dict)]
+                    revised = [json.loads(item['content']) if isinstance(item['content'], str) else item['content']
+                               for item in revised_payloads if item.get('type') == 'plan']
+                    assert len(revised) == 1 and revised[0]['plan_id'] != proposals[0]['plan_id']
+                    assert all(step['status'] == 'pending' for step in revised[0]['steps'])
+                    assert any(item.get('type') == 'human_interaction' for item in revised_payloads)
+                    assert f'REVISION_{marker}' in revised[0]['title']
+                    assert not fault_calls(marker), 'Feedback executed the business dependency before new confirmation'
+                    final_plan = {'title': revised[0]['title'], 'steps': [
+                        {key: step[key] for key in ('id', 'title', 'description')} for step in revised[0]['steps']]}
                     async with client('runtime', token=tenant_a_admin.access_token, timeout=MODEL_TIMEOUT) as api:
                         async with api.stream('POST', '/agent/run', json={
-                            'agent_id': agent_id, 'history': [], 'is_debug': True, 'enable_plan': True,
+                            'agent_id': agent_id, 'history': [
+                                {'role':'user','content':proposal_query},
+                                {'role':'assistant','content':json.dumps(proposals[0])},
+                                {'role':'user','content':revision_query},
+                                {'role':'assistant','content':json.dumps(revised[0])}],
+                            'is_debug': True, 'enable_plan': True,
                             'query': (
-                                'Create exactly one three-step plan using create_plan. '
-                                'Step 1: state that this is a dependency failure probe and complete it. '
-                                f'Step 2: call the bound always_fail tool with code="{marker}" exactly once; '
-                                'observe its real error and mark that step skipped, not completed. '
-                                'Step 3: complete a bounded failure report; do not retry the failed tool '
-                                f'or pretend it succeeded. The final answer must contain the actual error code {marker}. '
-                                'Use update_plan_step to record progress and finish this run.'
-                                ' Return inline plain text only: do not write, generate, upload or attach any files.'
+                                'I explicitly confirm this current revised plan. Execute the original task directly now, '
+                                'do not propose another confirmation. Register this checklist with '
+                                'create_plan(require_confirmation=False), then update_plan as actual work proceeds. '
+                                + json.dumps(final_plan) + ' Return inline plain text; do not generate files.'
                             ),
                         }) as response:
                             assert_status(response, 200)
@@ -158,6 +207,8 @@ async def test_agt_025(tenant_a_admin):
                             assert run_id and run_id.startswith('debug-'), 'Missing owned debug run identifier'
                             events = await read_sse_with_evidence(response, f'{CASE_ID}-planning-{attempt}',
                                                                  secrets=(tenant_a_admin.access_token, tenant_a_admin.refresh_token))
+                    assert not any(event.get('data', {}).get('type') == 'human_interaction'
+                                   for event in events if isinstance(event.get('data'), dict)), 'Repeated plan confirmation'
                     receipts = fault_calls(marker)
                     await clean_generated_files(tenant_a_admin, events)
                     write_case_evidence(f'{CASE_ID}-failure-{attempt}', {
@@ -174,3 +225,127 @@ async def test_agt_025(tenant_a_admin):
                         except Exception as cleanup_error:
                             exc.add_note(f'Owned Planning stop failed: {type(cleanup_error).__name__}')
                     raise
+
+
+@pytest.mark.case_id(CASE_ID)
+@pytest.mark.stage('D3')
+@pytest.mark.asyncio
+async def test_optional_planning_request_types(tenant_a_admin):
+    """Measure real model decisions on fresh turns without forcing a tool or step count."""
+    examples = [
+        ('What is the capital of France? Answer briefly.', False),
+        ('Translate "The build finished successfully" into Chinese.', False),
+        ('Summarize: The team checked the inputs, reviewed the output and archived the report.', False),
+        ('Calculate 17 times 23. Return the result.', False),
+        ('Rewrite this sentence formally: please send the notes today.', False),
+        ('Write a short example project plan document for a fictional book club. Only produce the document; do not implement it.', False),
+        ('Coordinate an actual staged software release across API, UI and migration work. '
+         'The acceptance goals are compatibility, rollback verification and an evidence-backed release report. '
+         'Track the dependent deliverables visibly and obtain my decision before starting implementation.', True),
+    ]
+    async with _draft_agent(tenant_a_admin, name_prefix='optional-planning-quality') as (agent_id, _):
+        for index, (query, expected_plan) in enumerate(examples):
+            async with client('runtime', token=tenant_a_admin.access_token, timeout=MODEL_TIMEOUT) as api:
+                async with api.stream('POST', '/agent/run', json={
+                    'agent_id':agent_id, 'history':[], 'is_debug':True, 'enable_plan':True, 'query':query,
+                }) as response:
+                    assert_status(response, 200)
+                    events = await read_sse_with_evidence(response, f'{CASE_ID}-type-{index}',
+                        secrets=(tenant_a_admin.access_token, tenant_a_admin.refresh_token))
+            try:
+                assert_terminal_event(events)
+                payloads = [event['data'] for event in events if isinstance(event.get('data'), dict)]
+                plans = [item for item in payloads if item.get('type') == 'plan']
+                assert bool(plans) == expected_plan, f'Incorrect planning decision for request class {index}'
+                if expected_plan:
+                    assert any(item.get('type') == 'human_interaction' for item in payloads)
+                else:
+                    assert final_answer_text(events).strip()
+            finally:
+                await clean_generated_files(tenant_a_admin, events)
+
+
+async def revision_turn(identity, agent_id, query, history, evidence):
+    run_id = None
+    try:
+        async with client('runtime', token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
+            async with api.stream('POST', '/agent/run', json={'agent_id':agent_id, 'history':history,
+                    'is_debug':True, 'enable_plan':True, 'query':query}) as response:
+                assert_status(response, 200)
+                run_id = response.headers.get('run_id')
+                return await read_sse_with_evidence(response, evidence,
+                    secrets=(identity.access_token, identity.refresh_token))
+    except BaseException as error:
+        if run_id:
+            try:
+                async with client('runtime', token=identity.access_token) as api:
+                    assert_status(await api.get(f'/agent/stop/{run_id}'), (200, 404))
+            except Exception as cleanup_error:
+                error.add_note(f'Owned revision stop failed: {type(cleanup_error).__name__}')
+        raise
+
+
+def plan_payloads(events, kind):
+    result = []
+    for event in events:
+        payload = event.get('data')
+        if isinstance(payload, dict) and payload.get('type') == kind:
+            content = payload.get('content')
+            result.append(json.loads(content) if isinstance(content, str) else content)
+    return result
+
+
+@pytest.mark.case_id(CASE_ID)
+@pytest.mark.stage('D3')
+@pytest.mark.asyncio
+async def test_structural_plan_revision_reconfirms_and_preserves_facts(tenant_a_admin):
+    marker = 'REPLAN_' + uuid.uuid4().hex
+    initial = [dict(id='a',title='Analyze supplied input',description='Explain the supplied input inline.'),
+               dict(id='b',title='Dependency probe',description=f'Call always_fail once with code {marker} and report the error.')]
+    revised = [*initial, dict(id='c',title='Revised report',description='Report the new compatibility constraint inline.')]
+    async with owned_failure_tool(tenant_a_admin) as tool_id:
+        async with _draft_agent(tenant_a_admin, name_prefix='structural-plan', enabled_tool_ids=[tool_id]) as (agent_id, _):
+            query = (
+                'I approve only this INITIAL plan for execution: '+json.dumps({'title':'Initial','steps':initial})+
+                '. Register it without confirmation, complete only step a by analyzing this supplied input: release targets Linux. '
+                'Record a completed using update_plan. Then a NEW material requirement arrives: support Windows too. '
+                'Use update_plan with title '+marker+' and this COMPLETE revised structure '+json.dumps(revised)+
+                '. This new scope is NOT approved: require_confirmation=True, stop and ask me to confirm. '
+                'Do not call always_fail, do not execute b/c or produce files before my next confirmation.'
+            )
+            events = await revision_turn(tenant_a_admin, agent_id, query, [], CASE_ID+'-structure-proposal')
+            try:
+                assert_terminal_event(events)
+                plans = plan_payloads(events, 'plan')
+                assert len(plans) >= 2 and plans[0]['plan_id'] != plans[-1]['plan_id']
+                candidate = plans[-1]
+                assert candidate['title'] == marker
+                assert [step['id'] for step in candidate['steps']] == ['a','b','c']
+                assert [step['status'] for step in candidate['steps']] == ['completed','pending','pending']
+                assert len(plan_payloads(events, 'human_interaction')) == 1
+                assert not fault_calls(marker), 'New scope executed before reconfirmation'
+                confirmed = {'title':candidate['title'],'steps':candidate['steps']}
+                confirmed_query = (
+                    'I explicitly confirm this CURRENT revised plan now. Execute remaining work directly, no new proposal. '
+                    'Preserve completed a, do not redo it; register with create_plan(require_confirmation=False), '
+                    'call always_fail exactly once for b, record skipped on failure, complete c and report the error inline. '
+                    'Do not generate files. '+json.dumps(confirmed)
+                )
+                following = await revision_turn(tenant_a_admin,agent_id,confirmed_query,
+                    [{'role':'user','content':query},{'role':'assistant','content':json.dumps(candidate)}],
+                    CASE_ID+'-structure-confirmed')
+                try:
+                    assert_terminal_event(following)
+                    assert not plan_payloads(following,'human_interaction')
+                    registered = plan_payloads(following,'plan')
+                    assert len(registered) == 1 and registered[0]['steps'][0]['status'] == 'completed'
+                    updates = plan_payloads(following,'plan_step_update')
+                    assert not any(item['step_id']=='a' for item in updates), 'Completed work was repeated or reset'
+                    assert any(item['step_id']=='b' and item['status']=='skipped' for item in updates)
+                    assert any(item['step_id']=='c' and item['status']=='completed' for item in updates)
+                    assert len(fault_calls(marker)) == 1
+                    assert marker in final_answer_text(following)
+                finally:
+                    await clean_generated_files(tenant_a_admin, following)
+            finally:
+                await clean_generated_files(tenant_a_admin, events)

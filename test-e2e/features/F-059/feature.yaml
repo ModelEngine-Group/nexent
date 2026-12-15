@@ -6,10 +6,12 @@ feature:
   feature_id: F-059
   name: 规划步骤创建/执行/跳过/调整/失败/停止/恢复
   status: active
-  description: '智能体运行时与对话 / Plan: 规划步骤创建/执行/跳过/调整/失败/停止/恢复'
+  description: 模型按任务类型按需提出计划，复用普通HITL新轮确认/编辑执行或不使用计划执行；系统提示词引导已确认计划直接执行，更新与同run快照恢复保持一致。；本次smolagents与Jiuwen共用计划逻辑，计划只读，修改意见经模型重生成再确认。
+    update_plan统一进度/结构变更，重大变更再次确认并保留已终结步骤。
   business_rules:
   - rule_id: F-059-RULE-01
-    description: 规划步骤创建/执行/跳过/调整/失败/停止/恢复
+    description: 模型按任务类型按需提出计划，复用普通HITL新轮确认/编辑执行或不使用计划执行；系统提示词引导已确认计划直接执行，更新与同run快照恢复保持一致。；修改意见不授权执行，重新生成后需再次确认，两个核心语义一致。
+      update_plan结构调整默认待确认，已完成/跳过事实不得回退。
   required_test_stages:
   - D3
   source:

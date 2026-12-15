@@ -37,6 +37,8 @@ class AgentRunInfo(BaseModel):
         description="Jiuwen child/A2A queue-plus-execution deadline in seconds, capped by the parent deadline")
     tool_call_timeout_seconds: float = Field(default=300.0, gt=0, allow_inf_nan=False,
         description="Jiuwen outer tool.invoke deadline in seconds, independent of collaboration/A2A/MCP limits")
+    local_tool_context: Optional[Any] = Field(default=None, exclude=True, repr=False,
+        description="Host-owned local tool state and trusted result lifecycle")
     model_service: Optional[Any] = Field(default=None, exclude=True, repr=False)
     turn_metrics: Optional[Any] = Field(default=None, exclude=True, repr=False)
     model_deadline: Optional[float] = Field(default=None, exclude=True)
@@ -124,8 +126,8 @@ class AgentRunInfo(BaseModel):
     )
     enable_planning: bool = Field(description="Whether to enable the planning phase before execution", default=False)
     redis_client: Optional[Any] = Field(
-        description="Redis client for plan persistence. "
-        "If provided, plan_repo will use Redis as primary storage with local fallback.",
+        description="Legacy injected Redis client. "
+        "Product plan persistence is owned by the backend local tool context.",
         default=None,
     )
     sandbox_config: Optional[Any] = Field(
