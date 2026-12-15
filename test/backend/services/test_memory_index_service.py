@@ -256,7 +256,8 @@ def test_hybrid_branch_delegates_with_isolation_filter(service, embedding):
     assert kwargs["weight_accurate"] == 0.7
 
     isolation = kwargs["filter"]["bool"]["must"]
-    paths = [next(iter(f["term"].keys())) for f in isolation]
+    paths = [next(iter(f["term"])) for f in isolation if "term" in f]
+    assert {"bool": {"must_not": {"term": {"metadata.deleted": True}}}} in isolation
     assert "metadata.tenant_id.keyword" in paths
     assert "metadata.user_id.keyword" in paths
     assert "metadata.agent_id.keyword" in paths

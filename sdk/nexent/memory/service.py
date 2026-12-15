@@ -120,6 +120,8 @@ class MemoryService:
         memory_type: MemoryType = MemoryType.SHORT_TERM,
         idempotency_key: Optional[str] = None,
         embedding: Optional[List[float]] = None,
+        *,
+        force: bool = False,
     ) -> StoreMemoryResult:
         """Store a memory record.
 
@@ -137,6 +139,7 @@ class MemoryService:
             memory_type: Memory type (default: short_term).
             idempotency_key: Idempotency key for duplicate prevention.
             embedding: Optional pre-computed embedding vector.
+            force: Request explicit reauthorization through the configured backend.
 
         Returns:
             StoreMemoryResult with operation details.
@@ -173,6 +176,9 @@ class MemoryService:
             embedding=embedding,
         )
 
+        if force:
+            backend_payload["force"] = True
+
         backend_result: Dict[str, Any] = {}
         if self.backend_store is not None:
             try:
@@ -181,11 +187,10 @@ class MemoryService:
                 logger.error("backend_store hook failed: %s", exc)
                 raise
 
+        event = str(backend_result.get("event") or "ADD")
         return StoreMemoryResult(
-            memory_id=str(
-                backend_result.get("memory_id") or memory_record.memory_id
-            ),
-            event=str(backend_result.get("event") or "ADD"),
+            memory_id=None if event == "SUPPRESSED" else str(backend_result.get("memory_id") or memory_record.memory_id),
+            event=event,
             content=str(backend_result.get("content") or content),
             layer=layer,
             memory_type=memory_type,

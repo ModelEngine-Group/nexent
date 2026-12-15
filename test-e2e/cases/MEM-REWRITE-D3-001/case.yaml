@@ -1,0 +1,46 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: MEM-REWRITE-D3-001
+  feature_id: F-123
+  business_rule_ids: [F-123-RULE-01]
+  title: Guard writes against deleted Agent memories
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Exercise deletion, normal vector recall, suppression and the authorized force exception.
+  preconditions:
+  - Test PostgreSQL and Elasticsearch permit disposable fixture schemas and indexes.
+  test_data:
+    memory: Synthetic English preference with a near vector for the paraphrase and an orthogonal one for unrelated content.
+  steps:
+  - order: 1
+    action: Seed a scoped active memory, then soft-delete it through Management.
+    expected: The record disappears from positive recall and Elasticsearch retains only the comparison vector.
+  - order: 2
+    action: Submit a paraphrase and an unrelated fact in the same scope. Submit the paraphrase under a different owner.
+    expected: Only the same-scope paraphrase is suppressed. Unrelated and different-owner writes persist.
+  - order: 3
+    action: Request a forced write through the tool binding with and without a matching current-user request.
+    expected: Only matching current-user authorization permits the forced write.
+  expected_results:
+  - Deleted facts are suppressed before automatic persistence and provider delivery while an explicit reauthorization permits a new record.
+  forbidden_side_effects:
+  - The deleted record is never changed back to active.
+  - The suppressed attempt creates neither an active record nor a provider notification.
+  observations: [Lifecycle, stored record IDs, force disposition, positive recall and notification receipt.]
+  cleanup: [Drop and verify removal of the owned schema and index.]
+  integration_boundary:
+  - Real PostgreSQL and Elasticsearch through Management and Runtime repositories. Stub external embedding and identity with case-owned inputs.
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  acceptance:
+  - id: AC-01
+    description: Verify suppression, recall exclusion, scoped comparisons and the force authorization boundary.
+    steps: [1, 2, 3]
+    expected_results: [1]
+    forbidden_side_effects: [1, 2]

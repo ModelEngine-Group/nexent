@@ -9,3 +9,4 @@
 - D3 [AGT-052](../../cases/AGT-052/case.yaml) · active
 - D3 [AGT-053](../../cases/AGT-053/case.yaml) · active
 - D3 [API-118](../../cases/API-118/case.yaml) · active
+- D3 [MEM-REWRITE-D3-001](../../cases/MEM-REWRITE-D3-001/case.yaml) · active

@@ -873,6 +873,21 @@ def test_update_memory_uses_existing_layer_when_not_in_update(
     service.index_service.index_record.assert_called_once()
 
 
+def test_soft_delete_scoped_agent_memory_retains_only_its_vector(service, fake_db):
+    fake_db.get_memory_record.return_value = {
+        "memory_id": 1, "user_id": "u1", "agent_id": "42",
+        "layer": "agent", "memory_type": "short_term", "es_index_name": "mem_idx",
+    }
+
+    assert service.soft_delete_memory(1, "t1", updated_by="u1")
+
+    fake_db.soft_delete_memory_record.assert_called_once_with(
+        1, "t1", updated_by="u1", agent_scope=("u1", "42"),
+    )
+    service.index_service.retain_deleted_vector.assert_called_once_with(1, "mem_idx")
+    service.index_service.delete_record.assert_not_called()
+
+
 def test_soft_delete_memory_missing_record_returns_false(service, fake_db):
     fake_db.get_memory_record.return_value = None
     ok = service.soft_delete_memory(1, "t1")

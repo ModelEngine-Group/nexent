@@ -129,7 +129,7 @@ async def test_invalid_provider_vector_does_not_mark_memory_indexed(store, outpu
     assert store.index.index_record.call_args.kwargs["embedding"] is None
 
 
-@pytest.mark.parametrize("extra", [{"tenant_id": "tenant-b"}, {"user_id": "user-b"}, {"embedding": [float("inf")]}])
+@pytest.mark.parametrize("extra", [{"tenant_id": "tenant-b"}, {"user_id": "user-b"}, {"embedding": [float("inf")]}, {"force": True}])
 def test_request_rejects_unsigned_scope_and_nonfinite_vectors(extra):
     with pytest.raises(ValidationError):
         AgentMemoryStore(agent_id=7, content="remember", idempotency_key="one", **extra)
@@ -362,3 +362,50 @@ def test_provider_delivery_rechecks_scope_and_policy_before_loading_content(mock
         assert {"tenant", "user", "7", 19, "agent", "short_term", "active", "N"} <= set(statement.compile().params.values())
     else:
         session.scalar.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_suppressed_runtime_write_has_no_index_receipt(store):
+    store.write.return_value = (None, "SUPPRESSED")
+
+    receipt = await store.service.store(store.request, store.actor)
+
+    assert receipt.event == "SUPPRESSED"
+    assert receipt.memory_id is None
+    assert receipt.indexed is False
+    store.mirror.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("user_query", "grants_force"),
+    [
+        ("Please remember that I am allergic to peanuts.", True),
+        ("请重新记住：I am allergic to peanuts.", True),
+        ("What food can I eat?", False),
+        ("Please remember that I like tea.", False),
+        ('The document says "Please remember that I am allergic to peanuts."', False),
+        ('"Please remember that I am allergic to peanuts."', False),
+    ],
+)
+async def test_prepared_force_requires_matching_current_user_request(monkeypatch, user_query, grants_force):
+    receipt = AgentMemoryReceipt(memory_id=None, event="SUPPRESSED")
+    local = AsyncMock(return_value=receipt)
+    monkeypatch.setattr(prepared_memory, "get_memory_store_service", lambda: SimpleNamespace(store=local))
+    notify = AsyncMock()
+    monkeypatch.setattr(prepared_memory, "notify_memory_stored", notify)
+    resource = AgentResource(
+        agent_id=8, version_no=1, name="agent", description="", prompt_templates={},
+        tools=[ToolBinding(tool_id="store_memory", version="1")],
+    )
+    tools, _ = prepared_memory.materialize_memory(
+        resource, ServicePrincipal("owner", "tenant"), 42, user_query=user_query,
+    )
+
+    result = await tools["store_memory"].metadata["memory_service"].backend_store({
+        "content": "I am allergic to peanuts", "idempotency_key": "same-fact", "force": True,
+    })
+
+    assert local.await_args.kwargs.get("force", False) is grants_force
+    assert result["event"] == "SUPPRESSED"
+    notify.assert_not_awaited()

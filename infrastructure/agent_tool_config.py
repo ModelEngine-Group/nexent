@@ -76,8 +76,9 @@ def build_store_memory_tool(memory_metadata: dict | None) -> ToolConfig:
             "action steps: user preferences, task goals, action plans and latest progress, "
             "or reflections on user feedback and errors. Do not store whole conversations, "
             "transient calculations, unverified guesses, duplicates, secrets, or information "
-            "the user asks to forget. Call this tool only during intermediate action steps, "
-            "not when generating the final answer."
+            "the user asks to forget. Use force only when the current user explicitly asks "
+            "to save a stated fact again, and pass the user's wording verbatim. Call this tool "
+            "only during intermediate action steps, not when generating the final answer."
         ),
         inputs=json.dumps(
             {
@@ -90,7 +91,13 @@ def build_store_memory_tool(memory_metadata: dict | None) -> ToolConfig:
                     "description_zh": (
                         "由模型判断、总结并去重后的一条简洁、可复用的短期记忆"
                     ),
-                }
+                },
+                "force": {
+                    "type": "boolean",
+                    "nullable": True,
+                    "description": "Request an override only for a fact the current user explicitly asks to remember.",
+                    "description_zh": "仅在本轮用户明确要求重新记住其提供的事实时使用。",
+                },
             },
             ensure_ascii=False,
         ),

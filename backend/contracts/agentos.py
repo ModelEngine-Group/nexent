@@ -932,11 +932,20 @@ class AgentMemoryStore(RunSpecModel):
 
 
 class AgentMemoryReceipt(RunSpecModel):
-    memory_id: PositiveInt
+    memory_id: PositiveInt | None
     layer: Literal["agent"] = "agent"
     memory_type: Literal["short_term"] = "short_term"
-    event: Literal["ADD", "UPDATE", "UNCHANGED"]
+    event: Literal["ADD", "UPDATE", "UNCHANGED", "SUPPRESSED"]
     indexed: bool = False
+
+    @model_validator(mode="after")
+    def check_suppression(self) -> "AgentMemoryReceipt":
+        if self.event == "SUPPRESSED":
+            if self.memory_id is not None or self.indexed:
+                raise ValueError("A suppressed write cannot identify an indexed memory")
+        elif self.memory_id is None:
+            raise ValueError("A stored memory requires a memory ID")
+        return self
 
 
 class AgentMemoryStored(RunSpecModel):

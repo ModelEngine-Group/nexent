@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Data models for the Nexent Memory system."""
 from __future__ import annotations
 import uuid
@@ -192,7 +194,7 @@ class MemorySearchContext(BaseModel):
 
 
 class StoreMemoryResult(BaseModel):
-    memory_id: str
+    memory_id: str | None
     event: str = "ADD"
     content: str
     layer: MemoryLayer

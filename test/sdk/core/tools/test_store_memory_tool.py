@@ -3,7 +3,7 @@
 import importlib.util
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 from nexent.memory.models import MemoryLayer, MemoryType, StoreMemoryResult
 
@@ -188,3 +188,23 @@ def test_store_memory_handles_backend_failure(caplog):
     assert "error_type=RuntimeError" in caplog.text
     assert "backend unavailable" not in caplog.text
     assert tool.last_outcome == "failed"
+
+
+def test_store_memory_reports_suppression_and_forwards_force():
+    service = MagicMock()
+    service.store_memory = AsyncMock(return_value=StoreMemoryResult(
+        memory_id=None,
+        event="SUPPRESSED",
+        content="Deleted preference",
+        layer=MemoryLayer.AGENT,
+        memory_type=MemoryType.SHORT_TERM,
+    ))
+    tool = _make_tool(memory_service=service)
+
+    outcome = tool.forward("Deleted preference", force=True)
+
+    assert outcome == "Memory was not stored because it matches a previously deleted memory."
+    assert service.store_memory.await_args.kwargs["force"] is True
+    assert tool.store_count == 0
+    assert tool.successful_store_count == 0
+    assert tool.last_outcome == "suppressed"
