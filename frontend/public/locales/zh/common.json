@@ -6958,7 +6958,6 @@
   "memory.status.active": "生效中",
   "memory.status.archived": "已归档",
   "memory.status.disabled": "已停用",
-  "memory.manager.refreshPartialFail": "部分记忆状态同步失败，请稍后重试",
   "memory.manager.loadListFailed": "记忆列表加载失败",
   "memory.manager.agentFilter.all": "全部智能体",
   "memory.manager.conversationFallback": "会话 {{id}}",

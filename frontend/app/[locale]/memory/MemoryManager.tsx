@@ -55,7 +55,6 @@ import {
   createMemoryRecord,
   deleteMemoryRecord,
   listMemoryRecords,
-  synchronizeMemoryRecordStatuses,
   updateMemoryRecord,
   type MemoryRecord,
   type MemoryScope,
@@ -163,14 +162,10 @@ export function MemoryManager() {
       setLoadingByScope((current) => ({ ...current, [targetScope]: true }));
       try {
         const nextRecords = await listMemoryRecords(targetScope);
-        const syncResult = await synchronizeMemoryRecordStatuses(nextRecords);
         setRecordsByScope((current) => ({
           ...current,
-          [targetScope]: syncResult.records,
+          [targetScope]: nextRecords,
         }));
-        if (syncResult.failedCount > 0) {
-          message.warning(t("memory.manager.refreshPartialFail"));
-        }
       } catch {
         message.error(t("memory.manager.loadListFailed"));
       } finally {
@@ -180,7 +175,7 @@ export function MemoryManager() {
         }));
       }
     },
-    [message]
+    [message, t]
   );
 
   useEffect(() => {

@@ -7029,7 +7029,6 @@
   "memory.status.active": "Active",
   "memory.status.archived": "Archived",
   "memory.status.disabled": "Disabled",
-  "memory.manager.refreshPartialFail": "Some memory status synchronizations failed. Please try again later.",
   "memory.manager.loadListFailed": "Failed to load memory list.",
   "memory.manager.agentFilter.all": "All agents",
   "memory.manager.conversationFallback": "Conversation {{id}}",
