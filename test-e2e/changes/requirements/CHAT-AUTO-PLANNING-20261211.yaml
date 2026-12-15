@@ -32,8 +32,10 @@ change:
     - 作用域和版本匹配的同活跃owner快照加载，失败/过期/错误scope拒绝。
     - 前端只读/修改意见/容量校验、取消零请求、direct关闭规划、普通提交与历史隔离；Jiuwen原生与文本协议的同一计划终结/登记/更新。
     - update_plan互斥输入、完整候选/免确认更新、终结事实保留、独占动作预检、跨确认新run和两核心同一终结回执。
+    - 服务端已保存的Jiuwen原生HITL单层信封支持字符串及结构化form；客户端仍必须为严格form，错误运行时/版本/嵌套信封拒绝。
     reason: 现有工具/索引/repo UT覆盖旧行为但缺少确认、下一步快照和源隔离断言，沿原suite加强；不复制成新D1。D3/D4验证实际模型与业务旅程，UT不代替。
     test_selectors:
+    - test/backend/services/test_clarification_response.py
     - test/backend/runtime/test_plan_tools.py
     - test/sdk/core/agents/test_core_agent_planning.py
     - test/backend/runtime/test_plan_repo.py
