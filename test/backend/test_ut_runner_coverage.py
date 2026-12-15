@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import json
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -154,18 +155,25 @@ def test_batch_preserves_no_tests_collected_failure(miniature_project):
     assert "1 passed" in result["stdout"]
 
 
-def test_shard_merge_preserves_branch_data_and_rejects_repeated_files(miniature_project):
-    import json
-
+def test_module_merge_preserves_branch_data_and_rejects_incomplete_results(miniature_project):
     project = miniature_project
     test_dir = project / "test"
     artifacts = project / "artifacts"
+    backend_tests = test_dir / "backend"
+    disabled = (backend_tests / "test_disabled.py").read_text(encoding="utf-8")
+    (backend_tests / "test_fallback.py").write_text(
+        disabled.replace("False, False", "False, True").replace("'disabled'", "'fallback'"),
+        encoding="utf-8",
+    )
     baseline_data, baseline_xml = _run_miniature_suite(project, project / "baseline")
     artifacts.mkdir()
     config, unexecuted = run_all_test._prepare_coverage(project, artifacts, include_unexecuted=False)
     assert config is not None and not unexecuted
     paths = sorted((test_dir / "backend").glob("test_*.py"))
-    for index, path in enumerate(paths):
+    modules = {path.stem.removeprefix("test_"): [path.relative_to(project).as_posix()] for path in paths}
+    (test_dir / "ut_modules.json").write_text(json.dumps(modules), encoding="utf-8")
+    for index, (module, targets) in enumerate(modules.items()):
+        path = project / targets[0]
         result = run_all_test._run_test_batch(
             index=index, test_files=(path,), project_root=project,
             backend_source=project / "backend", sdk_source=project / "sdk",
@@ -173,13 +181,15 @@ def test_shard_merge_preserves_branch_data_and_rejects_repeated_files(miniature_
         )
         assert result["returncode"] == 0, result["stdout"] + result["stderr"]
         assert run_all_test._combine_coverage(test_dir, project)
-        output = artifacts / f"ut-shard-{index}"
-        run_all_test._write_shard(output, test_dir, project, [result])
+        output = artifacts / f"ut-module-{module}"
+        run_all_test._write_module_results(output, test_dir, project, [result])
         portable = coverage.CoverageData(basename=str(output / "coverage.data"))
         portable.read()
         assert "backend/decision.py" in portable.measured_files()
 
-    assert run_all_test._merge_shards(artifacts, test_dir, project)
+    receipts = run_all_test._module_receipts(artifacts, run_all_test._module_test_files(project))
+    assert run_all_test._common_coverage_version(receipts) == coverage.__version__
+    assert run_all_test._merge_modules(artifacts, test_dir, project)
     merged = coverage.CoverageData(basename=str(test_dir / ".coverage"))
     merged.read()
     assert merged.measured_files() == baseline_data.measured_files()
@@ -188,8 +198,15 @@ def test_shard_merge_preserves_branch_data_and_rejects_repeated_files(miniature_
     merged_xml.attrib.pop("timestamp", None)
     assert ElementTree.tostring(merged_xml) == ElementTree.tostring(baseline_xml)
 
-    receipt = artifacts / "ut-shard-1" / "receipt.json"
+    disabled = artifacts / "ut-module-disabled"
+    missing = project / disabled.name
+    disabled.rename(missing)
+    with pytest.raises(ValueError, match="missing.*ut-module-disabled"):
+        run_all_test._merge_modules(artifacts, test_dir, project)
+    missing.rename(disabled)
+
+    receipt = artifacts / "ut-module-enabled" / "receipt.json"
     recorded = json.loads(receipt.read_text(encoding="utf-8"))
     recorded["files"] = [paths[0].relative_to(project).as_posix()]
     receipt.write_text(json.dumps(recorded), encoding="utf-8")
-    assert not run_all_test._merge_shards(artifacts, test_dir, project)
+    assert not run_all_test._merge_modules(artifacts, test_dir, project)

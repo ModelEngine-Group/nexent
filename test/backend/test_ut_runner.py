@@ -71,12 +71,10 @@ def test_batch_mode_shares_only_selected_files_from_the_manifest(tmp_path, monke
     assert run_all_test._test_batches(tmp_path, [file_a, file_c, file_d]) == [(file_a,), (file_c, file_d)]
 
 
-
-def test_checked_in_batches_have_unique_discovered_files(monkeypatch):
-    monkeypatch.delenv("NEXENT_PYTEST_TARGETS", raising=False)
+def test_checked_in_batches_have_unique_files_in_one_module():
     root = Path(run_all_test.__file__).resolve().parents[1]
     manifest = json.loads((root / "test" / "ut_batches.json").read_text(encoding="utf-8"))
-    discovered = set(run_all_test._collect_test_files(root))
+    owners = {path: module for module, files in run_all_test._module_test_files(root).items() for path in files}
     assigned = set()
 
     for directory, groups in manifest.items():
@@ -84,6 +82,33 @@ def test_checked_in_batches_have_unique_discovered_files(monkeypatch):
             assert 2 <= len(names) <= 8, (directory, names)
             for name in names:
                 path = root / directory / name
-                assert path in discovered, path
+                assert path in owners, path
                 assert path not in assigned, path
                 assigned.add(path)
+            assert len({owners[root / directory / name] for name in names}) == 1, (directory, names)
+
+def test_new_ut_follows_the_registered_module_and_unowned_file_fails(tmp_path, monkeypatch):
+    backend = tmp_path / "test" / "backend"
+    gateway = backend / "gateway" / "identity"
+    gateway.mkdir(parents=True)
+    existing = gateway / "test_identity.py"
+    existing.touch()
+    registry = backend.parent / "ut_modules.json"
+    registry.write_text('{"gateway": ["test/backend/gateway"]}', encoding="utf-8")
+    monkeypatch.setenv("NEXENT_PYTEST_TARGETS", str(existing))
+
+    new = gateway / "test_session.py"
+    new.touch()
+    assert run_all_test._module_test_files(tmp_path) == {"gateway": [existing, new]}
+
+    unowned = backend / "test_unowned.py"
+    unowned.touch()
+    with pytest.raises(ValueError, match="unassigned test files.*test_unowned.py"):
+        run_all_test._module_test_files(tmp_path)
+
+    registry.write_text(
+        '{"gateway": ["test/backend/gateway"], "shared": ["test/backend/test_unowned.py", '
+        '"test/backend/gateway/identity"]}', encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="assigned more than once.*test_identity.py"):
+        run_all_test._module_test_files(tmp_path)

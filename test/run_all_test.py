@@ -68,8 +68,8 @@ def _file_timeout_seconds() -> int:
         return 600
 
 
-def _target_paths(project_root: Path) -> list[Path]:
-    raw_targets = os.environ.get("NEXENT_PYTEST_TARGETS")
+def _target_paths(project_root: Path, *, allow_override: bool) -> list[Path]:
+    raw_targets = os.environ.get("NEXENT_PYTEST_TARGETS") if allow_override else None
     if raw_targets:
         return [(project_root / target).resolve() for target in raw_targets.split()]
     return [
@@ -79,9 +79,9 @@ def _target_paths(project_root: Path) -> list[Path]:
     ]
 
 
-def _collect_test_files(project_root: Path) -> list[Path]:
+def _collect_test_files(project_root: Path, *, allow_override: bool = True) -> list[Path]:
     test_files: list[Path] = []
-    for target in _target_paths(project_root):
+    for target in _target_paths(project_root, allow_override=allow_override):
         if target.is_file():
             test_files.append(target)
             continue
@@ -90,6 +90,59 @@ def _collect_test_files(project_root: Path) -> list[Path]:
         else:
             logger.warning("Test target not found: %s", target)
     return sorted({path.resolve() for path in test_files})
+
+
+def _module_test_files(project_root: Path) -> dict[str, list[Path]]:
+    """Partition the complete traditional UT inventory using the CI module registry."""
+    registry = json.loads((project_root / "test" / "ut_modules.json").read_text(encoding="utf-8"))
+    remaining = set(_collect_test_files(project_root, allow_override=False))
+    inventory = remaining.copy()
+    modules = {}
+    for module, targets in registry.items():
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", module):
+            raise ValueError(f"Invalid UT module name: {module}")
+        files = set()
+        for target in targets:
+            path = (project_root / target).resolve()
+            candidates = {path} if path.is_file() else {entry.resolve() for entry in path.rglob("test_*.py")}
+            if not candidates or not candidates <= inventory:
+                raise ValueError(f"UT module {module} has an empty or invalid target: {target}")
+            duplicates = candidates - remaining
+            if duplicates:
+                repeated = ", ".join(str(path.relative_to(project_root)) for path in sorted(duplicates))
+                raise ValueError(f"UT files assigned more than once: {repeated}")
+            remaining.difference_update(candidates)
+            files.update(candidates)
+        if not files:
+            raise ValueError(f"UT module {module} has no test files")
+        modules[module] = sorted(files)
+    if remaining or not modules:
+        unassigned = ", ".join(str(path.relative_to(project_root)) for path in sorted(remaining))
+        raise ValueError(f"UT module registry has unassigned test files or no jobs: {unassigned}")
+    return modules
+
+
+def _module_receipts(artifacts: Path, modules: dict[str, list[Path]]) -> dict[str, dict]:
+    expected = {f"ut-module-{module}" for module in modules}
+    actual = {path.name for path in artifacts.glob("ut-module-*") if path.is_dir()}
+    if actual != expected:
+        raise ValueError(
+            f"UT module artifacts differ: missing {sorted(expected - actual)}, extra {sorted(actual - expected)}"
+        )
+    return {
+        module: json.loads((artifacts / f"ut-module-{module}" / "receipt.json").read_text(encoding="utf-8"))
+        for module in modules
+    }
+
+
+def _common_coverage_version(receipts: dict[str, dict]) -> str:
+    versions = {receipt["coverage_version"] for receipt in receipts.values()}
+    if len(versions) != 1:
+        raise ValueError(f"UT modules used different coverage versions: {sorted(versions)}")
+    version = versions.pop()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError(f"Invalid coverage version: {version}")
+    return version
 
 
 def _test_batches(project_root: Path, test_files: list[Path]) -> list[tuple[Path, ...]]:
@@ -423,7 +476,7 @@ def _report_coverage(current_dir: Path, unexecuted_files: set[str] | None = None
     return True
 
 
-def _write_shard(output: Path, current_dir: Path, project_root: Path, results: list[dict]) -> None:
+def _write_module_results(output: Path, current_dir: Path, project_root: Path, results: list[dict]) -> None:
     import coverage
 
     output.mkdir(parents=True, exist_ok=True)
@@ -446,34 +499,32 @@ def _write_shard(output: Path, current_dir: Path, project_root: Path, results: l
     (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
 
 
-def _merge_shards(artifacts: Path, current_dir: Path, project_root: Path) -> bool:
+def _merge_modules(artifacts: Path, current_dir: Path, project_root: Path) -> bool:
     import coverage
 
     os.chdir(project_root)
-    expected = [path.relative_to(project_root).as_posix() for path in _collect_test_files(project_root)]
-    files = []
+    modules = _module_test_files(project_root)
+    receipts = _module_receipts(artifacts, modules)
+    if _common_coverage_version(receipts) != coverage.__version__:
+        logger.error("Aggregate coverage version does not match module jobs")
+        return False
+
     counts = {key: 0 for key in ("total", "passed", "failed", "skipped")}
     processes = 0
     data_files = []
-    for index in range(2):
-        shard = artifacts / f"ut-shard-{index}"
-        receipt = json.loads((shard / "receipt.json").read_text(encoding="utf-8"))
-        if receipt["coverage_version"] != coverage.__version__:
-            logger.error("Coverage version differs from shard %s", index + 1)
+    for module, receipt in receipts.items():
+        expected = [path.relative_to(project_root).as_posix() for path in modules[module]]
+        if receipt["files"] != expected or receipt["counts"]["failed"]:
+            logger.error("UT module %s did not report its complete, unique and passing file inventory", module)
             return False
-        files.extend(receipt["files"])
         processes += receipt["processes"]
         for key in counts:
             counts[key] += receipt["counts"][key]
-        data = shard / "coverage.data"
+        data = artifacts / f"ut-module-{module}" / "coverage.data"
         if not data.is_file():
-            logger.error("Missing coverage data for shard %s", index + 1)
+            logger.error("Missing coverage data for UT module %s", module)
             return False
         data_files.append(data)
-
-    if not expected or sorted(files) != expected or counts["failed"]:
-        logger.error("Shard receipts do not contain a complete, unique and passing test file inventory")
-        return False
 
     merged = coverage.CoverageData(basename=str(current_dir / ".coverage"))
     merged.erase()
@@ -486,14 +537,14 @@ def _merge_shards(artifacts: Path, current_dir: Path, project_root: Path) -> boo
     with TemporaryDirectory(prefix="nexent-ut-coverage-") as config_dir:
         _, unexecuted_files = _prepare_coverage(project_root, Path(config_dir))
         coverage_ok = _report_coverage(current_dir, unexecuted_files)
-    logger.info("Merged %s test files across %s pytest processes", len(files), processes)
+    logger.info("Merged %s test files across %s pytest processes", sum(map(len, modules.values())), processes)
     logger.info(
         "Total Tests: %(total)s | Passed: %(passed)s | Failed: %(failed)s | Skipped: %(skipped)s", counts,
     )
     return coverage_ok
 
 
-def run_tests(shard_index: int | None = None, shard_output: Path | None = None) -> bool:
+def run_tests(module: str | None = None, module_output: Path | None = None) -> bool:
     current_dir = Path(__file__).resolve().parent
     project_root = current_dir.parent
     backend_source = project_root / "backend"
@@ -503,7 +554,14 @@ def run_tests(shard_index: int | None = None, shard_output: Path | None = None) 
     os.chdir(project_root)
     check_required_packages()
 
-    test_files = _collect_test_files(project_root)
+    if module is None:
+        test_files = _collect_test_files(project_root)
+    else:
+        modules = _module_test_files(project_root)
+        if module not in modules:
+            raise ValueError(f"Unknown UT module: {module}")
+        test_files = modules[module]
+        logger.info("Running UT module %s", module)
     if not test_files:
         logger.error("No test files found")
         return False
@@ -516,9 +574,6 @@ def run_tests(shard_index: int | None = None, shard_output: Path | None = None) 
         coverage_xml.unlink()
 
     batches = _test_batches(project_root, test_files)
-    if shard_index is not None:
-        batches = batches[shard_index::2]
-        logger.info("Shard %s of 2 selected %s test files", shard_index + 1, sum(map(len, batches)))
     workers = _worker_count(len(batches))
     timeout_seconds = _file_timeout_seconds()
     logger.info("Found %s test files", len(test_files))
@@ -529,7 +584,7 @@ def run_tests(shard_index: int | None = None, shard_output: Path | None = None) 
     results: list[dict] = []
     with TemporaryDirectory(prefix="nexent-ut-coverage-") as config_dir, ThreadPoolExecutor(max_workers=workers) as executor:
         coverage_config, unexecuted_files = _prepare_coverage(
-            project_root, Path(config_dir), include_unexecuted=shard_index is None,
+            project_root, Path(config_dir), include_unexecuted=module is None,
         )
         futures = [
             executor.submit(
@@ -560,9 +615,9 @@ def run_tests(shard_index: int | None = None, shard_output: Path | None = None) 
         generate_error_report(results)
 
     coverage_ok = _combine_coverage(current_dir, project_root)
-    if coverage_ok and not failed and shard_output is not None:
-        _write_shard(shard_output, current_dir, project_root, results)
-    elif coverage_ok and shard_output is None:
+    if coverage_ok and not failed and module_output is not None:
+        _write_module_results(module_output, current_dir, project_root, results)
+    elif coverage_ok and module_output is None:
         coverage_ok = _report_coverage(current_dir, unexecuted_files)
     logger.info("UT and coverage elapsed: %.2fs", perf_counter() - started)
     return not failed and coverage_ok
@@ -571,15 +626,30 @@ def run_tests(shard_index: int | None = None, shard_output: Path | None = None) 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run the Nexent Python unit test suite.")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--shard-index", type=int, choices=(0, 1))
-    mode.add_argument("--merge-shards", type=Path)
-    parser.add_argument("--shard-output", type=Path)
+    mode.add_argument("--module")
+    mode.add_argument("--list-modules", action="store_true")
+    mode.add_argument("--merge-modules", type=Path)
+    mode.add_argument("--coverage-version", type=Path, metavar="ARTIFACTS")
+    parser.add_argument("--module-output", type=Path)
     args = parser.parse_args()
-    if (args.shard_index is None) != (args.shard_output is None):
-        parser.error("--shard-index and --shard-output must be provided together")
-    if args.merge_shards is not None:
-        test_dir = Path(__file__).resolve().parent
-        success = _merge_shards(args.merge_shards.resolve(), test_dir, test_dir.parent)
-    else:
-        success = run_tests(args.shard_index, args.shard_output.resolve() if args.shard_output else None)
+    if (args.module is None) != (args.module_output is None):
+        parser.error("--module and --module-output must be provided together")
+    test_dir = Path(__file__).resolve().parent
+    project_root = test_dir.parent
+    try:
+        if args.list_modules:
+            modules = _module_test_files(project_root)
+            print(json.dumps(sorted(modules, key=lambda module: -len(modules[module]))))
+            sys.exit(0)
+        if args.coverage_version is not None:
+            receipts = _module_receipts(args.coverage_version, _module_test_files(project_root))
+            print(_common_coverage_version(receipts))
+            sys.exit(0)
+        if args.merge_modules is not None:
+            success = _merge_modules(args.merge_modules.resolve(), test_dir, project_root)
+        else:
+            success = run_tests(args.module, args.module_output.resolve() if args.module_output else None)
+    except (OSError, ValueError, KeyError) as exc:
+        logger.error("%s", exc)
+        sys.exit(1)
     sys.exit(0 if success else 1)

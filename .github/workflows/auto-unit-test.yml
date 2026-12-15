@@ -18,12 +18,12 @@ on:
         description: 'Run each file in a separate pytest process for comparison or diagnosis'
         type: boolean
         default: false
-      pytest_shard_experiment:
-        description: 'Run two shards. Turn off to diagnose or benchmark a single job.'
+      pytest_single_job:
+        description: 'Run all tests in a single job for diagnosis or benchmarking'
         type: boolean
-        default: true
+        default: false
       pytest_retry_probe:
-        description: 'Fail shard 1 before pytest on the first manual attempt to verify failed-job retry'
+        description: 'Fail the Gateway job before pytest on the first manual attempt to verify failed-job retry'
         type: boolean
         default: false
       codecov_os:
@@ -70,16 +70,37 @@ on:
       - '.github/workflows/docker-build-push-*.yml'
 
 jobs:
-  test-shards:
-    name: UT shard ${{ matrix.shard }}
+  plan:
+    name: Plan UT modules
+    runs-on: ubuntu-latest
+    outputs:
+      modules: ${{ steps.modules.outputs.modules }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify test ownership and generate job matrix
+        id: modules
+        env:
+          SINGLE_JOB: ${{ inputs.pytest_single_job }}
+        run: |
+          if [[ "$SINGLE_JOB" == true ]]; then
+            modules='["all"]'
+          else
+            modules=$(python3 test/run_all_test.py --list-modules)
+          fi
+          echo "modules=$modules" >> "$GITHUB_OUTPUT"
+
+  test-modules:
+    name: UT / ${{ matrix.module }}
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON((github.event_name != 'workflow_dispatch' || inputs.pytest_shard_experiment) && '[0,1]' || '[0]') }}
+        module: ${{ fromJSON(needs.plan.outputs.modules) }}
     runs-on: ut
     env:
       UV_PYTHON: "3.11.15"
-      SHARDED: ${{ github.event_name != 'workflow_dispatch' || inputs.pytest_shard_experiment }}
+      NEXENT_PYTEST_TARGETS: ""
+      SINGLE_JOB: ${{ inputs.pytest_single_job }}
     steps:
       - name: Restore write access to leftover test directories
         shell: bash
@@ -177,108 +198,83 @@ jobs:
           uv sync --managed-python --extra data-process --extra test --index pytorch-cpu --upgrade-package torch --upgrade-package torchvision
           cd ..
 
-      - name: Exercise failed shard retry
-        if: inputs.pytest_retry_probe && inputs.pytest_shard_experiment && matrix.shard == 1 && github.run_attempt == 1
+      - name: Exercise failed module retry
+        if: inputs.pytest_retry_probe && !inputs.pytest_single_job && matrix.module == 'gateway' && github.run_attempt == 1
         run: |
-          echo "::error::Intentional one-shot failure for the shard retry drill"
+          echo "::error::Intentional one-shot failure for the module retry drill"
           exit 1
 
-      - name: Run all tests and collect coverage
+      - name: Run tests and collect coverage
         id: unit-tests
-        # Set NEXENT_PYTEST_WORKERS in the runner environment to override the default of up to 8.
         env:
-          NEXENT_PYTEST_TMPDIR: ${{ runner.temp }}/nexent-pytest-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+          NEXENT_PYTEST_TMPDIR: ${{ runner.temp }}/nexent-pytest-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.module }}
           NEXENT_PYTEST_BATCHES: ${{ inputs.pytest_isolate_files && '0' || '1' }}
           NEXENT_PYTEST_FILE_TIMEOUT: ${{ github.event.inputs.pytest_file_timeout || '600' }}
-          SHARD_INDEX: ${{ matrix.shard }}
+          UT_MODULE: ${{ matrix.module }}
         run: |
           source backend/.venv/bin/activate
-          if [[ "$SHARDED" == true ]]; then
-            NEXENT_PYTEST_WORKERS=8 python test/run_all_test.py \
-              --shard-index "$SHARD_INDEX" --shard-output "$RUNNER_TEMP/ut-shard-$SHARD_INDEX"
-          else
+          output="$RUNNER_TEMP/ut-module-$UT_MODULE"
+          if [[ "$SINGLE_JOB" == true ]]; then
             python test/run_all_test.py
             test -s test/coverage.xml
-            mkdir -p "$RUNNER_TEMP/ut-shard-$SHARD_INDEX"
-            cp test/coverage.xml "$RUNNER_TEMP/ut-shard-$SHARD_INDEX/"
+            mkdir -p "$output"
+            cp test/coverage.xml "$output/"
+          else
+            python test/run_all_test.py --module "$UT_MODULE" --module-output "$output"
           fi
 
-      - name: Upload shard results
+      - name: Upload module results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ut-shard-${{ matrix.shard }}
-          path: ${{ runner.temp }}/ut-shard-${{ matrix.shard }}
+          name: ut-module-${{ matrix.module }}
+          path: ${{ runner.temp }}/ut-module-${{ matrix.module }}
           if-no-files-found: error
           overwrite: true
           compression-level: 1
 
   test:
-    needs: test-shards
+    needs: [plan, test-modules]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     env:
       CODECOV_CLI_VERSION: "11.3.2"
-      SHARDED: ${{ github.event_name != 'workflow_dispatch' || inputs.pytest_shard_experiment }}
+      SINGLE_JOB: ${{ inputs.pytest_single_job }}
     steps:
-      - name: Require every shard to pass
+      - name: Require the plan and every module to pass
         env:
-          SHARD_RESULT: ${{ needs.test-shards.result }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          MODULE_RESULT: ${{ needs.test-modules.result }}
         run: |
-          if [[ "$SHARD_RESULT" != success ]]; then
-            echo "::error::UT shards finished with status $SHARD_RESULT"
+          if [[ "$PLAN_RESULT" != success || "$MODULE_RESULT" != success ]]; then
+            echo "::error::UT plan finished with status $PLAN_RESULT and module jobs with status $MODULE_RESULT"
             exit 1
           fi
 
       - name: Checkout tested revision
         uses: actions/checkout@v4
 
-      - name: Download shard results
-        if: env.SHARDED == 'true'
+      - name: Download module results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: ut-shard-[01]
-          path: ${{ runner.temp }}/ut-shards
+          name: ${{ inputs.pytest_single_job && 'ut-module-all' || '' }}
+          pattern: ${{ !inputs.pytest_single_job && 'ut-module-*' || '' }}
+          path: ${{ runner.temp }}/ut-modules
           merge-multiple: false
 
-      - name: Download single-job coverage
-        if: env.SHARDED == 'false'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: ut-shard-0
-          path: ${{ runner.temp }}/ut-shards/ut-shard-0
-
       - name: Install uv
-        if: env.SHARDED == 'true'
+        if: inputs.pytest_single_job != true
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
         with:
           version: "0.13.6"
 
       - name: Merge branch coverage and verify the full suite ran
         run: |
-          if [[ "$SHARDED" == true ]]; then
-            coverage_version=$(python3 - "$RUNNER_TEMP/ut-shards" <<'PYTHON'
-          import json
-          import re
-          import sys
-          from pathlib import Path
-
-          root = Path(sys.argv[1])
-          versions = {
-              json.loads((root / f"ut-shard-{index}" / "receipt.json").read_text())["coverage_version"]
-              for index in range(2)
-          }
-          if len(versions) != 1:
-              raise SystemExit("UT shards used different coverage versions")
-          version = versions.pop()
-          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-              raise SystemExit("UT shard coverage version has an unexpected format")
-          print(version)
-          PYTHON
-            )
-            uv run --no-project --python 3.11.15 --with "coverage==$coverage_version" \
-              python test/run_all_test.py --merge-shards "$RUNNER_TEMP/ut-shards"
+          if [[ "$SINGLE_JOB" == true ]]; then
+            cp "$RUNNER_TEMP/ut-modules/coverage.xml" test/coverage.xml
           else
-            cp "$RUNNER_TEMP/ut-shards/ut-shard-0/coverage.xml" test/coverage.xml
+            coverage_version=$(python3 test/run_all_test.py --coverage-version "$RUNNER_TEMP/ut-modules")
+            uv run --no-project --python 3.11.15 --with "coverage==$coverage_version" \
+              python test/run_all_test.py --merge-modules "$RUNNER_TEMP/ut-modules"
           fi
           test -s test/coverage.xml
 

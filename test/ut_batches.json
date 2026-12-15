@@ -777,16 +777,6 @@
   ],
   "test/sdk/core/agents": [
     [
-      "test_a2a_active_cancellation.py",
-      "test_a2a_subagent_stream.py",
-      "test_adapter_failure_lifecycle.py",
-      "test_agent_invocation_config.py",
-      "test_agent_names.py",
-      "test_agent_request_recovery.py",
-      "test_agent_run_facts.py",
-      "test_bounded_context_summary.py"
-    ],
-    [
       "test_callable_proxy_guard.py",
       "test_clarification_form.py",
       "test_clarification_protocol.py",
