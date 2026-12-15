@@ -28,8 +28,8 @@ case:
     action: Page a smaller history with retry variants, an unpositioned legacy row, and deleted rows.
     expected: Retries in the same turn stay together, every visible row keeps the legacy order, and deleted rows stay hidden.
   - order: 4
-    action: Page directory summaries on a 50000-message history, request one preview, and jump by the early user message ID.
-    expected: Only page metadata, a capped excerpt and up to nine target turns are returned respectively. Invalid targets and other identities cannot read the window or preview.
+    action: Page directory summaries on a 50000-message history, request one preview, jump by the early user message ID, and request the adjacent pages in both directions.
+    expected: The directory, preview and target window remain bounded. Adjacent pages contain at most 20 turns without gaps or overlap, and cursors end at the conversation boundaries. Invalid targets, foreign cursors and other identities cannot read protected history.
   expected_results:
   - The original history contract is preserved, the keyset walk visits all 50000 rows, and timing and payload sizes are recorded.
   - Run lookup is scoped to the matching owner, tenant, and linked assistant message.
@@ -62,7 +62,7 @@ case:
     expected_results: [3]
     forbidden_side_effects: [1]
   - id: AC-04
-    description: Independent directory, preview and history window reads are bounded at scale and enforce conversation ownership.
+    description: Independent directory, preview, history windows and adjacent pages are bounded at scale and enforce conversation ownership.
     steps: [4]
     expected_results: [4]
     forbidden_side_effects: [1]

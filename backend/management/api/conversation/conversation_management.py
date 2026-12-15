@@ -409,6 +409,7 @@ async def get_conversation_history_endpoint(
     turn_limit: Annotated[int | None, Query(ge=1, le=100)] = None,
     cursor: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
     around_message_id: Annotated[int | None, Query(gt=0, lt=2**31)] = None,
+    newer_cursor: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
 ):
     """
     Get complete history or opt in to a page of conversation turns.
@@ -423,13 +424,25 @@ async def get_conversation_history_endpoint(
     try:
         user_id, tenant_id = get_current_user_id(authorization)
         if around_message_id is not None:
-            if cursor is not None or turn_limit is not None:
+            if cursor is not None or newer_cursor is not None or turn_limit is not None:
                 raise HTTPException(status_code=400, detail="Choose a cursor page or a question window")
             history_data = await run_in_threadpool(
                 get_conversation_history_service, conversation_id, user_id, around_message_id=around_message_id,
             )
             if not history_data:
                 raise HTTPException(status_code=404, detail="Question not found")
+            return ConversationResponse(code=0, message="success", data=history_data)
+        if newer_cursor is not None:
+            if cursor is not None:
+                raise HTTPException(status_code=400, detail="Choose one pagination direction")
+            try:
+                after_turn = decode_history_cursor(conversation_id, newer_cursor)
+            except ValueError as exc:
+                raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc)) from exc
+            history_data = await run_in_threadpool(
+                get_conversation_history_service, conversation_id, user_id,
+                turn_limit=turn_limit or 20, after_turn=after_turn,
+            )
             return ConversationResponse(code=0, message="success", data=history_data)
         if cursor is not None:
             try:

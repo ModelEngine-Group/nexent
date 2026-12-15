@@ -12,7 +12,7 @@ import {
   getAcknowledgedConversationUsers,
   subscribeToAcknowledgedConversationUsers,
 } from "@/lib/conversationRetry";
-import { conversationService } from "@/services/conversationService";
+import { CONVERSATION_HISTORY_TURN_LIMIT, conversationService } from "@/services/conversationService";
 import type { ApiConversationDetail } from "@/types/conversation";
 import {
   mergeQuestionDirectory,
@@ -123,6 +123,8 @@ export function QuestionReplyPreview({
   return stripAnsiControlSequences(reply.data ?? "").trim() || t("chat.questions.noReply");
 }
 
+export type HistoryWindowDirection = "older" | "newer";
+
 export function useQuestionHistoryWindow(conversationId: number | undefined) {
   const request = useRef<AbortController | null>(null);
   const [selection, setSelection] = useState<{
@@ -132,6 +134,8 @@ export function useQuestionHistoryWindow(conversationId: number | undefined) {
   } | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [loadingPage, setLoadingPage] = useState<HistoryWindowDirection | null>(null);
+  const [failedPage, setFailedPage] = useState<HistoryWindowDirection | null>(null);
 
   const close = useCallback(() => {
     request.current?.abort();
@@ -139,6 +143,8 @@ export function useQuestionHistoryWindow(conversationId: number | undefined) {
     setSelection(null);
     setLoading(false);
     setFailed(false);
+    setLoadingPage(null);
+    setFailedPage(null);
   }, []);
 
   useEffect(() => {
@@ -153,6 +159,8 @@ export function useQuestionHistoryWindow(conversationId: number | undefined) {
     request.current = controller;
     setLoading(true);
     setFailed(false);
+    setLoadingPage(null);
+    setFailedPage(null);
     try {
       const detail = await conversationService.getQuestionWindow(
         conversationId, Number(target), controller.signal
@@ -168,11 +176,59 @@ export function useQuestionHistoryWindow(conversationId: number | undefined) {
     }
   }, [conversationId]);
 
+  const current = selection?.conversationId === conversationId ? selection : null;
+  const loadPage = async (direction: HistoryWindowDirection, beforeMerge: () => void) => {
+    if (!current || request.current) return;
+    const older = direction === "older";
+    const cursor = older ? current.detail.next_cursor : current.detail.newer_cursor;
+    if (!cursor) return;
+
+    const controller = new AbortController();
+    request.current = controller;
+    setLoadingPage(direction);
+    setFailedPage(null);
+    try {
+      const page = await conversationService.getById(String(current.conversationId), {
+        turnLimit: CONVERSATION_HISTORY_TURN_LIMIT,
+        cursor: older ? cursor : undefined,
+        newerCursor: older ? undefined : cursor,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      const known = new Set(current.detail.message.map((message) => message.message_id));
+      const added = page.message.filter((message) => !known.has(message.message_id));
+      beforeMerge();
+      setSelection({
+        ...current,
+        detail: {
+          ...current.detail,
+          message: older ? [...added, ...current.detail.message] : [...current.detail.message, ...added],
+          next_cursor: older ? page.next_cursor : current.detail.next_cursor,
+          newer_cursor: older ? current.detail.newer_cursor : page.newer_cursor,
+        },
+      });
+    } catch {
+      if (!controller.signal.aborted) setFailedPage(direction);
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setLoadingPage(null);
+      }
+    }
+  };
+
   return {
-    selection: selection?.conversationId === conversationId ? selection : null,
+    selection: current,
     loading,
     failed,
     open,
     close,
+    paging: {
+      older: Boolean(current?.detail.next_cursor),
+      newer: Boolean(current?.detail.newer_cursor),
+      loading: loadingPage,
+      failed: failedPage,
+      load: loadPage,
+    },
   };
 }

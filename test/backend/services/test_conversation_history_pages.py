@@ -112,7 +112,9 @@ async def test_question_window_uses_one_target_history_query(mocker):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("paging", [{"turn_limit": 3}, {"cursor": encode_history_cursor(8, 12)}])
+@pytest.mark.parametrize("paging", [
+    {"turn_limit": 3}, {"cursor": encode_history_cursor(8, 12)}, {"newer_cursor": encode_history_cursor(8, 12)},
+])
 async def test_question_window_rejects_pagination_options(mocker, paging):
     mocker.patch.object(api, "get_current_user_id", return_value=("owner", "tenant"))
     read = mocker.patch.object(api, "get_conversation_history_service")
@@ -121,6 +123,25 @@ async def test_question_window_rejects_pagination_options(mocker, paging):
         await api.get_conversation_history_endpoint(8, around_message_id=52, **paging)
 
     assert error.value.status_code == 400
+    read.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_newer_cursor_dispatches_within_the_requested_conversation(mocker):
+    mocker.patch.object(api, "get_current_user_id", return_value=("owner", "tenant"))
+    read = mocker.patch.object(api, "get_conversation_history_service", return_value=[{"message": []}])
+
+    await api.get_conversation_history_endpoint(8, newer_cursor=encode_history_cursor(8, 12))
+    read.assert_called_once_with(8, "owner", turn_limit=20, after_turn=12)
+
+    read.reset_mock()
+    for options in (
+        {"newer_cursor": encode_history_cursor(9, 12)},
+        {"newer_cursor": encode_history_cursor(8, 12), "cursor": encode_history_cursor(8, 13)},
+    ):
+        with pytest.raises(HTTPException) as error:
+            await api.get_conversation_history_endpoint(8, **options)
+        assert error.value.status_code == 400
     read.assert_not_called()
 
 
@@ -201,19 +222,27 @@ async def test_branch_passes_only_supplied_anchors_to_the_repository(mocker, tar
     ({"around_message_id": 51}, None),
     ({"turn_limit": 5, "before_turn": None}, 0),
     ({"turn_limit": 5, "before_turn": 4}, None),
+    ({"turn_limit": 5, "before_turn": None, "after_turn": 4}, 9),
 ])
 def test_history_service_dispatches_scope_and_preserves_cursor_contract(mocker, scope, boundary):
     read = mocker.patch.object(conversation, "get_conversation_history", return_value={
         "conversation_id": 8, "create_time": 1000, "message_records": [],
-        "image_records": [], "search_records": [], "next_before_turn": boundary,
+        "image_records": [], "search_records": [], "next_before_turn": boundary, "next_after_turn": boundary,
     })
 
     result, = conversation.get_conversation_history_service(8, "owner", **scope)
 
     read.assert_called_once_with(8, "owner", **scope)
     assert result["message"] == []
-    if "turn_limit" not in scope:
+    if "around_message_id" in scope:
+        assert result["next_cursor"] is None
+        assert result["newer_cursor"] is None
+    elif "after_turn" in scope:
         assert "next_cursor" not in result
+        assert decode_history_cursor(8, result["newer_cursor"]) == boundary
+    elif "turn_limit" not in scope:
+        assert "next_cursor" not in result
+        assert "newer_cursor" not in result
     elif boundary is None:
         assert result["next_cursor"] is None
     else:

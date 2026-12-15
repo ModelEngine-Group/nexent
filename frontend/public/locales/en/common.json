@@ -555,6 +555,8 @@
   "chatInterface.shareConversation": "Share conversation",
   "chatInterface.loadEarlier": "Load earlier messages",
   "chatInterface.loadEarlierFailed": "Could not load earlier messages. Please try again.",
+  "chatInterface.loadNewer": "Load newer messages",
+  "chatInterface.loadNewerFailed": "Could not load newer messages. Please try again.",
   "chatInterface.createPublicLink": "Create public link",
   "chatInterface.selectedShareCount_one": "{{count}} conversation turn selected",
   "chatInterface.selectedShareCount_other": "{{count}} conversation turns selected",

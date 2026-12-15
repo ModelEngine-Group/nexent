@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type FC, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { ChevronUp } from "lucide-react";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import { useTranslation } from "react-i18next";
@@ -45,9 +45,19 @@ export const QuestionDirectoryRail: FC<QuestionDirectoryRailProps> = ({
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const suppressHover = useRef(false);
   const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const [overflow, setOverflow] = useState({ above: false, below: false });
+  const hasDirectory = questions.length > 0 || Boolean(paging?.failed);
   const firstQuestion = questions[0]?.key;
   const previousFirstQuestion = useRef(firstQuestion);
   const activeIndex = questions.findIndex((question) => question.messageId === activeMessageId);
+
+  const updateOverflow = useCallback((list: HTMLDivElement) => {
+    const above = list.scrollTop > 1;
+    const below = list.scrollHeight - list.clientHeight - list.scrollTop > 1;
+    setOverflow((current) =>
+      current.above === above && current.below === below ? current : { above, below }
+    );
+  }, []);
 
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -57,28 +67,35 @@ export const QuestionDirectoryRail: FC<QuestionDirectoryRailProps> = ({
     // Preserve the reader's position when they page the rail itself.
     if (prepended && anchor.current) {
       list.scrollTop = anchor.current.top + list.scrollHeight - anchor.current.height;
-      previousTop.current = list.scrollTop;
       anchor.current = null;
-      return;
-    }
-    const current = list.querySelector<HTMLButtonElement>(
-      '[aria-current="location"]'
-    );
-    if (!current) return;
-    // Scroll only the rail, never the surrounding chat or page.
-    const top = current.offsetTop;
-    if (top < list.scrollTop) list.scrollTop = top;
-    else if (top + current.offsetHeight > list.scrollTop + list.clientHeight) {
-      list.scrollTop = top + current.offsetHeight - list.clientHeight;
+    } else {
+      const current = list.querySelector<HTMLButtonElement>('[aria-current="location"]');
+      if (current) {
+        // Scroll only the rail, never the surrounding chat or page.
+        const top = current.offsetTop;
+        if (top < list.scrollTop) list.scrollTop = top;
+        else if (top + current.offsetHeight > list.scrollTop + list.clientHeight) {
+          list.scrollTop = top + current.offsetHeight - list.clientHeight;
+        }
+      }
     }
     previousTop.current = list.scrollTop;
-  }, [activeMessageId, activeIndex, firstQuestion, paging?.canLoad]);
+    updateOverflow(list);
+  }, [activeMessageId, activeIndex, firstQuestion, paging?.canLoad, questions.length, updateOverflow]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!hasDirectory || !list) return;
+    const observer = new ResizeObserver(() => updateOverflow(list));
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [hasDirectory, updateOverflow]);
 
   useEffect(() => {
     if (!paging?.busy) anchor.current = null;
   }, [paging?.busy]);
 
-  if (!questions.length && !paging?.failed) return null;
+  if (!hasDirectory) return null;
 
   const loadOlder = () => {
     const list = listRef.current;
@@ -125,8 +142,14 @@ export const QuestionDirectoryRail: FC<QuestionDirectoryRailProps> = ({
               loadOlder();
             }
             previousTop.current = top;
+            updateOverflow(event.currentTarget);
           }}
-          className="relative pointer-events-auto flex min-h-0 max-h-[min(100%,15rem,40dvh)] w-full flex-col items-start overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="relative pointer-events-auto flex min-h-0 max-h-[min(100%,600px)] w-full flex-col items-start overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          style={{
+            maskImage: overflow.above || overflow.below
+              ? `linear-gradient(to bottom, transparent, black ${overflow.above ? 12 : 0}px, black calc(100% - ${overflow.below ? 12 : 0}px), transparent)`
+              : undefined,
+          }}
         >
           {paging?.canLoad && (
             <button

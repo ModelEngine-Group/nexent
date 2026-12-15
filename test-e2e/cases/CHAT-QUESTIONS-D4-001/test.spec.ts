@@ -14,11 +14,22 @@ journey("CHAT-QUESTIONS-D4-001", async ({ page, contract }) => {
     update_time: timestamp,
   }));
   const reads: string[] = [];
+  const submissions: { conversation_id: number; query: string; history: unknown }[] = [];
+  const followUpReply = "Reply to the follow-up";
+  let pageHistoryWindow = false;
   const base = process.env.NEXENT_BASE_URL ?? "http://localhost:3031";
   const viewport = page.locator("[data-conversation-history-viewport]");
   const review = page.locator("[data-conversation-question-window]");
+  const composer = page.getByRole("textbox", { name: "对话输入", exact: true });
   const question = (turn: number) => page.getByRole("button", { name: `跳转到：Directory question ${turn}`, exact: true });
   const directory = page.getByRole("navigation", { name: "问题目录", exact: true });
+  const openEarlierQuestion = async () => {
+    const loadEarlier = directory.getByRole("button", { name: "加载更早的问题" });
+    await expect(loadEarlier).toBeEnabled();
+    // Paging may detach the control as soon as scrolling brings it into view.
+    await loadEarlier.evaluate((button) => (button as HTMLButtonElement).click());
+    await question(21).click();
+  };
   const range = (start: number, length: number) => Array.from({ length }, (_, offset) => start + offset);
   let state: Awaited<ReturnType<typeof prepareWorkbench>>;
 
@@ -26,8 +37,12 @@ journey("CHAT-QUESTIONS-D4-001", async ({ page, contract }) => {
     state = await prepareWorkbench(page, 1, { histories });
     await mockAgentChatDiscovery(page, [{
       id: "7", agent_id: 7, name: "Directory Agent", display_name: "Directory Agent",
-      is_available: true, is_main_agent: true, current_version_no: 1, model_ids: [1],
+      is_available: true, is_main_agent: true, current_version_no: 1,
+      model_ids: [1], model_names: ["Fixture Model"],
     }]);
+    await page.route(/\/api\/conversation\/(42|43)\/model_preferences$/, (route) =>
+      route.fulfill({ json: { code: 0, data: { selected_model_id: 1 } } })
+    );
     await page.route(/\/api\/conversation\/(42|43)(?:\?|\/questions|$)/, async (route) => {
       const url = new URL(route.request().url());
       const [, , , id, resource, messageId] = url.pathname.split("/");
@@ -46,49 +61,76 @@ journey("CHAT-QUESTIONS-D4-001", async ({ page, contract }) => {
           next_cursor: older ? null : "older",
         } } });
       }
+      const olderWindow = url.searchParams.get("cursor") === "window-older";
+      const newerWindow = url.searchParams.get("newer_cursor") === "window-newer";
       const target = url.searchParams.get("around_message_id");
-      reads.push(target ? `${id}:jump:${target}` : `${id}:history:${url.searchParams.get("turn_limit")}`);
-      const message = range(target ? 17 : 61, target ? 9 : 20).flatMap((turn) => [
+      const limit = url.searchParams.get("turn_limit");
+      const historyRead = olderWindow ? `window-older:${limit}` : newerWindow ? `window-newer:${limit}` : `history:${limit}`;
+      reads.push(`${id}:${target ? `jump:${target}` : historyRead}`);
+      const followUp = target || olderWindow || newerWindow
+        ? undefined
+        : submissions.find((item) => String(item.conversation_id) === id);
+      const turns = olderWindow ? range(1, 16)
+        : newerWindow ? range(26, 20)
+        : target ? range(17, 9)
+        : followUp ? range(62, 19) : range(61, 20);
+      const message = turns.flatMap((turn) => [
         { message_id: turn * 2 - 1, role: "user", message_index: (turn - 1) * 2, message: `Directory question ${turn}` },
         { message_id: turn * 2, role: "assistant", message_index: turn * 2 - 1, status: "completed",
           message: [{ type: "final_answer", content: `Directory answer ${turn}` }] },
       ]);
+      if (followUp) {
+        message.push(
+          { message_id: 161, role: "user", message_index: 160, message: followUp.query },
+          { message_id: 162, role: "assistant", message_index: 161, status: "completed",
+            message: [{ type: "final_answer", content: followUpReply }] },
+        );
+      }
       const workbench = id === "43"
-        ? { workbench_config: { schema_version: 4, mode: "generic_chat", agent_mounts: [], skill_mounts: [] } }
+        ? { workbench_config_version: 1, workbench_config: { schema_version: 4, mode: "generic_chat", model_id: 1, agent_mounts: [], skill_mounts: [] } }
         : {};
+      const cursors = target ? (pageHistoryWindow ? { next_cursor: "window-older", newer_cursor: "window-newer" } : {})
+        : olderWindow ? { next_cursor: null }
+        : newerWindow ? { newer_cursor: null } : { next_cursor: "history-older" };
       return route.fulfill({ json: { code: 0, data: [{
         ...histories.find((history) => history.conversation_id === Number(id)),
-        ...workbench, message, ...(target ? {} : { next_cursor: "history-older" }),
+        ...workbench, ...cursors, message,
       }] } });
     });
   });
 
   const surfaces = [["newchat", 42], ["workbench", 43]] as const;
   await contract.step(contract.expectedIds("steps")[0], async () => {
+    await page.setViewportSize({ width: 1280, height: 900 });
     for (const [route, id] of surfaces) {
       await page.goto(`${base}/zh/${route}?conversation_id=${id}`);
       await expect(viewport.getByText("Directory answer 80", { exact: true })).toBeVisible();
       await expect(question(80)).toHaveCount(1);
       await expect(question(21)).toHaveCount(0);
       const railScroller = directory.locator('[data-slot="question-directory-scroll"]');
-      const railHeight = await railScroller.evaluate((node) => node.clientHeight);
-      expect(railHeight).toBeGreaterThan(0);
-      expect(railHeight).toBeLessThanOrEqual(240);
       await railScroller.evaluate((node) => { node.scrollTop = node.scrollHeight; });
       const scrollTop = () => railScroller.evaluate((node) => node.scrollTop);
+      const fade = () => railScroller.evaluate((node) => getComputedStyle(node).maskImage);
       const bottom = await scrollTop();
       expect(bottom).toBeGreaterThan(24);
       const bounds = (await railScroller.boundingBox())!;
       const tickBounds = (await question(80).boundingBox())!;
+      expect(bounds.height / tickBounds.height).toBeGreaterThanOrEqual(39);
+      expect(bounds.height / tickBounds.height).toBeLessThanOrEqual(40);
+      await expect.poll(fade).toContain("12px");
+      await expect.poll(fade).not.toContain("calc(100% - 12px)");
       const scrollX = bounds.x + bounds.width - 2;
       expect(scrollX).toBeGreaterThan(tickBounds.x + tickBounds.width);
       await page.mouse.move(scrollX, bounds.y + bounds.height / 2);
       await page.mouse.wheel(0, -Math.ceil((bottom - 24) / 2));
       await expect.poll(scrollTop).toBeLessThan(bottom);
+      await expect.poll(fade).toContain("calc(100% - 12px)");
       await page.mouse.wheel(0, -bottom);
       await expect(question(21)).toHaveCount(1);
       await expect(page.getByRole("tooltip")).toHaveCount(0);
       expect(reads.filter((read) => read.startsWith(`${id}:preview`))).toEqual([]);
+      await railScroller.evaluate((node) => { node.scrollTop = 0; });
+      await expect.poll(fade).toMatch(/0px, .*calc\(100% - 12px\)/);
       await question(21).hover();
       await expect(page.getByRole("tooltip")).toContainText("Earlier reply preview");
       await expect(viewport.getByText("Directory question 21", { exact: true })).toHaveCount(0);
@@ -103,6 +145,9 @@ journey("CHAT-QUESTIONS-D4-001", async ({ page, contract }) => {
     await expect(review.getByText("Directory answer 21", { exact: true })).toBeVisible();
     await expect(review.getByText("Directory question 40", { exact: true })).toHaveCount(0);
     await expect(viewport).toBeHidden();
+    await expect(composer).toBeVisible();
+    await composer.fill("Draft while reading");
+    await expect(review).toBeVisible();
     await expect(question(19)).toHaveCount(1);
     await review.evaluate((node) => {
       const question = node.querySelector('[data-message-id="37"]')!;
@@ -118,21 +163,104 @@ journey("CHAT-QUESTIONS-D4-001", async ({ page, contract }) => {
     await latest.click();
     await expect(review).toHaveCount(0);
     await expect(viewport.getByText("Directory answer 80", { exact: true })).toBeInViewport();
+    await expect(composer).toHaveValue("Draft while reading");
     await expect(latest).toBeHidden();
   });
 
-  const [independent, jumped] = contract.expectedIds("assertions");
+  const navigationReads = [...reads];
+  await contract.step(contract.expectedIds("steps")[2], async () => {
+    await page.route("**/api/agent/run", async (route) => {
+      const body = route.request().postDataJSON();
+      submissions.push(body);
+      await route.fulfill({
+        contentType: "text/event-stream",
+        headers: { conversation_id: String(body.conversation_id) },
+        body: `data: ${JSON.stringify({ type: "final_answer", content: followUpReply })}\n\n`,
+      });
+    });
+
+    for (const [route, id] of surfaces) {
+      const readStart = reads.length;
+      await page.goto(`${base}/zh/${route}?conversation_id=${id}`);
+      await expect(viewport.getByText("Directory answer 80", { exact: true })).toBeVisible();
+      await openEarlierQuestion();
+      await expect(review.getByText("Directory question 21", { exact: true })).toBeInViewport();
+      await expect(composer).toBeVisible();
+      await composer.fill(`Follow-up for ${id}`);
+      const send = page.getByRole("button", { name: "发送", exact: true });
+      await expect(send).toBeEnabled();
+      await expect(review).toBeVisible();
+      expect(submissions).toHaveLength(id === 42 ? 0 : 1);
+      const historyReads = () => reads.slice(readStart).filter((read) => /:(history|jump):/.test(read));
+      expect(historyReads()).toEqual([`${id}:history:20`, `${id}:jump:41`]);
+      if (route === "newchat") await composer.press("Enter");
+      else await send.click();
+      await expect(review).toHaveCount(0);
+      await expect(viewport.getByText(`Follow-up for ${id}`, { exact: true })).toBeVisible();
+      await expect(viewport.getByText(followUpReply, { exact: true })).toBeInViewport();
+      expect([[], [`${id}:history:20`]]).toContainEqual(historyReads().slice(2));
+    }
+  });
+
+  const windowReadStart = reads.length;
+  await contract.step(contract.expectedIds("steps")[3], async () => {
+    pageHistoryWindow = true;
+    await page.goto(`${base}/zh/workbench?conversation_id=43`);
+    await openEarlierQuestion();
+    await expect(review.getByText("Directory question 21", { exact: true })).toBeInViewport();
+    const scrollToEdge = (edge: "top" | "bottom", messageId: string) =>
+      review.evaluate((node, { edge, messageId }) => {
+        node.scrollTop = edge === "top" ? 0 : node.scrollHeight;
+        return node.querySelector(`[data-message-id="${messageId}"]`)!.getBoundingClientRect().top;
+      }, { edge, messageId });
+    const earlier = review.getByRole("button", { name: "加载更早的消息", exact: true });
+    const newer = review.getByRole("button", { name: "加载更新的消息", exact: true });
+
+    const first = review.locator('[data-message-id="33"]');
+    const top = await scrollToEdge("top", "33");
+    await expect(review.getByText("Directory question 1", { exact: true })).toHaveCount(1);
+    await expect(earlier).toHaveCount(0);
+    await expect.poll(async () => Math.abs((await first.boundingBox())!.y - top)).toBeLessThan(3);
+
+    const last = review.locator('[data-message-id="50"]');
+    const bottom = await scrollToEdge("bottom", "50");
+    await expect(review.getByText("Directory answer 45", { exact: true })).toHaveCount(1);
+    await expect(newer).toHaveCount(0);
+    await expect.poll(async () => Math.abs((await last.boundingBox())!.y - bottom)).toBeLessThan(3);
+    await expect(review.getByText("Directory question 21", { exact: true })).toHaveCount(1);
+    await expect(viewport).toBeHidden();
+    await expect(composer).toBeVisible();
+  });
+
+  const [independent, jumped, continued, paged] = contract.expectedIds("assertions");
   await contract.assertion(independent, () => {
     for (const [, id] of surfaces) {
-      expect(reads.filter((read) => read.startsWith(`${id}:directory`))).toEqual([
+      expect(navigationReads.filter((read) => read.startsWith(`${id}:directory`))).toEqual([
         `${id}:directory:recent`, `${id}:directory:older`,
       ]);
-      expect(reads.filter((read) => read.startsWith(`${id}:preview`))).toEqual([`${id}:preview:41`]);
+      expect(navigationReads.filter((read) => read.startsWith(`${id}:preview`))).toEqual([`${id}:preview:41`]);
     }
   });
   await contract.assertion(jumped, () => {
-    expect(reads.filter((read) => read.includes(":jump:"))).toEqual(["43:jump:41"]);
-    expect(reads.filter((read) => read.includes(":history:"))).toEqual(["42:history:20", "43:history:20"]);
+    expect(navigationReads.filter((read) => read.includes(":jump:"))).toEqual(["43:jump:41"]);
+    expect(navigationReads.filter((read) => read.includes(":history:"))).toEqual(["42:history:20", "43:history:20"]);
+    expect(state.writes).toEqual([]);
+  });
+  await contract.assertion(continued, () => {
+    expect(submissions.map(({ conversation_id, query }) => [conversation_id, query])).toEqual([
+      [42, "Follow-up for 42"], [43, "Follow-up for 43"],
+    ]);
+    for (const { history } of submissions) {
+      const context = JSON.stringify(history);
+      expect(context).toContain("Directory question 80");
+      expect(context).not.toContain("Directory question 21");
+    }
+  });
+  await contract.assertion(paged, () => {
+    expect(reads.slice(windowReadStart).filter((read) => /:(history|jump|window-older|window-newer):/.test(read))).toEqual([
+      "43:history:20", "43:jump:41", "43:window-older:20", "43:window-newer:20",
+    ]);
+    expect(submissions).toHaveLength(2);
     expect(state.writes).toEqual([]);
   });
 });

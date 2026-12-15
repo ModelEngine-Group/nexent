@@ -253,14 +253,15 @@ export const conversationService = {
   // Get conversation detail
   async getById(
     conversationId: string,
-    page?: { turnLimit: number; cursor?: string; signal?: AbortSignal }
+    page?: { turnLimit: number; cursor?: string; newerCursor?: string; signal?: AbortSignal }
   ): Promise<ApiConversationDetail> {
     const response = await fetch(
       page
         ? API_ENDPOINTS.conversation.historyPage(
             Number(conversationId),
             page.turnLimit,
-            page.cursor
+            page.cursor,
+            page.newerCursor
           )
         : API_ENDPOINTS.conversation.detail(Number(conversationId)),
       {

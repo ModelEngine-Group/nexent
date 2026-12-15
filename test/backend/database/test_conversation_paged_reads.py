@@ -80,9 +80,15 @@ def test_history_page_reads_complete_turns_and_scopes_sources(session, cursor, t
 
 
 @pytest.mark.parametrize(
-    "older,newer,bounds", [([20, 18], [22, 23], [18, 23]), ([], [22], [21, 22]), ([20], [], [20, 21])]
+    "older,newer,bounds,cursors",
+    [
+        ([20, 18], [22, 23], [18, 23], (None, None)),
+        ([], [22], [21, 22], (None, None)),
+        ([20], [], [20, 21], (None, None)),
+        ([20, 19, 18, 17, 16], [22, 23, 24, 25, 26], [17, 25], (17, 25)),
+    ],
 )
-def test_history_window_bounds_respect_conversation_edges(session, older, newer, bounds):
+def test_history_window_bounds_respect_conversation_edges(session, older, newer, bounds, cursors):
     _projected_history(session, [43, 44])
     session.scalar.return_value = 21
     session.scalars.side_effect = [
@@ -91,12 +97,28 @@ def test_history_window_bounds_respect_conversation_edges(session, older, newer,
 
     history = repository.get_conversation_history(7, "owner", around_message_id=43)
 
-    assert "next_before_turn" not in history
+    assert (history["next_before_turn"], history["next_after_turn"]) == cursors
     assert _predicate(session.scalar.call_args.args[0])[1] == [7, "N", 43, "user"]
     older_query, newer_query = [call.args[0] for call in session.scalars.call_args_list[:2]]
     assert " < " in _predicate(older_query)[0] and " > " in _predicate(newer_query)[0]
     for query in (older_query, newer_query):
-        assert list(query.compile(dialect=postgresql.dialect()).params.values())[-2:] == [21, 4]
+        assert list(query.compile(dialect=postgresql.dialect()).params.values())[-2:] == [21, 5]
+    assert _predicate(session.execute.call_args.args[0])[1] == [7, "N", *bounds]
+
+
+@pytest.mark.parametrize("turns,bounds,next_turn", [([8, 10, 14], [8, 10], 10), ([8], [8, 8], None), ([], [[]], None)])
+def test_history_page_reads_newer_turns_in_forward_order(session, turns, bounds, next_turn):
+    _projected_history(session, [])
+    session.scalars.return_value.all.return_value = turns
+
+    history = repository.get_conversation_history(7, "owner", turn_limit=2, after_turn=7)
+
+    assert history["next_after_turn"] == next_turn
+    assert "next_before_turn" not in history
+    query = session.scalars.call_args.args[0]
+    predicate, filters = _predicate(query)
+    assert " > " in predicate and filters == [7, "N", 7]
+    assert " ASC" in str(query.compile(dialect=postgresql.dialect()))
     assert _predicate(session.execute.call_args.args[0])[1] == [7, "N", *bounds]
 
 

@@ -236,11 +236,23 @@ def test_question_directory_reads_bounded_windows_at_scale(api_client, run_store
     assert preview["reply_excerpt"].startswith("long stored answer ") and len(preview["reply_excerpt"]) == 400
     window = measured("jump", "/api/conversation/1", {"around_message_id": 101})[0]
     assert _ids(window) == [*range(93, 102), 50_001, *range(102, 111)]
+    older_window = measured("window_older", "/api/conversation/1", {"cursor": window["next_cursor"]})[0]
+    newer_window = measured("window_newer", "/api/conversation/1", {"newer_cursor": window["newer_cursor"]})[0]
+    assert _ids(older_window) == list(range(53, 93))
+    assert _ids(newer_window) == list(range(111, 151))
+    assert newer_window["newer_cursor"]
+    assert "next_cursor" not in newer_window
+    latest = api_client.get("/api/conversation/1", params={"around_message_id": 49_999}).json()["data"][0]
+    assert latest["newer_cursor"] is None
+    earliest = api_client.get("/api/conversation/1", params={"around_message_id": 1}).json()["data"][0]
+    assert earliest["next_cursor"] is None
     assert all(metrics[name]["bytes"] < 12_000 for name in ("directory_recent", "directory_older", "directory_deep", "hover"))
     assert api_client.get(directory, params={"cursor": encode_history_cursor(2, 52)}).status_code == 400
     assert api_client.get("/api/conversation/1", params={"around_message_id": 102}).status_code == 404
     assert api_client.get("/api/conversation/1", params={"around_message_id": 101, "turn_limit": 20}).status_code == 400
     other = {"Authorization": "other-user"}
+    assert api_client.get("/api/conversation/1", params={"newer_cursor": encode_history_cursor(2, 52)}).status_code == 400
+    assert api_client.get("/api/conversation/1", params={"newer_cursor": window["newer_cursor"]}, headers=other).json()["data"] == []
     assert api_client.get(directory, headers=other).json()["data"]["items"] == []
     assert api_client.get(f"{directory}/101/preview", headers=other).status_code == 404
     assert api_client.get("/api/conversation/1", params={"around_message_id": 101}, headers=other).status_code == 404

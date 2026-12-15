@@ -309,10 +309,11 @@ class ConversationHistory(TypedDict):
     search_records: List[SearchRecord]
     image_records: List[ImageRecord]
     next_before_turn: NotRequired[int | None]
+    next_after_turn: NotRequired[int | None]
 
 
 def encode_history_cursor(conversation_id: int, turn: int) -> str:
-    """Encode the exclusive position for the next older page."""
+    """Encode an exclusive position for a conversation page."""
     value = f"{conversation_id}:{turn}".encode("ascii")
     return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
 

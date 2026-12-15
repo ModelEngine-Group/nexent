@@ -164,6 +164,7 @@ export interface ComposerInputTools {
 
 export interface ComposerProps {
   conversationId?: number;
+  onSendAccepted?: () => void;
   models: readonly ModelOption[];
   selectedModelId?: string;
   onModelChange?: (modelId: string) => void;
@@ -324,6 +325,7 @@ const SkillComposerDirectiveChip: FC<LexicalDirectiveChipProps> = ({
 
 export const Composer: FC<ComposerProps> = ({
   conversationId,
+  onSendAccepted,
   models,
   selectedModelId,
   onModelChange,
@@ -389,12 +391,15 @@ export const Composer: FC<ComposerProps> = ({
       // Annotations attach to exactly one outgoing message: consume them
       // once the run accepts them. A rejected send keeps them (together
       // with the restored draft) so the user can retry.
-      onStarted: pendingAnnotations.length
-        ? () => {
-            annotations?.consumeAnnotations();
-            clearComposerMessageAnnotations(thread);
-          }
-        : undefined,
+      onStarted: () => {
+        if (pendingAnnotations.length) {
+          annotations?.consumeAnnotations();
+          clearComposerMessageAnnotations(thread);
+        }
+        if (onSendAccepted && runtime.threads.getState().mainThreadId === threadId) {
+          onSendAccepted();
+        }
+      },
       onRejected: (error) => {
         clearComposerMessageAnnotations(thread);
         if (runtime.threads.getState().mainThreadId === threadId) {

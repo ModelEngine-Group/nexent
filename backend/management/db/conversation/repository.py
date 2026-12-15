@@ -1669,6 +1669,7 @@ def get_conversation_history(
     *,
     turn_limit: Optional[int] = None,
     before_turn: Optional[int] = None,
+    after_turn: Optional[int] = None,
     assistant_message_id: Optional[int] = None,
     around_message_id: Optional[int] = None,
 ) -> Optional[ConversationHistory]:
@@ -1712,6 +1713,7 @@ def get_conversation_history(
 
         conversation = as_dict(conversation)
         next_before_turn = None
+        next_after_turn = None
         active_messages = (
             ConversationMessage.conversation_id == conversation_id,
             ConversationMessage.delete_flag == "N",
@@ -1727,22 +1729,35 @@ def get_conversation_history(
             if anchor is None:
                 return None
             turns = select(turn_key).where(*active_messages).distinct()
-            older = session.scalars(turns.where(turn_key < anchor).order_by(turn_key.desc()).limit(4)).all()
-            newer = session.scalars(turns.where(turn_key > anchor).order_by(turn_key.asc()).limit(4)).all()
-            message_filters.append(turn_key.between(older[-1] if older else anchor, newer[-1] if newer else anchor))
+            older = session.scalars(turns.where(turn_key < anchor).order_by(turn_key.desc()).limit(5)).all()
+            newer = session.scalars(turns.where(turn_key > anchor).order_by(turn_key.asc()).limit(5)).all()
+            oldest = older[:4][-1] if older else anchor
+            newest = newer[:4][-1] if newer else anchor
+            message_filters.append(turn_key.between(oldest, newest))
+            if len(older) > 4:
+                next_before_turn = oldest
+            if len(newer) > 4:
+                next_after_turn = newest
         elif turn_limit is not None:
             # Writers reserve even/odd positions for a turn and reuse them on retries.
             # Unpositioned legacy rows sort last, as in the complete history read.
             turn_key = conversation_history_turn_key()
-            turns = select(turn_key).where(*active_messages).distinct().order_by(turn_key.desc())
-            if before_turn is not None:
-                turns = turns.where(turn_key < before_turn)
+            turns = select(turn_key).where(*active_messages).distinct()
+            if after_turn is not None:
+                turns = turns.where(turn_key > after_turn).order_by(turn_key.asc())
+            else:
+                turns = turns.order_by(turn_key.desc())
+                if before_turn is not None:
+                    turns = turns.where(turn_key < before_turn)
             keys = session.scalars(turns.limit(turn_limit + 1)).all()
             if keys:
-                oldest = keys[min(turn_limit, len(keys)) - 1]
-                message_filters.append(turn_key.between(oldest, keys[0]))
+                first, last = keys[0], keys[min(turn_limit, len(keys)) - 1]
+                message_filters.append(turn_key.between(min(first, last), max(first, last)))
                 if len(keys) > turn_limit:
-                    next_before_turn = oldest
+                    if after_turn is None:
+                        next_before_turn = last
+                    else:
+                        next_after_turn = last
             else:
                 message_filters.append(ConversationMessage.message_id.in_([]))
         elif assistant_message_id is not None:
@@ -1869,8 +1884,10 @@ def get_conversation_history(
             history['last_activity_time'] = int(
                 conversation.get('last_activity_time') or conversation['create_time']
             )
-        if turn_limit is not None:
+        if around_message_id is not None or (turn_limit is not None and after_turn is None):
             history["next_before_turn"] = next_before_turn
+        if around_message_id is not None or after_turn is not None:
+            history["next_after_turn"] = next_after_turn
         return history
 
 

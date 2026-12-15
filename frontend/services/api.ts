@@ -141,9 +141,10 @@ export const API_ENDPOINTS = {
     rename: `${API_BASE_URL}/conversation/rename`,
     branch: `${API_BASE_URL}/conversation/branch`,
     detail: (id: number) => `${API_BASE_URL}/conversation/${id}`,
-    historyPage: (id: number, turnLimit: number, cursor?: string) => {
+    historyPage: (id: number, turnLimit: number, cursor?: string, newerCursor?: string) => {
       const query = new URLSearchParams({ turn_limit: String(turnLimit) });
       if (cursor) query.set("cursor", cursor);
+      if (newerCursor) query.set("newer_cursor", newerCursor);
       return `${API_BASE_URL}/conversation/${id}?${query.toString()}`;
     },
     historyWindow: (id: number, messageId: number) =>

@@ -186,6 +186,7 @@ export interface ApiConversationDetail {
   message: ApiMessage[];
   streaming_message?: StreamingMessage;
   next_cursor?: string | null;
+  newer_cursor?: string | null;
 }
 
 export interface ApiConversationResponse {

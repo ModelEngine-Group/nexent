@@ -549,6 +549,8 @@
   "chatInterface.shareConversation": "分享对话",
   "chatInterface.loadEarlier": "加载更早的消息",
   "chatInterface.loadEarlierFailed": "加载更早的消息失败，请重试。",
+  "chatInterface.loadNewer": "加载更新的消息",
+  "chatInterface.loadNewerFailed": "加载更新的消息失败，请重试。",
   "chatInterface.createPublicLink": "创建公开链接",
   "chatInterface.noConversationSelected": "请先选择一个对话",
   "chatInterface.selectShareMessages": "请至少选择一组问答",

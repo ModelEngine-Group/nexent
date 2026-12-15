@@ -92,6 +92,7 @@ import {
   QuestionReplyPreview,
   useConversationQuestionDirectory,
   useQuestionHistoryWindow,
+  type HistoryWindowDirection,
 } from "./conversation-question-directory";
 import { RemoteConversationHistoryAdapter } from "../adapter/conversation-thread-list-adapter";
 import {
@@ -954,8 +955,12 @@ const ThreadView: FC<ThreadViewProps> = ({
   const returnToLatest = useRef(false);
   const [jumpToLive, setJumpToLive] = useState<string | null>(null);
   const directory = useConversationQuestionDirectory(visibleConversationId, questionDirectory);
-  const { selection: historyWindow, loading: historyLoading, failed: historyFailed, open: openHistoryWindow, close: closeHistoryWindow } =
+  const { selection: historyWindow, loading: historyLoading, failed: historyFailed, open: openHistoryWindow, close: closeHistoryWindow, paging: historyPaging } =
     useQuestionHistoryWindow(visibleConversationId);
+  const returnFromHistory = () => {
+    if (historyWindow) returnToLatest.current = true;
+    closeHistoryWindow();
+  };
   const historyRepository = useMemo(
     () => historyWindow
       ? RemoteConversationHistoryAdapter.projectWindow(historyWindow.detail, historyWindow.target)
@@ -1126,6 +1131,7 @@ const ThreadView: FC<ThreadViewProps> = ({
             repository={historyRepository}
             target={historyWindow.target}
             viewport={historicalViewport}
+            paging={historyPaging}
           />
         )}
         <ThreadPrimitive.Viewport
@@ -1212,12 +1218,7 @@ const ThreadView: FC<ThreadViewProps> = ({
 
         {historyWindow && (
           <div className="relative mx-auto flex w-full shrink-0 justify-center">
-            <ThreadScrollToBottom
-              onReturn={() => {
-                returnToLatest.current = true;
-                closeHistoryWindow();
-              }}
-            />
+            <ThreadScrollToBottom onReturn={returnFromHistory} />
           </div>
         )}
 
@@ -1236,7 +1237,6 @@ const ThreadView: FC<ThreadViewProps> = ({
           <ThreadPrimitive.ViewportFooter
             className={cn(
               "sticky bottom-0 mx-auto flex w-full max-w-4xl flex-col",
-              historyWindow && "!hidden",
               variant === "embedded" ? "gap-2 px-4 pb-4" : "gap-4 px-8 pb-8",
               newChatDesign && "!max-w-[922px] shrink-0 !gap-0 !px-4 !pb-6",
               debugLayout && "!max-w-none !shrink-0 !gap-4 !px-0 !pb-0",
@@ -1258,6 +1258,7 @@ const ThreadView: FC<ThreadViewProps> = ({
               ))}
             <Composer
               conversationId={modelPreferenceConversationId}
+              onSendAccepted={historyWindow || historyLoading ? returnFromHistory : undefined}
               inputTools={inputTools}
               knowledgeAgent={
                 onKnowledgeScopeChange &&
@@ -1355,18 +1356,63 @@ function HistoricalQuestionWindow({
   repository,
   target,
   viewport,
+  paging,
 }: {
   agent: Agent | PublishedAgent;
   conversationId: number;
   repository: ReturnType<typeof RemoteConversationHistoryAdapter.projectWindow>;
   target: string;
   viewport: RefObject<HTMLDivElement | null>;
+  paging: ReturnType<typeof useQuestionHistoryWindow>["paging"];
 }) {
   const runtime = useLocalRuntime(historicalWindowModel);
+  const { t } = useTranslation();
+  const previousTop = useRef(0);
+  const anchor = useRef<{ id: string; top: number } | null>(null);
 
   useLayoutEffect(() => {
     runtime.thread.import(repository);
   }, [repository, runtime]);
+
+  const savePosition = () => {
+    const scrollArea = viewport.current;
+    if (scrollArea) {
+      const top = scrollArea.getBoundingClientRect().top;
+      for (const message of scrollArea.querySelectorAll<HTMLElement>("[data-message-id]")) {
+        const bounds = message.getBoundingClientRect();
+        if (bounds.bottom > top && message.dataset.messageId) {
+          anchor.current = { id: message.dataset.messageId, top: bounds.top };
+          break;
+        }
+      }
+    }
+  };
+
+  const loadAtEdge = (scrollArea: HTMLDivElement, direction: HistoryWindowDirection) => {
+    if (paging.failed === direction || !paging[direction] || paging.loading) return;
+    const { scrollTop, scrollHeight, clientHeight } = scrollArea;
+    const distance = direction === "older" ? scrollTop : scrollHeight - clientHeight - scrollTop;
+    if (distance <= 32) void paging.load(direction, savePosition);
+  };
+  const renderLoad = (direction: HistoryWindowDirection) => {
+    if (!paging[direction]) return null;
+    const older = direction === "older";
+    return (
+      <div className="flex flex-col items-center gap-1 py-2">
+        <Button type="button" variant="ghost" size="sm" disabled={Boolean(paging.loading)}
+          onClick={() => void paging.load(direction, savePosition)}>
+          {t(paging.loading === direction
+            ? "common.loading"
+            : older ? "chatInterface.loadEarlier" : "chatInterface.loadNewer")}
+        </Button>
+        {paging.failed === direction && (
+          <p role="alert" className="text-sm text-muted-foreground">
+            {t(older ? "chatInterface.loadEarlierFailed" : "chatInterface.loadNewerFailed")}
+          </p>
+        )}
+      </div>
+    );
+  };
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
@@ -1374,13 +1420,25 @@ function HistoricalQuestionWindow({
         <ThreadPrimitive.Viewport
           ref={viewport}
           data-conversation-question-window=""
-          className="min-h-0 w-full overflow-y-auto px-4 py-2"
+          className="min-h-0 w-full overflow-y-auto overscroll-contain px-4 py-2 [overflow-anchor:none]"
           autoScroll={false}
           scrollToBottomOnInitialize={false}
           scrollToBottomOnThreadSwitch={false}
+          onScroll={(event) => {
+            const scrollArea = event.currentTarget;
+            const top = scrollArea.scrollTop;
+            const previous = previousTop.current;
+            previousTop.current = top;
+            if (top !== previous) loadAtEdge(scrollArea, top < previous ? "older" : "newer");
+          }}
+          onWheel={(event) => {
+            if (event.deltaY) loadAtEdge(event.currentTarget, event.deltaY < 0 ? "older" : "newer");
+          }}
         >
-          <PositionHistoricalQuestion viewport={viewport} target={target} />
+          <PositionHistoricalQuestion viewport={viewport} target={target} anchor={anchor} previousTop={previousTop} />
+          {renderLoad("older")}
           <ThreadMessages agent={agent} conversationId={conversationId} readOnly />
+          {renderLoad("newer")}
         </ThreadPrimitive.Viewport>
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>
@@ -1390,18 +1448,29 @@ function HistoricalQuestionWindow({
 function PositionHistoricalQuestion({
   viewport,
   target,
+  anchor,
+  previousTop,
 }: {
   viewport: RefObject<HTMLDivElement | null>;
   target: string;
+  anchor: RefObject<{ id: string; top: number } | null>;
+  previousTop: RefObject<number>;
 }) {
-  const hasTarget = useAuiState((state) => state.thread.messages.some((item) => item.id === target));
+  const messages = useAuiState((state) => state.thread.messages);
+  const positioned = useRef(false);
   useLayoutEffect(() => {
     const scrollArea = viewport.current;
-    if (!hasTarget || !scrollArea) return;
-    const question = findMessageElement(target, scrollArea);
+    if (!scrollArea || !messages.length) return;
+    const position = anchor.current;
+    if (!position && positioned.current) return;
+    anchor.current = null;
+    const question = findMessageElement(position?.id ?? target, scrollArea);
     if (!question) return;
-    scrollArea.scrollTop += question.getBoundingClientRect().top - scrollArea.getBoundingClientRect().top - 16;
-  }, [hasTarget, target, viewport]);
+    const top = position?.top ?? scrollArea.getBoundingClientRect().top + 16;
+    scrollArea.scrollTop += question.getBoundingClientRect().top - top;
+    previousTop.current = scrollArea.scrollTop;
+    positioned.current = true;
+  }, [anchor, messages, previousTop, target, viewport]);
   return null;
 }
 

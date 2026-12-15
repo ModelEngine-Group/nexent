@@ -850,6 +850,7 @@ def get_conversation_history_service(
     *,
     turn_limit: int | None = None,
     before_turn: int | None = None,
+    after_turn: int | None = None,
     assistant_message_id: int | None = None,
     around_message_id: int | None = None,
 ) -> List[Dict[str, Any]]:
@@ -868,6 +869,8 @@ def get_conversation_history_service(
         scope = {}
         if turn_limit is not None:
             scope.update(turn_limit=turn_limit, before_turn=before_turn)
+        if after_turn is not None:
+            scope["after_turn"] = after_turn
         if assistant_message_id is not None:
             scope["assistant_message_id"] = assistant_message_id
         if around_message_id is not None:
@@ -1144,9 +1147,14 @@ def get_conversation_history_service(
         streaming_message = _build_streaming_message(history_data['message_records'])
         if streaming_message:
             formatted_history['streaming_message'] = streaming_message
-        if turn_limit is not None:
+        if around_message_id is not None or (turn_limit is not None and after_turn is None):
             next_turn = history_data.get("next_before_turn")
             formatted_history["next_cursor"] = (
+                encode_history_cursor(conversation_id, next_turn) if next_turn is not None else None
+            )
+        if around_message_id is not None or after_turn is not None:
+            next_turn = history_data.get("next_after_turn")
+            formatted_history["newer_cursor"] = (
                 encode_history_cursor(conversation_id, next_turn) if next_turn is not None else None
             )
 
