@@ -649,7 +649,9 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
               label={
                 <AidpOntologyFieldLabel
                   label={t("aidpKnowledge.ontologyEntityParent")}
-                  help={t("aidpKnowledge.ontologyEntityParentHelp")}
+                  help={t("aidpKnowledge.ontologyEntityParentHelp", {
+                    max: RELATION_LIMIT.parent,
+                  })}
                 />
               }
               rules={[relationConflictRule("demo_children")]}
@@ -667,7 +669,9 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
               label={
                 <AidpOntologyFieldLabel
                   label={t("aidpKnowledge.ontologyEntitySynonym")}
-                  help={t("aidpKnowledge.ontologyEntitySynonymHelp")}
+                  help={t("aidpKnowledge.ontologyEntitySynonymHelp", {
+                    max: RELATION_LIMIT.synonym,
+                  })}
                 />
               }
             >
@@ -683,7 +687,9 @@ const AidpOntologyEntityDrawer: React.FC<AidpOntologyEntityDrawerProps> = ({
               label={
                 <AidpOntologyFieldLabel
                   label={t("aidpKnowledge.ontologyEntityChild")}
-                  help={t("aidpKnowledge.ontologyEntityChildHelp")}
+                  help={t("aidpKnowledge.ontologyEntityChildHelp", {
+                    max: RELATION_LIMIT.child,
+                  })}
                 />
               }
               rules={[relationConflictRule("demo_parents")]}

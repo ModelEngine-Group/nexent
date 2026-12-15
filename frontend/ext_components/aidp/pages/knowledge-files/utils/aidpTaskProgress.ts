@@ -21,11 +21,9 @@ export const taskStatusMeta = (status: AidpDocumentItem["status"]) => {
     code,
     kind,
     labelKey:
-      status === "QUEUED"
-        ? "aidpKnowledge.taskQueued"
-        : status === "VECTOR_INGESTION_FAILED"
-          ? "aidpKnowledge.taskVectorFailed"
-          : meta?.labelKey,
+      status === "VECTOR_INGESTION_FAILED"
+        ? "aidpKnowledge.taskVectorFailed"
+        : meta?.labelKey,
     color: code === 4 ? "waiting" : kind,
   } as const;
 };

@@ -146,7 +146,7 @@ const DOCUMENT_STATUS_META: Record<
     dotClass: "bg-blue-500",
   },
   3: { labelKey: "aidpKnowledge.taskFailed", dotClass: "bg-red-500" },
-  4: { labelKey: "aidpKnowledge.fileStatusUploading", dotClass: "bg-gray-400" },
+  4: { labelKey: "aidpKnowledge.taskQueued", dotClass: "bg-gray-400" },
   5: {
     labelKey: "aidpKnowledge.taskGraphFailed",
     dotClass: "bg-orange-500",

@@ -279,7 +279,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
     { value: 0, label: t("aidpKnowledge.taskAll") },
     ...TASK_STATUS_FILTERS.map(({ value, labelKey }) => ({
       value,
-      label: t(value === 4 ? "aidpKnowledge.taskUploadFilter" : labelKey),
+      label: t(labelKey),
     })),
   ];
 
