@@ -19,17 +19,21 @@ case:
     profile: Synthetic tenants, users, ACLs and resources in isolated PostgreSQL.
   steps:
   - order: 1
-    action: Apply migration to a disposable populated PostgreSQL schema.
+    action: Apply the permission and username migrations to populated PostgreSQL fixtures.
     expected: Existing accounts default to unrestricted, permissions are preserved
-      and eligible grants and paths are backfilled.
+      and eligible grants and usernames are backfilled with audit metadata.
+      Existing group paths are preserved.
   - order: 2
-    action: Replay the migration after enabling the password flag for an existing
+    action: Replay the migrations after enabling the password flag for an existing
       user.
-    expected: The flag stays enabled and no role, group or grant rows duplicate.
+    expected: The flag stays enabled, existing usernames and audit metadata stay
+      intact, and grants do not duplicate.
   expected_results:
   - Existing accounts default to unrestricted, permissions are preserved and eligible
-    grants and paths are backfilled.
-  - The flag stays enabled and no role, group or grant rows duplicate.
+    grants and usernames are backfilled with audit metadata. Existing group paths
+    are preserved.
+  - The flag stays enabled, existing usernames and audit metadata stay intact,
+    and grants do not duplicate.
   forbidden_side_effects:
   - Do not overwrite legacy permission records or grant access to missing and foreign
     groups.

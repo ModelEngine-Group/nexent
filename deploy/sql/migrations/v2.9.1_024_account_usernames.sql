@@ -23,7 +23,9 @@ unique_names AS (
     HAVING count(*) = 1
 )
 UPDATE nexent.user_account_t AS account
-SET username = candidate.name
+SET username = candidate.name,
+    updated_by = 'system',
+    update_time = CURRENT_TIMESTAMP
 FROM candidates AS candidate
 JOIN unique_names ON unique_names.name_key = lower(candidate.name)
 WHERE account.account_id = candidate.account_id
