@@ -444,6 +444,7 @@ interface NexentRunConfig {
   loadPersistedReplay?: () => Promise<PersistedReplay | undefined>;
   resumePreviouslyActive?: boolean;
   onRunId?: (runId: string) => void;
+  onRunSubmitting?: () => void;
   onRunStarted?: () => void;
   firstSubmission?: {
     begin: (body: string, text: string) => string;
@@ -1966,6 +1967,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const workbenchConfig = custom?.workbenchConfig;
     const workbenchStart = !!workbenchConfig && !isResume && !isEphemeralRuntime;
     const stopKey = workbenchStart ? (unstable_threadId ?? serverThreadId) : undefined;
+    if (!isResume && !abortSignal.aborted) custom?.onRunSubmitting?.();
     if (stopKey) await stoppingWorkbenchThreads.get(stopKey);
     if (creatorTurn && (isNl2Agent || isNl2Skill))
       requestBody.model_id = creatorTurn.model_id;

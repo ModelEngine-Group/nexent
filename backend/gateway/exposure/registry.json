@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-741-rows",
+  "revision": "generated-744-rows",
   "routes": [
     {
       "method": "GET",
@@ -449,6 +449,17 @@
       "target": "runtime",
       "source": "backend/runtime/api/agent_automation.py",
       "route_id": "route-e95b67344aedbd9c",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/agent/automations/runs/{run_id}/result",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/automation/agent_automation.py",
+      "route_id": "route-1c4d492d91a2c423",
       "credential_kinds": [
         "session"
       ]
@@ -2187,6 +2198,28 @@
       "target": "management",
       "source": "backend/management/api/conversation/conversation_management.py",
       "route_id": "route-1cfa509729cfba5f",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/conversation/{conversation_id}/questions",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/conversation/conversation_management.py",
+      "route_id": "route-0fc0fc31c3f092f0",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/conversation/{conversation_id}/questions/{message_id}/preview",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/conversation/conversation_management.py",
+      "route_id": "route-dd02acb8ed33ecb1",
       "credential_kinds": [
         "session"
       ]

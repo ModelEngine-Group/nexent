@@ -698,6 +698,9 @@ def test_local_automation_compiler_preserves_the_saved_turn_boundary(mocker, wor
     assert scope.runtime_metadata_version == 2
     assert scope.historical_context.conversation_turns[0].assistant_message_id == 11
     assert run_input.trace_query == "scheduled prompt"
+    assert "already scheduled" in run_input.query
+    assert "Do not create, update, or reschedule" in run_input.query
+    assert run_input.query.endswith("scheduled prompt")
     assert [item.content for item in run_input.history] == ["prior", "reply"]
     assert selected.call_args.kwargs["model_id"] == 11
     if workbench:
