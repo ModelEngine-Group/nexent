@@ -19,8 +19,8 @@ _AIDP = """
 
 def list_personal_knowledge_bases(tenant_id: str, user_ids: list[str], *, use_aidp: bool) -> list[dict]:
     source = _AIDP if use_aidp else _ES
-    # Legacy writers can still add group access after the one-time backfill.
-    # Do not delete a knowledge base shared through either representation.
+    # A legacy knowledge base can be tenant-visible even without a group grant.
+    # Require explicit private visibility and exclude any active grant.
     query = text(f"""
         SELECT personal.resource_type, personal.resource_id, personal.owner_id,
             MAX(COALESCE(
@@ -28,10 +28,7 @@ def list_personal_knowledge_bases(tenant_id: str, user_ids: list[str], *, use_ai
                 NULLIF(personal.record->>'kds_name', '')
             )) AS name
         FROM ({source}) AS personal
-        WHERE (
-            UPPER(COALESCE(personal.record->>'ingroup_permission', 'READ_ONLY')) = 'PRIVATE'
-            OR regexp_replace(COALESCE(personal.record->>'group_ids', ''), '[[:space:]\\[\\]]', '', 'g') = ''
-        )
+        WHERE UPPER(personal.record->>'ingroup_permission') = 'PRIVATE'
         AND NOT EXISTS (
             SELECT 1 FROM nexent.resource_grant_t AS grant_record
             WHERE grant_record.tenant_id = :tenant_id

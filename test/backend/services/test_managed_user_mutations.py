@@ -211,7 +211,10 @@ def test_personal_kb_lookup_is_tenant_scoped_and_excludes_active_grants(mocker, 
     query, parameters = db.execute.call_args.args
     assert parameters == {"tenant_id": "tenant", "user_ids": ["target"]}
     assert ("aidp_kb_permission_t" if use_aidp else "knowledge_record_t") in str(query)
-    assert "NOT EXISTS" in str(query) and "grant_record.delete_flag = 'N'" in str(query)
+    sql = str(query)
+    assert "WHERE UPPER(personal.record->>'ingroup_permission') = 'PRIVATE'" in sql
+    assert "group_ids" not in sql
+    assert "NOT EXISTS" in sql and "grant_record.delete_flag = 'N'" in sql
 
 
 def test_managed_record_removal_uses_one_transaction_and_aborts_if_membership_disappears(mocker):

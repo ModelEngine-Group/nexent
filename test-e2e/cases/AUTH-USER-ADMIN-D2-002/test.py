@@ -89,7 +89,8 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
             VALUES (:offset + 1, :tenant, :prefix || '-kb-private', :first, :first, 'N', 'PRIVATE', '4'),
                    (:offset + 2, :tenant, :prefix || '-kb-shared', :first, :first, 'N', 'PRIVATE', ''),
                    (:offset + 3, :tenant, :prefix || '-kb-legacy-shared', :first, :first, 'N', 'EDIT', '4'),
-                   (:offset + 4, :tenant, :prefix || '-kb-private-two', :second, :second, 'N', 'PRIVATE', '')
+                   (:offset + 4, :tenant, :prefix || '-kb-private-two', :second, :second, 'N', 'PRIVATE', ''),
+                   (:offset + 5, :tenant, :prefix || '-kb-legacy-tenant-readable', :first, :first, 'N', 'READ_ONLY', '')
         """), params)
         db.execute(text("""
             UPDATE nexent.knowledge_record_t
@@ -103,7 +104,8 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
             VALUES (:tenant, :prefix || '-aidp-private', :first, 'PRIVATE', '[]'::jsonb, 'ACTIVE', 'N'),
                    (:tenant, :prefix || '-aidp-private-two', :second, 'PRIVATE', '[]'::jsonb, 'ACTIVE', 'N'),
                    (:tenant, :prefix || '-aidp-legacy-shared', :second, 'READ_ONLY', '[4]'::jsonb, 'ACTIVE', 'N'),
-                   (:tenant, :prefix || '-aidp-unified-shared', :first, 'PRIVATE', '[]'::jsonb, 'ACTIVE', 'N')
+                   (:tenant, :prefix || '-aidp-unified-shared', :first, 'PRIVATE', '[]'::jsonb, 'ACTIVE', 'N'),
+                   (:tenant, :prefix || '-aidp-legacy-tenant-readable', :first, 'READ_ONLY', '[]'::jsonb, 'ACTIVE', 'N')
         """), params)
         db.execute(text("""
             INSERT INTO nexent.resource_grant_t (tenant_id, resource_type, resource_id)
@@ -119,6 +121,7 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
         {"kds_id": f"{prefix}-aidp-private", "kds_name": "Catalog notes"},
         {"id": f"{prefix}-aidp-private-two", "name": "Catalog references"},
         {"kds_id": f"{prefix}-aidp-legacy-shared"}, {"kds_id": f"{prefix}-aidp-unified-shared"},
+        {"kds_id": f"{prefix}-aidp-legacy-tenant-readable"},
     ]})
     monkeypatch.setattr(shared_aidp.aidp_service, "fetch_all_aidp_knowledge_bases_impl", fetch_catalog)
     preview = user_admin.post(BATCH + "/preview", headers=headers, json=selection(first, second))

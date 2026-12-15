@@ -380,7 +380,8 @@ describe("resource identity operations", () => {
     expect(
       screen.getByPlaceholderText("tenantResources.users.searchUsernameOrEmail")
     ).toBeVisible();
-    expect(screen.getAllByText("同名用户")).toHaveLength(2);
+    expect(screen.getByText("本地用户名")).toBeVisible();
+    expect(screen.getByText("同名用户")).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "tenantResources.users.editUser" })
     ).toBeNull();
@@ -403,8 +404,9 @@ describe("resource identity operations", () => {
       ).toBeVisible();
       expect(screen.getByPlaceholderText(searchKey)).toBeVisible();
       expect(screen.getAllByRole("row")).toHaveLength(3);
+      expect(screen.getByText("本地用户名")).toBeVisible();
       if (provider === "cas") {
-        expect(screen.getAllByText("同名用户")).toHaveLength(2);
+        expect(screen.getByText("同名用户")).toBeVisible();
       } else {
         expect(screen.getByText("a@test")).toBeVisible();
       }
@@ -737,7 +739,8 @@ describe("resource identity operations", () => {
     expect(
       screen.getByRole("columnheader", { name: "common.username" })
     ).toBeInTheDocument();
-    expect(screen.getAllByText("同名用户")).toHaveLength(2);
+    expect(screen.getByText("本地用户名")).toBeVisible();
+    expect(screen.getByText("同名用户")).toBeVisible();
     const row = screen.getAllByRole("row")[1];
     fireEvent.click(within(row).getAllByRole("button")[0]);
     expect(await screen.findByDisplayValue("同名用户")).toBeDisabled();
@@ -773,9 +776,9 @@ describe("resource identity operations", () => {
     const search = screen.getByPlaceholderText(
       "tenantResources.users.searchUsernameOrEmail"
     );
-    fireEvent.change(search, { target: { value: "同名用户" } });
+    fireEvent.change(search, { target: { value: "本地用户名" } });
     expect(fixtures.userList).toHaveBeenLastCalledWith("tenant", 1, 10, {
-      search: "同名用户",
+      search: "本地用户名",
       roles: [],
       groupIds: [],
     });

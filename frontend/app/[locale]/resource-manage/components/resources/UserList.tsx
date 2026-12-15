@@ -10,7 +10,6 @@ import {
   type AssignableRoles,
 } from "@/services/userService";
 
-import { UserIdentity } from "@/components/auth/UserIdentity";
 import { UserIdentityInput } from "@/components/auth/UserIdentityInput";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
@@ -350,10 +349,7 @@ export default function UserList({
         width: `calc((${dataColumnSpace}) * 0.26)`,
         render: (name: string | undefined, record: User) => (
           <span className="font-medium [overflow-wrap:anywhere]">
-            <UserIdentity
-              casUsername={record.cas_username}
-              fallback={name?.trim() || "-"}
-            />
+            {name?.trim() || displayName(record.cas_username, "-")}
           </span>
         ),
       },
