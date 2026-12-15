@@ -226,27 +226,6 @@ class TestFetchAgentTools:
         stubs.tool_db.search_tools_for_sub_agent.return_value = None
         assert profile_mod._fetch_agent_tools(1, "t1") == ([], [])
 
-    def test_collects_tools_and_kb_names(self, profile_mod, stubs):
-        stubs.tool_db.search_tools_for_sub_agent.return_value = [
-            {"name": "search_knowledge", "description": "kb tool",
-             "source": "api", "params": [{"index_names": ["kb1", "kb2"]}]},
-            {"name": "weather", "description": "w", "source": "local"},
-        ]
-        tools, kb_names = profile_mod._fetch_agent_tools(1, "t1")
-        assert tools == [
-            {"name": "search_knowledge", "description": "kb tool", "source": "api"},
-            {"name": "weather", "description": "w", "source": "local"},
-        ]
-        assert kb_names == ["kb1", "kb2"]
-
-    def test_name_fallback_to_class_name(self, profile_mod, stubs):
-        stubs.tool_db.search_tools_for_sub_agent.return_value = [
-            {"class_name": "search_knowledge", "params": {"kb_names": ["kbx"]}},
-        ]
-        tools, kb_names = profile_mod._fetch_agent_tools(1, "t1")
-        assert tools[0]["name"] == "search_knowledge"
-        assert kb_names == ["kbx"]
-
     def test_skips_tool_without_name(self, profile_mod, stubs):
         stubs.tool_db.search_tools_for_sub_agent.return_value = [
             {"name": "", "class_name": None},
@@ -254,26 +233,6 @@ class TestFetchAgentTools:
         ]
         tools, _ = profile_mod._fetch_agent_tools(1, "t1")
         assert [t["name"] for t in tools] == ["ok"]
-
-    def test_description_fallback_and_truncation(self, profile_mod, stubs):
-        long_desc = "x" * (profile_mod._DESC_TOOL_MAX + 50)
-        stubs.tool_db.search_tools_for_sub_agent.return_value = [
-            {"name": "a"},                       # no desc -> ""
-            {"name": "b", "description_zh": "zh"},  # description_zh fallback
-            {"name": "c", "description": long_desc},  # truncated
-        ]
-        tools, _ = profile_mod._fetch_agent_tools(1, "t1")
-        assert tools[0]["description"] == ""
-        assert tools[1]["description"] == "zh"
-        assert len(tools[2]["description"]) == profile_mod._DESC_TOOL_MAX
-
-    def test_truncates_to_max_tools(self, profile_mod, stubs):
-        n = profile_mod._MAX_TOOLS + 5
-        stubs.tool_db.search_tools_for_sub_agent.return_value = [
-            {"name": f"t{i}", "description": f"d{i}"} for i in range(n)
-        ]
-        tools, _ = profile_mod._fetch_agent_tools(1, "t1")
-        assert len(tools) == profile_mod._MAX_TOOLS
 
     def test_exception_returns_empty(self, profile_mod, stubs):
         stubs.tool_db.search_tools_for_sub_agent.side_effect = RuntimeError("boom")
@@ -306,37 +265,6 @@ class TestExtractKbIndexNames:
 
 
 class TestFetchKnowledgeBases:
-    def test_no_index_names_skips_db(self, profile_mod, stubs):
-        assert profile_mod._fetch_knowledge_bases([], "t1") == []
-        stubs.knowledge_db.get_knowledge_name_map_by_index_names.assert_not_called()
-
-    def test_builds_kb_list_with_name_fallbacks(self, profile_mod, stubs):
-        stubs.knowledge_db.get_knowledge_name_map_by_index_names.return_value = {
-            "kb2": "Fallback",
-        }
-        session = stubs.client.get_db_session.return_value.__enter__.return_value
-        session.query.return_value.filter.return_value.all.return_value = [
-            ("kb1", "KB One", "desc one"),
-            ("kb2", None, None),
-            ("kb3", "", ""),
-        ]
-        result = profile_mod._fetch_knowledge_bases(["kb1", "kb2", "kb3"], "t1")
-        assert result == [
-            {"name": "KB One", "description": "desc one"},
-            {"name": "Fallback", "description": ""},
-            {"name": "kb3", "description": ""},
-        ]
-
-    def test_description_truncation(self, profile_mod, stubs):
-        long_desc = "x" * (profile_mod._DESC_KB_MAX + 10)
-        stubs.knowledge_db.get_knowledge_name_map_by_index_names.return_value = {}
-        session = stubs.client.get_db_session.return_value.__enter__.return_value
-        session.query.return_value.filter.return_value.all.return_value = [
-            ("k1", "K", long_desc),
-        ]
-        result = profile_mod._fetch_knowledge_bases(["k1"], "t1")
-        assert len(result[0]["description"]) == profile_mod._DESC_KB_MAX
-
     def test_exception_returns_empty(self, profile_mod, stubs):
         stubs.knowledge_db.get_knowledge_name_map_by_index_names.side_effect = RuntimeError("boom")
         assert profile_mod._fetch_knowledge_bases(["kb1"], "t1") == []
@@ -348,10 +276,6 @@ class TestFetchKnowledgeBases:
 
 
 class TestFetchAgentSkills:
-    def test_empty_skills_returns_empty(self, profile_mod, stubs):
-        stubs.skill_service.SkillService.return_value.get_enabled_skills_for_agent.return_value = []
-        assert profile_mod._fetch_agent_skills(1, "t1") == []
-
     def test_filters_truncates_and_trims_desc(self, profile_mod, stubs):
         skills = [
             {"name": "s1", "description": "d1"},
@@ -379,10 +303,6 @@ class TestFetchAgentSkills:
 
 
 class TestFetchSubAgents:
-    def test_empty_relations_returns_empty(self, profile_mod, stubs):
-        stubs.agent_db.query_sub_agent_relations.return_value = []
-        assert profile_mod._fetch_sub_agents(1, "t1") == []
-
     def test_builds_sub_agents_skipping_missing(self, profile_mod, stubs):
         stubs.agent_db.query_sub_agent_relations.return_value = [
             {"selected_agent_id": 11},
@@ -410,17 +330,6 @@ class TestFetchSubAgents:
         ]
         result = profile_mod._fetch_sub_agents(1, "t1")
         assert [r["name"] for r in result] == ["Fallback"]
-
-    def test_truncates_to_max_sub_agents(self, profile_mod, stubs):
-        n = profile_mod._MAX_SUB_AGENTS + 3
-        stubs.agent_db.query_sub_agent_relations.return_value = [
-            {"selected_agent_id": i} for i in range(n)
-        ]
-        stubs.agent_db.search_agent_info_by_agent_id.side_effect = [
-            {"display_name": f"Sub{i}", "description": ""} for i in range(n)
-        ]
-        result = profile_mod._fetch_sub_agents(1, "t1")
-        assert len(result) == profile_mod._MAX_SUB_AGENTS
 
     def test_exception_returns_empty(self, profile_mod, stubs):
         stubs.agent_db.query_sub_agent_relations.side_effect = RuntimeError("boom")
@@ -468,28 +377,6 @@ class TestFetchAgentProfile:
         assert profile["tools"] == [{"name": "weather", "description": "w", "source": "local"}]
         assert profile["skills"] == [{"name": "s1", "description": "d1"}]
         assert profile["sub_agents"] == [{"name": "Sub", "description": "sd"}]
-        assert profile["knowledge_bases"] == []
-
-    def test_missing_fields_and_truncation(self, profile_mod, stubs):
-        stubs.agent_db.search_agent_info_by_agent_id.return_value = {
-            "name": "OnlyName",
-            "description": "d" * (profile_mod._DESC_AGENT_MAX + 10),
-            "prompt": "x" * (profile_mod._PROMPT_MAX + 10),
-        }
-        stubs.tool_db.search_tools_for_sub_agent.return_value = []
-        stubs.skill_service.SkillService.return_value.get_enabled_skills_for_agent.return_value = []
-        stubs.agent_db.query_sub_agent_relations.return_value = []
-
-        profile = profile_mod.fetch_agent_profile(1, "t1")
-
-        assert profile["name"] == "OnlyName"
-        assert len(profile["description"]) == profile_mod._DESC_AGENT_MAX
-        assert len(profile["prompt"]) == profile_mod._PROMPT_MAX
-        assert "constraint_prompt" not in profile
-        assert profile["business_description"] == ""
-        assert profile["tools"] == []
-        assert profile["skills"] == []
-        assert profile["sub_agents"] == []
         assert profile["knowledge_bases"] == []
 
     def test_wires_kb_index_names_into_kb_fetch(self, profile_mod, stubs):

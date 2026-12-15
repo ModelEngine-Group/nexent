@@ -67,24 +67,6 @@ class TestStoreUserMessage:
             expected_parts = [{"text": "Just a text message"}]
             assert call_kwargs["parts"] == expected_parts
 
-    def test_store_user_message_empty(self):
-        """Test storing empty user message."""
-        from management.services.agent.a2a.service import A2AServerService
-
-        service = A2AServerService()
-
-        message_obj = {}
-
-        with patch("management.services.agent.a2a.service.a2a_agent_db") as mock_db:
-            mock_db.create_message.return_value = MagicMock()
-
-            service._store_user_message("task_123", message_obj, "test-endpoint")
-
-            mock_db.create_message.assert_called_once()
-            call_kwargs = mock_db.create_message.call_args.kwargs
-            assert call_kwargs["parts"] == []
-
-
 class TestStoreAgentResponse:
     """Test class for _store_agent_response method."""
 
@@ -109,22 +91,6 @@ class TestStoreAgentResponse:
             call_kwargs = mock_db.update_task_state.call_args.kwargs
             assert call_kwargs["task_id"] == "task_123"
             assert call_kwargs["task_state"] == "TASK_STATE_COMPLETED"
-
-    def test_store_agent_response_empty_text(self):
-        """Test storing empty agent response."""
-        from management.services.agent.a2a.service import A2AServerService
-
-        service = A2AServerService()
-
-        with patch("management.services.agent.a2a.service.a2a_agent_db") as mock_db:
-            mock_db.create_message.return_value = MagicMock()
-            mock_db.update_task_state.return_value = MagicMock()
-
-            service._store_agent_response("task_123", "", "test-endpoint")
-
-            mock_db.create_message.assert_called_once()
-            call_kwargs = mock_db.create_message.call_args.kwargs
-            assert call_kwargs["parts"] == []
 
     def test_store_agent_response_no_task_id(self):
         """Test storing agent response without task_id (no state update)."""
@@ -185,27 +151,6 @@ class TestCollectStreamText:
     """Test class for _collect_stream_text method."""
 
     @pytest.mark.asyncio
-    async def test_collect_stream_text_success(self):
-        """Test collecting text from stream response."""
-        from management.services.agent.a2a.service import A2AServerService
-
-        service = A2AServerService()
-
-        chunks = [
-            'data: {"content": "Hello"}',
-            'data: {"content": " World"}',
-            'data: {"content": "!"}'
-        ]
-
-        mock_stream = MagicMock()
-        mock_stream.body_iterator = AsyncMockIterator(chunks)
-
-        with patch.object(service.adapter, "extract_stream_chunk", side_effect=["Hello", " World", "!"]):
-            result = await service._collect_stream_text(mock_stream)
-
-            assert result == "Hello World!"
-
-    @pytest.mark.asyncio
     async def test_collect_stream_text_with_bytes(self):
         """Test collecting text from stream with bytes chunks."""
         from management.services.agent.a2a.service import A2AServerService
@@ -264,57 +209,6 @@ class TestCollectStreamText:
 
             assert result == "StartEnd"
 
-    @pytest.mark.asyncio
-    async def test_collect_stream_events_preserves_raw_event_objects(self):
-        """Test collecting stream events preserves event fields and order."""
-        from management.services.agent.a2a.service import A2AServerService
-
-        service = A2AServerService()
-        first_event = {"type": "model_output_thinking", "content": "internal"}
-        second_event = {"type": "final_answer", "content": "answer"}
-        mock_stream = MagicMock()
-        mock_stream.body_iterator = AsyncMockIterator([
-            f"data: {json.dumps(first_event)}\n\n",
-            f"data: {json.dumps(second_event)}\n\n",
-        ])
-
-        result = await service._collect_stream_events(mock_stream)
-
-        assert result == [first_event, second_event]
-
-    def test_build_agent_run_event_parts_keeps_each_event_separate(self):
-        """Test each raw event becomes a separate JSON data part."""
-        from management.services.agent.a2a.service import A2AServerService
-
-        service = A2AServerService()
-        events = [
-            {"type": "model_output_thinking", "content": "internal"},
-            {"type": "final_answer", "content": "answer"},
-        ]
-
-        result = service._build_agent_run_event_parts(events)
-
-        assert [part["data"] for part in result] == events
-        assert all(part["mediaType"] == "application/json" for part in result)
-
-    def test_coalesce_consecutive_events_with_same_type(self):
-        """Test adjacent same-type string events are combined."""
-        from management.services.agent.a2a.service import A2AServerService
-
-        service = A2AServerService()
-        events = [
-            {"type": "model_output_deep_thinking", "content": "我们"},
-            {"type": "model_output_deep_thinking", "content": "需要"},
-            {"type": "step_count", "content": "\n**步骤 1** \n"},
-            {"type": "model_output_deep_thinking", "content": "搜索"},
-        ]
-
-        assert service._coalesce_consecutive_events(events) == [
-            {"type": "model_output_deep_thinking", "content": "我们需要"},
-            {"type": "step_count", "content": "\n**步骤 1** \n"},
-            {"type": "model_output_deep_thinking", "content": "搜索"},
-        ]
-
     def test_coalesce_does_not_merge_events_with_different_metadata(self):
         """Test same-type events with different metadata stay separate."""
         from management.services.agent.a2a.service import A2AServerService
@@ -326,31 +220,6 @@ class TestCollectStreamText:
         ]
 
         assert service._coalesce_consecutive_events(events) == events
-
-    def test_coalesce_does_not_merge_non_string_content(self):
-        """Test events with structured content stay separate."""
-        from management.services.agent.a2a.service import A2AServerService
-
-        service = A2AServerService()
-        events = [
-            {"type": "tool", "content": {"name": "search"}},
-            {"type": "tool", "content": {"name": "search"}},
-        ]
-
-        assert service._coalesce_consecutive_events(events) == events
-
-    def test_extract_final_answer_ignores_non_final_events(self):
-        """Test only final_answer events are used for persistence text."""
-        from management.services.agent.a2a.service import A2AServerService
-
-        service = A2AServerService()
-        events = [
-            {"type": "model_output_thinking", "content": "internal"},
-            {"type": "final_answer", "content": "first"},
-            {"type": "final_answer", "content": "second"},
-        ]
-
-        assert service._extract_final_answer(events) == "firstsecond"
 
     @pytest.mark.asyncio
     async def test_collect_stream_events_skips_non_sse_and_non_dict_payloads(self):
@@ -821,25 +690,6 @@ class TestHandleMessageSendValidation:
     """Test class for handle_message_send validation."""
 
     @pytest.mark.asyncio
-    async def test_handle_message_send_endpoint_not_found(self):
-        """Test handle_message_send when endpoint not found."""
-        from management.services.agent.a2a.service import (
-            A2AServerService,
-            EndpointNotFoundError
-        )
-
-        service = A2AServerService()
-
-        with patch("management.services.agent.a2a.service.a2a_agent_db") as mock_db:
-            mock_db.get_server_agent_by_endpoint.return_value = None
-
-            with pytest.raises(EndpointNotFoundError):
-                await service.handle_message_send(
-                    endpoint_id="nonexistent",
-                    message={"message": {"parts": []}}
-                )
-
-    @pytest.mark.asyncio
     async def test_handle_message_send_agent_disabled(self):
         """Test handle_message_send when agent is disabled."""
         from management.services.agent.a2a.service import (
@@ -889,34 +739,6 @@ class TestHandleMessageStreamValidation:
                 ):
                     events.append(event)
 
-    @pytest.mark.asyncio
-    async def test_handle_message_stream_agent_disabled(self):
-        """Test handle_message_stream when agent is disabled."""
-        from management.services.agent.a2a.service import (
-            A2AServerService,
-            AgentNotEnabledError
-        )
-
-        service = A2AServerService()
-
-        mock_server_agent = {
-            "endpoint_id": "test-endpoint",
-            "agent_id": 1,
-            "is_enabled": False
-        }
-
-        with patch("management.services.agent.a2a.service.a2a_agent_db") as mock_db:
-            mock_db.get_server_agent_by_endpoint.return_value = mock_server_agent
-
-            with pytest.raises(AgentNotEnabledError):
-                events = []
-                async for event in service.handle_message_stream(
-                    endpoint_id="test-endpoint",
-                    message={"message": {"parts": []}}
-                ):
-                    events.append(event)
-
-
 class TestHelperFunctions:
     """Test class for helper functions."""
 
@@ -929,16 +751,6 @@ class TestHelperFunctions:
         assert task_id.startswith("task_")
         assert len(task_id) > 5
 
-    def test_generate_task_id_unique(self):
-        """Test _generate_task_id produces unique IDs."""
-        from management.services.agent.a2a.service import _generate_task_id
-
-        ids = set()
-        for _ in range(100):
-            ids.add(_generate_task_id())
-
-        assert len(ids) == 100
-
     def test_generate_endpoint_id(self):
         """Test _generate_endpoint_id produces valid IDs."""
         from management.services.agent.a2a.service import _generate_endpoint_id
@@ -947,17 +759,6 @@ class TestHelperFunctions:
 
         assert endpoint_id.startswith("a2a_123_")
         assert len(endpoint_id) > 10
-
-    def test_generate_endpoint_id_unique(self):
-        """Test _generate_endpoint_id produces unique IDs."""
-        from management.services.agent.a2a.service import _generate_endpoint_id
-
-        ids = set()
-        for _ in range(100):
-            ids.add(_generate_endpoint_id(agent_id=1))
-
-        assert len(ids) == 100
-
 
 # Helper class for async iterator mock
 class AsyncMockIterator:

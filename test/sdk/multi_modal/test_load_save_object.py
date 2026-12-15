@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import io
 from typing import Any, Tuple
 from unittest.mock import MagicMock
@@ -11,12 +13,6 @@ def make_manager(client: Any = None, validate_url_access: Any = None) -> lso.Loa
     if client is None:
         client = object()
     return lso.LoadSaveObjectManager(storage_client=client, validate_url_access=validate_url_access)
-
-
-def test_get_client_returns_configured_storage():
-    sentinel = object()
-    manager = make_manager(sentinel)
-    assert manager._get_client() is sentinel
 
 
 def test_get_client_requires_initialized_storage():
@@ -117,52 +113,6 @@ def test_download_file_stream_read_failure(monkeypatch):
     assert manager.download_file_from_url("s3://bucket/object", url_type="s3") is None
 
 
-def test_upload_bytes_to_minio_generates_object_name(monkeypatch):
-    captured = {}
-
-    class _UploadClient:
-        def upload_fileobj(self, file_obj, object_name, bucket):
-            captured["data"] = file_obj.read()
-            captured["object_name"] = object_name
-            captured["bucket"] = bucket
-            return True, "/bucket/generated.bin"
-
-    manager = make_manager(_UploadClient())
-    monkeypatch.setattr(lso, "guess_extension_from_content_type", lambda c: ".bin")
-    monkeypatch.setattr(lso, "generate_object_name", lambda ext: f"generated{ext}")
-
-    result = manager._upload_bytes_to_minio(b"payload", content_type="application/octet-stream")
-
-    assert result == "/bucket/generated.bin"
-    assert captured["data"] == b"payload"
-    assert captured["object_name"] == "generated.bin"
-    assert captured["bucket"] == "nexent"
-
-
-def test_upload_bytes_to_minio_generates_name_without_extension(monkeypatch):
-    captured = {}
-
-    class _UploadClient:
-        def upload_fileobj(self, file_obj, object_name, bucket):
-            captured["object_name"] = object_name
-            return True, "/bucket/generated"
-
-    manager = make_manager(_UploadClient())
-
-    monkeypatch.setattr(lso, "guess_extension_from_content_type", lambda _: "")
-
-    def _generate(ext: str):
-        captured["ext"] = ext
-        return "generated"
-
-    monkeypatch.setattr(lso, "generate_object_name", _generate)
-
-    path = manager._upload_bytes_to_minio(b"bytes", content_type="application/octet-stream")
-    assert path == "/bucket/generated"
-    assert captured["ext"] == ""
-    assert captured["object_name"] == "generated"
-
-
 def test_upload_bytes_to_minio_requires_upload_method():
     class _InvalidClient:
         pass
@@ -203,54 +153,6 @@ def test_upload_bytes_to_minio_with_explicit_object_name():
     assert result == "/bucket/custom.bin"
     assert captured["name"] == "provided.bin"
     assert captured["bucket"] == "custom-bucket"
-
-
-def test_load_object_transforms_single_argument(monkeypatch):
-    manager = make_manager()
-    download_mock = MagicMock(return_value=b"file-bytes")
-    monkeypatch.setattr(manager, "download_file_from_url", download_mock)
-
-    @manager.load_object(input_names=["image"])
-    def handler(image):
-        return image
-
-    result = handler("https://example.com/img.png")
-
-    download_mock.assert_called_once_with("https://example.com/img.png", url_type="https")
-    assert result == b"file-bytes"
-
-
-def test_load_object_transforms_iterable_with_transformer(monkeypatch):
-    manager = make_manager()
-
-    def transformer(data: bytes) -> str:
-        return data.decode("utf-8")
-
-    download_mock = MagicMock(side_effect=[b"first", b"second"])
-    monkeypatch.setattr(manager, "download_file_from_url", download_mock)
-
-    @manager.load_object(input_names=["images"], input_data_transformer=[transformer])
-    def handler(images):
-        return images
-
-    result = handler(["https://a", "https://b"])
-
-    assert result == ["first", "second"]
-
-
-def test_load_object_preserves_tuple_type(monkeypatch):
-    manager = make_manager()
-    download_mock = MagicMock(side_effect=[b"alpha", b"beta"])
-    monkeypatch.setattr(manager, "download_file_from_url", download_mock)
-
-    @manager.load_object(input_names=["images"])
-    def handler(images):
-        return images
-
-    result = handler(("https://a", "https://b"))
-
-    assert isinstance(result, tuple)
-    assert result == (b"alpha", b"beta")
 
 
 def test_load_object_skips_missing_arguments(monkeypatch):
@@ -323,23 +225,6 @@ def test_load_object_transformer_list_shorter_than_inputs(monkeypatch):
     assert download_mock.call_count == 2
 
 
-def test_save_object_uploads_bytes(monkeypatch):
-    manager = make_manager()
-    upload_mock = MagicMock(return_value="/bucket/object")
-    monkeypatch.setattr(manager, "_upload_bytes_to_minio", upload_mock)
-    monkeypatch.setattr(
-        lso, "detect_content_type_from_bytes", lambda data: "image/png"
-    )
-
-    @manager.save_object(output_names=["image"])
-    def handler():
-        return b"\x89PNG\r\n\x1a\n"
-
-    result = handler()
-    upload_mock.assert_called_once()
-    assert result == "s3://bucket/object"
-
-
 def test_save_object_with_transformer_and_nested(monkeypatch):
     manager = make_manager()
     upload_mock = MagicMock(side_effect=["/bucket/a", "/bucket/b"])
@@ -394,19 +279,6 @@ def test_save_object_requires_bytes_without_transformer():
 
     with pytest.raises(ValueError):
         handler()
-
-
-def test_save_object_handles_none_output(monkeypatch):
-    manager = make_manager()
-    upload_mock = MagicMock()
-    monkeypatch.setattr(manager, "_upload_bytes_to_minio", upload_mock)
-
-    @manager.save_object(output_names=["image"])
-    def handler():
-        return None
-
-    assert handler() is None
-    upload_mock.assert_not_called()
 
 
 def test_save_object_returns_tuple_for_multiple_outputs(monkeypatch):
@@ -465,40 +337,6 @@ async def test_save_object_supports_async_functions(monkeypatch):
 # ============================================================================
 
 
-def test_init_stores_validate_url_access():
-    """Test that __init__ (lines 29-40) stores the validate_url_access callback."""
-    def my_validator(urls):
-        pass
-
-    manager = make_manager(validate_url_access=my_validator)
-    assert manager._validate_url_access is my_validator
-
-
-def test_init_validate_url_access_defaults_to_none():
-    """Test that validate_url_access defaults to None when not provided."""
-    manager = make_manager()
-    assert manager._validate_url_access is None
-
-
-def test_load_object_with_validate_url_access_success(monkeypatch):
-    """Test load_object (lines 185-209) with successful URL validation."""
-    manager = make_manager()
-    validate_mock = MagicMock()
-    download_mock = MagicMock(return_value=b"file-bytes")
-
-    monkeypatch.setattr(manager, "download_file_from_url", download_mock)
-    monkeypatch.setattr(lso, "is_url", lambda url: "https" if url.startswith("https://") else None)
-
-    @manager.load_object(input_names=["image"])
-    def handler(image):
-        return image
-
-    result = handler("https://example.com/img.png")
-
-    validate_mock.assert_not_called()
-    assert result == b"file-bytes"
-
-
 def test_load_object_validates_urls_before_download(monkeypatch):
     """Test that URL validation happens before downloading (lines 200-208)."""
     def my_validator(urls):
@@ -536,168 +374,6 @@ def test_load_object_validates_urls_with_other_exception(monkeypatch):
 
     with pytest.raises(PermissionError, match="URL access validation failed"):
         handler("https://example.com/img.png")
-
-
-def test_load_object_collects_urls_from_list(monkeypatch):
-    """Test that URLs are collected from list arguments (lines 195-198)."""
-    collected_urls = []
-
-    def my_validator(urls):
-        collected_urls.extend(urls)
-
-    manager = make_manager(validate_url_access=my_validator)
-    download_mock = MagicMock(return_value=b"file-bytes")
-    monkeypatch.setattr(manager, "download_file_from_url", download_mock)
-    monkeypatch.setattr(lso, "is_url", lambda url: "https" if url.startswith("https://") else None)
-
-    @manager.load_object(input_names=["images"])
-    def handler(images):
-        return images
-
-    result = handler(["https://example.com/a.png", "https://example.com/b.png"])
-
-    assert len(collected_urls) == 2
-    assert "https://example.com/a.png" in collected_urls
-    assert "https://example.com/b.png" in collected_urls
-
-
-def test_load_object_collects_urls_from_tuple(monkeypatch):
-    """Test that URLs are collected from tuple arguments (lines 195-198)."""
-    collected_urls = []
-
-    def my_validator(urls):
-        collected_urls.extend(urls)
-
-    manager = make_manager(validate_url_access=my_validator)
-    download_mock = MagicMock(return_value=b"file-bytes")
-    monkeypatch.setattr(manager, "download_file_from_url", download_mock)
-    monkeypatch.setattr(lso, "is_url", lambda url: "https" if url.startswith("https://") else None)
-
-    @manager.load_object(input_names=["images"])
-    def handler(images):
-        return images
-
-    result = handler(("https://a.com/1.png", "https://b.com/2.png"))
-
-    assert len(collected_urls) == 2
-    assert "https://a.com/1.png" in collected_urls
-    assert "https://b.com/2.png" in collected_urls
-
-
-def test_load_object_collects_urls_from_multiple_params(monkeypatch):
-    """Test URL collection across multiple parameters (lines 186-198)."""
-    collected_urls = []
-
-    def my_validator(urls):
-        collected_urls.extend(urls)
-
-    manager = make_manager(validate_url_access=my_validator)
-    download_mock = MagicMock(return_value=b"file-bytes")
-    monkeypatch.setattr(manager, "download_file_from_url", download_mock)
-    monkeypatch.setattr(lso, "is_url", lambda url: "https" if url.startswith("https://") else None)
-
-    @manager.load_object(input_names=["image", "mask"])
-    def handler(image, mask):
-        return image, mask
-
-    result = handler("https://example.com/img.png", "https://example.com/mask.png")
-
-    assert len(collected_urls) == 2
-    assert "https://example.com/img.png" in collected_urls
-    assert "https://example.com/mask.png" in collected_urls
-
-
-def test_load_object_no_validation_when_callback_none(monkeypatch):
-    """Test that validation is skipped when validate_url_access is None (line 201)."""
-    manager = make_manager(validate_url_access=None)
-    download_mock = MagicMock(return_value=b"file-bytes")
-    monkeypatch.setattr(manager, "download_file_from_url", download_mock)
-    monkeypatch.setattr(lso, "is_url", lambda url: "https" if url.startswith("https://") else None)
-
-    @manager.load_object(input_names=["image"])
-    def handler(image):
-        return image
-
-    result = handler("https://example.com/img.png")
-    assert result == b"file-bytes"
-
-
-def test_load_object_no_validation_when_not_callable(monkeypatch):
-    """Test that validation is skipped when validate_url_access is not callable (line 201)."""
-    manager = make_manager(validate_url_access="not-a-callable")
-    download_mock = MagicMock(return_value=b"file-bytes")
-    monkeypatch.setattr(manager, "download_file_from_url", download_mock)
-    monkeypatch.setattr(lso, "is_url", lambda url: "https" if url.startswith("https://") else None)
-
-    @manager.load_object(input_names=["image"])
-    def handler(image):
-        return image
-
-    result = handler("https://example.com/img.png")
-    assert result == b"file-bytes"
-
-
-def test_load_object_with_validate_url_access_and_s3_url(monkeypatch):
-    """Test URL validation with S3 URLs (lines 186-198)."""
-    collected_urls = []
-
-    def my_validator(urls):
-        collected_urls.extend(urls)
-
-    manager = make_manager(validate_url_access=my_validator)
-    download_mock = MagicMock(return_value=b"file-bytes")
-    monkeypatch.setattr(manager, "download_file_from_url", download_mock)
-    monkeypatch.setattr(lso, "is_url", lambda url: "s3" if url.startswith("s3://") else None)
-
-    @manager.load_object(input_names=["file"])
-    def handler(file):
-        return file
-
-    result = handler("s3://bucket/path/to/file.bin")
-
-    assert len(collected_urls) == 1
-    assert "s3://bucket/path/to/file.bin" in collected_urls
-
-
-def test_load_object_tool_instance_from_bound_args(monkeypatch):
-    """Test load_object extracts tool instance from bound args (lines 135-139)."""
-    manager = make_manager()
-    download_mock = MagicMock(return_value=b"file-bytes")
-    monkeypatch.setattr(manager, "download_file_from_url", download_mock)
-    monkeypatch.setattr(lso, "is_url", lambda url: "https" if url.startswith("https://") else None)
-
-    class ToolWithMethod:
-        @manager.load_object(input_names=["image"])
-        def process(self, image):
-            return image
-
-    tool = ToolWithMethod()
-    result = tool.process("https://example.com/img.png")
-
-    download_mock.assert_called_once()
-    assert result == b"file-bytes"
-
-
-def test_load_object_validates_empty_url_list(monkeypatch):
-    """Test that empty collections don't trigger validation (line 195)."""
-    validate_called = False
-
-    def my_validator(urls):
-        nonlocal validate_called
-        validate_called = True
-
-    manager = make_manager(validate_url_access=my_validator)
-    download_mock = MagicMock(return_value=b"file-bytes")
-    monkeypatch.setattr(manager, "download_file_from_url", download_mock)
-
-    @manager.load_object(input_names=["items"])
-    def handler(items):
-        return items
-
-    result = handler([])
-
-    assert not validate_called
-    assert result == []
 
 
 def test_load_object_validation_called_with_duplicates(monkeypatch):

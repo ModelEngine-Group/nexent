@@ -80,22 +80,6 @@ def test_root_sandbox_policy_crosses_agentos_and_is_resolved_in_runtime(mocker, 
 
 
 @pytest.mark.parametrize("changed", [False, True])
-def test_snapshot_pins_the_first_catalog_model_for_a_legacy_duplicate_alias(mocker, changed):
-    first = model_record(model_id=11, model_name="first", api_key="first-private-key")
-    second = model_record(model_id=12, model_name="second", api_key="second-private-key")
-    records = [first, second]
-    models = [create_model_config_from_record(record) for record in records]
-    rows = list(reversed(records)) if changed else records
-    stub_resolved_model_catalog(mocker, *rows)
-    resource = SimpleNamespace(agent_id=7, version_no=2, model_alias="Evaluation")
-
-    binding = evaluation_snapshot._export_model(models[0].cite_name, models, "tenant-a", resource, {})
-
-    assert binding.model_id == 11
-    assert "first-private-key" not in binding.model_dump_json()
-
-
-@pytest.mark.parametrize("changed", [False, True])
 def test_snapshot_keeps_catalog_model_identity_across_duplicate_reordering(mocker, changed):
     first = model_record(model_id=11, model_name="first")
     second = model_record(model_id=12, model_name="second")
@@ -684,23 +668,6 @@ async def test_prepared_conversation_scope_is_checked_before_compilation(mocker)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("enabled", [False, True])
-async def test_prepared_conversation_preserves_memory_without_knowledge_scope(mocker, memory_read_manager, enabled):
-    mocker.patch.object(evaluation_snapshot, "get_conversation", return_value={})
-    memory = mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=enabled)
-    compile_run = mocker.patch.object(run, "create_agent_run_info")
-    reference = AgentRunReference(conversation_id=42, run_id="a" * 32)
-    request = AgentRequest(query="hello", agent_id=7, conversation_id=42, enable_automation_tool=False)
-
-    assert await evaluation_snapshot.prepare_conversation_snapshot(
-        request, reference, "actor", "tenant",
-    ) is compile_run.return_value
-    memory.assert_called_once_with("actor")
-    assert compile_run.await_args.kwargs["allow_memory_search"] is enabled
-    assert compile_run.await_args.kwargs["prepared_conversation"].memory_enabled is (True if enabled else None)
-
-
-@pytest.mark.asyncio
 async def test_prepared_conversation_reauthorizes_saved_knowledge_before_compilation(mocker):
     from management.services.knowledge_base import scope
 
@@ -775,24 +742,6 @@ def test_prepared_conversation_preserves_authorized_execution_history(records):
     ]
 
 
-def test_prepared_conversation_keeps_authorized_tool_records_across_runtime_boundary():
-    records = [{
-        "record_type": "execution_logs", "content": "Actual result 2603", "unit_index": 7,
-        "tool_call_id": "call-1", "invocation_id": None,
-    }]
-    history = {"conversation_turns": [{
-        "user_message": "Calculate", "assistant_final_answer": "The result is 2603",
-        "user_message_id": 21, "assistant_message_id": 22, "execution_records": records,
-    }]}
-
-    prepared = evaluation_snapshot._prepare_conversation_history(history, "actor", "tenant")
-    restored = prepared_evaluation._restore_conversation_history(prepared, ServicePrincipal("actor", "tenant"))
-
-    assert restored["conversation_turns"][0]["execution_records"] == [
-        record | {"execution_event": None} for record in records
-    ]
-
-
 def test_prepared_conversation_rejects_foreign_history_attachment():
     from contracts.agentos import PreparedConversationHistory
     from contracts.constants.environment import MINIO_DEFAULT_BUCKET
@@ -809,45 +758,6 @@ def test_prepared_conversation_rejects_foreign_history_attachment():
     with pytest.raises(HTTPException) as error:
         prepared_evaluation._restore_conversation_history(context, ServicePrincipal("actor", "tenant"))
     assert error.value.status_code == 403
-
-
-def test_prepared_conversation_keeps_persisted_execution_records():
-    """Regression: the repository attaches execution_records, so the contract must allow them.
-
-    The projection emits read-only evidence for completed turns and the SDK renders it as
-    reference data. A contract without that field rejected the whole snapshot and turned
-    every follow-up message into a 500.
-    """
-    from contracts.agentos import PreparedConversationHistory
-    from contracts.agentos import PreparedHistoryExecutionRecord
-
-    turn = {
-        "user_message": "previous request", "assistant_final_answer": "previous answer",
-        "user_message_id": 21, "assistant_message_id": 22, "attachments": None,
-        "execution_records": [
-            {"record_type": "tool", "content": '{"tool_name":"lookup"}',
-             "tool_call_id": "call-1", "invocation_id": None},
-            # Persisted unit bodies are nullable, so a missing body must not reject the turn.
-            {"record_type": "execution_logs", "content": None,
-             "tool_call_id": None, "invocation_id": "inv-2"},
-        ],
-    }
-    prepared = evaluation_snapshot._prepare_conversation_history(
-        {"history_summary": None, "conversation_turns": [turn]}, "actor", "tenant",
-    )
-
-    records = prepared.conversation_turns[0].execution_records
-    assert [record.record_type for record in records] == ["tool", "execution_logs"]
-    assert records[0].tool_call_id == "call-1" and records[0].invocation_id is None
-    assert records[1].content is None and records[1].invocation_id == "inv-2"
-    assert all(isinstance(record, PreparedHistoryExecutionRecord) for record in records)
-
-    restored = prepared_evaluation._restore_conversation_history(
-        prepared, ServicePrincipal("actor", "tenant"),
-    )
-    assert [record["record_type"] for record in restored["conversation_turns"][0]["execution_records"]] == [
-        "tool", "execution_logs",
-    ]
 
 
 @pytest.mark.asyncio

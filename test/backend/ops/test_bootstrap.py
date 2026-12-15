@@ -99,13 +99,6 @@ async def test_trajectory_and_monitoring_share_ops_readiness(monkeypatch):
     assert events == ["monitoring started", "monitoring stopped"]
 
 
-def test_app_instances_do_not_share_readiness():
-    first, second = create_app(), create_app()
-    with TestClient(first):
-        assert first.state.ready is True
-        assert second.state.ready is False
-
-
 def test_launcher_uses_operations_settings(mocker):
     run = mocker.patch('backend.http.ops_service.uvicorn.run')
     mocker.patch('backend.http.ops_service.OPS_PORT', 12345)

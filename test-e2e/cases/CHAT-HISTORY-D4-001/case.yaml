@@ -1,0 +1,52 @@
+schema_version: '1.0'
+stage: D4
+module: CHAT-SIDEBAR
+case:
+  case_id: CHAT-HISTORY-D4-001
+  feature_id: CHAT-SIDEBAR
+  requirement_ids: [CHAT-HISTORY-PAGING-20261211, CHAT-QUESTION-DIRECTORY-20261211]
+  business_rule_ids: [CHAT-SIDEBAR-RULE-015, CHAT-SIDEBAR-RULE-016]
+  title: Read earlier turns above the recent history in both chat surfaces
+  type: E2E
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify actual Agent chat and Workbench request one recent page and prepend earlier pages.
+  preconditions:
+  - A running frontend and an isolated browser with controlled authenticated conversation APIs.
+  test_data:
+    profile: mock
+    history: 105 turns with a deterministic error on the first oldest-page request.
+  steps:
+  - order: 1
+    action: Open a saved conversation in Agent chat and Workbench, scroll through successive history pages, then use the bottom arrow.
+    expected: Each opens with 20 turns, fetches older messages by cursor, and preserves the reading position. The directory follows the active question and reveals its tick without an extra directory or preview request. The arrow returns to the latest message and is hidden at the bottom.
+  - order: 2
+    action: Fail the next older page and retry from the visible control.
+    expected: Existing messages remain visible after the failure, retry uses the same cursor, and the control disappears at the end.
+  expected_results:
+  - Both chat surfaces request an initial bounded page, prepend older pages in chronological order, update the question directory from loaded messages, and can return to the latest message with no additional read.
+  - The reader keeps their place and can retry an older page without losing displayed messages.
+  forbidden_side_effects:
+  - Opening and paging history do not send a message or mutate stored history.
+  actor: Authenticated user
+  journey: [Open saved history, Scroll up, Retry earlier page]
+  final_business_result:
+  - Earlier messages are readable in the original conversation.
+  failure_evidence: [Playwright trace and history request log]
+  cleanup: [Dispose browser context and mocked routes.]
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  acceptance:
+  - id: AC-01
+    description: Both chat routes prepend by cursor, keep the current tick in view, and use the bottom arrow to return to the newest turn without changing the request count.
+    steps: [1]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: A failed older read is retryable and stops at the end.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]

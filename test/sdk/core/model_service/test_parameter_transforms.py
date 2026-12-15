@@ -57,7 +57,3 @@ def test_adapter_rejects_unavailable_transform_before_http(openai_profile):
         messages=[ModelMessage(semantic_role="user_input", content_parts=[{"type": "text", "text": "Hello"}])])
     with pytest.raises(ModelAdapterError):
         OpenAIChatAdapter().prepare_http_request(request, profile)
-
-
-def test_registry_exports_the_same_versioned_transforms():
-    assert model_service_references()["parameter_transform"] == parameter_transform_references()

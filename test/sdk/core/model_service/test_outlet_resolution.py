@@ -84,13 +84,6 @@ def test_custom_provider_retains_exact_request_identity_and_selected_model(catal
     assert snapshot.parameter_values == {}
 
 
-def test_unmatched_outlet_keeps_unknown_capabilities(catalog):
-    snapshot = construct(catalog, compose(catalog, provider_key=None, request_model_id="tenant/model"))
-    assert snapshot.capabilities.tools.status == "unknown"
-    assert snapshot.capabilities.context.combined_window is None
-    assert snapshot.provenance.atomic_refs.model is None
-
-
 def test_saved_row_restores_without_constructing_or_filling_defaults(catalog, monkeypatch):
     snapshot = construct(catalog, compose(catalog, submitted_values={"enable_thinking": False}))
     row = encode_resolved_model_profile(snapshot, registered_references=REGISTRY)

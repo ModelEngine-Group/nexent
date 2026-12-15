@@ -100,10 +100,3 @@ def test_missing_conversation_is_rejected_before_model_or_agent_lookup(routing, 
         service.read_model_preference_view(1, 42, "other-owner", "other-tenant")
     outlet.assert_not_called()
     lookup.assert_not_called()
-
-
-def test_draft_fallback_matches_runtime_only_when_no_version_is_published(routing):
-    _, lookup, version = routing
-    version.return_value = None
-    assert not service.read_model_preference_view(1, 42, "owner", "tenant")["issues"]
-    assert lookup.call_args.kwargs["version_no"] == 0

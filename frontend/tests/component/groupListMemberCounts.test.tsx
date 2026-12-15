@@ -102,9 +102,16 @@ describe("member counts in the group header", () => {
     // the header names both scopes so its numbers can be matched to it.
     expect(
       await screen.findByText(
-        translation("tenantResources.groups.subtreeMembersLabel", { count: 3 })
+        "tenantResources.groups.subtreeMembersLabelPrefix"
       )
     ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          translation("tenantResources.groups.memberCount", { count: 3 })
+        )
+      ).toBeInTheDocument()
+    );
     expect(
       screen.getByText(
         translation("tenantResources.groups.memberCount", { count: 2 })
@@ -130,26 +137,20 @@ describe("member counts in the group header", () => {
     );
     // Its subtree is the group itself, so the direct count is the total.
     expect(
-      screen.queryByText(/tenantResources\.groups\.subtreeMembersLabel/)
+      screen.queryByText("tenantResources.groups.subtreeMembersLabelPrefix")
     ).toBeNull();
   });
 
   it("never shows the count of the previously selected group", async () => {
     renderGroups();
-    await screen.findByText(
-      translation("tenantResources.groups.subtreeMembersLabel", { count: 3 })
-    );
+    await screen.findByText("tenantResources.groups.subtreeMembersLabelPrefix");
     // The child has no child groups of its own: its number must not be the
     // parent's once the selection moves on.
     fireEvent.click(screen.getAllByText("平台组")[0]);
 
     await waitFor(() =>
       expect(
-        screen.queryByText(
-          translation("tenantResources.groups.subtreeMembersLabel", {
-            count: 3,
-          })
-        )
+        screen.queryByText("tenantResources.groups.subtreeMembersLabelPrefix")
       ).toBeNull()
     );
   });

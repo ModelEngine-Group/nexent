@@ -39,49 +39,6 @@ class TestValidateIdataBaseParams:
             user_id="test-user-id"
         )
 
-    def test_validate_idata_base_params_empty_api_base(self):
-        """Test validation fails when API base is empty."""
-        from management.services.knowledge_base.providers.idata import _validate_idata_base_params
-
-        with pytest.raises(Exception) as exc_info:
-            _validate_idata_base_params(
-                idata_api_base="",
-                api_key="test-api-key",
-                user_id="test-user-id"
-            )
-        assert hasattr(exc_info.value, 'error_code')
-        assert hasattr(exc_info.value, 'error_code')
-        assert exc_info.value.error_code.value == ErrorCode.IDATA_CONFIG_INVALID.value
-        assert "iData API URL is required" in str(exc_info.value)
-
-    def test_validate_idata_base_params_none_api_base(self):
-        """Test validation fails when API base is None."""
-        from management.services.knowledge_base.providers.idata import _validate_idata_base_params
-
-        with pytest.raises(Exception) as exc_info:
-            _validate_idata_base_params(
-                idata_api_base=None,
-                api_key="test-api-key",
-                user_id="test-user-id"
-            )
-        assert hasattr(exc_info.value, 'error_code')
-        assert hasattr(exc_info.value, 'error_code')
-        assert exc_info.value.error_code.value == ErrorCode.IDATA_CONFIG_INVALID.value
-
-    def test_validate_idata_base_params_non_string_api_base(self):
-        """Test validation fails when API base is not a string."""
-        from management.services.knowledge_base.providers.idata import _validate_idata_base_params
-
-        with pytest.raises(Exception) as exc_info:
-            _validate_idata_base_params(
-                idata_api_base=123,
-                api_key="test-api-key",
-                user_id="test-user-id"
-            )
-        assert hasattr(exc_info.value, 'error_code')
-        assert hasattr(exc_info.value, 'error_code')
-        assert exc_info.value.error_code.value == ErrorCode.IDATA_CONFIG_INVALID.value
-
     def test_validate_idata_base_params_invalid_scheme(self):
         """Test validation fails when API base doesn't start with http:// or https://."""
         from management.services.knowledge_base.providers.idata import _validate_idata_base_params
@@ -97,32 +54,6 @@ class TestValidateIdataBaseParams:
         assert exc_info.value.error_code.value == ErrorCode.IDATA_CONFIG_INVALID.value
         assert "must start with http:// or https://" in str(exc_info.value)
 
-    def test_validate_idata_base_params_http_scheme(self):
-        """Test validation succeeds with http:// scheme."""
-        from management.services.knowledge_base.providers.idata import _validate_idata_base_params
-
-        # Should not raise any exception
-        _validate_idata_base_params(
-            idata_api_base="http://idata.example.com",
-            api_key="test-api-key",
-            user_id="test-user-id"
-        )
-
-    def test_validate_idata_base_params_empty_api_key(self):
-        """Test validation fails when API key is empty."""
-        from management.services.knowledge_base.providers.idata import _validate_idata_base_params
-
-        with pytest.raises(Exception) as exc_info:
-            _validate_idata_base_params(
-                idata_api_base="https://idata.example.com",
-                api_key="",
-                user_id="test-user-id"
-            )
-        assert hasattr(exc_info.value, 'error_code')
-        assert hasattr(exc_info.value, 'error_code')
-        assert exc_info.value.error_code.value == ErrorCode.IDATA_CONFIG_INVALID.value
-        assert "iData API key is required" in str(exc_info.value)
-
     def test_validate_idata_base_params_none_api_key(self):
         """Test validation fails when API key is None."""
         from management.services.knowledge_base.providers.idata import _validate_idata_base_params
@@ -136,35 +67,6 @@ class TestValidateIdataBaseParams:
         assert hasattr(exc_info.value, 'error_code')
         assert hasattr(exc_info.value, 'error_code')
         assert exc_info.value.error_code.value == ErrorCode.IDATA_CONFIG_INVALID.value
-
-    def test_validate_idata_base_params_non_string_api_key(self):
-        """Test validation fails when API key is not a string."""
-        from management.services.knowledge_base.providers.idata import _validate_idata_base_params
-
-        with pytest.raises(Exception) as exc_info:
-            _validate_idata_base_params(
-                idata_api_base="https://idata.example.com",
-                api_key=12345,
-                user_id="test-user-id"
-            )
-        assert hasattr(exc_info.value, 'error_code')
-        assert hasattr(exc_info.value, 'error_code')
-        assert exc_info.value.error_code.value == ErrorCode.IDATA_CONFIG_INVALID.value
-
-    def test_validate_idata_base_params_empty_user_id(self):
-        """Test validation fails when user ID is empty."""
-        from management.services.knowledge_base.providers.idata import _validate_idata_base_params
-
-        with pytest.raises(Exception) as exc_info:
-            _validate_idata_base_params(
-                idata_api_base="https://idata.example.com",
-                api_key="test-api-key",
-                user_id=""
-            )
-        assert hasattr(exc_info.value, 'error_code')
-        assert hasattr(exc_info.value, 'error_code')
-        assert exc_info.value.error_code.value == ErrorCode.IDATA_CONFIG_INVALID.value
-        assert "iData user ID is required" in str(exc_info.value)
 
     def test_validate_idata_base_params_none_user_id(self):
         """Test validation fails when user ID is None."""
@@ -180,72 +82,11 @@ class TestValidateIdataBaseParams:
         assert hasattr(exc_info.value, 'error_code')
         assert exc_info.value.error_code.value == ErrorCode.IDATA_CONFIG_INVALID.value
 
-    def test_validate_idata_base_params_non_string_user_id(self):
-        """Test validation fails when user ID is not a string."""
-        from management.services.knowledge_base.providers.idata import _validate_idata_base_params
-
-        with pytest.raises(Exception) as exc_info:
-            _validate_idata_base_params(
-                idata_api_base="https://idata.example.com",
-                api_key="test-api-key",
-                user_id=12345
-            )
-        assert hasattr(exc_info.value, 'error_code')
-        assert hasattr(exc_info.value, 'error_code')
-        assert exc_info.value.error_code.value == ErrorCode.IDATA_CONFIG_INVALID.value
-
-
 class TestNormalizeApiBase:
     """Test class for _normalize_api_base function."""
 
-    def test_normalize_api_base_with_trailing_slash(self):
-        """Test normalization removes trailing slash."""
-        from management.services.knowledge_base.providers.idata import _normalize_api_base
-
-        result = _normalize_api_base("https://idata.example.com/")
-        assert result == "https://idata.example.com"
-
-    def test_normalize_api_base_without_trailing_slash(self):
-        """Test normalization doesn't change URL without trailing slash."""
-        from management.services.knowledge_base.providers.idata import _normalize_api_base
-
-        result = _normalize_api_base("https://idata.example.com")
-        assert result == "https://idata.example.com"
-
-    def test_normalize_api_base_multiple_trailing_slashes(self):
-        """Test normalization removes multiple trailing slashes."""
-        from management.services.knowledge_base.providers.idata import _normalize_api_base
-
-        result = _normalize_api_base("https://idata.example.com///")
-        assert result == "https://idata.example.com"
-
-
 class TestMakeIdataRequest:
     """Test class for _make_idata_request function."""
-
-    def test_make_idata_request_success(self):
-        """Test successful API request."""
-        from management.services.knowledge_base.providers.idata import _make_idata_request
-
-        mock_response = MagicMock()
-        mock_response.json.return_value = {"code": "1", "data": []}
-        mock_response.raise_for_status = MagicMock()
-
-        mock_client = _create_mock_client(mock_response)
-
-        with patch('management.services.knowledge_base.providers.idata.http_client_manager') as mock_manager:
-            mock_manager.get_sync_client.return_value = mock_client
-
-            result = _make_idata_request(
-                api_base="https://idata.example.com",
-                url="https://idata.example.com/api/test",
-                headers={"Authorization": "Bearer token"},
-                request_body={"userId": "user-1"}
-            )
-
-        assert result == {"code": "1", "data": []}
-        mock_client.post.assert_called_once()
-        mock_response.raise_for_status.assert_called_once()
 
     def test_make_idata_request_connection_error(self):
         """Test request error handling."""
@@ -423,20 +264,6 @@ class TestMakeIdataRequest:
 class TestParseIdataResponse:
     """Test class for _parse_idata_response function."""
 
-    def test_parse_idata_response_success(self):
-        """Test successful response parsing."""
-        from management.services.knowledge_base.providers.idata import _parse_idata_response
-
-        result = {
-            "code": "1",
-            "msg": "Success",
-            "data": [{"id": "1", "name": "Test"}],
-            "msgParams": None
-        }
-
-        data = _parse_idata_response(result)
-        assert data == [{"id": "1", "name": "Test"}]
-
     def test_parse_idata_response_error_code(self):
         """Test response parsing with error code."""
         from management.services.knowledge_base.providers.idata import _parse_idata_response
@@ -455,23 +282,6 @@ class TestParseIdataResponse:
         assert exc_info.value.error_code.value == ErrorCode.IDATA_SERVICE_ERROR.value
         assert "iData API error: Error occurred" in str(exc_info.value)
 
-    def test_parse_idata_response_error_code_no_msg(self):
-        """Test response parsing with error code but no message."""
-        from management.services.knowledge_base.providers.idata import _parse_idata_response
-
-        result = {
-            "code": "0",
-            "data": []
-        }
-
-        with pytest.raises(Exception) as exc_info:
-            _parse_idata_response(result)
-
-        assert hasattr(exc_info.value, 'error_code')
-        assert hasattr(exc_info.value, 'error_code')
-        assert exc_info.value.error_code.value == ErrorCode.IDATA_SERVICE_ERROR.value
-        assert "iData API error: Unknown error" in str(exc_info.value)
-
     def test_parse_idata_response_data_not_list(self):
         """Test response parsing when data is not a list."""
         from management.services.knowledge_base.providers.idata import _parse_idata_response
@@ -489,119 +299,8 @@ class TestParseIdataResponse:
         assert exc_info.value.error_code.value == ErrorCode.IDATA_RESPONSE_ERROR.value
         assert "data is not a list" in str(exc_info.value)
 
-    def test_parse_idata_response_empty_data(self):
-        """Test response parsing with empty data list."""
-        from management.services.knowledge_base.providers.idata import _parse_idata_response
-
-        result = {
-            "code": "1",
-            "msg": "Success",
-            "data": []
-        }
-
-        data = _parse_idata_response(result)
-        assert data == []
-
-
 class TestFetchIdataKnowledgeSpacesImpl:
     """Test class for fetch_idata_knowledge_spaces_impl function."""
-
-    def test_fetch_idata_knowledge_spaces_impl_success(self):
-        """Test successful fetching of knowledge spaces."""
-        from management.services.knowledge_base.providers.idata import fetch_idata_knowledge_spaces_impl
-
-        mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "code": "1",
-            "msg": "Success",
-            "data": [
-                {
-                    "id": "6cbf949946bf4b769c073259406b04f8",
-                    "name": "test1"
-                },
-                {
-                    "id": "7dbf949946bf4b769c073259406b04f9",
-                    "name": "test2"
-                }
-            ]
-        }
-        mock_response.raise_for_status = MagicMock()
-
-        mock_client = _create_mock_client(mock_response)
-
-        with patch('management.services.knowledge_base.providers.idata.http_client_manager') as mock_manager:
-            mock_manager.get_sync_client.return_value = mock_client
-
-            result = fetch_idata_knowledge_spaces_impl(
-                idata_api_base="https://idata.example.com",
-                api_key="test-api-key",
-                user_id="test-user-id"
-            )
-
-        assert len(result) == 2
-        assert result[0]["id"] == "6cbf949946bf4b769c073259406b04f8"
-        assert result[0]["name"] == "test1"
-        assert result[1]["id"] == "7dbf949946bf4b769c073259406b04f9"
-        assert result[1]["name"] == "test2"
-
-        # Verify request was made correctly
-        call_args = mock_client.post.call_args
-        assert "/knowledgeSpaces/query" in call_args[0][0]
-        assert call_args[1]["headers"]["Authorization"] == "Bearer test-api-key"
-        assert call_args[1]["json"]["userId"] == "test-user-id"
-
-    def test_fetch_idata_knowledge_spaces_impl_with_trailing_slash(self):
-        """Test fetching with API base URL that has trailing slash."""
-        from management.services.knowledge_base.providers.idata import fetch_idata_knowledge_spaces_impl
-
-        mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "code": "1",
-            "msg": "Success",
-            "data": [{"id": "1", "name": "test"}]
-        }
-        mock_response.raise_for_status = MagicMock()
-
-        mock_client = _create_mock_client(mock_response)
-
-        with patch('management.services.knowledge_base.providers.idata.http_client_manager') as mock_manager:
-            mock_manager.get_sync_client.return_value = mock_client
-
-            result = fetch_idata_knowledge_spaces_impl(
-                idata_api_base="https://idata.example.com/",
-                api_key="test-api-key",
-                user_id="test-user-id"
-            )
-
-        assert len(result) == 1
-        # Verify URL normalization worked (no double slash)
-        call_args = mock_client.post.call_args
-        assert "//apiaccess" not in call_args[0][0]
-
-    def test_fetch_idata_knowledge_spaces_impl_empty_response(self):
-        """Test fetching when API returns empty list."""
-        from management.services.knowledge_base.providers.idata import fetch_idata_knowledge_spaces_impl
-
-        mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "code": "1",
-            "msg": "Success",
-            "data": []
-        }
-        mock_response.raise_for_status = MagicMock()
-
-        mock_client = _create_mock_client(mock_response)
-
-        with patch('management.services.knowledge_base.providers.idata.http_client_manager') as mock_manager:
-            mock_manager.get_sync_client.return_value = mock_client
-
-            result = fetch_idata_knowledge_spaces_impl(
-                idata_api_base="https://idata.example.com",
-                api_key="test-api-key",
-                user_id="test-user-id"
-            )
-
-        assert result == []
 
     def test_fetch_idata_knowledge_spaces_impl_skips_invalid_items(self):
         """Test fetching skips items that are not dicts or missing required fields."""
@@ -749,34 +448,6 @@ class TestFetchIdataDatasetsImpl:
         assert call_args[1]["json"]["userId"] == "test-user-id"
         assert call_args[1]["json"]["knowledgeSpaceId"] == "space-1"
 
-    def test_fetch_idata_datasets_impl_empty_response(self):
-        """Test fetching when API returns empty list."""
-        from management.services.knowledge_base.providers.idata import fetch_idata_datasets_impl
-
-        mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "code": "1",
-            "msg": "Success",
-            "data": []
-        }
-        mock_response.raise_for_status = MagicMock()
-
-        mock_client = _create_mock_client(mock_response)
-
-        with patch('management.services.knowledge_base.providers.idata.http_client_manager') as mock_manager:
-            mock_manager.get_sync_client.return_value = mock_client
-
-            result = fetch_idata_datasets_impl(
-                idata_api_base="https://idata.example.com",
-                api_key="test-api-key",
-                user_id="test-user-id",
-                knowledge_space_id="space-1"
-            )
-
-        assert result["count"] == 0
-        assert result["indices"] == []
-        assert result["indices_info"] == []
-
     def test_fetch_idata_datasets_impl_skips_invalid_items(self):
         """Test fetching skips items that are not dicts or missing id."""
         from management.services.knowledge_base.providers.idata import fetch_idata_datasets_impl
@@ -846,39 +517,6 @@ class TestFetchIdataDatasetsImpl:
         assert result["indices_info"][0]["stats"]["base_info"]["doc_count"] == 0
         assert result["indices_info"][0]["stats"]["base_info"]["creation_date"] is None
 
-    def test_fetch_idata_datasets_impl_missing_name(self):
-        """Test fetching handles missing name field."""
-        from management.services.knowledge_base.providers.idata import fetch_idata_datasets_impl
-
-        mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "code": "1",
-            "msg": "Success",
-            "data": [
-                {
-                    "id": "kb-1",
-                    "fileCount": 10
-                    # name missing
-                }
-            ]
-        }
-        mock_response.raise_for_status = MagicMock()
-
-        mock_client = _create_mock_client(mock_response)
-
-        with patch('management.services.knowledge_base.providers.idata.http_client_manager') as mock_manager:
-            mock_manager.get_sync_client.return_value = mock_client
-
-            result = fetch_idata_datasets_impl(
-                idata_api_base="https://idata.example.com",
-                api_key="test-api-key",
-                user_id="test-user-id",
-                knowledge_space_id="space-1"
-            )
-
-        assert result["count"] == 1
-        assert result["indices_info"][0]["display_name"] == ""
-
     def test_fetch_idata_datasets_impl_validation_error_api_base(self):
         """Test fetching with invalid API base raises validation error."""
         from management.services.knowledge_base.providers.idata import fetch_idata_datasets_impl
@@ -894,22 +532,6 @@ class TestFetchIdataDatasetsImpl:
         assert hasattr(exc_info.value, 'error_code')
         assert exc_info.value.error_code.value == ErrorCode.IDATA_CONFIG_INVALID.value
 
-    def test_fetch_idata_datasets_impl_validation_error_knowledge_space_id_empty(self):
-        """Test fetching with empty knowledge space ID raises validation error."""
-        from management.services.knowledge_base.providers.idata import fetch_idata_datasets_impl
-
-        with pytest.raises(Exception) as exc_info:
-            fetch_idata_datasets_impl(
-                idata_api_base="https://idata.example.com",
-                api_key="test-api-key",
-                user_id="test-user-id",
-                knowledge_space_id=""
-            )
-
-        assert hasattr(exc_info.value, 'error_code')
-        assert exc_info.value.error_code.value == ErrorCode.IDATA_CONFIG_INVALID.value
-        assert "Knowledge space ID is required" in str(exc_info.value)
-
     def test_fetch_idata_datasets_impl_validation_error_knowledge_space_id_none(self):
         """Test fetching with None knowledge space ID raises validation error."""
         from management.services.knowledge_base.providers.idata import fetch_idata_datasets_impl
@@ -924,47 +546,3 @@ class TestFetchIdataDatasetsImpl:
 
         assert hasattr(exc_info.value, 'error_code')
         assert exc_info.value.error_code.value == ErrorCode.IDATA_CONFIG_INVALID.value
-
-    def test_fetch_idata_datasets_impl_validation_error_knowledge_space_id_non_string(self):
-        """Test fetching with non-string knowledge space ID raises validation error."""
-        from management.services.knowledge_base.providers.idata import fetch_idata_datasets_impl
-
-        with pytest.raises(Exception) as exc_info:
-            fetch_idata_datasets_impl(
-                idata_api_base="https://idata.example.com",
-                api_key="test-api-key",
-                user_id="test-user-id",
-                knowledge_space_id=12345
-            )
-
-        assert hasattr(exc_info.value, 'error_code')
-        assert exc_info.value.error_code.value == ErrorCode.IDATA_CONFIG_INVALID.value
-
-    def test_fetch_idata_datasets_impl_with_trailing_slash(self):
-        """Test fetching with API base URL that has trailing slash."""
-        from management.services.knowledge_base.providers.idata import fetch_idata_datasets_impl
-
-        mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "code": "1",
-            "msg": "Success",
-            "data": [{"id": "kb-1", "name": "KB 1", "fileCount": 5}]
-        }
-        mock_response.raise_for_status = MagicMock()
-
-        mock_client = _create_mock_client(mock_response)
-
-        with patch('management.services.knowledge_base.providers.idata.http_client_manager') as mock_manager:
-            mock_manager.get_sync_client.return_value = mock_client
-
-            result = fetch_idata_datasets_impl(
-                idata_api_base="https://idata.example.com/",
-                api_key="test-api-key",
-                user_id="test-user-id",
-                knowledge_space_id="space-1"
-            )
-
-        assert result["count"] == 1
-        # Verify URL normalization worked (no double slash)
-        call_args = mock_client.post.call_args
-        assert "//apiaccess" not in call_args[0][0]

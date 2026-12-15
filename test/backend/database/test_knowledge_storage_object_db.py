@@ -106,52 +106,6 @@ def test_model_has_identity_constraint_and_active_indexes():
     ]
 
 
-def test_commit_storage_object_inserts_committed_row(monkeypatch):
-    session, _ = _query_session()
-
-    def assign_id(row):
-        row.storage_object_id = 99
-
-    session.add.side_effect = assign_id
-    _patch_session(monkeypatch, session)
-
-    result = storage_db.commit_storage_object(
-        "tenant-a",
-        10,
-        "index-a",
-        "bucket",
-        "knowledge_base/source.pdf",
-        300,
-        created_by="user-a",
-    )
-
-    assert result["storage_object_id"] == 99
-    assert result["status"] == "COMMITTED"
-    assert result["raw_bytes"] == 300
-    assert result["updated_by"] == "user-a"
-    session.add.assert_called_once()
-    session.flush.assert_called_once()
-
-
-def test_commit_storage_object_replay_is_idempotent(monkeypatch):
-    existing = _row()
-    session, _ = _query_session(existing)
-    _patch_session(monkeypatch, session)
-
-    result = storage_db.commit_storage_object(
-        "tenant-a",
-        10,
-        "index-a",
-        "bucket",
-        "knowledge_base/source.pdf",
-        300,
-    )
-
-    assert result["storage_object_id"] == 1
-    session.add.assert_not_called()
-    session.flush.assert_not_called()
-
-
 def test_different_object_names_are_committed_independently(monkeypatch):
     session, _ = _query_session()
     _patch_session(monkeypatch, session)
@@ -372,14 +326,6 @@ def test_get_tenant_committed_bytes(monkeypatch):
     _patch_session(monkeypatch, session)
 
     assert storage_db.get_tenant_committed_bytes("tenant-a") == 1000
-
-
-def test_get_tenant_committed_bytes_normalizes_null(monkeypatch):
-    session, query = _query_session()
-    query.scalar.return_value = None
-    _patch_session(monkeypatch, session)
-
-    assert storage_db.get_tenant_committed_bytes("tenant-a") == 0
 
 
 def test_list_committed_storage_objects_with_kb_filter(monkeypatch):

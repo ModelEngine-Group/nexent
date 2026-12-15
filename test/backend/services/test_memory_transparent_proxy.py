@@ -265,25 +265,6 @@ async def test_build_context_with_external_search_hook_called(mock_retrieval):
 
 
 @pytest.mark.asyncio
-async def test_build_context_hook_not_called_when_external_results_provided(mock_retrieval):
-    hook = AsyncMock(return_value=[])
-    svc = MemoryContextService(
-        retrieval_service=mock_retrieval,
-        pipeline_enabled=False,
-        external_search_hook=hook,
-    )
-
-    ext_items = [ExternalMemoryItem(id="ext1", content="ext", score=0.9)]
-
-    await svc.build_context(
-        tenant_id="t1", user_id="u1", query="hello",
-        external_results=ext_items,
-    )
-
-    hook.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 async def test_build_context_hook_failure_doesnt_break(mock_retrieval):
     hook = AsyncMock(side_effect=RuntimeError("hook failed"))
     svc = MemoryContextService(

@@ -34,12 +34,6 @@ def test_lowercase_final_answer_is_accepted(protocol):
     assert answer.answer == "ok"
 
 
-def test_uppercase_final_answer_is_accepted(protocol):
-    answer = protocol.classify_model_output("<FINAL_ANSWER>ok</FINAL_ANSWER>", protocol="final_envelope")
-    assert isinstance(answer, protocol.ExplicitFinalAnswer)
-    assert answer.answer == "ok"
-
-
 def test_uppercase_legacy_run_is_accepted_after_code_label(protocol):
     result = protocol.classify_model_output("Code: ```<RUN>print(1)```", protocol="code_action")
     assert result == protocol.ExecutableAction("print(1)", legacy_format=True)

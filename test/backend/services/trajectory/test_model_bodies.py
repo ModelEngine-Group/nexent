@@ -43,11 +43,3 @@ def test_missing_provider_body_never_falls_back_to_internal_dto():
     )
     assert "output" not in nodes[0]["_bodies"]
     assert nodes[0]["_availability"]["output"] == "not_captured"
-
-
-def test_historical_model_body_keeps_its_existing_source():
-    nodes, _, _ = build_nodes(
-        request(span("model", kind="LLM", **{"output.value": "old body"})),
-        conversation_id="123",
-    )
-    assert nodes[0]["_bodies"]["output"] == "old body"

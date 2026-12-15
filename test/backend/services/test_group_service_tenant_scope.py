@@ -228,7 +228,10 @@ def test_admin_batch_delete_accepts_a_selection_of_own_groups(mock_get_user, moc
     result = batch_delete_groups([5, 6], "admin-a")
 
     assert result["requested_count"] == 2
-    mock_remove.assert_called_once_with(group_ids=[5, 6], updated_by="admin-a")
+    mock_remove.assert_called_once_with(
+        group_ids=[5, 6], updated_by="admin-a",
+        expected_group_ids=None, expected_member_binding_count=None,
+    )
 
 
 @patch(f"{SERVICE}.remove_group_subtrees")
@@ -246,7 +249,10 @@ def test_su_batch_delete_cascades_across_tenants_without_a_tenant_lookup(
     batch_delete_groups([7], "su-1")
 
     mock_query.assert_not_called()
-    mock_remove.assert_called_once_with(group_ids=[7], updated_by="su-1")
+    mock_remove.assert_called_once_with(
+        group_ids=[7], updated_by="su-1",
+        expected_group_ids=None, expected_member_binding_count=None,
+    )
 
 
 @patch(f"{SERVICE}.move_group_subtree")
@@ -352,7 +358,11 @@ def test_delete_reports_children_found_inside_the_lock(mock_get_user, mock_query
         delete_group(5, "admin-a")
 
     assert exc_info.value.payload == {
-        "reason": "HAS_CHILDREN", "message": "Delete or move child groups first",
+        "reason": "HAS_CHILDREN",
+        "child_count": 1,
+        "member_count": 0,
+        "member_names": [],
+        "message": "Delete or move child groups first",
     }
     mock_members.assert_not_called()
 
@@ -374,6 +384,7 @@ def test_delete_member_without_a_display_name_is_listed_by_id(mock_get_user, moc
 
     payload = exc_info.value.payload
     assert payload["reason"] == "HAS_MEMBERS"
+    assert payload["child_count"] == 0
     assert payload["member_count"] == 2
     assert payload["member_names"] == ["u1", "u2"]
     assert payload["message"] == "Group still has 2 members: u1, u2. Remove them first"

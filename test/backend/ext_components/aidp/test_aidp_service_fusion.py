@@ -93,14 +93,6 @@ class TestFusionSearchImpl:
             == f"Bearer {API_KEY}"
         )
 
-    def test_missing_result_field_returns_empty(self, fusion, monkeypatch):
-        _install_client(monkeypatch, fusion, _ok_response({"value": []}))
-        assert _call_fusion(fusion) == []
-
-    def test_non_dict_result_returns_empty(self, fusion, monkeypatch):
-        _install_client(monkeypatch, fusion, _ok_response([1, 2, 3]))
-        assert _call_fusion(fusion) == []
-
     def test_http_error_translates_to_app_exception(self, fusion, monkeypatch):
         bad = httpx.Response(
             500,

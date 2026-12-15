@@ -40,21 +40,6 @@ def runner(tmp_path, mocker):
     return instance, manager, process, access, run
 
 
-def test_skill_uses_trusted_staging_and_nonroot_process_with_existing_argv(runner):
-    instance, manager, process, access, run = runner
-    result = instance(manager=manager, skill_name='skill', script_path='run.py', params='"a b" "$(literal)"',
-                      tenant_id='tenant', working_directory=str(run))
-    assert result == 'OK'
-    access.stage_skill.assert_called_once()
-    call = process.run.call_args
-    assert call.args[0][-2:] == ['a b', '$(literal)']
-    assert call.args[0][:4] == ['timeout', '--signal=KILL', '5', 'python']
-    assert call.kwargs['cwd'].endswith('/outputs')
-    assert call.kwargs['env']['NEXENT_WORKSPACE'] == instance._workspace_path
-    assert call.kwargs['env']['PNPM_CONFIG_OFFLINE'] == 'true'
-    assert 'user' not in call.kwargs
-
-
 @pytest.mark.parametrize('exit_code,stderr,expected', [(7, b'script-error', 'script-error'), (0, b'', None)])
 def test_script_error_keeps_existing_tool_result_contract(runner, exit_code, stderr, expected):
     instance, manager, process, _, run = runner

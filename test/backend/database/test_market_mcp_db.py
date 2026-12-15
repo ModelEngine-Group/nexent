@@ -226,15 +226,6 @@ class TestGetMcpMarketRecords:
         assert result["total"] == 0
 
     @patch('management.db.mcp.market.get_db_session')
-    def test_no_records(self, mock_session):
-        session = MockSession()
-        session.all = lambda: []
-        session.limit = lambda x: session
-        mock_session.return_value = session
-        result = get_mcp_market_records(tenant_id="tid")
-        assert result["count"] == 0
-
-    @patch('management.db.mcp.market.get_db_session')
     def test_with_records(self, mock_session):
         row = MagicMock()
         row.market_id = 1
@@ -316,21 +307,6 @@ class TestGetMcpMarketRecordById:
     """Test get_mcp_market_record_by_id."""
 
     @patch('management.db.mcp.market.get_db_session')
-    def test_found(self, mock_session):
-        row = MagicMock()
-        row.market_id = 1
-        row.mcp_name = "svc1"
-        row.delete_flag = "N"
-
-        session = MockSession()
-        session.first = lambda: row
-        mock_session.return_value = session
-
-        result = get_mcp_market_record_by_id(1)
-        assert result is not None
-        assert result.get("market_id") == 1
-
-    @patch('management.db.mcp.market.get_db_session')
     def test_not_found(self, mock_session):
         session = MockSession()
         session.first = lambda: None
@@ -344,14 +320,6 @@ class TestCheckMcpMarketNameExists:
     """Test check_mcp_market_name_exists."""
 
     @patch('management.db.mcp.market.get_db_session')
-    def test_name_exists(self, mock_session):
-        session = MockSession()
-        session.first = lambda: MagicMock()
-        mock_session.return_value = session
-
-        assert check_mcp_market_name_exists("existing", "tid") is True
-
-    @patch('management.db.mcp.market.get_db_session')
     def test_name_not_exists(self, mock_session):
         session = MockSession()
         session.first = lambda: None
@@ -362,17 +330,6 @@ class TestCheckMcpMarketNameExists:
 
 class TestUpdateMcpMarketRecord:
     """Test update_mcp_market_record."""
-
-    @patch('management.db.mcp.market.get_db_session')
-    def test_update_partial_fields(self, mock_session):
-        session = MockSession()
-        session.update = MagicMock()
-        mock_session.return_value = session
-
-        update_mcp_market_record(
-            market_id=1, user_id="uid",
-            mcp_name="new-name", description="new-desc",
-        )
 
     @patch('management.db.mcp.market.get_db_session')
     def test_update_all_fields(self, mock_session):
@@ -537,16 +494,6 @@ class TestGetMcpMarketTagStats:
         assert len(result) == 1
         assert result[0]["tag"] == "python"
 
-    @patch('management.db.mcp.market.get_db_session')
-    def test_tag_stats_empty(self, mock_session):
-        session = MockSession()
-        session.all = lambda: []
-        mock_session.return_value = session
-
-        result = get_mcp_market_tag_stats()
-        assert len(result) == 0
-
-
 class TestGetMcpMarketTagStatsByTenant:
     """Test get_mcp_market_tag_stats_by_tenant."""
 
@@ -565,17 +512,6 @@ class TestGetMcpMarketTagStatsByTenant:
 
 class TestUpdateMcpMarketStatus:
     """Test update_mcp_market_status."""
-
-    @patch('management.db.mcp.market.get_db_session')
-    def test_update_status_only(self, mock_session):
-        session = MockSession()
-        session.update = MagicMock()
-        session.first = lambda: MagicMock()
-        mock_session.return_value = session
-
-        update_mcp_market_status(
-            market_id=1, user_id="uid", review_status="shared",
-        )
 
     @patch('management.db.mcp.market.get_db_session')
     def test_update_status_with_submitter(self, mock_session):

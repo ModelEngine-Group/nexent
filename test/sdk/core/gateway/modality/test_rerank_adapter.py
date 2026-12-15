@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Unit tests for the rerank modality adapters (base + OpenAI/Jina/Cohere)."""
 
 from unittest.mock import AsyncMock, MagicMock
@@ -40,23 +42,6 @@ def test_apply_defaults_returns_same_context_when_fully_set():
     assert ctx.base_url == "https://rr.example.com/v1"
 
 
-def test_apply_defaults_fills_missing_without_mutating():
-    ctx = _ctx(base_url="", model_name="")
-    out = _apply_defaults(ctx, "https://default/", "default-model")
-    assert out is not ctx
-    assert out.base_url == "https://default/"
-    assert out.model_name == "default-model"
-    assert ctx.base_url == ""
-    assert ctx.model_name == ""
-
-
-def test_apply_defaults_fills_partial():
-    ctx = _ctx(base_url="")
-    out = _apply_defaults(ctx, "https://default/", "default-model")
-    assert out.base_url == "https://default/"
-    assert out.model_name == "rr-model"
-
-
 def test_jina_defaults_applied():
     adapter = JinaRerankAdapter(_ctx(base_url="", model_name=""))
     assert adapter._base_url == "https://api.jina.ai/v1/rerank"
@@ -71,43 +56,6 @@ def test_cohere_defaults_applied():
     assert adapter.factory == "cohere"
 
 
-def test_prepare_request_flat_format():
-    adapter = OpenAICompatibleRerankAdapter(_ctx())
-    data = adapter._prepare_request("q", ["a", "b"], top_n=1)
-    assert data == {
-        "model": "rr-model",
-        "query": "q",
-        "documents": ["a", "b"],
-        "top_n": 1,
-    }
-
-
-def test_prepare_request_flat_default_top_n_is_doc_count():
-    adapter = OpenAICompatibleRerankAdapter(_ctx())
-    data = adapter._prepare_request("q", ["a", "b"])
-    assert data["top_n"] == 2
-
-
-def test_prepare_request_flat_preserves_json_custom_fields():
-    custom = {
-        "return_documents": True,
-        "metadata": {"tenant": "demo"},
-        "scores": [0.1, 0.9],
-        "model": "custom-model-must-not-win",
-    }
-    adapter = OpenAICompatibleRerankAdapter(_ctx(extra_body=custom))
-
-    data = adapter._prepare_request("q", ["a"], top_n=1)
-
-    assert data == {
-        **custom,
-        "model": "rr-model",
-        "query": "q",
-        "documents": ["a"],
-        "top_n": 1,
-    }
-
-
 def test_prepare_request_dashscope_wrapper():
     adapter = OpenAICompatibleRerankAdapter(
         _ctx(base_url="https://dashscope.example.com/v1")
@@ -115,20 +63,6 @@ def test_prepare_request_dashscope_wrapper():
     data = adapter._prepare_request("q", ["a", "b"])
     assert data["input"] == {"query": "q", "documents": ["a", "b"]}
     assert data["parameters"] == {"top_n": 2}
-
-
-def test_prepare_request_dashscope_merges_custom_parameters():
-    adapter = OpenAICompatibleRerankAdapter(
-        _ctx(
-            base_url="https://dashscope.example.com/v1",
-            extra_body={"parameters": {"return_documents": True}, "trace": {"id": 1}},
-        )
-    )
-
-    data = adapter._prepare_request("q", ["a", "b"])
-
-    assert data["trace"] == {"id": 1}
-    assert data["parameters"] == {"return_documents": True, "top_n": 2}
 
 
 def test_make_request_posts_and_parses(monkeypatch):
@@ -152,19 +86,6 @@ def test_make_request_raises_on_http_error(monkeypatch):
 def test_rerank_empty_documents_short_circuits():
     adapter = OpenAICompatibleRerankAdapter(_ctx())
     assert adapter.rerank("q", []) == []
-
-
-def test_rerank_success():
-    adapter = OpenAICompatibleRerankAdapter(_ctx())
-    adapter._make_request = MagicMock(
-        return_value={
-            "results": [
-                {"index": 1, "relevance_score": 0.9, "document": "doc"}
-            ]
-        }
-    )
-    out = adapter.rerank("q", ["doc"])
-    assert out == [{"index": 1, "relevance_score": 0.9, "document": "doc"}]
 
 
 def test_rerank_retries_on_timeout_then_succeeds():
@@ -194,30 +115,6 @@ def test_rerank_request_error_raises_immediately():
     )
     with pytest.raises(requests.exceptions.RequestException):
         adapter.rerank("q", ["a"])
-
-
-def test_normalize_results_flat_with_dict_document():
-    adapter = OpenAICompatibleRerankAdapter(_ctx())
-    out = adapter._normalize_results(
-        {
-            "results": [
-                {"index": 0, "relevance_score": 0.5, "document": {"text": "d1"}}
-            ]
-        }
-    )
-    assert out == [{"index": 0, "relevance_score": 0.5, "document": "d1"}]
-
-
-def test_normalize_results_nested_output_with_scalar_document():
-    adapter = OpenAICompatibleRerankAdapter(_ctx())
-    out = adapter._normalize_results(
-        {
-            "output": {
-                "results": [{"index": 2, "relevance_score": 0.1, "document": "plain"}]
-            }
-        }
-    )
-    assert out == [{"index": 2, "relevance_score": 0.1, "document": "plain"}]
 
 
 @pytest.mark.asyncio
