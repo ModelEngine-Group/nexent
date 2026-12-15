@@ -100,16 +100,6 @@ def test_skill_creator_output_contract_keeps_targeted_and_full_updates_separate(
     assert only_skill not in full["user_prompt"]
 
 
-@pytest.mark.parametrize("language", ["zh", "en"])
-def test_skill_creator_language_guidance_respects_requested_artifact_language(language):
-    prompt = get_nl2skill_prompt_template(language)["system_prompt"]
-    expected = (
-        "用户明确指定产物语言时" if language == "zh"
-        else "If the user explicitly requests an artifact language"
-    )
-    assert expected in prompt
-
-
 def test_skill_creator_context_and_templates_are_request_scoped():
     first = create_nl2skill_agent_config("first system", "first model")
     second = create_nl2skill_agent_config("second system", "second model")

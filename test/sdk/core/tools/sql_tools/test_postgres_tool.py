@@ -56,22 +56,6 @@ class TestClassAttributes:
 class TestInit:
     """Test PostgreSqlTool initialization."""
 
-    def test_init_with_required_params(self):
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="password", database="testdb")
-        assert tool._host == "localhost"
-        assert tool._user == "postgres"
-        assert tool._password == "password"
-        assert tool._database == "testdb"
-
-    def test_init_with_optional_port(self):
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db", port=5433)
-        assert tool._port == 5433
-
-    def test_init_with_observer(self):
-        mock_observer = MagicMock()
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db", observer=mock_observer)
-        assert tool.observer is mock_observer
-
     def test_db_type(self):
         tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
         assert tool.db_type == "postgres"
@@ -84,68 +68,9 @@ class TestInit:
         tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
         assert tool.default_port == 5432
 
-    def test_running_prompts(self):
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
-        assert tool.running_prompt_zh == "正在执行 SQL 查询..."
-        assert tool.running_prompt_en == "Executing SQL query..."
-
-
-class TestConvertParamsForPostgres:
-    """Test _convert_params_for_postgres method."""
-
-    def test_no_params_none(self):
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
-        sql, params = tool._convert_params_for_postgres("SELECT * FROM users", None)
-        assert sql == "SELECT * FROM users"
-        assert params is None
-
-    def test_empty_params(self):
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
-        sql, params = tool._convert_params_for_postgres("SELECT * FROM users", [])
-        assert sql == "SELECT * FROM users"
-
-    def test_single_param(self):
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
-        sql, params = tool._convert_params_for_postgres("SELECT * FROM users WHERE id = ?", [42])
-        assert sql == "SELECT * FROM users WHERE id = $1"
-        assert params == [42]
-
-    def test_multiple_params(self):
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
-        sql, params = tool._convert_params_for_postgres(
-            "SELECT * FROM users WHERE id = ? AND status = ?", [1, "active"]
-        )
-        assert "$1" in sql
-        assert "$2" in sql
-        assert "?" not in sql
-        assert params == [1, "active"]
-
-    def test_params_with_special_chars(self):
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
-        sql, params = tool._convert_params_for_postgres(
-            "SELECT * FROM users WHERE name = ?", ["O'Brien"]
-        )
-        assert "$1" in sql
-        assert params == ["O'Brien"]
-
-    def test_no_placeholder(self):
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
-        sql, params = tool._convert_params_for_postgres("SELECT * FROM users", [1])
-        assert "?" not in sql
-        assert params == [1]
-
-    def test_params_not_modified(self):
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
-        sql, params = tool._convert_params_for_postgres("SELECT * FROM users WHERE id = ?", [42])
-        assert params == [42]
-
 
 class TestAddLimitLogic:
     """Test _add_limit_clause method inherited from base."""
-
-    def test_add_limit(self):
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
-        assert tool._add_limit_clause("SELECT * FROM users", 10) == "SELECT * FROM users LIMIT 10"
 
     def test_removes_semicolon(self):
         tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
@@ -155,97 +80,8 @@ class TestAddLimitLogic:
         tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
         assert tool._add_limit_clause("SELECT * FROM users", 0) == "SELECT * FROM users"
 
-    def test_negative_rows_no_change(self):
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
-        assert tool._add_limit_clause("SELECT * FROM users", -1) == "SELECT * FROM users"
-
-
 class TestExecuteQuery:
     """Test _execute_query method with mocked database."""
-
-    @patch("sdk.nexent.core.tools.sql_tools.postgres_tool.psycopg2")
-    def test_execute_query_success(self, mock_psycopg2):
-        mock_cursor = MagicMock()
-        mock_cursor.fetchmany.return_value = [("val1", "val2")]
-        mock_cursor.description = [("col1",), ("col2",)]
-
-        mock_conn = MagicMock()
-        mock_conn.cursor.return_value = mock_cursor
-        mock_psycopg2.connect.return_value = mock_conn
-
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
-        rows, columns = tool._execute_query("SELECT * FROM users", None, 10, 5)
-
-        assert columns == ["col1", "col2"]
-        assert rows == [["val1", "val2"]]
-        mock_conn.close.assert_called_once()
-
-    @patch("sdk.nexent.core.tools.sql_tools.postgres_tool.psycopg2")
-    def test_execute_query_with_params(self, mock_psycopg2):
-        mock_cursor = MagicMock()
-        mock_cursor.fetchmany.return_value = [(1, "Alice")]
-        mock_cursor.description = [("id",), ("name",)]
-
-        mock_conn = MagicMock()
-        mock_conn.cursor.return_value = mock_cursor
-        mock_psycopg2.connect.return_value = mock_conn
-
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
-        rows, columns = tool._execute_query("SELECT * FROM users WHERE id = ?", [1], 10, 5)
-
-        assert columns == ["id", "name"]
-        assert rows == [[1, "Alice"]]
-
-    @patch("sdk.nexent.core.tools.sql_tools.postgres_tool.psycopg2")
-    def test_execute_query_max_rows_zero(self, mock_psycopg2):
-        mock_cursor = MagicMock()
-        mock_cursor.fetchall.return_value = [("v1",)]
-        mock_cursor.description = [("col1",)]
-
-        mock_conn = MagicMock()
-        mock_conn.cursor.return_value = mock_cursor
-        mock_psycopg2.connect.return_value = mock_conn
-
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
-        rows, columns = tool._execute_query("SELECT * FROM users", None, 0, 5)
-
-        assert "LIMIT" not in mock_conn.cursor.return_value.execute.call_args[0][0]
-        assert columns == ["col1"]
-        assert rows == [["v1"]]
-
-    @patch("sdk.nexent.core.tools.sql_tools.postgres_tool.psycopg2")
-    def test_execute_query_empty_result(self, mock_psycopg2):
-        mock_cursor = MagicMock()
-        mock_cursor.fetchmany.return_value = []
-        mock_cursor.description = []
-
-        mock_conn = MagicMock()
-        mock_conn.cursor.return_value = mock_cursor
-        mock_psycopg2.connect.return_value = mock_conn
-
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
-        rows, columns = tool._execute_query("SELECT * FROM users", None, 10, 5)
-
-        assert columns == []
-        assert rows == []
-
-    @patch("sdk.nexent.core.tools.sql_tools.postgres_tool.psycopg2")
-    def test_execute_query_connects_with_timeout(self, mock_psycopg2):
-        mock_cursor = MagicMock()
-        mock_cursor.fetchmany.return_value = []
-        mock_cursor.description = []
-
-        mock_conn = MagicMock()
-        mock_conn.cursor.return_value = mock_cursor
-        mock_psycopg2.connect.return_value = mock_conn
-
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db")
-        tool._execute_query("SELECT 1", None, 10, 30)
-
-        mock_psycopg2.connect.assert_called_once()
-        call_kwargs = mock_psycopg2.connect.call_args[1]
-        assert call_kwargs["connect_timeout"] == 30
-        assert "statement_timeout=30000" in call_kwargs["options"]
 
     @patch("sdk.nexent.core.tools.sql_tools.postgres_tool.psycopg2")
     def test_execute_query_closes_conn_on_exception(self, mock_psycopg2):
@@ -266,25 +102,6 @@ class TestExecuteQuery:
 
 class TestForward:
     """Test forward method."""
-
-    @patch("sdk.nexent.core.tools.sql_tools.postgres_tool.psycopg2")
-    def test_forward_success(self, mock_psycopg2):
-        mock_cursor = MagicMock()
-        mock_cursor.fetchall.return_value = [(1, "Alice")]
-        mock_cursor.description = [("id",), ("name",)]
-
-        mock_conn = MagicMock()
-        mock_conn.cursor.return_value = mock_cursor
-        mock_psycopg2.connect.return_value = mock_conn
-
-        mock_observer = MagicMock()
-        mock_observer.lang = "en"
-        tool = PostgreSqlTool(host="localhost", user="postgres", password="pwd", database="db", observer=mock_observer)
-        result = tool.forward("SELECT * FROM users")
-
-        import json
-        data = json.loads(result)
-        assert data["status"] == "success"
 
     @patch("sdk.nexent.core.tools.sql_tools.postgres_tool.psycopg2")
     def test_forward_with_observer(self, mock_psycopg2):

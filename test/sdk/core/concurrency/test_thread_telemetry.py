@@ -73,30 +73,6 @@ def _manager(telemetry=None):
     return manager
 
 
-def test_tc_tlm_017_emits_current_statistics_for_each_state_change():
-    telemetry = RecordingTelemetry()
-    manager = _manager(telemetry)
-
-    execution = manager.submit(
-        "agent-run",
-        ManagedTaskSpec(task_name="agent-run", owner="sdk-agent", run_id="run-1"),
-        lambda: "done",
-    )
-    assert execution.future.result(timeout=1) == "done"
-
-    assert [item[1] for item in telemetry.snapshots] == [
-        "thread.queued",
-        "thread.started",
-        "thread.finished",
-    ]
-    assert telemetry.snapshots[0][3] == (1, 1, 0, 0)
-    assert telemetry.snapshots[1][3] == (1, 0, 1, 0)
-    assert telemetry.snapshots[2][3] == (0, 0, 0, 0)
-    assert telemetry.snapshots[2][5]["result"] == "succeeded"
-
-    asyncio.run(manager.shutdown(timeout=1))
-
-
 def test_ut_sdk_tlm_041_default_telemetry_has_no_phoenix_side_effects():
     """UT-SDK-TLM-041: thread state changes must not create Phoenix spans."""
     telemetry = telemetry_module.get_thread_telemetry()

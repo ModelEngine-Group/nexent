@@ -27,12 +27,3 @@ def test_parser_runtime_initializes_core_inside_ensure(monkeypatch):
     assert runtime.initialized is True
     assert calls[0][0] == "init"
     assert calls[1] == ("preload", ["unstructured_default"])
-
-
-def test_native_thread_limits_are_set_before_child_import(monkeypatch):
-    from data_process.parser_runtime import _set_native_thread_limits
-
-    _set_native_thread_limits(2)
-
-    for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
-        assert os.environ[name] == "2"

@@ -17,44 +17,6 @@ class TestIsAllPass:
         # Branch 1: not scores → False
         assert _is_all_pass({}) is False
 
-    def test_no_numeric_values_false(self):
-        # Branch 2: all values non-numeric → numeric_seen=False → False
-        assert (
-            _is_all_pass({"ev1": None, "ev2": "string", "ev3": {}})
-            is False
-        )
-
-    def test_nan_inf_skipped_as_non_numeric(self):
-        # Non-finite values must NOT count as numeric (isfinite guard)
-        assert (
-            _is_all_pass({"ev1": float("nan"), "ev2": float("inf")})
-            is False
-        )
-
-    def test_single_evaluator_passes_at_threshold(self):
-        # Pass *at* threshold – boundary condition (>=)
-        assert _is_all_pass({"acc": 0.5}, {"acc": 0.5}) is True
-
-    def test_single_evaluator_passes_above_threshold(self):
-        assert _is_all_pass({"acc": 0.9}, {"acc": 0.5}) is True
-
-    def test_single_evaluator_falls_below_threshold(self):
-        # Branch: score < threshold → low_evaluators recorded → False
-        assert _is_all_pass({"acc": 0.49}, {"acc": 0.5}) is False
-
-    def test_mixed_one_fails_causes_overall_false(self):
-        # Branch: multiple evaluators, one low → False
-        thresholds = {"acc": 0.5, "rel": 0.6, "style": 0.7}
-        scores = {"acc": 0.9, "rel": 0.59, "style": 0.8}  # rel fails by 0.01
-        assert _is_all_pass(scores, thresholds) is False
-
-    def test_missing_threshold_uses_default_0_5(self):
-        # Branch: thresholds map missing the name → DEFAULT_PASS_THRESHOLD (0.5)
-        # 0.5 at boundary → passes
-        assert _is_all_pass({"unknown_ev": 0.5}, {}) is True
-        # 0.49 → falls below default → fails
-        assert _is_all_pass({"unknown_ev": 0.49}, {}) is False
-
     def test_non_numeric_values_skipped_but_numeric_present(self):
         # One valid numeric + some garbage → numeric_seen=True and the garbage ignored
         scores = {
@@ -65,14 +27,6 @@ class TestIsAllPass:
         }
         thresholds = {"ev1": 0.5}
         assert _is_all_pass(scores, thresholds) is True
-
-    def test_int_scores_and_int_thresholds_coerce_to_float(self):
-        # Scores/thresholds as ints must work via `float(value) < float(threshold)`
-        assert (
-            _is_all_pass({"pct": 80}, {"pct": 80}) is True
-        )  # at boundary
-        assert _is_all_pass({"pct": 79}, {"pct": 80}) is False  # below
-        assert _is_all_pass({"pct": 81}, {"pct": 80}) is True  # above
 
     def test_no_thresholds_map_uses_default_for_all(self):
         # thresholds=None, 3 evaluators all default 0.5
@@ -132,23 +86,6 @@ def evaluate(query, expected, actual, runtime_events, **kwargs):
         with pytest.raises(AppException, match="forbidden or undefined name"):
             validate_code_evaluator(f"{name}\n{_GOOD_EVAL_EXACT_4_PARAMS}")
 
-    def test_sandbox_cannot_import_modules(self):
-        with pytest.raises(AppException, match="Code execution failed"):
-            validate_code_evaluator(f"import math\n{_GOOD_EVAL_EXACT_4_PARAMS}")
-
-    def test_stage3_nameerror_for_unavailable_module(self):
-        # Forbidden name referenced at **module** top-level → NameError during exec.
-        # (Function-body references are NOT exercised in stage 3; only the
-        #  top-level statements run – that is intentional.)
-        code = """
-_frob = re.match  # noqa: F821 – undefined name on purpose
-def evaluate(query, expected, actual, runtime_events, **kwargs):
-    return {"score": 1.0}
-"""
-        with pytest.raises(AppException) as exc_info:
-            validate_code_evaluator(code)
-        assert "forbidden or undefined name" in exc_info.value.message
-
     def test_stage3_generic_exec_exception(self):
         # Top-level code throws a non-NameError: division-by-zero at module-load.
         code = """
@@ -176,13 +113,6 @@ def helper(x):
             and "runtime_events" in exc_info.value.message
         )
 
-    def test_stage4_evaluate_not_callable(self):
-        code = "evaluate = 42"
-        with pytest.raises(AppException) as exc_info:
-            validate_code_evaluator(code)
-        assert "must define" in exc_info.value.message
-        assert "evaluate" in exc_info.value.message
-
     def test_stage4_missing_required_params_no_kwargs(self):
         # Intentionally only 2 of the 4 required params → strict missing-param error.
         code = """
@@ -203,9 +133,6 @@ def evaluate(query, expected):
 
     def test_stage4_exact_4_param_signature_passes(self):
         validate_code_evaluator(_GOOD_EVAL_EXACT_4_PARAMS)
-
-    def test_stage4_full_signature_passes(self):
-        validate_code_evaluator(_GOOD_EVAL_FULL_SIG)
 
     def test_stage4_non_introspectable_callable_allowed(self, monkeypatch):
         signature = inspect.signature

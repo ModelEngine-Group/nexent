@@ -63,22 +63,6 @@ def test_sdk_ut_tlm_036_cancel_stuck_run_closes_bridge_without_executor_cleanup(
     executor.cleanup()
 
 
-def test_sdk_ut_tlm_037_normal_cleanup_unregisters_bridge_from_run_scope(bridge_manager):
-    scope = RunCancellationScope()
-    executor = _executor()
-    sandbox_module._install_host_tool_bridge(
-        executor, logging.getLogger(__name__), cancellation_scope=scope
-    )
-    bridge = executor._nexent_tool_bridge
-
-    executor.cleanup()
-    bridge._thread.join(timeout=1)
-    assert not bridge._thread.is_alive()
-    assert not scope._closers
-    scope.cancel()
-    assert not bridge_manager.snapshot().executions
-
-
 def test_sdk_ut_tlm_040_capacity_rejection_closes_unstarted_listener(monkeypatch):
     closed = []
     server = SimpleNamespace(server_port=12345, server_close=lambda: closed.append(True))

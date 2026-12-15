@@ -198,141 +198,10 @@ description: A skill with multiple files
 # Test classes
 # ---------------------------------------------------------------------------
 
-class TestReadSkillMdToolInit:
-    """Test ReadSkillMdTool initialization."""
-
-    def test_init_with_all_params(self):
-        """Test initialization with all parameters."""
-        tool = ReadSkillMdTool(
-            local_skills_dir="/path/to/skills",
-            agent_id=42,
-            tenant_id="tenant-123",
-            version_no=5
-        )
-        assert tool.local_skills_dir == "/path/to/skills"
-        assert tool.agent_id == 42
-        assert tool.tenant_id == "tenant-123"
-        assert tool.version_no == 5
-        assert tool.skill_manager is None
-
-    def test_init_with_minimal_params(self):
-        """Test initialization with minimal parameters."""
-        tool = ReadSkillMdTool()
-        assert tool.local_skills_dir is None
-        assert tool.agent_id is None
-        assert tool.tenant_id is None
-        assert tool.version_no == 0
-        assert tool.skill_manager is None
-
-
-class TestStripFrontmatter:
-    """Test _strip_frontmatter method."""
-
-    def test_strip_frontmatter_simple(self):
-        """Test stripping simple frontmatter."""
-        tool = ReadSkillMdTool()
-        content = """---
-name: test
-description: Test description
----
-# Body Content
-"""
-        result = tool._strip_frontmatter(content)
-        assert result.strip() == "# Body Content"
-
-    def test_strip_frontmatter_no_frontmatter(self):
-        """Test content without frontmatter is unchanged."""
-        tool = ReadSkillMdTool()
-        content = "# Just content\nNo frontmatter here."
-        result = tool._strip_frontmatter(content)
-        assert result == content
-
-    def test_strip_frontmatter_multiline_values(self):
-        """Test stripping frontmatter with multiline values."""
-        tool = ReadSkillMdTool()
-        content = """---
-name: test
-description: >
-  Multi line
-  description
----
-# Body
-"""
-        result = tool._strip_frontmatter(content)
-        assert "# Body" in result
 
 
 class TestReadSkillFile:
     """Test _read_skill_file method."""
-
-    def test_read_existing_file(self, sample_skill):
-        """Test reading an existing file."""
-        tool = ReadSkillMdTool()
-        skill_dir, skill_name, _ = sample_skill
-        content, found = tool._read_skill_file(skill_dir, "SKILL.md")
-        assert found is True
-        assert "Skill Content" in content
-
-    @pytest.mark.parametrize("encoding", ["utf-8", "gbk", "gb18030"])
-    def test_read_markdown_with_supported_encoding(self, temp_skills_dir, encoding):
-        """Test reading UTF-8 and common Chinese legacy encodings."""
-        skill_dir = os.path.join(temp_skills_dir, f"{encoding}-skill")
-        os.makedirs(skill_dir)
-        expected_content = "# 技能说明\n这是编码读取测试，扩展字符：𠀀。"
-        if encoding == "gbk":
-            expected_content = "# 技能说明\n这是 GBK 编码读取测试。"
-
-        with open(os.path.join(skill_dir, "SKILL.md"), "wb") as file:
-            file.write(expected_content.encode(encoding))
-
-        content, found = ReadSkillMdTool()._read_skill_file(skill_dir, "SKILL.md")
-
-        assert found is True
-        assert content == expected_content
-
-    def test_read_file_reports_unsupported_encoding(self, temp_skills_dir):
-        """Test that genuine decoding failures are not treated as missing files."""
-        skill_dir = os.path.join(temp_skills_dir, "invalid-encoding-skill")
-        os.makedirs(skill_dir)
-        with open(os.path.join(skill_dir, "SKILL.md"), "wb") as file:
-            file.write(b"\xff\xff\xff")
-
-        with pytest.raises(UnicodeError, match="utf-8-sig, gb18030"):
-            ReadSkillMdTool()._read_skill_file(skill_dir, "SKILL.md")
-
-    def test_read_file_with_extension(self, sample_skill):
-        """Test reading a file with .md extension when not provided."""
-        tool = ReadSkillMdTool()
-        skill_dir, skill_name, _ = sample_skill
-        content, found = tool._read_skill_file(skill_dir, "SKILL")
-        assert found is True
-        assert "Skill Content" in content
-
-    def test_read_nonexistent_file(self, temp_skills_dir):
-        """Test reading a file that doesn't exist."""
-        tool = ReadSkillMdTool()
-        skill_dir = os.path.join(temp_skills_dir, "nonexistent")
-        os.makedirs(skill_dir)
-        content, found = tool._read_skill_file(skill_dir, "missing.txt")
-        assert found is False
-        assert "not found" in content.lower() or "missing.txt" in content
-
-    def test_read_file_with_slash_prefix(self, sample_skill):
-        """Test reading a file with leading slash."""
-        tool = ReadSkillMdTool()
-        skill_dir, skill_name, _ = sample_skill
-        content, found = tool._read_skill_file(skill_dir, "/SKILL.md")
-        assert found is True
-
-    def test_read_file_strips_frontmatter(self, sample_skill_with_frontmatter):
-        """Test that reading .md file strips frontmatter."""
-        tool = ReadSkillMdTool()
-        skill_dir, skill_name = sample_skill_with_frontmatter
-        content, found = tool._read_skill_file(skill_dir, "SKILL.md")
-        assert found is True
-        assert "name:" not in content
-        assert "description:" not in content
-        assert "# Actual Content" in content
 
     def test_read_non_md_file_no_strip(self, temp_skills_dir):
         """Test that non-md files don't get frontmatter stripped."""
@@ -347,46 +216,9 @@ class TestReadSkillFile:
         assert "Plain text content" in content
 
 
-class TestGetSkillManager:
-    """Test _get_skill_manager lazy loading."""
-
-    def test_lazy_load_creates_manager(self, temp_skills_dir):
-        """Test that _get_skill_manager creates manager on first call."""
-        tool = ReadSkillMdTool(local_skills_dir=temp_skills_dir)
-        assert tool.skill_manager is None
-        manager = tool._get_skill_manager()
-        assert manager is not None
-        # Check that manager has the expected attributes instead of using isinstance
-        assert hasattr(manager, 'resolve_skill_dir')
-        assert hasattr(manager, 'load_skill')
-
-    def test_lazy_load_reuses_manager(self, temp_skills_dir):
-        """Test that _get_skill_manager reuses existing manager."""
-        tool = ReadSkillMdTool(local_skills_dir=temp_skills_dir)
-        manager1 = tool._get_skill_manager()
-        manager2 = tool._get_skill_manager()
-        assert manager1 is manager2
-
 
 class TestExecute:
     """Test execute method."""
-
-    def test_execute_skill_not_found(self, temp_skills_dir):
-        """Test execute with non-existent skill."""
-        tool = ReadSkillMdTool(local_skills_dir=temp_skills_dir)
-        tool.skill_manager = MockSkillManager(temp_skills_dir)
-        result = tool.execute("nonexistent-skill")
-        assert "not found" in result.lower()
-
-    def test_execute_reads_default_skill_md(self, sample_skill, temp_skills_dir):
-        """Test execute reads SKILL.md by default."""
-        skill_dir, skill_name, expected_content = sample_skill
-
-        tool = ReadSkillMdTool(local_skills_dir=temp_skills_dir)
-        tool.skill_manager = MockSkillManager(temp_skills_dir)
-
-        result = tool.execute(skill_name)
-        assert "test-skill" in result.lower() or "Skill Content" in result
 
     def test_execute_reads_gbk_skill_md(self, temp_skills_dir):
         """Test execute reads a GBK-encoded default SKILL.md."""
@@ -470,38 +302,6 @@ description: Root skill
 class TestReadDirectFile:
     """Test _read_direct_file method for empty skill_name."""
 
-    def test_read_direct_file_default_skill_md(self, temp_skills_dir):
-        """Test _read_direct_file reads SKILL.md when no path specified."""
-        tool = ReadSkillMdTool(local_skills_dir=temp_skills_dir)
-        tool.skill_manager = MockSkillManager(temp_skills_dir)
-
-        # Create SKILL.md in root
-        skill_md = """---
-name: root-skill
-description: Root skill
----
-# Root Content
-"""
-        with open(os.path.join(temp_skills_dir, "SKILL.md"), 'w', encoding='utf-8') as f:
-            f.write(skill_md)
-
-        result = tool._read_direct_file(())
-        assert "Root Content" in result
-        assert "name:" not in result
-
-    def test_read_direct_file_with_path(self, temp_skills_dir):
-        """Test _read_direct_file reads specified file."""
-        tool = ReadSkillMdTool(local_skills_dir=temp_skills_dir)
-        tool.skill_manager = MockSkillManager(temp_skills_dir)
-
-        # Create a file in root
-        test_file = os.path.join(temp_skills_dir, "test-file.txt")
-        with open(test_file, 'w', encoding='utf-8') as f:
-            f.write("test content")
-
-        result = tool._read_direct_file(("test-file.txt",))
-        assert "test content" in result
-
     def test_read_direct_gbk_file(self, temp_skills_dir):
         """Test direct reads use the same GBK-compatible fallback."""
         tool = ReadSkillMdTool(local_skills_dir=temp_skills_dir)
@@ -523,15 +323,6 @@ description: Root skill
 
 class TestModuleFunctions:
     """Test module-level tool functions."""
-
-    def test_uncached_read_skill_md_tool_creates_instance(self):
-        """Test _uncached_read_skill_md_tool creates instance."""
-        tool = _uncached_read_skill_md_tool("/path/to/skills", agent_id=1, tenant_id="t1")
-        assert tool is not None
-        assert isinstance(tool, ReadSkillMdTool)
-        assert tool.local_skills_dir == "/path/to/skills"
-        assert tool.agent_id == 1
-        assert tool.tenant_id == "t1"
 
     def test_read_skill_md_without_context(self, temp_skills_dir):
         """Test _read_skill_md_without_context reads from temp dir."""

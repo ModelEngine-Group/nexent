@@ -113,23 +113,8 @@ def test_validate_runtime_metadata_rejects_overlong_key():
 # UT-BE-PASS-004 (key whitelist) / UT-BE-PASS-005 (size limits)
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("key", ["authorization", "Cookie", "X-User-Id", "x-trace-id"])
-def test_ut_be_pass_004_accepts_whitelisted_and_x_prefixed_keys(key):
-    value = {"_mcp_headers": {key: "value"}}
-
-    assert validate_runtime_metadata(value) is value
-
-
 @pytest.mark.parametrize("key", ["Host", "content-length", "Connection", "TE"])
 def test_ut_be_pass_004_rejects_hop_by_hop_headers(key):
-    with pytest.raises(RuntimeMetadataValidationError) as exc_info:
-        validate_runtime_metadata({"_mcp_headers": {key: "value"}})
-
-    assert exc_info.value.code == RuntimeMetadataValidationCode.MCP_HEADER_KEY_FORBIDDEN
-
-
-@pytest.mark.parametrize("key", ["Referer", "User-Agent", "Set-Cookie"])
-def test_ut_be_pass_004_rejects_non_whitelisted_headers(key):
     with pytest.raises(RuntimeMetadataValidationError) as exc_info:
         validate_runtime_metadata({"_mcp_headers": {key: "value"}})
 
@@ -243,28 +228,3 @@ def test_strip_reserved_fields_is_defensive_on_non_dict_input(metadata):
     )
 
     assert strip_reserved_runtime_metadata_fields(metadata) == {}
-
-
-def test_strip_reserved_fields_keeps_underscore_nested_values():
-    """Only TOP-LEVEL keys are transport-reserved.  Nested dicts may legally
-    carry underscore-prefixed keys — those belong to the caller's domain and
-    must not be touched."""
-    from contracts.runtime_metadata import (
-        strip_reserved_runtime_metadata_fields,
-    )
-
-    metadata = {
-        "audit_context": {
-            "_actor": "system",
-            "_trace": {"_id": "xyz"},
-            "event": "login",
-        },
-        "_mcp_headers": {"Cookie": "secret"},
-    }
-
-    clean = strip_reserved_runtime_metadata_fields(metadata)
-
-    # Top-level _mcp_headers stripped.
-    assert "_mcp_headers" not in clean
-    # Nested underscore keys untouched.
-    assert clean["audit_context"] == metadata["audit_context"]

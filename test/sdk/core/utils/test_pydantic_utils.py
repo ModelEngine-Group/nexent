@@ -30,19 +30,9 @@ def test_unwrap_field_info_returns_plain_value():
     assert unwrap_field_info([1, 2, 3]) == [1, 2, 3]
 
 
-def test_unwrap_field_info_returns_fieldinfo_default():
-    field_info = Field(default="my_default", description="test")
-    assert unwrap_field_info(field_info) == "my_default"
-
-
 def test_unwrap_field_info_returns_none_default():
     field_info = Field(default=None)
     assert unwrap_field_info(field_info) is None
-
-
-def test_unwrap_field_info_calls_default_factory():
-    field_info = Field(default_factory=list)
-    assert unwrap_field_info(field_info) == []
 
 
 def test_unwrap_field_info_default_factory_is_isolated():

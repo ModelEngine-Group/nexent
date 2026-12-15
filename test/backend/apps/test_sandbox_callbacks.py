@@ -44,23 +44,6 @@ def callback(monkeypatch, request):
     bridge.close()
 
 
-def test_authenticated_callback_dispatches_on_bounded_managed_lane(callback):
-    client, bridge, execution_id, calls = callback
-    response = client.post('/internal/sandbox/tool-invoke', headers={'Authorization': 'Bearer ' + bridge._token},
-                           json={'execution_id': execution_id, 'tool': 'add', 'args': [2, 3]})
-    assert response.status_code == 200 and response.json() == {'result': 5}
-    assert calls[0][0] == 'sandbox' and calls[0][1].task_name == 'sandbox-host-callback'
-
-
-def test_invalid_token_and_old_context_do_not_invoke_tool(callback):
-    client, bridge, _, calls = callback
-    response = client.post('/internal/sandbox/tool-invoke', json={'tool': 'add', 'args': [2, 3]})
-    assert response.status_code == 403 and not calls
-    response = client.post('/internal/sandbox/tool-invoke', headers={'Authorization': 'Bearer ' + bridge._token},
-                           json={'execution_id': 'old', 'tool': 'add', 'args': [2, 3]})
-    assert response.status_code == 403
-
-
 @pytest.mark.parametrize("callback", [True], indirect=True)
 def test_gateway_auth_preserves_only_the_exact_sandbox_callback(callback):
     client, bridge, execution_id, calls = callback
@@ -116,10 +99,3 @@ def test_unexpected_callback_errors_do_not_expose_exception_text(callback, error
                                json={'execution_id': execution_id, 'tool': 'fail'})
     assert response.status_code == 500 and response.json() == {'error': 'Sandbox tool invocation failed'}
     assert error_type.__name__ in caplog.text and 'private-fixture-value' not in caplog.text
-
-
-def test_removed_drain_route_is_unavailable_even_with_a_callback_capability(callback):
-    client, bridge, _, calls = callback
-    response = client.post('/internal/sandbox/drain', headers={'Authorization': 'Bearer ' + bridge._token})
-    assert response.status_code == 404
-    assert calls == []

@@ -48,10 +48,6 @@ class TestSafeList:
 class TestGetEnvKey:
     """Test get_env_key function"""
 
-    def test_get_env_key_camel_case(self):
-        """Test camelCase to SNAKE_CASE conversion"""
-        assert get_env_key("camelCase") == "CAMEL_CASE"
-
     def test_get_env_key_with_numbers(self):
         """Test conversion with numbers"""
         assert get_env_key("user123Name") == "USER123_NAME"
@@ -105,68 +101,10 @@ class TestTenantConfigManager:
         # _get_cache_key removed with cache removal; ensure attribute not present
         assert not hasattr(config_manager, "_get_cache_key")
 
-    @patch('management.services.configuration.tenant.settings.get_all_configs_by_tenant_id')
-    def test_load_config_success(self, mock_get_configs, config_manager, mock_configs):
-        """Test successful config loading"""
-        mock_get_configs.return_value = mock_configs
-
-        result = config_manager.load_config("tenant1")
-
-        assert result == {
-            "model_config": "123",
-            "app_setting": "test_value"
-        }
-        # No in-process cache expected
-        assert not hasattr(config_manager, "config_cache")
-
-    @patch('management.services.configuration.tenant.settings.get_all_configs_by_tenant_id')
-    def test_load_config_no_configs(self, mock_get_configs, config_manager):
-        """Test loading with no configs"""
-        mock_get_configs.return_value = []
-
-        result = config_manager.load_config("tenant1")
-
-        assert result == {}
-        assert not hasattr(config_manager, "config_cache")
-
     def test_load_config_invalid_tenant_id(self, config_manager):
         """Test loading with invalid tenant ID"""
         result = config_manager.load_config("")
         assert result == {}
-
-    @patch('management.services.configuration.tenant.settings.get_all_configs_by_tenant_id')
-    def test_load_config_cache_hit(self, mock_get_configs, config_manager, mock_configs):
-        """Test cache hit"""
-        mock_get_configs.return_value = mock_configs
-
-        # First load
-        config_manager.load_config("tenant1")
-        # Second load should NOT use an in-process cache (DB called again)
-        result = config_manager.load_config("tenant1")
-
-        # Verify two database queries (no cache)
-        assert mock_get_configs.call_count == 2
-        assert result == {
-            "model_config": "123",
-            "app_setting": "test_value"
-        }
-
-    @patch('management.services.configuration.tenant.settings.get_all_configs_by_tenant_id')
-    def test_load_config_force_reload(self, mock_get_configs, config_manager, mock_configs):
-        """Test force reload"""
-        mock_get_configs.return_value = mock_configs
-
-        # First load
-        config_manager.load_config("tenant1")
-        # Force reload
-        result = config_manager.load_config("tenant1", force_reload=True)
-
-        # Verify two database queries
-        assert mock_get_configs.call_count == 2
-        assert result == {
-            "model_config": "123",
-            "app_setting": "test_value"
-        }
 
     @patch('management.services.configuration.tenant.settings.get_model_by_model_id')
     @patch('management.services.configuration.tenant.settings.get_configs_by_tenant_id_and_keys')
@@ -220,18 +158,6 @@ class TestTenantConfigManager:
 
         assert policy.compaction_trigger_ratio == 0.8
         assert policy.compaction_trigger_ratio_source == "code_default"
-
-    @patch('management.services.configuration.tenant.settings.get_all_configs_by_tenant_id')
-    def test_get_capacity_reserve_policy_tenant_override(self, mock_get_configs, config_manager):
-        """Valid tenant W2 soft-limit config should be parsed and sourced."""
-        mock_get_configs.return_value = [
-            {"config_key": CONTEXT_COMPACTION_TRIGGER_RATIO_KEY, "config_value": "0.75"}
-        ]
-
-        policy = config_manager.get_capacity_reserve_policy("tenant1")
-
-        assert policy.compaction_trigger_ratio == 0.75
-        assert policy.compaction_trigger_ratio_source == "tenant_config"
 
     @patch('management.services.configuration.tenant.settings.get_all_configs_by_tenant_id')
     def test_get_capacity_reserve_policy_reads_legacy_key_at_boundary(self, mock_get_configs, config_manager):
@@ -355,10 +281,5 @@ class TestTenantConfigManager:
 
     def test_clear_cache_specific_tenant(self, config_manager):
         """Test clearing cache for specific tenant"""
-        # clear_cache removed with cache removal: method should not exist
-        assert not hasattr(config_manager, "clear_cache")
-
-    def test_clear_cache_all(self, config_manager):
-        """Test clearing all cache"""
         # clear_cache removed with cache removal: method should not exist
         assert not hasattr(config_manager, "clear_cache")

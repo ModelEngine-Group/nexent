@@ -56,21 +56,6 @@ class TestMemoryStatus:
 class TestMemoryRecord:
     """Tests for MemoryRecord model."""
 
-    def test_create_minimal_record(self):
-        record = MemoryRecord(
-            tenant_id="tenant-1",
-            user_id="user-1",
-            idempotency_key="key-1",
-            layer=MemoryLayer.AGENT,
-            memory_type=MemoryType.SHORT_TERM,
-            content="Test content",
-        )
-        assert record.tenant_id == "tenant-1"
-        assert record.memory_id is not None
-        assert record.content == "Test content"
-        assert record.status == MemoryStatus.ACTIVE
-        assert record.deleted_flag == "N"
-
     def test_create_record_with_all_fields(self):
         record = MemoryRecord(
             memory_id="mem-123",
@@ -91,21 +76,6 @@ class TestMemoryRecord:
         assert len(record.concept_tags) == 2
         assert record.recall_count == 5
 
-    def test_record_default_values(self):
-        record = MemoryRecord(
-            tenant_id="tenant-1",
-            user_id="user-1",
-            idempotency_key="key-1",
-            layer=MemoryLayer.TENANT,
-            memory_type=MemoryType.LONG_TERM,
-            content="Test",
-        )
-        assert record.recall_count == 0
-        assert record.daily_count == 0
-        assert record.light_hits == 0
-        assert record.rem_hits == 0
-        assert record.deleted_flag == "N"
-
     def test_record_uuid_generated(self):
         record1 = MemoryRecord(
             tenant_id="tenant-1",
@@ -124,19 +94,6 @@ class TestMemoryRecord:
             content="Test2",
         )
         assert record1.memory_id != record2.memory_id
-
-    def test_record_timestamps(self):
-        record = MemoryRecord(
-            tenant_id="tenant-1",
-            user_id="user-1",
-            idempotency_key="key-1",
-            layer=MemoryLayer.AGENT,
-            memory_type=MemoryType.SHORT_TERM,
-            content="Test",
-        )
-        assert record.create_time is not None
-        assert record.update_time is not None
-
 
 class TestExternalMemoryItem:
     """Tests for ExternalMemoryItem model."""

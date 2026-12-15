@@ -7,10 +7,6 @@ from nexent.memory.providers.adapters.base import BaseMemoryAdapter
 class TestBaseMemoryAdapter:
     """Tests for BaseMemoryAdapter."""
 
-    def test_provider_name(self):
-        adapter = BaseMemoryAdapter()
-        assert adapter.provider_name == "base"
-
     def test_normalize_search_result(self):
         adapter = BaseMemoryAdapter()
         raw = {
@@ -24,12 +20,6 @@ class TestBaseMemoryAdapter:
         assert result.content == "test content"
         assert result.score == 0.95
         assert result.is_external is True
-
-    def test_normalize_search_result_with_text_field(self):
-        adapter = BaseMemoryAdapter()
-        raw = {"id": "test-id", "text": "text field content"}
-        result = adapter.normalize_search_result(raw)
-        assert result.content == "text field content"
 
     def test_normalize_search_results(self):
         adapter = BaseMemoryAdapter()

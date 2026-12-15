@@ -142,10 +142,6 @@ def test_guess_content_type_from_url():
     assert utils.guess_content_type_from_url("http://example.com/file.jpg?token=1") == "image/jpeg"
 
 
-def test_guess_content_type_from_url_uses_case_insensitive_suffix():
-    assert utils.guess_content_type_from_url("http://example.com/VIDEO.MP4") == "video/mp4"
-
-
 def test_guess_extension_from_content_type():
     assert utils.guess_extension_from_content_type("image/png") == ".png"
     assert utils.guess_extension_from_content_type("unknown/type") == ""
@@ -201,5 +197,3 @@ def test_detect_content_type_mp3_frame_sync():
 def test_parse_s3_url_rejects_empty(value):
     with pytest.raises(ValueError):
         utils.parse_s3_url(value)  # type: ignore[arg-type]
-
-

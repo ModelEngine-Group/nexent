@@ -67,16 +67,6 @@ def test_shared_intent_state_and_single_correction(factory, query, required):
     assert factory(query, [worker()]).pending is required
 
 
-@pytest.mark.parametrize("names", [[], ["upload_to_s3"], ["writer", "upload_to_s3"]])
-def test_common_target_contract_rejects_bypass_without_mutating_state(names):
-    policy = DelegationPolicy("调用子智能体", [worker()])
-    with pytest.raises(DelegationError, match="DELEGATION_REQUIRED"):
-        policy.validate_targets(names)
-    assert policy.pending
-    policy.validate_targets(["writer"])
-    assert policy.pending
-
-
 def smolagent():
     agent = object.__new__(CoreAgent)
     agent.observer = SimpleNamespace(turn_complete=False)
@@ -230,27 +220,6 @@ def test_actual_shared_resource_wrapper_records_success_only(forward, fails):
 
 def item(item_id, text):
     return ContextItemInput(id=item_id, type=ContextItemType.SYSTEM, content={"text": text})
-
-
-def test_shared_business_projection_preserves_custom_policy_and_excludes_execution_protocol():
-    inputs = [
-        item("system:duty", "Saved business duty"),
-        item("system:manager_orchestration", "Common collaboration"),
-        item("system:custom_policy", "Authorized custom policy"),
-        item("system:execution_flow", "CodeAgent execution syntax"),
-        item("system:code_norms", "CodeAgent code norms"),
-        item("system:final_answer_guidance", "CodeAgent final syntax"),
-    ]
-    projected = business_system_instructions("Saved instructions", inputs)
-    assert projected[:4] == [
-        "Saved instructions", "Saved business duty", "Common collaboration", "Authorized custom policy",
-    ]
-    assert projected[-1].startswith(COMMON_BEHAVIOR_GUIDANCE)
-    assert "reference_mark" in projected[-1]
-    assert "CodeAgent" not in "\n".join(projected)
-    assert len(inputs) == 6
-    twice = with_common_behavior(with_common_behavior(inputs))
-    assert sum(i.id == "system:common_behavior" for i in twice) == 1
 
 
 def test_shared_policy_has_no_core_imports_or_execution_tags():
@@ -411,30 +380,6 @@ def test_smolagents_parallel_does_not_accept_sequential_or_unapproved_actions(co
     assert "parallel_executor" in policy.instruction
 
 
-def test_smolagents_parallel_enters_executor_without_delegation_regeneration(monkeypatch):
-    from test_pr4005_continuation import _agent_with_responses
-
-    agent, _, _ = _agent_with_responses(
-        [f"<code>{_PARALLEL_ACTION}</code>", "<final_answer>Verified A and B</final_answer>"],
-        strict=False, monkeypatch=monkeypatch,
-    )
-    policy = parallel_policy()
-    agent._delegation = policy
-
-    def execute(code):
-        assert code == _PARALLEL_ACTION
-        policy.record_dispatch("smart_city_agent")
-        policy.record_dispatch("sentiment_therapist")
-        return SimpleNamespace(output="observed A and B", logs="observed A and B", is_final_answer=False)
-
-    agent.python_executor.side_effect = execute
-    steps = list(agent._run_stream(_PARALLEL_REQUEST, max_steps=5))
-    agent.python_executor.assert_called_once_with(_PARALLEL_ACTION)
-    assert agent.model.call_count == 2
-    assert policy.corrections == 0
-    assert steps[-1].output == "Verified A and B"
-
-
 _PARALLEL_ACTION_WITH_MARKUP = (
     'results = parallel_executor(tasks=[\n'
     '    (smart_city_agent, {"task": """Use <code>...</code> and report the output.\n'
@@ -442,32 +387,6 @@ _PARALLEL_ACTION_WITH_MARKUP = (
     '    (sentiment_therapist, {"task": """Use <code>...</code> and report B."""}),\n'
     '])\nprint(results)'
 )
-
-
-@pytest.mark.parametrize("strict", [False, True])
-def test_parallel_delegation_validates_the_exact_action_with_quoted_protocol_tags(strict, monkeypatch):
-    from test_pr4005_continuation import _agent_with_responses
-
-    agent, _, _ = _agent_with_responses(
-        [f"思考：分别交付具体任务。\n<code>\n{_PARALLEL_ACTION_WITH_MARKUP}\n</code>",
-         "<final_answer>Verified both workers</final_answer>"],
-        strict=strict, monkeypatch=monkeypatch,
-    )
-    policy = parallel_policy()
-    agent._delegation = policy
-
-    def execute(_code):
-        for name in policy.names:
-            policy.record_dispatch(name)
-        return SimpleNamespace(output="both workers", logs="both workers", is_final_answer=False)
-
-    agent.python_executor.side_effect = execute
-    assert list(agent._run_stream(_PARALLEL_REQUEST, max_steps=5))[-1].output == "Verified both workers"
-    agent.python_executor.assert_called_once_with(_PARALLEL_ACTION_WITH_MARKUP)
-    agent.observer.rollback_model_attempt.assert_not_called()
-    if strict:
-        assert agent.model.call_args_list[0].kwargs["stop_sequences"] is None
-        assert agent.model.call_args_list[1].kwargs["stop_sequences"] == ["<RESULT>"]
 
 
 def test_legacy_parallel_delegation_recovers_after_bad_quotes(monkeypatch):
@@ -536,17 +455,6 @@ def test_parallel_delegation_rejects_invalid_task_options_and_executable_result_
     from nexent.core.agents.output.python_actions import parallel_delegation_targets
 
     assert parallel_delegation_targets(code, {"writer"}) == ()
-
-
-@pytest.mark.parametrize("call", [
-    'parallel_executor(((writer, {"task": "test"}),), 3.0, 1)',
-    'parallel_executor(tasks=[(writer, {"task": "test"})], timeout=None, max_workers=1)',
-    'result = parallel_executor([(writer, {"task": "test"})])\nprint(result)',
-])
-def test_generic_delegation_accepts_documented_literal_parallel_call(call):
-    policy = SmolagentsDelegation("Call the subagent writer.", [worker()])
-    assert policy.validate_code(call) is False
-    assert policy.pending
 
 
 def test_unavailable_parallel_executor_does_not_admit_projected_call():

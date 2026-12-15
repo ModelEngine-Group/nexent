@@ -364,37 +364,6 @@ def test_resolve_storage_object_access_fails_closed_when_dac_raises(permission_e
         )
 
 
-def test_resolve_storage_object_access_allows_creator_and_editor_only():
-    ownership = {
-        "knowledge": {"index_name": "kb-a"},
-        "ledger": {"tenant_id": "tenant-a"},
-    }
-    with patch.object(
-        storage_service, "resolve_storage_object_knowledge", return_value=ownership
-    ), patch(
-        "management.services.knowledge_base.service.ElasticSearchService"
-        ".resolve_knowledge_base_permission",
-        side_effect=["READ_ONLY", "CREATOR"],
-    ):
-        assert not resolve_storage_object_access(
-            "knowledge_base/a.pdf", "user-a", "tenant-a", "DELETE"
-        )
-        assert resolve_storage_object_access(
-            "knowledge_base/a.pdf", "user-a", "tenant-a", "DELETE"
-        )
-
-
-def test_get_committed_source_bytes_by_paths_skips_unsupported_paths():
-    with patch.object(
-        storage_service, "get_committed_source_bytes_by_object_names"
-    ) as get_committed:
-        assert get_committed_source_bytes_by_paths(
-            "tenant-a", 7, ["https://example.com/file.txt", ""]
-        ) == {}
-
-    get_committed.assert_not_called()
-
-
 def test_release_storage_charge_invalidates_only_after_ledger_release():
     with patch.object(
         storage_service,

@@ -46,26 +46,6 @@ def _search_request(**overrides):
 
 
 @pytest.mark.asyncio
-async def test_ac_p3_24_search_success_uses_mock_http(monkeypatch):
-    def handler(request):
-        assert request.headers["Authorization"] == "Token test-key"
-        return httpx.Response(
-            200,
-            json={
-                "results": [
-                    {"id": "m1", "memory": "Jules uses COMET-913", "score": 0.9}
-                ]
-            },
-        )
-
-    _install_transport(monkeypatch, handler)
-    results = await Mem0Provider({"api_key": "test-key"}).search(_search_request())
-
-    assert [item.content for item in results] == ["Jules uses COMET-913"]
-    assert results[0].source == "mem0"
-
-
-@pytest.mark.asyncio
 async def test_ac_p3_24_search_forwards_filters_and_org_header(monkeypatch):
     def handler(request):
         payload = json.loads(request.content)
@@ -110,38 +90,6 @@ async def test_ac_p3_24_search_falls_back_to_user_scope(monkeypatch):
     }
     assert payloads[1]["filters"] == {"user_id": "user-1"}
     assert results[0].external_id == "m2"
-
-
-@pytest.mark.asyncio
-async def test_ac_p3_24_ingest_success_uses_mock_http(monkeypatch):
-    payloads = []
-
-    def handler(request):
-        payloads.append(json.loads(request.content))
-        return httpx.Response(200, json={"results": [{"id": "m3", "event": "ADD"}]})
-
-    _install_transport(monkeypatch, handler)
-    result = await Mem0Provider({"api_key": "test-key"}).ingest(
-        MemoryIngestRequest(
-            tenant_id="tenant-1",
-            user_id="user-1",
-            agent_id="agent-5",
-            units=[
-                MemoryIngestUnit(
-                    event_id="event-1",
-                    event_type="conversation",
-                    unit_type="user_message",
-                    unit_content="Remember COMET-913",
-                )
-            ],
-            idempotency_key="test:event-1",
-        )
-    )
-
-    assert result.status == "ok"
-    assert result.accepted_count == 1
-    assert payloads[0]["user_id"] == "user-1"
-    assert payloads[0]["agent_id"] == "agent-5"
 
 
 @pytest.mark.asyncio

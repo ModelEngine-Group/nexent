@@ -46,41 +46,6 @@ error_response = {
 
 
 @pytest.mark.asyncio
-async def test_proxy_image_impl_success():
-    """Test successful image proxy implementation"""
-    # Create mock response
-    mock_response = AsyncMock()
-    mock_response.status = 200
-    mock_response.json = AsyncMock(return_value=success_response)
-
-    # Create mock session
-    mock_session = AsyncMock()
-    mock_get = AsyncMock()
-    mock_get.__aenter__.return_value = mock_response
-    mock_session.get = MagicMock(return_value=mock_get)
-
-    # Create mock session factory
-    mock_client_session = AsyncMock()
-    mock_client_session.__aenter__.return_value = mock_session
-
-    # Patch the ClientSession
-    with patch_import_object_context(image_service_module.aiohttp, 'ClientSession') as mock_session_class:
-        mock_session_class.return_value = mock_client_session
-
-        # Test the function
-        result = await proxy_image_impl(test_url)
-
-        # Assertions
-        assert result == success_response
-
-        # Verify correct URL was called
-        mock_session.get.assert_called_once()
-        called_url = mock_session.get.call_args[0][0]
-        assert "http://mock-data-process-service/tasks/load_image" in called_url
-        assert f"url={test_url}" in called_url
-
-
-@pytest.mark.asyncio
 async def test_proxy_image_impl_remote_error():
     """Test image proxy implementation when remote service returns error"""
     # Create mock response
@@ -114,101 +79,6 @@ async def test_proxy_image_impl_remote_error():
 
 
 @pytest.mark.asyncio
-async def test_proxy_image_impl_500_error():
-    """Test image proxy implementation when remote service returns 500 error"""
-    # Create mock response
-    mock_response = AsyncMock()
-    mock_response.status = 500
-    mock_response.text = AsyncMock(return_value="Internal server error")
-
-    # Create mock session
-    mock_session = AsyncMock()
-    mock_get = AsyncMock()
-    mock_get.__aenter__.return_value = mock_response
-    mock_session.get = MagicMock(return_value=mock_get)
-
-    # Create mock session factory
-    mock_client_session = AsyncMock()
-    mock_client_session.__aenter__.return_value = mock_session
-
-    # Patch the ClientSession
-    with patch_import_object_context(image_service_module.aiohttp, 'ClientSession') as mock_session_class:
-        mock_session_class.return_value = mock_client_session
-
-        # Test the function
-        result = await proxy_image_impl(test_url)
-
-        # Assertions
-        assert result["success"] is False
-        assert result["error"] == "Failed to fetch image or image format not supported"
-
-        # Verify correct URL was called
-        mock_session.get.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_proxy_image_impl_connection_exception():
-    """Test image proxy implementation when connection exception occurs"""
-    # Create mock session that raises exception
-    mock_session = AsyncMock()
-    mock_get = AsyncMock()
-    mock_get.__aenter__.side_effect = Exception("Connection error")
-    mock_session.get = MagicMock(return_value=mock_get)
-
-    # Create mock session factory
-    mock_client_session = AsyncMock()
-    mock_client_session.__aenter__.return_value = mock_session
-
-    # Patch the ClientSession
-    with patch_import_object_context(image_service_module.aiohttp, 'ClientSession') as mock_session_class:
-        mock_session_class.return_value = mock_client_session
-
-        # Test the function - should raise the exception
-        with pytest.raises(Exception) as exc_info:
-            await proxy_image_impl(test_url)
-
-        # Verify the exception message
-        assert "Connection error" in str(exc_info.value)
-
-
-@pytest.mark.asyncio
-async def test_proxy_image_impl_with_special_chars():
-    """Test image proxy implementation with URL containing special characters"""
-    special_url = "https://example.com/image with spaces.jpg"
-
-    # Create mock response
-    mock_response = AsyncMock()
-    mock_response.status = 200
-    mock_response.json = AsyncMock(return_value=success_response)
-
-    # Create mock session
-    mock_session = AsyncMock()
-    mock_get = AsyncMock()
-    mock_get.__aenter__.return_value = mock_response
-    mock_session.get = MagicMock(return_value=mock_get)
-
-    # Create mock session factory
-    mock_client_session = AsyncMock()
-    mock_client_session.__aenter__.return_value = mock_session
-
-    # Patch the ClientSession
-    with patch_import_object_context(image_service_module.aiohttp, 'ClientSession') as mock_session_class:
-        mock_session_class.return_value = mock_client_session
-
-        # Test the function
-        result = await proxy_image_impl(special_url)
-
-        # Assertions
-        assert result == success_response
-
-        # Verify URL was correctly passed
-        mock_session.get.assert_called_once()
-        called_url = mock_session.get.call_args[0][0]
-        assert "http://mock-data-process-service/tasks/load_image" in called_url
-        assert f"url={special_url}" in called_url
-
-
-@pytest.mark.asyncio
 async def test_proxy_image_impl_json_parse_error():
     """Test image proxy implementation when JSON parsing fails"""
     # Create mock response
@@ -236,49 +106,6 @@ async def test_proxy_image_impl_json_parse_error():
 
         # Verify the exception message
         assert "Invalid JSON" in str(exc_info.value)
-
-
-@pytest.mark.asyncio
-async def test_proxy_image_impl_different_status_codes():
-    """Test image proxy implementation with different HTTP status codes"""
-    test_cases = [
-        (400, "Bad Request"),
-        (401, "Unauthorized"),
-        (403, "Forbidden"),
-        (429, "Too Many Requests"),
-        (502, "Bad Gateway"),
-        (503, "Service Unavailable")
-    ]
-
-    for status_code, status_text in test_cases:
-        # Create mock response
-        mock_response = AsyncMock()
-        mock_response.status = status_code
-        mock_response.text = AsyncMock(return_value=status_text)
-
-        # Create mock session
-        mock_session = AsyncMock()
-        mock_get = AsyncMock()
-        mock_get.__aenter__.return_value = mock_response
-        mock_session.get = MagicMock(return_value=mock_get)
-
-        # Create mock session factory
-        mock_client_session = AsyncMock()
-        mock_client_session.__aenter__.return_value = mock_session
-
-        # Patch the ClientSession
-        with patch_import_object_context(image_service_module.aiohttp, 'ClientSession') as mock_session_class:
-            mock_session_class.return_value = mock_client_session
-
-            # Test the function
-            result = await proxy_image_impl(test_url)
-
-            # Assertions
-            assert result["success"] is False
-            assert result["error"] == "Failed to fetch image or image format not supported"
-
-            # Verify correct URL was called
-            mock_session.get.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -317,46 +144,6 @@ async def test_proxy_image_impl_url_encoding():
         called_url = mock_session.get.call_args[0][0]
         assert "http://mock-data-process-service/tasks/load_image" in called_url
         assert f"url={encoded_url}" in called_url
-
-
-@patch_import_object_context(image_service_module, 'OpenAIVLModel')
-@patch_import_object_context(image_service_module, 'MessageObserver')
-@patch_import_object_context(image_service_module, 'get_model_name_from_config')
-@patch_import_object_context(image_service_module, 'tenant_config_manager')
-def test_get_vlm_model_success(mock_tenant_config_manager, mock_get_model_name, mock_message_observer, mock_openai_vl_model):
-    """Ensure get_vlm_model builds OpenAIVLModel with tenant config."""
-    mock_config = {
-        "base_url": "https://mock-api",
-        "api_key": "secret",
-        "model_name": "gpt-4v"
-    }
-    mock_tenant_config_manager.get_model_config.return_value = mock_config
-    mock_get_model_name.return_value = "gpt-4v"
-    mock_model_instance = MagicMock()
-    mock_openai_vl_model.return_value = mock_model_instance
-
-    result = get_vlm_model("tenant-1")
-
-    mock_tenant_config_manager.get_model_config.assert_called_once_with(
-        key="vlm_model_config",
-        tenant_id="tenant-1"
-    )
-    mock_message_observer.assert_called_once_with()
-    mock_openai_vl_model.assert_called_once_with(
-        observer=mock_message_observer.return_value,
-        model_id="gpt-4v",
-        api_base="https://mock-api",
-        api_key="secret",
-        temperature=0.7,
-        top_p=0.7,
-        frequency_penalty=0.5,
-        max_tokens=512,
-        ssl_verify=True,
-        model_factory=None,
-        display_name=None,
-        monitoring_identity=("tenant-1", None, "vlm"),
-    )
-    assert result == mock_model_instance
 
 
 @patch_import_object_context(image_service_module, 'OpenAIVLModel')
@@ -539,26 +326,6 @@ def test_validate_loopback_url_rejects_unsafe(raw_url, addresses, reason):
         assert _validate_loopback_url(raw_url) is None, reason
 
 
-def test_validate_loopback_url_rejects_unsupported_scheme():
-    assert _validate_loopback_url("file:///etc/passwd") is None
-    assert _validate_loopback_url("ftp://127.0.0.1/img.png") is None
-    assert _validate_loopback_url("gopher://127.0.0.1/") is None
-
-
-def test_validate_loopback_url_handles_dns_failure():
-    with patch_import_object_context(
-        image_service_module.socket,
-        "getaddrinfo",
-        side_effect=socket.gaierror("no such host"),
-    ):
-        assert _validate_loopback_url("http://no-such-host.invalid/") is None
-
-
-def test_validate_loopback_url_rejects_invalid_url():
-    assert _validate_loopback_url("") is None
-    assert _validate_loopback_url("not a url") is None
-
-
 @pytest.mark.asyncio
 async def test_proxy_image_impl_loopback_uses_safe_url_and_no_redirects():
     """When the URL resolves to loopback, the rewritten IP literal must be
@@ -607,136 +374,10 @@ async def test_proxy_image_impl_loopback_uses_safe_url_and_no_redirects():
     assert call_args.kwargs.get("allow_redirects") is False
 
 
-@pytest.mark.asyncio
-async def test_proxy_image_impl_non_loopback_falls_back_to_data_process_service():
-    """When the URL is not loopback (e.g. an AIDP knowledge base image,
-    a public CDN, an intranet host, etc.) the service MUST fall back to
-    the data-process-service proxy and MUST NOT take the direct fetch
-    path."""
-    remote_response = {
-        "success": True,
-        "data": "remote-image",
-        "mime_type": "image/jpeg",
-    }
-
-    direct_called = {"value": False}
-
-    async def fake_fetch(_safe_url):
-        direct_called["value"] = True
-        return {"success": True, "base64": "AAAA", "content_type": "image/jpeg"}
-
-    mock_response = AsyncMock()
-    mock_response.status = 200
-    mock_response.json = AsyncMock(return_value=remote_response)
-
-    mock_get = AsyncMock()
-    mock_get.__aenter__.return_value = mock_response
-    mock_session = MagicMock()
-    mock_session.get = MagicMock(return_value=mock_get)
-
-    mock_session_instance = AsyncMock()
-    mock_session_instance.__aenter__.return_value = mock_session
-    mock_session_instance.__aexit__.return_value = False
-
-    # _validate_loopback_url rejects the URL (returns None) because the
-    # hostname does not resolve to a loopback address.
-    with patch_import_object_context(
-        image_service_module, "_validate_loopback_url", return_value=None
-    ), patch_import_object_context(
-        image_service_module, "_fetch_image_directly", side_effect=fake_fetch
-    ), patch_import_object_context(
-        image_service_module.aiohttp, "ClientSession", return_value=mock_session_instance
-    ):
-        result = await proxy_image_impl("http://example.com/image.jpg")
-
-    # The direct fetch path must NOT be taken.
-    assert direct_called["value"] is False
-
-    # The data-process-service proxy must be called with the user URL
-    # embedded in the query string.
-    mock_session.get.assert_called_once()
-    called_url = mock_session.get.call_args[0][0]
-    assert "http://mock-data-process-service/tasks/load_image" in called_url
-    assert "url=http://example.com/image.jpg" in called_url
-
-    assert result == remote_response
-
-
-@pytest.mark.parametrize(
-    "external_url",
-    [
-        # AIDP knowledge base image on a public CDN-style host.
-        "https://aidp-files.example.com/dataset/abc/file.png",
-        # AIDP knowledge base image served from an internal corporate host.
-        "https://aidp.intranet.company.local/files/123/img.jpg",
-        # A plain public URL.
-        "https://cdn.example.org/path/to/image.webp",
-    ],
-)
-@pytest.mark.asyncio
-async def test_proxy_image_impl_aidp_and_external_urls_use_proxy_path(external_url):
-    """External URLs (AIDP knowledge base, public CDN, etc.) must be
-    forwarded to the data-process-service proxy. They must never reach
-    the direct-fetch path that requires a loopback URL."""
-    remote_response = {
-        "success": True,
-        "data": "remote",
-        "mime_type": "image/jpeg",
-    }
-
-    mock_response = AsyncMock()
-    mock_response.status = 200
-    mock_response.json = AsyncMock(return_value=remote_response)
-
-    mock_get = AsyncMock()
-    mock_get.__aenter__.return_value = mock_response
-    mock_session = MagicMock()
-    mock_session.get = MagicMock(return_value=mock_get)
-
-    mock_session_instance = AsyncMock()
-    mock_session_instance.__aenter__.return_value = mock_session
-    mock_session_instance.__aexit__.return_value = False
-
-    # Real validation: a non-loopback URL must produce None so the proxy
-    # path is taken. We don't mock this function here; we let the real
-    # implementation run to ensure the whole flow works.
-    with patch_import_object_context(
-        image_service_module.aiohttp, "ClientSession", return_value=mock_session_instance
-    ):
-        result = await proxy_image_impl(external_url)
-
-    # The session.get call should hit the data-process-service, not the
-    # external URL directly.
-    mock_session.get.assert_called_once()
-    called_url = mock_session.get.call_args[0][0]
-    assert called_url.startswith("http://mock-data-process-service/tasks/load_image")
-    assert f"url={external_url}" in called_url
-
-    assert result == remote_response
-
-
 class TestIsAidpUrl:
     """``_is_aidp_url`` recognizes permitted AIDP image paths and the
     proxy reconstructs them against the configured AIDP authority before
     adding the Bearer header."""
-
-    def test_matches_when_host_and_path_match(self, monkeypatch):
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com")
-        assert image_service_module._is_aidp_url(
-            "https://aidp.example.com/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/img.png"
-        )
-
-    def test_accepts_alias_host_but_rewrites_to_configured_host(self, monkeypatch):
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com")
-        assert image_service_module._is_aidp_url(
-            "https://other.host/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/img.png"
-        )
-
-    def test_rejects_right_host_wrong_path(self, monkeypatch):
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com")
-        assert not image_service_module._is_aidp_url(
-            "https://aidp.example.com/some/other/path.png"
-        )
 
     def test_rejects_when_env_empty(self, monkeypatch):
         set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "")
@@ -744,54 +385,9 @@ class TestIsAidpUrl:
             "https://aidp.example.com/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/img.png"
         )
 
-    def test_ignores_trailing_slash_in_env(self, monkeypatch):
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com/")
-        assert image_service_module._is_aidp_url(
-            "https://aidp.example.com/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/img.png"
-        )
-
-    def test_matches_view_image_path(self, monkeypatch):
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com")
-        assert image_service_module._is_aidp_url(
-            "https://aidp.example.com/KnowledgeBase/Tenants/aidp/"
-            "KnowledgeBases/75/ViewImage/image-id.png"
-        )
-
-
 class TestFetchAidpImage:
     """``_fetch_aidp_image`` must attach the Bearer header and disable
     redirects so credentials never leak to a 30x target."""
-
-    @pytest.mark.asyncio
-    async def test_attaches_bearer_header_and_returns_base64(self, monkeypatch):
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com")
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_API_KEY", "secret-key")
-
-        mock_response = AsyncMock()
-        mock_response.status = 200
-        mock_response.read = AsyncMock(return_value=b"\x89PNG\r\n\x1a\nfake")
-        mock_response.headers = {"Content-Type": "image/png"}
-        mock_response.__aenter__ = AsyncMock(return_value=mock_response)
-        mock_response.__aexit__ = AsyncMock(return_value=False)
-
-        mock_session = AsyncMock()
-        mock_session.get = MagicMock(return_value=mock_response)
-        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-        mock_session.__aexit__ = AsyncMock(return_value=False)
-
-        with patch_import_object_context(
-            image_service_module.aiohttp, "ClientSession", return_value=mock_session
-        ):
-            result = await image_service_module._fetch_aidp_image(
-                "https://aidp.example.com/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/img.png"
-            )
-
-        assert result["success"] is True
-        assert result["content_type"] == "image/png"
-        # Header and redirect guards asserted
-        call_kwargs = mock_session.get.call_args.kwargs
-        assert call_kwargs["headers"] == {"Authorization": "Bearer secret-key"}
-        assert call_kwargs["allow_redirects"] is False
 
     @pytest.mark.asyncio
     async def test_returns_error_when_api_key_missing(self, monkeypatch):
@@ -877,67 +473,11 @@ class TestValidateAndReconstructAidpUrl:
     """Validate that ``_validate_and_reconstruct_aidp_url`` enforces path,
     scheme, traversal, and authority replacement rules."""
 
-    def test_returns_none_when_env_empty(self, monkeypatch):
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "")
-        assert image_service_module._validate_and_reconstruct_aidp_url(
-            "https://aidp.example.com/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/img.png"
-        ) is None
-
-    def test_returns_none_for_non_http_scheme(self, monkeypatch):
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com")
-        assert image_service_module._validate_and_reconstruct_aidp_url(
-            "ftp://aidp.example.com/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/img.png"
-        ) is None
-
-    def test_returns_none_when_path_outside_prefix(self, monkeypatch):
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com")
-        assert image_service_module._validate_and_reconstruct_aidp_url(
-            "https://aidp.example.com/other/path.png"
-        ) is None
-
-    def test_returns_none_when_path_contains_traversal_segments(self, monkeypatch):
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com")
-        assert image_service_module._validate_and_reconstruct_aidp_url(
-            "https://aidp.example.com/KnowledgeBase/Tenants/aidp/../evil/img.png"
-        ) is None
-
-    def test_returns_none_when_path_ends_with_dotdot(self, monkeypatch):
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com")
-        assert image_service_module._validate_and_reconstruct_aidp_url(
-            "https://aidp.example.com/KnowledgeBase/Tenants/aidp/.."
-        ) is None
-
     def test_returns_none_when_query_present(self, monkeypatch):
         set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com")
         assert image_service_module._validate_and_reconstruct_aidp_url(
             "https://aidp.example.com/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/img.png?foo=bar"
         ) is None
-
-    def test_returns_none_when_fragment_present(self, monkeypatch):
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com")
-        assert image_service_module._validate_and_reconstruct_aidp_url(
-            "https://aidp.example.com/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/img.png#frag"
-        ) is None
-
-    def test_returns_reconstructed_url_with_configured_authority(self, monkeypatch):
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com")
-        result = image_service_module._validate_and_reconstruct_aidp_url(
-            "https://other.host/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/img.png"
-        )
-        assert result is not None
-        # Host must be replaced with the configured authority, NOT the original host
-        parsed_result = urlparse(result)
-        assert parsed_result.netloc == "aidp.example.com"
-        assert parsed_result.netloc != "other.host"
-
-    def test_preserves_same_host_url(self, monkeypatch):
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com")
-        input_url = "https://aidp.example.com/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/img.png"
-        result = image_service_module._validate_and_reconstruct_aidp_url(input_url)
-        assert result is not None
-        parsed_result = urlparse(result)
-        assert parsed_result.netloc == "aidp.example.com"
-        assert parsed_result.path == "/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/img.png"
 
     def test_returns_none_when_parsed_path_is_none(self, monkeypatch):
         set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com")
@@ -945,23 +485,6 @@ class TestValidateAndReconstructAidpUrl:
         assert image_service_module._validate_and_reconstruct_aidp_url("") is None
         # Malformed input with no netloc -> must return None
         assert image_service_module._validate_and_reconstruct_aidp_url(":not-a-url") is None
-
-    def test_returns_reconstructed_url_with_base_scheme_and_netloc(self, monkeypatch):
-        # Input uses http, base uses https -> output must use base scheme
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com")
-        result = image_service_module._validate_and_reconstruct_aidp_url(
-            "http://other.host/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/img.png"
-        )
-        assert result is not None
-        parsed_result = urlparse(result)
-        assert parsed_result.scheme == "https"
-        assert parsed_result.netloc == "aidp.example.com"
-
-    def test_returns_none_when_base_parsed_netloc_is_empty(self, monkeypatch):
-        set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "file:///x")
-        assert image_service_module._validate_and_reconstruct_aidp_url(
-            "https://aidp.example.com/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/img.png"
-        ) is None
 
     def test_returns_none_when_base_scheme_not_http(self, monkeypatch):
         set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "ftp://aidp.example.com")

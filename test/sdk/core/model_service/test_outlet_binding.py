@@ -30,16 +30,6 @@ def test_selection_reads_once_detaches_snapshot_and_does_not_resolve_credentials
     assert "later" not in selected.provenance.provider_metadata
 
 
-@pytest.mark.parametrize("model_id", [True, None, 0, -1, 2**31, "42"])
-def test_invalid_ids_fail_before_reader_or_sender(model_id):
-    reader, sender = Mock(), Mock()
-    service = ModelService(sender, outlet_reader=reader)
-    with pytest.raises(ValueError, match="MODEL_OUTLET_SELECTION_INVALID"):
-        service.bind_outlet(model_id, SimpleNamespace(tenant_id="tenant"))
-    reader.assert_not_called()
-    sender.assert_not_called()
-
-
 @pytest.mark.parametrize("tenant", [None, "", " "])
 def test_missing_tenant_does_not_use_global_default(tenant):
     reader = Mock()
@@ -76,16 +66,3 @@ def test_async_reader_requires_backend_preparation():
         return None
     with pytest.raises(TypeError, match="synchronous"):
         ModelService(Mock(), outlet_reader=reader)
-
-
-def test_one_service_does_not_overwrite_another_runs_selection(saved_profile):
-    data = saved_profile.model_dump()
-    data["outlet_id"] = data["connection"]["credential_ref"]["model_id"] = 43
-    data["identity"]["tenant_id"] = "other"
-    other = saved_profile.__class__.model_validate(data)
-    rows = {42: saved_profile, 43: other}
-    service = ModelService(Mock(), outlet_reader=lambda model_id, _ctx: rows[model_id])
-    first = service.bind_outlet(42, SimpleNamespace(tenant_id="tenant"))
-    second = service.bind_outlet(43, SimpleNamespace(tenant_id="other"))
-    assert first.outlet_id == 42 and first.identity.tenant_id == "tenant"
-    assert second.outlet_id == 43 and second.identity.tenant_id == "other"

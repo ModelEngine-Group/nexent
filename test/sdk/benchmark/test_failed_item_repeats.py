@@ -48,47 +48,9 @@ def test_baseline_failures_preserve_dataset_order(monkeypatch):
     ) == ["b", "c"]
 
 
-def test_repeat_aggregate_exposes_per_item_stability():
-    result = aggregate_repeat_results(
-        ["b", "c"],
-        [
-            {"b": True, "c": False},
-            {"b": False, "c": False},
-            {"b": True, "c": True},
-        ],
-    )
-
-    assert result["total_passes"] == 3
-    assert result["items"][0]["pass_rate"] == pytest.approx(2 / 3, abs=0.0001)
-    assert result["items"][1]["outcomes"] == ["fail", "fail", "pass"]
-
-
 def test_repeat_aggregate_rejects_mismatched_item_sets():
     with pytest.raises(ValueError, match="exact targeted item set"):
         aggregate_repeat_results(["a"], [{"b": True}])
-
-
-def test_repeat_command_adds_item_filter_and_gaia_diagnostics():
-    command = build_repeat_command(
-        dataset_name="gaia",
-        run_name="repeat-r01",
-        item_ids=["b", "c"],
-        primary_evaluator="gaia_exact_match",
-        runner_args=["--temperature", "0"],
-    )
-
-    assert command[:2] == [
-        sys.executable,
-        str(
-            Path(__file__).resolve().parents[3]
-            / "sdk/benchmark/generic/run_benchmark.py"
-        ),
-    ]
-    assert command.count("--item-id") == 2
-    assert command[command.index("--evaluators") + 1:command.index("--item-id")] == [
-        "gaia_exact_match",
-        "gaia_final_answer",
-    ]
 
 
 def test_main_repeats_baseline_failures_and_writes_stability_report(

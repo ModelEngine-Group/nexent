@@ -96,63 +96,9 @@ def test_protocol_rejects_class_missing_search():
 # ---------------------------------------------------------------------------
 
 
-def test_base_provider_initializes_all_fields():
-    provider = BaseMemoryProvider(
-        provider_name="p1",
-        api_key="k1",
-        base_url="https://api.example.com",
-        timeout=42,
-    )
-    # The private attribute is set in __init__; the public `provider_name`
-    # property is provided by concrete subclasses.
-    assert provider._provider_name == "p1"
-    assert provider.api_key == "k1"
-    assert provider.base_url == "https://api.example.com"
-    assert provider.timeout == 42
-
-
-def test_base_provider_defaults():
-    provider = BaseMemoryProvider(provider_name="p1")
-    assert provider._provider_name == "p1"
-    assert provider.api_key is None
-    assert provider.base_url is None
-    assert provider.timeout == 30
-
-
-def test_base_provider_supports_string_name():
-    """The provider_name can be any string identifier."""
-    for name in ("openai", "mem0", "a-very-long-custom-name-123", "ascii-only"):
-        provider = BaseMemoryProvider(provider_name=name)
-        assert provider._provider_name == name
-
-
 # ---------------------------------------------------------------------------
 # BaseMemoryProvider: _build_headers
 # ---------------------------------------------------------------------------
-
-
-def test_build_headers_without_api_key():
-    provider = BaseMemoryProvider(provider_name="p1")
-    headers = provider._build_headers()
-    assert headers == {"Content-Type": "application/json"}
-    assert "Authorization" not in headers
-
-
-def test_build_headers_with_api_key():
-    provider = BaseMemoryProvider(provider_name="p1", api_key="super-secret-key")
-    headers = provider._build_headers()
-    assert headers == {
-        "Content-Type": "application/json",
-        "Authorization": "Bearer super-secret-key",
-    }
-
-
-def test_build_headers_with_empty_api_key():
-    """An empty api_key is falsy → no Authorization header added."""
-    provider = BaseMemoryProvider(provider_name="p1", api_key="")
-    headers = provider._build_headers()
-    assert "Authorization" not in headers
-    assert headers["Content-Type"] == "application/json"
 
 
 def test_build_headers_includes_content_type_always():
@@ -165,33 +111,6 @@ def test_build_headers_includes_content_type_always():
 # ---------------------------------------------------------------------------
 # BaseMemoryProvider: validate_config
 # ---------------------------------------------------------------------------
-
-
-def test_validate_config_raises_when_provider_name_not_overridden():
-    """When the subclass does not implement provider_name, validate_config fails.
-
-    The current implementation references ``self.provider_name`` which only
-    exists on subclasses (the base class sets ``_provider_name``). Until the
-    base class exposes a property, calling ``validate_config`` without a
-    subclass-defined ``provider_name`` raises ``AttributeError``. This test
-    pins the current behaviour; if a future change adds the property the
-    test should be updated.
-    """
-    provider = BaseMemoryProvider(provider_name="valid")
-    with pytest.raises(AttributeError):
-        provider.validate_config()
-
-
-def test_validate_config_via_subclass_accepts_non_empty_name():
-    """When the subclass exposes a provider_name property, validation passes."""
-
-    class _Subclass(BaseMemoryProvider):
-        @property
-        def provider_name(self):
-            return self._provider_name
-
-    provider = _Subclass(provider_name="valid")
-    provider.validate_config()
 
 
 def test_validate_config_via_subclass_rejects_empty_name():

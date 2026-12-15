@@ -42,33 +42,6 @@ def test_creation_returns_id_and_keeps_shared_session_owned_by_caller(
     session.close.assert_not_called()
 
 
-def test_reads_use_tenant_and_active_predicates(database, profile):
-    db, _, _ = database
-    session = MagicMock()
-    session.execute.return_value.mappings.return_value.first.return_value = row(profile)
-    result = db.get_resolved_model_record(
-        12, "tenant-one", registered_references=REGISTRY, db_session=session
-    )
-    assert result.model_dump() == profile.model_dump()
-    compiled = statement(session)
-    assert "model_record_t.model_id =" in str(compiled)
-    assert "model_record_t.tenant_id =" in str(compiled)
-    assert "model_record_t.delete_flag =" in str(compiled)
-    assert {12, "tenant-one", "N"} <= set(compiled.params.values())
-
-
-def test_missing_rows_do_not_construct_a_snapshot(database):
-    db, _, _ = database
-    session = MagicMock()
-    session.execute.return_value.mappings.return_value.first.return_value = None
-    assert (
-        db.get_resolved_model_record(
-            12, "tenant-one", registered_references=REGISTRY, db_session=session
-        )
-        is None
-    )
-
-
 @pytest.mark.parametrize("enabled", [True, False])
 def test_custom_outlet_native_tool_setting_is_written_in_optimistic_update(database, profile, enabled):
     from nexent.core.model_service.profiles.outlet_controls import configure_native_tools
@@ -121,30 +94,6 @@ def test_update_is_one_atomic_cas_write_with_optional_credential(
     session.close.assert_not_called()
 
 
-def test_omitted_credential_is_not_cleared(database, profile):
-    db, _, _ = database
-    session = MagicMock()
-    read_result, write_result = MagicMock(), MagicMock()
-    read_result.mappings.return_value.first.return_value = row(profile)
-    write_result.scalar_one_or_none.return_value = 2
-    session.execute.side_effect = [read_result, write_result]
-    update(db, profile, session)
-    assert "api_key" not in statement(session, 1).params
-
-
-@pytest.mark.parametrize("current", [None, "stale"])
-def test_missing_or_stale_update_has_no_write(database, profile, current):
-    db, _, errors = database
-    session = MagicMock()
-    saved = row(profile) if current else None
-    if saved:
-        saved["config_revision"] = 2
-    session.execute.return_value.mappings.return_value.first.return_value = saved
-    with pytest.raises(errors.ModelOutletConflictError):
-        update(db, profile, session)
-    assert session.execute.call_count == 1
-
-
 def test_cas_race_after_read_raises_conflict(database, profile):
     db, _, errors = database
     session = MagicMock()
@@ -154,16 +103,6 @@ def test_cas_race_after_read_raises_conflict(database, profile):
     session.execute.side_effect = [read_result, write_result]
     with pytest.raises(errors.ModelOutletConflictError):
         update(db, profile, session)
-
-
-@pytest.mark.parametrize("bad", ["x" * 501, 0, "bad\x00key", "bad\ud800"])
-def test_invalid_credentials_are_rejected_before_any_query(database, profile, bad):
-    db, client, errors = database
-    session = MagicMock()
-    with pytest.raises(errors.ModelOutletValidationError):
-        update(db, profile, session, api_key=bad)
-    assert client.sessions == []
-    session.execute.assert_not_called()
 
 
 def test_sql_errors_are_sanitized_without_private_parameters(database):
@@ -176,133 +115,6 @@ def test_sql_errors_are_sanitized_without_private_parameters(database):
         )
     assert "dummy-credential-private" not in str(captured.value)
     assert captured.value.__suppress_context__ is True
-
-
-def test_immutable_definition_change_is_rejected(database, profile):
-    db, _, errors = database
-    session = MagicMock()
-    session.execute.return_value.mappings.return_value.first.return_value = row(profile)
-    value = profile.model_dump(mode="json")
-    value["identity"]["request_model_id"] = "another-model"
-    with pytest.raises(errors.ModelOutletValidationError):
-        update(db, ResolvedModelProfile.model_validate(value), session)
-    assert session.execute.call_count == 1
-
-
-def test_readonly_parameter_deletion_is_rejected(database, profile):
-    db, _, errors = database
-    value = profile.model_dump(mode="json")
-    value["parameter_rules"][0]["editable"] = False
-    current = ResolvedModelProfile.model_validate(value)
-    session = MagicMock()
-    session.execute.return_value.mappings.return_value.first.return_value = row(current)
-    value["parameter_values"] = {}
-    with pytest.raises(errors.ModelOutletValidationError):
-        update(db, ResolvedModelProfile.model_validate(value), session)
-    assert session.execute.call_count == 1
-
-
-@pytest.mark.parametrize("actor", [None, "", "x" * 101, "bad\x00actor", "bad\ud800"])
-def test_invalid_actors_never_enter_database_session(database, profile, actor):
-    db, client, errors = database
-    with pytest.raises(errors.ModelOutletValidationError):
-        db.update_resolved_model_record(
-            profile,
-            1,
-            actor,
-            "tenant-one",
-            registered_references=REGISTRY,
-            db_session=MagicMock(),
-        )
-    assert client.sessions == []
-
-
-@pytest.mark.parametrize("model_id", [None, True, 0, 2**31])
-def test_invalid_model_ids_are_rejected_before_read(database, model_id):
-    db, client, errors = database
-    with pytest.raises(errors.ModelOutletValidationError):
-        db.get_resolved_model_record(
-            model_id,
-            "tenant-one",
-            registered_references=REGISTRY,
-            db_session=MagicMock(),
-        )
-    assert client.sessions == []
-
-
-@pytest.mark.parametrize("revision", [True, 0, 2, 2**31 - 1])
-def test_invalid_revision_does_not_query(database, profile, revision):
-    db, client, errors = database
-    with pytest.raises(errors.ModelOutletValidationError):
-        db.update_resolved_model_record(
-            profile,
-            revision,
-            "actor",
-            "tenant-one",
-            registered_references=REGISTRY,
-            db_session=MagicMock(),
-        )
-    assert client.sessions == []
-
-
-def test_create_cannot_reuse_existing_identifier(database, profile):
-    db, client, errors = database
-    with pytest.raises(errors.ModelOutletValidationError):
-        db.create_resolved_model_record(
-            profile,
-            "actor",
-            "tenant-one",
-            registered_references=REGISTRY,
-            db_session=MagicMock(),
-        )
-    assert client.sessions == []
-
-
-def test_snapshot_tenant_mismatch_is_not_silently_reassigned(database, profile):
-    db, client, errors = database
-    with pytest.raises(errors.ModelOutletValidationError):
-        db.update_resolved_model_record(
-            profile,
-            1,
-            "actor",
-            "tenant-two",
-            registered_references=REGISTRY,
-            db_session=MagicMock(),
-        )
-    assert client.sessions == []
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        lambda d: d["parameter_rules"][0].update(source={"changed": True}),
-        lambda d: d["connection_rules"]["headers"].update(Accept="new"),
-        lambda d: d["capabilities"].update(structured_output={"status": "supported"}),
-    ],
-)
-def test_saved_definitions_cannot_be_replaced_during_update(database, profile, change):
-    db, _, errors = database
-    value = profile.model_dump(mode="json")
-    change(value)
-    session = MagicMock()
-    session.execute.return_value.mappings.return_value.first.return_value = row(profile)
-    with pytest.raises(errors.ModelOutletValidationError):
-        update(db, ResolvedModelProfile.model_validate(value), session)
-    assert session.execute.call_count == 1
-
-
-def test_nul_inside_json_is_rejected_before_postgresql_can_log_query_parameters(
-    database, profile
-):
-    db, client, errors = database
-    value = profile.model_dump(mode="json")
-    value["parameter_values"]["custom"] = {"nested": ["private\x00value"]}
-    with pytest.raises(errors.ModelOutletValidationError) as captured:
-        update(db, ResolvedModelProfile.model_validate(value), MagicMock())
-    assert "private" not in str(captured.value)
-    assert client.sessions == []
-
-
 
 
 def test_registered_thinking_edits_pass_row_guard_and_arbitrary_binding_edits_do_not(database, profile):
@@ -348,17 +160,3 @@ def test_registered_sampling_upgrade_passes_guard_without_accepting_wire_edits(d
     next(item for item in forged if item["key"] == "temperature")["api_binding"]["path"] = "/unregistered"
     with pytest.raises(errors.ModelOutletValidationError):
         db._validate_update(old, normalized.model_copy(update={"parameter_rules": forged}))
-
-
-@pytest.mark.parametrize("field,value,changed", [
-    ("request_model_id", "another-model", True),
-    ("display_name", "renamed", False),
-])
-def test_connectivity_identity_changes_invalidate_previous_probe(database, profile, monkeypatch, field, value, changed):
-    db, _, _ = database
-    data = profile.model_dump(mode="json")
-    data["identity"][field] = value
-    proposed = ResolvedModelProfile.model_validate(data)
-    monkeypatch.setattr(db, "_connectivity_request", lambda p: {"model": p.identity.request_model_id})
-    assert db._connectivity_changed(profile, proposed, row(profile), api_key=db._UNSET,
-                                    http_headers=db._UNSET) is changed

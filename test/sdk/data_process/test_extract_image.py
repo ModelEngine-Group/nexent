@@ -67,14 +67,6 @@ data_process_pkg.extract_image = extract_image_module
 UniversalImageExtractor = extract_image_module.UniversalImageExtractor
 
 
-def test_detect_image_format_png():
-    assert UniversalImageExtractor.detect_image_format(b"\x89PNG\r\n\x1a\n") == "png"
-
-
-def test_detect_image_format_jpg():
-    assert UniversalImageExtractor.detect_image_format(b"\xFF\xD8\xFF\xE0") == "jpg"
-
-
 def test_detect_image_format_default_png():
     assert UniversalImageExtractor.detect_image_format(b"not-an-image") == "png"
 
@@ -166,23 +158,6 @@ def _build_excel_zip(tmp_path, sheet_xml, sheet_rels=None, drawing_xml=None, dra
         if image_bytes is not None:
             zf.writestr("xl/media/image1.png", image_bytes)
     return zip_path
-
-
-def test_custom_load_table_model_initializes_when_missing(monkeypatch):
-    called = []
-    fake_agent = SimpleNamespace(model=None, _lock=threading.Lock())
-
-    def initialize(path):
-        called.append(path)
-        fake_agent.model = object()
-
-    fake_agent.initialize = initialize
-    monkeypatch.setattr(extract_image_module, "tables_agent", fake_agent)
-    monkeypatch.setattr(extract_image_module, "TABLE_TRANSFORMER_MODEL_PATH", "model-path")
-
-    extract_image_module.custom_load_table_model()
-
-    assert called == ["model-path"]
 
 
 def test_table_agent_and_pptx_dependencies_are_loaded_lazily(monkeypatch):

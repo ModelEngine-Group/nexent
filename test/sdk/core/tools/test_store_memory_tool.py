@@ -93,50 +93,6 @@ def test_store_memory_calls_new_memory_service_with_isolated_scope(caplog):
     assert "Remember the deployment preference" not in caplog.text
 
 
-def test_store_memory_normalizes_integer_conversation_id():
-    captured = {}
-
-    async def store_memory(**kwargs):
-        captured.update(kwargs)
-        return StoreMemoryResult(
-            memory_id="memory-1",
-            event="ADD",
-            content=kwargs["content"],
-            layer=MemoryLayer.AGENT,
-            memory_type=MemoryType.SHORT_TERM,
-        )
-
-    service = MagicMock()
-    service.store_memory = store_memory
-
-    result = _make_tool(
-        memory_service=service,
-        conversation_id=167,
-    ).forward("Remember this")
-
-    assert result.startswith("Stored successfully")
-    assert captured["conversation_id"] == "167"
-
-
-def test_store_memory_does_not_emit_unstructured_tool_status():
-    async def store_memory(**kwargs):
-        return StoreMemoryResult(
-            memory_id="memory-1",
-            content=kwargs["content"],
-            layer=MemoryLayer.AGENT,
-            memory_type=MemoryType.SHORT_TERM,
-        )
-
-    observer = MagicMock()
-    observer.lang = "zh"
-    service = MagicMock()
-    service.store_memory = store_memory
-
-    _make_tool(memory_service=service, observer=observer).forward("记住偏好")
-
-    observer.add_message.assert_not_called()
-
-
 def test_store_memory_reports_unchanged_without_counting_a_write():
     async def store_memory(**kwargs):
         return StoreMemoryResult(

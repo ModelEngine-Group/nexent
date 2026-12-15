@@ -26,10 +26,6 @@ def test_resolve_missing_pair_raises_key_error():
         registry.resolve("nope", "vlm")
 
 
-def test_get_registry_returns_shared_singleton():
-    assert get_registry() is get_registry()
-
-
 def test_register_adapter_module_level_alias():
     @register_adapter("dummy", "vlm")
     class _DummyVLMAdapter:

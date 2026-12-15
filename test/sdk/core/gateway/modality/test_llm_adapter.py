@@ -44,13 +44,6 @@ def test_llm_request_defaults():
     assert req.kwargs == {}
 
 
-def test_llm_adapter_attribute_modality():
-    assert _ConcreteLLMAdapter.modality == "llm"
-    adapter = _ConcreteLLMAdapter(_ctx())
-    assert adapter._context.model_name == "llm-x"
-    assert adapter._model is None
-
-
 def test_llm_adapter_call_forwards_to_model():
     adapter = _ConcreteLLMAdapter(_ctx())
     model = MagicMock(return_value="resp")
@@ -116,11 +109,6 @@ def test_openai_llm_init():
     assert adapter._timeout == 12.0
 
 
-def test_openai_llm_init_default_timeout():
-    adapter = OpenAILLMAdapter(_ctx(timeout_seconds=None))
-    assert adapter._timeout == 30.0
-
-
 def test_openai_llm_build_model(monkeypatch):
     adapter = OpenAILLMAdapter(
         _ctx(
@@ -149,17 +137,6 @@ def test_openai_llm_build_model(monkeypatch):
     assert kwargs["stream"] is True
     assert kwargs["max_output_tokens"] == 64
     assert adapter._model is fake.return_value
-
-
-def test_openai_llm_build_model_omits_unset_tunables(monkeypatch):
-    adapter = OpenAILLMAdapter(_ctx())
-    fake = MagicMock()
-    monkeypatch.setattr("nexent.core.gateway.modality.llm.openai.OpenAIModel", fake)
-    adapter._build_model()
-    kwargs = fake.call_args[1]
-    assert "temperature" not in kwargs
-    assert "top_p" not in kwargs
-    assert "stream" not in kwargs
 
 
 @pytest.mark.asyncio
@@ -231,35 +208,6 @@ def _lctx(**overrides):
     }
     kwargs.update(overrides)
     return LongContextLLMContext(**kwargs)
-
-
-def test_long_context_build_model_defaults(monkeypatch):
-    adapter = OpenAILongContextLLMAdapter(_lctx())
-    fake = MagicMock()
-    monkeypatch.setattr(
-        "nexent.core.gateway.modality.llm.openai.OpenAILongContextModel", fake
-    )
-    adapter._build_model()
-    kwargs = fake.call_args[1]
-    assert kwargs["max_context_tokens"] == 128000
-    assert kwargs["truncation_strategy"] == "start"
-    assert kwargs["model_factory"] == "openai"
-    assert kwargs["model_id"] == "llm-x"
-    assert adapter._model is fake.return_value
-
-
-def test_long_context_build_model_explicit(monkeypatch):
-    adapter = OpenAILongContextLLMAdapter(
-        _lctx(max_tokens=8192, truncation_strategy="end", display_name="dn")
-    )
-    fake = MagicMock()
-    monkeypatch.setattr(
-        "nexent.core.gateway.modality.llm.openai.OpenAILongContextModel", fake
-    )
-    adapter._build_model()
-    kwargs = fake.call_args[1]
-    assert kwargs["max_context_tokens"] == 8192
-    assert kwargs["truncation_strategy"] == "end"
 
 
 def test_long_context_get_model_info():

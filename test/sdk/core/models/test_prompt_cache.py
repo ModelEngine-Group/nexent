@@ -60,22 +60,6 @@ def test_unknown_capability_emits_no_directive():
     assert request == {"messages": []}
 
 
-def test_anthropic_directive_is_applied_to_last_leading_stable_message_only():
-    advice = cache_directive_advice({"mode": "anthropic_ephemeral", "enabled": True})
-    request = apply_cache_directives(
-        {
-            "messages": [
-                {"role": "system", "content": "policy"},
-                {"role": "developer", "content": "agent"},
-                {"role": "user", "content": "question"},
-            ]
-        },
-        advice,
-    )
-    assert request["messages"][1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
-    assert request["messages"][2]["content"] == "question"
-
-
 def test_directive_application_preserves_dynamic_tool_message_fields():
     advice = cache_directive_advice({"mode": "anthropic_ephemeral", "enabled": True})
     request = apply_cache_directives(

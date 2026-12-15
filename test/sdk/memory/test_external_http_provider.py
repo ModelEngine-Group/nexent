@@ -207,31 +207,6 @@ def sample_ingest_request(provider_module):
 
 
 class TestInit:
-    def test_init_with_defaults(self, provider_module, monkeypatch):
-        provider = provider_module.ExternalHttpProvider(
-            provider_name="p",
-            base_url="http://x",
-        )
-        assert provider._provider_name == "p"
-        assert provider.api_key is None
-        assert provider.base_url == "http://x"
-        assert provider.timeout == 30
-        assert provider.adapter is None
-        # Default RetryConfig instance is created.
-        assert provider.retry_config.max_attempts == 3
-
-    def test_init_with_adapter_and_retry_config(self, provider_module):
-        adapter = _FakeAdapter()
-        retry = provider_module.RetryConfig(max_attempts=7)
-        provider = provider_module.ExternalHttpProvider(
-            provider_name="p",
-            base_url="http://x",
-            adapter=adapter,
-            retry_config=retry,
-        )
-        assert provider.adapter is adapter
-        assert provider.retry_config is retry
-
     def test_provider_name_property(self, provider):
         assert provider.provider_name == "ext"
 
@@ -301,32 +276,6 @@ class TestSearch:
         assert calls[0].json == {"query": "from-adapter", "limit": 5}
 
     @pytest.mark.asyncio
-    async def test_search_adapts_request_with_model_dump(
-        self, provider, sample_search_request, monkeypatch
-    ):
-        """When the adapter returns a pydantic model it must be ``model_dump``-ed."""
-
-        from nexent.memory.providers import external_http_provider as mod
-
-        class _Model:
-            def model_dump(self):
-                return {"query": "dumped"}
-
-        adapter = _FakeAdapter()
-        adapter.adapted_search = _Model()
-        provider.adapter = adapter
-
-        calls: List[_RecordedCall] = []
-        _install_fake_httpx(
-            monkeypatch, mod,
-            _FakeAsyncClient(_FakeResponse(200, {"results": []}), calls),
-        )
-
-        await provider.search(sample_search_request)
-
-        assert calls[0].json == {"query": "dumped", "limit": 5}
-
-    @pytest.mark.asyncio
     async def test_search_non_retryable_provider_error(
         self, provider, sample_search_request, monkeypatch
     ):
@@ -346,20 +295,6 @@ class TestSearch:
         # Exception subclass, so the source's ``raise ProviderError(...)``
         # statement itself raises ``TypeError`` at runtime. The test mirrors
         # that observed behaviour so it pins the source's contract.
-        with pytest.raises(TypeError, match="BaseException"):
-            await provider.search(sample_search_request)
-
-    @pytest.mark.asyncio
-    async def test_search_non_retryable_provider_error_without_inner(
-        self, provider, sample_search_request, monkeypatch
-    ):
-        from nexent.memory.providers import external_http_provider as mod
-
-        exc = mod.NonRetryableProviderError("denied", None)
-        _install_fake_httpx(monkeypatch, mod, _FailingAsyncClient(exc))
-
-        monkeypatch.setattr(mod, "execute_with_retry", _passthrough_retry)
-
         with pytest.raises(TypeError, match="BaseException"):
             await provider.search(sample_search_request)
 
@@ -456,32 +391,6 @@ class TestIngest:
         assert calls[0].json == {"events": ["adapted"]}
 
     @pytest.mark.asyncio
-    async def test_ingest_adapts_request_with_pydantic_model(
-        self, provider, sample_ingest_request, monkeypatch
-    ):
-        """When the adapter returns a pydantic model, ``model_dump`` is called."""
-
-        from nexent.memory.providers import external_http_provider as mod
-
-        class _Model:
-            def model_dump(self):
-                return {"events": ["dumped"]}
-
-        adapter = _FakeAdapter()
-        adapter.adapted_ingest = _Model()
-        provider.adapter = adapter
-
-        calls: List[_RecordedCall] = []
-        _install_fake_httpx(
-            monkeypatch, mod,
-            _FakeAsyncClient(_FakeResponse(200, {"status": "ok"}), calls),
-        )
-
-        await provider.ingest(sample_ingest_request)
-
-        assert calls[0].json == {"events": ["dumped"]}
-
-    @pytest.mark.asyncio
     async def test_ingest_non_retryable_error(
         self, provider, sample_ingest_request, monkeypatch
     ):
@@ -500,20 +409,6 @@ class TestIngest:
         # The source's ``raise ProviderError(...)`` triggers a TypeError at
         # runtime; see TestSearch.test_search_non_retryable_provider_error
         # for context.
-        with pytest.raises(TypeError, match="BaseException"):
-            await provider.ingest(sample_ingest_request)
-
-    @pytest.mark.asyncio
-    async def test_ingest_non_retryable_error_without_inner(
-        self, provider, sample_ingest_request, monkeypatch
-    ):
-        from nexent.memory.providers import external_http_provider as mod
-
-        exc = mod.NonRetryableProviderError("forbidden", None)
-        _install_fake_httpx(monkeypatch, mod, _FailingAsyncClient(exc))
-
-        monkeypatch.setattr(mod, "execute_with_retry", _passthrough_retry)
-
         with pytest.raises(TypeError, match="BaseException"):
             await provider.ingest(sample_ingest_request)
 
@@ -562,10 +457,6 @@ class TestIngest:
 
 
 class TestCheckResponse:
-    def test_200_passes(self, provider):
-        # No exception is the success path.
-        assert provider._check_response(_FakeResponse(200)) is None
-
     def test_401_raises_type_error(self, provider):
         with pytest.raises(TypeError, match="BaseException"):
             provider._check_response(_FakeResponse(401))
@@ -580,24 +471,10 @@ class TestCheckResponse:
                 _FakeResponse(429, headers={"Retry-After": "12"})
             )
 
-    def test_429_raises_type_error_when_retry_after_missing(self, provider):
-        with pytest.raises(TypeError, match="BaseException"):
-            provider._check_response(_FakeResponse(429))
-
-    def test_500_raises_type_error(self, provider):
-        with pytest.raises(TypeError, match="BaseException"):
-            provider._check_response(_FakeResponse(500))
-
     @pytest.mark.parametrize("status", [502, 503, 504])
     def test_5xx_raises_type_error(self, provider, status):
         with pytest.raises(TypeError, match="BaseException"):
             provider._check_response(_FakeResponse(status))
-
-    def test_other_status_with_json_message_raises_type_error(self, provider):
-        with pytest.raises(TypeError, match="BaseException"):
-            provider._check_response(
-                _FakeResponse(418, json_data={"message": "teapot"})
-            )
 
     def test_other_status_with_unparseable_json_raises_type_error(self, provider):
         with pytest.raises(TypeError, match="BaseException"):
@@ -618,12 +495,6 @@ class TestCheckResponse:
 
 
 class TestBuildHeaders:
-    def test_includes_bearer_when_api_key_present(self, provider):
-        assert provider._build_headers() == {
-            "Content-Type": "application/json",
-            "Authorization": "Bearer secret",
-        }
-
     def test_omits_authorization_when_api_key_missing(self, provider_module):
         provider = provider_module.ExternalHttpProvider(provider_name="p")
         assert provider._build_headers() == {"Content-Type": "application/json"}

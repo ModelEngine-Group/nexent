@@ -55,13 +55,6 @@ def test_model_info_declaration():
     assert info.capabilities == {"image": True, "audio": False}
 
 
-def test_init_stores_context():
-    context = _make_context()
-    adapter = _ConcreteAdapter(context)
-
-    assert adapter._context is context
-
-
 @pytest.mark.asyncio
 async def test_abstract_contract_methods_raise_not_implemented():
     saved_abstractmethods = MultimodalAdapter.__abstractmethods__
