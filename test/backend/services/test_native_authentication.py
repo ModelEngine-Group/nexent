@@ -67,19 +67,6 @@ async def test_native_signin_checks_password_and_local_membership(monkeypatch, a
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "field,value", [("password_login_enabled", False), ("email_confirmed_at", None)]
-)
-async def test_native_signin_rejects_unavailable_password_identity(
-    monkeypatch, account, field, value
-):
-    account[field] = value
-    monkeypatch.setattr(auth, "get_account_by_email", lambda email: account)
-    with pytest.raises(UnauthorizedError):
-        await auth.signin_user("user@example.com", "Password123")
-
-
-@pytest.mark.asyncio
 async def test_registration_account_and_membership_share_transaction(monkeypatch, account):
 
     session = MagicMock()

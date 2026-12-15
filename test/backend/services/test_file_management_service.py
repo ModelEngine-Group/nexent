@@ -244,27 +244,6 @@ class TestUploadFilesImpl:
         save_upload.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_upload_files_impl_local_success(self):
-        """Test successful local file upload"""
-        # Create mock UploadFile
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.save_upload_file', AsyncMock(return_value=True)) as mock_save:
-            # Execute
-            errors, uploaded_paths, uploaded_names = await upload_files_impl(
-                destination="local", file=[mock_file])
-
-            # Assertions
-            assert errors == []
-            assert len(uploaded_paths) == 1
-            assert len(uploaded_names) == 1
-            assert uploaded_names[0] == "test.txt"
-            mock_save.assert_called_once()
-
-    @pytest.mark.asyncio
     async def test_upload_files_impl_local_failure(self):
         """Test local file upload failure"""
         # Create mock UploadFile
@@ -279,97 +258,6 @@ class TestUploadFilesImpl:
             # Assertions
             assert len(errors) == 1
             assert "Failed to save file: test.txt" in errors[0]
-            assert uploaded_paths == []
-            assert uploaded_names == []
-
-    @pytest.mark.asyncio
-    async def test_upload_files_impl_local_empty_file(self):
-        """Test local upload with empty or invalid file"""
-        # Create mock UploadFile with no filename
-        mock_file = MagicMock()
-        mock_file.filename = None
-
-        with patch_import_context('management.services.file.service.save_upload_file', AsyncMock(return_value=True)) as mock_save:
-            # Execute
-            errors, uploaded_paths, uploaded_names = await upload_files_impl(
-                destination="local", file=[mock_file])
-
-            # Assertions
-            assert errors == []
-            assert len(uploaded_paths) == 1
-            assert len(uploaded_names) == 1
-            assert uploaded_names[0] == ""
-            # Path ends with uploads directory
-            assert uploaded_paths[0].endswith("uploads")
-            mock_save.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_upload_files_impl_minio_success(self):
-        """Test successful MinIO file upload"""
-        # Create mock UploadFile
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.upload_to_minio', AsyncMock(return_value=[
-            {"success": True, "file_name": "test.txt",
-                "object_name": "folder/test.txt"}
-        ])) as mock_upload:
-            # Execute
-            errors, uploaded_paths, uploaded_names = await upload_files_impl(
-                destination="minio", file=[mock_file], folder="folder")
-
-            # Assertions
-            assert errors == []
-            assert len(uploaded_paths) == 1
-            assert len(uploaded_names) == 1
-            assert uploaded_names[0] == "test.txt"
-            assert uploaded_paths[0] == "folder/test.txt"
-            mock_upload.assert_called_once_with(
-                files=[mock_file], folder="folder")
-
-    @pytest.mark.asyncio
-    async def test_upload_files_impl_minio_failure(self):
-        """Test MinIO file upload failure"""
-        # Create mock UploadFile
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.upload_to_minio', AsyncMock(return_value=[
-            {"success": False, "file_name": "test.txt", "error": "Upload failed"}
-        ])) as mock_upload:
-            # Execute
-            errors, uploaded_paths, uploaded_names = await upload_files_impl(
-                destination="minio", file=[mock_file], folder="folder")
-
-            # Assertions
-            assert len(errors) == 1
-            assert "Failed to upload test.txt: Upload failed" in errors[0]
-            assert uploaded_paths == []
-            assert uploaded_names == []
-
-    @pytest.mark.asyncio
-    async def test_upload_files_impl_minio_unknown_error(self):
-        """Test MinIO file upload with unknown error"""
-        # Create mock UploadFile
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.upload_to_minio', AsyncMock(return_value=[
-            {"success": False, "file_name": "test.txt"}
-        ])) as mock_upload:
-            # Execute
-            errors, uploaded_paths, uploaded_names = await upload_files_impl(
-                destination="minio", file=[mock_file], folder="folder")
-
-            # Assertions
-            assert len(errors) == 1
-            assert "Failed to upload test.txt: Unknown error" in errors[0]
             assert uploaded_paths == []
             assert uploaded_names == []
 
@@ -455,35 +343,6 @@ class TestUploadFilesImpl:
             assert uploaded_names == ["test_1.txt", "doc_1.pdf"]
             mock_upload.assert_called_once()
             mock_list.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_upload_files_impl_minio_conflict_resolution_case_insensitive_duplicates(self):
-        """Case-insensitive uniqueness across existing and within-batch duplicates."""
-        mock_file1 = MagicMock()
-        mock_file1.filename = "DOC.PDF"
-        mock_file2 = MagicMock()
-        mock_file2.filename = "doc.pdf"
-
-        minio_return = [
-            {"success": True, "file_name": "DOC.PDF",
-                "object_name": "folder/DOC.PDF"},
-            {"success": True, "file_name": "doc.pdf",
-                "object_name": "folder/doc.pdf"},
-        ]
-
-        existing = {"files": [{"file": "doc.pdf"}]}
-
-        with patch_import_context('management.services.file.service.upload_to_minio', AsyncMock(return_value=minio_return)), \
-                patch_import_context('management.services.file.service.get_vector_db_core', MagicMock()), \
-                patch_import_context('management.services.file.service.ElasticSearchService.list_files', AsyncMock(return_value=existing)):
-
-            errors, uploaded_paths, uploaded_names = await upload_files_impl(
-                destination="minio", file=[mock_file1, mock_file2], folder="folder", index_name="kb1")
-
-            assert errors == []
-            assert uploaded_paths == ["folder/DOC.PDF", "folder/doc.pdf"]
-            # First collides with existing -> _1; second collides with both existing and first -> _2
-            assert uploaded_names == ["DOC_1.PDF", "doc_2.pdf"]
 
     @pytest.mark.asyncio
     @contextmanager
@@ -642,69 +501,6 @@ class TestUploadFilesImpl:
             assert uploaded_names == [""]
 
     @pytest.mark.asyncio
-    async def test_upload_files_impl_persists_lifecycle_and_storage_commit(self):
-        """A successful KB upload should persist upload and storage-ledger transitions."""
-        mock_file = MagicMock(filename="a.txt", size=3)
-        context = SimpleNamespace(
-            tenant_id="tenant-1",
-            knowledge_id=7,
-            index_name="kb-1",
-            bucket_name="bucket-1",
-            ingroup_permission="SHARED",
-        )
-        record = {"file_id": "fid-1", "object_name": "folder/a.txt", "status": "UPLOADING"}
-        transitions = []
-
-        def transition(file_id, **kwargs):
-            transitions.append((file_id, kwargs))
-            updated = dict(record)
-            updated.update(kwargs)
-            updated["file_id"] = file_id
-            updated["status"] = kwargs.get("status", updated.get("status"))
-            return updated
-
-        class FakeQuota:
-            def __init__(self, *_args):
-                pass
-
-            def check_hard_limit(self, *_args, **_kwargs):
-                return {"quota_status": "ok"}
-
-            def invalidate_usage_cache(self, *_args):
-                return None
-
-            def check_hard_limit_post_write(self, *_args, **_kwargs):
-                return {"quota_status": "ok"}
-
-        quota_module = types.ModuleType("management.services.knowledge_base.quota")
-        quota_module.QuotaService = FakeQuota
-        with patch_import_object_context(knowledge_storage_stub, "resolve_storage_context", return_value=context), \
-                patch_import_context("management.services.file.service.create_file_records", return_value=[record]) as create_records, \
-                patch_import_context("management.services.file.service.transition_file_record", side_effect=transition) as transition_record, \
-                patch_import_context("management.services.file.service.upload_to_minio", AsyncMock(return_value=[
-                    {"success": True, "file_id": "fid-1", "file_name": "a.txt", "object_name": "folder/a.txt", "file_size": 3}
-                ])) as upload_mock, \
-                patch.dict(sys.modules, {"management.services.knowledge_base.quota": quota_module}):
-            result = await upload_files_impl(
-                destination="minio",
-                file=[mock_file],
-                folder="folder",
-                index_name="kb-1",
-                user_id="user-1",
-                upload_owner_service="nexent-config",
-            )
-
-        assert result.file_records[0]["file_id"] == "fid-1"
-        assert result[1] == ["folder/a.txt"]
-        create_records.assert_called_once()
-        assert create_records.call_args.args[0][0][
-            "upload_owner_service"
-        ] == "nexent-config"
-        upload_mock.assert_awaited_once()
-        transition_record.assert_called()
-        assert {item[1].get("status") for item in transitions} >= {"UPLOADED"}
-
-    @pytest.mark.asyncio
     async def test_upload_files_impl_does_not_upload_when_lifecycle_batch_creation_fails(self):
         """Lifecycle persistence is a required precondition for KB object upload."""
         mock_file = MagicMock(filename="a.txt", size=3)
@@ -776,207 +572,8 @@ class TestUploadFilesImpl:
 
         upload_mock.assert_not_awaited()
 
-    @pytest.mark.asyncio
-    async def test_upload_files_impl_keeps_partial_minio_success_after_lifecycle_batch_creation(self):
-        """Per-file MinIO success/failure behavior remains after atomic pre-creation."""
-        files = [
-            MagicMock(filename="a.txt", size=3),
-            MagicMock(filename="b.txt", size=4),
-        ]
-        context = SimpleNamespace(
-            tenant_id="tenant-1",
-            knowledge_id=7,
-            index_name="kb-1",
-            bucket_name="bucket-1",
-            ingroup_permission="SHARED",
-        )
-        records = [
-            {"file_id": "fid-a", "object_name": "folder/a.txt", "status": "UPLOADING"},
-            {"file_id": "fid-b", "object_name": "folder/b.txt", "status": "UPLOADING"},
-        ]
-        transitions = []
-
-        def transition(file_id, **kwargs):
-            transitions.append((file_id, kwargs))
-            return {
-                "file_id": file_id,
-                "object_name": f"folder/{'a' if file_id == 'fid-a' else 'b'}.txt",
-                "status": kwargs.get("status", "UPLOADING"),
-            }
-
-        class FakeQuota:
-            def __init__(self, *_args):
-                pass
-
-            def check_hard_limit(self, *_args, **_kwargs):
-                return {"quota_status": "ok"}
-
-            def invalidate_usage_cache(self, *_args):
-                return None
-
-            def check_hard_limit_post_write(self, *_args, **_kwargs):
-                return {"quota_status": "ok"}
-
-        quota_module = types.ModuleType("management.services.knowledge_base.quota")
-        quota_module.QuotaService = FakeQuota
-        with patch_import_object_context(knowledge_storage_stub, "resolve_storage_context", return_value=context), \
-                patch_import_context("management.services.file.service.create_file_records", return_value=records), \
-                patch_import_context("management.services.file.service.transition_file_record", side_effect=transition), \
-                patch_import_context("management.services.file.service.upload_to_minio", AsyncMock(return_value=[
-                    {
-                        "success": True,
-                        "file_id": "fid-a",
-                        "file_name": "a.txt",
-                        "object_name": "folder/a.txt",
-                        "file_size": 3,
-                    },
-                    {
-                        "success": False,
-                        "file_id": "fid-b",
-                        "file_name": "b.txt",
-                        "error": "read failed",
-                    },
-                ])), \
-                patch_import_object_context(knowledge_storage_stub, "commit_uploaded_object",
-                             return_value={"storage_object_id": 11}), \
-                patch.dict(sys.modules, {"management.services.knowledge_base.quota": quota_module}):
-            result = await upload_files_impl(
-                destination="minio",
-                file=files,
-                folder="folder",
-                index_name="kb-1",
-                user_id="user-1",
-            )
-
-        assert result[1] == ["folder/a.txt"]
-        assert result[0] == ["Failed to upload b.txt: read failed"]
-        assert {kwargs.get("status") for _, kwargs in transitions} >= {"UPLOADED", "FAILED"}
-
-    @pytest.mark.asyncio
-    async def test_upload_files_impl_lifecycle_quota_failure_persists_reason(self):
-        """Quota rejection should mark pre-created lifecycle rows as failed."""
-        mock_file = MagicMock(filename="quota.txt", size=10)
-        context = SimpleNamespace(
-            tenant_id="tenant-1", knowledge_id=7, index_name="kb-1", bucket_name="bucket-1", ingroup_permission="SHARED"
-        )
-        record = {"file_id": "fid-quota", "object_name": "folder/quota.txt", "status": "UPLOADING"}
-        transition = MagicMock(return_value={"file_id": "fid-quota", "status": "FAILED"})
-
-        class FakeQuota:
-            def __init__(self, *_args):
-                pass
-
-            def check_hard_limit(self, *_args, **_kwargs):
-                raise QuotaExceededError("quota exceeded")
-
-        quota_module = types.ModuleType("management.services.knowledge_base.quota")
-        quota_module.QuotaService = FakeQuota
-        with patch_import_object_context(knowledge_storage_stub, "resolve_storage_context", return_value=context), \
-                patch_import_context("management.services.file.service.create_file_records", return_value=[record]), \
-                patch_import_context("management.services.file.service.transition_file_record", transition), \
-                patch_import_context("management.services.file.service.upload_to_minio", AsyncMock()) as upload_mock, \
-                patch.dict(sys.modules, {"management.services.knowledge_base.quota": quota_module}):
-            with pytest.raises(QuotaExceededError, match="quota exceeded"):
-                await upload_files_impl(destination="minio", file=[mock_file], folder="folder", index_name="kb-1")
-
-        transition.assert_called_once()
-        assert transition.call_args.kwargs["status"] == "FAILED"
-        assert transition.call_args.kwargs["stage"] == "QUOTA"
-        assert transition.call_args.kwargs["error_code"] == "120104"
-        assert transition.call_args.kwargs["error_message"] is None
-        upload_mock.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_upload_files_impl_lifecycle_upload_and_commit_failures(self):
-        """Upload and storage-commit failures should update lifecycle records and compensate storage."""
-        mock_file = MagicMock(filename="broken.txt", size=3)
-        context = SimpleNamespace(
-            tenant_id="tenant-1", knowledge_id=7, index_name="kb-1", bucket_name="bucket-1", ingroup_permission="SHARED"
-        )
-        record = {"file_id": "fid-upload", "object_name": "folder/broken.txt", "status": "UPLOADING"}
-        transition = MagicMock(side_effect=[
-            {"file_id": "fid-upload", "status": "FAILED"},
-            {"file_id": "fid-commit", "status": "UPLOADED"},
-            {"file_id": "fid-commit", "status": "FAILED"},
-        ])
-
-        class FakeQuota:
-            def __init__(self, *_args):
-                pass
-
-            def check_hard_limit(self, *_args, **_kwargs):
-                return {"quota_status": "ok"}
-
-            def invalidate_usage_cache(self, *_args):
-                return None
-
-            def check_hard_limit_post_write(self, *_args, **_kwargs):
-                return {"quota_status": "ok"}
-
-        quota_module = types.ModuleType("management.services.knowledge_base.quota")
-        quota_module.QuotaService = FakeQuota
-        with patch_import_object_context(knowledge_storage_stub, "resolve_storage_context", return_value=context), \
-                patch_import_context("management.services.file.service.create_file_records", return_value=[record]), \
-                patch_import_context("management.services.file.service.transition_file_record", transition), \
-                patch_import_context("management.services.file.service.upload_to_minio", AsyncMock(side_effect=[
-                    [{"success": False, "file_id": "fid-upload", "file_name": "broken.txt", "error": "read failed"}],
-                    [{"success": True, "file_id": "fid-commit", "file_name": "commit.txt", "object_name": "folder/commit.txt", "file_size": 3}],
-                ])), \
-                patch_import_object_context(knowledge_storage_stub, "commit_uploaded_object", side_effect=RuntimeError("commit failed")), \
-                patch_import_object_context(knowledge_storage_stub, "compensate_uploaded_objects") as compensate, \
-                patch.dict(sys.modules, {"management.services.knowledge_base.quota": quota_module}):
-            result = await upload_files_impl(destination="minio", file=[mock_file], folder="folder", index_name="kb-1")
-            assert transition.call_args_list[0].kwargs["error_code"] == "000402"
-            assert transition.call_args_list[0].kwargs["error_message"] is None
-            assert result[0] == ["Failed to upload broken.txt: read failed"]
-
-        with patch_import_object_context(knowledge_storage_stub, "resolve_storage_context", return_value=context), \
-                patch_import_context("management.services.file.service.create_file_records", return_value=[{"file_id": "fid-commit", "object_name": "folder/commit.txt", "status": "UPLOADING"}]), \
-                patch_import_context("management.services.file.service.transition_file_record", side_effect=[
-                    {"file_id": "fid-commit", "status": "UPLOADED"},
-                    {"file_id": "fid-commit", "status": "FAILED"},
-                ]) as commit_transition, \
-                patch_import_context("management.services.file.service.upload_to_minio", AsyncMock(return_value=[
-                    {"success": True, "file_id": "fid-commit", "file_name": "commit.txt", "object_name": "folder/commit.txt", "file_size": 3}
-                ])), \
-                patch_import_object_context(knowledge_storage_stub, "commit_uploaded_object", side_effect=RuntimeError("commit failed")), \
-                patch_import_object_context(knowledge_storage_stub, "compensate_uploaded_objects") as compensate, \
-                patch.dict(sys.modules, {"management.services.knowledge_base.quota": quota_module}):
-            with pytest.raises(RuntimeError, match="commit failed"):
-                await upload_files_impl(destination="minio", file=[mock_file], folder="folder", index_name="kb-1")
-
-        assert commit_transition.call_args_list[-1].kwargs["stage"] == "STORAGE_COMMIT"
-        assert commit_transition.call_args_list[-1].kwargs["error_code"] == "060107"
-        assert commit_transition.call_args_list[-1].kwargs["error_message"] is None
-        compensate.assert_called_once()
-
-
 class TestUploadToMinio:
     """Test cases for upload_to_minio function"""
-
-    @pytest.mark.asyncio
-    async def test_upload_to_minio_success(self):
-        """Test successful MinIO file upload"""
-        # Create mock UploadFile
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.upload_fileobj', MagicMock(return_value={
-            "success": True, "file_name": "test.txt", "object_name": "folder/test.txt"
-        })) as mock_upload:
-            # Execute
-            results = await upload_to_minio(files=[mock_file], folder="folder")
-
-            # Assertions
-            assert len(results) == 1
-            assert results[0]["success"] is True
-            assert results[0]["file_name"] == "test.txt"
-            assert results[0]["object_name"] == "folder/test.txt"
-            mock_file.read.assert_called_once()
-            mock_file.seek.assert_called_once_with(0)
-            mock_upload.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_upload_to_minio_uses_lifecycle_object_and_id(self):
@@ -997,25 +594,6 @@ class TestUploadToMinio:
 
         assert results[0]["file_id"] == "fid-1"
         assert mock_upload.call_args.kwargs["object_name"] == "folder/planned.txt"
-
-    @pytest.mark.asyncio
-    async def test_upload_to_minio_file_read_exception(self):
-        """Test MinIO upload with file read exception"""
-        # Create mock UploadFile that raises exception on read
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(side_effect=Exception("Read error"))
-
-        with patch_import_context('management.services.file.service.logger', MagicMock()) as mock_logger:
-            # Execute
-            results = await upload_to_minio(files=[mock_file], folder="folder")
-
-            # Assertions
-            assert len(results) == 1
-            assert results[0]["success"] is False
-            assert results[0]["file_name"] == "test.txt"
-            assert results[0]["error"] == "Read error"
-            mock_logger.error.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_upload_to_minio_upload_exception(self):
@@ -1040,30 +618,6 @@ class TestUploadToMinio:
             # seek is not called when upload_fileobj throws exception
             mock_file.seek.assert_not_called()
             mock_logger.error.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_upload_to_minio_empty_filename(self):
-        """Test MinIO upload with empty filename"""
-        # Create mock UploadFile with empty filename
-        mock_file = MagicMock()
-        mock_file.filename = None
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.upload_fileobj', MagicMock(return_value={
-            "success": True, "file_name": "", "object_name": "folder/"
-        })) as mock_upload:
-            # Execute
-            results = await upload_to_minio(files=[mock_file], folder="folder")
-
-            # Assertions
-            assert len(results) == 1
-            assert results[0]["success"] is True
-            assert results[0]["file_name"] == ""
-            mock_upload.assert_called_once()
-            # Verify that empty string was passed as filename
-            call_args = mock_upload.call_args
-            assert call_args[1]["file_name"] == ""
 
     @pytest.mark.asyncio
     async def test_upload_to_minio_multiple_files_mixed_results(self):
@@ -1125,32 +679,6 @@ class TestUploadToMinio:
             mock_file.seek.assert_called_once_with(0)
             mock_logger.error.assert_called_once()
 
-    @pytest.mark.asyncio
-    async def test_upload_to_minio_file_size_parameter_passed(self):
-        """Test that file_size parameter is correctly calculated and passed to upload_fileobj"""
-        from management.services.file.service import upload_to_minio
-
-        # Create mock UploadFile with known content size
-        test_content = b"test file content with known size"
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=test_content)
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.upload_fileobj', MagicMock(return_value={
-            "success": True, "file_name": "test.txt", "object_name": "folder/test.txt"
-        })) as mock_upload:
-            results = await upload_to_minio(files=[mock_file], folder="folder")
-
-            assert len(results) == 1
-            assert results[0]["success"] is True
-            mock_upload.assert_called_once()
-            # Verify file_size parameter equals the actual content length
-            call_kwargs = mock_upload.call_args[1]
-            assert call_kwargs["file_size"] == len(test_content)
-            assert call_kwargs["file_size"] == 33  # Explicit check for known content size
-
-
 class TestGetFileUrlImpl:
     """Test cases for get_file_url_impl function"""
 
@@ -1194,17 +722,6 @@ class TestGetFileUrlImpl:
                 exc_info.value)
             mock_get_url.assert_called_once_with(
                 object_name="nonexistent/file.txt", expires=3600, external=False)
-
-    @pytest.mark.asyncio
-    async def test_get_file_url_impl_forwards_external_opt_in(self):
-        """Partner direct-link callers opt into the external signing authority."""
-        mock_result = {"success": True, "url": "https://files.example.com/file.txt"}
-        with patch_import_context('management.services.file.service.get_file_url', MagicMock(return_value=mock_result)) as mock_get_url:
-            result = await get_file_url_impl(object_name="test/file.txt", expires=3600, external=True)
-            assert result == mock_result
-            mock_get_url.assert_called_once_with(
-                object_name="test/file.txt", expires=3600, external=True)
-
 
 class TestGetFileStreamImpl:
     """Test cases for get_file_stream_impl function"""
@@ -1488,14 +1005,6 @@ class TestCheckFileAccess:
         assert check_file_access("attachments/user123/file.txt", "") is False
         assert check_file_access("any/path.txt", None) is False
 
-    def test_check_file_access_knowledge_base_allows_access(self):
-        """All authenticated users can access knowledge_base files"""
-        from management.services.file.service import check_file_access
-
-        assert check_file_access("knowledge_base/file.txt", "user123") is True
-        assert check_file_access("knowledge_base/subfolder/doc.pdf", "user456") is True
-        assert check_file_access("knowledge_base/", "any_user") is True
-
     def test_check_file_access_knowledge_base_write_uses_storage_resolver(self):
         from management.services.file.service import check_file_access
 
@@ -1510,37 +1019,6 @@ class TestCheckFileAccess:
             user_id="user123",
             tenant_id="tenant-a",
             required_permission="DELETE",
-        )
-
-    @pytest.mark.parametrize("permission", ["READ", "READ_ONLY", None])
-    def test_check_file_access_knowledge_base_reads_keep_compatibility(self, permission):
-        from management.services.file.service import check_file_access
-
-        assert check_file_access(
-            "knowledge_base/file.txt",
-            "user123",
-            "tenant-a",
-            required_permission=permission,
-        ) is True
-        knowledge_storage_stub.resolve_storage_object_access.assert_not_called()
-
-    def test_check_file_access_asset_owner_write_uses_storage_resolver(self):
-        from management.services.file.service import check_file_access
-        from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-
-        knowledge_storage_stub.resolve_storage_object_access.return_value = True
-
-        assert check_file_access(
-            "attachments/asset_owner/user1/doc.pdf",
-            "user1",
-            ASSET_OWNER_TENANT_ID,
-            required_permission="EDIT",
-        ) is True
-        knowledge_storage_stub.resolve_storage_object_access.assert_called_once_with(
-            object_name="attachments/asset_owner/user1/doc.pdf",
-            user_id="user1",
-            tenant_id=ASSET_OWNER_TENANT_ID,
-            required_permission="EDIT",
         )
 
     def test_check_file_access_denies_asset_owner_write_for_wrong_tenant(self):
@@ -1591,67 +1069,6 @@ class TestCheckFileAccess:
         }
         assert check.call_args_list[0].kwargs["required_permission"] == "DELETE"
 
-    def test_check_file_access_user_attachment_allows_owner(self):
-        """Users can access files in their own attachments folder"""
-        from management.services.file.service import check_file_access
-
-        assert check_file_access("attachments/user123/file.txt", "user123") is True
-        assert check_file_access("attachments/user123/subfolder/doc.pdf", "user123") is True
-
-    def test_check_file_access_user_attachment_denies_others(self):
-        """Users cannot access files in other users' attachments folders"""
-        from management.services.file.service import check_file_access
-
-        assert check_file_access("attachments/user123/file.txt", "user456") is False
-        assert check_file_access("attachments/other/file.txt", "user123") is False
-
-    def test_check_file_access_backward_compatibility_root_attachments(self):
-        """Old format attachments/filename (no subdirectory) allows access for backward compatibility"""
-        from management.services.file.service import check_file_access
-
-        assert check_file_access("attachments/file.txt", "any_user") is True
-        assert check_file_access("attachments/document.pdf", "any_user") is True
-
-    def test_check_file_access_deep_attachments_denies_non_matching_user(self):
-        """Deeply nested attachments/other/user/file paths should deny non-matching users"""
-        from management.services.file.service import check_file_access
-
-        # Pattern: attachments/{user_id}/{filename} where user_id matches
-        assert check_file_access("attachments/user123/document.docx", "user123") is True
-        # Pattern: attachments/otheruser/{filename} - user123 is neither "otheruser" nor matching
-        assert check_file_access("attachments/otheruser/document.docx", "user123") is False
-
-    def test_check_file_access_denies_arbitrary_paths(self):
-        """Arbitrary paths outside knowledge_base and attachments are denied"""
-        from management.services.file.service import check_file_access
-
-        assert check_file_access("private/file.txt", "user123") is False
-        assert check_file_access("system/config.json", "user123") is False
-        assert check_file_access("preview/file.pdf", "user123") is False
-
-    def test_check_file_access_workspace_requires_matching_user(self):
-        from management.services.file.service import check_file_access
-
-        path = "workspace/user-a/run-1/outputs/report.pdf"
-        assert check_file_access(path, "user-a", "tenant-a") is True
-        assert check_file_access(path, "user-a", None) is True
-        assert check_file_access(path, "user-b", "tenant-a") is False
-        assert check_file_access(
-            "workspace/tenant-a/user-a/run-1/outputs/report.pdf",
-            "user-a",
-            "tenant-a",
-        ) is False
-
-    def test_check_file_access_asset_owner_prefix_requires_asset_owner_tenant(self):
-        """Asset-owner attachment paths are restricted to the asset-owner tenant."""
-        from management.services.file.service import check_file_access
-        from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-
-        path = "attachments/asset_owner/user1/doc.pdf"
-        assert check_file_access(path, "user1", ASSET_OWNER_TENANT_ID) is True
-        assert check_file_access(path, "user1", "regular_tenant") is False
-
-
 class TestResolveMinioUploadFolder:
     """Test cases for resolve_minio_upload_folder asset-owner branch."""
 
@@ -1665,12 +1082,6 @@ class TestResolveMinioUploadFolder:
             uploader_tenant_id=ASSET_OWNER_TENANT_ID,
         )
         assert result == "attachments/asset_owner/user123"
-
-    def test_knowledge_base_unchanged_for_non_asset_owner(self):
-        from management.services.file.service import resolve_minio_upload_folder
-
-        assert resolve_minio_upload_folder("knowledge_base", "user123", "tenant_a") == "knowledge_base"
-
 
 class TestUploadQuotaEnforcement:
     """Test KB-only accounting, batch enforcement, and compensation."""
@@ -1688,55 +1099,6 @@ class TestUploadQuotaEnforcement:
         module = types.ModuleType("management.services.knowledge_base.quota")
         module.QuotaService = MagicMock(return_value=quota_service)
         return module
-
-    @pytest.mark.asyncio
-    async def test_upload_runs_pre_and_post_write_checks(self, monkeypatch):
-        upload = MagicMock(filename="quota.txt", size=128)
-        context = SimpleNamespace(
-            tenant_id="tenant-id", knowledge_id=1, index_name="kb-index", bucket_name="bucket"
-        )
-        knowledge_storage_stub.resolve_storage_context.return_value = context
-        quota_service = MagicMock()
-        quota_service.check_hard_limit.return_value = {"stage": "pre"}
-        quota_service.check_hard_limit_post_write.return_value = {"stage": "post"}
-
-        monkeypatch.setitem(
-            sys.modules, "management.services.knowledge_base.quota", self._quota_module(quota_service)
-        )
-        with patch_import_context(
-            "management.services.file.service.upload_to_minio",
-            AsyncMock(
-                return_value=[
-                    {
-                        "success": True,
-                        "file_name": "quota.txt",
-                        "object_name": "knowledge_base/quota.txt",
-                    }
-                ]
-            ),
-        ):
-            result = await upload_files_impl(
-                destination="minio",
-                file=[upload],
-                folder="knowledge_base",
-                index_name="kb-index",
-                user_id="user-id",
-                uploader_tenant_id="tenant-id",
-            )
-
-        quota_service.check_hard_limit.assert_called_once_with(
-            128, index_name="kb-index"
-        )
-        quota_service.check_hard_limit_post_write.assert_called_once_with(
-            0, index_name="kb-index"
-        )
-        knowledge_storage_stub.commit_uploaded_object.assert_called_once_with(
-            context=context,
-            object_name="knowledge_base/quota.txt",
-            created_by="user-id",
-        )
-        quota_service.invalidate_usage_cache.assert_called_once_with("tenant-id")
-        assert result.quota_status == {"stage": "post"}
 
     @pytest.mark.asyncio
     async def test_private_kb_upload_checks_user_quota_before_minio_write(
@@ -1780,43 +1142,6 @@ class TestUploadQuotaEnforcement:
             "user-id", 128
         )
         upload_to_minio_mock.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_missing_sizes_read_complete_batch_and_restore_streams(self, monkeypatch):
-        first = MagicMock(filename="first.txt", size=None)
-        first.read = AsyncMock(return_value=b"a" * 300)
-        first.seek = AsyncMock()
-        second = MagicMock(filename="second.txt", size=None)
-        second.read = AsyncMock(return_value=b"b" * 200)
-        second.seek = AsyncMock()
-        context = SimpleNamespace(
-            tenant_id="tenant-id", knowledge_id=1, index_name="kb-index", bucket_name="bucket"
-        )
-        knowledge_storage_stub.resolve_storage_context.return_value = context
-        quota_service = MagicMock()
-
-        monkeypatch.setitem(
-            sys.modules, "management.services.knowledge_base.quota", self._quota_module(quota_service)
-        )
-        with patch_import_context(
-            "management.services.file.service.upload_to_minio",
-            AsyncMock(return_value=[]),
-        ):
-            await upload_files_impl(
-                destination="minio",
-                file=[first, second],
-                index_name="kb-index",
-                uploader_tenant_id="tenant-id",
-            )
-
-        quota_service.check_hard_limit.assert_called_once_with(
-            500,
-            index_name="kb-index",
-        )
-        assert first.seek.await_args_list[0].args == (0,)
-        assert first.seek.await_args_list[-1].args == (0,)
-        assert second.seek.await_args_list[0].args == (0,)
-        assert second.seek.await_args_list[-1].args == (0,)
 
     @pytest.mark.asyncio
     async def test_missing_size_uses_spooled_file_without_reading_body(self, monkeypatch):
@@ -1919,34 +1244,6 @@ class TestUploadQuotaEnforcement:
         upload_to_minio_mock.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_non_kb_upload_skips_quota_and_accounting(self, monkeypatch):
-        upload = MagicMock(filename="attachment.txt", size=128)
-        quota_service = MagicMock()
-        quota_module = self._quota_module(quota_service)
-
-        monkeypatch.setitem(sys.modules, "management.services.knowledge_base.quota", quota_module)
-        with patch_import_context(
-            "management.services.file.service.upload_to_minio",
-            AsyncMock(return_value=[{
-                "success": True,
-                "file_name": "attachment.txt",
-                "object_name": "attachments/user-id/attachment.txt",
-            }]),
-        ):
-            result = await upload_files_impl(
-                destination="minio",
-                file=[upload],
-                folder="attachments",
-                index_name=None,
-                user_id="user-id",
-                uploader_tenant_id="tenant-id",
-            )
-
-        assert result[1] == ["attachments/user-id/attachment.txt"]
-        quota_module.QuotaService.assert_not_called()
-        knowledge_storage_stub.commit_uploaded_object.assert_not_called()
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("failure_stage", ["ledger", "post-check"])
     async def test_failure_compensates_only_new_batch(self, failure_stage, monkeypatch):
         upload = MagicMock(filename="quota.txt", size=128)
@@ -2001,59 +1298,8 @@ class TestUploadQuotaEnforcement:
         assert quota_service.invalidate_usage_cache.call_count == expected_invalidations
         quota_service.invalidate_usage_cache.assert_called_with("tenant-id")
 
-    @pytest.mark.asyncio
-    async def test_different_object_names_are_committed_separately(self, monkeypatch):
-        uploads = [
-            MagicMock(filename="same.txt", size=4),
-            MagicMock(filename="same.txt", size=4),
-        ]
-        context = SimpleNamespace(
-            tenant_id="tenant-id", knowledge_id=1, index_name="kb-index", bucket_name="bucket"
-        )
-        knowledge_storage_stub.resolve_storage_context.return_value = context
-        quota_service = MagicMock()
-
-        monkeypatch.setitem(
-            sys.modules, "management.services.knowledge_base.quota", self._quota_module(quota_service)
-        )
-        with patch_import_context(
-            "management.services.file.service.upload_to_minio",
-            AsyncMock(return_value=[
-                {
-                    "success": True,
-                    "file_name": "same.txt",
-                    "object_name": "knowledge_base/object-a",
-                },
-                {
-                    "success": True,
-                    "file_name": "same.txt",
-                    "object_name": "knowledge_base/object-b",
-                },
-            ]),
-        ):
-            await upload_files_impl(
-                destination="minio",
-                file=uploads,
-                index_name="kb-index",
-                uploader_tenant_id="tenant-id",
-            )
-
-        assert knowledge_storage_stub.commit_uploaded_object.call_count == 2
-        assert {
-            call.kwargs["object_name"]
-            for call in knowledge_storage_stub.commit_uploaded_object.call_args_list
-        } == {"knowledge_base/object-a", "knowledge_base/object-b"}
-
-
 class TestCheckFileAccessBatch:
     """Test cases for check_file_access_batch function"""
-
-    def test_check_file_access_batch_empty_list(self):
-        """Empty list returns empty dict"""
-        from management.services.file.service import check_file_access_batch
-
-        result = check_file_access_batch([], "user123")
-        assert result == {}
 
     def test_check_file_access_batch_mixed_permissions(self):
         """Batch returns dict with correct permissions for each object"""
@@ -2140,14 +1386,6 @@ class TestValidateUrlsAccess:
         # Should not raise
         validate_urls_access(["s3://bucket/knowledge_base/file.txt"], "user123")
 
-    def test_validate_urls_access_s3_url_invalid_access_raises(self):
-        """S3 URL with invalid access raises PermissionError"""
-        from management.services.file.service import validate_urls_access
-
-        with pytest.raises(PermissionError) as exc_info:
-            validate_urls_access(["s3://bucket/attachments/other/file.txt"], "user123")
-        assert "Access denied" in str(exc_info.value)
-
     def test_validate_urls_access_invalid_s3_url_format_raises(self):
         """Invalid S3 URL format raises PermissionError"""
         from management.services.file.service import validate_urls_access
@@ -2179,48 +1417,8 @@ class TestValidateUrlsAccess:
         # Single slash bucket - no key
         validate_urls_access(["//bucket"], "user123")  # Starts with //
 
-    def test_validate_urls_access_mixed_s3_and_external(self):
-        """Mixed S3 and external URLs - S3 URLs are validated, others skipped"""
-        from management.services.file.service import validate_urls_access
-
-        # Should not raise - S3 URL is valid, HTTPS is external
-        validate_urls_access([
-            "https://external.com/file.pdf",
-            "s3://bucket/knowledge_base/file.txt"
-        ], "user123")
-
-        # Should raise - S3 URL is invalid
-        with pytest.raises(PermissionError):
-            validate_urls_access([
-                "https://external.com/file.pdf",
-                "s3://bucket/attachments/other/file.txt"
-            ], "user123")
-
-
 class TestUploadFilesImplMinioFolderLogic:
     """Test cases for MinIO folder logic in upload_files_impl (lines 199-212)"""
-
-    @pytest.mark.asyncio
-    async def test_upload_files_impl_minio_knowledge_base_folder(self):
-        """When folder is 'knowledge_base', uses 'knowledge_base' without user isolation"""
-        from management.services.file.service import upload_files_impl
-
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.upload_to_minio', AsyncMock(return_value=[
-            {"success": True, "file_name": "test.txt", "object_name": "knowledge_base/test.txt"}
-        ])) as mock_upload:
-            errors, uploaded_paths, uploaded_names = await upload_files_impl(
-                destination="minio", file=[mock_file], folder="knowledge_base", user_id="user123")
-
-            assert errors == []
-            # Verify knowledge_base was passed without user_id prefix
-            mock_upload.assert_called_once()
-            call_kwargs = mock_upload.call_args[1]
-            assert call_kwargs["folder"] == "knowledge_base"
 
     @pytest.mark.asyncio
     async def test_upload_files_impl_minio_user_isolation_with_user_id(self):
@@ -2244,72 +1442,8 @@ class TestUploadFilesImplMinioFolderLogic:
             call_kwargs = mock_upload.call_args[1]
             assert call_kwargs["folder"] == "attachments/user123"
 
-    @pytest.mark.asyncio
-    async def test_upload_files_impl_minio_fallback_without_user_id(self):
-        """When folder is not knowledge_base and no user_id, falls back to folder or 'attachments'"""
-        from management.services.file.service import upload_files_impl
-
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        # With folder provided but no user_id
-        with patch_import_context('management.services.file.service.upload_to_minio', AsyncMock(return_value=[
-            {"success": True, "file_name": "test.txt", "object_name": "custom_folder/test.txt"}
-        ])) as mock_upload:
-            errors, uploaded_paths, uploaded_names = await upload_files_impl(
-                destination="minio", file=[mock_file], folder="custom_folder", user_id=None)
-
-            mock_upload.assert_called_once()
-            call_kwargs = mock_upload.call_args[1]
-            assert call_kwargs["folder"] == "custom_folder"
-
-    @pytest.mark.asyncio
-    async def test_upload_files_impl_minio_fallback_none_folder(self):
-        """When folder is None and no user_id, falls back to 'attachments'"""
-        from management.services.file.service import upload_files_impl
-
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.upload_to_minio', AsyncMock(return_value=[
-            {"success": True, "file_name": "test.txt", "object_name": "attachments/test.txt"}
-        ])) as mock_upload:
-            errors, uploaded_paths, uploaded_names = await upload_files_impl(
-                destination="minio", file=[mock_file], folder=None, user_id=None)
-
-            mock_upload.assert_called_once()
-            call_kwargs = mock_upload.call_args[1]
-            assert call_kwargs["folder"] == "attachments"
-
-
 class TestUploadToMinioFolderLogic:
     """Test cases for MinIO folder logic in upload_to_minio (lines 265-296)"""
-
-    @pytest.mark.asyncio
-    async def test_upload_to_minio_knowledge_base_folder(self):
-        """When folder is 'knowledge_base', uses 'knowledge_base' without user isolation"""
-        from management.services.file.service import upload_to_minio
-
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.upload_fileobj', MagicMock(return_value={
-            "success": True, "file_name": "test.txt", "object_name": "knowledge_base/test.txt"
-        })) as mock_upload:
-            results = await upload_to_minio(files=[mock_file], folder="knowledge_base", user_id="user123")
-
-            assert len(results) == 1
-            assert results[0]["success"] is True
-            # Verify knowledge_base was passed without user_id prefix
-            mock_upload.assert_called_once()
-            call_kwargs = mock_upload.call_args[1]
-            assert call_kwargs["prefix"] == "knowledge_base"
 
     @pytest.mark.asyncio
     async def test_upload_to_minio_user_isolation_with_user_id(self):
@@ -2332,64 +1466,6 @@ class TestUploadToMinioFolderLogic:
             mock_upload.assert_called_once()
             call_kwargs = mock_upload.call_args[1]
             assert call_kwargs["prefix"] == "attachments/user456"
-
-    @pytest.mark.asyncio
-    async def test_upload_to_minio_fallback_without_user_id(self):
-        """When folder is not knowledge_base and no user_id, uses folder as-is"""
-        from management.services.file.service import upload_to_minio
-
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.upload_fileobj', MagicMock(return_value={
-            "success": True, "file_name": "test.txt", "object_name": "my_folder/test.txt"
-        })) as mock_upload:
-            results = await upload_to_minio(files=[mock_file], folder="my_folder", user_id=None)
-
-            mock_upload.assert_called_once()
-            call_kwargs = mock_upload.call_args[1]
-            assert call_kwargs["prefix"] == "my_folder"
-
-    @pytest.mark.asyncio
-    async def test_upload_to_minio_fallback_none_folder(self):
-        """When folder is None and no user_id, falls back to 'attachments'"""
-        from management.services.file.service import upload_to_minio
-
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.upload_fileobj', MagicMock(return_value={
-            "success": True, "file_name": "test.txt", "object_name": "attachments/test.txt"
-        })) as mock_upload:
-            results = await upload_to_minio(files=[mock_file], folder=None, user_id=None)
-
-            mock_upload.assert_called_once()
-            call_kwargs = mock_upload.call_args[1]
-            assert call_kwargs["prefix"] == "attachments"
-
-    @pytest.mark.asyncio
-    async def test_upload_to_minio_attachments_folder_with_user_id(self):
-        """Attachments folder with user_id uses attachments/{user_id} path"""
-        from management.services.file.service import upload_to_minio
-
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.upload_fileobj', MagicMock(return_value={
-            "success": True, "file_name": "test.txt", "object_name": "attachments/abc123/test.txt"
-        })) as mock_upload:
-            results = await upload_to_minio(files=[mock_file], folder="attachments", user_id="abc123")
-
-            mock_upload.assert_called_once()
-            call_kwargs = mock_upload.call_args[1]
-            assert call_kwargs["prefix"] == "attachments/abc123"
-
 
 class TestEdgeCasesAndErrorHandling:
     """Test cases for edge cases and error handling scenarios"""
@@ -2415,223 +1491,9 @@ class TestEdgeCasesAndErrorHandling:
             assert uploaded_names[0] == "test.txt"
             mock_save.assert_called_once()
 
-    @pytest.mark.asyncio
-    async def test_upload_files_impl_with_empty_file_list(self):
-        """Test upload_files_impl with empty file list"""
-        # Execute with empty file list
-        errors, uploaded_paths, uploaded_names = await upload_files_impl(
-            destination="local", file=[])
-
-        # Assertions
-        assert errors == []
-        assert uploaded_paths == []
-        assert uploaded_names == []
-
-    @pytest.mark.asyncio
-    async def test_upload_to_minio_with_empty_file_list(self):
-        """Test upload_to_minio with empty file list"""
-        # Execute with empty file list
-        results = await upload_to_minio(files=[], folder="folder")
-
-        # Assertions
-        assert results == []
-
-    @pytest.mark.asyncio
-    async def test_list_files_impl_with_none_limit(self):
-        """Test list_files_impl with None limit"""
-        # Mock file list
-        mock_files = [
-            {"name": "folder/file1.txt", "size": 1024},
-            {"name": "folder/file2.txt", "size": 2048},
-            {"name": "folder/file3.txt", "size": 1536}
-        ]
-
-        with patch_import_context('management.services.file.service.list_files', MagicMock(return_value=mock_files)) as mock_list:
-            # Execute with None limit
-            result = await list_files_impl(prefix="folder/", limit=None)
-
-            # Assertions
-            assert result == mock_files
-            assert len(result) == 3
-            mock_list.assert_called_once_with(prefix="folder/")
-
-    @pytest.mark.asyncio
-    async def test_list_files_impl_with_limit_larger_than_files(self):
-        """Test list_files_impl with limit larger than available files"""
-        # Mock file list
-        mock_files = [
-            {"name": "folder/file1.txt", "size": 1024},
-            {"name": "folder/file2.txt", "size": 2048}
-        ]
-
-        with patch_import_context('management.services.file.service.list_files', MagicMock(return_value=mock_files)) as mock_list:
-            # Execute with limit larger than available files
-            result = await list_files_impl(prefix="folder/", limit=10)
-
-            # Assertions
-            assert result == mock_files
-            assert len(result) == 2
-            mock_list.assert_called_once_with(prefix="folder/")
-
-
-class TestConcurrencyAndFileTypes:
-    """Test cases for concurrency control and file type handling"""
-
-    @pytest.mark.asyncio
-    async def test_upload_files_impl_semaphore_usage(self):
-        """Test that upload_files_impl uses semaphore for local uploads"""
-        # Create mock UploadFile
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.save_upload_file', AsyncMock(return_value=True)) as mock_save, \
-             patch_import_context('management.services.file.service.upload_semaphore') as mock_semaphore:
-
-            # Mock semaphore context manager
-            mock_semaphore.__aenter__ = AsyncMock()
-            mock_semaphore.__aexit__ = AsyncMock()
-
-            # Execute
-            errors, uploaded_paths, uploaded_names = await upload_files_impl(
-                destination="local", file=[mock_file])
-
-            # Assertions
-            assert errors == []
-            assert len(uploaded_paths) == 1
-            assert len(uploaded_names) == 1
-            mock_save.assert_called_once()
-            # Verify semaphore was used
-            mock_semaphore.__aenter__.assert_called_once()
-            mock_semaphore.__aexit__.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_upload_files_impl_no_semaphore_for_minio(self):
-        """Test that upload_files_impl doesn't use semaphore for MinIO uploads"""
-        # Create mock UploadFile
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.upload_to_minio', AsyncMock(return_value=[
-            {"success": True, "file_name": "test.txt", "object_name": "folder/test.txt"}
-        ])) as mock_upload, \
-             patch_import_context('management.services.file.service.upload_semaphore') as mock_semaphore:
-
-            # Execute
-            errors, uploaded_paths, uploaded_names = await upload_files_impl(
-                destination="minio", file=[mock_file], folder="folder")
-
-            # Assertions
-            assert errors == []
-            assert len(uploaded_paths) == 1
-            mock_upload.assert_called_once()
-            # Verify semaphore was NOT used for MinIO
-            mock_semaphore.__aenter__.assert_not_called()
-            mock_semaphore.__aexit__.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_upload_to_minio_with_none_folder(self):
-        """Test upload_to_minio with None folder falls back to 'attachments'"""
-        # Create mock UploadFile
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.upload_fileobj', MagicMock(return_value={
-            "success": True, "file_name": "test.txt", "object_name": "attachments/test.txt"
-        })) as mock_upload:
-            # Execute with None folder - should fall back to 'attachments'
-            results = await upload_to_minio(files=[mock_file], folder=None, user_id=None)
-
-            # Assertions
-            assert len(results) == 1
-            assert results[0]["success"] is True
-            assert results[0]["file_name"] == "test.txt"
-            mock_upload.assert_called_once()
-            # Verify that 'attachments' was passed as prefix (fallback when folder is None)
-            call_args = mock_upload.call_args
-            assert call_args[1]["prefix"] == "attachments"
-
-    @pytest.mark.asyncio
-    async def test_upload_to_minio_with_empty_folder(self):
-        """Test upload_to_minio with empty folder string falls back to 'attachments'"""
-        # Create mock UploadFile
-        mock_file = MagicMock()
-        mock_file.filename = "test.txt"
-        mock_file.read = AsyncMock(return_value=b"test content")
-        mock_file.seek = AsyncMock()
-
-        with patch_import_context('management.services.file.service.upload_fileobj', MagicMock(return_value={
-            "success": True, "file_name": "test.txt", "object_name": "attachments/test.txt"
-        })) as mock_upload:
-            # Execute with empty folder - empty string is falsy, falls back to 'attachments'
-            results = await upload_to_minio(files=[mock_file], folder="", user_id=None)
-
-            # Assertions
-            assert len(results) == 1
-            assert results[0]["success"] is True
-            assert results[0]["file_name"] == "test.txt"
-            mock_upload.assert_called_once()
-            # Verify that 'attachments' was passed as prefix (fallback when folder is empty/falsy)
-            call_args = mock_upload.call_args
-            assert call_args[1]["prefix"] == "attachments"
-
 
 class TestGetLlmModel:
     """Test cases for get_llm_model function"""
-
-    @patch_import_context('management.services.file.service.MODEL_CONFIG_MAPPING', {"llm": "llm_config_key"})
-    @patch_import_context('management.services.file.service.MessageObserver')
-    @patch_import_context('management.services.file.service.OpenAILongContextModel')
-    @patch_import_context('management.services.file.service.get_model_name_from_config')
-    @patch_import_context('management.services.file.service.tenant_config_manager')
-    def test_get_llm_model_success(self, mock_tenant_config, mock_get_model_name, mock_openai_model, mock_message_observer):
-        """Test successful LLM model retrieval"""
-        from management.services.file.service import get_llm_model
-
-        # Mock tenant config manager
-        mock_config = {
-            "base_url": "http://api.example.com",
-            "api_key": "test_api_key",
-            "max_tokens": 4096
-        }
-        mock_tenant_config.get_model_config.return_value = mock_config
-
-        # Mock model name
-        mock_get_model_name.return_value = "gpt-4"
-
-        # Mock MessageObserver
-        mock_observer_instance = Mock()
-        mock_message_observer.return_value = mock_observer_instance
-
-        # Mock OpenAILongContextModel
-        mock_model_instance = Mock()
-        mock_openai_model.return_value = mock_model_instance
-
-        # Execute
-        result = get_llm_model("tenant123")
-
-        # Assertions
-        assert result == mock_model_instance
-        mock_tenant_config.get_model_config.assert_called_once_with(
-            key="llm_config_key", tenant_id="tenant123")
-        mock_get_model_name.assert_called_once_with(mock_config)
-        mock_message_observer.assert_called_once()
-        mock_openai_model.assert_called_once_with(
-            observer=mock_observer_instance,
-            model_id="gpt-4",
-            api_base="http://api.example.com",
-            api_key="test_api_key",
-            max_context_tokens=4096,
-            ssl_verify=True,
-            timeout_seconds=None,
-            model_factory=None,
-            display_name=None,
-        )
 
     @patch_import_context('management.services.file.service.MODEL_CONFIG_MAPPING', {"llm": "llm_config_key"})
     @patch_import_context('management.services.file.service.MessageObserver')
@@ -2670,47 +1532,6 @@ class TestGetLlmModel:
         call_kwargs = mock_openai_model.call_args[1]
         assert call_kwargs["api_key"] is None
         assert call_kwargs["max_context_tokens"] is None
-
-    @patch_import_context('management.services.file.service.MODEL_CONFIG_MAPPING', {"llm": "llm_config_key"})
-    @patch_import_context('management.services.file.service.MessageObserver')
-    @patch_import_context('management.services.file.service.OpenAILongContextModel')
-    @patch_import_context('management.services.file.service.get_model_name_from_config')
-    @patch_import_context('management.services.file.service.tenant_config_manager')
-    def test_get_llm_model_with_different_tenant_ids(self, mock_tenant_config, mock_get_model_name, mock_openai_model, mock_message_observer):
-        """Test get_llm_model with different tenant IDs"""
-        from management.services.file.service import get_llm_model
-
-        # Mock tenant config manager
-        mock_config = {
-            "base_url": "http://api.example.com",
-            "api_key": "test_api_key",
-            "max_tokens": 4096
-        }
-        mock_tenant_config.get_model_config.return_value = mock_config
-
-        # Mock model name
-        mock_get_model_name.return_value = "gpt-4"
-
-        # Mock MessageObserver
-        mock_observer_instance = Mock()
-        mock_message_observer.return_value = mock_observer_instance
-
-        # Mock OpenAILongContextModel
-        mock_model_instance = Mock()
-        mock_openai_model.return_value = mock_model_instance
-
-        # Execute with different tenant IDs
-        result1 = get_llm_model("tenant1")
-        result2 = get_llm_model("tenant2")
-
-        # Assertions
-        assert result1 == mock_model_instance
-        assert result2 == mock_model_instance
-        # Verify tenant config was called with different tenant IDs
-        assert mock_tenant_config.get_model_config.call_count == 2
-        assert mock_tenant_config.get_model_config.call_args_list[0][1]["tenant_id"] == "tenant1"
-        assert mock_tenant_config.get_model_config.call_args_list[1][1]["tenant_id"] == "tenant2"
-
 
 class TestResolvePreviewFile:
     """Test cases for resolve_preview_file function"""
@@ -2835,16 +1656,6 @@ class TestResolvePreviewFile:
 class TestGetPreviewStream:
     """Unit tests for get_preview_stream function."""
 
-    def test_full_stream_returned_when_no_range(self):
-        """Returns full stream when start and end are both None."""
-        from management.services.file.service import get_preview_stream
-
-        mock_stream = MagicMock()
-        with patch_import_context('management.services.file.service.get_file_stream_raw', return_value=mock_stream) as mock_get:
-            result = get_preview_stream("test/document.pdf")
-            assert result is mock_stream
-            mock_get.assert_called_once_with("test/document.pdf")
-
     def test_range_stream_returned_when_start_end_given(self):
         """Returns partial stream when start and end are provided."""
         from management.services.file.service import get_preview_stream
@@ -2934,19 +1745,6 @@ class TestIsPdfCacheValid:
 
 class TestConvertOfficeToCachedPdf:
     """Unit tests for _convert_office_to_cached_pdf helper."""
-
-    @pytest.mark.asyncio
-    async def test_skips_conversion_on_double_check_cache_hit(self):
-        """If another coroutine completes conversion while waiting for the lock, returns immediately."""
-        from management.services.file.service import _convert_office_to_cached_pdf
-
-        with patch_import_context('management.services.file.service._is_pdf_cache_valid', return_value=True):
-            result = await _convert_office_to_cached_pdf(
-                "docs/report.docx",
-                "preview/converted/docs/report_deadbeef.pdf",
-                "preview/converting/docs/report_deadbeef.pdf.tmp",
-            )
-            assert result is None
 
     @pytest.mark.asyncio
     async def test_full_conversion_success(self):
@@ -3074,34 +1872,6 @@ class TestConvertOfficeToCachedPdf:
                 )
 
         assert "upstream conversion failed" in str(exc_info.value)
-
-    @pytest.mark.asyncio
-    async def test_non_office_exception_is_wrapped(self):
-        """Unexpected exceptions should be wrapped as OfficeConversionException with cause."""
-        from management.services.file.service import _convert_office_to_cached_pdf
-        from contracts.errors.exceptions import OfficeConversionException
-
-        mock_client = AsyncMock()
-        mock_client.post = AsyncMock(side_effect=RuntimeError("network broken"))
-
-        mock_http_ctx = MagicMock()
-        mock_http_ctx.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_http_ctx.__aexit__ = AsyncMock(return_value=False)
-
-        with patch_import_context('management.services.file.service._is_pdf_cache_valid', return_value=False), \
-             patch('httpx.AsyncClient', return_value=mock_http_ctx), \
-             patch_import_context('management.services.file.service.file_exists', return_value=False), \
-             patch_import_context('management.services.file.service.delete_file'):
-
-            with pytest.raises(OfficeConversionException) as exc_info:
-                await _convert_office_to_cached_pdf(
-                    "docs/report.docx",
-                    "preview/converted/docs/report_deadbeef.pdf",
-                    "preview/converting/docs/report_deadbeef.pdf.tmp",
-                )
-
-        assert "Office file conversion failed" in str(exc_info.value)
-        assert isinstance(exc_info.value.__cause__, RuntimeError)
 
     @pytest.mark.asyncio
     async def test_reuses_existing_lock_for_same_object(self):

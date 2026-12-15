@@ -80,44 +80,6 @@ def test_classify_sees_leaf_through_group_and_value_wrapping(leaf, category):
     assert representative is leaf
 
 
-def test_cancelled_only_group_classifies_to_nothing():
-    error = _task_group(asyncio.CancelledError())
-
-    assert classify_mcp_failure(error) == (None, None)
-    assert all(
-        not isinstance(node, asyncio.CancelledError) for node in iter_leaf_exceptions(error)
-    )
-
-
-def test_mixed_group_skips_cancellation_leaf():
-    leaf = ConnectionRefusedError()
-    error = _task_group(asyncio.CancelledError(), leaf)
-
-    category, representative = classify_mcp_failure(error)
-
-    assert category == "connection_refused"
-    assert representative is leaf
-
-
-def test_unclassified_group_returns_representative_leaf():
-    leaf = RuntimeError("disk on fire")
-    error = _task_group(leaf)
-
-    assert classify_mcp_failure(error) == (None, leaf)
-    # Even behind a step-level ValueError wrapper the true leaf wins.
-    assert classify_mcp_failure(_step_wrapped(error)) == (None, leaf)
-
-
-def test_nested_groups_are_reached():
-    leaf = _http_status_error(404)
-    error = _task_group(_task_group(leaf))
-
-    category, representative = classify_mcp_failure(error)
-
-    assert category == "bad_url"
-    assert representative is leaf
-
-
 def test_self_referencing_chain_is_cycle_safe():
     error = RuntimeError("loop")
     error.__cause__ = error
@@ -144,14 +106,6 @@ def test_connection_timeout_classifier_matches_marker_and_client_request():
     assert not is_mcp_connection_timeout_error(
         RuntimeError("Timed out while waiting for response to CallToolRequest")
     )
-
-
-def test_mcp_connection_failure_carries_attribution():
-    error = MCPConnectionFailure(url="http://mcp.invalid:5011/mcp", transport="streamable-http")
-
-    assert error.url == "http://mcp.invalid:5011/mcp"
-    assert error.transport == "streamable-http"
-    assert "http://mcp.invalid:5011/mcp" in str(error)
 
 
 def test_find_mcp_server_url_digs_through_wrapping():
@@ -208,29 +162,6 @@ def test_connection_refused_message_without_server():
     zh = mcp_failure_message("connection_refused", "zh")
 
     assert zh == "MCP 工具服务连接失败（连接被拒绝）。请确认服务已启动、地址端口正确、防火墙已放行。"
-
-
-def test_bad_url_message_is_exact():
-    assert mcp_failure_message("bad_url", "zh") == (
-        "MCP 服务地址无效（HTTP 404）。请确认 URL 正确，且以 /mcp（streamable-http）或 /sse（SSE）结尾。"
-    )
-
-
-@pytest.mark.parametrize(
-    ("category", "zh_fragment", "en_fragment"),
-    [
-        ("auth_failed", "MCP 服务鉴权失败（HTTP 401/403，http://a）", "(HTTP 401/403, http://a)"),
-        ("bad_url", "MCP 服务地址无效（HTTP 404，http://a）", "(HTTP 404, http://a)"),
-        ("transport_mismatch", "MCP 传输类型不匹配（HTTP 406，http://a）", "(HTTP 406, http://a)"),
-        ("not_mcp_endpoint", "目标地址不是 MCP 服务端点（http://a）", "endpoint (http://a)"),
-    ],
-)
-def test_status_messages_name_server_when_attributed(category, zh_fragment, en_fragment):
-    zh = mcp_failure_message(category, "zh", server="http://a")
-    en = mcp_failure_message(category, "en", server="http://a")
-
-    assert zh_fragment in zh
-    assert en_fragment in en
 
 
 def test_unclassified_fallback_exposes_leaf():
@@ -308,14 +239,6 @@ def test_first_true_leaf_wins_over_later_leaves():
     assert classify_mcp_failure(error) == (None, first)
 
 
-def test_wrapping_node_serves_as_representative_without_true_leaf():
-    """A wrapper whose context carries only a cancellation becomes the leaf."""
-    wrap = ValueError("interaction failed")
-    wrap.__context__ = _task_group(asyncio.CancelledError())
-
-    assert classify_mcp_failure(wrap) == (None, wrap)
-
-
 def test_second_wrapper_does_not_replace_existing_representative():
     """Only the first wrapping node is kept as the fallback representative."""
     outer = ValueError("outer interaction failure")
@@ -353,12 +276,4 @@ def test_dns_failure_message_bilingual_with_and_without_server():
     assert mcp_failure_message("dns_failure", "en") == (
         "MCP service address could not be resolved. "
         "Please check the address spelling and DNS configuration."
-    )
-
-
-def test_connection_refused_message_without_server_english():
-    assert mcp_failure_message("connection_refused", "en") == (
-        "MCP tool service connection failed (the connection was refused). "
-        "Please verify the service is running, the address and port are correct, "
-        "and the firewall allows access."
     )

@@ -1002,6 +1002,7 @@ export const API_ENDPOINTS = {
     delete: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
     move: (groupId: number) => `${API_BASE_URL}/groups/${groupId}/parent`,
     batchDelete: `${API_BASE_URL}/groups/batch/delete`,
+    deleteImpact: `${API_BASE_URL}/groups/delete-impact`,
     batchMove: `${API_BASE_URL}/groups/batch/parent`,
     batchAddMembers: `${API_BASE_URL}/groups/members/batch`,
     // Group members

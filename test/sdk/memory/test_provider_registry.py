@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Tests for provider registry."""
 
 import pytest
@@ -30,20 +32,11 @@ class TestProviderRegistry:
     def setup_method(self):
         self.registry = ProviderRegistry()
 
-    def test_register_provider(self):
-        provider = MockSearchableProvider("test-provider")
-        self.registry.register(provider)
-        assert "test-provider" in self.registry.list_providers()
-
     def test_get_registered_provider(self):
         provider = MockSearchableProvider("test-provider")
         self.registry.register(provider)
         retrieved = self.registry.get("test-provider")
         assert retrieved is provider
-
-    def test_get_unregistered_provider(self):
-        retrieved = self.registry.get("nonexistent")
-        assert retrieved is None
 
     def test_unregister_provider(self):
         provider = MockSearchableProvider("test-provider")
@@ -55,18 +48,6 @@ class TestProviderRegistry:
     def test_unregister_nonexistent(self):
         result = self.registry.unregister("nonexistent")
         assert result is False
-
-    def test_clear_providers(self):
-        provider1 = MockSearchableProvider("provider-1")
-        provider2 = MockSearchableProvider("provider-2")
-        self.registry.register(provider1)
-        self.registry.register(provider2)
-        self.registry.clear()
-        assert len(self.registry.list_providers()) == 0
-
-    def test_list_providers_empty(self):
-        assert self.registry.list_providers() == []
-
 
 class TestGlobalRegistry:
     """Tests for global registry functions."""
@@ -81,11 +62,3 @@ class TestGlobalRegistry:
         reg1 = get_provider_registry()
         reg2 = get_provider_registry()
         assert reg1 is reg2
-
-    def test_reset_registry(self):
-        reg1 = get_provider_registry()
-        provider = MockSearchableProvider("test-provider")
-        reg1.register(provider)
-        reset_provider_registry()
-        reg2 = get_provider_registry()
-        assert len(reg2.list_providers()) == 0

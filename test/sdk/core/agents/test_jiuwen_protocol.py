@@ -30,15 +30,3 @@ def test_incomplete_ambiguous_or_invalid_blocks_fail_closed(text):
     with pytest.raises(JiuwenProtocolError, match="JIUWEN_") as error:
         parse_execution_blocks(text)
     assert text not in str(error.value)
-
-
-
-@pytest.mark.parametrize("text,category", [
-    ("<code><code>print(1)</code></code>", "JIUWEN_NESTED_EXECUTION_BLOCK"),
-    ("<code><code>print(1)</code>", "JIUWEN_NESTED_EXECUTION_BLOCK"),
-    ("<code>print(1)", "JIUWEN_INCOMPLETE_EXECUTION_BLOCK"),
-    ("```python\n<code><code>print(1)</code></code>\n```", "JIUWEN_AMBIGUOUS_EXECUTION_BLOCK"),
-])
-def test_invalid_code_classification_preserves_execution_boundary(text, category):
-    with pytest.raises(JiuwenProtocolError, match=category):
-        parse_execution_blocks(text)

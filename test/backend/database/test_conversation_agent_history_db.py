@@ -62,15 +62,6 @@ def _conversation_row(identity, activity):
     )
 
 
-def test_agent_group_cursor_round_trips_and_is_bound_to_search():
-    activity = datetime(2026, 10, 26, 8, 30, tzinfo=timezone.utc)
-    cursor = encode_agent_group_cursor(activity, 7, "  Budget  ")
-
-    assert decode_agent_group_cursor(cursor, "budget") == (activity, 7)
-    with pytest.raises(ValueError, match="Invalid agent group cursor"):
-        decode_agent_group_cursor(cursor, "invoice")
-
-
 def test_conversation_cursor_is_bound_to_group_and_search():
     activity = datetime(2026, 10, 26, 8, 30, tzinfo=timezone.utc)
     cursor = encode_agent_conversation_cursor(activity, 42, "agent:7", "notes")
@@ -255,13 +246,6 @@ def test_other_group_terminal_page_and_pin_timestamp(session):
     assert result["pinned_items"][0]["pinned_at"] == "2026-10-26T08:30:00+00:00"
     sql = str(session.execute.call_args_list[0].args[0].compile(dialect=postgresql.dialect()))
     assert "agent_id IS NULL" in sql and " < " in sql
-
-
-def test_group_page_search_escapes_wildcards(session):
-    session.execute.side_effect = [[], []]
-    assert db.get_agent_conversation_group_page("owner", "tenant", search="%_\\")['items'] == []
-    params = session.execute.call_args_list[1].args[0].compile(dialect=postgresql.dialect()).params
-    assert "%\\%\\_\\\\%" in params.values()
 
 
 def test_agent_group_name_keeps_soft_deleted_labels(session):

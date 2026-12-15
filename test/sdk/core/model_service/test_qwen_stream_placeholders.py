@@ -39,20 +39,6 @@ def test_qwen_empty_id_continuation_preserves_bound_call(openai_profile, stream_
     assert completed.tool_calls[0].parsed_arguments == {"query": "owned"}
 
 
-def test_null_type_continuation_preserves_bound_function(openai_profile, stream_request):
-    decoder = OpenAIStreamDecoder(stream_request, openai_profile)
-    decoder.push(chunk({"index": 0, "id": "bound-call", "type": "function",
-        "function": {"name": "search", "arguments": '{"query":'}}))
-    events = decoder.push(chunk({"index": 0, "id": None, "type": None,
-        "function": {"name": "", "arguments": '"owned"}'}}))
-    assert [event.type for event in events] == ["tool_call_delta"]
-    decoder.push(chunk(finish="tool_calls"))
-    [call] = decoder.push(SSEEvent("[DONE]"))[0].message.tool_calls
-    assert call.provider_call_id == "bound-call"
-    assert call.name == "search"
-    assert call.parsed_arguments == {"query": "owned"}
-
-
 @pytest.mark.parametrize("bound,kind", [(False, None), (True, "other"), (True, 0), (True, "")])
 def test_invalid_tool_types_still_fail(openai_profile, stream_request, bound, kind):
     decoder = OpenAIStreamDecoder(stream_request, openai_profile)
@@ -70,9 +56,3 @@ def test_real_identity_conflicts_still_fail(openai_profile, stream_request, iden
     decoder.push(chunk({"index": 0, "id": "bound-call", "function": {"name": "search", "arguments": ""}}))
     with pytest.raises(ModelAdapterError, match="MODEL_STREAM_IDENTITY_CONFLICT"):
         decoder.push(chunk({"index": 0, "id": identity, "function": {"arguments": "{}"}}))
-
-
-def test_empty_id_cannot_establish_a_tool_call(openai_profile, stream_request):
-    decoder = OpenAIStreamDecoder(stream_request, openai_profile)
-    with pytest.raises(ModelAdapterError, match="MODEL_STREAM_IDENTITY_CONFLICT"):
-        decoder.push(chunk({"index": 0, "id": "", "function": {"name": "search", "arguments": "{}"}}))

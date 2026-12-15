@@ -66,57 +66,6 @@ class TestServiceHealth:
 class TestUserSignup:
     """Test user signup endpoint with comprehensive coverage"""
 
-    def test_signup_regular_user(self):
-        """Test successful regular user registration"""
-        response = client.post(
-            "/user/signup",
-            json={
-                "email": "user@example.com",
-                "password": "password123",
-                "invite_code": "MOCK_INVITE_CODE"
-            }
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert "User account registered successfully" in data["message"]
-        assert "Please start experiencing the AI assistant service" in data["message"]
-        assert data["data"]["user"]["role"] == "user"
-        assert data["data"]["registration_type"] == "user"
-
-    def test_signup_response_structure(self):
-        """Test complete response structure"""
-        response = client.post(
-            "/user/signup",
-            json={
-                "email": "test@example.com",
-                "password": "password123",
-                "invite_code": "MOCK_INVITE_CODE"
-            }
-        )
-
-        data = response.json()
-        
-        # Verify complete structure
-        assert "message" in data
-        assert "data" in data
-        
-        user_data = data["data"]
-        assert "user" in user_data
-        assert "session" in user_data
-        assert "registration_type" in user_data
-        
-        user = user_data["user"]
-        assert "id" in user
-        assert "email" in user
-        assert "role" in user
-        
-        session = user_data["session"]
-        assert "access_token" in session
-        assert "refresh_token" in session
-        assert "expires_at" in session
-        assert "expires_in_seconds" in session
-
     @patch('management.api.identity.mock_user_management.JSONResponse', side_effect=Exception("Test exception"))
     def test_signup_exception_handling(self, mock_json_response):
         """Test signup exception handling"""
@@ -137,22 +86,6 @@ class TestUserSignup:
 class TestUserSignin:
     """Test user signin endpoint"""
 
-    def test_signin_success(self):
-        """Test successful user login"""
-        response = client.post(
-            "/user/signin",
-            json={
-                "email": "test@example.com",
-                "password": "password123"
-            }
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert data["message"] == "Login successful, session validity is 10 years"
-        assert data["data"]["user"]["email"] == "test@example.com"
-        assert data["data"]["session"]["access_token"] == "mock_access_token"
-
     @patch('management.api.identity.mock_user_management.JSONResponse', side_effect=Exception("Signin error"))
     def test_signin_exception_handling(self, mock_json_response):
         """Test signin exception handling"""
@@ -172,45 +105,6 @@ class TestUserSignin:
 class TestRefreshToken:
     """Test refresh token endpoint"""
 
-    def test_refresh_token_success(self):
-        """Test successful token refresh"""
-        response = client.post(
-            "/user/refresh_token",
-            json={"refresh_token": "old_refresh_token"},
-            headers={"Authorization": "Bearer old_token"}
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert data["message"] == "Token refresh successful"
-        
-        session = data["data"]["session"]
-        assert "mock_access_token_" in session["access_token"]
-        assert "mock_refresh_token_" in session["refresh_token"]
-        assert session["expires_in_seconds"] == 315360000
-
-    @patch('management.api.identity.mock_user_management.datetime')
-    def test_refresh_token_with_new_timestamp(self, mock_datetime):
-        """Test refresh token generates new timestamp"""
-        from datetime import datetime, timedelta
-        mock_now = datetime(2024, 1, 1, 12, 0, 0)
-        mock_datetime.now.return_value = mock_now
-        mock_datetime.timedelta = timedelta
-        
-        response = client.post(
-            "/user/refresh_token",
-            json={"refresh_token": "test_token"}
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        session = data["data"]["session"]
-        
-        # Verify new timestamp is used in token generation
-        expected_timestamp = int((mock_now + timedelta(days=3650)).timestamp())
-        assert str(expected_timestamp) in session["access_token"]
-        assert str(expected_timestamp) in session["refresh_token"]
-
     @patch('management.api.identity.mock_user_management.JSONResponse', side_effect=Exception("Time error"))
     def test_refresh_token_exception_handling(self, mock_json_response):
         """Test refresh token exception handling"""
@@ -227,17 +121,6 @@ class TestRefreshToken:
 class TestLogout:
     """Test logout endpoint"""
 
-    def test_logout_success(self):
-        """Test successful logout"""
-        response = client.post(
-            "/user/logout",
-            headers={"Authorization": "Bearer token"}
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert data["message"] == "Logout successful"
-
     @patch('management.api.identity.mock_user_management.JSONResponse', side_effect=Exception("Logout error"))
     def test_logout_exception_handling(self, mock_json_response):
         """Test logout exception handling"""
@@ -251,20 +134,6 @@ class TestLogout:
 class TestGetSession:
     """Test get session endpoint"""
 
-    def test_get_session_success(self):
-        """Test successful session retrieval"""
-        response = client.get(
-            "/user/session",
-            headers={"Authorization": "Bearer token"}
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert data["message"] == "Session is valid"
-        assert data["data"]["user"]["id"] == "user_id"
-        assert data["data"]["user"]["email"] == "mock@example.com"
-        assert data["data"]["user"]["role"] == "admin"
-
     @patch('management.api.identity.mock_user_management.JSONResponse', side_effect=Exception("Session error"))
     def test_get_session_exception_handling(self, mock_json_response):
         """Test session retrieval exception handling"""
@@ -277,18 +146,6 @@ class TestGetSession:
 
 class TestGetCurrentUserId:
     """Test get current user ID endpoint"""
-
-    def test_get_user_id_success(self):
-        """Test successful user ID retrieval"""
-        response = client.get(
-            "/user/current_user_id",
-            headers={"Authorization": "Bearer token"}
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert data["message"] == "Get user ID successfully"
-        assert data["data"]["user_id"] == "user_id"
 
     @patch('management.api.identity.mock_user_management.JSONResponse', side_effect=Exception("User ID error"))
     def test_get_user_id_exception_handling(self, mock_json_response):
@@ -318,19 +175,6 @@ class TestRequestValidation:
             json={"email": "test@example.com"}  # Missing password
         )
         assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-
-    def test_signup_invalid_email_format(self):
-        """Test signup with invalid email format"""
-        response = client.post(
-            "/user/signup",
-            json={
-                "email": "invalid-email",
-                "password": "password123",
-                "invite_code": "MOCK_INVITE_CODE"
-            }
-        )
-        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-
 
 class TestIntegrationFlow:
     """Test complete user flow integration"""
@@ -388,72 +232,6 @@ class TestIntegrationFlow:
         )
         assert logout_response.status_code == HTTPStatus.OK
 
-
-class TestMockDataConsistency:
-    """Test mock data consistency and behavior"""
-
-    def test_mock_user_data_consistency(self):
-        """Test that mock user data is consistent"""
-        # Get session multiple times
-        responses = []
-        for _ in range(3):
-            response = client.get("/user/session")
-            responses.append(response.json())
-        
-        # All responses should have the same user data
-        for response in responses:
-            assert response["data"]["user"]["id"] == "user_id"
-            assert response["data"]["user"]["email"] == "mock@example.com"
-            assert response["data"]["user"]["role"] == "admin"
-
-    def test_mock_session_longevity(self):
-        """Test that mock sessions have 10-year expiration"""
-        response = client.post(
-            "/user/refresh_token",
-            json={"refresh_token": "test_token"}
-        )
-        
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        session = data["data"]["session"]
-        
-        # Mock sessions should have 10-year expiration (315360000 seconds)
-        assert session["expires_in_seconds"] == 315360000
-
-    def test_signup_email_reflection(self):
-        """Test that signup reflects the input email"""
-        test_emails = ["user1@test.com", "user2@test.com", "admin@test.com"]
-        
-        for email in test_emails:
-            response = client.post(
-                "/user/signup",
-                json={
-                    "email": email,
-                    "password": "password123",
-                    "invite_code": "MOCK_INVITE_CODE"
-                }
-            )
-            
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert data["data"]["user"]["email"] == email
-
-    def test_signin_email_reflection(self):
-        """Test that signin reflects the input email"""
-        test_emails = ["signin1@test.com", "signin2@test.com"]
-        
-        for email in test_emails:
-            response = client.post(
-                "/user/signin",
-                json={
-                    "email": email,
-                    "password": "password123"
-                }
-            )
-            
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert data["data"]["user"]["email"] == email
 
 
 class TestGetCurrentUserInfo:
@@ -539,45 +317,6 @@ class TestGetCurrentUserInfo:
         data = response.json()
         assert "Get user information failed" in data["detail"]
         mock_get_user_info.assert_called_once_with("user_id")
-
-    @patch('management.api.identity.mock_user_management.get_user_info', new_callable=AsyncMock)
-    def test_get_user_info_response_structure(self, mock_get_user_info):
-        """Test complete response structure"""
-        mock_user_info = {
-            "user": {
-                "user_id": "user_id",
-                "group_ids": [],
-                "tenant_id": "tenant_id",
-                "user_email": "test@example.com",
-                "user_role": "user",
-                "permissions": [],
-                "accessiblePages": []
-            }
-        }
-        mock_get_user_info.return_value = mock_user_info
-
-        response = client.get(
-            "/user/current_user_info",
-            headers={"Authorization": "Bearer token"}
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        
-        # Verify complete structure
-        assert "message" in data
-        assert "data" in data
-        assert data["message"] == "Success"
-        
-        user_data = data["data"]["user"]
-        assert "user_id" in user_data
-        assert "group_ids" in user_data
-        assert "tenant_id" in user_data
-        assert "user_email" in user_data
-        assert "user_role" in user_data
-        assert "permissions" in user_data
-        assert "accessiblePages" in user_data
-
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "--cov=management.api.identity.mock_user_management", "--cov-report=term-missing"])

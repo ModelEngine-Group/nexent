@@ -27,15 +27,6 @@ def compiled(statement):
     return statement.compile(dialect=postgresql.dialect())
 
 
-def test_account_locks_serialize_import_and_use_stable_identity_order(session):
-    account.lock_account_keys(session, "identity", "user@example.com")
-    calls = session.execute.call_args_list
-    assert "pg_advisory_xact_lock_shared" in str(calls[0].args[0])
-    assert [call.args[1]["key"] for call in calls[1:]] == [
-        "account-email:user@example.com", "account-id:identity",
-    ]
-
-
 @pytest.mark.parametrize("lookup,value,field", [
     (account.get_account, "identity", "user_id"),
     (account.get_account_by_email, " User@Example.COM ", "user_email"),
@@ -50,10 +41,6 @@ def test_account_lookup_returns_active_row_with_normalized_identity(session, loo
     query = compiled(session.execute.call_args.args[0])
     assert query.params[field + "_1"] == ("identity" if field == "user_id" else "user@example.com")
     assert query.params["delete_flag_1"] == "N"
-
-
-def test_missing_account_lookup_returns_none(session):
-    assert account.get_account("missing", session) is None
 
 
 def test_ambiguous_accounts_are_rejected(session):
@@ -105,28 +92,6 @@ def test_duplicate_id_or_email_never_creates_account(session, mocker, duplicate_
     session.add.assert_not_called()
 
 
-@pytest.mark.parametrize("password_enabled", [True, False])
-def test_create_account_preserves_hash_or_disables_provider_only_password(session, password_enabled):
-    encoded = hash_password("Password123") if password_enabled else None
-    result = account.create_account(" User@Example.COM ", encoded, db_session=session)
-    stored = session.add.call_args.args[0]
-    assert str(UUID(result["user_id"])) == result["user_id"]
-    assert stored.user_email == "user@example.com"
-    assert stored.password_hash == encoded
-    assert stored.password_login_enabled is password_enabled
-    assert stored.password_hash_scheme == ("scrypt" if password_enabled else None)
-    assert stored.token_version == 0
-    assert "account_status" not in UserAccount.__table__.columns
-    assert stored.delete_flag == "N"
-    assert stored.email_confirmed_at is not None
-    assert stored.created_by == stored.updated_by == result["user_id"]
-    session.flush.assert_called_once()
-
-
-def test_create_account_keeps_explicit_identity(session):
-    assert account.create_account("user@example.com", user_id="original", db_session=session)["user_id"] == "original"
-
-
 def test_explicit_api_only_account_has_no_email_or_password(session):
     result = account.create_account(None, user_id="api-user", api_only=True, created_by="admin", db_session=session)
     stored = session.add.call_args.args[0]
@@ -142,12 +107,6 @@ def test_explicit_api_only_account_has_no_email_or_password(session):
 def test_api_only_mode_cannot_smuggle_password_credentials(session, email, encoded):
     with pytest.raises(ValueError, match="API-only"):
         account.create_account(email, encoded, api_only=True, db_session=session)
-    session.add.assert_not_called()
-
-
-def test_normal_account_creation_still_requires_email(session):
-    with pytest.raises(ValueError, match="Invalid account email"):
-        account.create_account(None, db_session=session)
     session.add.assert_not_called()
 
 

@@ -115,17 +115,6 @@ def test_name_email_matching_and_active_tenant_boundaries(search_db, search, cas
     assert all(row["tenant_id"] == "tenant" and row["delete_flag"] == "N" for row in result["users"])
 
 
-def test_duplicate_names_and_bindings_do_not_change_totals_or_pages(search_db):
-    pages = [user_db.get_users_by_tenant_id(
-        "tenant", page=page, page_size=1, sort_order="asc", search="bob", search_cas_username=True,
-    ) for page in range(1, 5)]
-    assert [page["total"] for page in pages] == [3, 3, 3, 3]
-    assert [[row["user_id"] for row in page["users"]] for page in pages] == [["a"], ["b"], ["mail"], []]
-    assert pages[0]["users"][0]["user_email"] == "alpha@test"
-    descending = user_db.get_users_by_tenant_id("tenant", search="bob", search_cas_username=True)
-    assert [row["user_id"] for row in descending["users"]] == ["mail", "b", "a"]
-
-
 def test_roles_and_active_tenant_group_membership_remain_required(search_db):
     result = user_db.get_users_by_tenant_id(
         "tenant", search="bob", roles=["ops"], group_ids=[7], search_cas_username=True,

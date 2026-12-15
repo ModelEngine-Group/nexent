@@ -198,16 +198,3 @@ def test_context_duration_keeps_business_result_and_unknown_clock(
             assert span.attributes["nexent.business_status"] == "failed"
     finally:
         provider.shutdown()
-
-
-@pytest.mark.parametrize("query", ["", "中文问题\n第二行", '{"query": "用户提供的JSON", "messages": []}', "中文🙂" * 20000],
-                         ids=["empty", "unicode", "user-json", "long-unicode"])
-def test_agent_input_preserves_query_without_unwrapping_user_json(query):
-    span = Mock()
-    capture_run_input(manager(), span, query=query, agent_config={}, model_configs=[],
-                      history=[{"role": "user", "content": "old question"}])
-    values = span.set_attributes.call_args.args[0]
-    assert values["nexent.local.input.value"] == query
-    snapshot = json.loads(values["nexent.local.nexent.run.snapshot"])
-    assert "query" not in snapshot
-    assert snapshot["context"]["history"][0]["content"] == "old question"

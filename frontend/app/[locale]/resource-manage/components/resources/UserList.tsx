@@ -32,6 +32,8 @@ import { useGroupTree } from "@/hooks/group/useGroupTree";
 import { buildDisplayNameMap } from "@/hooks/group/groupDisplay";
 import { groupNameRules, trimGroupName } from "@/hooks/group/groupNameRules";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
+import { useTablePageSize } from "@/hooks/useTablePageSize";
+import { PAGE_SIZE_OPTIONS } from "@/lib/pagination";
 import {
   updateUser,
   type User,
@@ -91,7 +93,7 @@ export default function UserList({
 
   // Pagination state
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useTablePageSize("resource-manage.users");
   const [keyword, setKeyword] = useState("");
   const [roleFilters, setRoleFilters] = useState<string[]>([]);
   const [groupFilters, setGroupFilters] = useState<number[]>([]);
@@ -671,6 +673,8 @@ export default function UserList({
           current: page,
           pageSize: pageSize,
           total,
+          showSizeChanger: true,
+          pageSizeOptions: PAGE_SIZE_OPTIONS,
           onChange: handlePageChange,
           style: { marginBlock: "8px 4px" },
         }}

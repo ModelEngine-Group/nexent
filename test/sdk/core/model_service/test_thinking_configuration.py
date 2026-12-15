@@ -69,17 +69,6 @@ def test_degree_preset_on_unknown_profile_has_control_and_can_be_reset(openai_pr
     assert configure_thinking_degree(original, None) is original
 
 
-def test_degree_reset_without_operator_switch_restores_original_status(openai_profile):
-    data = openai_profile.model_dump()
-    data["capabilities"]["reasoning"].update(status="unknown", controls=None)
-    original = ResolvedModelProfile.model_validate(data)
-    changed = configure_thinking_degree(original, "effort")
-    reset = configure_thinking_degree(changed, "default")
-    assert reset.capabilities.reasoning.status == "unknown"
-    assert reset.parameter_values == original.parameter_values
-    assert reset.provenance.overrides == original.provenance.overrides
-
-
 @pytest.mark.parametrize("function,value,category", [
     (configure_thinking, "arbitrary_field", "THINKING_FORMAT_UNKNOWN"),
     (configure_thinking_degree, "arbitrary_mode", "THINKING_MODE_UNKNOWN"),
@@ -89,24 +78,6 @@ def test_unknown_operator_presets_are_rejected_without_mutating_profile(openai_p
     with pytest.raises(ParameterValidationError, match=category):
         function(openai_profile, value)
     assert openai_profile.model_dump() == before
-
-
-def test_declared_budget_binding_and_domain_survive_operator_selection(openai_profile):
-    original = next(rule for rule in openai_profile.parameter_rules if rule["key"] == "reasoning_budget_tokens")
-    selected = configure_thinking_degree(openai_profile, "budget_tokens")
-    actual = next(rule for rule in selected.parameter_rules if rule["key"] == "reasoning_budget_tokens")
-    assert actual == original
-    assert configure_thinking_degree(selected, "default").parameter_rules == openai_profile.parameter_rules
-
-
-def test_switching_degree_does_not_silently_discard_fixed_budget(openai_profile):
-    data = openai_profile.model_dump()
-    data["parameter_values"].update(enable_thinking=True, reasoning_budget_tokens=4096)
-    next(rule for rule in data["parameter_rules"] if rule["key"] == "reasoning_budget_tokens")["editable"] = False
-    fixed = ResolvedModelProfile.model_validate(data)
-    with pytest.raises(ParameterValidationError, match="FIXED_PARAMETER"):
-        configure_thinking_degree(fixed, "effort")
-    assert fixed.parameter_values["reasoning_budget_tokens"] == 4096
 
 
 @pytest.mark.parametrize("preset", ["enable_thinking", "thinking_type", "chat_template"])

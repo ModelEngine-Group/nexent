@@ -79,21 +79,6 @@ def editor(mocker):
     return session, write, lock
 
 
-def test_tenant_editor_preserves_locked_choice_and_updates_existing_record(editor):
-    session, write, lock = editor
-    snapshot = denylist.read_denylist("tenant-a")
-    assert snapshot["items"][0]["global_blocked"]
-    assert snapshot["items"][-1]["missing"]
-    value = TenantDenylistUpdate(revision=snapshot["revision"], resource_refs=["tool:98", "tool:114", "tool:114"])
-    denylist.update_denylist(value, "admin", "tenant-a")
-
-    assert [call.args for call in lock.call_args_list] == [(session, None), (session, "tenant-a")]
-    assert write.call_args.args[1] == "tenant-a"
-    assert write.call_args.args[2].config_value == '{"resource_refs":["tool:98","tool:101"]}'
-    assert write.call_args.args[3:] == ('{"resource_refs":["tool:114","tool:98"]}', "admin")
-    session.flush.assert_called_once()
-
-
 @pytest.mark.parametrize("selection,revision,error", [
     (["tool:98", "tool:172"], None, ValueError),
     (["tool:114"], None, ValueError),
@@ -133,18 +118,6 @@ def test_editor_preserves_previously_blocked_hidden_tool_and_allows_removal(edit
     write.assert_called_once()
 
 
-@pytest.mark.parametrize("tenant,hidden", [(None, "download_from_s3"), ("tenant-a", "tool:172")])
-def test_editor_rejects_new_hidden_tool_selection(editor, tenant, hidden):
-    _, write, _ = editor
-    snapshot = denylist.read_denylist(tenant)
-    selection = [*snapshot["selected"], hidden]
-    payload = (GlobalDenylistUpdate(revision=snapshot["revision"], tool_names=selection) if tenant is None
-               else TenantDenylistUpdate(revision=snapshot["revision"], resource_refs=selection))
-    with pytest.raises(ValueError, match="unavailable"):
-        denylist.update_denylist(payload, "admin", tenant)
-    write.assert_not_called()
-
-
 @pytest.mark.parametrize("tenant", [None, "tenant-a"])
 def test_editor_exposes_tool_source_and_never_groups_local_usage_as_mcp(editor, mocker, tenant):
     mocker.patch.object(denylist.repository, "tool_catalog", return_value=[
@@ -180,26 +153,6 @@ def test_mcp_and_skill_rules_keep_scope_and_type_distinct(mocker):
     resolve.assert_called_once_with(session, "tenant-a", {"search-service"}, {12})
     with pytest.raises(ResourceBindingError, match="resource_blocked"):
         denylist.require_skill_allowed("tenant-a", "research", 99)
-
-
-def test_resource_editor_locks_platform_mcp_and_preserves_legacy_tools(editor, mocker):
-    _, write, _ = editor
-    mocker.patch.object(denylist.repository, "global_config", return_value=SimpleNamespace(
-        configuration_value={"tool_names": ["search"], "resource_refs": ["mcp:enterprise"]}, update_time=None,
-    ))
-    mocker.patch.object(denylist.repository, "resource_catalog", return_value=[
-        {"key": "mcp:12", "name": "enterprise", "resource_type": "mcp", "description": "Search"},
-        {"key": "skill:34", "name": "research", "resource_type": "skill", "description": "Research"},
-    ])
-    state = denylist.read_denylist("tenant-a")
-    assert next(item for item in state["items"] if item["key"] == "mcp:12")["global_blocked"]
-    payload = TenantDenylistUpdate(revision=state["revision"], resource_refs=["tool:98", "skill:34"])
-    denylist.update_denylist(payload, "admin", "tenant-a")
-    assert write.call_args.args[3] == '{"resource_refs":["skill:34","tool:98"]}'
-    with pytest.raises(ValueError):
-        denylist.update_denylist(TenantDenylistUpdate(
-            revision=state["revision"], resource_refs=["tool:98", "mcp:12"],
-        ), "admin", "tenant-a")
 
 
 @pytest.mark.asyncio

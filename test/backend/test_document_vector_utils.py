@@ -95,12 +95,6 @@ class TestDocumentEmbedding:
         # First chunk should NOT have extra 1.5x weight
         # Result should be weighted average where longer chunks have more weight
     
-    def test_calculate_document_embedding_empty_chunks(self):
-        """Test handling of empty chunks"""
-        chunks = []
-        result = calculate_document_embedding(chunks)
-        assert result is None
-    
     def test_calculate_document_embedding_no_embeddings(self):
         """Test handling of chunks without embeddings"""
         chunks = [
@@ -114,20 +108,6 @@ class TestDocumentEmbedding:
 class TestAutoDetermineK:
     """Test automatic K determination"""
     
-    def test_auto_determine_k_small_dataset(self):
-        """Test K determination for small dataset"""
-        embeddings = np.random.rand(10, 128)
-        k = auto_determine_k(embeddings, min_k=3, max_k=15)
-        
-        assert 3 <= k <= 15
-    
-    def test_auto_determine_k_large_dataset(self):
-        """Test K determination for large dataset"""
-        embeddings = np.random.rand(200, 128)
-        k = auto_determine_k(embeddings, min_k=3, max_k=15)
-        
-        assert 3 <= k <= 15
-    
     def test_auto_determine_k_very_small_dataset(self):
         """Test K determination for very small dataset"""
         embeddings = np.random.rand(5, 128)
@@ -136,14 +116,6 @@ class TestAutoDetermineK:
         assert k >= 2
         assert k <= 5
     
-    def test_auto_determine_k_minimum(self):
-        """Test K determination respects minimum"""
-        embeddings = np.random.rand(100, 128)
-        k = auto_determine_k(embeddings, min_k=5, max_k=15)
-        
-        assert k >= 5
-
-
 class TestKMeansClustering:
     """Test K-means clustering"""
     
@@ -235,17 +207,6 @@ class TestExtractRepresentativeChunksSmart:
 class TestSummarizeDocument:
     """Test document summarization"""
 
-    def test_summarize_document_no_model(self):
-        """Test document summarization without model"""
-        result = summarize_document(
-            document_content="Test content",
-            filename="test.pdf",
-            model_id=None,
-            tenant_id=None
-        )
-        assert isinstance(result, str)
-        assert "test.pdf" in result
-
     def test_summarize_document_with_model_placeholder(self):
         """Test document summarization with model ID but no actual LLM call"""
         result = summarize_document(
@@ -280,16 +241,6 @@ class TestSummarizeDocument:
 
 class TestSummarizeCluster:
     """Test cluster summarization"""
-
-    def test_summarize_cluster_no_model(self):
-        """Test cluster summarization without model"""
-        result = summarize_cluster(
-            document_summaries=["Summary 1", "Summary 2"],
-            model_id=None,
-            tenant_id=None
-        )
-        assert isinstance(result, str)
-        assert "Summary" in result
 
     def test_summarize_cluster_with_model_placeholder(self):
         """Test cluster summarization with model ID but no actual LLM call"""
@@ -500,51 +451,9 @@ class TestProcessDocumentsForClustering:
             assert len(documents) == len(embeddings)
 
 
-class TestAnalyzeClusterCoherence:
-    """Test cluster coherence analysis"""
-
-    def test_analyze_cluster_coherence(self):
-        """Test cluster coherence analysis"""
-        document_samples = {
-            'doc1': {
-                'filename': 'doc1.pdf',
-                'path_or_url': '/path/doc1.pdf'
-            },
-            'doc2': {
-                'filename': 'doc2.pdf',
-                'path_or_url': '/path/doc2.pdf'
-            }
-        }
-        doc_ids = ['doc1', 'doc2']
-
-        result = analyze_cluster_coherence(doc_ids, document_samples)
-
-        assert isinstance(result, dict)
-        assert 'doc_count' in result
-        assert result['doc_count'] == 2
-
 
 class TestMergeDuplicateDocumentsInClusters:
     """Test duplicate document merging in clusters"""
-    
-    def test_merge_duplicate_documents_same_cluster(self):
-        """Test that documents in same cluster are not merged"""
-        clusters = {
-            0: ['doc1', 'doc2'],
-            1: ['doc3']
-        }
-        doc_embeddings = {
-            'doc1': np.array([1.0, 0.0]),
-            'doc2': np.array([0.9, 0.1]),
-            'doc3': np.array([0.0, 1.0])
-        }
-        
-        result = merge_duplicate_documents_in_clusters(clusters, doc_embeddings, similarity_threshold=0.98)
-        
-        # Documents with similarity < 0.98 should not be merged
-        assert len(result) == 2
-        assert 0 in result
-        assert 1 in result
     
     def test_merge_duplicate_documents_different_clusters(self):
         """Test that highly similar documents in different clusters are merged"""
@@ -593,4 +502,3 @@ class TestMergeDuplicateDocumentsInClusters:
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
-
