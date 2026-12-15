@@ -213,7 +213,8 @@ def test_external_wrapper_dispatches_without_allocating_parent_kernel(policy_fac
 
 
 @pytest.mark.parametrize("invalid", [
-    None, "rebound_worker", "rebound_tool", "shadow", "extra", "fake", "source", "nested", "reserved",
+    None, "rebound_worker", "rebound_tool", "shadow_worker", "shadow_scheduler",
+    "extra", "fake", "source", "nested", "reserved",
 ])
 def test_parallel_delegation_only_uses_bound_workers_and_official_executor(policy_factory, mocker, invalid):
     e = policy_factory
@@ -236,8 +237,9 @@ def test_parallel_delegation_only_uses_bound_workers_and_official_executor(polic
         bound["left"] = Mock()
     elif invalid == "rebound_tool":
         bound[scheduler.name] = ParallelExecutorTool()
-    elif invalid == "shadow":
-        executor.send_variables({"left": Mock()})
+    elif invalid in ("shadow_worker", "shadow_scheduler"):
+        name = "left" if invalid == "shadow_worker" else scheduler.name
+        executor.send_variables({name: Mock()})
     executor.send_tools(bound)
     code = 'results = parallel_executor(tasks=[(left, {"task": "A"}), (right, {"task": "B"})])'
     if invalid == "nested":

@@ -173,10 +173,12 @@ def test_root_and_child_keep_independent_executors_with_shared_session_container
     assert len({id(call.args[0]) for call in e.cleanup.call_args_list}) == count
 
 
-def test_failed_workspace_activation_releases_only_the_new_kernel(factory_execution):
+@pytest.mark.parametrize("cleanup_error", [None, RuntimeError("secondary cleanup error")])
+def test_failed_workspace_activation_releases_only_the_new_kernel(factory_execution, cleanup_error):
     e = factory_execution
     tree = {}
     e.factory.agent = e.factory.create_single_agent(e.config, _sandbox_tree_context=tree)
+    e.cleanup.side_effect = cleanup_error
     e.initialize.side_effect = RuntimeError("workspace failed")
     with pytest.raises(RuntimeError, match="workspace failed"):
         e.factory.agent.python_executor('import math')

@@ -520,3 +520,68 @@ def test_resource_access_resolver_reads_parallel_access_lazily(adapter, mocker):
     # property re-evaluates and the resolver must observe the new value.
     lazy_tool.parallel_access = ResourceAccess("remote", "fixture", write=False)
     assert resolver({}) == (ResourceAccess("remote", "fixture", write=False),)
+
+
+@pytest.mark.parametrize("workspace_already_staged", [False, True])
+def test_python_activation_prepares_workspace_once_before_reuse(adapter, mocker, workspace_already_staged):
+    from nexent.core.agents.sandbox import execution as sandbox
+
+    config = sandbox.SandboxConfig(level=sandbox.SandboxLevel.DOCKER)
+    executor = SimpleNamespace(_nexent_backend="docker", container=SimpleNamespace(id="shared"))
+    build = mocker.patch.object(sandbox, "build_python_executor", return_value=executor)
+    resources = adapter.resources
+    resources.workspace_path = "/run/work"
+    resources._sandbox_containers = Mock(return_value=[executor.container] if workspace_already_staged else [])
+    resources._push_file_workspace_to_sandbox = Mock()
+    resources._initialize_sandbox_workspaces = Mock()
+    assert adapter._allocate_python_executor(config) is executor
+    assert adapter._allocate_python_executor(config) is executor
+    build.assert_called_once()
+    if workspace_already_staged:
+        resources._push_file_workspace_to_sandbox.assert_not_called()
+    else:
+        resources._push_file_workspace_to_sandbox.assert_called_once_with(containers=[executor.container])
+    resources._initialize_sandbox_workspaces.assert_called_once_with(executors=[executor])
+    assert resources._sandbox_executors == [executor]
+
+
+def test_cancellation_during_workspace_setup_releases_unpublished_kernel(adapter, mocker):
+    from nexent.core.agents.sandbox import execution as sandbox
+
+    config = sandbox.SandboxConfig(level=sandbox.SandboxLevel.KUBERNETES, scope=sandbox.SandboxScope.SYSTEM)
+    executor = SimpleNamespace(_nexent_backend="kubernetes")
+    build = mocker.patch.object(sandbox, "build_python_executor", return_value=executor)
+    release = mocker.patch.object(sandbox, "release_python_executor")
+    resources = adapter.resources
+    resources.workspace_path = "/run/work"
+    resources._initialize_sandbox_workspaces = Mock(side_effect=lambda **kwargs: adapter.scope.cancel())
+    with pytest.raises(RunTerminated, match="cancelled"):
+        adapter._allocate_python_executor(config)
+    release.assert_called_once_with(executor, ANY)
+    assert resources.agent.python_executor is None and not resources._sandbox_executors
+    with pytest.raises(RunTerminated, match="cancelled"):
+        adapter._allocate_python_executor(config)
+    build.assert_called_once()
+
+
+def test_cancelled_python_tool_stops_before_allocating_a_kernel(adapter, mocker):
+    registration = capture_registration(adapter, mocker)
+    acquire = mocker.patch.object(adapter, "_allocate_python_executor")
+    adapter._bind_text_executor()
+    execute = registration.call_args.args[1]
+    adapter.scope.cancel()
+    with pytest.raises(RunTerminated, match="cancelled"):
+        execute("print(42)")
+    acquire.assert_not_called()
+
+
+def test_execution_facts_keep_plain_requests_and_non_tool_messages_intact(adapter):
+    note = "measured execution"
+    assert adapter._with_execution_notes("order", note) == [
+        {"role": "system", "content": note}, {"role": "user", "content": "order"},
+    ]
+    adapter._sandbox_execution = Mock()
+    adapter._sandbox_execution.call_notes.return_value = {"call": "measured"}
+    messages = [{"role": "user", "content": "order", "tool_call_id": "call"},
+                {"role": "tool", "content": [{"type": "text", "text": "result"}], "tool_call_id": "call"}]
+    assert adapter._with_execution_notes(messages, note)[1:] == messages

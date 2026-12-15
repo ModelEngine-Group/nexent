@@ -364,14 +364,22 @@ def test_smolagents_ordered_delegation_keeps_final_and_wrong_target_blocked(task
     assert not policy.pending
 
 
-def test_nested_file_handoff_allows_one_preparation_but_still_requires_the_named_child():
+@pytest.mark.parametrize("prepare", [
+    'with open("purchase.csv", "w") as f:\n    f.write("pen,100,3")',
+    'Path("purchase.csv").write_text("pen,100,3")',
+    'table.to_csv("purchase.csv")',
+])
+def test_nested_file_handoff_allows_one_preparation_but_still_requires_the_named_child(prepare):
     task = "将金额核算交给 writer 完成"
-    prepare = 'with open("purchase.csv", "w") as f:\n    f.write("pen,100,3")'
     root = SmolagentsDelegation(task, [worker()])
     with pytest.raises(DelegationError):
         root.validate_code(prepare)
     nested = SmolagentsDelegation(task, [worker(), worker("other")], managed_workspace=True)
-    for action in ("print(42)", "final_answer('done')", "other(task='wrong')", prepare + "\nwriter(task='mixed')"):
+    assert "Delegate to writer" in nested.instruction
+    for action in (
+        "print(42)", 'open("source.csv", "r")', "final_answer('done')",
+        "other(task='wrong')", prepare + "\nwriter(task='mixed')",
+    ):
         with pytest.raises(DelegationError):
             nested.validate_code(action)
     assert nested.validate_code(prepare)

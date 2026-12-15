@@ -51,6 +51,7 @@ def test_rejects_unsafe_or_unsupported_complete_actions(code):
 
 @pytest.mark.parametrize("code", [
     'print(knowledge_base_search(query="first"))',
+    'for query in ["first"]:\n    knowledge_base_search(query=query)',
     'for query in ["first", "second"]:\n    print(query)\n    print(knowledge_base_search(query=query))',
     'for query in ("first", "second"):\n    result = knowledge_base_search(query=query)\n    print(result)',
 ])
@@ -69,6 +70,7 @@ def test_admits_bounded_official_knowledge_search_batches(code):
     'for query in ["first"]:\n    for nested in ["second"]:\n        print(knowledge_base_search(nested))',
     'for query in ["first"]:\n    print(knowledge_base_search(query))\nelse:\n    print("finished")',
     'for knowledge_base_search in ["first"]:\n    print(knowledge_base_search("query"))',
+    'for query in ["first"]:\n    print = knowledge_base_search(query=query)',
 ])
 def test_rejects_knowledge_batches_with_general_python_or_other_tools(code):
     assert not is_simple_whitelisted_action(

@@ -74,6 +74,7 @@ def test_only_bound_internal_delegation_stays_cold(action):
     ('list_assistant(task="write")', True),
     ('list_assistant(task="write")\nimport os', False),
     ('list_assistant(task="write", arbitrary=True)', False),
+    ('list_assistant(description="write")', False),
     ('list_assistant(task=open("x"))', False),
 ])
 def test_delegation_rejects_rebinding_and_mixed_code_before_dispatch(action, rebind):

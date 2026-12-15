@@ -905,7 +905,9 @@ class TestSandboxSkillScriptRunner:
             network_enabled=True,
         )
 
+        check = MagicMock()
         result = runner(
+            check_cancelled=check,
             manager=MagicMock(),
             skill_name="docx",
             script_path="outputs/build.js",
@@ -915,6 +917,7 @@ class TestSandboxSkillScriptRunner:
             source="workspace",
         )
 
+        assert check.call_count == 2
         assert result == "built\n"
         command = container.exec_run.call_args_list[-1].args[0]
         assert command[:4] == ["timeout", "--signal=KILL", "45", "node"]
@@ -5492,6 +5495,20 @@ class TestTargetedSandboxCoverage:
             pool._build_system_docker_executor(
                 SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM), MagicMock(), {}
             )
+
+    @pytest.mark.parametrize("cleanup_error", [None, RuntimeError("secondary cleanup failure")])
+    def test_bridge_setup_error_releases_session_kernel_and_preserves_cause(self, mocker, cleanup_error):
+        pool = SandboxPoolManager.get_instance()
+        config = SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SESSION)
+        executor = SimpleNamespace(cleanup=MagicMock(side_effect=cleanup_error))
+        mocker.patch.object(sandbox_module, "_is_containerized_runtime", return_value=True)
+        mocker.patch.object(pool, "_build_session_docker_executor", return_value=executor)
+        failure = RuntimeError("host bridge setup failed")
+        mocker.patch.object(sandbox_module, "_install_host_tool_bridge", side_effect=failure)
+        with pytest.raises(RuntimeError) as exc:
+            pool._build_docker_executor(config, MagicMock(), host_tools_exist=True)
+        assert exc.value is failure
+        executor.cleanup.assert_called_once_with()
 
     def test_docker_network_failure_and_host_bridge_installation(self, monkeypatch):
         pool = SandboxPoolManager.get_instance()
