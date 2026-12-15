@@ -254,8 +254,6 @@ class NexentAgent(AgentResources):
                 ))
                 for tool in worker_agents_list:
                     worker_tools.setdefault(tool.name, tool)
-                # Capture trusted internal wrappers before adding external A2A agents.
-                delegates = {agent.name: agent for agent in worker_agents_list}
             except Exception as e:
                 raise ValueError(f"Error in creating worker agent: {e}")
 
@@ -548,6 +546,7 @@ class NexentAgent(AgentResources):
                         if self.tool_fastpath_allowed_tools is None
                         else self.tool_fastpath_allowed_tools
                     )
+                    from nexent.core.tools.parallel_executor import ParallelExecutorTool
                     from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
 
                     allowed_tools = official_fastpath_tools(tool_configs, tool_list, allowed_classes)
@@ -570,7 +569,12 @@ class NexentAgent(AgentResources):
                         create_executor=create_executor,
                         release_executor=release_executor,
                         allowed_tools=allowed_tools,
-                        delegates=delegates,
+                        delegates={worker.name: worker for worker in worker_agents_list},
+                        parallel_executor=next((
+                            tool for config, tool in zip(tool_configs, tool_list, strict=True)
+                            if config.source in {"local", "builtin"} and config.class_name == "ParallelExecutorTool"
+                            and type(tool) is ParallelExecutorTool and tool.name == "parallel_executor"
+                        ), None),
                         stop_event=self.stop_event,
                     )
                     self._tool_fastpath_executors.append(python_executor)

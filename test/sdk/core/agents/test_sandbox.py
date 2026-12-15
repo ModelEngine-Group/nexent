@@ -4681,7 +4681,11 @@ class TestReleaseImmedateWithSharedContainer:
 class TestBuildDockerExecutorNetworkModes:
     """Test Docker network mode configurations."""
 
-    def test_host_runtime_uses_concrete_bridge_gateway_for_host_tools(self, monkeypatch):
+    @pytest.mark.parametrize("host_tools_exist", [True, False])
+    @pytest.mark.parametrize("drive", ["", "C:"])
+    def test_session_callback_mapping_for_current_or_later_workers(self, monkeypatch, host_tools_exist, drive):
+        monkeypatch.setattr(sandbox_module, "Path", MagicMock())
+        sandbox_module.Path.return_value.resolve.return_value.drive = drive
         pool = SandboxPoolManager.get_instance()
         executor = SimpleNamespace(__call__=MagicMock(return_value="ok"))
         captured = {}
@@ -4713,13 +4717,15 @@ class TestBuildDockerExecutorNetworkModes:
         result = pool._build_docker_executor(
             SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SESSION),
             MagicMock(),
-            host_tools_exist=True,
+            host_tools_exist=host_tools_exist,
         )
 
         assert result is executor
-        assert captured["extra_hosts"] == {
-            "host.docker.internal": "172.18.0.1"
-        }
+        if drive:
+            assert "extra_hosts" not in captured
+            bridge_network.reload.assert_not_called()
+        else:
+            assert captured["extra_hosts"] == {"host.docker.internal": "172.18.0.1"}
 
     def test_containerized_runtime_omits_unneeded_host_gateway_mapping(self, monkeypatch):
         pool = SandboxPoolManager.get_instance()

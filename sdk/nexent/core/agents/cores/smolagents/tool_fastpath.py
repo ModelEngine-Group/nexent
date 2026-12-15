@@ -14,7 +14,7 @@ from typing import Any
 from smolagents.default_tools import FinalAnswerTool
 from smolagents.local_python_executor import LocalPythonExecutor
 
-from nexent.core.agents.output.python_actions import is_delegation_action
+from nexent.core.agents.output.python_actions import is_delegation_action, parallel_delegation_targets
 from nexent.core.agents.sandbox.execution_policy import (
     OFFICIAL_FASTPATH_TOOL_CLASSES as OFFICIAL_FASTPATH_TOOL_CLASSES,
 )
@@ -61,6 +61,7 @@ def is_simple_whitelisted_action(
     imports: Mapping[str, str] | None = None,
     *, knowledge_search_names: frozenset[str] = frozenset(),
     delegate_names: frozenset[str] = frozenset(),
+    parallel_delegation: bool = False,
 ) -> bool:
     """Admit a complete positive grammar before executing any part of an action."""
     if not isinstance(code, str) or len(code.encode("utf-8")) > 65536:
@@ -73,13 +74,25 @@ def is_simple_whitelisted_action(
         return False
     knowledge_search_names = knowledge_search_names & allowed_tool_names
     delegate_names = delegate_names & allowed_tool_names
+    reserved = allowed_tool_names | {"print", "final_answer"} | _INTERNAL_VARIABLES
+    if parallel_delegation and any(
+        isinstance(node, ast.Name) and node.id == "parallel_executor" for node in ast.walk(tree)
+    ):
+        # Only one literal batch of bound collaborators is eligible. Local variables
+        # can shadow tools when the interpreter resolves the tuple's first element.
+        if "parallel_executor" in variables or "print" in variables:
+            return False
+        if any(isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+               and (node.id in reserved or node.id.startswith("__") or node.id in (imports or {}))
+               for node in ast.walk(tree)):
+            return False
+        return bool(parallel_delegation_targets(code, delegate_names - variables.keys()))
     if delegate_names and any(
         isinstance(node, ast.Name) and node.id in delegate_names for node in ast.walk(tree)
     ) and not is_delegation_action(code, delegate_names):
         return False
     available = set(variables) - _INTERNAL_VARIABLES
     assigned: set[str] = set()
-    reserved = allowed_tool_names | {"print", "final_answer"} | _INTERNAL_VARIABLES
     bindings = {
         name: target for name, target in (imports or {}).items()
         if _json_import_target(variables.get(name)) == target
@@ -247,12 +260,14 @@ class DeferredToolExecutor:
         allowed_tools: Mapping[str, Any],
         stop_event: threading.Event | None = None,
         *, delegates: Mapping[str, Any] | None = None,
+        parallel_executor: Any = None,
     ) -> None:
         self.local = LocalPythonExecutor(additional_authorized_imports=["json"])
         self.remote: Any = None
         self._create_executor = create_executor
         self._release_executor = release_executor
         self._allowed_tools = dict(allowed_tools)
+        self._parallel_executor = parallel_executor
         self._delegate_names = frozenset(delegates or {})
         self._allowed_tools.update(delegates or {})
         self.knowledge_search_names = frozenset(
@@ -294,6 +309,8 @@ class DeferredToolExecutor:
                 name: tool for name, tool in tools.items()
                 if self._allowed_tools.get(name) is tool
             }
+            if self._parallel_executor is not None and tools.get("parallel_executor") is self._parallel_executor:
+                admitted["parallel_executor"] = self._parallel_executor
             final_answer = tools.get("final_answer")
             if type(final_answer) is FinalAnswerTool:
                 admitted["final_answer"] = final_answer
@@ -351,6 +368,10 @@ class DeferredToolExecutor:
                     code, allowed, self.local.state, self._active_imports(),
                     knowledge_search_names=self.knowledge_search_names,
                     delegate_names=self._delegate_names,
+                    parallel_delegation=(
+                        self._parallel_executor is not None
+                        and self._tools.get("parallel_executor") is self._parallel_executor
+                    ),
                 )
                 if admitted and any(
                     isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "final_answer"

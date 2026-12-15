@@ -7,12 +7,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
+from nexent.core.agents.contracts.config import AgentConfig, ExternalA2AAgentConfig, ToolConfig
 from nexent.core.agents.cores.smolagents import agent as agent_module
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
 from nexent.core.agents.cores.smolagents.tool_fastpath import DeferredToolExecutor
 from nexent.core.agents.sandbox import execution as sandbox
 from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
+from nexent.core.tools.parallel_executor import ParallelExecutorTool
 from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
 from nexent.core.utils.observer import MessageObserver
 
@@ -180,3 +181,78 @@ def test_disabled_fastpath_keeps_filtered_eager_factory_behavior(policy_factory)
     assert e.core.call_args.kwargs["tools"] == [e.read]
     e.build.assert_called_once()
     e.build.return_value.assert_called_once_with('[0, None]')
+
+
+@pytest.mark.parametrize("require_isolation", [False, True])
+def test_external_wrapper_dispatches_without_allocating_parent_kernel(policy_factory, mocker, require_isolation):
+    from smolagents.local_python_executor import InterpreterError
+
+    e = policy_factory
+    e.config.tools = []
+    e.config.external_a2a_agents = [ExternalA2AAgentConfig(
+        agent_id="external", name="external_agent", url="https://agent.invalid", transport_type="http-polling",
+    )]
+    proxy = mocker.patch("nexent.core.agents.resources.a2a.ExternalA2AAgentProxy")
+    proxy.return_value.sync_call.return_value = "invoice"
+    e.factory.core_run_info = SimpleNamespace(require_remote_isolation=require_isolation)
+    e.build.side_effect = AssertionError("A2A dispatch must not require a local kernel")
+    agent = e.factory.create_single_agent(e.config)
+    worker, = agent.managed_agents
+    executor = agent.python_executor
+    executor.send_tools({worker.name: worker})
+    action = f'result = {worker.name}(task="get invoice")'
+    if require_isolation:
+        with pytest.raises(InterpreterError, match="isolation cannot be verified"):
+            executor(action)
+        proxy.assert_not_called()
+    else:
+        executor(action)
+        assert executor.state["result"] == "invoice"
+        proxy.return_value.sync_call.assert_called_once()
+    e.build.assert_not_called()
+
+
+@pytest.mark.parametrize("invalid", [
+    None, "rebound_worker", "rebound_tool", "shadow", "extra", "fake", "source", "nested", "reserved",
+])
+def test_parallel_delegation_only_uses_bound_workers_and_official_executor(policy_factory, mocker, invalid):
+    e = policy_factory
+    e.config.worker_agents = [
+        AgentConfig(name=name, description=name, model_name="fixture", tools=[]) for name in ("left", "right")
+    ]
+    workers = {name: Mock(return_value=name.upper()) for name in ("left", "right")}
+    for name, worker in workers.items():
+        worker.name = name
+    mocker.patch.object(e.factory, "_create_subagent_definition", side_effect=list(workers.values()))
+    scheduler = ParallelExecutorTool() if invalid != "fake" else Mock()
+    scheduler.name = "parallel_executor"
+    e.config.tools = [ToolConfig(name=scheduler.name, class_name="ParallelExecutorTool",
+                                 source="mcp" if invalid == "source" else "builtin")]
+    e.tools[scheduler.name] = scheduler
+    e.build.side_effect = RuntimeError("sandbox unavailable")
+    executor = e.factory.create_single_agent(e.config).python_executor
+    bound = {**workers, scheduler.name: scheduler}
+    if invalid == "rebound_worker":
+        bound["left"] = Mock()
+    elif invalid == "rebound_tool":
+        bound[scheduler.name] = ParallelExecutorTool()
+    elif invalid == "shadow":
+        executor.send_variables({"left": Mock()})
+    executor.send_tools(bound)
+    code = 'results = parallel_executor(tasks=[(left, {"task": "A"}), (right, {"task": "B"})])'
+    if invalid == "nested":
+        code = code.replace('"A"', 'left(task="nested")')
+    if invalid == "reserved":
+        code = code.replace("results =", "__hidden =")
+    if invalid:
+        with pytest.raises(RuntimeError, match="sandbox unavailable"):
+            executor(code + ("\nprint(1 + 1)" if invalid == "extra" else ""))
+        for worker in workers.values():
+            worker.assert_not_called()
+        e.build.assert_called_once()
+    else:
+        executor(code + "\nprint(results)")
+        workers["left"].assert_called_once_with(task="A")
+        workers["right"].assert_called_once_with(task="B")
+        assert executor.state["results"] == ["LEFT", "RIGHT"]
+        e.build.assert_not_called()
