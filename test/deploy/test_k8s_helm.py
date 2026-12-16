@@ -444,9 +444,12 @@ def test_compose_sql_is_migrated_independently_of_management(filename: str) -> N
     ("https://management.example.internal:5010", "https://management.example.internal:5010"),
 ])
 def test_runtime_callback_uses_helm_service_or_explicit_override(chart_dirs, configured, expected):
-    import base64
+    from dotenv import dotenv_values
 
     args = [*_application_dynamic_args(), "--set", "global.sandboxProvider=docker"]
+    if configured is None:
+        example = dotenv_values(PROJECT_ROOT / "deploy/env/.env.example", interpolate=False)
+        configured = example.get("MANAGEMENT_AGENTOS_URL")
     if configured is not None:
         encoded = base64.b64encode(configured.encode()).decode()
         args.extend(["--set-string", f"nexent-common.envFiles.rootData.MANAGEMENT_AGENTOS_URL={encoded}"])

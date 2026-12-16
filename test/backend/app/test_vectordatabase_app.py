@@ -115,7 +115,7 @@ RedisService = MagicMock()
 
 # Import routes and services
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, DuplicateError
+from contracts.errors.exceptions import AppException, DuplicateError, RuntimeServiceTimeoutError
 from contracts.knowledge import VectorDatabaseType
 from management.api.knowledge_base.vectordatabase import create_new_index, router
 from nexent.vector_database.elasticsearch_core import ElasticSearchCore
@@ -1353,18 +1353,22 @@ def test_knowledge_health_hides_unexpected_provider_errors():
 
 
 @pytest.mark.asyncio
-async def test_reported_health_deadline_keeps_application_envelope_without_error_log(caplog):
+@pytest.mark.parametrize("error, message", [
+    (DeadlineExceeded(), "Storage operation deadline exceeded"),
+    (RuntimeServiceTimeoutError("private runtime endpoint"), "Knowledge health check timed out"),
+])
+async def test_reported_health_deadline_keeps_application_envelope_without_error_log(caplog, error, message):
     from backend.http.server.exception_handlers import register_exception_handlers
 
     proof_app = FastAPI()
     proof_app.include_router(router)
     register_exception_handlers(proof_app)
     with patch('management.api.knowledge_base.vectordatabase.check_knowledge_health', new_callable=AsyncMock) as check:
-        check.side_effect = DeadlineExceeded()
+        check.side_effect = error
         with TestClient(proof_app) as proof_client:
             response = proof_client.get('/indices/health')
     assert response.status_code == 500
-    assert response.json() == {'message': 'Storage operation deadline exceeded'}
+    assert response.json() == {'message': message}
     assert not [record for record in caplog.records if record.levelname == 'ERROR']
 
 

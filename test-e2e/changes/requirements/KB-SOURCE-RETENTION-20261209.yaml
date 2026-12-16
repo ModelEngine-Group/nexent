@@ -22,7 +22,8 @@ change:
       - test/backend/app/test_vectordatabase_app.py::test_update_index_source_retention
       - test/backend/database/test_knowledge_db.py::test_update_knowledge_record_updates_all_fields
       - test/backend/services/test_vectordatabase_service.py
-      - test/backend/data_process/test_celery_prefork_coverage.py
+      - test/backend/services/test_knowledge_ingestion_coordinator.py::test_publication_records_source_cleanup_in_same_lifecycle_write
+      - test/backend/services/test_knowledge_deletion_coordinator.py::test_source_only_does_not_access_runtime_or_cancel_cleanse
     behaviors:
       - An editor can save either checkbox value independently of group settings. Failed requests restore the previous selection; readers see the saved value.
       - The update route accepts JSON booleans including false, rejects non-booleans, and persists retention without changing unrelated settings.

@@ -925,7 +925,8 @@ async def health_check(db_type: VectorDatabaseType = VectorDatabaseType.ELASTICS
         return await check_knowledge_health(db_type, tenant_id)
     except (DeadlineExceeded, RuntimeServiceTimeoutError) as error:
         # Preserve the application's 500 envelope without re-logging a reported timeout.
-        return JSONResponse(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, content={'message': str(error)})
+        message = DeadlineExceeded.message if isinstance(error, DeadlineExceeded) else "Knowledge health check timed out"
+        return JSONResponse(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, content={'message': message})
     except Exception:
         logger.exception("Knowledge health check failed")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Health check failed") from None
