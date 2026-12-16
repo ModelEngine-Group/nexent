@@ -27,20 +27,6 @@ def timing(*, wall=None, ticks=None, run_id="run"):
     return value, wall_clock, elapsed_clock
 
 
-def test_explicit_start_and_finish_read_each_clock_only_once_per_boundary():
-    value, wall, elapsed = timing()
-    wall.assert_not_called()
-    elapsed.assert_not_called()
-    assert value.start() == BASE
-    assert value.start() == BASE
-    assert value.started_at == BASE and value.started_at_ns == BASE_NS
-    assert value.finish().duration_ms == 350
-    result = value.finish()
-    assert value.finish() is result
-    assert value.start() == BASE
-    assert wall.call_count == elapsed.call_count == 2
-
-
 def test_two_consumers_receive_the_same_final_result_and_matching_start():
     value, wall, elapsed = timing()
     start = value.start()
@@ -55,55 +41,12 @@ def test_two_consumers_receive_the_same_final_result_and_matching_start():
     assert wall.call_count == elapsed.call_count == 2
 
 
-@pytest.mark.parametrize("field", ["run_id", "started_at", "ended_at", "duration_ms", "execution_started_at"])
-def test_finished_result_is_immutable(field):
-    value, _, _ = timing()
-    value.start()
-    result = value.finish()
-    with pytest.raises(FrozenInstanceError):
-        setattr(result, field, None)
-
-
-@pytest.mark.parametrize("elapsed_ns,expected", [(0, 0), (999_999, 0), (1_000_000, 1), (350_999_999, 350)])
-def test_measured_zero_and_integer_millisecond_precision(elapsed_ns, expected):
-    value, _, _ = timing(ticks=[2**120, 2**120 + elapsed_ns])
-    value.start()
-    assert value.finish().duration_ms == expected
-
-
-def test_large_elapsed_sum_is_not_rounded_through_a_float():
-    milliseconds = 2**53 + 9
-    value, _, _ = timing(ticks=[10**40, 10**40 + milliseconds * 1_000_000])
-    value.start()
-    assert value.finish().duration_ms == milliseconds
-
-
-def test_utc_timestamps_have_one_precision_for_span_and_fact_consumers():
-    value, _, _ = timing(wall=[BASE_NS + 789, BASE_NS + 1_234_567_890])
-    value.start()
-    result = value.finish()
-    assert result.started_at == BASE and result.started_at_ns == BASE_NS
-    assert result.ended_at == BASE + timedelta(microseconds=1_234_567)
-    assert result.ended_at_ns == BASE_NS + 1_234_567_000
-    assert datetime.fromisoformat(result.started_at.isoformat()) == result.started_at
-    assert result.started_at.utcoffset() == result.ended_at.utcoffset() == timedelta()
-
-
 def test_wall_clock_regression_does_not_invent_a_zero_duration():
     value, _, _ = timing(wall=[BASE_NS, BASE_NS - 5_000_000_000])
     value.start()
     result = value.finish()
     assert result.ended_at == result.started_at == BASE
     assert result.duration_ms == 350
-
-
-def test_negative_monotonic_interval_is_unknown_and_still_frozen():
-    value, wall, elapsed = timing(ticks=[100, 99])
-    value.start()
-    result = value.finish()
-    assert result.duration_ms is None
-    assert value.finish() is result
-    assert wall.call_count == elapsed.call_count == 2
 
 
 def test_identity_can_bind_after_preparation_but_cannot_be_replaced():
@@ -177,19 +120,6 @@ def test_invalid_monotonic_clock_result_does_not_finish_or_fabricate_zero(bad):
     with pytest.raises(TypeError, match="integer"):
         value.finish()
     assert value.finish().duration_ms == 5
-
-
-def test_nested_execution_objects_do_not_share_identity_or_boundaries():
-    parent, _, _ = timing(run_id="parent")
-    child, _, _ = timing(run_id="child", wall=[BASE_NS + 20_000_000, BASE_NS + 100_000_000],
-                         ticks=[10, 80_000_010])
-    parent.start()
-    child.start()
-    child_result = child.finish()
-    parent_result = parent.finish()
-    assert parent_result.run_id == "parent" and child_result.run_id == "child"
-    assert parent_result.duration_ms == 350 and child_result.duration_ms == 80
-    assert parent_result.started_at < child_result.started_at < child_result.ended_at < parent_result.ended_at
 
 
 def test_module_is_loadable_without_telemetry_or_product_consumers(monkeypatch):

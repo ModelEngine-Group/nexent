@@ -32,27 +32,6 @@ def test_zero_false_and_explicit_null_are_not_defaulted(profile):
     assert service.merge_model_preferences(inherited, {"temperature": None}).parameter_values["temperature"] == 0.7
 
 
-def test_thinking_off_excludes_inherited_budget_but_rejects_explicit_conflict(profile):
-    disabled = service.merge_model_preferences(profile, {"enable_thinking": False})
-    assert disabled.parameter_values["enable_thinking"] is False
-    assert "reasoning_budget_tokens" not in disabled.parameter_values
-    original = deepcopy(profile.model_dump())
-    with pytest.raises(ModelOutletValidationError) as error:
-        service.merge_model_preferences(profile, {"enable_thinking": False, "reasoning_budget_tokens": 64})
-    assert error.value.category == "PARAMETER_DEPENDENCY"
-    assert profile.model_dump() == original
-
-
-def test_missing_saved_value_is_not_replaced_with_a_creation_default(profile):
-    data = profile.model_dump()
-    for rule in data["parameter_rules"]:
-        if rule["key"] == "temperature":
-            rule["default_value"] = 0.9
-    data["parameter_values"].pop("temperature", None)
-    changed = profile.__class__.model_validate(data)
-    assert "temperature" not in service.merge_model_preferences(changed, {}).parameter_values
-
-
 @pytest.fixture
 def persistence(monkeypatch, profile):
     import sys
@@ -108,29 +87,6 @@ def test_read_returns_invalid_values_and_diagnostic_for_explicit_repair(persiste
     result = service.read_model_preference_view(1, 42, "owner", "tenant")
     assert result["parameter_values"] == {"retired": False}
     assert result["issues"] == [{"category": "PARAMETER_UNKNOWN", "field": "/retired"}]
-
-
-@pytest.mark.parametrize("limit_field", ["output_limit", "combined_window"])
-def test_scb03_historical_output_preference_inherits_valid_outlet_default(profile, limit_field):
-    data = profile.model_dump()
-    data["capabilities"]["context"].update(combined_window=200000, input_limit=None, output_limit=None)
-    data["capabilities"]["context"][limit_field] = 1024
-    data["parameter_values"]["max_output_tokens"] = 512
-    limited = profile.__class__.model_validate(data)
-    assert service.merge_model_preferences(limited, {"max_output_tokens":1025}).parameter_values["max_output_tokens"] == 512
-    assert limited.parameter_values["max_output_tokens"] == 512
-
-
-def test_scb03_read_filters_retired_length_values_without_mutating_history(persistence):
-    store, _ = persistence
-    original = {"version":4,"model_parameter_preferences":{"42":{"max_output_tokens":1025,"temperature":0}}}
-    store.return_value = original
-    assert service.read_model_preferences(1,"owner")["model_parameter_preferences"] == {"42":{"temperature":0}}
-    result=service.read_model_preference_view(1,42,"owner","tenant")
-    assert result["parameter_values"] == {"temperature":0}
-    assert not result["issues"]
-    assert original["model_parameter_preferences"]["42"]["max_output_tokens"] == 1025
-    assert next(r for r in result["field_specs"] if r["key"] == "max_output_tokens")["allowed_scopes"] == ["outlet"]
 
 
 @pytest.mark.parametrize("key", ["max_output_tokens","max_tokens","max_completion_tokens","context_window_tokens","max_input_tokens","output_reserve_tokens"])

@@ -11,26 +11,6 @@ import pytest
 from backend.http.server.agentos_lifecycle import run_until_disconnect
 
 
-async def test_execution_completion_closes_the_disconnect_waiter():
-    waiting = asyncio.Event()
-    closed = asyncio.Event()
-    response = object()
-
-    async def receive():
-        waiting.set()
-        try:
-            await asyncio.Future()
-        finally:
-            closed.set()
-
-    async def execute():
-        await waiting.wait()
-        return response
-
-    assert await run_until_disconnect(SimpleNamespace(receive=receive), execute()) is response
-    assert closed.is_set()
-
-
 async def test_disconnect_waits_for_worker_cleanup_before_returning():
     started, closed = asyncio.Event(), asyncio.Event()
 

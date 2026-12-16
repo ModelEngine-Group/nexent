@@ -1,0 +1,24 @@
+schema_version: '1.0'
+change:
+  change_id: SHARED-SKILL-REGRESSION-20261215
+  change_type: test-fix
+  title: Protect official Skill selection and shared draft configuration
+  description: Exercise the existing shared binding contract across HTTP, Creator, published runtime, Workbench and browser edits.
+  affected_features:
+    existing: [F-072, AGENT-EDITOR-WORKFLOWS]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [NL2A-COVERAGE-D3-001, SKILL-DRAFT-MIGRATION-D5-001]
+    added: [SKILL-OFFICIAL-SELECTION-D3-001, SKILL-PROVIDER-EDIT-D4-001]
+    modified: [SKILL-TOOL-CONFIG-D2-001, SKILL-TOOL-CONFIG-D4-001]
+    retired: []
+  notes: |
+    Behavior | Existing proof | Remaining gap and action
+    Mixed draft | test_mixed_tool_save_commits_only_after_all_updates mocks writes | D2 verifies both rows and Agent after late failure and retry.
+    Saved settings | test_saved_knowledge_options_use_only_authorized_draft and test_old_skill_preserves_values_and_test_uses_only_authorized_draft | D2 checks provider scope over HTTP. D4 checks browser binding and cancellation.
+    Recommendation | test_official_skill_replaces_local_tool_until_access_is_revoked covers one install and stale cards | D3 uses all installed packages, historical aliases and current binding facts.
+    Mail | test_bulk_email_selection_keeps_per_operation_fields and SharedSkillSelection.test.ts | D3 runs selected operations. D4 reopens the drawer and removes pending fields.
+    Other providers | SavedKnowledgeOptions.test.ts checks hooks and SKILL-TOOL-CONFIG-D4-001 covers Tavily | D4 switches Dify and iData resources and checks shared values from both forms.
+    Reuse existing D5 for migration. No historical user prompt is rewritten. The new browser case exposed dropped dataset counts and lost selections during loading. Preserve both and verify with unit and browser tests.

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-743-rows",
+  "revision": "generated-745-rows",
   "routes": [
     {
       "method": "GET",
@@ -2803,6 +2803,17 @@
       "target": "management",
       "source": "backend/management/api/identity/group.py",
       "route_id": "route-eface6816ec7e9a9",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/groups/delete-impact",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-ddcf083a66150e6b",
       "credential_kinds": [
         "session"
       ]
@@ -6363,6 +6374,17 @@
       "target": "management",
       "source": "backend/management/api/knowledge_base/quota.py",
       "route_id": "route-3318e82b6d19cee7",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/tool/knowledge-options",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/tool/tool_config.py",
+      "route_id": "route-16c82239c0e62ac5",
       "credential_kinds": [
         "session"
       ]

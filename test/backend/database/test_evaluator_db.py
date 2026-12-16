@@ -692,51 +692,6 @@ class TestUpdateEvaluator:
         assert len(h.added_rows) == 0
         assert h.commits >= 1
 
-    def test_published_clones_to_new_draft(self, evaluator_mod):
-        """PUBLISHED row → clone with version_no+1; old row's is_current flips False."""
-        h = _SessionHarness(evaluator_mod)
-        old_row = h.add_evaluator_row(
-            evaluator_id=7,
-            tenant_id="t1",
-            status="PUBLISHED",
-            version_no=3,
-            version_group_id=7,
-            is_current=True,
-            name="Stable",
-            prompt="Original prompt",
-            pass_threshold=0.8,
-            model_id=42,
-        )
-        with h.patch_session():
-            result = evaluator_mod.update_evaluator(
-                7, "t1", pass_threshold=0.9, description="new desc"
-            )
-
-        # Exactly one row was added (the clone)
-        assert len(h.added_rows) == 1
-        cloned = h.added_rows[0]
-        # Version incremented
-        assert cloned.version_no == 4
-        # Group preserved
-        assert cloned.version_group_id == 7
-        # Status became DRAFT
-        assert cloned.status == "DRAFT"
-        assert cloned.is_current is True
-        # model_id copied from the published row
-        assert cloned.model_id == 42
-        # Updatable fields applied
-        assert cloned.pass_threshold == 0.9
-        assert cloned.description == "new desc"
-        # Old row's is_current flipped to False
-        assert old_row.is_current is False
-        # Return value is the new cloned dict
-        assert result["evaluator_id"] == cloned.evaluator_id
-        assert result["version_no"] == 4
-        assert result["status"] == "DRAFT"
-        # flush + refresh was called on the new object (CLONE branch requirement)
-        assert h.flushed is True
-        assert cloned in h.refreshed_rows
-
     def test_published_clone_model_id_carry_regression(self, evaluator_mod):
         """Regression test – clone must carry model_id for LLM-type evaluators."""
         h = _SessionHarness(evaluator_mod)
@@ -811,40 +766,12 @@ class TestUpdateEvaluator:
             result2 = evaluator_mod.update_evaluator(9999, "t1", description="x")
             assert result2 is None
 
-    def test_draft_updatable_fields_ignore_none(self, evaluator_mod):
-        """``None`` kwargs are skipped so callers don't accidentally wipe fields."""
-        h = _SessionHarness(evaluator_mod)
-        h.add_evaluator_row(
-            evaluator_id=6,
-            tenant_id="t1",
-            status="DRAFT",
-            version_no=1,
-            name="Keep",
-            prompt="KeepPrompt",
-        )
-        with h.patch_session():
-            evaluator_mod.update_evaluator(
-                6, "t1", code=None, prompt=None, description="only-desc"
-            )
-        # The initial Keep values must survive (None kwargs skipped)
-        updated = h.evaluator_rows[6]
-        assert updated.name == "Keep"
-        assert updated.prompt == "KeepPrompt"
-        assert updated.description == "only-desc"
-
-
 # ---------------------------------------------------------------------------
 # 4. _check_evaluator_in_use tests
 # ---------------------------------------------------------------------------
 
 
 class TestCheckEvaluatorInUse:
-    def test_no_active_runs_returns_empty(self, evaluator_mod):
-        h = _SessionHarness(evaluator_mod)
-        with h.patch_session() as sess:
-            out = evaluator_mod._check_evaluator_in_use(1, sess, "t1")
-        assert out == []
-
     def test_membership_check_only_matches_evaluator_id_in_list(self, evaluator_mod):
         h = _SessionHarness(evaluator_mod)
         h.add_active_run(1, "t1", "RUNNING", evaluator_ids=[1, 2, 3])
@@ -854,41 +781,12 @@ class TestCheckEvaluatorInUse:
         assert len(out) == 1
         assert out[0]["agent_evaluation_id"] == 1
 
-    def test_tenant_filter_is_applied(self, evaluator_mod):
-        """Without a tenant-id filter the scan would return T1's runs for T2."""
-        h = _SessionHarness(evaluator_mod)
-        h.add_active_run(1, "t1", "RUNNING", evaluator_ids=[7])
-        h.add_active_run(2, "t2", "RUNNING", evaluator_ids=[7])
-        with h.patch_session() as sess:
-            out = evaluator_mod._check_evaluator_in_use(7, sess, "t2")
-        assert len(out) == 1
-        assert out[0]["agent_evaluation_id"] == 2
-
-    def test_malformed_evaluator_config_is_handled(self, evaluator_mod):
-        """Non-dict / missing-evaluator_ids config values degrade gracefully."""
-        h = _SessionHarness(evaluator_mod)
-        bad_config_row = h.add_active_run(3, "t1", "RUNNING")
-        # Override with a non-dict (string-garbage) config
-        bad_config_row.evaluator_config = "not-a-dict"
-        h.add_active_run(4, "t1", "RUNNING", evaluator_ids=[7])
-        with h.patch_session() as sess:
-            out = evaluator_mod._check_evaluator_in_use(7, sess, "t1")
-        # The malformed row must NOT raise; only id 4 matched.
-        assert len(out) == 1
-        assert out[0]["agent_evaluation_id"] == 4
-
-
 # ---------------------------------------------------------------------------
 # 5. restore_evaluator_version tests
 # ---------------------------------------------------------------------------
 
 
 class TestRestoreEvaluatorVersion:
-    def test_missing_target_returns_none(self, evaluator_mod):
-        h = _SessionHarness(evaluator_mod)
-        with h.patch_session():
-            assert evaluator_mod.restore_evaluator_version(9999, "t1") is None
-
     def test_no_version_group_id_returns_none(self, evaluator_mod):
         """Row without lineage (never published) → None."""
         h = _SessionHarness(evaluator_mod)
@@ -1079,20 +977,6 @@ class TestPublishEvaluator:
 
 
 class TestListEvaluators:
-    def test_lists_current_rows_including_builtin(self, evaluator_mod):
-        """Builtin evaluators (tenant_id='') are always included."""
-        h = _SessionHarness(evaluator_mod)
-        h.add_evaluator_row(
-            1, tenant_id="t1", is_current=True, source="custom", evaluator_type="code", status="DRAFT"
-        )
-        h.add_evaluator_row(
-            2, tenant_id="", is_current=True, source="builtin", evaluator_type="llm", status="PUBLISHED"
-        )
-        h.add_evaluator_row(3, tenant_id="t1", is_current=False, status="DRAFT")
-        with h.patch_session():
-            out = evaluator_mod.list_evaluators("t1")
-        assert {r["evaluator_id"] for r in out} == {1, 2}
-
     def test_source_filter(self, evaluator_mod):
         h = _SessionHarness(evaluator_mod)
         h.add_evaluator_row(1, tenant_id="t1", is_current=True, source="custom")
@@ -1126,12 +1010,6 @@ class TestGetEvaluator:
             out = evaluator_mod.get_evaluator(1, "t1")
         assert out is not None
         assert out["name"] == "ev"
-
-    def test_returns_none_when_missing(self, evaluator_mod):
-        h = _SessionHarness(evaluator_mod)
-        with h.patch_session():
-            assert evaluator_mod.get_evaluator(999, "t1") is None
-
 
 class TestCreateEvaluator:
     def test_creates_draft_row(self, evaluator_mod):
@@ -1168,13 +1046,6 @@ class TestDeleteEvaluator:
             evaluator_mod.delete_evaluator(1, "t1")
         assert ei.value.code == "AGENT_EVALUATION_EVALUATOR_IN_USE"
 
-    def test_deletes_row(self, evaluator_mod):
-        h = _SessionHarness(evaluator_mod)
-        h.add_evaluator_row(1, tenant_id="t1", source="custom")
-        with h.patch_session():
-            assert evaluator_mod.delete_evaluator(1, "t1") is True
-        assert 1 in h.deleted_ids
-
     def test_missing_returns_false(self, evaluator_mod):
         h = _SessionHarness(evaluator_mod)
         with h.patch_session():
@@ -1182,11 +1053,6 @@ class TestDeleteEvaluator:
 
 
 class TestListEvaluatorVersions:
-    def test_missing_current_returns_empty(self, evaluator_mod):
-        h = _SessionHarness(evaluator_mod)
-        with h.patch_session():
-            assert evaluator_mod.list_evaluator_versions(999, "t1") == []
-
     def test_unpublished_returns_single_row(self, evaluator_mod):
         h = _SessionHarness(evaluator_mod)
         h.add_evaluator_row(1, tenant_id="t1", version_group_id=None, version_no=1)

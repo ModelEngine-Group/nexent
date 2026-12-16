@@ -131,6 +131,7 @@ domains:
     feature_id_patterns: []
 # Explicit exceptions outrank broad categories; ambiguous unmatched work stays unassigned.
 feature_overrides:
+  UX-FILE-PREVIEW-SWITCH: system
   NEXENT-SERVICE-REPLICAS: deployment
   AOS-MODEL: model
   AOS-TRANSPORT: runtime
@@ -189,6 +190,7 @@ feature_overrides:
   KSM-CONFIG: sandbox
   KSM-SYSTEM: sandbox
   SBE-001: sandbox
+  SBL-001: sandbox
   SAI-001: collaboration
   SDK-SQL-ROWS: runtime
   SEARCH-DEEPSEEK: runtime

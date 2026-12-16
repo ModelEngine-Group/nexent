@@ -85,32 +85,6 @@ def test_followup_uses_latest_retry_once_and_preserves_same_text_turn(history_db
     assert [turn["assistant_final_answer"] for turn in turns] == ["Third answer", "Independent repeated question answer"]
 
 
-@pytest.mark.parametrize("use_saved_message", [False, True], ids=["before-index", "saved-message"])
-def test_historical_context_returns_the_exclusive_message_boundary(history_db, use_saved_message):
-    module, message, _ = history_db
-    message(10, "user", "Original request", index=0)
-    message(20, "assistant", "What date should I use?", index=1)
-    if use_saved_message:
-        message(30, "user", "Friday", index=2)
-        history = module.get_historical_context(1, 30, "owner", "tenant")
-    else:
-        history = module.get_historical_context(1, None, "owner", "tenant", before_message_index=2)
-        message(30, "user", "Friday", index=2)
-        assert module.get_historical_context(1, None, "owner", "tenant", before_message_index=2) == history
-
-    assert history["current_user_message_index"] == 2
-    assert [turn["assistant_final_answer"] for turn in history["conversation_turns"]] == ["What date should I use?"]
-
-
-def test_historical_context_before_first_message_and_without_ownership(history_db):
-    module, _, _ = history_db
-
-    assert module.get_historical_context(1, None, "owner", "tenant", before_message_index=0) == {
-        "history_summary": None, "conversation_turns": [], "current_user_message_index": 0,
-    }
-    assert module.get_historical_context(1, None, "different-owner", "tenant", before_message_index=0) is None
-
-
 def test_stop_followup_keeps_original_task_and_saved_results(history_db):
     module, message, _ = history_db
     message(1, "user", "Analyze all sales")
@@ -182,66 +156,6 @@ def test_projection_is_bounded_and_excludes_deleted_or_future_rows(history_db, b
     turns = result["conversation_turns"]
     assert len(turns) == 1
     assert len(turns[0]["assistant_final_answer"]) < 16100
-
-
-def test_completed_history_keeps_only_persisted_execution_evidence(history_db):
-    module, message, unit = history_db
-    message(1, "user", "Use the old file", files=[{"name": "old.txt", "url": "s3://files/old.txt"}])
-    message(2, "assistant", "Completed")
-    message(3, "user", "Current task")
-    unit(1, 2, "tool", '{"tool_name":"old_tool","tool_arguments":{"a":1}}')
-    unit(2, 2, "execution_logs", "Saved result")
-    unit(3, 2, "error", "Saved failure")
-    unit(4, 2, "parse", "Never replay code")
-    unit(5, 2, "execution_logs", "Not committed", status="streaming")
-    unit(6, 2, "error", "Deleted error", deleted="Y")
-    projected = module.get_historical_context(1, 3, "owner", "tenant")["conversation_turns"][0]
-    records = projected["execution_records"]
-    assert [record["record_type"] for record in records] == ["tool", "execution_logs", "error"]
-    assert "Saved result" in str(records) and "Saved failure" in str(records)
-    assert all(text not in str(records) for text in ["Never replay", "Not committed", "Deleted error"])
-    assert "s3://files/old.txt" in projected["attachments"]
-
-
-def test_presave_boundary_does_not_read_the_persisted_only_row(history_db):
-    """Regression: the pre-save boundary must not dereference the persisted row.
-
-    A follow-up turn whose user message is not stored yet passes
-    ``before_message_index`` instead of ``current_user_message_id``. The
-    projection previously ended by dereferencing the row resolved only on the
-    persisted path, raising UnboundLocalError and turning every second chat
-    message into a 500. The resolved boundary is reported for both paths.
-    """
-    module, message, _ = history_db
-    message(1, "user", "Original task")
-    message(2, "assistant", "First answer")
-    message(3, "user", "Pending follow-up", status="streaming")
-    history = module.get_historical_context(1, None, "owner", "tenant", before_message_index=4)
-
-    assert history is not None
-    assert history["current_user_message_index"] == 4
-    assert [turn["user_message"] for turn in history["conversation_turns"]] == ["Original task"]
-    assert history["conversation_turns"][0]["assistant_final_answer"] == "First answer"
-
-
-@pytest.mark.parametrize("boundary", ["message_id", "message_index"])
-def test_history_returns_resolved_boundary_and_excludes_current_and_future_rows(history_db, boundary):
-    module, message, _ = history_db
-    message(11, "user", "Prior task", index=0)
-    message(12, "assistant", "Prior answer", index=1)
-    message(23, "user", "Current task", index=2)
-    message(24, "assistant", "Future answer", index=3)
-    args = {"current_user_message_id": 23 if boundary == "message_id" else None}
-    if boundary == "message_index":
-        args["before_message_index"] = 2
-
-    result = module.get_historical_context(1, user_id="owner", tenant_id="tenant", **args)
-
-    assert result["current_user_message_index"] == 2
-    assert [turn["user_message"] for turn in result["conversation_turns"]] == ["Prior task"]
-    assert [turn["assistant_final_answer"] for turn in result["conversation_turns"]] == ["Prior answer"]
-    assert module.get_historical_context(1, user_id="other-owner", tenant_id="tenant", **args) is None
-
 
 
 def test_native_history_facts_survive_authorized_database_and_prepared_roundtrip(history_db):

@@ -78,6 +78,7 @@ from nexent.core.agents.output.answer import contains_provider_tool_markup
 from nexent.core.agents.prompt import AgentPromptComposer
 from nexent.core.agents.prompt.clarification import clarification_policy
 from nexent.core.agents.prompt.user_context import has_current_time_marker, render_runtime_metadata, render_user_context
+from nexent.core.agents.sandbox_contracts import SandboxWorkspaceError
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.model_errors import ModelErrorCode, ModelInvocationTerminalError
 from nexent.core.utils.model_output_diagnostics import bounded_rejected_output_preview, rejected_output_preview_enabled
@@ -699,6 +700,18 @@ class CoreAgent(CodeAgent):
             prompt += "\n\n" + clarification_policy(
                 self.clarification_tool_name,
                 language=self.lang,
+            )
+        from nexent.core.agents.cores.smolagents.tool_fastpath import DeferredToolExecutor
+
+        executor = getattr(self, "python_executor", None)
+        if isinstance(executor, DeferredToolExecutor) and executor.knowledge_search_names:
+            names = ", ".join(sorted(executor.knowledge_search_names))
+            prompt += (
+                f"\n\nFor questions answered from the knowledge base, use {names} directly. "
+                "For several searches, assign and print each result in the same code block. "
+                "Reserve the remaining steps for the answer. Once enough evidence is available, respond with "
+                "<final_answer> in the user's language. If the sources are incomplete, explain what they support "
+                "and state the gaps instead of repeating similar searches."
             )
         return prompt
 
@@ -1348,6 +1361,11 @@ Additional Args:
             [ChatMessage(role=MessageRole.SYSTEM, content=[{"type": "text", "text": reminder}])]
             if strict_code_action else []
         )
+        execution = getattr(self, "_sandbox_execution", None)
+        if execution is not None:
+            note = execution.model_note(self.python_executor)
+            if note:
+                system_overlay.append(ChatMessage(role=MessageRole.SYSTEM, content=[{"type": "text", "text": note}]))
         delegation = getattr(self, "_delegation", None)
         if delegation is not None and delegation.pending:
             system_overlay.append(ChatMessage(
@@ -1789,6 +1807,10 @@ Additional Args:
                 code_output = _execute_with_tool_context(
                     self.python_executor, code_action, trace_execution=True, **trace_options,
                 )
+                execution = getattr(self, "_sandbox_execution", None)
+                backend = getattr(self.python_executor, "_nexent_backend", None)
+                if execution is not None and backend in ("docker", "kubernetes"):
+                    execution.record("python_interpreter", backend, exec_start)
                 if self.stop_event.is_set():
                     raise RunTerminated()
 
@@ -1809,6 +1831,9 @@ Additional Args:
             # Guardrail ③ block: end the run with the stashed refusal (no retry loop).
             if self.stop_event.is_set():
                 raise RunTerminated() from e
+            # A model retry cannot repair a failed workspace mount or kernel preflight.
+            if isinstance(e, SandboxWorkspaceError):
+                raise
             # The executor re-wraps exceptions, so isinstance(e, ToolInputBlockedError) may miss.
             if is_mcp_timeout_error(e):
                 timeout_error = propagate_mcp_timeout(e)
@@ -1937,6 +1962,7 @@ Additional Args:
         self._delegation = DelegationPolicy(
             task, collaborators,
             parallel_executor_available=parallel_available,
+            managed_workspace=getattr(self, "_managed_workspace", False) is True,
             enabled=(getattr(self, "output_protocol", "code_action") == "code_action"
                      and getattr(getattr(self, "observer", None), "enable_nl2a_wrapper", False) is not True),
         )
@@ -2673,14 +2699,32 @@ Additional Args:
             "zh": "已达到步数上限，未能生成总结。已完成步骤的结果仍可查看。",
         }
         chat_message = None
+        if not strict_envelope:
+            messages.append(ChatMessage(
+                role=MessageRole.USER,
+                content=[{"type": "text", "text": (
+                    "The tool execution budget is exhausted. Answer the original question now in its language "
+                    "using only completed observations. Explain any missing evidence. Return the answer text "
+                    "only, without attempting another action or putting it in executable code."
+                )}],
+            ))
         try:
             model_kwargs: dict[str, Any] = {}
             if getattr(self.model, "supports_deferred_attempt_commit", False) is True:
                 model_kwargs["_defer_attempt_commit"] = True
-            self.context_runtime.capture_request(messages, self._context_tools(), self.model)
-            chat_message = self.model(messages, **model_kwargs)
-            model_output = chat_message.content or ""
-        except ModelInvocationTerminalError:
+            for _ in range(1 if strict_envelope else 2):
+                if self.stop_event.is_set():
+                    raise RunTerminated()
+                self.context_runtime.capture_request(messages, self._context_tools(), self.model)
+                chat_message = self.model(messages, **model_kwargs)
+                model_output = chat_message.content or ""
+                self._resolve_deferred_model_attempt(chat_message, accepted=False)
+                if strict_envelope:
+                    break
+                model_output = extract_max_step_summary(model_output)
+                if has_meaningful_visible_content(model_output):
+                    break
+        except (ModelInvocationTerminalError, RunTerminated):
             raise
         except Exception as exc:
             if not strict_envelope:
@@ -2691,7 +2735,6 @@ Additional Args:
             model_output = f"Error in generating final LLM output: {exc}"
 
         # Publish the accepted summary text once after discarding raw streamed fragments.
-        self._resolve_deferred_model_attempt(chat_message, accepted=False)
         accepted_context_response = None
         if strict_envelope:
             # Preserve the structured creator's existing output contract.
@@ -2712,7 +2755,6 @@ Additional Args:
                     "the maximum number of steps. Please try rephrasing your request."
                 )
         else:
-            model_output = extract_max_step_summary(model_output)
             if not has_meaningful_visible_content(model_output):
                 raise ModelInvocationTerminalError(
                     ModelErrorCode.EMPTY_RESPONSE_EXHAUSTED, 1, public_messages=no_summary_messages,

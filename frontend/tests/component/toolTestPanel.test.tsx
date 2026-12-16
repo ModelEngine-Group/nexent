@@ -246,6 +246,33 @@ describe("tool testing in the split configuration dialog", () => {
     expect(await screen.findByText(/"ok": true/)).toBeInTheDocument();
   });
 
+  it("passes the draft binding without overwriting a masked credential", async () => {
+    const savedBinding = { agentId: 1, toolId: 42 };
+    vi.mocked(parseToolInputs).mockReturnValue({
+      query: { type: "string", description: "Search query", required: true },
+    });
+    render(
+      <ToolTestPanel
+        {...props}
+        tool={{ ...tool, name: "tavily_search" }}
+        savedBinding={savedBinding}
+        configParams={[
+          { name: "tavily_api_key", type: "string", configured: true, value: "", required: false },
+          { name: "max_results", type: "number", value: 8, required: false },
+        ]}
+      />
+    );
+    fireEvent.change(await screen.findByPlaceholderText("Search query"), {
+      target: { value: "a new query" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "ui.localization.runTest" }));
+    await waitFor(() =>
+      expect(validateTool).toHaveBeenCalledExactlyOnceWith(
+        "tavily_search", "local", "", { query: "a new query" }, { max_results: 8 }, "zh", savedBinding
+      )
+    );
+  });
+
   it("preserves input when switching between the form and JSON", async () => {
     render(<ToolTestPanel {...props} />);
     fireEvent.change(await screen.findByPlaceholderText("Image URL"), {

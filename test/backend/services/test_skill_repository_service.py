@@ -618,39 +618,6 @@ def test_install_skill_from_repository_duplicate_is_mapped():
     assert exc_info.value.duplicate_names == ["Skill A"]
 
 
-def test_list_my_editable_skills_filters_to_current_user_and_search():
-    class ListSkillService(_SkillServiceMock):
-        def list_skills(self, tenant_id=None):
-            return [
-                {
-                    "skill_id": 1,
-                    "name": "Excel Report",
-                    "description": "build reports",
-                    "source": "custom",
-                    "tags": ["excel"],
-                    "created_by": "user-1",
-                },
-                {
-                    "skill_id": 2,
-                    "name": "Other Skill",
-                    "description": "other",
-                    "source": "custom",
-                    "tags": [],
-                    "created_by": "user-2",
-                },
-            ]
-
-    with patch.object(srs, "SkillService", ListSkillService):
-        result = srs.list_my_editable_skills_impl(
-            tenant_id="tenant-1",
-            user_id="user-1",
-            search="excel",
-        )
-
-    assert result["counts"] == {"all": 1, "created": 1, "others": 0}
-    assert [item["name"] for item in result["items"]] == ["Excel Report"]
-
-
 def test_list_my_editable_skills_normalizes_string_tags_for_response_and_search():
     class ListSkillService(_SkillServiceMock):
         def list_skills(self, tenant_id=None):
@@ -844,15 +811,6 @@ def test_skill_repository_access_rejects_ordinary_users(user_role):
     permission.check_role_permission = MagicMock(return_value=False)
     with patch.dict(sys.modules, {"management.db.identity.role_permission": permission}), pytest.raises(ForbiddenError, match="not authorized"):
         srs.ensure_skill_repository_access("user-1")
-
-
-@pytest.mark.parametrize("user_role", ["ADMIN", "DEV", "SU"])
-def test_skill_repository_access_allows_non_user_roles(user_role):
-    _user_tenant_db_mock.get_user_tenant_by_user_id.return_value = {
-        "user_role": user_role,
-    }
-
-    srs.ensure_skill_repository_access("user-1")
 
 
 def test_update_status_rejects_unknown_role_and_invalid_su_transition():

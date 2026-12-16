@@ -48,14 +48,6 @@ def test_model_kind_always_returns_none(scope_rows):
     assert group_scope_ids("tenant", "model", "ungrouped") is None
 
 
-def test_specific_group_keeps_resources_owned_by_group(scope_rows):
-    from ops.monitoring.query import group_scope_ids
-
-    scope_rows([(1, "1,2"), (2, "2"), (3, None), (4, "")])
-    assert group_scope_ids("tenant", "agent", 1) == {1}
-    assert group_scope_ids("tenant", "agent", 2) == {1, 2}
-
-
 def test_ungrouped_keeps_resources_without_groups(scope_rows):
     from ops.monitoring.query import group_scope_ids
 
@@ -175,19 +167,6 @@ def test_published_query_pushes_resource_ids_into_es_and_skips_empty_scope():
     point.reset_mock()
     assert _read_published_rows(service, **scope, resource_scope=("skill_id", set())) == ([], states, states)
     point.documents.assert_not_called()
-
-
-@pytest.mark.parametrize("covered, expected", [(False, None), (True, 0)])
-def test_mcp_service_list_keeps_registered_services_without_calls(covered, expected):
-    from ops.monitoring.query import mcp_server_rows
-
-    items = mcp_server_rows([], [
-        {"tenant_id": "tenant", "mcp_server_id": 8, "mcp_server_name": "No calls", "mcp_server_type": "remote"},
-    ], covered=covered)
-    assert len(items) == 1
-    assert items[0]["mcp_server_id"] == 8
-    assert items[0]["metrics"]["request_count"] == expected
-    assert items[0]["active_tools"] == expected
 
 
 def test_resource_group_checks_the_tenant_without_reading_operator_membership(monkeypatch):

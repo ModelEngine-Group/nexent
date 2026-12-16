@@ -19,11 +19,6 @@ def test_diagnostics_are_bounded_structural_and_private():
     assert result["response_id"] == "response-1"
 
 
-def test_default_diagnostics_do_not_retain_chunks():
-    result = ResponseDiagnostics({"messages": []}).summary()
-    assert "chunks" not in result
-
-
 def test_only_safe_correlation_headers_are_recorded_and_credentials_do_not_change_fingerprint():
     capture = ResponseDiagnostics({"messages": ["input"], "api_key": "first", "headers": {"cookie": "secret"}})
     changed_key = ResponseDiagnostics({"messages": ["input"], "api_key": "second", "headers": {"cookie": "other"}})

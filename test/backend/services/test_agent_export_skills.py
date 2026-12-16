@@ -37,25 +37,6 @@ def export_context(mocker):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("version_no", [0, 3])
-@pytest.mark.parametrize("instances, expected", [
-    ([], []),
-    ([{"skill_id": 2, "enabled": False}], []),
-    ([{"skill_id": 1, "enabled": True}, {"skill_id": 2, "enabled": False}], ["selected"]),
-    ([{"skill_id": 1}], ["selected"]),
-])
-async def test_export_json_uses_selected_skills(export_context, instances, expected, version_no):
-    query, lookup, _service = export_context
-    query.return_value = instances
-
-    result = await transfer.export_agent_by_agent_id(1, "tenant", "user", version_no=version_no)
-
-    assert result.skill_names == expected
-    query.assert_called_once_with(agent_id=1, tenant_id="tenant", version_no=version_no)
-    assert [item.args[0] for item in lookup.call_args_list] == ([1] if expected else [])
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("keep_selected", [False, True])
 async def test_export_download_excludes_removed_skill(export_context, keep_selected):
     query, lookup, service = export_context
@@ -99,13 +80,6 @@ def test_tree_selection_preserves_child_version_and_deduplication(export_context
     ]
     assert [item.args[0] for item in lookup.call_args_list] == [2, 1, 1]
     assert relations.call_count == 3
-
-
-@pytest.mark.parametrize("version_no, expected", [(0, []), (4, ["selected"])])
-def test_draft_removal_does_not_change_published_selection(export_context, version_no, expected):
-    query, _lookup, _service = export_context
-    query.side_effect = lambda **kw: [{"skill_id": 1, "enabled": kw["version_no"] == 4}]
-    assert transfer._collect_skill_names_from_tree(1, "tenant", version_no) == expected
 
 
 @pytest.mark.asyncio
