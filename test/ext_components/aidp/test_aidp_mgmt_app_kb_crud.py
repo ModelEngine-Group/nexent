@@ -264,21 +264,26 @@ class TestListKnowledgeBases:
         from ext_components.aidp.apps import aidp_mgmt_app
 
         rows = [
-            {"kb_id": str(i), "kds_name": f"kb{i}", "description": "", "permission": "EDIT",
-             "bind_lib_type": "ontology", "bind_lib_id": 2}
-            for i in range(100)
+            {"kb_id": str(i), "bind_lib_id": 2, "permission": "EDIT"}
+            for i in range(1, 101)
         ]
-        rows.append({"kb_id": "101", "permission": "EDIT", "kds_name": "Other"})
-        detail = {"description": "Needle", "bind_lib_id": "0", "bind_lib_type": None}
+        rows.extend(
+            {"kb_id": str(i), "kds_name": f"kb{i}", "permission": "EDIT", "bind_lib_id": binding}
+            for i, binding in [(101, 0), (102, "0"), (103, "3")]
+        )
         with patch.object(aidp_mgmt_app, "_current_accessible_rows", return_value=rows), patch.object(
-            aidp_mgmt_app, "_load_cached_kb_detail", return_value=detail
+            aidp_mgmt_app, "_load_cached_kb_detail"
         ) as load:
             client = _client()
-            url = "/aidp-mgmt/knowledge-bases"
-            result = client.get(url + "?unbound_only=true&page_size=1", headers=_bearer()).json()
-            assert result["total_count"] == 1
-            assert result["value"][0]["kds_id"] == "101"
-            assert load.call_count == 1
+            url = "/aidp-mgmt/knowledge-bases?unbound_only=true&page_size=1"
+            first = client.get(url, headers=_bearer()).json()
+            second = client.get(url + "&page=2", headers=_bearer()).json()
+            assert first["total_count"] == second["total_count"] == 2
+            assert first["value"][0]["kds_id"] == "101"
+            assert first["has_more"] is True
+            assert second["value"][0]["kds_id"] == "102"
+            assert second["has_more"] is False
+            load.assert_not_called()
 
     def test_list_forwards_trimmed_keyword_to_aidp(self):
         """A keyword is trimmed before it reaches AIDP."""

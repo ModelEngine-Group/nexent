@@ -90,7 +90,6 @@ from ext_components.aidp.services.aidp_service import (
     _timestamp_to_iso,
     count_aidp_docs_impl,
     create_aidp_kb_impl,
-    get_aidp_file_progress_impl,
     get_aidp_graph_template_impl,
     get_aidp_kb_impl,
     list_aidp_channels_impl,
@@ -742,7 +741,18 @@ async def list_knowledge_bases(
     ] = None,
     unbound_only: bool = False,
 ) -> JSONResponse:
-    """Filter accessible knowledge bases by binding before pagination."""
+    """List KBs the caller can access, optionally filtered by name.
+
+    Resolution order:
+    1. Fetch the AIDP catalog visible to the configured credentials, narrowed
+       server-side by ``keyword`` when one is supplied.
+    2. Intersect that catalog with the caller's effective Nexent permissions.
+    3. For binding candidates, keep only unbound KBs before pagination.
+    4. Fetch visible card details for the regular knowledge base list.
+
+    A non-blank ``keyword`` therefore narrows both the fetched set and the
+    reported ``total_count``: both describe the filtered, permission-scoped set.
+    """
     user_id, tenant_id = await _auth(request)
 
     server_url, api_key = _credentials()
@@ -758,21 +768,23 @@ async def list_knowledge_bases(
         owner="config",
     )
     access_resolve_ms = (time.perf_counter() - started_at) * 1000
-    if not rows:
+    if unbound_only:
+        rows = [row for row in rows if row.get("bind_lib_id") in (0, "0")]
+
+    total_count = len(rows)
+    if total_count == 0:
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content={"value": [], "total_count": 0, "has_more": False, "total_reliable": True},
         )
 
     start = (page - 1) * page_size
+    page_rows = rows[start:start + page_size]
+
     detail_semaphore = asyncio.Semaphore(5)
 
     async def resolve_detail(row: dict) -> tuple[dict, str]:
-        if (
-            _has_kb_card_metadata(row)
-            and "bind_lib_type" in row
-            and "bind_lib_id" in row
-        ):
+        if unbound_only or _has_kb_card_metadata(row):
             return {}, "ACTIVE"
         kb_id = row["kb_id"]
         async with detail_semaphore:
@@ -792,33 +804,7 @@ async def list_knowledge_bases(
                 return {}, "UNAVAILABLE"
 
     detail_started_at = time.perf_counter()
-    details: dict[str, tuple[dict, str]] = {}
-    if unbound_only:
-        # Reuse binding lookups for cards on the requested page.
-        missing = [row for row in rows if "bind_lib_type" not in row or "bind_lib_id" not in row]
-        for offset in range(0, len(missing), 20):
-            batch = missing[offset:offset + 20]
-            resolved = await asyncio.gather(*(resolve_detail(row) for row in batch))
-            details.update((row["kb_id"], result) for row, result in zip(batch, resolved))
-
-        candidates = []
-        for row in rows:
-            detail, status = details.get(row["kb_id"], ({}, "ACTIVE"))
-            bound_type = detail.get("bind_lib_type", row.get("bind_lib_type"))
-            bound_id = detail.get("bind_lib_id", row.get("bind_lib_id"))
-            if (status != "ACTIVE" or bound_type in ("ontology", "jargon")
-                    or str(bound_id or "").strip() not in ("", "0")):
-                continue
-            candidates.append(row)
-        rows = candidates
-
-    total_count = len(rows)
-    page_rows = rows[start:start + page_size]
-
-    async def visible_detail(row: dict) -> tuple[dict, str]:
-        return details.get(row["kb_id"]) or await resolve_detail(row)
-
-    detail_results = await asyncio.gather(*(visible_detail(row) for row in page_rows))
+    detail_results = await asyncio.gather(*(resolve_detail(row) for row in page_rows))
     detail_fetch_ms = (time.perf_counter() - detail_started_at) * 1000
 
     items: list[dict] = []
@@ -1662,28 +1648,6 @@ async def list_upload_tasks(
         "stats": stats,
         "retention_days": 30,
     })
-
-
-@aidp_mgmt_router.get("/knowledge-bases/{kds_id}/upload-tasks/{file_uuid}/progress")
-async def get_upload_task_progress(
-    request: Request,
-    kds_id: Annotated[str, Path(description="Knowledge base ID")],
-    file_uuid: Annotated[str, Path(pattern=AIDP_FILE_UUID_PATTERN, description="AIDP file UUID")],
-) -> JSONResponse:
-    user_id, tenant_id = await _auth(request)
-    perms.require_permission(kds_id, user_id, tenant_id, required="READ")
-    server_url, api_key = _credentials()
-    task = await run_blocking(
-        "aidp-upload-task-progress",
-        get_aidp_file_progress_impl,
-        server_url,
-        api_key,
-        kds_id,
-        file_uuid,
-        lane="control-io",
-        owner="config",
-    )
-    return JSONResponse(content=task)
 
 
 @aidp_mgmt_router.post("/knowledge-bases/{kds_id}/upload-tasks/retry")

@@ -78,10 +78,16 @@ def test_kb_metadata_uses_the_dedicated_document_count_endpoint(mock_aidp_server
     headers = {"Authorization": "Bearer mock-aidp-key"}
     kb_path = "/KnowledgeBase/Tenants/aidp/KnowledgeBases"
 
-    listed = client.get(kb_path, headers=headers).json()["value"][0]
+    listed = client.get(kb_path, params={"keyword": "测试知识库"}, headers=headers).json()["value"][0]
     detail = client.get(f"{kb_path}/kb-1", headers=headers).json()
     count = client.post(f"{kb_path}/kb-1/KnowledgeFiles/Count", headers=headers)
 
+    assert listed["bind_lib_id"] == detail["bind_lib_id"] == 0
+    assert listed["bind_lib_type"] == detail["bind_lib_type"] == "none"
+    server._ONTOLOGY_BINDINGS.append({"kds_id": "kb-1", "od_id": "25"})
+    bound = client.get(kb_path, params={"keyword": "测试知识库"}, headers=headers).json()["value"][0]
+    assert bound["bind_lib_id"] == "25"
+    assert bound["bind_lib_type"] == "ontology"
     assert "document_count" not in listed
     assert "document_count" not in detail
     assert "update_time" not in detail
@@ -509,8 +515,6 @@ def test_history_separates_ingestion_and_graph_failure_counts(mock_aidp_server):
     client = TestClient(server.app)
     base = "/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/KnowledgeFiles"
     headers = {"Authorization": "Bearer mock-aidp-key"}
-    assert client.get(f"{base}/2/Progress", headers=headers).json()["status"] == 5
-    assert client.get(f"{base}/missing/Progress", headers=headers).status_code == 404
     retry = client.post(f"{base}/Retry", headers=headers, json={
         "retry_file_info": [{"file_uuid": "2", "only_retry_graph": True}]
     })

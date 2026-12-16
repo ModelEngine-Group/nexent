@@ -2,15 +2,11 @@
 
 "use client";
 
-import { useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Alert, Button, Drawer, Table, Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { QuestionCircleOutlined } from "@ant-design/icons";
-import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
-import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
 import UploadFileIcon from "@/components/upload-center/UploadFileIcon";
 import type { AidpDocumentItem } from "@/ext_components/aidp/shared/types/management";
 import {
@@ -20,7 +16,6 @@ import {
 } from "./utils/aidpKnowledgeDetailUtils";
 import {
   buildTaskProgress,
-  isTaskRunning,
   formatTaskDuration,
   stageNameKey,
   type AidpTaskDetailStage,
@@ -28,9 +23,7 @@ import {
 import styles from "./AidpTaskProgress.module.css";
 
 interface Props {
-  knowledgeBaseId: string;
   task: AidpDocumentItem;
-  onFinished: () => void;
   graphEnabled: boolean;
   canEdit: boolean;
   retrying: boolean;
@@ -117,9 +110,7 @@ function ProgressBar({
 }
 
 export default function AidpTaskProgressDrawer({
-  knowledgeBaseId,
-  task: initialTask,
-  onFinished,
+  task,
   graphEnabled,
   canEdit,
   retrying,
@@ -127,37 +118,8 @@ export default function AidpTaskProgressDrawer({
   onRetry,
 }: Props) {
   const { t } = useTranslation();
-  const scope = useAidpQueryScope();
-  const { file_uuid: uuid } = initialTask;
-  const { data, isError } = useQuery({
-    queryKey: [...scope.key, "upload-task-progress", knowledgeBaseId, uuid],
-    enabled: scope.enabled && !!uuid,
-    queryFn: ({ signal }) =>
-      aidpKnowledgeService.getUploadTaskProgress(knowledgeBaseId, uuid, signal),
-    refetchInterval: ({ state }) =>
-      isTaskRunning(state.data?.status ?? initialTask.status) ? 5_000 : false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    gcTime: 0,
-    retry: false,
-  });
-  // Progress omits the upload timestamp. Keep it from the History row.
-  const task = data
-    ? {
-        ...initialTask,
-        ...data,
-        created_at: initialTask.created_at ?? data.created_at,
-      }
-    : initialTask;
   const progress = buildTaskProgress(task, graphEnabled);
   const { meta, stages, percent } = progress;
-  const finished =
-    isTaskRunning(initialTask.status) &&
-    (meta.kind === "success" || meta.kind === "failed");
-  useEffect(() => {
-    if (finished) onFinished();
-  }, [finished, onFinished]);
-
   const done = stages.filter((stage) => stage.state === "success").length;
   const failure = parseAidpFailureReason(
     task.extraction_failure_reason || task.reason
@@ -224,13 +186,6 @@ export default function AidpTaskProgressDrawer({
       onClose={onClose}
       title={t("aidpKnowledge.taskDrawerTitle")}
     >
-      {isError && (
-        <Alert
-          type="warning"
-          showIcon
-          title={t("aidpKnowledge.taskProgressUnavailable")}
-        />
-      )}
       <div className={styles.file}>
         <UploadFileIcon />
         <div>

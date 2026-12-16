@@ -4,7 +4,7 @@ change:
   change_type: requirement
   requirement_id: AIDP-RELEASE-COMPAT
   title: AIDP 正式版与 POC 知识库兼容
-  description: 使用正式版平铺列表及普通上传，隐藏目录、文件预览、文件摘要和敏感词库，引用下载继续按实际定位字段判断。上传中心仅估算浏览器发送时间，传完显示处理中，任务状态与筛选共用文案，处理失败数合计入库失败和图谱构建失败。上传任务按文件类型与图谱开关预留处理阶段，结合 History 实际阶段等权计算进度，只有成功显示 100%。状态列上下展示状态和进度条，详情展示上传时间、当前处理情况、各阶段状态、进度及包含调度等待的耗时。批量重新提取仅提交选中的失败文件，按受理结果展示数量和各文件的失败原因。正式版拖入时跳过文件夹，保留单独的文件。打开任务详情后独立查询单文件进度，进入终态后停止轮询并刷新列表。异步任务完整显示部分成功状态，非成功且有错误信息时可点击失败详情。关联实体折叠展示，编辑关系时支持分页和关键词搜索。实体列表和详情展示英文标识。规则元数据、文件和切片标签、关联候选支持后端搜索和分页。异步任务在名称列表头按类型筛选并直接向 AIDP 请求对应页。新建和编辑本体规则时前端校验描述禁用字符。知识库关联本体库的规则一次查询 100 条，在本地搜索和分页。已关联知识库按每批最多 100 个 ID 补查详情。
+  description: 使用正式版平铺列表及普通上传，隐藏目录、文件预览、文件摘要和敏感词库，引用下载继续按实际定位字段判断。上传中心仅估算浏览器发送时间，传完显示处理中，任务状态与筛选共用文案，处理失败数合计入库失败和图谱构建失败。上传任务按文件类型与图谱开关预留处理阶段，结合 History 实际阶段等权计算进度，只有成功显示 100%。状态列上下展示状态和进度条，详情展示上传时间、当前处理情况、各阶段状态、进度及包含调度等待的耗时。批量重新提取仅提交选中的失败文件，按受理结果展示数量和各文件的失败原因。正式版拖入时跳过文件夹，保留单独的文件。任务详情复用当前页的上传历史，任务离开当前页后保留最后一次显示的数据。异步任务完整显示部分成功状态，非成功且有错误信息时可点击失败详情。关联实体折叠展示，编辑关系时支持分页和关键词搜索。实体列表和详情展示英文标识。规则元数据、文件和切片标签、关联候选支持后端搜索和分页。异步任务在名称列表头按类型筛选并直接向 AIDP 请求对应页。新建和编辑本体规则时前端校验描述禁用字符。知识库关联本体库的规则一次查询 100 条，在本地搜索和分页。已关联知识库按每批最多 100 个 ID 补查详情。
   affected_features:
     existing: []
     added: []
@@ -20,7 +20,7 @@ change:
     reason: 覆盖缺失的可选字段和跨页检索，防止搜索只匹配当前页。
     behaviors:
     - 检索缺少文件定位、文件地址或元数据时仍保留有效文本。
-    - 规则字段按类型和关键词筛选，任务按类型查询当前页，关联候选在可访问范围内先过滤再分页。
+    - 规则字段按类型和关键词筛选，任务按类型查询当前页，关联候选按知识库列表的绑定 ID 过滤后分页，无需补查详情。
     - 上传任务处理失败数使用 History 的入库失败和图谱失败计数之和，兼容未返回图谱计数的版本。
     - 上传任务保留阶段信息，优先显示任务更新时间，缺失时使用文件更新时间。
     test_selectors:
@@ -28,8 +28,6 @@ change:
     - test/ext_components/aidp/test_aidp_search_tool.py::TestAidpFileIdentityAndNorthboundDownload
     - test/backend/ext_components/aidp/test_aidp_ontology_routes.py::test_metadata_picker_search_and_scale_filter_before_pagination
     - test/backend/ext_components/aidp/test_aidp_ontology_services.py::test_task_operations
-    - test/ext_components/aidp/test_aidp_mgmt_app_files_tasks_a.py::TestUploadTasksEndpoint::test_file_progress_requires_read_and_does_not_fetch_history
-    - test/ext_components/aidp/test_aidp_service.py::test_single_file_progress_uses_file_endpoint
     - test/ext_components/aidp/test_aidp_mgmt_app_kb_crud.py::TestListKnowledgeBases::test_picker_filters_accessible_kbs_before_paging
     - test/ext_components/aidp/test_aidp_mgmt_app_files_tasks_a.py::TestUploadTasksEndpoint::test_upload_task_failed_includes_graph_failures
     - test/ext_components/aidp/test_aidp_mgmt_mock_server.py::test_history_separates_ingestion_and_graph_failure_counts

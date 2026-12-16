@@ -6580,7 +6580,6 @@
   "aidpKnowledge.taskInQueue": "文件已上传，等待处理",
   "aidpKnowledge.taskIngested": "文件入库成功",
   "aidpKnowledge.taskFinalizing": "正在完成入库处理",
-  "aidpKnowledge.taskProgressUnavailable": "暂时无法获取最新进度，当前显示上次获取的结果。",
   "aidpKnowledge.taskPreparing": "正在准备文件处理",
   "aidpKnowledge.taskWaitingFor": "等待{{stage}}",
   "aidpKnowledge.taskWorkingOn": "正在进行{{stage}}",

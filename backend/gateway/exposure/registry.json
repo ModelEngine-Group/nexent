@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-746-rows",
+  "revision": "generated-745-rows",
   "routes": [
     {
       "method": "GET",
@@ -1395,17 +1395,6 @@
       "target": "management",
       "source": "backend/ext_components/aidp/apps/aidp_mgmt_app.py",
       "route_id": "route-cefa150bba18fa88",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/upload-tasks/{file_uuid}/progress",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/ext_components/aidp/apps/aidp_mgmt_app.py",
-      "route_id": "route-7b85f22186f73163",
       "credential_kinds": [
         "session"
       ]

@@ -40,7 +40,6 @@ from ext_components.aidp.services.aidp_client import (
     _get_retrieval_path,
     _normalize_upstream_error,
     _raise_aidp_http_error,
-    _request_aidp_json,
     _request_with_retry,
     _resolve_aidp_folder_id,
     _resolve_tenant_id,
@@ -1802,21 +1801,6 @@ def list_aidp_channels_impl(
             ErrorCode.AIDP_RESPONSE_ERROR,
             f"Failed to parse AIDP API response: {str(e)}",
         )
-
-
-def get_aidp_file_progress_impl(
-    server_url: str, api_key: str, kds_id: str, file_uuid: str,
-) -> Dict[str, Any]:
-    """Read a single task independently of history pagination and filters."""
-    task = _request_aidp_json(
-        server_url, api_key, "GET",
-        f"{_get_knowledge_files_path(kds_id)}/{file_uuid}/Progress",
-        context="get-file-progress",
-    )
-    result = _normalize_history_doc(task)
-    if not result.get("status"):
-        raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "Missing AIDP file progress status")
-    return result
 
 
 def list_aidp_doc_history_impl(

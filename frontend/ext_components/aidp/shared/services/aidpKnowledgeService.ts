@@ -626,18 +626,6 @@ class AidpKnowledgeService {
     };
   }
 
-  async getUploadTaskProgress(
-    id: string,
-    fileUuid: string,
-    signal?: AbortSignal
-  ): Promise<AidpDocumentItem> {
-    const response = await fetchWithErrorHandling(
-      buildUrl(API_ENDPOINTS.aidpMgmt.kbUploadTaskProgress(id, fileUuid), {}),
-      { method: "GET", headers: getAuthHeaders(), signal }
-    );
-    return response.json();
-  }
-
   /**
    * Retry selected failed upload tasks in one request.
    */

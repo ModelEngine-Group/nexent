@@ -96,6 +96,13 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
     !pollingPaused
   );
   const tasks = useMemo(() => tasksQuery.data?.value ?? [], [tasksQuery.data]);
+  // Keep the last visible History row if the task leaves the filtered page.
+  const updatedTask =
+    detailTask?.file_uuid &&
+    tasks.find((row) => row.file_uuid === detailTask.file_uuid);
+  if (updatedTask && updatedTask !== detailTask) {
+    setDetailState({ knowledgeBaseId, task: updatedTask });
+  }
   const taskTotal = tasksQuery.data?.total_count ?? tasks.length;
   const taskHasMore = tasksQuery.data?.has_more ?? false;
   const taskTotalReliable = tasksQuery.data?.total_reliable !== false;
@@ -523,9 +530,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
       {detailTask && (
         <AidpTaskProgressDrawer
           key={detailTask.file_uuid}
-          knowledgeBaseId={knowledgeBaseId}
           task={detailTask}
-          onFinished={refreshTasks}
           graphEnabled={graphEnabled}
           canEdit={canEdit}
           retrying={retryingFileUuid !== null || batchRetrying}

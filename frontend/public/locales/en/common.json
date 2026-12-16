@@ -6651,7 +6651,6 @@
   "aidpKnowledge.taskInQueue": "File uploaded and queued for processing",
   "aidpKnowledge.taskIngested": "File indexed successfully",
   "aidpKnowledge.taskFinalizing": "Finalizing ingestion",
-  "aidpKnowledge.taskProgressUnavailable": "Unable to refresh progress. Showing the last available result.",
   "aidpKnowledge.taskPreparing": "Preparing to process the file",
   "aidpKnowledge.taskWaitingFor": "Waiting for {{stage}}",
   "aidpKnowledge.taskWorkingOn": "Processing {{stage}}",

@@ -59,14 +59,14 @@ const rowDelete = () =>
   });
 
 describe("AIDP-FE-FILES-01", () => {
-  it("tracks single file progress to failure after the task leaves History", async () => {
+  it("tracks graph progress and failure from History in release mode", async () => {
     vi.useFakeTimers();
     identity.aidpPocMode = false;
     const history = detailPath + "/upload-tasks";
-    const progress = history + "/file-a/progress";
     let phase = 0;
+    let visible = true;
     server.handler = (request) => {
-      if (![history, progress].includes(request.url.pathname))
+      if (request.url.pathname !== history)
         throw new Error("Unexpected detail request");
       const completed = ["ocr", "chunker", "embedding", "vdb"].map(
         (stage_name) => ({
@@ -90,25 +90,26 @@ describe("AIDP-FE-FILES-01", () => {
         [...completed, graph],
         [...completed, graph],
       ][phase];
-      const task = {
-        file_name: "graph.pdf",
-        file_uuid: "file-a",
-        file_size: "763337",
-        status: failed ? "GRAPHFAILED" : "EXTRACTING",
-        finished_at: 1797317698,
-        extraction_failure_reason: failed
-          ? '{"error_code":60001,"msg":"Extraction failed"}'
-          : undefined,
-
-        stages,
-        stage_progresses: phase === 3 ? '{"graph":80.0}' : "{}",
-        stage_durations: failed ? '{"graph":19817.86}' : "{}",
-        total_duration: failed ? 19835 : null,
-      };
-      if (request.url.pathname === progress) return reply(task);
       return reply({
-        value:
-          phase >= 4 ? [] : [{ ...task, created_at: "2026-12-16T01:56:51Z" }],
+        value: visible
+          ? [
+              {
+                file_name: "graph.pdf",
+                file_uuid: "file-a",
+                file_size: "763337",
+                status: failed ? "GRAPHFAILED" : "EXTRACTING",
+                finished_at: 1797317698,
+                extraction_failure_reason: failed
+                  ? '{"error_code":60001,"msg":"Extraction failed"}'
+                  : undefined,
+                created_at: "2026-12-16T01:56:51Z",
+                stages,
+                stage_progresses: phase === 3 ? '{"graph":80.0}' : "{}",
+                stage_durations: failed ? '{"graph":19817.86}' : "{}",
+                total_duration: failed ? 19835 : null,
+              },
+            ]
+          : [],
         stats: {
           total: 345,
           extracting: failed ? 0 : 266,
@@ -150,15 +151,14 @@ describe("AIDP-FE-FILES-01", () => {
     ).toBeInTheDocument();
     async function tick(expected: number) {
       phase++;
-      await advance(5000);
+      await advance(10_000);
       await advance(5);
       expect(totalBar()).toHaveAttribute("aria-valuenow", String(expected));
-      if (phase === 2)
-        expect(row.getByRole("progressbar")).toHaveAttribute(
-          "aria-valuenow",
-          "80",
-        );
-      if (phase === 4) expect(screen.getAllByText("graph.pdf")).toHaveLength(1);
+      const currentRow = within(screen.getByRole("row", { name: /graph.pdf/ }));
+      expect(currentRow.getByRole("progressbar")).toHaveAttribute(
+        "aria-valuenow",
+        String(expected),
+      );
     }
     await tick(40);
     expect(
@@ -175,18 +175,22 @@ describe("AIDP-FE-FILES-01", () => {
     await tick(96);
     expect(details.getByText(/216 \/ 270/)).toBeInTheDocument();
     await tick(99);
+    visible = false;
+    await advance(10_000);
+    await advance(5);
+    expect(screen.getAllByText("graph.pdf")).toHaveLength(1);
+    expect(totalBar()).toHaveAttribute("aria-valuenow", "99");
+    visible = true;
     await tick(96);
     expect(details.getByText("60001")).toBeInTheDocument();
     expect(details.getByText("Extraction failed")).toBeInTheDocument();
     expect(details.getByText("5h 30m 18s")).toBeInTheDocument();
     expect(details.getAllByRole("progressbar")).toHaveLength(6);
     expect(details.queryByText(t("aidpKnowledge.retryTask"))).toBeNull();
-    expect(details.getByText(/2026-12-16/)).toBeInTheDocument();
-    expect(matching(progress)).toHaveLength(6);
-    expect(matching(history)).toHaveLength(4);
+    expect(requests.filter((r) => r.url.pathname !== history)).toHaveLength(0);
+    const count = matching(history).length;
     await advance(10_000);
-    expect(matching(progress)).toHaveLength(6);
-    expect(matching(history)).toHaveLength(4);
+    expect(matching(history)).toHaveLength(count);
   });
 
   it("keeps non-graph progress, legacy rows and mixed failure retries separate", async () => {
