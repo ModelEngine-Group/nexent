@@ -1077,7 +1077,8 @@ const HomeContent: FC<{
       getRuntimePlanStore(
         runtime,
         activeThreadId ?? runtime.threads.getState().mainThreadId
-      )
+      ),
+      activeThreadId ?? runtime.threads.getState().mainThreadId
     );
 
     restoreHistoricalChatMode(conversationId);

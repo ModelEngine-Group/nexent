@@ -1217,7 +1217,7 @@ const HomeContent: FC = () => {
     const conversationId = activeConversationId
       ? String(activeConversationId)
       : undefined;
-    restoreHistoricalPlan(conversationId);
+    restoreHistoricalPlan(conversationId, undefined, activeThreadId);
 
     restoreHistoricalChatMode(conversationId);
   }, [activeConversationId, activeThreadId]);

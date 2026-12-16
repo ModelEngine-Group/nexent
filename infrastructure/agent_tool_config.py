@@ -31,6 +31,18 @@ _PLAN_TOOLS = (
     ("update_plan", "UpdatePlanTool", '{"step_id": "string", "status": "string", "title": "string", "steps": "array", "require_confirmation": "boolean"}'),
 )
 PLAN_TOOL_NAMES = frozenset(name for name, _, _ in _PLAN_TOOLS)
+_PLAN_TOOL_CLASSES = {name: class_name for name, class_name, _ in _PLAN_TOOLS}
+
+
+def is_plan_tool_config(tool: ToolConfig) -> bool:
+    """Recognize fixed host bindings, without reserving ordinary MCP tool names."""
+    return (
+        tool.source == "mcp"
+        and tool.name in _PLAN_TOOL_CLASSES
+        and tool.class_name == _PLAN_TOOL_CLASSES[tool.name]
+        and tool.usage is None
+        and tool.origin_name is None
+    )
 
 
 def build_plan_tool_configs() -> list[ToolConfig]:

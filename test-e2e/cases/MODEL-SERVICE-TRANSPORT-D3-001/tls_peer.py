@@ -9,6 +9,7 @@ import time
 
 home, mode = Path(sys.argv[1]), sys.argv[2]
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.minimum_version = ssl.TLSVersion.TLSv1_2
 context.load_cert_chain(home / "cert.pem", home / "key.pem")
 
 

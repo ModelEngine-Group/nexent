@@ -523,7 +523,10 @@ def canonicalize_assistant_units(units):
         if step_id is not None else root_answers[-1:]
     )
     # Canonical text comes from original body fragments, never from serialized storage envelopes.
-    answer = "".join("".join(unit.get("_content_fragments", [unit["content"]])) for unit in answer_units)
+    answer = "".join(
+        "".join(unit.get("_content_fragments", [unit.get("content", unit.get("unit_content", ""))]))
+        for unit in answer_units
+    )
     envelope = answer_units[-1].get("_runtime_envelope") if answer_units else None
     remove_answer_only_steps(units)
     total_bytes = finalize_buffered_unit_fragments(units)

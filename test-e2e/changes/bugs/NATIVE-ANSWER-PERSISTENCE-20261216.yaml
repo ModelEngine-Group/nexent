@@ -43,9 +43,10 @@ change:
     - test/backend/services/test_agentos_conversation_projection.py
     - test/backend/services/test_agent_run_final_answers.py
     - test/backend/services/test_northbound_final_answer_stream.py
+    - test/backend/management/test_agent_persistence_boundary.py
     reason: Add missing real projection inputs in traditional UT; strengthen the existing backend-to-browser
       D4 proof instead of adding a duplicate D1 or another Case.
-  notes: 'Design: nexent-doc/docs/Developing/chat-auto-planning/detailed-design.md, AP-AC-04 and output
+  notes: 'Design: nexent-doc/docs/Developing/chat-auto-planning/按需计划能力详细设计说明书.md, AP-AC-04 and output
     persistence correction. D4 uses controlled in-memory browser fixtures and real backend projection,
     no shared factories; page and routes are context-owned and released. Real ADMIN runtime probes
     remain separate from formally blocked plan Cases. The observed screenshot is retained outside Git.

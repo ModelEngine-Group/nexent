@@ -4,6 +4,44 @@ import { expect, it } from "vitest";
 import { createPlanStore, getRuntimePlanStore } from "@/lib/planStore";
 import { restoreHistoricalPlan } from "@/app/newchat/adapter/conversation-thread-list-adapter";
 
+it("preserves a draft thread's accepted stream when its server ID is bound", () => {
+  const store = createPlanStore();
+  restoreHistoricalPlan(undefined, store, "draft-thread");
+  const stream = store.activate();
+  store.set({
+    title: "Live",
+    steps: [{ id: "a", title: "A", status: "pending" }],
+  });
+  restoreHistoricalPlan("42", store, "draft-thread");
+  expect(store.isCurrent(stream)).toBe(true);
+  expect(store.data?.title).toBe("Live");
+  store.updateStep("a", "completed");
+  expect(store.data?.steps[0].status).toBe("completed");
+  restoreHistoricalPlan();
+});
+
+it("still invalidates a stream when the local thread or bound conversation changes", () => {
+  const store = createPlanStore();
+  restoreHistoricalPlan(undefined, store, "first");
+  const old = store.activate();
+  restoreHistoricalPlan("42", store, "second");
+  expect(store.isCurrent(old)).toBe(false);
+  const next = store.activate();
+  restoreHistoricalPlan("43", store, "second");
+  expect(store.isCurrent(next)).toBe(false);
+  restoreHistoricalPlan();
+});
+
+it("preserves the workbench fallback stream when the same draft receives its server ID", async () => {
+  const { planRegistry } =
+    await import("@/app/newchat/adapter/remote-chat-model-adapter");
+  restoreHistoricalPlan(undefined, undefined, "workbench-draft");
+  const stream = planRegistry.activate();
+  restoreHistoricalPlan("99", undefined, "workbench-draft");
+  expect(planRegistry.isCurrent(stream)).toBe(true);
+  restoreHistoricalPlan();
+});
+
 it("isolates identical step IDs between runtimes and local threads", () => {
   const left = {},
     right = {};

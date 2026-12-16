@@ -1631,7 +1631,7 @@ class TestPoolManagerLogic:
     def _build_pool(self):
         return SandboxPoolManager.get_instance()
 
-    def test_acquire_session_creates_fresh_each_time_no_pooling(self):
+    def test_acquire_session_creates_fresh_each_time_no_pooling(self, monkeypatch):
         """For SESSION scope, no executor is ever returned to the pool."""
         pm = self._build_pool()
         logger = sandbox_module.logging.getLogger("test_sandbox")
@@ -1640,8 +1640,18 @@ class TestPoolManagerLogic:
             scope=SandboxScope.SESSION,
             docker_image="img:latest",
         )
+        first, second = object(), object()
+        build = MagicMock(side_effect=[first, second])
+        destroy = MagicMock()
+        monkeypatch.setattr(pm, "_build_executor", build)
+        monkeypatch.setattr(pm, "_destroy_executor", destroy)
         ex1 = pm.acquire(cfg, logger)
         pm.release(ex1, logger)
+        ex2 = pm.acquire(cfg, logger)
+        pm.release(ex2, logger)
+        assert ex1 is first and ex2 is second
+        assert build.call_count == 2
+        assert destroy.call_args_list == [call(first, logger), call(second, logger)]
         assert pm._pools == {}  # never pooled
 
     def test_system_owner_does_not_install_host_tool_bridge(self, monkeypatch):

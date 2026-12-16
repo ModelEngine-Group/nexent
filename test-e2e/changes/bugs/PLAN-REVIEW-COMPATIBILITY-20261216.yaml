@@ -1,0 +1,39 @@
+schema_version: '1.0'
+change:
+  change_id: PLAN-REVIEW-COMPATIBILITY-20261216
+  change_type: bugfix
+  bug_id: PLAN-REVIEW-COMPATIBILITY-20261216
+  title: Preserve first-send plan streams and existing same-named MCP tools
+  description: Correct two review-confirmed lifecycle and backward-compatibility boundaries without new APIs.
+  observed_behavior: Binding a new conversation's server ID restores history in the same local thread and invalidates its accepted stream generation, suppressing later plan/progress events while the review card can still appear. A business MCP tool named create_plan or update_plan is classified as an internal tool even when planning is disabled and fails snapshot export.
+  expected_behavior: Binding a server ID to the same draft thread preserves its current stream and display; real local-thread or established-conversation switches still invalidate stale events. Identify internal planning by its fixed host binding, not its visible name. Disabled planning leaves business MCP bindings unchanged. Enabled planning rejects ambiguous name conflicts with a controlled validation error before mutation, and internal injection stays complete and idempotent.
+  escaped_stage: unknown
+  coverage_gap:
+    type: no_gap
+    description: The existing PW-CHAT-03 initial-plan panel assertion already detects the frontend journey failure but its real preparation remains blocked. Traditional UT omitted server-ID binding after acceptance and business/internal name collisions; the new regressions cover these internal branches without inventing duplicate formal Cases.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-059, V5-PW-CHAT-03]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: [AGT-025, PW-CHAT-03]
+    modified: []
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - A delayed actual SSE plan/progress stream survives the same draft receiving its server ID.
+    - True thread/conversation switches still retire stale stream ownership.
+    - Disabled planning exports same-named business MCP tools through the persisted MCP path.
+    - Enabled conflicts fail without mutating business tools, and partial internal injection completes exactly once.
+    test_selectors:
+    - frontend/tests/workbench/PlanningScope.test.ts
+    - frontend/tests/workbench/PlanningStreams.test.ts
+    - test/backend/services/test_plan_tool_identity.py
+    - test/backend/services/test_snapshot_export_boundaries.py
+    - test/backend/agents/test_create_agent_info.py
+    reason: These regressions exercise the actual store/adapter and compiler/export branches with external catalog collaborators controlled. Existing runtime/browser Cases retain their independent proof obligations and preparation blockers.
+  notes: Reuse chat-auto-planning detailed design AP-AC-07/10/17/19 and SIM-10. Source-name conflicts are deliberate opt-in validation errors, never silent overwrites or new public fields. Review threads discussion_r4941688802 and discussion_r4941690061 provide the triggers. Formal preparation is not weakened and blocked execution is not reported as PASS.

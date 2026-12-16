@@ -106,6 +106,10 @@ type RemoteThreadMetadata = Awaited<
 >;
 
 const historicalPlanCache = new Map<string, PlanData | null>();
+const historicalPlanBindings = new WeakMap<
+  typeof planRegistry,
+  { localThreadId: string; conversationId?: string }
+>();
 type HistoricalChatMode = "planning" | "execution";
 
 let activeHistoricalConversationId: string | undefined;
@@ -118,10 +122,21 @@ const historicalChatModeCache = new Map<string, HistoricalChatMode>();
 
 export const restoreHistoricalPlan = (
   conversationId?: string,
-  store = planRegistry
+  store = planRegistry,
+  localThreadId?: string
 ): void => {
+  const previous = historicalPlanBindings.get(store);
+  const bindsServerId =
+    localThreadId !== undefined &&
+    previous?.localThreadId === localThreadId &&
+    previous.conversationId === undefined &&
+    conversationId !== undefined;
+  if (localThreadId !== undefined)
+    historicalPlanBindings.set(store, { localThreadId, conversationId });
   activeHistoricalConversationId = conversationId;
   activeHistoricalPlanStore = store;
+  // A draft's server ID names the same live stream, rather than a history switch.
+  if (bindsServerId) return;
   store.activate();
   if (!conversationId) {
     store.set(null);

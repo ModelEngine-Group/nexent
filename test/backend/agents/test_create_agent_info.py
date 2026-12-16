@@ -2913,8 +2913,14 @@ class TestAdditionalAgentInfoCoverage:
         mock_tool_config.reset_mock()
         first_tool = MagicMock(name="create_plan")
         first_tool.name = "create_plan"
+        first_tool.class_name = "CreatePlanTool"
+        first_tool.source = "mcp"
+        first_tool.usage = first_tool.origin_name = None
         second_tool = MagicMock(name="update_plan")
         second_tool.name = "update_plan"
+        second_tool.class_name = "UpdatePlanTool"
+        second_tool.source = "mcp"
+        second_tool.usage = second_tool.origin_name = None
         mock_tool_config.side_effect = [first_tool, second_tool]
 
         try:
