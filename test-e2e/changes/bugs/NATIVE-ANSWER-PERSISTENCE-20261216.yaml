@@ -1,0 +1,53 @@
+schema_version: '1.0'
+change:
+  change_id: NATIVE-ANSWER-PERSISTENCE-20261216
+  change_type: bugfix
+  bug_id: NATIVE-ANSWER-PERSISTENCE-20261216
+  title: Keep native answer envelopes out of canonical answer text
+  description: Preserve the existing native output and history contract through the real persistence projection.
+  observed_behavior: A real Jiuwen plan reconfirmation screenshot shows a serialized final_answer envelope
+    as answer text. AssistantMessageProjection seeds mergeable fragments with serialized envelopes,
+    never supplies the runtime envelope required by its own continuation/finalization helpers, and
+    canonicalize_assistant_units concatenates persisted envelopes into the canonical answer.
+  expected_behavior: Buffer native text separately from trusted envelope metadata, retain native identity
+    in durable units, and derive canonical answer text from the original body fragments without parsing
+    JSON inside ordinary answer text. Preserve root/child and block boundaries, legacy output and terminal validation.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: Existing fragment UT manually supplies _runtime_envelope and does not exercise the
+      actual projection producer. Existing output D4 hand-serializes history rather than using the real persistence projector.
+  feature_contract_changed: false
+  affected_features:
+    existing: [JIUWEN-OUTPUT]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-CLARIFICATION-HISTORY-D4-001]
+    modified: [JIUWEN-OUTPUT-D4-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Native answer bodies remain plain while durable units retain the original native identity.
+    - Fragment joining, block boundaries and child/root scope do not mix answer content.
+    - Ordinary JSON answers, legacy fragments, non-persistent streams and strict terminal validation remain unchanged.
+    - Live and history answer projections follow immutable reasoning-part replacements so a preview
+      cannot leave the confirmed body duplicated in the process; preserve deep reasoning and rollback.
+    test_selectors:
+    - test/backend/utils/test_native_answer_persistence.py
+    - test/backend/utils/test_runtime_output.py
+    - test/backend/utils/test_nexent_output.py
+    - test/backend/services/test_agentos_conversation_projection.py
+    - test/backend/services/test_agent_run_final_answers.py
+    - test/backend/services/test_northbound_final_answer_stream.py
+    reason: Add missing real projection inputs in traditional UT; strengthen the existing backend-to-browser
+      D4 proof instead of adding a duplicate D1 or another Case.
+  notes: 'Design: nexent-doc/docs/Developing/chat-auto-planning/detailed-design.md, AP-AC-04 and output
+    persistence correction. D4 uses controlled in-memory browser fixtures and real backend projection,
+    no shared factories; page and routes are context-owned and released. Real ADMIN runtime probes
+    remain separate from formally blocked plan Cases. The observed screenshot is retained outside Git.
+    Frontend regression selectors: frontend/tests/workbench/UnifiedOutputStream.test.ts and
+    frontend/tests/workbench/CompleteAnswerPreview.test.ts, plus existing history projection callers.'

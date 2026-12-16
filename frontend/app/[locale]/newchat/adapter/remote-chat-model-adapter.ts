@@ -2409,7 +2409,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       if (chunk.replayUnavailable) replayFallbackOutcome = chunk.content;
       else terminalOutcome = chunk.content;
     };
-    const parentReasoning = createReasoningAccumulator(contentParts);
+    const parentReasoning = createReasoningAccumulator(
+      contentParts,
+      (previous, next) => finalAnswers.replaceReasoningPart(previous, next)
+    );
     const nl2SkillFilePartIndices = new Map<string, number>();
     let nl2SkillSummaryPartIndex: number | null = null;
     type Nl2SkillAttemptCheckpoint = {

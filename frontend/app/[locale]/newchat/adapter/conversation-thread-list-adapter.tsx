@@ -385,18 +385,31 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       () => remoteId,
       async () => ({ remoteId, externalId: undefined })
     );
-    const selected = detail.message.find((item) => String(item.message_id) === target);
-    const position = selected?.message_index;
-    const message = position == null ? detail.message : detail.message.filter((item) =>
-      item.role !== "user" || item.message_index !== position || item === selected
+    const selected = detail.message.find(
+      (item) => String(item.message_id) === target
     );
-    return adapter.projectHistory({ ...detail, message, next_cursor: null }, remoteId).repository;
+    const position = selected?.message_index;
+    const message =
+      position == null
+        ? detail.message
+        : detail.message.filter(
+            (item) =>
+              item.role !== "user" ||
+              item.message_index !== position ||
+              item === selected
+          );
+    return adapter.projectHistory(
+      { ...detail, message, next_cursor: null },
+      remoteId
+    ).repository;
   }
 
   constructor(
     private readonly getRemoteId: () => string | undefined,
     private readonly initializeThread: () => Promise<RemoteThreadInitializeResponse>,
-    private readonly loadDetail?: () => Promise<ApiConversationDetail | undefined>,
+    private readonly loadDetail?: () => Promise<
+      ApiConversationDetail | undefined
+    >,
     private readonly pagingScope?: ConversationDetailReader
   ) {}
 
@@ -476,9 +489,8 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
   private projectHistory(detail: ApiConversationDetail, remoteId: string) {
     let restoredPlan: PlanData | null = null;
     const messages: HistoryMessage[] = [];
-    const positions = detail.next_cursor !== undefined
-      ? new Map<string, number>()
-      : undefined;
+    const positions =
+      detail.next_cursor !== undefined ? new Map<string, number>() : undefined;
     let assistantIdx = 0;
 
     const historyMessages = collapseRefreshUserMessages(detail.message);
@@ -646,8 +658,11 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         }
         if (text) content.push({ type: "text", text });
       } else {
-        const parentReasoning = createReasoningAccumulator(content);
         const finalAnswers = createFinalAnswerProjection(content);
+        const parentReasoning = createReasoningAccumulator(
+          content,
+          finalAnswers.replaceReasoningPart
+        );
         // Per-invocation map of currently-open sub-agent runs reconstructed
         // from persisted ``subagent_start`` / ``subagent_end`` units. We do
         // not route inner parts into a separate ``subagent-group`` array;

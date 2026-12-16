@@ -405,7 +405,9 @@ class AssistantMessageProjection:
             "mergeable": mergeable,
         }
         if mergeable:
-            unit.update(_content_fragments=[persisted_content], content="", unit_content="")
+            unit.update(_content_fragments=[content], content="", unit_content="", _block_id=data.get("block_id"))
+            if is_runtime_event(data):
+                unit["_runtime_envelope"] = dict(data)
         if unit_index is None:
             self.units.append(unit)
             self.next_unit_index += 1
@@ -520,11 +522,14 @@ def canonicalize_assistant_units(units):
         [unit for unit in root_answers if unit.get("_step_id") == step_id]
         if step_id is not None else root_answers[-1:]
     )
+    # Canonical text comes from original body fragments, never from serialized storage envelopes.
+    answer = "".join("".join(unit.get("_content_fragments", [unit["content"]])) for unit in answer_units)
+    envelope = answer_units[-1].get("_runtime_envelope") if answer_units else None
     remove_answer_only_steps(units)
     total_bytes = finalize_buffered_unit_fragments(units)
-    answer = "".join(unit["content"] for unit in answer_units)
     if len(answer_units) > 1:
         earlier = {id(unit) for unit in answer_units[:-1]}
         units[:] = [unit for unit in units if id(unit) not in earlier]
-        answer_units[-1].update(content=answer, unit_content=answer)
+        persisted = json.dumps({**envelope, "content": answer}, ensure_ascii=False) if envelope else answer
+        answer_units[-1].update(content=persisted, unit_content=persisted)
     return answer, total_bytes
