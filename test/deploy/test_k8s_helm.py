@@ -810,7 +810,15 @@ def test_fixed_runtime_replicas_render_with_kubernetes_system_sandbox(
     assert runtime["spec"]["strategy"] == {"type": "Recreate"}
     pod = runtime["spec"]["template"]["spec"]
     assert pod["serviceAccountName"] == "nexent-runtime-sandbox"
-    env = {entry["name"]: entry for entry in pod["containers"][0]["env"]}
+    container = pod["containers"][0]
+    assert container["resources"]["limits"] == {"cpu": 2, "memory": "2Gi"}
+    assert container["resources"]["requests"] == {"cpu": "500m", "memory": "256Mi"}
+    assert container["startupProbe"]["httpGet"] == {"path": "/health/live", "port": 5014}
+    assert container["livenessProbe"] == {
+        "tcpSocket": {"port": 5014}, "initialDelaySeconds": 10, "periodSeconds": 10,
+    }
+    assert container["readinessProbe"]["httpGet"] == {"path": "/health/ready", "port": 5014}
+    env = {entry["name"]: entry for entry in container["env"]}
     assert env["NEXENT_SANDBOX_PROVIDER"]["value"] == "kubernetes"
     assert env["NEXENT_SANDBOX_DEFAULT_LEVEL"]["value"] == "kubernetes"
     assert env["NEXENT_SANDBOX_DEFAULT_SCOPE"]["value"] == "system"
@@ -856,7 +864,7 @@ def test_backend_charts_declare_delayed_process_health_probes(component: str, po
         deployment = (chart / "templates" / "_pod-spec.tpl").read_text(encoding="utf-8")
     values = yaml.safe_load((chart / "values.yaml").read_text(encoding="utf-8"))
 
-    assert deployment.count("path: /health/live") == 2
+    assert deployment.count("path: /health/live") == (1 if component == "nexent-runtime" else 2)
     assert "path: /health/ready" in deployment
     assert f"port: {port}" in deployment
     assert "initialDelaySeconds: {{ .Values.probes.startup.initialDelaySeconds }}" in deployment

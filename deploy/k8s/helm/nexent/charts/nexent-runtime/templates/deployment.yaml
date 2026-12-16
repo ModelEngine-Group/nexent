@@ -178,8 +178,7 @@ spec:
             timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
             failureThreshold: {{ .Values.probes.startup.failureThreshold }}
           livenessProbe:
-            httpGet:
-              path: /health/live
+            tcpSocket:
               port: 5014
             initialDelaySeconds: 10
             periodSeconds: 10

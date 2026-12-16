@@ -18,15 +18,15 @@ from starlette.responses import JSONResponse
 
 from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, AgentOperation, AgentRunReference, PreparedAgentRun
 from contracts.constants.environment import (
-    NEXENT_RECOVERY_MODE, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS, RUNTIME_CANCEL_POLL_INTERVAL_SECONDS,
+    NEXENT_RECOVERY_MODE, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS,
 )
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import (
-    ActiveExecutionError, RunIdentity, begin_execution, finish_execution, mark_running, stop_requested, track_execution,
+    ActiveExecutionError, RunIdentity, begin_execution, finish_execution, mark_running, track_execution,
     untrack_execution,
 )
 from infrastructure.rdb.conversation_state import load_execution_result_record
-from infrastructure.redis.agent_events import RunJournal
+from infrastructure.redis.agent_events import AsyncRunJournal
 from infrastructure.redis.run_state import runtime_state_service
 from nexent.core.concurrency import ManagedTaskSpec, ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
 from nexent.core.agents.context.execution_history import ExecutionHistory
@@ -39,6 +39,7 @@ from runtime.agentos.prepared_evaluation import (
     discard_prepared_workspace, load_prepared_run, prepare_run_snapshot, release_prepared_run,
 )
 from runtime.agentos.history_sources import discover_summary_sources
+from runtime.agentos.stop_monitor import prepared_run_stops
 from runtime.executions import AgentRunConcurrencyExceededError, agent_run_manager
 from runtime.sandbox_runtime import OwnedSandboxRun, release_agentos_sandbox, reserve_agentos_sandbox
 from runtime.thread_management import agent_stream_producer_tasks, runtime_thread_manager
@@ -87,15 +88,7 @@ async def _control_io(task, function, *args, **kwargs):
 
 
 async def _wait_for_stop(identity, lease_lost=None):
-    while not await _control_io("agentos-prepared-stop", stop_requested, identity):
-        if lease_lost is None:
-            await asyncio.sleep(RUNTIME_CANCEL_POLL_INTERVAL_SECONDS)
-        else:
-            try:
-                await asyncio.wait_for(lease_lost.wait(), timeout=RUNTIME_CANCEL_POLL_INTERVAL_SECONDS)
-            except TimeoutError:
-                continue
-            return
+    await prepared_run_stops.wait(identity, lease_lost)
 
 
 async def _snapshot_chunks(info, slot=None):
@@ -171,7 +164,7 @@ def _execution_record(history, event):
 
 async def _append_event(journal, sequence, kind, payload):
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    await _control_io("agentos-prepared-event", journal.append, sequence, f"event: {kind}\ndata: {data}\n\n")
+    await journal.append(sequence, f"event: {kind}\ndata: {data}\n\n")
 
 
 async def _run_snapshot(payload, actor, identity, journal, slot=None):
@@ -294,19 +287,6 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
                 slot.cleanup = partial(release_prepared_run, info, identity.conversation_id, identity.user_id, status)
 
 
-def _commit_terminal(identity, journal, status, error_code):
-    finished = finish_execution(identity, status)
-    if finished:
-        try:
-            if error_code is None:
-                journal.repair_terminal(status)
-            else:
-                journal.repair_terminal(status, error_code=error_code)
-        except (RedisError, RuntimeError):
-            logger.exception("Prepared AgentOS journal will be reconciled run_id=%s", identity.run_id)
-    return finished
-
-
 async def _finish_producer(runner, monitor, identity, journal, status, slot=None, *, error_code=None):
     for task in (runner, monitor):
         if not task.done():
@@ -319,8 +299,8 @@ async def _finish_producer(runner, monitor, identity, journal, status, slot=None
         if slot.cleanup is not None:
             slot.cleanup()
     try:
-        return await run_blocking(
-            "agentos-prepared-finish", _commit_terminal, identity, journal, status, error_code,
+        finished = await run_blocking(
+            "agentos-prepared-finish", finish_execution, identity, status,
             lane="run-finalization", owner="runtime",
         )
     except (SQLAlchemyError, RuntimeError, ThreadQueueTimedOut) as exc:
@@ -329,6 +309,15 @@ async def _finish_producer(runner, monitor, identity, journal, status, slot=None
             untrack_execution(identity)
         logger.exception("Prepared AgentOS terminal will be reconciled run_id=%s", identity.run_id)
         return False
+    if finished:
+        try:
+            if error_code is None:
+                await journal.repair_terminal(status)
+            else:
+                await journal.repair_terminal(status, error_code=error_code)
+        except (RedisError, RuntimeError):
+            logger.exception("Prepared AgentOS journal will be reconciled run_id=%s", identity.run_id)
+    return finished
 
 
 async def _produce(payload, actor, identity, journal, slot=None):
@@ -388,11 +377,11 @@ async def _start_journal(identity, *, agent_scope=None):
         raise HTTPException(status_code=503, detail={"code": "AGENTOS_EXECUTION_STORE_UNAVAILABLE"}) from exc
 
     track_execution(identity)
-    journal = RunJournal(
+    journal = AsyncRunJournal(
         identity.tenant_id, identity.user_id, identity.conversation_id, identity.run_id, retain_for_projection=True,
     )
     try:
-        await _control_io("agentos-prepared-journal", journal.start)
+        await journal.start()
     except (RedisError, RuntimeError) as exc:
         try:
             await run_blocking("agentos-prepared-reject", finish_execution, identity, "failed",

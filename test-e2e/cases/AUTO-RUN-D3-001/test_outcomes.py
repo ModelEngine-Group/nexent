@@ -40,9 +40,11 @@ CHUNK = f"event: agentos_observer\ndata: {json.dumps({'type': 'final_answer', 'c
 
 
 @pytest.fixture
-def wire(monkeypatch):
+async def wire(monkeypatch):
     url, _ = deployed_redis_urls()
     monkeypatch.setattr(run_state, "RUNTIME_STATE_REDIS_URL", url)
+    monkeypatch.setattr(agent_events, "RUNTIME_STATE_REDIS_URL", url)
+    monkeypatch.setattr(agent_events, "journal_follower", agent_events.JournalFollower())
     service = run_state.RuntimeStateService()
     client = redis.from_url(url, decode_responses=True, socket_timeout=3, socket_connect_timeout=3)
     service._client = client
@@ -59,6 +61,7 @@ def wire(monkeypatch):
     try:
         yield journal
     finally:
+        await agent_events.journal_follower.close()
         keys = [key for item in journals.values() for key in (item.key, item.cancel_key)]
         if keys:
             client.delete(*keys)

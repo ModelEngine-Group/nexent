@@ -116,7 +116,9 @@ Config, Runtime, and MCP share the `nexent-ssh-keys` PVC at `/opt/ssh-keys`, mou
 
 Config, Runtime, and Northbound use `/health/live` startup probes, while Web probes `/healthz` on port 3000 using its configured protocol. Each service waits 30 seconds before its first startup check; the following probe budget is five minutes (`periodSeconds: 5`, `failureThreshold: 60`) so cold starts and Python imports do not trigger a premature liveness restart. Operators can override each delay independently, for example with `--set nexent-runtime.probes.startup.initialDelaySeconds=60`.
 
-Config and Data Process remain single-replica workloads. Runtime defaults to one replica and uses `Recreate`.
+Config and Data Process remain single-replica workloads. The application chart defaults to three Runtime replicas and uses `Recreate`. Each Runtime container requests 500m CPU and 256Mi memory, with limits of 2 CPUs and 2Gi memory.
+
+After startup, Runtime checks liveness through TCP port 5014 so slow HTTP responses under load do not trigger restarts. Readiness still checks `/health/ready` over HTTP. A stalled event loop can still accept TCP connections, so monitor readiness and request latency for application hangs.
 
 Set `nexent-web.replicaCount` to run multiple Web Pods with the same image and configuration (default `1`). Web uses `Recreate` for Pod template updates. Schedule downtime until the new Pods are ready. During a protocol or image change, the Service serves one protocol and one version of the bundled assets at a time. Each Pod rotates its own files under `web/<Pod UID>/` on the logs PVC. Cross-node replicas require a filesystem that supports concurrent writes from those nodes. See the [Kubernetes log paths](../../../../doc/docs/en/quick-start/kubernetes-installation.md#view-logs).
 
@@ -284,6 +286,13 @@ The `apply` command performs the following steps:
 If infrastructure readiness or Elasticsearch initialization fails, the infrastructure release is retained for retry and the Nexent release is not installed or upgraded.
 
 ### Independent Helm commands
+
+The deployment script migrates an existing Elasticsearch Deployment from `RollingUpdate` to `Recreate` before upgrading the infrastructure release. If you run Helm directly, apply this one-time patch to the existing release's Elasticsearch Deployment before its first upgrade to this chart. Use the namespace of that release.
+
+```bash
+kubectl -n nexent patch deployment nexent-elasticsearch --type=merge --field-manager=helm \
+  -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}'
+```
 
 The deployment script is the recommended entrypoint because it generates credentials and enforces dependency ordering. For operators that manage values externally, the two releases can be upgraded independently:
 
