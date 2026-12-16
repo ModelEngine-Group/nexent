@@ -289,6 +289,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
 
       {activeTab === "tasks" && (
         <AidpKnowledgeTasksTab
+          graphEnabled={detail.is_exist_graph === true}
           knowledgeBaseId={knowledgeBase.kds_id}
           canEdit={canEdit}
           // Tab-level dialogs mask the tab bar, so only the page-level edit

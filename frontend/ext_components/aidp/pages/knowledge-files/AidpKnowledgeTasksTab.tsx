@@ -31,17 +31,14 @@ import {
   sumColumnWidths,
   withResizableHeaders,
 } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpKnowledgeDetailUtils";
-import {
-  buildTaskDetailStages,
-  estimateTaskProgress,
-  taskStatusMeta,
-} from "./utils/aidpTaskProgress";
+import { buildTaskProgress, taskStatusMeta } from "./utils/aidpTaskProgress";
 import AidpTaskProgressDrawer from "./AidpTaskProgressDrawer";
 import styles from "./AidpTaskProgress.module.css";
 
 type TaskFilter = 0 | (typeof TASK_STATUS_FILTERS)[number]["value"];
 
 interface AidpKnowledgeTasksTabProps {
+  graphEnabled?: boolean;
   knowledgeBaseId: string;
   canEdit: boolean;
   /**
@@ -56,6 +53,7 @@ const UNKNOWN = AIDP_UNKNOWN_VALUE;
 
 const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
   knowledgeBaseId,
+  graphEnabled = false,
   canEdit,
   pollingPaused,
 }) => {
@@ -90,7 +88,8 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
     taskPageSize,
     taskParams.keyword,
     taskStatus,
-    !pollingPaused
+    !pollingPaused,
+    detailTask?.file_uuid
   );
   const tasks = useMemo(() => tasksQuery.data?.value ?? [], [tasksQuery.data]);
   const taskTotal = tasksQuery.data?.total_count ?? tasks.length;
@@ -284,11 +283,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
   ];
 
   const renderTaskStatus = (record: AidpDocumentItem) => {
-    const meta = taskStatusMeta(record.status);
-    const progress = estimateTaskProgress(
-      record,
-      buildTaskDetailStages(record)
-    );
+    const { meta, percent: progress } = buildTaskProgress(record, graphEnabled);
     const label = meta.labelKey ? t(meta.labelKey) : (record.status ?? UNKNOWN);
     return (
       <div className={styles.statusCell} data-state={meta.color}>
@@ -548,6 +543,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
       <AidpTaskProgressDrawer
         key={liveDetailTask?.file_uuid ?? "closed"}
         task={liveDetailTask}
+        graphEnabled={graphEnabled}
         canEdit={canEdit}
         retrying={retryingFileUuid !== null || batchRetrying}
         onRetry={handleRetry}

@@ -7,7 +7,6 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 
 from contracts.constants.environment import (
-    AIDP_POC_MODE,
     APP_VERSION,
     DEPLOYMENT_VERSION,
     ENABLE_AGENT_WORKBENCH,
@@ -39,7 +38,6 @@ def get_deployment_version():
                 "app_version": APP_VERSION,
                 "agent_core": NEXENT_AGENT_CORE,
                 "enable_aidp_knowledge": ENABLE_AIDP_KNOWLEDGE,
-                "aidp_poc_mode": ENABLE_AIDP_KNOWLEDGE and AIDP_POC_MODE,
                 "enable_agent_workbench": ENABLE_AGENT_WORKBENCH,
                 "enable_invitation": ENABLE_INVITATION,
                 "hide_home_page": HIDE_HOME_PAGE,

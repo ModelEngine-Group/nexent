@@ -50,7 +50,6 @@ interface DeploymentVersionResponse {
   deployment_version: string;
   app_version: string;
   enable_aidp_knowledge?: boolean;
-  aidp_poc_mode?: boolean;
   enable_agent_workbench?: boolean;
   enable_invitation?: boolean;
   hide_home_page?: boolean;
@@ -122,7 +121,8 @@ export function DeploymentProvider({ children }: { children: ReactNode }) {
         appVersion: deployment?.app_version || APP_VERSION,
         deploymentVersion: authenticatedDeployment?.deployment_version ?? "",
         enableAidpKnowledge,
-        aidpPocMode: authenticatedDeployment?.aidp_poc_mode === true,
+        // Keep POC features hidden until AIDP exposes its version API.
+        aidpPocMode: false,
         enableAgentWorkbench:
           authenticatedDeployment?.enable_agent_workbench ?? false,
         enableInvitation: invitationState === "enabled",

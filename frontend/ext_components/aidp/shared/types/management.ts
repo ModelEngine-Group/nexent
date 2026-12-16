@@ -50,7 +50,7 @@ export interface AidpUploadTaskStage {
   stage_name?: string | null;
   progress_current?: number | string | null;
   progress_total?: number | string | null;
-  /** AIDP-reported stage percentage; the only value used for progress math. */
+  /** AIDP-reported percentage. History can also supply a summary or stage counters. */
   stage_progress_percent?: number | string | null;
   /** AIDP stage state (for example COMPLETED, RUNNING, PENDING). */
   stage_status?: string | null;

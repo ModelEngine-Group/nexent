@@ -30,7 +30,7 @@ const context = vi.hoisted(() => ({
     role: string;
   } | null,
   enabled: true,
-  aidpPocMode: true as boolean | undefined,
+  aidpPocMode: true,
   push: vi.fn(),
   replace: vi.fn(),
   groups: {

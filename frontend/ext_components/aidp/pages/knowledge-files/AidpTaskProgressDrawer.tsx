@@ -2,232 +2,257 @@
 
 "use client";
 
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Drawer } from "antd";
-import { CloseOutlined, DownOutlined, RightOutlined } from "@ant-design/icons";
+import type { TFunction } from "i18next";
+import { Alert, Button, Drawer, Table, Tooltip } from "antd";
+import type { ColumnsType } from "antd/es/table";
+import { QuestionCircleOutlined } from "@ant-design/icons";
+import UploadFileIcon from "@/components/upload-center/UploadFileIcon";
 import type { AidpDocumentItem } from "@/ext_components/aidp/shared/types/management";
 import {
   formatFailureTaskDateTime,
+  formatFileSize,
   parseAidpFailureReason,
 } from "./utils/aidpKnowledgeDetailUtils";
 import {
-  buildTaskDetailStages,
-  estimateTaskProgress,
+  buildTaskProgress,
   formatTaskDuration,
-  positiveEpoch,
   stageNameKey,
-  taskStatusMeta,
+  type AidpTaskDetailStage,
 } from "./utils/aidpTaskProgress";
 import styles from "./AidpTaskProgress.module.css";
 
 interface Props {
   task: AidpDocumentItem | null;
+  graphEnabled: boolean;
   canEdit: boolean;
   retrying: boolean;
   onRetry: (task: AidpDocumentItem) => Promise<void>;
   onClose: () => void;
 }
 
-function timeRange(start: number | null, end: number | null) {
-  if (!start) return "--";
-  const from = formatFailureTaskDateTime(start);
-  const to = end && end >= start ? formatFailureTaskDateTime(end) : "--";
-  return from + " ~ " + to;
+const stageLabels = {
+  waiting: "aidpKnowledge.taskStageWaiting",
+  running: "aidpKnowledge.taskStageRunning",
+  success: "aidpKnowledge.taskStageDone",
+  failed: "aidpKnowledge.taskStageFailed",
+};
+
+function stageName(name: string, t: TFunction) {
+  const key = stageNameKey(name);
+  return key ? t(key) : name;
 }
 
-function ProgressCell({
+function activityText(
+  { meta, stages }: ReturnType<typeof buildTaskProgress>,
+  t: TFunction
+) {
+  if (meta.code === 4) return t("aidpKnowledge.taskInQueue");
+  if (meta.kind === "success") return t("aidpKnowledge.taskIngested");
+  if (meta.kind === "failed") {
+    const failed = stages.filter((stage) => stage.state === "failed").length;
+    return failed ? t("aidpKnowledge.taskFailureCount", { failed }) : null;
+  }
+  if (meta.kind !== "running") return null;
+  // OCR may still report RUNNING at 100% when the next step is active.
+  const active =
+    stages.findLast(
+      (stage) => stage.state === "running" && stage.percent !== 100
+    ) ?? stages.findLast((stage) => stage.state === "running");
+  if (!active) {
+    const next = stages.find((stage) => stage.state === "waiting");
+    if (!next) return t("aidpKnowledge.taskFinalizing");
+    if (next === stages[0]) return t("aidpKnowledge.taskPreparing");
+    return t("aidpKnowledge.taskWaitingFor", {
+      stage: stageName(next.name, t),
+    });
+  }
+  const { name, current, total, percent } = active;
+  const stage = stageName(name, t);
+  if (percent === 100) return t("aidpKnowledge.taskStageFinishing", { stage });
+  if (current !== null && total !== null) {
+    if (name === "ocr")
+      return t("aidpKnowledge.taskOcrCount", { current, total });
+    if (name === "embedding")
+      return t("aidpKnowledge.taskEmbeddingCount", { current, total });
+    if (name === "graph")
+      return t("aidpKnowledge.taskGraphCount", { current, total });
+  }
+  return t("aidpKnowledge.taskWorkingOn", { stage });
+}
+
+function ProgressBar({
   value,
-  color,
   label,
-  index = 0,
-  count = 1,
 }: {
   value: number | null;
-  color: string;
   label: string;
-  index?: number;
-  count?: number;
 }) {
-  // Each stage occupies one equal slot in the overall progress bar.
   return (
-    <div className={styles.progressLane} data-state={color}>
-      <div
-        className={styles.segment}
-        style={{
-          marginLeft: (index * 100) / count + "%",
-          width: 100 / count + "%",
-        }}
-      >
-        <div
-          role="progressbar"
-          aria-label={label}
-          aria-valuenow={value ?? undefined}
-          className={styles.track}
-        >
-          <span style={{ width: (value ?? 0) + "%" }} />
-        </div>
-        <span className={styles.percent}>
-          {value === null ? "--" : value + "%"}
-        </span>
-      </div>
+    <div
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={value ?? undefined}
+      className={styles.track}
+    >
+      <span
+        className={value === null ? styles.indeterminate : undefined}
+        style={value === null ? undefined : { width: value + "%" }}
+      />
     </div>
   );
 }
 
 export default function AidpTaskProgressDrawer({
   task,
+  graphEnabled,
   canEdit,
   retrying,
   onClose,
   onRetry,
 }: Props) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(true);
   if (!task) return null;
-  const meta = taskStatusMeta(task.status);
-  const stages = buildTaskDetailStages(task);
-  const total = estimateTaskProgress(task, stages);
-  const start =
-    positiveEpoch(task.start_time) ??
-    positiveEpoch(task.first_upload_time) ??
-    stages.find((stage) => stage.startSeconds)?.startSeconds ??
-    null;
-  // AIDP sometimes sends finished_at before the graph step has settled.
-  const end = meta.kind === "running" ? null : positiveEpoch(task.finished_at);
-  const totalDuration =
-    formatTaskDuration(task.total_duration) ??
-    (start && end && end >= start ? formatTaskDuration(end - start) : null);
+  const progress = buildTaskProgress(task, graphEnabled);
+  const { meta, stages, percent } = progress;
+  const done = stages.filter((stage) => stage.state === "success").length;
   const failure = parseAidpFailureReason(
     task.extraction_failure_reason || task.reason
   );
-  const taskLabel = t("aidpKnowledge.taskTotalTask");
+  const filename = task.original_file_name || task.file_name;
+  const overall = t("aidpKnowledge.taskOverall");
+  const columns: ColumnsType<AidpTaskDetailStage> = [
+    {
+      title: t("aidpKnowledge.taskStageLabel"),
+      dataIndex: "name",
+      width: "21%",
+      render: (name: string) => stageName(name, t),
+    },
+    {
+      title: t("aidpKnowledge.detailTaskStatus"),
+      key: "status",
+      width: "21%",
+      render: (_, stage) => (
+        <span className={styles.statusLabel} data-state={stage.state}>
+          {t(
+            stage.state === "running" && stage.percent === 100
+              ? "aidpKnowledge.taskFinishing"
+              : stageLabels[stage.state]
+          )}
+        </span>
+      ),
+    },
+    {
+      title: t("aidpKnowledge.taskStageProgress"),
+      key: "progress",
+      render: (_, stage) => (
+        <div className={styles.progressLane} data-state={stage.state}>
+          <ProgressBar value={stage.percent} label={stageName(stage.name, t)} />
+          <span>{stage.percent === null ? "—" : stage.percent + "%"}</span>
+        </div>
+      ),
+    },
+    {
+      title: (
+        <span className={styles.durationTitle}>
+          {t("aidpKnowledge.taskStageDuration")}
+          <Tooltip title={t("aidpKnowledge.taskDurationHelp")}>
+            <QuestionCircleOutlined
+              tabIndex={0}
+              aria-label={t("aidpKnowledge.taskDurationHelp")}
+            />
+          </Tooltip>
+        </span>
+      ),
+      dataIndex: "duration",
+      align: "right",
+      width: "19%",
+      render: (duration: number | null) => formatTaskDuration(duration) ?? "--",
+    },
+  ];
   return (
     <Drawer
       open
-      size={1030}
-      closable={false}
+      size={760}
       onClose={onClose}
-      title={
-        <div className={styles.drawerTitle}>
-          <span>{t("aidpKnowledge.taskDetails")}</span>
-          <Button
-            type="text"
-            size="small"
-            aria-label={t("common.close")}
-            icon={<CloseOutlined />}
-            onClick={onClose}
-          />
-        </div>
-      }
+      title={t("aidpKnowledge.taskDrawerTitle")}
     >
-      <div className={styles.tableWrap}>
-        <table className={styles.detailTable} aria-label={task.file_name}>
-          <colgroup>
-            <col className={styles.taskName} />
-            <col />
-            <col className={styles.duration} />
-            <col className={styles.timeRange} />
-          </colgroup>
-          <thead>
-            <tr>
-              <th>{t("aidpKnowledge.taskStageLabel")}</th>
-              <th>{t("aidpKnowledge.taskStageProgress")}</th>
-              <th>{t("aidpKnowledge.taskStageDuration")}</th>
-              <th>{t("aidpKnowledge.taskStageTimeRange")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>
-                {stages.length ? (
-                  <button
-                    type="button"
-                    className={styles.toggle}
-                    aria-label={taskLabel}
-                    aria-expanded={expanded}
-                    onClick={() => setExpanded((value) => !value)}
-                  >
-                    {expanded ? (
-                      <DownOutlined aria-hidden />
-                    ) : (
-                      <RightOutlined aria-hidden />
-                    )}
-                    {taskLabel}
-                  </button>
-                ) : (
-                  <span className={styles.indent}>{taskLabel}</span>
-                )}
-              </td>
-              <td>
-                <ProgressCell
-                  value={total}
-                  color={meta.color}
-                  label={taskLabel}
-                />
-              </td>
-              <td>{totalDuration ?? "--"}</td>
-              <td>{timeRange(start, end)}</td>
-            </tr>
-            {expanded &&
-              stages.map((stage, index) => {
-                const key = stageNameKey(stage.name);
-                const name = key ? t(key) : stage.name;
-                const color =
-                  stage.status === "FAILED"
-                    ? "failed"
-                    : stage.status === "COMPLETED" || stage.percent === 100
-                      ? "success"
-                      : stage.status === "RUNNING" || stage.percent
-                        ? "running"
-                        : "waiting";
-                return (
-                  <tr key={stage.name}>
-                    <td>
-                      <span className={styles.indent}>{name}</span>
-                    </td>
-                    <td>
-                      <ProgressCell
-                        label={name}
-                        value={stage.percent}
-                        index={index}
-                        count={stages.length}
-                        color={color}
-                      />
-                    </td>
-                    <td>{formatTaskDuration(stage.duration) ?? "--"}</td>
-                    <td>{timeRange(stage.startSeconds, stage.endSeconds)}</td>
-                  </tr>
-                );
-              })}
-          </tbody>
-        </table>
+      <div className={styles.file}>
+        <UploadFileIcon />
+        <div>
+          <div className={styles.fileName}>{filename}</div>
+          <div className={styles.fileMeta}>
+            <span>{formatFileSize(task.file_size)}</span>
+            <span>
+              {t("aidpKnowledge.detailUploadTime")}{" "}
+              {formatFailureTaskDateTime(
+                task.created_at ?? task.first_upload_time
+              )}
+            </span>
+          </div>
+        </div>
       </div>
-      {stages.length === 0 && (
-        <p className={styles.empty}>{t("aidpKnowledge.taskStageEmpty")}</p>
-      )}
+      <section className={styles.summary} data-state={meta.color}>
+        <div className={styles.statusLine}>
+          <h3>{overall}</h3>
+          <span className={styles.statusLabel}>
+            {meta.labelKey ? t(meta.labelKey) : task.status}
+          </span>
+          <strong>{percent === null ? "--" : percent + "%"}</strong>
+        </div>
+        <ProgressBar value={percent} label={overall} />
+        <div className={styles.activity}>
+          <span>{activityText(progress, t)}</span>
+          <span>
+            {t("aidpKnowledge.taskElapsed")}{" "}
+            {formatTaskDuration(task.total_duration) ?? "--"}
+          </span>
+        </div>
+      </section>
+      <div className={styles.sectionTitle}>
+        <h3>{t("aidpKnowledge.taskStages")}</h3>
+        <span>
+          {t("aidpKnowledge.taskCompletedCount", {
+            done,
+            total: stages.length,
+          })}
+        </span>
+      </div>
+      <Table<AidpTaskDetailStage>
+        className={styles.detailTable}
+        pagination={false}
+        rowKey="name"
+        dataSource={stages}
+        columns={columns}
+        tableLayout="fixed"
+      />
       {meta.kind === "failed" && (
-        <div className={styles.failure}>
-          <div>
-            <div>
-              {t("aidpKnowledge.detailErrorCode")}{" "}
-              <span>{failure?.code ?? task.error_code ?? "--"}</span>
-            </div>
-            <div>
+        <Alert
+          type="error"
+          showIcon
+          className={styles.failure}
+          title={
+            <>
               {t("aidpKnowledge.detailFailureReason")}{" "}
               <span>{failure?.message ?? failure?.raw ?? "--"}</span>
-            </div>
-          </div>
-          {canEdit && task.file_uuid && (
-            <Button
-              size="small"
-              loading={retrying}
-              onClick={() => void onRetry(task)}
-            >
-              {t("aidpKnowledge.retryTask")}
-            </Button>
-          )}
-        </div>
+            </>
+          }
+          description={
+            <>
+              {t("aidpKnowledge.detailErrorCode")}{" "}
+              <span>{failure?.code ?? task.error_code ?? "--"}</span>
+            </>
+          }
+          action={
+            canEdit && task.file_uuid ? (
+              <Button loading={retrying} onClick={() => void onRetry(task)}>
+                {t("aidpKnowledge.retryTask")}
+              </Button>
+            ) : undefined
+          }
+        />
       )}
     </Drawer>
   );

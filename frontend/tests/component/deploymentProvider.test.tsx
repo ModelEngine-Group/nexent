@@ -156,7 +156,7 @@ describe("deployment configuration authentication", () => {
   it("loads the deployment after session restoration completes", async () => {
     setAuthenticated(true, true);
     request.mockResolvedValue(
-      deploymentResponse({ enable_aidp_knowledge: true, aidp_poc_mode: true })
+      deploymentResponse({ enable_aidp_knowledge: true })
     );
     const { rerender } = render(<App />);
 
@@ -169,7 +169,10 @@ describe("deployment configuration authentication", () => {
     expect(
       await screen.findByText("v-test true true enabled false")
     ).toBeVisible();
-    expect(screen.getByRole("status")).toHaveAttribute("data-aidp-poc", "true");
+    expect(screen.getByRole("status")).toHaveAttribute(
+      "data-aidp-poc",
+      "false"
+    );
     expect(request).toHaveBeenCalledTimes(1);
   });
 

@@ -4,7 +4,7 @@ import unittest
 import json
 import os
 import sys
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 from http import HTTPStatus
 
 # Add backend path to sys.path
@@ -46,7 +46,6 @@ const_mock = MagicMock()
 const_mock.DEPLOYMENT_VERSION = 'test_version'
 const_mock.APP_VERSION = 'v1.2.3'
 const_mock.ENABLE_AIDP_KNOWLEDGE = False
-const_mock.AIDP_POC_MODE = False
 const_mock.ENABLE_AGENT_WORKBENCH = False
 const_mock.ENABLE_INVITATION = True
 const_mock.HIDE_HOME_PAGE = False
@@ -142,16 +141,7 @@ class TestTenantConfigApp(unittest.TestCase):
         self.assertIs(data["hide_home_page"], False)
         self.assertIs(data["enable_invitation"], True)
         self.assertEqual(data["agent_core"], "jiuwen")
-        self.assertIs(data["aidp_poc_mode"], False)
-
-    def test_aidp_poc_requires_enabled_knowledge(self):
-        for enabled, poc, expected in ((True, False, False), (True, True, True), (False, True, False)):
-            with self.subTest(enabled=enabled, poc=poc), patch.multiple(
-                tenant_app, ENABLE_AIDP_KNOWLEDGE=enabled, AIDP_POC_MODE=poc
-            ):
-                data = self.client.get("/tenant_config/deployment_version").json()
-                self.assertIs(data["enable_aidp_knowledge"], enabled)
-                self.assertIs(data["aidp_poc_mode"], expected)
+        self.assertEqual(len(data.keys()), 8)
 
 
 if __name__ == '__main__':

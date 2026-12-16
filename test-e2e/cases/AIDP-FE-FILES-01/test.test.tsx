@@ -63,7 +63,7 @@ describe("AIDP-FE-FILES-01", () => {
     vi.useFakeTimers();
     identity.aidpPocMode = false;
     const history = detailPath + "/upload-tasks";
-    let failed = false;
+    let phase = 0;
     server.handler = (request) => {
       if (request.url.pathname !== history)
         throw new Error("Unexpected detail request");
@@ -74,6 +74,21 @@ describe("AIDP-FE-FILES-01", () => {
           stage_status: "COMPLETED",
         }),
       );
+      const failed = phase === 5;
+      const graph = {
+        stage_name: "graph",
+        stage_status: failed ? "FAILED" : "RUNNING",
+        progress_current: phase === 4 ? 270 : 216,
+        progress_total: 270,
+      };
+      const stages = [
+        null,
+        [{ ...completed[0], stage_status: "RUNNING" }, completed[1]],
+        completed,
+        [...completed, graph],
+        [...completed, graph],
+        [...completed, graph],
+      ][phase];
       return reply({
         value: [
           {
@@ -85,18 +100,11 @@ describe("AIDP-FE-FILES-01", () => {
             extraction_failure_reason: failed
               ? '{"error_code":60001,"msg":"Extraction failed"}'
               : undefined,
-            stages: [
-              ...completed,
-              {
-                stage_name: "graph",
-                stage_status: failed ? "FAILED" : "RUNNING",
-                progress_total: 190,
-                start_time: "1797324694",
-              },
-            ],
-            stage_progresses: '{"graph":0.0}',
-            stage_durations: '{"graph":19817.86}',
-            total_duration: 19835,
+            created_at: "2026-12-16T01:56:51Z",
+            stages,
+            stage_progresses: phase === 3 ? '{"graph":80.0}' : "{}",
+            stage_durations: failed ? '{"graph":19817.86}' : "{}",
+            total_duration: failed ? 19835 : null,
           },
         ],
         stats: {
@@ -114,13 +122,14 @@ describe("AIDP-FE-FILES-01", () => {
     mount(
       <AidpKnowledgeTasksTab
         knowledgeBaseId="kb-a"
+        graphEnabled
         canEdit={false}
         pollingPaused={false}
       />,
     );
     await advance(5);
     const row = within(screen.getByText("graph.pdf").closest("tr")!);
-    expect(row.getByText("80%")).toBeInTheDocument();
+    expect(row.getByText("0%")).toBeInTheDocument();
     fireEvent.click(
       row.getByRole("button", { name: t("aidpKnowledge.taskDetails") }),
     );
@@ -128,16 +137,41 @@ describe("AIDP-FE-FILES-01", () => {
     const details = within(screen.getByRole("dialog"));
     expect(details.getAllByRole("columnheader")).toHaveLength(4);
     expect(details.getAllByRole("progressbar")).toHaveLength(6);
-    const toggle = details.getByRole("button", {
-      name: t("aidpKnowledge.taskTotalTask"),
-    });
-    fireEvent.click(toggle);
-    expect(details.getAllByRole("progressbar")).toHaveLength(1);
-    fireEvent.click(toggle);
-    expect(details.getAllByRole("progressbar")).toHaveLength(6);
-    failed = true;
-    await advance(10000);
-    await advance(5);
+    const totalBar = () =>
+      details.getByRole("progressbar", {
+        name: t("aidpKnowledge.taskOverall"),
+      });
+    expect(totalBar()).toHaveAttribute("aria-valuenow", "0");
+    expect(details.getByText(/2026-12-16/)).toBeInTheDocument();
+    expect(
+      details.getByText(t("aidpKnowledge.taskPreparing")),
+    ).toBeInTheDocument();
+    async function tick(expected: number) {
+      phase++;
+      await advance(5000);
+      await advance(5);
+      expect(totalBar()).toHaveAttribute("aria-valuenow", String(expected));
+      expect(row.getByRole("progressbar")).toHaveAttribute(
+        "aria-valuenow",
+        String(expected),
+      );
+    }
+    await tick(40);
+    expect(
+      details.getByText(t("aidpKnowledge.taskFinishing")),
+    ).toBeInTheDocument();
+    await tick(80);
+    expect(
+      details.getByText(
+        t("aidpKnowledge.taskWaitingFor", {
+          stage: t("aidpKnowledge.taskStageGraph"),
+        }),
+      ),
+    ).toBeInTheDocument();
+    await tick(96);
+    expect(details.getByText(/216 \/ 270/)).toBeInTheDocument();
+    await tick(99);
+    await tick(96);
     expect(details.getByText("60001")).toBeInTheDocument();
     expect(details.getByText("Extraction failed")).toBeInTheDocument();
     expect(details.getByText("5h 30m 18s")).toBeInTheDocument();
@@ -194,8 +228,9 @@ describe("AIDP-FE-FILES-01", () => {
     await screen.findByText("done.txt");
     const row = (name: string) => within(screen.getByText(name).closest("tr")!);
     expect(row("done.txt").getByText("100%")).toBeInTheDocument();
-    expect(row("legacy.txt").getByRole("progressbar")).not.toHaveAttribute(
+    expect(row("legacy.txt").getByRole("progressbar")).toHaveAttribute(
       "aria-valuenow",
+      "0",
     );
     fireEvent.click(row("done.txt").getByRole("checkbox"));
     fireEvent.click(row("legacy.txt").getByRole("checkbox"));
@@ -217,7 +252,7 @@ describe("AIDP-FE-FILES-01", () => {
 
   it("uses flat files and uploads without directory fields in release mode", async () => {
     vi.useFakeTimers();
-    identity.aidpPocMode = undefined;
+    identity.aidpPocMode = false;
     const flatPath = detailPath + "/files";
     const original = server.handler;
     const ingested = { ...file, status: undefined, file_status: 0 };

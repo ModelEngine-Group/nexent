@@ -22,7 +22,8 @@ export const useAidpUploadTasks = (
   pageSize: number,
   keyword: string,
   status: number,
-  active: boolean
+  active: boolean,
+  detailUuid?: string
 ) => {
   const scope = useAidpQueryScope();
   return useQuery({
@@ -59,6 +60,9 @@ export const useAidpUploadTasks = (
     refetchInterval: (query) => {
       if (!active) return false;
       const data = query.state.data;
+      const detail =
+        detailUuid && data?.value?.find((row) => row.file_uuid === detailUuid);
+      if (detail && isTaskRunning(detail.status)) return 5_000;
       const stats = data?.stats;
       if (!stats) return 10_000;
       const runningRow = (data?.value ?? []).some((row) =>

@@ -4,7 +4,11 @@ import type {
   AidpDocumentItem,
   AidpUploadTaskStage,
 } from "@/ext_components/aidp/shared/types/management";
-import { documentStatusMeta } from "./aidpKnowledgeDetailUtils";
+import { AIDP_FILE_EXTENSIONS } from "@/ext_components/aidp/features/file-import/uploadConstants";
+import {
+  documentStatusMeta,
+  splitFileNameExtension,
+} from "./aidpKnowledgeDetailUtils";
 
 export const taskStatusMeta = (status: AidpDocumentItem["status"]) => {
   const meta = documentStatusMeta(status);
@@ -59,14 +63,10 @@ function metrics(value: unknown) {
     return result;
   for (const [name, raw] of Object.entries(value)) {
     const parsed = finiteNumber(raw);
-    if (name.trim() && parsed !== null) result.set(name.trim(), parsed);
+    if (name.trim() && parsed !== null)
+      result.set(name.trim().toLowerCase(), parsed);
   }
   return result;
-}
-
-export function positiveEpoch(value: unknown) {
-  const n = finiteNumber(value);
-  return n !== null && n > 0 ? n : null;
 }
 
 const STAGE_NAME_KEYS: Record<string, string> = {
@@ -87,81 +87,131 @@ const STAGE_NAME_KEYS: Record<string, string> = {
 export const stageNameKey = (name: string): string | null =>
   STAGE_NAME_KEYS[name.trim().toLowerCase()] ?? null;
 
+const OCR_EXTENSIONS = new Set<string>([
+  ...AIDP_FILE_EXTENSIONS.DOCUMENT,
+  ...AIDP_FILE_EXTENSIONS.IMAGE,
+  ...AIDP_FILE_EXTENSIONS.WEB,
+]);
+
 export interface AidpTaskDetailStage {
   name: string;
-  /** Clamped percentage reported by History. */
   percent: number | null;
-  status: string | null;
-  /** Stage duration in seconds. */
+  state: "waiting" | "running" | "success" | "failed";
   duration: number | null;
-  /** Real History stage start (epoch seconds), null when AIDP reports 0. */
-  startSeconds: number | null;
-  /** Real History stage end (epoch seconds), null while running or unknown. */
-  endSeconds: number | null;
+  current: number | null;
+  total: number | null;
 }
 
-export function buildTaskDetailStages(
-  task: AidpDocumentItem
-): AidpTaskDetailStage[] {
-  const progresses = metrics(task.stage_progresses);
-  const durations = metrics(task.stage_durations);
-  const stages = new Map<string, AidpUploadTaskStage>();
-  for (const stage of Array.isArray(task.stages) ? task.stages : []) {
-    if (!isStageObject(stage)) continue;
-    const name = String(stage.stage_name ?? "").trim();
-    if (name) stages.set(name, stage);
-  }
-  // Keep History order, including stages reported only in the summary maps.
-  for (const name of [...progresses.keys(), ...durations.keys()]) {
-    if (!stages.has(name)) stages.set(name, { stage_name: name });
-  }
-  return Array.from(stages, ([name, stage]) => {
-    const status =
-      typeof stage.stage_status === "string"
-        ? stage.stage_status.trim().toUpperCase()
-        : null;
-    const value =
-      finiteNumber(stage.stage_progress_percent) ??
-      progresses.get(name) ??
-      (status === "COMPLETED" ? 100 : status === "PENDING" ? 0 : undefined);
-    const start =
-      positiveEpoch(stage.start_time) ?? positiveEpoch(stage.first_start_time);
-    const end = positiveEpoch(stage.end_time);
-    const duration = durations.get(name);
-    return {
-      name,
-      percent: value === undefined ? null : Math.min(100, Math.max(0, value)),
-      status,
-      duration:
-        duration !== undefined && duration >= 0
-          ? duration
-          : start && end && end >= start
-            ? end - start
-            : null,
-      startSeconds: start,
-      endSeconds: end,
-    };
-  });
+function stageProgress(
+  name: string,
+  stage: AidpUploadTaskStage | undefined,
+  progress: number | undefined,
+  duration: number | undefined,
+  taskCode: number | undefined
+): AidpTaskDetailStage {
+  const status =
+    typeof stage?.stage_status === "string"
+      ? stage.stage_status.trim().toUpperCase()
+      : undefined;
+  const current = finiteNumber(stage?.progress_current);
+  const total = finiteNumber(stage?.progress_total);
+  const hasCounts =
+    current !== null &&
+    current >= 0 &&
+    total !== null &&
+    total > 0 &&
+    current <= total;
+  const raw =
+    finiteNumber(stage?.stage_progress_percent) ??
+    progress ??
+    (hasCounts ? (100 * current) / total : null);
+  // AIDP can report 100% before the stage has finished committing its results.
+  let state: AidpTaskDetailStage["state"];
+  if (taskCode === 4) state = "waiting";
+  else if (taskCode === 1) state = "success";
+  else if (status === "FAILED" || (taskCode === 5 && name === "graph"))
+    state = "failed";
+  else if (status === "COMPLETED") state = "success";
+  else if (status === "RUNNING") state = "running";
+  else if (status === "PENDING") state = "waiting";
+  // A graph failure implies ingestion finished even on a sparse retry response.
+  else if (taskCode === 5 && name !== "graph" && !stage) state = "success";
+  else state = stage || (raw !== null && raw > 0) ? "running" : "waiting";
+
+  return {
+    name,
+    state,
+    percent:
+      state === "success"
+        ? 100
+        : state === "waiting"
+          ? 0
+          : raw === null
+            ? null
+            : Math.min(100, Math.max(0, Math.floor(raw))),
+    duration: duration !== undefined && duration >= 0 ? duration : null,
+    current: hasCounts ? current : null,
+    total: hasCounts ? total : null,
+  };
 }
 
-// Stage counters have different units. Only average reported percentages.
-export function estimateTaskProgress(
+// History omits future steps. Reserve their share before any metrics arrive.
+export function buildTaskProgress(
   task: AidpDocumentItem,
-  stages: AidpTaskDetailStage[]
+  graphEnabled: boolean
 ) {
   const meta = taskStatusMeta(task.status);
-  if (meta.kind === "success") return 100;
-  if (meta.code === 4 && !stages.length) return 0;
-  if (!stages.length) return null;
-  let total = 0;
-  for (const stage of stages) {
-    if (stage.percent === null) return null;
-    total += stage.percent;
+  const progresses = metrics(task.stage_progresses);
+  const durations = metrics(task.stage_durations);
+  const reported = new Map<string, AidpUploadTaskStage>();
+  for (const stage of Array.isArray(task.stages) ? task.stages : []) {
+    if (!isStageObject(stage)) continue;
+    const name = String(stage.stage_name ?? "")
+      .trim()
+      .toLowerCase();
+    if (name) reported.set(name, stage);
   }
-  return Math.round(total / stages.length);
+  const observed = new Set([
+    ...reported.keys(),
+    ...progresses.keys(),
+    ...durations.keys(),
+  ]);
+  const { extension } = splitFileNameExtension(
+    task.original_file_name || task.file_name
+  );
+  const type = (extension.slice(1) || String(task.file_type ?? ""))
+    .trim()
+    .replace(/^\./, "")
+    .toLowerCase();
+  const names = new Set<string>();
+  if (OCR_EXTENSIONS.has(type) || observed.has("ocr")) names.add("ocr");
+  names.add("chunker");
+  names.add("embedding");
+  names.add("vdb");
+  if (graphEnabled || meta.code === 5) names.add("graph");
+  for (const name of observed) names.add(name);
+
+  const stages = Array.from(names, (name) =>
+    stageProgress(
+      name,
+      reported.get(name),
+      progresses.get(name),
+      durations.get(name),
+      meta.code
+    )
+  );
+  const sum = stages.reduce((acc, stage) => acc + (stage.percent ?? 0), 0);
+  // Only the file's terminal success can complete the overall bar.
+  const percent =
+    meta.kind === "success"
+      ? 100
+      : meta.kind === "unknown" && !observed.size
+        ? null
+        : Math.min(99, Math.round(sum / stages.length));
+  return { meta, stages, percent };
 }
 
-/** Compact elapsed-time label used by the UCD detail timeline, e.g. 1h 2m 3s. */
+/** Compact elapsed-time label for a task or stage, e.g. 1h 2m 3s. */
 export const formatTaskDuration = (
   seconds: number | string | null | undefined
 ): string | null => {

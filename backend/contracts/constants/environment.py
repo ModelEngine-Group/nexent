@@ -235,7 +235,6 @@ IS_SPEED_MODE = False
 
 # AIDP Knowledge Base configuration
 ENABLE_AIDP_KNOWLEDGE = os.getenv('ENABLE_AIDP_KNOWLEDGE', 'false').lower() in ('true', '1', 'yes', 'on')
-AIDP_POC_MODE = os.getenv('AIDP_POC_MODE', 'false').strip().lower() == 'true'
 
 # Defaults are on so a fresh deployment lands on the Agent Workbench with the
 # standalone Home page hidden. Set either variable to a falsey value to opt out.

@@ -37,7 +37,6 @@ interface TaskRow {
   progress: number | null;
   startTime: string;
   endTime: string | null;
-  errorCode?: string;
   errorReason?: string;
 }
 
@@ -65,7 +64,10 @@ const toTaskRow = (task: AidpOntologyTask): TaskRow => ({
   progress: task.progress,
   startTime: formatAidpDateTime(task.start_time),
   endTime: task.end_time ? formatAidpDateTime(task.end_time) : null,
-  errorReason: task.error_message || undefined,
+  errorReason:
+    typeof task.error_message === "string"
+      ? task.error_message.trim()
+      : undefined,
 });
 
 const localizedTaskType = (t: (key: string) => string, raw: string): string => {
@@ -84,7 +86,7 @@ const STATUS_COLOR: Record<TaskStatus, string> = {
 };
 
 const AidpOntologyTasksTab: React.FC = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const scope = useAidpQueryScope();
   const { searchInput, setSearchInput, search, page, setPage } =
     useAidpPagedSearch();
@@ -112,6 +114,7 @@ const AidpOntologyTasksTab: React.FC = () => {
     queryKey: [
       ...scope.key,
       "ontology-tasks",
+      i18n.language,
       page,
       pageSize,
       search,
@@ -161,27 +164,32 @@ const AidpOntologyTasksTab: React.FC = () => {
       render: (_value, record) => (
         <div className={styles.statusCell}>
           <div className={styles.statusLine}>
-            <span
-              className={styles.statusDot}
-              style={{ background: STATUS_COLOR[record.status] }}
-              aria-hidden="true"
-            />
             <span className={styles.statusLabel}>
-              {statusLabel(record.status)}
-            </span>
-            <span className={styles.progressTrack}>
               <span
-                className={styles.progressBar}
-                style={{
-                  width: `${record.progress ?? 0}%`,
-                  background: STATUS_COLOR[record.status],
-                }}
+                className={styles.statusDot}
+                style={{ background: STATUS_COLOR[record.status] }}
+                aria-hidden="true"
               />
+              {statusLabel(record.status)}
             </span>
             <span className={styles.progressValue}>
               {record.progress ?? 0}%
             </span>
           </div>
+          <span
+            className={styles.progressTrack}
+            role="progressbar"
+            aria-label={statusLabel(record.status)}
+            aria-valuenow={record.progress ?? 0}
+          >
+            <span
+              className={styles.progressBar}
+              style={{
+                width: `${record.progress ?? 0}%`,
+                background: STATUS_COLOR[record.status],
+              }}
+            />
+          </span>
         </div>
       ),
     },
@@ -204,32 +212,16 @@ const AidpOntologyTasksTab: React.FC = () => {
       width: 100,
       fixed: "right",
       render: (_value, record) =>
-        record.status === "failed" ? (
+        record.status !== "success" && record.errorReason ? (
           <Popover
             trigger="click"
-            placement="bottomRight"
-            overlayStyle={{ maxWidth: 420 }}
+            placement="left"
             title={t("aidpKnowledge.ontologyTaskFailureTitle")}
             content={
-              <div className={styles.failureDetail}>
-                {record.errorCode && (
-                  <div>
-                    <span className={styles.failureLabel}>
-                      {t("aidpKnowledge.ontologyTaskErrorCode")}
-                    </span>
-                    <span>{record.errorCode}</span>
-                  </div>
-                )}
-                <div>
-                  <span className={styles.failureLabel}>
-                    {t("aidpKnowledge.ontologyTaskErrorReason")}
-                  </span>
-                  <span>{record.errorReason || "—"}</span>
-                </div>
-              </div>
+              <div className={styles.failureDetail}>{record.errorReason}</div>
             }
           >
-            <Button type="link" size="small">
+            <Button type="link" size="small" className={styles.detailButton}>
               {t("aidpKnowledge.ontologyTaskFailureDetail")}
             </Button>
           </Popover>

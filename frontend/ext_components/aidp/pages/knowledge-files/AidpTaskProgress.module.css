@@ -1,19 +1,15 @@
 /* Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved. */
 
-.statusCell,
-.progressLane {
+:is(.statusCell, .summary, .statusLabel, .progressLane)[data-state] {
   --progress-color: #92979e;
 }
-[data-state="running"].statusCell,
-[data-state="running"].progressLane {
-  --progress-color: #1677e8;
+[data-state="running"]:is(.statusCell, .summary, .statusLabel, .progressLane) {
+  --progress-color: var(--color-brand, #0067d1);
 }
-[data-state="success"].statusCell,
-[data-state="success"].progressLane {
+[data-state="success"]:is(.statusCell, .summary, .statusLabel, .progressLane) {
   --progress-color: #08a678;
 }
-[data-state="failed"].statusCell,
-[data-state="failed"].progressLane {
+[data-state="failed"]:is(.statusCell, .summary, .statusLabel, .progressLane) {
   --progress-color: #ed394b;
 }
 
@@ -24,8 +20,8 @@
   padding: 3px 0;
 }
 .statusLine,
-.drawerTitle,
-.failure {
+.activity,
+.sectionTitle {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -37,8 +33,7 @@
   font-variant-numeric: tabular-nums;
 }
 .statusLabel,
-.actions,
-.toggle {
+.actions {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -81,115 +76,148 @@
   > td {
   background: #e7f2ff;
 }
-.drawerTitle {
-  font-size: 18px;
-  font-weight: 500;
-}
-.tableWrap {
-  overflow-x: auto;
-}
-.detailTable {
-  width: 100%;
-  table-layout: fixed;
-  border-spacing: 0;
-  border-collapse: collapse;
-  font-size: 13px;
-  color: #24282f;
-  min-width: 880px;
-  font-variant-numeric: tabular-nums;
-}
-.taskName {
-  width: 120px;
-}
-.duration {
-  width: 100px;
-}
-.timeRange {
-  width: 304px;
-}
-.detailTable th,
-.detailTable td {
-  text-align: left;
-  vertical-align: middle;
-  padding: 10px 12px;
-  border-bottom: 1px solid #edf0f3;
-  overflow-wrap: anywhere;
-}
-.detailTable td {
-  height: 44px;
-}
-.detailTable th {
-  font-weight: 500;
-  background: #f2f3f5;
-  position: relative;
-}
-.detailTable th:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  right: 0;
-  top: 30%;
-  height: 40%;
-  width: 1px;
-  background: #d8dce1;
-}
-.detailTable :is(th, td):last-child {
-  white-space: nowrap;
-}
-.toggle {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  gap: 10px;
-}
-.toggle :global(.anticon) {
-  font-size: 11px;
-}
-.indent {
-  display: block;
-  padding-left: 21px;
-}
+
+.file,
+.fileMeta,
+.durationTitle,
 .progressLane {
-  margin-right: 46px;
-}
-.segment {
-  position: relative;
   display: flex;
   align-items: center;
 }
-.segment .track {
-  width: 100%;
-  height: 10px;
-  background: #dedfe2;
+.file {
+  gap: 12px;
 }
-.percent {
-  white-space: nowrap;
-  width: max-content;
-  position: absolute;
-  left: 100%;
-  padding-left: 5px;
-  font-size: 12px;
-  line-height: 1;
-}
-.empty {
-  text-align: center;
-  color: #737b89;
-  margin-block: 24px;
-}
-.failure {
-  background: #fff4f3;
-  color: #b42318;
-  margin-top: 20px;
-  padding: 12px 16px;
-  border-radius: 6px;
-  overflow-wrap: anywhere;
-  font-size: 13px;
-}
-.failure > div {
+.file > div {
   min-width: 0;
 }
-.failure > button {
-  flex-shrink: 0;
+.fileName {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.fileMeta,
+.activity,
+.sectionTitle > span {
+  color: #646b78;
+  font-size: 13px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.fileMeta {
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin-top: 4px;
+}
+.summary {
+  margin: 24px 0 28px;
+  padding: 16px 20px;
+  border-radius: 8px;
+  background: #f7f8fa;
+}
+.summary h3,
+.sectionTitle h3 {
+  margin: 0 auto 0 0;
+  font-size: 15px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.summary strong {
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.summary .track {
+  height: 8px;
+  margin: 12px 0;
+}
+.activity {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.activity > span:last-child {
+  white-space: nowrap;
+}
+.sectionTitle {
+  margin-bottom: 12px;
+}
+.detailTable {
+  font-variant-numeric: tabular-nums;
+}
+.detailTable :global(.ant-table-cell) {
+  overflow-wrap: anywhere;
+}
+.durationTitle {
+  justify-content: flex-end;
+  gap: 5px;
+}
+.durationTitle :global(.anticon) {
+  color: #737b89;
+  cursor: help;
+}
+.progressLane {
+  gap: 8px;
+}
+.progressLane .track {
+  flex: 1;
+  height: 6px;
+}
+.progressLane > span {
+  width: 42px;
+  text-align: right;
+}
+.indeterminate {
+  width: 40%;
+  animation: sweep 1.6s ease-in-out infinite alternate;
+}
+@keyframes sweep {
+  from {
+    transform: translateX(-30%);
+  }
+  to {
+    transform: translateX(180%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .indeterminate {
+    animation: none;
+  }
+}
+.failure {
+  margin-top: 20px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .summary {
+    padding: 12px;
+  }
+  .summary .statusLine {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .detailTable :global(.ant-table) table :global(.ant-table-cell) {
+    font-size: 12px;
+    padding: 12px 4px;
+  }
+  .detailTable .statusLabel {
+    white-space: normal;
+    gap: 4px;
+  }
+  .statusLabel::before {
+    flex-shrink: 0;
+  }
+  .progressLane {
+    gap: 4px;
+  }
+  .progressLane > span {
+    width: 34px;
+  }
+  .durationTitle {
+    gap: 2px;
+  }
+  .failure {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
 }
