@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import type { Tool, ToolParam } from "@/types/agentConfig";
+import { parseKbIds } from "@/lib/utils";
 
 export const KNOWLEDGE_SEARCH_TOOL_NAMES = new Set([
   "knowledge_base_search",
@@ -39,7 +40,20 @@ export function canonicalKnowledgeToolParams(
   if (!field) return editableParams;
   return editableParams.flatMap((param) => {
     if (param === field) {
-      return [{ ...param, name: "index_names", type: "array" }];
+      const value = param.value;
+      return [
+        {
+          ...param,
+          name: "index_names",
+          type: "array",
+          value:
+            typeof value === "string"
+              ? parseKbIds(value)
+                  .map((id) => id.trim())
+                  .filter(Boolean)
+              : (value ?? undefined),
+        },
+      ];
     }
     return KNOWLEDGE_SCOPE_FIELDS.has(param.name) ? [] : [param];
   });
