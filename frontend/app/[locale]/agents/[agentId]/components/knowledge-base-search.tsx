@@ -695,15 +695,6 @@ export default function KnowledgeBaseConfig({
     const actions = (
       <div className="flex h-6 items-center gap-2">
         <Button
-          type="link"
-          disabled={!canTestRetrieval}
-          icon={<FlaskConical size={14} aria-hidden="true" />}
-          onClick={() => setRetrievalTestOpen(true)}
-          className="!h-[22px] !p-0 !text-sm !font-normal !leading-[22px]"
-        >
-          {t("agent.knowledge.test.title")}
-        </Button>
-        <Button
           type="text"
           size="small"
           icon={<Settings size={14} />}
@@ -712,6 +703,15 @@ export default function KnowledgeBaseConfig({
           onClick={() => setConfigOpen(true)}
           className="!size-6 !p-0 !text-[#191919]"
         />
+        <Button
+          type="link"
+          disabled={!canTestRetrieval}
+          icon={<FlaskConical size={14} aria-hidden="true" />}
+          onClick={() => setRetrievalTestOpen(true)}
+          className="!h-[22px] !p-0 !text-sm !font-normal !leading-[22px]"
+        >
+          {t("agent.knowledge.test.title")}
+        </Button>
         <Button
           type="link"
           disabled={isReadOnly}
