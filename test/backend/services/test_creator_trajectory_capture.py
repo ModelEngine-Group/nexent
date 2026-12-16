@@ -9,7 +9,7 @@ import pytest
 from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest, SystemAgentRef
 from contracts.constants.environment import APP_VERSION
 from management.services.conversation import creation_history
-from management.services.conversation import creator_execution as execution
+from management.services.conversation.creator import execution as execution
 from nexent.monitor import (
     AgentRunMetadata,
     agent_monitoring_context,
@@ -29,7 +29,7 @@ def creator(mocker):
     mocker.patch.object(creation_history, "create_new_conversation", return_value={"conversation_id": 9})
     save = mocker.patch.object(creation_history, "save_message", side_effect=range(10, 50))
     mocker.patch.object(execution, "save_message", save)
-    checkpoints = mocker.patch("management.services.conversation.creator_checkpoints.checkpoint_creator_message")
+    checkpoints = mocker.patch("management.services.conversation.creator.checkpoints.checkpoint_creator_message")
     save.checkpoints = checkpoints
     mocker.patch.object(creation_history, "save_message_unit")
     history = {

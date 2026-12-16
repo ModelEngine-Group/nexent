@@ -165,7 +165,7 @@ def test_northbound_url_requires_the_northbound_audience(image_hit):
 async def test_northbound_fetch_uses_current_api_key_identity_for_image_ticket(image_hit, mocker):
     from urllib.parse import urlsplit
 
-    from management.api import northbound
+    from management.api.northbound import routes as northbound
 
     app = FastAPI()
     app.include_router(northbound.router)
@@ -216,7 +216,7 @@ async def test_sdk_authorizes_legacy_image_over_signed_agentos_then_reads_via_ex
         KnowledgeLegacyImageRequest,
     )
     from management.api.knowledge_base import agentos_authorization
-    from management.services.knowledge_base import legacy_image
+    from management.services.knowledge_base.legacy import image as legacy_image
 
     from infrastructure.agentos_client import AgentOSClient
 

@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 from contracts.agentos_knowledge import CleanseArtifact, cleanse_output_prefix
 from contracts.knowledge_cleanse import cleanse_lookup
-from management.services.file.cleanse_executor import CleanseExecutor
+from management.services.file.cleanse.executor import CleanseExecutor
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import ObjectRef
 

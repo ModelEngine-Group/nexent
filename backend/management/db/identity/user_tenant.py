@@ -39,7 +39,7 @@ from management.db.identity.models import (
 )
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.trajectory.repository import detach_owner
-from permissions.role_assignment import check_managed_target
+from permission.role_assignment import check_managed_target
 
 logger = logging.getLogger(__name__)
 

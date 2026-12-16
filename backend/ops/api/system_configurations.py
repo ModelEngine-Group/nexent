@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from contracts.resource_denylist import GlobalDenylistUpdate
 from management.services.configuration.resource_denylist import DenylistConflict, read_denylist, update_denylist
-from management.services.permission.identity.session import authenticate
+from management.services.identity.session import authenticate
 from infrastructure.system_configuration.catalog import (
     DEFAULT_CATALOG,
     ConfigurationValidationError,
@@ -26,7 +26,7 @@ from ops.services.system_configuration import (
     run_system_configuration_io,
     save_system_configurations,
 )
-from permissions.models import CurrentUser
+from permission.models import CurrentUser
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/system_configurations", tags=["system-configurations"])

@@ -308,7 +308,7 @@ def test_session_off_drops_only_inherited_agent_budget(profile, canonical):
 def test_preflight_applies_agent_thinking_before_session_budget(profile, monkeypatch):
     from types import SimpleNamespace
     from management.db.model import outlets, repository
-    from management.services.model import run_controls
+    from management.services.model.run import controls as run_controls
     disabled = merge_model_preferences(profile, {"enable_thinking": False})
     monkeypatch.setattr(outlets, "get_resolved_model_record", lambda *args, **kwargs: disabled)
     monkeypatch.setattr(repository, "get_model_by_model_id", lambda *args, **kwargs:

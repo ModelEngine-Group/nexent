@@ -3,9 +3,9 @@
 
 from contracts.constants import environment
 from contracts.knowledge_cleanse import KnowledgeCleanseLookup, KnowledgeCleanseRequest
-from management.services.file.cleanse_authorization import KnowledgeCleanseAuthorization
-from management.services.file.cleanse_jobs import CleanseJobs
-from management.services.file.knowledge_cleanse_service import KnowledgeCleanseService
+from management.services.file.cleanse.authorization import KnowledgeCleanseAuthorization
+from management.services.file.cleanse.jobs import CleanseJobs
+from management.services.file.knowledge.cleanse_service import KnowledgeCleanseService
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import StorageScope
 

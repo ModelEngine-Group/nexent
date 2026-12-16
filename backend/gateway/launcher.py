@@ -11,7 +11,7 @@ from uvicorn.config import LOGGING_CONFIG
 
 from web.rotating_file_handler import SequencedHybridRotatingFileHandler
 from gateway.application import create_gateway_app
-from gateway.configuration import GatewaySettings, load_settings
+from gateway.utils.configuration import GatewaySettings, load_settings
 
 
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
@@ -20,7 +20,7 @@ LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 def configure_logging(settings: GatewaySettings) -> None:
     """Keep the console streams and optionally add a shared rotating file."""
     config = deepcopy(LOGGING_CONFIG)
-    config.setdefault("filters", {})["gateway_access"] = {"()": "gateway.access_log.GatewayAccessFilter"}
+    config.setdefault("filters", {})["gateway_access"] = {"()": "gateway.utils.access_log.GatewayAccessFilter"}
     config["formatters"]["access"]["fmt"] += " request_id=%(gateway_request_id)s elapsed_ms=%(gateway_elapsed_ms)s"
     for name in ("uvicorn.access", "uvicorn.error"):
         config["loggers"][name]["filters"] = ["gateway_access"]

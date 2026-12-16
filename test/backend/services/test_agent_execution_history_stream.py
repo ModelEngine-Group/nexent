@@ -11,7 +11,8 @@ import pytest
 from contracts.agentos import AgentRunReference
 from contracts.conversation import MessageSource
 from contracts.turn_metrics import PENDING_TURN_METRICS
-from management.services.agent import prepared_projection, prepared_turn
+from management.services.agent.prepared import projection as prepared_projection
+from management.services.agent.prepared import turn as prepared_turn
 from runtime.agentos import prepared_run
 from ..app.test_agentos_prepared_run import ACTOR, payload, runtime
 from .test_agentos_conversation_projection import response

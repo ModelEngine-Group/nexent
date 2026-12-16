@@ -7,7 +7,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.automation_proposal_tool import read_proposal_context
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from management.db.conversation import prepared_turn as store
-from management.services.agent.runtime_client import _agentos_client
+from management.services.agent.runtime.client import _agentos_client
 from management.services.automation.confirmation import confirm_from_chat
 from management.services.automation.proposal import AutomationToolRuntimeContext, agent_loop_automation_tool_adapter
 from nexent.core.concurrency import run_blocking

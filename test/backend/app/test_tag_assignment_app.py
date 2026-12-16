@@ -6,7 +6,7 @@ from contracts.errors.exceptions import TagManagementNotFoundError
 from contracts.tag import TagAssignmentBulkTarget, TagAssignmentReplaceRequest
 from fastapi import FastAPI, HTTPException
 from gateway.application import create_gateway_app
-from gateway.configuration import GatewaySettings
+from gateway.utils.configuration import GatewaySettings
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from starlette.routing import Match

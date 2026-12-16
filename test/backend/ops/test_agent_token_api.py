@@ -8,11 +8,11 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from management.services.permission.identity.session import authenticate
+from management.services.identity.session import authenticate
 from ops.api import monitoring
 from ops.monitoring.agent_tokens import AgentTokenUsage
-from permissions import rbac
-from permissions.models import CurrentUser
+from permission import rbac
+from permission.models import CurrentUser
 
 
 DAY = date(2026, 11, 19)

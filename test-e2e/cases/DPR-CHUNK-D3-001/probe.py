@@ -69,7 +69,7 @@ def runtime_only():
 def reference():
     from contracts.agentos_knowledge import ObjectReference
     from docx import Document
-    from management.services.file.cleanse import prepare_artifact
+    from management.services.file.cleanse.projection import prepare_artifact
     from nexent.data_process import DataProcessCore
     from openpyxl import Workbook
 
@@ -167,7 +167,7 @@ def reference():
         path: hashlib.sha256(Path(path).read_bytes()).hexdigest()
         for path in (
             "/proof/backend/runtime/knowledge_base/chunking.py",
-            "/proof/backend/management/services/file/cleanse.py",
+            "/proof/backend/management/services/file/cleanse/projection.py",
             "/proof/sdk/nexent/data_process/core.py",
             "/proof/sdk/nexent/data_process/unstructured_processor.py",
         )

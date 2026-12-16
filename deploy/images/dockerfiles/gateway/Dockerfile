@@ -24,6 +24,8 @@ RUN if [ -n "$MIRROR" ]; then \
       pip install --no-cache-dir -r /tmp/gateway-requirements.txt; \
     fi
 COPY backend/gateway /opt/backend/gateway
+COPY backend/permission/__init__.py /opt/backend/permission/
+COPY backend/permission/identity/__init__.py backend/permission/identity/protocol.py backend/permission/identity/policy.py backend/permission/identity/token_codec.py /opt/backend/permission/identity/
 COPY infrastructure/__init__.py /opt/infrastructure/__init__.py
 COPY infrastructure/rdb/__init__.py infrastructure/rdb/identity.py /opt/infrastructure/rdb/
 COPY backend/__init__.py /opt/backend/__init__.py

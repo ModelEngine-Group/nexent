@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 import numpy as np
 import pytest
 from contracts.agentos_knowledge import KnowledgeSampleResult
-from management.services.knowledge_base.summary_service import KnowledgeSummaryService
+from management.services.knowledge_base.summary.service import KnowledgeSummaryService
 from nexent.core.concurrency import (
     LanePolicy,
     ThreadManager,
@@ -146,11 +146,11 @@ async def test_empty_sampling_budget_preserves_no_documents_error(setup, batch_s
 
 
 async def test_actual_map_reduce_keeps_embeddings_and_model_identity(setup, monkeypatch):
-    from management.services.knowledge_base import summary as summary_module
+    from management.services.knowledge_base.summary import generate as summary_module
 
     s = setup
     invoke = Mock(side_effect=['document summary', 'cluster summary'])
-    monkeypatch.setattr('management.services.knowledge_base.summary.invoke_chat_prompt_in_worker', invoke)
+    monkeypatch.setattr('management.services.knowledge_base.summary.generate.invoke_chat_prompt_in_worker', invoke)
     orchestration = Mock(wraps=summary_module.summarize_clusters_map_reduce)
     monkeypatch.setattr(summary_module, 'summarize_clusters_map_reduce', orchestration)
     summary = await s.service.generate(index_name='kb-one', user_id='user-a', tenant_id='tenant-a', language='en', model_id=5)
@@ -178,7 +178,7 @@ async def test_sample_deadline_cancels_one_request_without_retry(setup):
 
 
 def test_neutral_adapter_keeps_weighted_document_embeddings(setup):
-    from management.services.knowledge_base.summary import (
+    from management.services.knowledge_base.summary.generate import (
         sample_documents_for_clustering,
     )
     documents, embeddings = sample_documents_for_clustering(setup.result)
@@ -188,7 +188,7 @@ def test_neutral_adapter_keeps_weighted_document_embeddings(setup):
 
 
 async def test_mutable_sample_keeps_plaintext_and_sparse_indices_without_fabricated_embeddings(setup):
-    from management.services.knowledge_base.summary import (
+    from management.services.knowledge_base.summary.generate import (
         sample_documents_for_clustering,
     )
 
@@ -213,7 +213,7 @@ async def test_plaintext_only_document_keeps_existing_empty_clustering_behavior(
         'chunks':[{'chunk_id':'independent', 'content':'plain body', 'embedding':None}]}]
     s.client.sample_knowledge.return_value = KnowledgeSampleResult.model_validate(data)
     invoke = Mock(side_effect=AssertionError('Plaintext must not invent embeddings or model requests'))
-    monkeypatch.setattr('management.services.knowledge_base.summary.invoke_chat_prompt_in_worker', invoke)
+    monkeypatch.setattr('management.services.knowledge_base.summary.generate.invoke_chat_prompt_in_worker', invoke)
     assert await s.service.generate(index_name='kb-one',user_id='user-a',tenant_id='tenant-a',model_id=5) == ''
     invoke.assert_not_called()
 
@@ -237,14 +237,14 @@ async def test_revocation_during_model_work_prevents_returning_summary(setup, mo
     def invoke(**kwargs):
         s.update('cleanse_memberships', delete_flag='Y')
         return 'controlled model reply'
-    monkeypatch.setattr('management.services.knowledge_base.summary.invoke_chat_prompt_in_worker', invoke)
+    monkeypatch.setattr('management.services.knowledge_base.summary.generate.invoke_chat_prompt_in_worker', invoke)
     with pytest.raises(ScopeDenied):
         await s.service.generate(index_name='kb-one', user_id='user-a', tenant_id='tenant-a', model_id=5)
     s.client.sample_knowledge.assert_awaited_once()
 
 
 async def test_model_work_runs_once_in_managed_model_lane(setup, manager, monkeypatch):
-    from management.services.knowledge_base import summary_service as module
+    from management.services.knowledge_base.summary import service as module
     original = module.run_blocking
     calls = []
     async def observed(name, function, *args, **kwargs):
@@ -253,7 +253,7 @@ async def test_model_work_runs_once_in_managed_model_lane(setup, manager, monkey
     monkeypatch.setattr(module, 'run_blocking', observed)
     submit = Mock(wraps=manager.submit)
     monkeypatch.setattr(manager, 'submit', submit)
-    monkeypatch.setattr('management.services.knowledge_base.summary.invoke_chat_prompt_in_worker', lambda **kwargs: 'summary')
+    monkeypatch.setattr('management.services.knowledge_base.summary.generate.invoke_chat_prompt_in_worker', lambda **kwargs: 'summary')
     await setup.service.generate(index_name='kb-one', user_id='user-a', tenant_id='tenant-a', model_id=5)
     model_calls = [call for call in submit.call_args_list if call.args[0] == 'model-tool-io']
     assert len(model_calls) == 1
@@ -267,7 +267,7 @@ async def test_empty_runtime_sample_keeps_no_documents_error_without_model(setup
     s = setup
     s.client.sample_knowledge.return_value = s.result.model_copy(update={'documents': []})
     invoke = Mock()
-    monkeypatch.setattr('management.services.knowledge_base.summary.invoke_chat_prompt_in_worker', invoke)
+    monkeypatch.setattr('management.services.knowledge_base.summary.generate.invoke_chat_prompt_in_worker', invoke)
     with pytest.raises(ValueError, match='No documents found'):
         await s.service.generate(index_name='kb-one', user_id='user-a', tenant_id='tenant-a', model_id=5)
     invoke.assert_not_called()

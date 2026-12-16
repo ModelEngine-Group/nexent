@@ -392,7 +392,7 @@ _consts_pkg.exceptions = _consts_exceptions_module
 
 # Make sure pre-existing real utils package is in sys.modules so
 # the app test (and any sibling tests) can resolve doted paths like
-# ``management.services.permission.identity.session`` without hitting a stubbed package.
+# ``management.services.identity.session`` without hitting a stubbed package.
 _existing_utils = sys.modules.get("utils")
 if _existing_utils is None or not hasattr(_existing_utils, "__path__"):
     _utils_pkg = _register_package("utils")
@@ -492,8 +492,8 @@ _agent_service_module.list_model_providers_impl = MagicMock(return_value=[])
 # an attribute on the ``utils`` package, so doted ``patch`` resolution in
 # sibling tests can find it.
 try:
-    importlib.import_module("management.services.permission.identity.session")
-    _utils_pkg.auth_utils = sys.modules["management.services.permission.identity.session"]
+    importlib.import_module("management.services.identity.session")
+    _utils_pkg.auth_utils = sys.modules["management.services.identity.session"]
 except Exception:  # noqa: BLE001
     pass
 
@@ -624,9 +624,9 @@ def service_module(monkeypatch):
             info, _ = await agent_evaluation_service.prepare_agent_run()
             return await collect_observer_output(info, agent_evaluation_service.agent_run, MagicMock())
 
-        runtime_client = types.ModuleType("management.services.agent.runtime_client")
+        runtime_client = types.ModuleType("management.services.agent.runtime.client")
         runtime_client.forward_evaluation_case = forward_case
-        monkeypatch.setitem(sys.modules, "management.services.agent.runtime_client", runtime_client)
+        monkeypatch.setitem(sys.modules, "management.services.agent.runtime.client", runtime_client)
 
 
         # Make sure the freshly imported submodule is also visible as an
@@ -1000,7 +1000,7 @@ def test_run_agent_to_final_answer_extracts_final_answer_chunks(service_module):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("conversation_id", [None, -123])
 async def test_evaluation_preserves_its_scope_when_dispatched_through_agentos(service_module, monkeypatch, conversation_id):
-    from management.services.agent import runtime_client
+    from management.services.agent.runtime import client as runtime_client
 
     answer = types.SimpleNamespace(answer="answer", events=[])
     dispatch = AsyncMock(return_value=answer)
@@ -1044,7 +1044,7 @@ def test_dispatch_agent_evaluation_run_uses_management_dispatcher(service_module
 def test_run_agent_to_final_answer_propagates_agentos_error(service_module, monkeypatch):
     import asyncio
 
-    runtime_client = sys.modules["management.services.agent.runtime_client"]
+    runtime_client = sys.modules["management.services.agent.runtime.client"]
     forward = AsyncMock(side_effect=RuntimeError("agent failed"))
     monkeypatch.setattr(runtime_client, "forward_evaluation_case", forward)
 

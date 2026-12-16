@@ -8,8 +8,8 @@ import pytest
 import sqlalchemy as sa
 from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
 from contracts.knowledge_admission import UPLOAD_ADMISSION_DATASET as FILES
-from management.services.file.upload_admission import KnowledgeUploadAdmission
-from management.services.knowledge_base.base_deletion import (
+from management.services.file.upload.admission import KnowledgeUploadAdmission
+from management.services.knowledge_base.base_deletion.execute import (
     request_knowledge_base_deletion,
 )
 from nexent.storage.errors import (
@@ -208,7 +208,7 @@ def test_stale_parent_revision_does_not_reject_another_valid_upload(admission, m
 
 
 def test_upload_outcome_updates_only_the_admitted_owner_and_status(admission):
-    from management.services.file.upload_admission import _patch_upload_record
+    from management.services.file.upload.admission import _patch_upload_record
 
     s = admission
     [row] = s.service.admit([s.spec()], context=context())
@@ -230,7 +230,7 @@ def test_upload_outcome_updates_only_the_admitted_owner_and_status(admission):
 def test_upload_outcome_cas_never_replays_an_unconfirmed_update(admission, monkeypatch, outcome):
     from unittest.mock import Mock
 
-    from management.services.file.upload_admission import _patch_upload_record
+    from management.services.file.upload.admission import _patch_upload_record
 
     s = admission
     [row] = s.service.admit([s.spec()], context=context())

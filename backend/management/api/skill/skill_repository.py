@@ -21,7 +21,7 @@ from management.services.skill.skill_repository import (
     list_skill_repository_tag_stats_impl,
     update_skill_repository_status_impl,
 )
-from management.services.permission.identity.session import get_current_user_id, get_current_user_info
+from management.services.identity.session import get_current_user_id, get_current_user_info
 
 logger = logging.getLogger(__name__)
 skill_repository_router = APIRouter(prefix="/repository/skill")

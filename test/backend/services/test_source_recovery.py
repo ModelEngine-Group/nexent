@@ -5,7 +5,7 @@ import asyncio
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from management.services.file.source_recovery import (
+from management.services.file.source.recovery import (
     reconcile_sources,
     schedule_source_reconciliation,
 )
@@ -60,7 +60,7 @@ def test_discovery_is_readonly_fixed_owner_and_active_only(recovery):
 def test_root_releases_discovery_owner_when_query_fails(mocker):
     candidates = Mock()
     candidates.query.side_effect = Unavailable()
-    owner = mocker.patch("management.services.file.source_recovery.source_candidate_ports")
+    owner = mocker.patch("management.services.file.source.recovery.source_candidate_ports")
     owner.return_value.__enter__.return_value = candidates
     with pytest.raises(Unavailable):
         reconcile_sources("nexent-config", context=context())
@@ -139,7 +139,7 @@ def test_restart_scan_advances_by_sort_key_when_claims_shrink_results(publicatio
     from contextlib import contextmanager
     from datetime import datetime
 
-    from management import recovery as startup
+    from management.services.system import recovery as startup
     from sqlalchemy import select
 
     from infrastructure.rdb.interrupted_uploads import bind_interrupted_uploads

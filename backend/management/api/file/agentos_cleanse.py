@@ -11,8 +11,8 @@ from contracts.agentos_knowledge import FileCleanseLookup, FileCleanseRequest
 from contracts.constants import environment
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
-from management.api.agentos_request import read_agentos_callback
-from management.services.file.run_cleanse_service import FileCleanseService
+from management.api.system.agentos_request import read_agentos_callback
+from management.services.file.run_cleanse.service import FileCleanseService
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded
 from nexent.storage.models import OperationContext

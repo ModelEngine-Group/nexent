@@ -16,7 +16,9 @@ from contracts.errors.exceptions import RuntimeUpstreamError
 from management.db.automation import repository as runs
 from management.db.conversation import repository as conversations
 from infrastructure.rdb.agent_admission import AdmissionScopeError
-from management.services.agent import background, prepared_turn, runtime_client
+from management.services.agent import background
+from management.services.agent.prepared import turn as prepared_turn
+from management.services.agent.runtime import client as runtime_client
 
 RUN_ID = "a" * 32
 

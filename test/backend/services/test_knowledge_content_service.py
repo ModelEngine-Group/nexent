@@ -66,7 +66,7 @@ def test_legacy_attachment_pins_and_rechecks_exact_image(fault, monkeypatch, moc
 
     from contracts.agentos_knowledge import KnowledgeLegacyImageLocator, ObjectReference
     from contracts.constants import environment
-    from management.services.knowledge_base import legacy_image
+    from management.services.knowledge_base.legacy import image as legacy_image
     from nexent.storage.errors import Conflict, ScopeDenied
     from nexent.storage.models import OperationContext
 

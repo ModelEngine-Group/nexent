@@ -5,7 +5,7 @@ from threading import Event
 from unittest.mock import Mock
 
 import pytest
-from management.services.file.cleanse_consumer import serve
+from management.services.file.cleanse.consumer import serve
 from nexent.storage.errors import InvalidInput, Unavailable
 from nexent.storage.models import TaskEnvelope
 from nexent.storage.queue import Delivery

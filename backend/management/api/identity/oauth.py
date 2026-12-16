@@ -15,7 +15,7 @@ from contracts.identity import OAuthCompleteRequest
 from contracts.errors.exceptions import OAuthLinkError, OAuthProviderError, TenantResourceLimitError, UnauthorizedError, tenant_resource_limit_error_payload
 from management.utils.oauth_providers import get_all_provider_definitions
 from management.db.identity.oauth_account import get_oauth_account_by_provider
-from management.services.permission.identity.oauth import (
+from management.services.identity.oauth import (
     complete_pending_oauth_account,
     create_or_update_oauth_account,
     ensure_user_tenant_exists,
@@ -30,14 +30,14 @@ from management.services.permission.identity.oauth import (
     list_linked_accounts,
     unlink_account,
 )
-from management.services.permission.identity.session import (
+from management.services.identity.session import (
     calculate_expires_at,
     generate_session_jwt,
     require_active_account,
     get_current_user_id,
 )
-from management.services.permission.identity.session import parse_state, parse_pending_oauth_token
-from management.services.monitor.audit import record_security_event
+from management.services.identity.session import parse_state, parse_pending_oauth_token
+from management.services.monitoring.audit import record_security_event
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/user/oauth", tags=["oauth"])

@@ -20,7 +20,7 @@ DEFERRED_PREFIXES = (
 # stays with the deferred Data Process integration so this SPEC does not change
 # that process's behavior.
 ALLOWED_CALLS = {
-    ("backend/management/recovery.py", "asyncio.to_thread"),
+    ("backend/management/services/system/recovery.py", "asyncio.to_thread"),
     ("backend/ext_components/aidp/apps/aidp_mgmt_app.py", "asyncio.to_thread"),
     (
         "sdk/nexent/core/concurrency/bounded_executor.py",

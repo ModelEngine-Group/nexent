@@ -15,7 +15,7 @@ from nexent.core.agents.cores.smolagents.core_agent import CoreAgent
 from nexent.core.agents.orchestration.entry import agent_run
 from nexent.core.utils.observer import ProcessType
 from runtime.agentos.prepared_agent_creator import _Nl2AgentBoundaryObserver
-from management.services.agent.nl2agent_tools import NL2AGENT_RECEIPT_KEY, NL2A_WRAPPER_NAME
+from management.services.agent.nl2agent.tools import NL2AGENT_RECEIPT_KEY, NL2A_WRAPPER_NAME
 
 
 @pytest.mark.asyncio

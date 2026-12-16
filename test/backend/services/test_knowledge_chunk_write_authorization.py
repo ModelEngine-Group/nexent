@@ -3,7 +3,7 @@
 
 import pytest
 from contracts.knowledge_chunk_mutation import ChunkMutationAuthorization
-from management.services.knowledge_base.chunk_write_authorization import (
+from management.services.knowledge_base.chunk.write_authorization import (
     authorize_chunk_mutation,
 )
 from nexent.storage.errors import NotFound, ScopeDenied

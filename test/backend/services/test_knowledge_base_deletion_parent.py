@@ -18,14 +18,14 @@ from contracts.knowledge_base_deletion import (
     knowledge_base_deletion_id,
 )
 from contracts.knowledge_deletion import KnowledgeDeletionIntent
-from management.services.knowledge_base.base_deletion import (
+from management.services.knowledge_base.base_deletion.execute import (
     KnowledgeBaseDeletionJournal,
     request_knowledge_base_deletion,
 )
-from management.services.knowledge_base.base_deletion_coordinator import (
+from management.services.knowledge_base.base_deletion.coordinator import (
     KnowledgeBaseDeletionCoordinator,
 )
-from management.services.knowledge_base.deletion_selection import DeletionSourceUnverified
+from management.services.knowledge_base.deletion.selection import DeletionSourceUnverified
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import FieldPatch, Page, Revision, WriteOutcome, WriteReceipt
 
@@ -54,7 +54,7 @@ def parent(sqlite_threads, admission, monkeypatch):  # noqa: F811
         kwargs.pop('owner')
         return await asyncio.to_thread(fn, *args, **kwargs)
 
-    monkeypatch.setattr('management.services.knowledge_base.base_deletion_coordinator.run_blocking', blocking)
+    monkeypatch.setattr('management.services.knowledge_base.base_deletion.coordinator.run_blocking', blocking)
     client = SimpleNamespace(delete_knowledge_base=AsyncMock(), inspect_knowledge_base_deletion=AsyncMock())
     files = SimpleNamespace(request=AsyncMock())
     coordinator = KnowledgeBaseDeletionCoordinator(files, client, ports=ports)

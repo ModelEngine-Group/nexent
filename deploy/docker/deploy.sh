@@ -1133,7 +1133,7 @@ prepare_core_service_deployment() {
       if ! MSYS2_ARG_CONV_EXCL="${MSYS2_ARG_CONV_EXCL:+$MSYS2_ARG_CONV_EXCL;}/opt/" \
         deployment_run_compose --env-file "$ROOT_ENV_FILE" -p nexent -f "$COMPOSE_DIR/docker-compose${COMPOSE_FILE_SUFFIX}" \
         run --rm --no-deps --workdir /opt/backend --entrypoint sh nexent-management \
-        -c 'test -r management/services/agent/system_initialize.py && test -r management/services/agent/system_release.py'; then
+        -c 'test -r management/services/agent/system/initialize.py && test -r management/services/agent/system/release.py'; then
         echo "Error: the backend image cannot initialize/publish Workbench; rebuild the image before deploying." >&2
         return 1
       fi
@@ -1151,8 +1151,8 @@ stop_legacy_workbench_writers() {
   while IFS= read -r container_id; do
     [ -n "$container_id" ] || continue
     if ! capability="$(docker exec "$container_id" sh -c '
-      if [ -r /opt/backend/management/services/agent/system_initialize.py ] &&
-         [ -r /opt/backend/management/services/agent/system_release.py ]; then
+      if [ -r /opt/backend/management/services/agent/system/initialize.py ] &&
+         [ -r /opt/backend/management/services/agent/system/release.py ]; then
         printf shared
       else
         printf legacy
@@ -1224,7 +1224,7 @@ publish_shared_workbench() {
     --env NEXENT_SQL_STARTUP_MODE=migrate \
     --env NEXENT_SQL_SKIP_IF_CURRENT=false \
     --entrypoint /opt/nexent/scripts/start-backend.sh nexent-management \
-    sh -c 'python -m management.services.agent.system_initialize && python -m management.services.agent.system_release'; then
+    sh -c 'python -m management.services.agent.system.initialize && python -m management.services.agent.system.release'; then
     deployment_error "Shared Workbench initialization or publication failed."
     return 1
   fi

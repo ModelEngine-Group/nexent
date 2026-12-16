@@ -393,7 +393,7 @@ class TestUploadFilesImpl:
         }
 
         with patch_import_context('management.services.file.service.upload_to_minio', AsyncMock(return_value=minio_return)) as mock_upload, \
-                patch_import_context('management.services.knowledge_base.file_listing.list_knowledge_files', AsyncMock(return_value=existing)) as mock_list:
+                patch_import_context('management.services.knowledge_base.file.listing.list_knowledge_files', AsyncMock(return_value=existing)) as mock_list:
 
             errors, uploaded_paths, uploaded_names = await upload_files_impl(
                 destination="minio", file=[mock_file1, mock_file2], folder="folder", index_name="kb1", user_id="reader", uploader_tenant_id="tenant-a")
@@ -423,7 +423,7 @@ class TestUploadFilesImpl:
         existing = {"files": [{"file": "doc.pdf"}]}
 
         with patch_import_context('management.services.file.service.upload_to_minio', AsyncMock(return_value=minio_return)), \
-                patch_import_context('management.services.knowledge_base.file_listing.list_knowledge_files', AsyncMock(return_value=existing)):
+                patch_import_context('management.services.knowledge_base.file.listing.list_knowledge_files', AsyncMock(return_value=existing)):
 
             errors, uploaded_paths, uploaded_names = await upload_files_impl(
                 destination="minio", file=[mock_file1, mock_file2], folder="folder", index_name="kb1", user_id="reader", uploader_tenant_id="tenant-a")
@@ -440,7 +440,7 @@ class TestUploadFilesImpl:
         quota_service = MagicMock(before=AsyncMock(), after=AsyncMock())
         quota_service.before.return_value = {"quota_status": "ok"}
         quota_service.after.return_value = {"quota_status": "ok"}
-        quota_module = types.ModuleType("management.services.file.upload_quota")
+        quota_module = types.ModuleType("management.services.file.upload.quota")
         quota_module.UploadQuota = MagicMock(return_value=quota_service)
 
         def transition(file_id, **kwargs):
@@ -454,8 +454,8 @@ class TestUploadFilesImpl:
                 patch_import_context("management.services.file.service.admit_knowledge_uploads", return_value=records), \
                 patch_import_context("management.services.file.service.update_upload_record", side_effect=transition), \
                 patch_import_context("management.services.file.service.upload_to_minio", AsyncMock(return_value=minio_results)), \
-                patch_import_context("management.services.knowledge_base.file_listing.list_knowledge_files", AsyncMock(return_value=list_files_payload)), \
-                patch.dict(sys.modules, {"management.services.file.upload_quota": quota_module}):
+                patch_import_context("management.services.knowledge_base.file.listing.list_knowledge_files", AsyncMock(return_value=list_files_payload)), \
+                patch.dict(sys.modules, {"management.services.file.upload.quota": quota_module}):
             yield
 
     async def test_staged_target_id_is_created_once_with_existing_quota_checks(self):
@@ -471,7 +471,7 @@ class TestUploadFilesImpl:
             file_management_service.admit_knowledge_uploads.assert_called_once()
             spec = file_management_service.admit_knowledge_uploads.call_args.args[0][0]
             assert spec["file_id"] == target and spec["tenant_id"] == "t" and spec["knowledge_id"] == 7
-            quota = sys.modules["management.services.file.upload_quota"].UploadQuota.return_value
+            quota = sys.modules["management.services.file.upload.quota"].UploadQuota.return_value
             quota.before.assert_awaited_once_with(4)
             assert result[0] == [] and result.file_records[0]["file_id"] == target
 
@@ -578,7 +578,7 @@ class TestUploadFilesImpl:
         ]
 
         with patch_import_context('management.services.file.service.upload_to_minio', AsyncMock(return_value=minio_return)), \
-                patch_import_context('management.services.knowledge_base.file_listing.list_knowledge_files', AsyncMock(side_effect=Exception("boom"))), \
+                patch_import_context('management.services.knowledge_base.file.listing.list_knowledge_files', AsyncMock(side_effect=Exception("boom"))), \
                 patch_import_context('management.services.file.service.logger') as mock_logger:
 
             errors, uploaded_paths, uploaded_names = await upload_files_impl(
@@ -600,7 +600,7 @@ class TestUploadFilesImpl:
         ]
 
         with patch_import_context('management.services.file.service.upload_to_minio', AsyncMock(return_value=minio_return)), \
-                patch_import_context('management.services.knowledge_base.file_listing.list_knowledge_files', AsyncMock(return_value={"files": []})):
+                patch_import_context('management.services.knowledge_base.file.listing.list_knowledge_files', AsyncMock(return_value={"files": []})):
 
             errors, uploaded_paths, uploaded_names = await upload_files_impl(
                 destination="minio", file=[mock_file], folder="folder", index_name="kb1")
@@ -642,7 +642,7 @@ class TestUploadFilesImpl:
             async def after(self, *_args, **_kwargs):
                 return {"quota_status": "ok"}
 
-        quota_module = types.ModuleType("management.services.file.upload_quota")
+        quota_module = types.ModuleType("management.services.file.upload.quota")
         quota_module.UploadQuota = FakeQuota
         with patch_import_context("management.services.file.service.resolve_upload_context", return_value=context), \
                 patch_import_context("management.services.file.service.admit_knowledge_uploads", return_value=[record]) as create_records, \
@@ -650,7 +650,7 @@ class TestUploadFilesImpl:
                 patch_import_context("management.services.file.service.upload_to_minio", AsyncMock(return_value=[
                     {"success": True, "file_id": "fid-1", "file_name": "a.txt", "object_name": "folder/a.txt", "file_size": 3}
                 ])) as upload_mock, \
-                patch.dict(sys.modules, {"management.services.file.upload_quota": quota_module}):
+                patch.dict(sys.modules, {"management.services.file.upload.quota": quota_module}):
             result = await upload_files_impl(
                 destination="minio",
                 file=[mock_file],
@@ -707,11 +707,11 @@ class TestUploadFilesImpl:
         )
         quota_service = MagicMock(before=AsyncMock(), after=AsyncMock())
         quota_service.before.return_value = {"quota_status": "ok"}
-        quota_module = types.ModuleType("management.services.file.upload_quota")
+        quota_module = types.ModuleType("management.services.file.upload.quota")
         quota_module.UploadQuota = MagicMock(return_value=quota_service)
         record = {"file_id": "fid-a", "object_name": "folder/a.txt", "status": "UPLOADING"}
 
-        monkeypatch.setitem(sys.modules, "management.services.file.upload_quota", quota_module)
+        monkeypatch.setitem(sys.modules, "management.services.file.upload.quota", quota_module)
         with patch_import_context("management.services.file.service.resolve_upload_context", return_value=context), \
                 patch_import_context("management.services.file.service.admit_knowledge_uploads", return_value=[record]) as create_records, \
                 patch_import_context("management.services.file.service.update_upload_record", return_value={"file_id": "fid-a", "status": "UPLOADED"}), \
@@ -779,7 +779,7 @@ class TestUploadFilesImpl:
             async def after(self, *_args, **_kwargs):
                 return {"quota_status": "ok"}
 
-        quota_module = types.ModuleType("management.services.file.upload_quota")
+        quota_module = types.ModuleType("management.services.file.upload.quota")
         quota_module.UploadQuota = FakeQuota
         with patch_import_context("management.services.file.service.resolve_upload_context", return_value=context), \
                 patch_import_context("management.services.file.service.admit_knowledge_uploads", return_value=records), \
@@ -799,7 +799,7 @@ class TestUploadFilesImpl:
                         "error": "read failed",
                     },
                 ])), \
-                patch.dict(sys.modules, {"management.services.file.upload_quota": quota_module}):
+                patch.dict(sys.modules, {"management.services.file.upload.quota": quota_module}):
             result = await upload_files_impl(
                 destination="minio",
                 file=files,
@@ -828,13 +828,13 @@ class TestUploadFilesImpl:
             async def before(self, *_args, **_kwargs):
                 raise QuotaExceededError("quota exceeded")
 
-        quota_module = types.ModuleType("management.services.file.upload_quota")
+        quota_module = types.ModuleType("management.services.file.upload.quota")
         quota_module.UploadQuota = FakeQuota
         with patch_import_context("management.services.file.service.resolve_upload_context", return_value=context), \
                 patch_import_context("management.services.file.service.admit_knowledge_uploads", return_value=[record]), \
                 patch_import_context("management.services.file.service.update_upload_record", transition), \
                 patch_import_context("management.services.file.service.upload_to_minio", AsyncMock()) as upload_mock, \
-                patch.dict(sys.modules, {"management.services.file.upload_quota": quota_module}):
+                patch.dict(sys.modules, {"management.services.file.upload.quota": quota_module}):
             with pytest.raises(QuotaExceededError, match="quota exceeded"):
                 await upload_files_impl(destination="minio", file=[mock_file], folder="folder", index_name="kb-1", user_id="user-1", uploader_tenant_id=context.tenant_id)
 
@@ -870,7 +870,7 @@ class TestUploadFilesImpl:
             async def after(self, *_args, **_kwargs):
                 return {"quota_status": "ok"}
 
-        quota_module = types.ModuleType("management.services.file.upload_quota")
+        quota_module = types.ModuleType("management.services.file.upload.quota")
         quota_module.UploadQuota = FakeQuota
         with patch_import_context("management.services.file.service.resolve_upload_context", return_value=context), \
                 patch_import_context("management.services.file.service.admit_knowledge_uploads", return_value=[record]), \
@@ -880,7 +880,7 @@ class TestUploadFilesImpl:
                     [{"success": True, "file_id": "fid-commit", "file_name": "commit.txt", "object_name": "folder/commit.txt", "file_size": 3}],
                 ])), \
                 patch_import_context("management.services.file.object_deletion.compensate_uploaded_objects", new_callable=AsyncMock) as compensate, \
-                patch.dict(sys.modules, {"management.services.file.upload_quota": quota_module}):
+                patch.dict(sys.modules, {"management.services.file.upload.quota": quota_module}):
             result = await upload_files_impl(destination="minio", file=[mock_file], folder="folder", index_name="kb-1", user_id="user-1", uploader_tenant_id=context.tenant_id)
             assert transition.call_args_list[0].kwargs["error_code"] == "000402"
             assert transition.call_args_list[0].kwargs["error_message"] is None
@@ -897,7 +897,7 @@ class TestUploadFilesImpl:
                 ])), \
                 patch.object(FakeQuota, "after", side_effect=RuntimeError("post-write failed")), \
                 patch_import_context("management.services.file.object_deletion.compensate_uploaded_objects", new_callable=AsyncMock) as compensate, \
-                patch.dict(sys.modules, {"management.services.file.upload_quota": quota_module}):
+                patch.dict(sys.modules, {"management.services.file.upload.quota": quota_module}):
             with pytest.raises(RuntimeError, match="post-write failed"):
                 await upload_files_impl(destination="minio", file=[mock_file], folder="folder", index_name="kb-1", user_id="user-1", uploader_tenant_id=context.tenant_id)
 
@@ -1339,7 +1339,7 @@ class TestUploadQuotaEnforcement:
 
     @staticmethod
     def _quota_module(quota_service):
-        module = types.ModuleType("management.services.file.upload_quota")
+        module = types.ModuleType("management.services.file.upload.quota")
         module.UploadQuota = MagicMock(return_value=quota_service)
         return module
 
@@ -1355,7 +1355,7 @@ class TestUploadQuotaEnforcement:
         quota_service.after.return_value = {"stage": "post"}
 
         monkeypatch.setitem(
-            sys.modules, "management.services.file.upload_quota", self._quota_module(quota_service)
+            sys.modules, "management.services.file.upload.quota", self._quota_module(quota_service)
         )
         with patch_import_context(
             "management.services.file.service.upload_to_minio",
@@ -1404,7 +1404,7 @@ class TestUploadQuotaEnforcement:
         quota_service.before.side_effect = quota_error
 
         monkeypatch.setitem(
-            sys.modules, "management.services.file.upload_quota", self._quota_module(quota_service)
+            sys.modules, "management.services.file.upload.quota", self._quota_module(quota_service)
         )
         with patch_import_context(
             "management.services.file.service.upload_to_minio",
@@ -1439,7 +1439,7 @@ class TestUploadQuotaEnforcement:
         quota_service = MagicMock(before=AsyncMock(), after=AsyncMock())
 
         monkeypatch.setitem(
-            sys.modules, "management.services.file.upload_quota", self._quota_module(quota_service)
+            sys.modules, "management.services.file.upload.quota", self._quota_module(quota_service)
         )
         with patch_import_context(
             "management.services.file.service.upload_to_minio",
@@ -1470,7 +1470,7 @@ class TestUploadQuotaEnforcement:
         quota_service = MagicMock(before=AsyncMock(), after=AsyncMock())
 
         monkeypatch.setitem(
-            sys.modules, "management.services.file.upload_quota", self._quota_module(quota_service)
+            sys.modules, "management.services.file.upload.quota", self._quota_module(quota_service)
         )
         with patch_import_context(
             "management.services.file.service.upload_to_minio",
@@ -1498,7 +1498,7 @@ class TestUploadQuotaEnforcement:
         quota_service = MagicMock(before=AsyncMock(), after=AsyncMock())
 
         monkeypatch.setitem(
-            sys.modules, "management.services.file.upload_quota", self._quota_module(quota_service)
+            sys.modules, "management.services.file.upload.quota", self._quota_module(quota_service)
         )
         with patch_import_context(
             "management.services.file.service.upload_to_minio",
@@ -1529,7 +1529,7 @@ class TestUploadQuotaEnforcement:
         quota_service.before.side_effect = quota_error
 
         quota_module = self._quota_module(quota_service)
-        monkeypatch.setitem(sys.modules, "management.services.file.upload_quota", quota_module)
+        monkeypatch.setitem(sys.modules, "management.services.file.upload.quota", quota_module)
         with patch_import_context(
             "management.services.file.service.upload_to_minio",
             new_callable=AsyncMock,
@@ -1551,7 +1551,7 @@ class TestUploadQuotaEnforcement:
         quota_service = MagicMock(before=AsyncMock(), after=AsyncMock())
         quota_module = self._quota_module(quota_service)
 
-        monkeypatch.setitem(sys.modules, "management.services.file.upload_quota", quota_module)
+        monkeypatch.setitem(sys.modules, "management.services.file.upload.quota", quota_module)
         with patch_import_context(
             "management.services.file.service.upload_to_minio",
             AsyncMock(return_value=[{
@@ -1596,7 +1596,7 @@ class TestUploadQuotaEnforcement:
         ]
 
         monkeypatch.setitem(
-            sys.modules, "management.services.file.upload_quota", self._quota_module(quota_service)
+            sys.modules, "management.services.file.upload.quota", self._quota_module(quota_service)
         )
         with patch_import_context(
             "management.services.file.service.upload_to_minio",
@@ -1628,7 +1628,7 @@ class TestUploadQuotaEnforcement:
         quota_service = MagicMock(before=AsyncMock(), after=AsyncMock())
 
         monkeypatch.setitem(
-            sys.modules, "management.services.file.upload_quota", self._quota_module(quota_service)
+            sys.modules, "management.services.file.upload.quota", self._quota_module(quota_service)
         )
         with patch_import_context(
             "management.services.file.service.upload_to_minio",

@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from management.services.agent import nl2agent_prompt_service as prompts
-from management.services.agent import nl2agent as service
-from management.services.agent.nl2agent_state_service import ResourceScope
+from management.services.agent.nl2agent import prompt_service as prompts
+from management.services.agent.nl2agent import service as service
+from management.services.agent.nl2agent.state_service import ResourceScope
 from backend.tools.mcp import nl2agent_resource_tools as tools
 
 

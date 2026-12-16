@@ -10,7 +10,7 @@ from contracts.knowledge_admission import (
     KnowledgeBaseDeletionIntent,
     KnowledgeOwnerCleanup,
 )
-from management.services.knowledge_base.file_authorization import (
+from management.services.knowledge_base.file.authorization import (
     KnowledgeFileAuthorization,
 )
 from management.services.knowledge_base.owner_cleanup import (

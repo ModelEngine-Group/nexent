@@ -61,7 +61,7 @@ _project_package_paths = {
     "backend.tools": os.path.join(_backend_dir, "tools"),
     "backend.mcp": os.path.join(_backend_dir, "mcp"),
 }
-for _namespace in ("management", "infrastructure", "web", "runtime", "contracts", "data_process", "gateway"):
+for _namespace in ("management", "infrastructure", "web", "runtime", "contracts", "data_process", "gateway", "permission"):
     _namespace_path = Path(_repo_dir if _namespace in {"infrastructure", "web"} else _backend_dir) / _namespace
     _project_package_paths[_namespace] = str(_namespace_path)
     for _initializer in _namespace_path.rglob("__init__.py"):
@@ -359,12 +359,12 @@ def _robust_rmtree(root: Path) -> None:
 def install_supabase_mock():
     """Install a structured supabase package mock into ``sys.modules``.
 
-    ``management.services.permission.identity.session`` imports ``from supabase.lib.client_options
+    ``management.services.identity.session`` imports ``from supabase.lib.client_options
     import SyncClientOptions`` at module load time. Test files that simply
     replace ``sys.modules['supabase']`` with a bare ``MagicMock`` cause that
     import to fail (the mock has no ``.lib.client_options`` attribute),
     which in turn makes every test that transitively imports ``auth_utils``
-    (for example anything that imports ``management.services.permission.identity.users``) fail
+    (for example anything that imports ``management.services.identity.users``) fail
     during collection.
 
     This helper installs a package-like mock that exposes the attributes
@@ -403,7 +403,7 @@ def _supabase_mock():
     Module-level ``sys.modules['supabase']`` overrides in test files
     (e.g. ``sys.modules['supabase'] = MagicMock()``) strip out the
     structured attributes (``lib``, ``lib.client_options``,
-    ``SyncClientOptions``) that ``management.services.permission.identity.session`` resolves at
+    ``SyncClientOptions``) that ``management.services.identity.session`` resolves at
     import time. The module-level install below covers collection, but
     any test that re-mocks ``supabase`` after collection needs the
     structured attributes re-installed before its test body runs.
@@ -413,7 +413,7 @@ def _supabase_mock():
 
 
 # Install a sane supabase mock at collection time so test modules that
-# import ``management.services.permission.identity.session`` (directly or transitively) succeed
+# import ``management.services.identity.session`` (directly or transitively) succeed
 # during pytest's collection phase, before any test fixture has had a
 # chance to run. The ``_supabase_mock`` autouse fixture above re-runs the
 # install before each test body in case individual test modules

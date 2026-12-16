@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from management.services.automation.intent import (
+from management.services.automation.intent.service import (
     AutomationIntentContext,
     AutomationIntentStrategyFactory,
     LLMAutomationIntentStrategy,
@@ -202,7 +202,7 @@ async def test_llm_analyzer_force_mode_checks_trusted_user_message_without_rule_
 async def test_llm_analyzer_uses_agentos_with_actor_and_sampling(monkeypatch):
     from types import SimpleNamespace
 
-    from management.services.automation.intent import (
+    from management.services.automation.intent.service import (
         LLMAutomationIntentStrategy,
         RuleBasedAutomationIntentStrategy,
     )
@@ -225,7 +225,7 @@ async def test_llm_analyzer_uses_agentos_with_actor_and_sampling(monkeypatch):
     }, ensure_ascii=False)
 
     invoke = AsyncMock(return_value=fake_payload)
-    monkeypatch.setattr("management.services.automation.intent.invoke_chat_prompt", invoke)
+    monkeypatch.setattr("management.services.automation.intent.service.invoke_chat_prompt", invoke)
     monkeypatch.setattr(
         "infrastructure.automation_intent.compose_auxiliary_prompt",
         lambda language, operation, values: SimpleNamespace(
@@ -263,7 +263,7 @@ def test_strategy_factory_prefers_selected_llm_model(monkeypatch):
         return MODEL_CONFIG
 
     monkeypatch.setattr(
-        "management.services.automation.intent.get_model_by_model_id",
+        "management.services.automation.intent.service.get_model_by_model_id",
         fake_get_model_by_id,
     )
     context = AutomationIntentContext(

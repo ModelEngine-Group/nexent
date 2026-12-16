@@ -5,7 +5,7 @@ import pytest
 from contracts.errors.exceptions import PlatformQuotaConflictError, TokenExpiredError
 from fastapi.testclient import TestClient
 from management.api.knowledge_base import quota as api
-from management.services.knowledge_base.quota_write import (
+from management.services.knowledge_base.quota.write import (
     InvalidQuotaWarning,
     QuotaWriteDenied,
 )

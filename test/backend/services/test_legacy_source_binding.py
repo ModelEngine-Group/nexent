@@ -4,7 +4,7 @@
 from types import SimpleNamespace
 
 import pytest
-from management.services.knowledge_base.ingestion_journal import IngestionJournal
+from management.services.knowledge_base.ingestion.journal import IngestionJournal
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict
 from nexent.storage.models import FieldPatch

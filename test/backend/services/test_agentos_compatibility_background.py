@@ -11,7 +11,8 @@ from contracts.agentos import AgentRunReference, BackgroundRun
 from contracts.errors.exceptions import AgentBackgroundError, RuntimeServiceUnavailableError
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionClaim
-from management.services.agent import background_compatibility as service, prepared_turn
+from management.services.agent import background_compatibility as service
+from management.services.agent.prepared import turn as prepared_turn
 
 ACTOR = ServicePrincipal("actor", "tenant")
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)
@@ -168,7 +169,7 @@ async def test_preparation_retains_request_settings_and_original_history_boundar
 @pytest.mark.asyncio
 async def test_confirmation_conflict_stops_only_the_unbound_run(flow, mocker):
     from contracts.agentos import AgentStop
-    from management.services.agent import prepared_turn
+    from management.services.agent.prepared import turn as prepared_turn
 
     mocker.patch.object(prepared_turn, "_io", side_effect=flow.inline)
     flow.confirm.side_effect = service.store.PreparedTurnConflict

@@ -74,7 +74,7 @@ class CleanseProcess:
                     self.process = await asyncio.create_subprocess_exec(
                         sys.executable,
                         "-m",
-                        "management.services.file.cleanse_root",
+                        "management.services.file.cleanse.root",
                         "--ready-fd",
                         str(write_fd),
                         pass_fds=(write_fd,),

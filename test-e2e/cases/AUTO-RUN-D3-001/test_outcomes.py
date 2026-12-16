@@ -25,7 +25,9 @@ from management.api.automation import agent_automation as api
 from management.db.automation import repository as runs
 from management.db.conversation import prepared_turn
 from management.db.models import ConversationMessage, ConversationMessageUnit, ConversationRecord
-from management.services.agent import background, prepared_projection, runtime_client
+from management.services.agent import background
+from management.services.agent.prepared import projection as prepared_projection
+from management.services.agent.runtime import client as runtime_client
 from management.services.automation import runner, scheduler
 from management.services.automation.service import AgentAutomationFacade
 from nexent.scheduler.core import ExecutionLease
@@ -268,7 +270,7 @@ async def test_workbench_execution_prepares_owned_scope_and_projects_result(
 ):
     from management.services.agent import workbench
     from management.services.agent.preparation import evaluation_snapshot, run as compiler
-    from management.services.model import run_controls
+    from management.services.model.run import controls as run_controls
     from infrastructure import memory_io
     from infrastructure.rdb.agent_admission import ConversationRunAdmission
 

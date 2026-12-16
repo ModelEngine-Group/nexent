@@ -33,7 +33,7 @@ DARK_ACTIONS = [
 @pytest.fixture()
 def dark_client(monkeypatch):
     """Real gate routers with a mocked automation facade and audit sink."""
-    import management.api.northbound_gates.automations as auto_gates
+    import management.api.northbound.gates.automations as auto_gates
 
     facade = MagicMock()
     facade.pause_task.return_value = {"id": 5, "status": "paused"}
@@ -45,8 +45,8 @@ def dark_client(monkeypatch):
     monkeypatch.setattr(auto_gates, "agent_automation_facade", facade)
 
     audit_calls = []
-    from management.services.monitor import audit as audit_mod
-    from management.services.permission.identity import northbound as nb_ident
+    from management.services.monitoring import audit as audit_mod
+    from management.services.identity import northbound as nb_ident
 
     monkeypatch.setattr(
         audit_mod, "record_security_event", lambda *a, **k: audit_calls.append((a, k))
@@ -54,8 +54,8 @@ def dark_client(monkeypatch):
     monkeypatch.setattr(nb_ident, "submit_api_key_usage", lambda principal, request=None: None)
 
     app = create_app(title="nb-dark-gates", enable_monitoring=False)
-    from management.api.northbound_gates import nb_capability_routers
-    from management.services.permission.identity import dependency as dep
+    from management.api.northbound.gates import nb_capability_routers
+    from management.services.identity import dependency as dep
 
     for router in nb_capability_routers():
         app.include_router(router)
@@ -140,7 +140,7 @@ def test_dark_runs_query_returns_envelope(dark_client):
 
 def test_dark_declarations_emit_no_gateway_rows():
     """Every action capability above stays enabled=False on its declaration."""
-    import management.api.northbound_gates.automations as auto_gates
+    import management.api.northbound.gates.automations as auto_gates
     from contracts.northbound_exposure import iter_declared_capabilities
 
     declared = {meta.capability_id: meta for meta, _ in iter_declared_capabilities(auto_gates.nb_automation_router)}

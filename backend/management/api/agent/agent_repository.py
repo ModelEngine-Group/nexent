@@ -25,8 +25,8 @@ from fastapi import (
     Request,
     UploadFile,
 )
-from management.services.monitor.audit import record_security_event
-from management.services.permission.identity.session import (
+from management.services.monitoring.audit import record_security_event
+from management.services.identity.session import (
     get_current_user_context,
     get_current_user_info,
     get_current_user_id,

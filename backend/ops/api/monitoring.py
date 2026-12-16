@@ -21,9 +21,9 @@ from web.server.request_context import get_request_id
 from contracts.authentication import AuthenticatedIdentity, CredentialKind
 from contracts.constants.environment import JWT_SECRET
 from contracts.errors.exceptions import UnauthorizedError
-from gateway.identity.context import trusted_identity
+from permission.identity.context import trusted_identity
 from infrastructure.rdb.account_access import filter_tenant_group_ids
-from management.services.permission.identity.session import authenticate
+from management.services.identity.session import authenticate
 from ops.monitoring.agent_tokens import read_agent_tokens
 from ops.monitoring.mcp_tool import summarize as summarize_mcp_tool
 from ops.monitoring.model import summarize
@@ -46,8 +46,8 @@ from ops.monitoring.query import (
     skill_metric_value,
     skill_rows,
 )
-from permissions.models import CurrentUser
-from permissions.operations import operations_scope
+from permission.models import CurrentUser
+from permission.operations import operations_scope
 
 logger = logging.getLogger(__name__)
 ops_router = APIRouter(prefix="/ops/v1/monitoring", tags=["model monitoring"])

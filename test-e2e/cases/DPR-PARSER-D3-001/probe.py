@@ -29,7 +29,7 @@ from contracts.agentos_knowledge import (
     FileCleanseRequest,
     ObjectReference,
 )
-from management.services.file.cleanse_executor import CleanseExecutor
+from management.services.file.cleanse.executor import CleanseExecutor
 from management.services.file.process_cleanse_executor import ProcessCleanseExecutor
 from nexent.storage.errors import OutcomeUnknown
 from nexent.storage.models import ObjectMetadata, ObjectRef, OperationContext, Revision
@@ -246,7 +246,7 @@ if __name__ == "__main__":
             str(path): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in (
                 Path("/proof/infrastructure/file_processing/parser.py"),
-                Path("/proof/backend/management/services/file/cleanse_executor.py"),
+                Path("/proof/backend/management/services/file/cleanse/executor.py"),
                 Path("/proof/sdk/nexent/data_process/core.py"),
                 Path("/proof/infrastructure/file_processing/isolated.py"),
                 Path(

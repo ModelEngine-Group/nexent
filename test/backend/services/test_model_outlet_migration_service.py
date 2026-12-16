@@ -10,7 +10,7 @@ from nexent.core.model_service.adapters.openai_chat import OpenAIChatAdapter
 from nexent.core.model_service.contracts import ModelMessage, ModelRequest
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
 from nexent.core.model_service.registry import model_service_references
-from management.services.model.outlet_migration import build_legacy_outlet_snapshot
+from management.services.model.outlet.migration import build_legacy_outlet_snapshot
 
 
 def row(**changes):
@@ -109,7 +109,7 @@ def test_repo_model_identity_and_legacy_large_output_alias_use_current_rules():
 def test_already_saved_row_is_not_recombined_with_current_toml(monkeypatch):
     profile = build(row())
     saved = encode_resolved_model_profile(profile, registered_references=model_service_references())
-    import management.services.model.outlet_migration as service
+    import management.services.model.outlet.migration as service
     monkeypatch.setattr(service, "build_outlet_draft", lambda *args, **kwargs: pytest.fail("Saved rows must not recompose"))
     assert build(saved) == profile
 
@@ -146,7 +146,7 @@ def test_runner_advances_past_failures_and_does_not_repeat_a_batch(monkeypatch, 
     import sys
     from types import ModuleType
     from unittest.mock import Mock
-    import management.services.model.outlet_migration as service
+    import management.services.model.outlet.migration as service
 
     database = ModuleType("management.db.model.outlets")
     database.migrate_legacy_model_records = Mock(side_effect=[

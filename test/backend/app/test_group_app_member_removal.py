@@ -34,7 +34,7 @@ from contracts.errors.exceptions import (  # noqa: E402
 from management.api.identity.group import router  # noqa: E402
 
 API = "management.api.identity.group"
-SERVICE = "management.services.permission.identity.groups"
+SERVICE = "management.services.identity.groups"
 PATH = "/groups/7/members/batch/delete"
 HEADERS = {"Authorization": "Bearer token"}
 BODY = {"user_ids": ["a", "b"]}

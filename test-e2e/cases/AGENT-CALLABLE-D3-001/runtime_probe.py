@@ -29,7 +29,7 @@ def run(payload):
 
     from final_answers import final_answer_text
     from infrastructure.system_configuration.runtime import load_system_configuration
-    from management.services.model.run_bindings import create_model_config_list
+    from management.services.model.run.bindings import create_model_config_list
     from nexent.core import agent_names
     from nexent.core.agents.contracts.config import AgentConfig, ExternalA2AAgentConfig, ToolConfig
     from nexent.core.agents.cores.smolagents import agent as nexent_agent

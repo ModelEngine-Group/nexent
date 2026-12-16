@@ -307,7 +307,7 @@ def list_models_for_admin(
                             else normalized_models[start_index:end_index])
 
         # Get tenant name
-        from management.services.permission.identity.tenants import get_tenant_info
+        from management.services.identity.tenants import get_tenant_info
 
         try:
             tenant_info = get_tenant_info(tenant_id)

@@ -172,7 +172,7 @@ from management.services.skill.params import (
     _tooltip_for_commented_seq_index,
     _tuple_slot2,
 )
-from management.db.repository_transactions import repository_unit_of_work
+from management.db.repository.transactions import repository_unit_of_work
 from management.services.skill.permission import (
     _apply_default_skill_permission_fields,
     _can_edit_skill,

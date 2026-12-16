@@ -20,8 +20,8 @@ from sqlalchemy import event, func, select, text, update
 from sqlalchemy.orm import sessionmaker
 
 from contracts.review import ReviewDecisionRequest
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.rdb.client import db_client
 from management.api.repository.reviews import router
 from management.db.models import (
@@ -30,11 +30,11 @@ from management.db.models import (
     RolePermission, SkillInfo, SkillInstance, SkillRepository, SkillToolRelation,
     TenantGroupInfo, TenantGroupUser, ToolInfo, UserAccount, UserOAuthAccount, UserTenant,
 )
-from management.db.repository_reviews import REVIEW_MODELS
-from management.services.permission.identity.gateway_lookup import resolve_gateway_identity
+from management.db.repository.reviews import REVIEW_MODELS
+from management.services.identity.gateway_lookup import resolve_gateway_identity
 
 
-from management.db.resource_review_model import ResourceReview
+from management.db.repository.review_model import ResourceReview
 
 
 class Fixture:

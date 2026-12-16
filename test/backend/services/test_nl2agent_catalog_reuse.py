@@ -9,9 +9,9 @@ import pytest
 
 from contracts.nl2agent_resources import VerificationCheck
 from infrastructure import nl2agent_resource_flow as shared_flow
-from management.services.agent import nl2agent_resource_flow as flow
-from management.services.agent.nl2agent_state_service import ResourceScope, ResourceStateError
-from management.services.agent.nl2agent_tools import ResourceCandidate
+from management.services.agent.nl2agent import resource_flow as flow
+from management.services.agent.nl2agent.state_service import ResourceScope, ResourceStateError
+from management.services.agent.nl2agent.tools import ResourceCandidate
 
 
 @pytest.fixture

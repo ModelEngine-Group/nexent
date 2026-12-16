@@ -38,7 +38,7 @@ async def test_expired_settings_request_does_not_open_storage(monkeypatch, caplo
     from time import monotonic
     from unittest.mock import Mock
 
-    from management.services.knowledge_base import summary_settings
+    from management.services.knowledge_base.summary import settings as summary_settings
     from nexent.storage.errors import DeadlineExceeded
     from nexent.storage.models import OperationContext
 

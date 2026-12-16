@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 from management.clients import model
-from management.services.knowledge_base import summary_service
+from management.services.knowledge_base.summary import service as summary_service
 from nexent.core.concurrency import (
     LanePolicy,
     RunCancellationScope,

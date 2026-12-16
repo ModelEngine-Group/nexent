@@ -13,7 +13,7 @@ from test.backend.services.test_tenant_quota_usage_read import usage  # noqa: F4
 
 @pytest.fixture
 def upload(usage):  # noqa: F811
-    from management.services.file.upload_quota_read import UploadQuotaReader
+    from management.services.file.upload.quota_read import UploadQuotaReader
 
     s = usage
     with s.engine.begin() as conn:

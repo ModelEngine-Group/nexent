@@ -87,13 +87,13 @@ vectordatabase_service_mock.ElasticSearchService = MockElasticSearchService
 vectordatabase_service_mock.get_vector_db_core = mock_get_vector_db_core
 sys.modules['management.services.knowledge_base.service'] = vectordatabase_service_mock
 
-summary_service_mock = types.ModuleType('management.services.knowledge_base.summary_service')
+summary_service_mock = types.ModuleType('management.services.knowledge_base.summary.service')
 summary_service_mock.KnowledgeSummaryService = MagicMock()
-sys.modules['management.services.knowledge_base.summary_service'] = summary_service_mock
+sys.modules['management.services.knowledge_base.summary.service'] = summary_service_mock
 
 # Mock other services that might be imported
 sys.modules['infrastructure.redis.legacy_task_state'] = types.ModuleType('infrastructure.redis.legacy_task_state')
-sys.modules['management.services.permission.identity.groups'] = types.ModuleType('management.services.permission.identity.groups')
+sys.modules['management.services.identity.groups'] = types.ModuleType('management.services.identity.groups')
 
 # knowledge_summary_app only needs this request model from contracts.agent. Keeping
 # it local avoids importing unrelated EmailStr models and optional validators.
@@ -108,12 +108,12 @@ consts_model_mock.ChangeSummaryRequest = ChangeSummaryRequest
 install_business_contract_stubs(consts_model_mock)
 
 # Mock utils modules used by knowledge_summary_app to avoid deep DB/storage import chains
-utils_auth_utils_mock = types.ModuleType('management.services.permission.identity.session')
+utils_auth_utils_mock = types.ModuleType('management.services.identity.session')
 utils_auth_utils_mock.get_current_user_id = MagicMock(return_value=("test_user_id", "test_tenant_id"))
 utils_auth_utils_mock.authenticate = lambda: None
 utils_auth_utils_mock.get_current_user_context = MagicMock(return_value=("test_user_id", "test_tenant_id", ("DEV",)))
 utils_auth_utils_mock.get_current_user_info = MagicMock(return_value=("test_user_id", "test_tenant_id", "en"))
-sys.modules['management.services.permission.identity.session'] = utils_auth_utils_mock
+sys.modules['management.services.identity.session'] = utils_auth_utils_mock
 
 utils_config_utils_mock = types.ModuleType('management.services.configuration.tenant.settings')
 mock_tenant_config_manager = MagicMock()

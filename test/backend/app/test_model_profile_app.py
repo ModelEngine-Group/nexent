@@ -33,7 +33,7 @@ def test_protocol_discovery_exposes_registered_choices(client):
 
 @pytest.mark.parametrize("path", ["model_profiles", "provider_profiles", "profile_protocols"])
 def test_profile_discovery_rejects_missing_model_read_permission(client, mocker, path):
-    mocker.patch("permissions.depends.has_permission", return_value=False)
+    mocker.patch("permission.depends.has_permission", return_value=False)
     response = client.get(f"/model/{path}")
     assert response.status_code == 403
 
@@ -100,7 +100,7 @@ def test_outlet_get_does_not_expose_foreign_or_missing_record(client, mocker):
 
 @pytest.mark.parametrize("path", ["profile_previews", "outlets"])
 def test_profile_operations_require_permission(client, mocker, path):
-    mocker.patch("permissions.depends.has_permission", return_value=False)
+    mocker.patch("permission.depends.has_permission", return_value=False)
     assert client.post(f"/model/{path}", json=preview_body()).status_code == 403
 
 
@@ -149,7 +149,7 @@ def test_probe_returns_unavailable_as_result_and_passes_owner(client, mocker):
     ("post", "/model/outlet_validations", {"outlet_id": 42}),
 ])
 def test_outlet_mutations_require_permission(client, mocker, method, path, body):
-    mocker.patch("permissions.depends.has_permission", return_value=False)
+    mocker.patch("permission.depends.has_permission", return_value=False)
     assert getattr(client, method)(path, json=body).status_code == 403
 
 
@@ -167,7 +167,7 @@ def test_migration_review_passes_authenticated_owner_and_exact_revision(client, 
 
 def test_migration_review_requires_admin_role_even_with_update_permission(client, mocker):
     from management.api.model import model_managment as app
-    from permissions.models import CurrentUser
+    from permission.models import CurrentUser
 
     # The shared fixture overrides the authentication dependency directly.
     client.app.dependency_overrides[app.authenticate] = lambda: CurrentUser("developer", "test_tenant", "DEV")
@@ -245,7 +245,7 @@ def test_aeu_saved_preview_uses_trusted_tenant_and_never_writes(client, mocker):
     assert run.call_args.args[2] == 42
     assert run.call_args.args[3].expected_revision == 7
     assert run.call_args.args[4] == "test_tenant"
-    mocker.patch("permissions.depends.has_permission", return_value=False)
+    mocker.patch("permission.depends.has_permission", return_value=False)
     assert client.post("/model/outlets/42/profile_previews", json={"expected_revision": 7}).status_code == 403
 
 

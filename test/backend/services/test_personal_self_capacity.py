@@ -16,7 +16,7 @@ from test.backend.services.test_cleanse_jobs import context
 
 @pytest.fixture
 def self_capacity(mocker):
-    from management.services.knowledge_base import personal_capacity as module
+    from management.services.knowledge_base.personal_capacity import service as module
 
     row = {'knowledge_id': 1, 'index_name': 'kb-one', 'tenant_id': 'tenant-a', 'created_by': 'actor',
         'ingroup_permission': 'PRIVATE', 'group_ids': [], 'embedding_model_id': None, 'knowledge_sources': 'datamate'}
@@ -104,7 +104,7 @@ async def test_same_collection_aliases_request_once_and_keep_legacy_count(self_c
 async def test_root_deadline_sets_cancelled_and_logs_once(self_capacity, mocker, caplog):
     import asyncio
 
-    from management.services.knowledge_base import personal_capacity as module
+    from management.services.knowledge_base.personal_capacity import service as module
     from nexent.storage.errors import DeadlineExceeded
     from nexent.storage.models import OperationContext
 

@@ -44,8 +44,8 @@ from fastapi import FastAPI
 # Create a test client with a fresh FastAPI app
 from management.api.identity.group import router
 
-from management.services.permission.identity.session import authenticate
-from permissions.models import CurrentUser
+from management.services.identity.session import authenticate
+from permission.models import CurrentUser
 
 app = FastAPI()
 app.include_router(router)

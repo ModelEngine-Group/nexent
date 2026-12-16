@@ -428,7 +428,7 @@ utils_module.__path__ = [
     os.path.join(os.path.dirname(__file__), "../../../backend/utils")
 ]
 sys.modules["utils"] = utils_module
-sys.modules["management.services.permission.identity.session"] = MagicMock()
+sys.modules["management.services.identity.session"] = MagicMock()
 sys.modules["utils.thread_utils"] = MagicMock()
 sys.modules["infrastructure.trace.knowledge"] = MagicMock()
 

@@ -12,7 +12,7 @@ from contracts.knowledge_cleanse import (
     KnowledgeCleanseRequest,
     parse_cleanse_request,
 )
-from management.services.file.cleanse_worker import HANDLER, CleanseHandler
+from management.services.file.cleanse.worker import HANDLER, CleanseHandler
 from nexent.storage.errors import Conflict, NotFound
 from nexent.storage.models import TaskEnvelope
 from pydantic import ValidationError

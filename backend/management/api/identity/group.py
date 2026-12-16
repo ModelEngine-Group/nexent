@@ -12,19 +12,19 @@ from starlette.responses import JSONResponse
 
 from contracts.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, GroupTreeRequest, GroupMoveRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest, GroupMembersBatchRemoveRequest, GroupBatchDeleteRequest, GroupBatchMoveRequest
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
-from management.services.permission.identity.session import authenticate, get_current_user_id
+from management.services.identity.session import authenticate, get_current_user_id
 from management.utils.managed_read import managed_read
-from management.services.monitor.audit import record_security_event
-from management.services.permission.identity.groups import (
+from management.services.monitoring.audit import record_security_event
+from management.services.identity.groups import (
     create_group, get_group_info, update_group, delete_group, move_group,
     add_user_to_single_group, remove_user_from_single_group, get_group_users,
     add_user_to_groups, get_tenant_default_group_id, set_tenant_default_group_id,
     get_groups_by_tenant, get_group_tree, update_group_members,
     batch_delete_groups, batch_move_groups, remove_group_members
 )
-from management.services.permission.identity.tenants import get_tenant_info
-from permissions.models import CurrentUser
-from permissions.tenant_scope import resolve_tenant_scope
+from management.services.identity.tenants import get_tenant_info
+from permission.models import CurrentUser
+from permission.tenant_scope import resolve_tenant_scope
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/groups", tags=["groups"])

@@ -210,7 +210,7 @@ def test_ac008_shared_run_preparation(monkeypatch, debug):
 
     dependency(monkeypatch, "management.services.configuration.user.memory", build_memory_context=memory)
     dependency(monkeypatch, "infrastructure.trace.bootstrap", monitoring_manager=types.SimpleNamespace(bind_agent_context=lambda value: value))
-    dependency(monkeypatch, "management.services.monitor.identity", resolve_monitoring_user_email=lambda user, tenant: "person@example.com")
+    dependency(monkeypatch, "management.services.monitoring.identity", resolve_monitoring_user_email=lambda user, tenant: "person@example.com")
     module = load_source(monkeypatch, "backend/management/services/agent/context.py", "slimming_run_context")
     request = types.SimpleNamespace(
         agent_id=3, conversation_id=4, query="hello", is_debug=debug, history=[1, 2], minio_files=[]
@@ -386,8 +386,8 @@ def test_ac012_permission_requirements_share_resolver(monkeypatch):
     dependency(monkeypatch, "management.db.knowledge_base.repository", get_knowledge_record=lambda query: {})
     dependency(monkeypatch, "management.db.identity.group", query_group_ids_by_user=lambda user_id: [])
     dependency(monkeypatch, "management.db.identity.user_tenant", get_user_tenant_by_user_id=lambda user_id: {})
-    dependency(monkeypatch, "permissions.models", Resource=object)
-    dependency(monkeypatch, "permissions.dac", ResourceAccessControl=object,
+    dependency(monkeypatch, "permission.models", Resource=object)
+    dependency(monkeypatch, "permission.dac", ResourceAccessControl=object,
                resolve_knowledge_permissions=lambda *args, **kwargs: {})
     module = load_source(
         monkeypatch,
@@ -456,10 +456,25 @@ def test_ac016_management_services_are_grouped_by_business_package():
         if path.is_dir() and not path.name.startswith("__")
     )
 
-    # Northbound remains a Management ingress facade after its image is retired.
-    assert root_modules == ["__init__.py", "northbound.py"]
-    assert business_packages == ['agent', 'automation', 'configuration', 'conversation', 'evaluation', 'file', 'knowledge_base', 'mcp', 'memory', 'model', 'monitor', 'notification', 'permission', 'repository', 'skill', 'tag', 'tool']
+    assert root_modules == ["__init__.py"]
+    assert business_packages == [
+        "a2a", "agent", "automation", "configuration", "conversation", "evaluation", "file",
+        "identity", "knowledge_base", "mcp", "memory", "model", "monitoring", "northbound",
+        "notification", "permission", "repository", "skill", "system", "tag", "tool",
+    ]
     assert all((services_root / package / "__init__.py").is_file() for package in business_packages)
+
+    # The development clock is API-only. Northbound delegates storage to domain
+    # repositories. SQLAlchemy metadata and table registration belong to DB.
+    for layer, extra, excluded in (
+        ("api", {"dev"}, set()),
+        ("db", {"schema", "models"}, {"northbound"}),
+    ):
+        root = services_root.parent / layer
+        assert {p.name for p in root.glob("*.py")} == {"__init__.py"}
+        packages = {p.name for p in root.iterdir() if (p / "__init__.py").is_file()}
+        assert packages == (set(business_packages) - excluded) | extra
+
 
 
 def test_ac017_repository_has_no_flat_management_service_references():

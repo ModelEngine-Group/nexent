@@ -12,7 +12,7 @@ import pytest
 import sqlalchemy as sa
 from contracts.agentos_knowledge import KnowledgeJobState
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
-from management.services.knowledge_base.deletion_coordinator import DeletionCoordinator, DeletionReconciliationRequired
+from management.services.knowledge_base.deletion.coordinator import DeletionCoordinator, DeletionReconciliationRequired
 from nexent.core.concurrency import (
     LanePolicy,
     ThreadManager,

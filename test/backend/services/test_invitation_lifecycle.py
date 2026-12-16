@@ -14,7 +14,7 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
 )
 from management.db.models import TenantInvitationCode, TenantInvitationRecord
-from management.services.permission.identity import invitations, registration
+from management.services.identity import invitations, registration
 
 
 @pytest.fixture

@@ -13,7 +13,7 @@ from contracts.errors.exceptions import (
 )
 from nexent.core.agents.contracts.config import AgentVerificationConfig, ToolConfig
 from nexent.core.concurrency import run_blocking
-from permissions.dac import resolve_knowledge_permissions
+from permission.dac import resolve_knowledge_permissions
 
 from infrastructure.a2a_execution import extract_url_from_card
 from infrastructure.agent_preparation_skill_tools import build_fixed_skill_tools

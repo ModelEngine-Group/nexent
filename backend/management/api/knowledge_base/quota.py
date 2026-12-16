@@ -25,31 +25,31 @@ from management.services.knowledge_base.inventory import (
     knowledge_listing_operation,
     list_knowledge_indices,
 )
-from management.services.knowledge_base.personal_capacity import personal_self_capacity
-from management.services.knowledge_base.personal_capacity_access import (
+from management.services.knowledge_base.personal_capacity.service import personal_self_capacity
+from management.services.knowledge_base.personal_capacity.access import (
     PersonalQuotaDenied,
 )
-from management.services.knowledge_base.personal_capacity_management import (
+from management.services.knowledge_base.personal_capacity.management import (
     personal_capacity_operation,
 )
 from management.services.knowledge_base.personal_quota_configuration import (
     InvalidPersonalQuotaPayload,
     personal_quota_configuration,
 )
-from management.services.knowledge_base.platform_quota import PlatformQuotaOverview
-from management.services.knowledge_base.quota_read import read_tenant_quota
-from management.services.knowledge_base.quota_usage import TenantQuotaUsage
-from management.services.knowledge_base.quota_write import (
+from management.services.knowledge_base.platform_quota.service import PlatformQuotaOverview
+from management.services.knowledge_base.quota.read import read_tenant_quota
+from management.services.knowledge_base.quota.usage import TenantQuotaUsage
+from management.services.knowledge_base.quota.write import (
     InvalidQuotaWarning,
     QuotaWriteDenied,
     write_quota,
 )
-from management.services.permission.identity.session import (
+from management.services.identity.session import (
     authenticate,
     get_current_user_id,
 )
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
-from permissions.models import CurrentUser
+from permission.models import CurrentUser
 
 from infrastructure.agentos_identity import ServicePrincipal
 

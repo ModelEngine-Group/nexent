@@ -7,7 +7,7 @@ import pytest
 import sqlalchemy as sa
 from management.services.file import staged_local_binding as module
 from management.services.file.local_source_staging import LocalSourceStaging
-from management.services.knowledge_base.file_authorization import (
+from management.services.knowledge_base.file.authorization import (
     KnowledgeFileAuthorization,
 )
 from nexent.storage.errors import Conflict, ScopeDenied

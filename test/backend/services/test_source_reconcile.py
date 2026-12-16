@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from io import BytesIO
 
 import pytest
-from management.services.file.source_reconcile import SourceReconciler
+from management.services.file.source.reconcile import SourceReconciler
 from nexent.storage.errors import NotFound, ScopeDenied, Unavailable
 from nexent.storage.models import FieldPatch, ObjectMetadata, ObjectRef, Revision
 

@@ -10,7 +10,7 @@ from starlette.responses import StreamingResponse
 
 from contracts.agentos import AgentResume, AgentRunReference
 from contracts.conversation import MessageSource
-from management.services.agent import prepared_projection
+from management.services.agent.prepared import projection as prepared_projection
 from management.services.agent.agentos_events import iter_sse_frames, present_public_resume
 
 

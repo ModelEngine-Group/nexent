@@ -13,7 +13,7 @@ from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError, AutomationNotFoundError, RunModelControlsError,
     RuntimeServiceUnavailableError, RuntimeUpstreamError,
 )
-from management.services.agent.prepared_projection import ProjectedRun
+from management.services.agent.prepared.projection import ProjectedRun
 from management.services.automation import runner
 
 

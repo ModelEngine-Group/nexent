@@ -13,7 +13,7 @@
 |`callbacks.py`|在 Management 回调中校验路径、请求方法、大小、签名和对应 DTO|
 |`errors.py`、`runtime_metadata.py`、`settings.py`|共享异常、元数据校验和可序列化配置|
 
-包内禁止导入 Management、Runtime、Gateway、存储、平台配置和 SDK。宿主通过 `infrastructure/agentos_client.py` 注入密钥、追踪头和开流超时，通过 `runtime/agentos/middleware.py` 注入请求身份上下文，通过 `management/api/agentos_request.py` 接入回调。业务权限、资源检查和执行处理器归各自宿主。旧 `contracts.agentos` 等模块转出包内同一类型，新增协议统一在独立包中维护。
+包内禁止导入 Management、Runtime、Gateway、存储、平台配置和 SDK。宿主通过 `infrastructure/agentos_client.py` 注入密钥、追踪头和开流超时，通过 `runtime/agentos/middleware.py` 注入请求身份上下文，通过 `management/api/system/agentos_request.py` 接入回调。业务权限、资源检查和执行处理器归各自宿主。旧 `contracts.agentos` 等模块转出包内同一类型，新增协议统一在独立包中维护。
 
 ### 构建与独立调用
 
@@ -481,14 +481,14 @@ statistics_error只包含unavailable、conflict、not_found、unsupported或inva
 
 `management.services.knowledge_base.inventory.list_knowledge_indices` 使用当前实际调用者和资源租户，通过 SI 读取目录与 DAC、默认群组和标签，再分批调用 `describe_knowledge_collections`。每批最多100个资源。存在性确认后执行原分页与筛选，只给当前页请求统计；保留总数、facets、共享只读项及原显示字段。模型名称缺失时仅对获准目录进行版本条件写入。默认根预算180秒覆盖SI及跨HTTP调用，子操作复用父截止和取消信号，根拥有者只记录一次超时告警。
 
-Northbound 在 `management/services/northbound.py` 适配，公开路径与响应保持。配额接口使用相同列表筛选可管理资源，其余旧配额读写仍待迁移；推荐只读取已授权目录与已有摘要。旧 `ElasticSearchService.list_indices` 已删除。物理统计单项失败投影为原 `stats.error`，整体授权失败返回403，总超时返回504，失败不合成为空列表或零统计。
+Northbound 在 `management/services/northbound/service.py` 适配，公开路径与响应保持。配额接口使用相同列表筛选可管理资源，其余旧配额读写仍待迁移；推荐只读取已授权目录与已有摘要。旧 `ElasticSearchService.list_indices` 已删除。物理统计单项失败投影为原 `stats.error`，整体授权失败返回403，总超时返回504，失败不合成为空列表或零统计。
 
 公开 documents 的 `X-Task-Id` 仅作追踪，处理进度统一使用新文件任务，不新增旧任务 ID 查询兼容层。
 
 
 ### Management 摘要元数据
 
-公开手动摘要 GET/POST 和 Agent 装配的摘要读取由 `management.services.knowledge_base.summary_metadata` 负责，使用现有 StorageInterface 记录端口。实际调用者先通过当前账号、成员和群组 DAC，再绑定获准的资源租户。手动更新以一次 CAS 在同一事务写入正文、时间戳和实际审计用户，提交前复查权限；冲突与结果未知显式报错，无自动重试。正常返回字段与提示保持。GET 在限定租户缺失时保持404，未限定缺失时保持原500合同。
+公开手动摘要 GET/POST 和 Agent 装配的摘要读取由 `management.services.knowledge_base.summary.metadata` 负责，使用现有 StorageInterface 记录端口。实际调用者先通过当前账号、成员和群组 DAC，再绑定获准的资源租户。手动更新以一次 CAS 在同一事务写入正文、时间戳和实际审计用户，提交前复查权限；冲突与结果未知显式报错，无自动重试。正常返回字段与提示保持。GET 在限定租户缺失时保持404，未限定缺失时保持原500合同。
 
 Agent 编译只读最终工具白名单内的摘要，在受管 control-io 中共享30秒预算。单项普通读取失败保留原告警继续行为，父截止和取消会中止。旧摘要 ORM 门面与无人调用的随机文档方法已删除。摘要生成仍由 Management 编排，通过既有 AgentOS 样本与 Model.invoke 执行；自动摘要 API 的默认配置读取已使用同一 SI 服务，其余退役事项继续按 SPEC 迁移。
 

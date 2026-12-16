@@ -11,7 +11,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
 from contracts.roles import has_any_role
-from gateway.identity.context import trusted_identity
+from permission.identity.context import trusted_identity
 
 if TYPE_CHECKING:
     from nexent.core.concurrency import ThreadManager

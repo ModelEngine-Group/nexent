@@ -47,7 +47,7 @@ async def _legacy_background(client, payload, actor):
 
 
 async def dispatch_background(payload: BackgroundRun, actor: ServicePrincipal) -> TrackedBackgroundResult:
-    from management.services.agent.runtime_client import _agentos_client
+    from management.services.agent.runtime.client import _agentos_client
 
     try:
         request = AgentRequest.model_validate(payload.request)

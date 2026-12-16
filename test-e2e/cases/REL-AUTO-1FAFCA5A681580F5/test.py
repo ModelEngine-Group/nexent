@@ -140,7 +140,7 @@ async def test_stream_shutdown_cancels_owned_task_and_reports_pending(case, monk
 @pytest.mark.asyncio
 async def test_management_owns_scheduler_lifecycle(case, monkeypatch):
     assert case["id"] == CASE_ID
-    from management.api.application import automation_lifespan
+    from management.api.system.application import automation_lifespan
     from management.services.automation.scheduler import agent_automation_scheduler
 
     events = []

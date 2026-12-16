@@ -9,14 +9,14 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from contracts.errors.codes import ErrorCode
-from management.services.knowledge_base.ingestion import submit_knowledge_files
+from management.services.knowledge_base.ingestion.admission import submit_knowledge_files
 from nexent.storage.errors import NotFound, OutcomeUnknown, ScopeDenied
 from nexent.storage.models import OperationContext
 
 
 @pytest.fixture
 def submission(monkeypatch):
-    from management.services.knowledge_base import ingestion as module
+    from management.services.knowledge_base.ingestion import admission as module
 
     actor = SimpleNamespace(user_id="user-a", tenant_id="tenant-a")
     records = Mock()

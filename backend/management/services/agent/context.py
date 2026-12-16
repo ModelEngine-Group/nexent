@@ -42,7 +42,7 @@ def build_agent_run_context(
 ):
     """Bind shared monitoring metadata before the compiler resolves memory policy."""
     from infrastructure.trace.bootstrap import monitoring_manager
-    from management.services.monitor.identity import resolve_monitoring_user_email
+    from management.services.monitoring.identity import resolve_monitoring_user_email
     from nexent.monitor.local_content import local_capture_enabled
 
     monitoring_groups = None

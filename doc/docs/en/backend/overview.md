@@ -19,18 +19,26 @@ backend/
 ├── contracts/
 ├── ext_components/
 ├── gateway/
+│   ├── exposure/
+│   ├── proxy/
+│   ├── security/
+│   └── utils/
 ├── management/
 │   ├── api/
+│   ├── cli/
+│   ├── clients/
 │   ├── db/
+│   ├── maintenance/
 │   └── services/
-│       ├── agent/          # NL2Agent
+│       ├── agent/nl2agent/
 │       ├── evaluation/
 │       ├── model/          # configs/model_catalog.json, migrate_model_outlets.py
 │       └── ...
 ├── mcp/
 ├── agentos/
 ├── ops/
-├── permissions/
+├── permission/
+│   └── identity/
 ├── plugins/memory/
 ├── runtime/
 └── tools/
@@ -49,6 +57,8 @@ web/
 ├── rotating_file_handler.py
 └── server/
 ```
+
+Management groups API, service and database modules by domain. The development clock is API-only. Northbound routes use existing domain repositories. Schema definitions and model registration live in the database layer.
 
 ## Architecture Responsibilities
 

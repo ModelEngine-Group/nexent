@@ -12,7 +12,8 @@ from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServi
 from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionScopeError
 from management.db.conversation.prepared_turn import PreparedTurnConflict, SavedUserTurn
 from web.server import conversation_submission
-from management.services.agent import prepared_turn, runtime_client
+from management.services.agent.prepared import turn as prepared_turn
+from management.services.agent.runtime import client as runtime_client
 
 
 @pytest.fixture

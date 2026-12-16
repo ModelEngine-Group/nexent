@@ -167,8 +167,9 @@ def test_global_creator_native_mcp_card_and_history(monkeypatch, protocol):
     from management.db.models import ConversationMessageUnit
     from jiuwen_output_runtime import context_database
     from management.db.conversation.repository import create_conversation, get_conversation_history
-    from management.services.agent import creator_run, nl2agent_receipts
-    from management.services.conversation.creator_checkpoints import checkpoint_creator_stream
+    from management.services.agent import creator_run
+    from management.services.agent.nl2agent import receipts as nl2agent_receipts
+    from management.services.conversation.creator.checkpoints import checkpoint_creator_stream
     from management.services.conversation.service import get_conversation_history_service, save_message
     from nexent.core.agents.contracts.config import ToolConfig
     from runtime.agentos import nl2agent_draft_tools

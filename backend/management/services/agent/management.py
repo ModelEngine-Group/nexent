@@ -57,7 +57,7 @@ from management.services.agent.read import (
 from management.services.permission.asset_owner import (
     resolve_agent_list_permission,
 )
-from management.services.permission.identity.display import enrich_cas_usernames
+from management.services.identity.display import enrich_cas_usernames
 from management.services.tag.library import TagManagementService
 from management.utils.serialization import convert_string_to_list
 

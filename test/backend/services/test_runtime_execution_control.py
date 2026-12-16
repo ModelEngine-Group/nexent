@@ -10,7 +10,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from contracts.agent import NL2SkillRunRequest, SystemAgentRef
 from contracts.errors.exceptions import ForbiddenError, RuntimeCoordinationUnavailableError
 from management.services.agent import control
-from management.services.conversation import creator_execution, creator_runtime
+from management.services.conversation.creator import execution as creator_execution
+from management.services.conversation.creator import runtime as creator_runtime
 from nexent.core.concurrency import ManagedTaskSpec, ThreadManagerNotRunning
 
 RUN_ID = "a" * 32

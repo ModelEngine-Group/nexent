@@ -25,8 +25,8 @@ from management.db.identity.user_tenant import (
     get_user_tenant_in_tenant,
     insert_user_tenant,
 )
-from management.services.permission.identity.display import enrich_cas_usernames
-from management.services.permission.identity.groups import get_tenant_default_group_id
+from management.services.identity.display import enrich_cas_usernames
+from management.services.identity.groups import get_tenant_default_group_id
 
 
 def _require_tenant_admin(actor_tenant_id: str, actor_role: str | tuple[str, ...]) -> None:

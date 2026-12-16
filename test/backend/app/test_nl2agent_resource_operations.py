@@ -14,10 +14,10 @@ from contracts.nl2agent_resources import (
     ResourceLinkRequest,
 )
 from management.services.agent import authorization
-from management.api.agent import creator as execution
-from management.services.agent import nl2agent_resource_flow as flow
-from management.services.agent.nl2agent import Nl2AgentResourceError
-from management.services.agent.nl2agent_state_service import ResourceScope, ResourceStateError
+from management.api.agent.creator import routes as execution
+from management.services.agent.nl2agent import resource_flow as flow
+from management.services.agent.nl2agent.service import Nl2AgentResourceError
+from management.services.agent.nl2agent.state_service import ResourceScope, ResourceStateError
 
 
 @pytest.fixture
@@ -80,7 +80,7 @@ async def test_read_only_draft_cannot_reach_resource_operation(boundary, error):
 @pytest.mark.asyncio
 async def test_knowledge_recommendations_use_the_authorized_card_operation_boundary(boundary, monkeypatch):
     from contracts.nl2agent_resources import KnowledgeRecommendationsRequest
-    from management.services.agent import nl2agent_knowledge_recommendations as knowledge
+    from management.services.agent.nl2agent import knowledge_recommendations as knowledge
     request, _, authorize = boundary
     operation = AsyncMock(return_value={"resources": []})
     monkeypatch.setattr(knowledge, "recommend", operation)

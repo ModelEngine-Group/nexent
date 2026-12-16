@@ -5,8 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from contracts.resource_denylist import TenantDenylistUpdate
 from management.services.configuration.resource_denylist import DenylistConflict, read_denylist, update_denylist
-from management.services.permission.identity.session import authenticate
-from permissions.models import CurrentUser
+from management.services.identity.session import authenticate
+from permission.models import CurrentUser
 
 router = APIRouter(prefix="/resource_denylist")
 

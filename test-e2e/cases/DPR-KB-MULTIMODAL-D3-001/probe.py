@@ -27,7 +27,7 @@ from contracts.agentos_knowledge import (
     ObjectReference,
 )
 from contracts.constants import environment
-from management.services.file.cleanse import cleanse_object
+from management.services.file.cleanse.projection import cleanse_object
 from nexent.core.concurrency import (
     LanePolicy,
     ManagedTaskSpec,

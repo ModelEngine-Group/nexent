@@ -24,13 +24,13 @@ from management.services.knowledge_base.admission import (
     change_knowledge_admission,
     require_admission_actor,
 )
-from management.services.knowledge_base.base_deletion import (
+from management.services.knowledge_base.base_deletion.execute import (
     KnowledgeBaseDeletionJournal,
 )
-from management.services.knowledge_base.base_deletion_authorization import (
+from management.services.knowledge_base.base_deletion.authorization import (
     authorize_base_deletion,
 )
-from management.services.knowledge_base.file_authorization import (
+from management.services.knowledge_base.file.authorization import (
     KnowledgeFileAuthorization,
 )
 from nexent.storage.errors import Conflict, OutcomeUnknown

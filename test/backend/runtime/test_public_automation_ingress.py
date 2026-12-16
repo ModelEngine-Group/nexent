@@ -23,8 +23,8 @@ from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
 from management.api.agent import automation_ingress
 from runtime.agentos import (
     automation_admission,

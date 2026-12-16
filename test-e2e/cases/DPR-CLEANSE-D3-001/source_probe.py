@@ -14,10 +14,10 @@ from contracts.constants import environment
 from contracts.knowledge_cleanse import KnowledgeCleanseRequest
 from execution_probe import check_execution
 from ledger_probe import check_ledger_access
-from management.services.file.cleanse_authorization import KnowledgeCleanseAuthorization
-from management.services.file.source_publish import SourcePublisher
-from management.services.file.source_recovery import reconcile_sources
-from management.services.file.source_upload import upload_knowledge_source
+from management.services.file.cleanse.authorization import KnowledgeCleanseAuthorization
+from management.services.file.source.publish import SourcePublisher
+from management.services.file.source.recovery import reconcile_sources
+from management.services.file.source.upload import upload_knowledge_source
 from nexent.core.concurrency import LanePolicy, ThreadManager
 from nexent.storage.errors import OutcomeUnknown
 from nexent.storage.models import ObjectRef, RecordQuery, StorageScope

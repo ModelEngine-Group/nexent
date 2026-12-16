@@ -95,7 +95,7 @@ def release(prepared, monkeypatch):  # noqa: F811
         opened.append(selected)
         return CleanseArtifacts(objects, selected, source)
 
-    monkeypatch.setattr('management.services.file.knowledge_cleanse_release.bind_knowledge_cleanse_artifacts', factory)
+    monkeypatch.setattr('management.services.file.knowledge.cleanse_release.bind_knowledge_cleanse_artifacts', factory)
 
     def completed(*, status='completed', version=0, key='job', file_id='b' * 32, error_code=None):
         public, worker = p.make(), p.make('worker')
@@ -305,7 +305,7 @@ def test_other_file_and_newer_generation_keep_all_their_outputs(release):
 def test_empty_first_listing_page_is_not_physical_absence():
     from unittest.mock import Mock
 
-    from management.services.file.knowledge_artifact_cleanup import (
+    from management.services.file.knowledge.artifact_cleanup import (
         private_directory_absent,
     )
 

@@ -2,7 +2,7 @@
 
 """Register every domain table on the shared SQLAlchemy metadata."""
 
-from management.db.base import (
+from management.db.schema.base import (
     PROTOCOL_GRPC,
     PROTOCOL_HTTP_JSON,
     PROTOCOL_JSONRPC,
@@ -87,7 +87,7 @@ from management.db.tag.models import (
 
 from management.db.evaluation.models import AgentEvaluation, AgentEvaluationCase
 
-from management.db.resource_review_model import ResourceReview
+from management.db.repository.review_model import ResourceReview
 from management.db.identity.models import UserAccount
 
 from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics

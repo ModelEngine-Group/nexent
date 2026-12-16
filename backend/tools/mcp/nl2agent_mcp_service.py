@@ -8,7 +8,7 @@ from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.tools.tool import ToolResult
 
-from management.services.agent.nl2agent_tools import (
+from management.services.agent.nl2agent.tools import (
     DISCOVER_REQUIREMENTS_DESCRIPTION,
     DISCOVER_REQUIREMENTS_LOCAL_NAME,
     READ_CONFIGURATION_DESCRIPTION,
@@ -58,7 +58,7 @@ from backend.tools.mcp.nl2agent_resource_tools import (
 from backend.tools.mcp.nl2agent_configuration_tools import read_agent_configuration, save_agent_configuration
 
 
-from management.services.agent.nl2agent_receipts import attach_receipt
+from management.services.agent.nl2agent.receipts import attach_receipt
 
 
 def _attach_receipt(tool, *, card=False):

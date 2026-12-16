@@ -4,8 +4,8 @@
 import pytest
 from fastapi import HTTPException
 
-from permissions.models import CurrentUser
-from permissions.operations import ACTIONS, authorization_metadata, operations_scope
+from permission.models import CurrentUser
+from permission.operations import ACTIONS, authorization_metadata, operations_scope
 
 
 def _user(role="OPS", tenant_id="tenant-a", roles=None):
@@ -19,7 +19,7 @@ def grants(mocker):
     def _has_permission(roles, permission):
         return permission in granted
 
-    patched = mocker.patch("permissions.operations.has_permission", side_effect=_has_permission)
+    patched = mocker.patch("permission.operations.has_permission", side_effect=_has_permission)
     return granted, patched
 
 

@@ -28,7 +28,7 @@ with patch(
     "nexent.storage.storage_client_factory.create_storage_client_from_config",
     return_value=MagicMock(),
 ), patch("nexent.storage.minio_config.MinIOStorageConfig.validate", lambda self: None):
-    from management.api.conversation import conversation_management as routes
+    from management.api.conversation import management as routes
     from management.db.conversation import repository as db
     from infrastructure.rdb.account_record import UserAccount
     from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics

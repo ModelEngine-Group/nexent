@@ -17,7 +17,7 @@ from test.backend.services.test_tenant_quota_read import quota  # noqa: F401
 
 @pytest.fixture
 def platform(quota):  # noqa: F811
-    from management.services.knowledge_base.platform_quota_read import (
+    from management.services.knowledge_base.platform_quota.read import (
         PlatformQuotaReader,
     )
 

@@ -21,7 +21,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from management.api.conversation import conversation_management as routes
+from management.api.conversation import management as routes
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.conversation import MessageRequest, MessageUnit

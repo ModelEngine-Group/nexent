@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 import sqlalchemy as sa
 from contracts.knowledge_deletion import DELETION_KNOWLEDGE_DATASET as KNOWLEDGE
-from management.services.knowledge_base.deletion_journal import DeletionJournal
+from management.services.knowledge_base.deletion.journal import DeletionJournal
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import WriteReceipt
 
@@ -99,7 +99,7 @@ def test_metadata_cas_contention_does_not_replay_source_delete(setup, monkeypatc
 
 
 def test_no_object_and_no_vectors_preserves_existing_document_change_time(setup):
-    from management.services.knowledge_base.source_deletion import SourceDeletion
+    from management.services.knowledge_base.source.deletion import SourceDeletion
 
     s = setup
     before = s.records.get(KNOWLEDGE, 1, context=context())

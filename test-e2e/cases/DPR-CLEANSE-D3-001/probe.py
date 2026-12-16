@@ -20,10 +20,10 @@ from contracts.agentos_knowledge import (
     ObjectReference,
 )
 from contracts.knowledge_cleanse import KnowledgeCleanseLookup, KnowledgeCleanseRequest
-from management.services.file.cleanse_consumer import serve
-from management.services.file.cleanse_jobs import CleanseJobs
-from management.services.file.cleanse_lease import CleanseLeaseGuard
-from management.services.file.cleanse_worker import (
+from management.services.file.cleanse.consumer import serve
+from management.services.file.cleanse.jobs import CleanseJobs
+from management.services.file.cleanse.lease import CleanseLeaseGuard
+from management.services.file.cleanse.worker import (
     HANDLER,
     CleanseHandler,
     HandlerRegistry,
@@ -402,28 +402,28 @@ try:
         "source_publication_hashes": {
             path: hashlib.sha256((root / path).read_bytes()).hexdigest()
             for path in (
-                "backend/management/services/file/cleanse_root.py",
-                "backend/management/services/file/cleanse_jobs.py",
-                "backend/management/services/file/cleanse_worker.py",
+                "backend/management/services/file/cleanse/root.py",
+                "backend/management/services/file/cleanse/jobs.py",
+                "backend/management/services/file/cleanse/worker.py",
                 "infrastructure/rdb/cleanse_dispatch.py",
                 "infrastructure/knowledge_cleanse.py",
-                "backend/management/services/file/cleanse_execution.py",
-                "backend/management/services/file/cleanse_executor.py",
-                "backend/management/services/file/cleanse.py",
-                "backend/management/services/file/cleanse_release.py",
-                "backend/management/services/file/run_cleanse_service.py",
+                "backend/management/services/file/cleanse/execution.py",
+                "backend/management/services/file/cleanse/executor.py",
+                "backend/management/services/file/cleanse/projection.py",
+                "backend/management/services/file/cleanse/release.py",
+                "backend/management/services/file/run_cleanse/service.py",
                 "infrastructure/file_processing/artifacts.py",
                 "sdk/nexent/storage/objects.py",
                 "backend/contracts/agentos_knowledge.py",
                 "infrastructure/file_processing/objects.py",
-                "backend/management/services/file/knowledge_cleanse_service.py",
+                "backend/management/services/file/knowledge/cleanse_service.py",
                 "infrastructure/knowledge_cleanse.py",
-                "backend/management/services/file/source_publish.py",
-                "backend/management/services/file/source_reconcile.py",
-                "backend/management/services/file/source_recovery.py",
-                "backend/management/services/file/source_finalize.py",
-                "backend/management/services/knowledge_base/usage_cache.py",
-                "backend/management/services/file/source_upload.py",
+                "backend/management/services/file/source/publish.py",
+                "backend/management/services/file/source/reconcile.py",
+                "backend/management/services/file/source/recovery.py",
+                "backend/management/services/file/source/finalize.py",
+                "backend/management/services/knowledge_base/usage/cache.py",
+                "backend/management/services/file/source/upload.py",
                 "backend/management/services/file/service.py",
                 "infrastructure/source_upload.py",
                 "infrastructure/rdb/source_binding.py",

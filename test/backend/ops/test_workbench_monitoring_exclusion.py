@@ -16,12 +16,12 @@ from sqlalchemy.pool import StaticPool
 
 from infrastructure.rdb import agent_monitoring
 from management.db.agent.models import AgentInfo
-from management.services.permission.identity.session import authenticate
+from management.services.identity.session import authenticate
 from ops.api import monitoring
 from ops.api.monitoring import _agent_items
 from ops.monitoring import agent_tokens, query
-from permissions import rbac
-from permissions.models import CurrentUser
+from permission import rbac
+from permission.models import CurrentUser
 from test.backend.ops.test_agent_tokens import model_day
 
 

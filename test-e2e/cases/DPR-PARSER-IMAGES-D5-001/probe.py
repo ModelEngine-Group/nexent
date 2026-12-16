@@ -116,11 +116,11 @@ if role == "management":
     }
     modules = [
         "infrastructure.file_processing.parser",
-        "management.services.file.cleanse",
+        "management.services.file.cleanse.projection",
         "management.services.knowledge_base.tool_files",
         "infrastructure.knowledge_cleanse",
         "infrastructure.rdb.cleanse_resources",
-        "management.services.file.cleanse_lifespan",
+        "management.services.file.cleanse.lifespan",
         "nexent.data_process.core",
     ]
 else:
@@ -218,11 +218,11 @@ if role == "management":
                     "infrastructure.file_processing.image_sources", "management.services.tool.knowledge_validation",
                     "management.services.tool.discovery", "management.services.agent.preparation.knowledge_search",
                     "management.services.knowledge_base.content_authorization", "management.services.knowledge_base.content",
-                    "management.api.file.knowledge_content", "management.services.file.cleanse_jobs",
-                    "management.services.knowledge_base.ingestion_journal", "management.services.knowledge_base.ingestion_coordinator", "infrastructure.rdb.knowledge_ingestion",
-                    "infrastructure.knowledge_ingestion", "management.services.knowledge_base.ingestion_dispatch",
-                    "infrastructure.rdb.knowledge_ingestion_dispatch", "management.services.knowledge_base.ingestion",
-                    "management.services.knowledge_base.ingestion_selection", "management.services.knowledge_base.file_selection",
+                    "management.api.file.knowledge_content", "management.services.file.cleanse.jobs",
+                    "management.services.knowledge_base.ingestion.journal", "management.services.knowledge_base.ingestion.coordinator", "infrastructure.rdb.knowledge_ingestion",
+                    "infrastructure.knowledge_ingestion", "management.services.knowledge_base.ingestion.dispatch",
+                    "infrastructure.rdb.knowledge_ingestion_dispatch", "management.services.knowledge_base.ingestion.admission",
+                    "management.services.knowledge_base.ingestion.selection", "management.services.knowledge_base.file.selection",
                     "management.services.file.local_knowledge_source", "infrastructure.file_processing.local_source",
                     "management.services.file.local_source_staging", "infrastructure.local_source_staging",
                     "infrastructure.rdb.local_source_staging"])

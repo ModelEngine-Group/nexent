@@ -57,7 +57,7 @@ def usage(quota, mocker):  # noqa: F811
                 for port in handles:
                     port.close()
 
-    from management.services.knowledge_base.quota_usage_read import (
+    from management.services.knowledge_base.quota.usage_read import (
         TenantQuotaUsageReader,
     )
 

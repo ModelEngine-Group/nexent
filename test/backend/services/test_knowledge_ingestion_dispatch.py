@@ -13,7 +13,7 @@ from contracts.errors.exceptions import (
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
 )
-from management.services.knowledge_base import ingestion_dispatch as dispatch
+from management.services.knowledge_base.ingestion import dispatch as dispatch
 from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput, OutcomeUnknown, ScopeDenied, Unavailable
 from nexent.storage.models import Page
 
@@ -85,7 +85,7 @@ async def test_existing_scan_routes_deletion_to_current_request_actor_without_in
 
 
 async def test_expected_deletion_cas_race_skips_only_that_row(cycle, monkeypatch):
-    from management.services.knowledge_base.deletion_journal import DeletionPhaseChanged
+    from management.services.knowledge_base.deletion.journal import DeletionPhaseChanged
 
     s = cycle
     s.rows[0]['operation'] = 'delete'
@@ -354,7 +354,7 @@ async def test_invalid_poll_does_not_open_storage(cycle, seconds):
 
 
 async def test_phase_race_skips_one_item_without_retry_and_advances_the_next(cycle):
-    from management.services.knowledge_base.ingestion_journal import (
+    from management.services.knowledge_base.ingestion.journal import (
         IngestionPhaseChanged,
     )
 

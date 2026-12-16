@@ -41,9 +41,9 @@ from infrastructure.monitoring.runtime import Producer
 from ops.monitoring.search import DAILY, FACTS, PointInTime, filters, install_templates, partition, snapshot
 from ops.monitoring.service import Monitoring, bulk_write
 from ops.monitoring.store import DAY, ControlStore
-from management.services.permission.identity.session import authenticate
-from permissions import rbac
-from permissions.models import CurrentUser
+from management.services.identity.session import authenticate
+from permission import rbac
+from permission.models import CurrentUser
 
 
 pytestmark = [pytest.mark.case_id("OPS-MODEL-MONITORING-D3-001"), pytest.mark.stage("D3")]

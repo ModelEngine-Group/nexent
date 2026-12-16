@@ -16,7 +16,7 @@ import httpx
 from infrastructure.object_storage.client import minio_client
 from infrastructure.rdb.client import get_db_session
 from management.db.models import AgentInfo, AgentRelation, ConversationRecord
-from management.services.permission.identity.session import (
+from management.services.identity.session import (
     generate_session_jwt,
 )
 

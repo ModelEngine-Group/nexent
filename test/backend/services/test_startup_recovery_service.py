@@ -6,7 +6,7 @@ from datetime import datetime
 from unittest.mock import MagicMock, call
 
 import pytest
-from management import recovery as startup_recovery_service
+from management.services.system import recovery as startup_recovery_service
 from nexent.storage.models import Page, Revision, WriteReceipt
 
 
@@ -275,7 +275,7 @@ async def test_upload_recovery_uses_management_lane_and_returns_owned_task(monke
 
     async def run(lane, spec, fn, *args):
         assert lane == "control-io"
-        assert spec.owner == "management.recovery"
+        assert spec.owner == "management.services.system.recovery"
         return fn(*args)
 
     manager = MagicMock()

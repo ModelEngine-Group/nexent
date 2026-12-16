@@ -48,7 +48,7 @@ async def test_start_waits_for_dedicated_pipe_and_closes_descriptors(child):
     with pytest.raises(OSError):
         os.fstat(descriptor)
     args = spawn.call_args.args
-    assert args[1:3] == ("-m", "management.services.file.cleanse_root")
+    assert args[1:3] == ("-m", "management.services.file.cleanse.root")
     assert spawn.call_args.kwargs["pass_fds"]
     assert spawn.call_args.kwargs["start_new_session"] is True
     await owner.stop()

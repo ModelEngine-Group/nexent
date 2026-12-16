@@ -48,7 +48,7 @@ def test_another_owner_or_attempt_cannot_claim_physical_completion(setup, change
 def test_cancelled_unknown_execution_needs_the_process_owner_proof(setup, confirmed_end):
     from unittest.mock import Mock
 
-    from management.services.file.cleanse_worker import HANDLER, CleanseHandler
+    from management.services.file.cleanse.worker import HANDLER, CleanseHandler
     from nexent.storage.errors import OutcomeUnknown
     from nexent.storage.models import TaskEnvelope
 
@@ -88,7 +88,7 @@ def test_stale_worker_cannot_finish_a_replacement_attempt(setup):
 def test_duplicate_delivery_cannot_confirm_another_live_attempt(setup):
     from unittest.mock import Mock
 
-    from management.services.file.cleanse_worker import HANDLER, CleanseHandler
+    from management.services.file.cleanse.worker import HANDLER, CleanseHandler
     from nexent.storage.models import TaskEnvelope
 
     make, _ = setup
@@ -108,7 +108,7 @@ def test_duplicate_delivery_cannot_confirm_another_live_attempt(setup):
 def test_artifact_release_between_completion_and_end_ack_does_not_lose_the_proof(setup, monkeypatch):
     from unittest.mock import Mock
 
-    from management.services.file.cleanse_worker import HANDLER, CleanseHandler
+    from management.services.file.cleanse.worker import HANDLER, CleanseHandler
     from nexent.storage.models import FieldPatch, TaskEnvelope
 
     from test.backend.services.test_cleanse_jobs import artifact

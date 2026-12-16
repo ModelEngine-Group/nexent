@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from management.services.knowledge_base import deletion as module
+from management.services.knowledge_base.deletion import execute as module
 from nexent.storage.errors import ScopeDenied, Unavailable
 
 from test.backend.services.test_knowledge_deletion_contract import intent

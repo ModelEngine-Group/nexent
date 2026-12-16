@@ -4,7 +4,7 @@
 import pytest
 from contracts.knowledge import ChunkCreateRequest
 from contracts.knowledge_chunk_mutation import ChunkCreateData
-from management.services.knowledge_base.chunk_creation import create_manual_chunk
+from management.services.knowledge_base.chunk.creation import create_manual_chunk
 from nexent.storage.errors import InvalidInput
 from pydantic import ValidationError
 

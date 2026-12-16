@@ -35,9 +35,9 @@ from fastapi import FastAPI
 from management.api.knowledge_base.agentos_authorization import (
     create_knowledge_authorization_router,
 )
-from management.services.file.cleanse import cleanse_object
-from management.services.file.cleanse_authorization import KnowledgeCleanseAuthorization
-from management.services.file.cleanse_jobs import CleanseJobs
+from management.services.file.cleanse.projection import cleanse_object
+from management.services.file.cleanse.authorization import KnowledgeCleanseAuthorization
+from management.services.file.cleanse.jobs import CleanseJobs
 from management.services.knowledge_base.tool_files import resolve_tool_files
 from nexent.core.concurrency import (
     LanePolicy,
@@ -653,7 +653,7 @@ def main(run_id, *, dispatch_only=False):
                     "backend/management/services/knowledge_base/content_authorization.py",
                     "infrastructure/knowledge_content.py",
                     "backend/management/services/knowledge_base/search_authorization.py",
-                    "backend/management/services/knowledge_base/file_authorization.py",
+                    "backend/management/services/knowledge_base/file/authorization.py",
                     "backend/contracts/agentos_knowledge.py",
                     "backend/runtime/agentos/knowledge.py",
                     "backend/management/api/knowledge_base/agentos_authorization.py",

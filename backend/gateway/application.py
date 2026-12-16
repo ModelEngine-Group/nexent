@@ -10,15 +10,15 @@ from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 
-from gateway.configuration import load_settings
+from gateway.utils.configuration import load_settings
 from gateway.exposure.middleware import ExposureMiddleware
 from gateway.exposure.registry import default_registry
-from gateway.identity.policy import is_agent_card_request
-from gateway.identity.protocol import IDENTITY_HEADER, IdentityError, sign_identity
+from permission.identity.policy import is_agent_card_request
+from permission.identity.protocol import IDENTITY_HEADER, IdentityError, sign_identity
 from gateway.proxy.browser_auth import AUTH_PATHS, forward_browser_auth, browser_error
 from gateway.proxy.http import forward_http
 from gateway.proxy.websocket import forward_websocket
-from gateway.routing import agent_card_public_base, exposure_target, filtered_headers
+from gateway.proxy.routing import agent_card_public_base, exposure_target, filtered_headers
 from gateway.security.browser_session import BrowserSession
 from gateway.security.credentials import IdentityUnavailable, authorization_for, resolve_identity
 from gateway.security.delegation import DELEGATION_PATH, delegate_mcp

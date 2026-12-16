@@ -248,7 +248,7 @@ async def test_unexpected_automation_error_returns_retryable_feedback(owned_conf
     (None, None, {"model_id": 16}, 16),
 ])
 def test_confirmation_model_selection_respects_tenant_and_model_type(mocker, requested, selected, default, expected):
-    from management.services.automation import intent
+    from management.services.automation.intent import service as intent
     from management.services.configuration.tenant.settings import tenant_config_manager
 
     lookup = mocker.patch.object(intent, "get_model_by_model_id", return_value=selected)

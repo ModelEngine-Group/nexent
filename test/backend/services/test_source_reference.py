@@ -2,8 +2,8 @@
 """Retain source identity normalization independently of retired storage orchestration."""
 
 import pytest
-from management.services.knowledge_base import source_reference
-from management.services.knowledge_base.source_reference import (
+from management.services.knowledge_base.source import reference as source_reference
+from management.services.knowledge_base.source.reference import (
     resolve_storage_reference,
 )
 

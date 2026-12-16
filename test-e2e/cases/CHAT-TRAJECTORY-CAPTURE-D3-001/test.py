@@ -803,10 +803,13 @@ def test_capture_creator_entrypoints_bind_saved_identity_and_cold_read(runtime, 
 
     from contracts.agent import SystemAgentRef
     from contracts.constants import environment
-    from management.api.agent import creator as agent_api
+    from management.api.agent.creator import routes as agent_api
     from management.api.skill import creation as skill_api
-    from management.services.agent import creator_run, runtime_client
-    from management.services.conversation import creation_history, creator_checkpoints, creator_execution
+    from management.services.agent import creator_run
+    from management.services.agent.runtime import client as runtime_client
+    from management.services.conversation import creation_history
+    from management.services.conversation.creator import checkpoints as creator_checkpoints
+    from management.services.conversation.creator import execution as creator_execution
     from management.services.skill import creation as skill_creation
     from nexent.core.concurrency.context import _reset_current_thread_manager, _set_current_thread_manager
     from nexent.monitor import AgentRunMetadata, agent_monitoring_context, get_agent_monitoring_context

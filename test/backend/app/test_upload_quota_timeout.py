@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from management.api import northbound
+from management.api.northbound import routes as northbound
 from management.api.file import file_management
 from nexent.storage.errors import DeadlineExceeded
 

@@ -19,9 +19,9 @@ from contracts.errors.exceptions import (
     TokenExpiredError,
     UnauthorizedError,
 )
-from management.services.permission.identity import dependency as dep
+from management.services.identity import dependency as dep
 from web.server import northbound as shared_nb
-from management.services.permission.identity import northbound as nb
+from management.services.identity import northbound as nb
 
 
 def make_request(path="/nb/v1/automations", method="GET", headers=None):
@@ -70,7 +70,7 @@ def test_request_path_falls_back_to_url():
 async def test_unified_identity_accounts_api_key_calls(monkeypatch):
     principal = AuthenticatedIdentity("u1", "t1", kind=CredentialKind.API_KEY, token_id=7)
     monkeypatch.setattr(
-        "management.services.permission.identity.session.authenticate_identity",
+        "management.services.identity.session.authenticate_identity",
         lambda authorization, kind, request: principal,
     )
     accounted = []
@@ -86,7 +86,7 @@ async def test_unified_identity_accounts_api_key_calls(monkeypatch):
 async def test_unified_identity_skips_accounting_for_sessions(monkeypatch):
     principal = AuthenticatedIdentity("u1", "t1", kind=CredentialKind.SESSION)
     monkeypatch.setattr(
-        "management.services.permission.identity.session.authenticate_identity",
+        "management.services.identity.session.authenticate_identity",
         lambda authorization, kind, request: principal,
     )
     accounted = []
@@ -101,7 +101,7 @@ async def test_unified_identity_skips_accounting_for_sessions(monkeypatch):
 async def test_unified_identity_rejects_incomplete_principal(monkeypatch, user_id, tenant_id):
     principal = AuthenticatedIdentity(user_id, tenant_id, kind=CredentialKind.API_KEY)
     monkeypatch.setattr(
-        "management.services.permission.identity.session.authenticate_identity",
+        "management.services.identity.session.authenticate_identity",
         lambda authorization, kind, request: principal,
     )
     with pytest.raises(UnauthorizedError):

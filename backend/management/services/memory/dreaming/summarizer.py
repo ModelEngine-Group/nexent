@@ -27,7 +27,7 @@ from management.services.model.names import (
 from management.services.configuration.tenant.settings import (
     tenant_config_manager,
 )
-from management.services.monitor.identity import resolve_monitoring_user_email
+from management.services.monitoring.identity import resolve_monitoring_user_email
 
 logger = logging.getLogger(__name__)
 

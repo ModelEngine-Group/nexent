@@ -2,8 +2,8 @@
 """Unit tests for the resource access control decision engine."""
 
 import pytest
-from permissions.dac import ResourceAccessControl, _normalize_group_ids
-from permissions.models import Resource
+from permission.dac import ResourceAccessControl, _normalize_group_ids
+from permission.models import Resource
 
 
 def _resource(**overrides):

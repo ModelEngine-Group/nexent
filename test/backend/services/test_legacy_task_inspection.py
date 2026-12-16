@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 from contracts.knowledge_maintenance import LEGACY_TASKS
-from management.services.knowledge_base.legacy_tasks import LegacyTaskInspector
+from management.services.knowledge_base.legacy.tasks import LegacyTaskInspector
 from nexent.storage.errors import Conflict, ScopeDenied, Unavailable
 from nexent.storage.models import Page, StorageScope
 

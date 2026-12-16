@@ -16,7 +16,7 @@ from test.common.file_streams import object_stream
 
 with pytest.MonkeyPatch.context() as import_mocks:
     import_mocks.setitem(sys.modules, "management.services.agent.service", MagicMock())
-    from management.api import northbound
+    from management.api.northbound import routes as northbound
 
 
 @pytest.fixture

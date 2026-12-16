@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from contracts.agentos_knowledge import KnowledgeChunksGrant, KnowledgeChunksResult, KnowledgeContentRequest
 from contracts.constants import environment
-from management.services.knowledge_base.chunk_browser import KnowledgeChunkBrowser
+from management.services.knowledge_base.chunk.browser import KnowledgeChunkBrowser
 from management.services.knowledge_base.image_ticket import open_image_ticket
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 

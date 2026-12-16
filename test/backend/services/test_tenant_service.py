@@ -35,7 +35,7 @@ from contracts.errors.exceptions import (
     TenantResourceLimitError,
     ValidationError,
 )
-from management.services.permission.identity.tenants import (
+from management.services.identity.tenants import (
     _delete_skills_for_tenant,
     get_tenant_info,
     get_tenant_info_for_user,
@@ -54,7 +54,7 @@ class TestTenantAuthorization:
 
     def test_su_can_list_all_tenants(self):
         with patch(
-            "management.services.permission.identity.tenants.get_tenants_paginated",
+            "management.services.identity.tenants.get_tenants_paginated",
             return_value={"data": [], "total": 0},
         ) as mock_list:
             result = get_tenants_paginated_for_user(requester_role="SU")
@@ -69,7 +69,7 @@ class TestTenantAuthorization:
 
     def test_non_su_can_only_read_own_tenant(self):
         with patch(
-            "management.services.permission.identity.tenants.get_tenant_info",
+            "management.services.identity.tenants.get_tenant_info",
             return_value={"tenant_id": "tenant-1"},
         ) as mock_get:
             result = get_tenant_info_for_user(
@@ -93,13 +93,13 @@ class TestTenantAuthorization:
 @pytest.fixture
 def service_mocks():
     """Create mocks for service layer dependencies"""
-    with patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_single_config, \
-            patch('management.services.permission.identity.tenants.insert_config') as mock_insert_config, \
-            patch('management.services.permission.identity.tenants.create_tenant_with_default_group') as mock_create_tenant_with_default_group, \
-            patch('management.services.permission.identity.tenants.update_config_by_tenant_config_id') as mock_update_config, \
-            patch('management.services.permission.identity.tenants.get_all_tenant_ids') as mock_get_all_tenant_ids, \
-            patch('management.services.permission.identity.tenants.tenant_exists', return_value=True) as mock_tenant_exists, \
-            patch('management.services.permission.identity.tenants.get_existing_tenant_ids', side_effect=lambda ids: list(ids)) as mock_get_existing_tenant_ids:
+    with patch('management.services.identity.tenants.get_single_config_info') as mock_get_single_config, \
+            patch('management.services.identity.tenants.insert_config') as mock_insert_config, \
+            patch('management.services.identity.tenants.create_tenant_with_default_group') as mock_create_tenant_with_default_group, \
+            patch('management.services.identity.tenants.update_config_by_tenant_config_id') as mock_update_config, \
+            patch('management.services.identity.tenants.get_all_tenant_ids') as mock_get_all_tenant_ids, \
+            patch('management.services.identity.tenants.tenant_exists', return_value=True) as mock_tenant_exists, \
+            patch('management.services.identity.tenants.get_existing_tenant_ids', side_effect=lambda ids: list(ids)) as mock_get_existing_tenant_ids:
 
         yield {
             'get_single_config_info': mock_get_single_config,
@@ -276,8 +276,8 @@ class TestGetTenantsPaginated:
         ]
 
         # Mock dependencies
-        with patch('management.services.permission.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
-             patch('management.services.permission.identity.tenants.get_tenant_info', side_effect=tenant_infos):
+        with patch('management.services.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
+             patch('management.services.identity.tenants.get_tenant_info', side_effect=tenant_infos):
 
             # Execute
             result = get_tenants_paginated(page=1, page_size=20)
@@ -296,7 +296,7 @@ class TestGetTenantsPaginated:
         service_mocks['get_existing_tenant_ids'].side_effect = \
             lambda ids: [tid for tid in ids if tid != "ghost"]
 
-        with patch('management.services.permission.identity.tenants.get_tenant_info', side_effect=[
+        with patch('management.services.identity.tenants.get_tenant_info', side_effect=[
             {"tenant_id": "tenant1", "tenant_name": "Tenant 1", "default_group_id": "g1"},
             {"tenant_id": "tenant2", "tenant_name": "Tenant 2", "default_group_id": "g2"},
         ]) as mock_get_info:
@@ -324,8 +324,8 @@ class TestGetTenantsPaginated:
             {"tenant_id": "tenant2", "tenant_name": "Tenant 2", "default_group_id": "g2"},
         ]
 
-        with patch("management.services.permission.identity.tenants.get_all_tenant_ids", return_value=tenant_ids), \
-             patch("management.services.permission.identity.tenants.get_tenant_info", side_effect=tenant_infos):
+        with patch("management.services.identity.tenants.get_all_tenant_ids", return_value=tenant_ids), \
+             patch("management.services.identity.tenants.get_tenant_info", side_effect=tenant_infos):
             result = get_tenants_paginated(page=1, page_size=20)
 
         assert result["total"] == 2
@@ -356,8 +356,8 @@ class TestGetTenantsPaginated:
             }
 
         # Mock dependencies
-        with patch('management.services.permission.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
-             patch('management.services.permission.identity.tenants.get_tenant_info', side_effect=mock_get_tenant_info):
+        with patch('management.services.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
+             patch('management.services.identity.tenants.get_tenant_info', side_effect=mock_get_tenant_info):
 
             # Execute
             result = get_tenants_paginated(page=1, page_size=20)
@@ -379,7 +379,7 @@ class TestGetTenantsPaginated:
     def test_get_tenants_paginated_empty_list(self, service_mocks):
         """Test get_tenants_paginated when no tenants exist"""
         # Mock dependencies
-        with patch('management.services.permission.identity.tenants.get_all_tenant_ids', return_value=[]) as mock_get_tenant_ids:
+        with patch('management.services.identity.tenants.get_all_tenant_ids', return_value=[]) as mock_get_tenant_ids:
 
             # Execute
             result = get_tenants_paginated(page=1, page_size=20)
@@ -393,7 +393,7 @@ class TestGetTenantsPaginated:
     def test_get_tenants_paginated_get_all_tenant_ids_exception(self, service_mocks):
         """Test get_tenants_paginated when get_all_tenant_ids raises exception"""
         # Mock dependencies
-        with patch('management.services.permission.identity.tenants.get_all_tenant_ids', side_effect=Exception("Database error")) as mock_get_tenant_ids:
+        with patch('management.services.identity.tenants.get_all_tenant_ids', side_effect=Exception("Database error")) as mock_get_tenant_ids:
 
             # Execute & Assert
             with pytest.raises(Exception, match="Database error"):
@@ -410,8 +410,8 @@ class TestGetTenantsPaginated:
             return {"tenant_id": tenant_id, "tenant_name": f"Tenant {idx}", "default_group_id": f"group{idx}"}
 
         # Mock dependencies
-        with patch('management.services.permission.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
-             patch('management.services.permission.identity.tenants.get_tenant_info', side_effect=mock_get_tenant_info):
+        with patch('management.services.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
+             patch('management.services.identity.tenants.get_tenant_info', side_effect=mock_get_tenant_info):
 
             # Execute - page 2 with page_size 2 should return tenants 3 and 4
             result = get_tenants_paginated(page=2, page_size=2)
@@ -436,8 +436,8 @@ class TestGetTenantsPaginated:
             return {"tenant_id": tenant_id, "tenant_name": f"Tenant {idx}", "default_group_id": f"group{idx}"}
 
         # Mock dependencies
-        with patch('management.services.permission.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
-             patch('management.services.permission.identity.tenants.get_tenant_info', side_effect=mock_get_tenant_info):
+        with patch('management.services.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
+             patch('management.services.identity.tenants.get_tenant_info', side_effect=mock_get_tenant_info):
 
             # Execute - page 3 with page_size 2 should return only tenant5
             result = get_tenants_paginated(page=3, page_size=2)
@@ -462,8 +462,8 @@ class TestCreateTenant:
         group_id = 123
 
         service_mocks['create_tenant_with_default_group'].return_value = group_id
-        with patch('management.services.permission.identity.tenants.check_tenant_name_exists', return_value=False), \
-                patch('management.services.agent.system_release.release_system_agents') as release:
+        with patch('management.services.identity.tenants.check_tenant_name_exists', return_value=False), \
+                patch('management.services.agent.system.release.release_system_agents') as release:
             result = create_tenant(tenant_name, user_id, locale="zh")
 
         assert result["tenant_name"] == tenant_name
@@ -479,7 +479,7 @@ class TestCreateTenant:
         user_id = "creator_user"
 
         # Mock check_tenant_name_exists to return True (name already taken)
-        with patch('management.services.permission.identity.tenants.check_tenant_name_exists', return_value=True):
+        with patch('management.services.identity.tenants.check_tenant_name_exists', return_value=True):
 
             # Execute & Assert
             with pytest.raises(ValidationError, match="already exists"):
@@ -492,7 +492,7 @@ class TestCreateTenant:
         user_id = "creator_user"
 
         # Mock check_tenant_name_exists (won't be called due to empty name validation)
-        with patch('management.services.permission.identity.tenants.check_tenant_name_exists', return_value=False):
+        with patch('management.services.identity.tenants.check_tenant_name_exists', return_value=False):
 
             # Execute & Assert
             with pytest.raises(ValidationError, match="Tenant name cannot be empty"):
@@ -504,7 +504,7 @@ class TestCreateTenant:
         user_id = "creator_user"
         service_mocks['create_tenant_with_default_group'].side_effect = RuntimeError("Database error")
 
-        with patch('management.services.permission.identity.tenants.check_tenant_name_exists', return_value=False):
+        with patch('management.services.identity.tenants.check_tenant_name_exists', return_value=False):
             with pytest.raises(ValidationError, match="Failed to create tenant: Database error"):
                 create_tenant(tenant_name, user_id)
 
@@ -515,7 +515,7 @@ class TestCreateTenant:
         user_id = "creator_user"
 
         # Mock check_tenant_name_exists (won't be called due to whitespace validation)
-        with patch('management.services.permission.identity.tenants.check_tenant_name_exists', return_value=False):
+        with patch('management.services.identity.tenants.check_tenant_name_exists', return_value=False):
 
             # Execute & Assert
             with pytest.raises(ValidationError, match="Tenant name cannot be empty"):
@@ -529,7 +529,7 @@ class TestCreateTenant:
             "Tenant limit reached: maximum 1 tenants"
         )
 
-        with patch('management.services.permission.identity.tenants.check_tenant_name_exists', return_value=False):
+        with patch('management.services.identity.tenants.check_tenant_name_exists', return_value=False):
             with pytest.raises(ValidationError, match="maximum 1 tenants"):
                 create_tenant(tenant_name, user_id)
 
@@ -544,7 +544,7 @@ class TestCreateTenant:
         )
         service_mocks['create_tenant_with_default_group'].side_effect = limit_error
 
-        with patch('management.services.permission.identity.tenants.check_tenant_name_exists', return_value=False):
+        with patch('management.services.identity.tenants.check_tenant_name_exists', return_value=False):
             with pytest.raises(TenantResourceLimitError) as exc_info:
                 create_tenant("New Tenant", "creator_user")
 
@@ -564,7 +564,7 @@ class TestCreateTenant:
 
 
 def test_tenant_module_has_no_system_agent_backfill():
-    from management.services.permission.identity import tenants
+    from management.services.identity import tenants
     assert not hasattr(tenants, "backfill_workbench_main_agents")
     assert not hasattr(tenants, "ensure_workbench_main_agent")
 
@@ -583,7 +583,7 @@ class TestUpdateTenantInfo:
         config_info = {"tenant_config_id": 123, "config_value": "Old Name"}
 
         # Mock dependencies
-        with patch('management.services.permission.identity.tenants.get_tenant_info') as mock_get_tenant_info:
+        with patch('management.services.identity.tenants.get_tenant_info') as mock_get_tenant_info:
 
             service_mocks['get_single_config_info'].return_value = config_info
             service_mocks['update_config_by_tenant_config_id'].return_value = True
@@ -687,7 +687,7 @@ class TestUpdateTenantInfo:
         user_id = "updater_user"
 
         # Mock check_tenant_name_exists to return True (name already taken by another tenant)
-        with patch('management.services.permission.identity.tenants.check_tenant_name_exists', return_value=True) as mock_check:
+        with patch('management.services.identity.tenants.check_tenant_name_exists', return_value=True) as mock_check:
             # Execute & Assert
             with pytest.raises(ValidationError, match="already exists"):
                 update_tenant_info(tenant_id, new_tenant_name, user_id)
@@ -708,7 +708,7 @@ class TestUpdateTenantInfoForUser:
     @pytest.mark.parametrize("role", ["SU", ("SU",)])
     def test_su_can_update_any_tenant(self, role):
         with patch(
-            "management.services.permission.identity.tenants.update_tenant_info",
+            "management.services.identity.tenants.update_tenant_info",
             return_value={"tenant_id": "tenant-2", "tenant_name": "New Name"},
         ) as mock_update:
             result = update_tenant_info_for_user(
@@ -727,7 +727,7 @@ class TestUpdateTenantInfoForUser:
     @pytest.mark.parametrize("role", ["ADMIN", ("ADMIN",), ("ADMIN", "DEV")])
     def test_admin_can_update_own_tenant(self, role):
         with patch(
-            "management.services.permission.identity.tenants.update_tenant_info",
+            "management.services.identity.tenants.update_tenant_info",
             return_value={"tenant_id": "tenant-1"},
         ) as mock_update:
             result = update_tenant_info_for_user(
@@ -745,7 +745,7 @@ class TestUpdateTenantInfoForUser:
 
     def test_admin_cannot_update_other_tenant(self):
         with patch(
-            "management.services.permission.identity.tenants.update_tenant_info"
+            "management.services.identity.tenants.update_tenant_info"
         ) as mock_update:
             with pytest.raises(ForbiddenError, match="Not authorized to update this tenant"):
                 update_tenant_info_for_user(
@@ -762,7 +762,7 @@ class TestUpdateTenantInfoForUser:
     @pytest.mark.parametrize("role", ["USER", "DEV", "OPS", ("USER",)])
     def test_other_roles_cannot_update_even_own_tenant(self, role):
         with patch(
-            "management.services.permission.identity.tenants.update_tenant_info"
+            "management.services.identity.tenants.update_tenant_info"
         ) as mock_update:
             with pytest.raises(ForbiddenError, match="Not authorized to update this tenant"):
                 update_tenant_info_for_user(
@@ -778,7 +778,7 @@ class TestUpdateTenantInfoForUser:
     @pytest.mark.parametrize("role", [None, "", "UNKNOWN", ("ADMIN", "SU")])
     def test_malformed_or_mixed_roles_fail_closed(self, role):
         with patch(
-            "management.services.permission.identity.tenants.update_tenant_info"
+            "management.services.identity.tenants.update_tenant_info"
         ) as mock_update:
             with pytest.raises(ForbiddenError):
                 update_tenant_info_for_user(
@@ -813,21 +813,21 @@ class TestDeleteTenant:
 
     @pytest.fixture(autouse=True)
     def membership_cleanup(self, mocker):
-        mocker.patch("management.services.permission.identity.tenants.unlink_datamate_for_tenant", new_callable=AsyncMock)
-        mocker.patch("management.services.permission.identity.tenants.prepare_tenant_cleanup", new_callable=AsyncMock)
-        mocker.patch("management.services.permission.identity.tenants.execute_cleanup", new_callable=AsyncMock)
-        mocker.patch("management.services.permission.identity.tenants.user_service.prepare_private_cleanup",
+        mocker.patch("management.services.identity.tenants.unlink_datamate_for_tenant", new_callable=AsyncMock)
+        mocker.patch("management.services.identity.tenants.prepare_tenant_cleanup", new_callable=AsyncMock)
+        mocker.patch("management.services.identity.tenants.execute_cleanup", new_callable=AsyncMock)
+        mocker.patch("management.services.identity.tenants.user_service.prepare_private_cleanup",
                      new_callable=AsyncMock)
-        return mocker.patch("management.services.permission.identity.tenants.soft_delete_users_by_tenant_id", return_value=True)
+        return mocker.patch("management.services.identity.tenants.soft_delete_users_by_tenant_id", return_value=True)
 
     @pytest.fixture(autouse=True)
     def tenant_existence(self, mocker):
-        return mocker.patch("management.services.permission.identity.tenants.tenant_exists", return_value=True)
+        return mocker.patch("management.services.identity.tenants.tenant_exists", return_value=True)
 
     @pytest.fixture(autouse=True)
     def skill_cleanup(self, mocker):
         return mocker.patch(
-            "management.services.permission.identity.tenants._delete_skills_for_tenant",
+            "management.services.identity.tenants._delete_skills_for_tenant",
             new_callable=AsyncMock,
         )
 
@@ -839,22 +839,22 @@ class TestDeleteTenant:
         deleted_by = "admin_user"
 
         # Mock dependencies
-        with patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config, \
-             patch('management.services.permission.identity.tenants.get_users_by_tenant_id') as mock_get_users, \
-             patch('management.services.permission.identity.tenants.user_service.delete_user_and_cleanup') as mock_delete_user, \
-             patch('management.services.permission.identity.tenants.query_groups_by_tenant') as mock_query_groups, \
-             patch('management.services.permission.identity.tenants.remove_group') as mock_remove_group, \
-             patch('management.services.permission.identity.tenants.deactivate_tenant_models') as mock_deactivate, \
-             patch('management.services.permission.identity.tenants.query_all_agent_info_by_tenant_id') as mock_get_agents, \
-             patch('management.services.permission.identity.tenants.delete_tools_by_agent_id') as mock_delete_tools, \
-             patch('management.services.permission.identity.tenants.delete_agent_relationship') as mock_delete_rel, \
-             patch('management.services.permission.identity.tenants.delete_agent_by_id') as mock_delete_agent, \
-             patch('management.services.permission.identity.tenants.get_mcp_records_by_tenant') as mock_get_mcp, \
-             patch('management.services.permission.identity.tenants.delete_mcp_record_by_name_and_url') as mock_delete_mcp, \
-             patch('management.services.permission.identity.tenants.query_invitations_by_tenant') as mock_get_invitations, \
-             patch('management.services.permission.identity.tenants.remove_invitation') as mock_remove_invitation, \
-             patch('management.services.permission.identity.tenants.get_all_configs_by_tenant_id') as mock_get_all_configs, \
-             patch('management.services.permission.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
+        with patch('management.services.identity.tenants.get_single_config_info') as mock_get_config, \
+             patch('management.services.identity.tenants.get_users_by_tenant_id') as mock_get_users, \
+             patch('management.services.identity.tenants.user_service.delete_user_and_cleanup') as mock_delete_user, \
+             patch('management.services.identity.tenants.query_groups_by_tenant') as mock_query_groups, \
+             patch('management.services.identity.tenants.remove_group') as mock_remove_group, \
+             patch('management.services.identity.tenants.deactivate_tenant_models') as mock_deactivate, \
+             patch('management.services.identity.tenants.query_all_agent_info_by_tenant_id') as mock_get_agents, \
+             patch('management.services.identity.tenants.delete_tools_by_agent_id') as mock_delete_tools, \
+             patch('management.services.identity.tenants.delete_agent_relationship') as mock_delete_rel, \
+             patch('management.services.identity.tenants.delete_agent_by_id') as mock_delete_agent, \
+             patch('management.services.identity.tenants.get_mcp_records_by_tenant') as mock_get_mcp, \
+             patch('management.services.identity.tenants.delete_mcp_record_by_name_and_url') as mock_delete_mcp, \
+             patch('management.services.identity.tenants.query_invitations_by_tenant') as mock_get_invitations, \
+             patch('management.services.identity.tenants.remove_invitation') as mock_remove_invitation, \
+             patch('management.services.identity.tenants.get_all_configs_by_tenant_id') as mock_get_all_configs, \
+             patch('management.services.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
 
             # Configure mocks
             mock_get_config.return_value = {"tenant_config_id": 1, "config_value": "Test Tenant"}
@@ -908,8 +908,8 @@ class TestDeleteTenant:
 
         # Mock get_single_config_info to return a name row on purpose: identity
         # absence must win over a leftover TENANT_NAME row.
-        with patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config, \
-                patch('management.services.permission.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
+        with patch('management.services.identity.tenants.get_single_config_info') as mock_get_config, \
+                patch('management.services.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
 
             mock_get_config.return_value = {"tenant_config_id": 1, "config_value": "Ghost Tenant"}
 
@@ -926,9 +926,9 @@ class TestDeleteTenant:
         tenant_id = "clean_missing_tenant"
         deleted_by = "admin_user"
 
-        with patch('management.services.permission.identity.tenants.tenant_exists', return_value=False), \
-                patch('management.services.permission.identity.tenants.get_single_config_info', return_value={}) as mock_get_config, \
-                patch('management.services.permission.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
+        with patch('management.services.identity.tenants.tenant_exists', return_value=False), \
+                patch('management.services.identity.tenants.get_single_config_info', return_value={}) as mock_get_config, \
+                patch('management.services.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
 
             with pytest.raises(NotFoundException, match="does not exist"):
                 await delete_tenant(tenant_id, deleted_by)
@@ -947,8 +947,8 @@ class TestDeleteTenant:
         tenant_id = "test_tenant"
         deleted_by = "admin_user"
 
-        with patch('management.services.permission.identity.tenants.deactivate_tenant_models', side_effect=runtime_error), \
-             patch('management.services.permission.identity.tenants.get_users_by_tenant_id') as mock_get_users:
+        with patch('management.services.identity.tenants.deactivate_tenant_models', side_effect=runtime_error), \
+             patch('management.services.identity.tenants.get_users_by_tenant_id') as mock_get_users:
             mock_get_users.return_value = {"users": [], "total": 0}
 
             # Execute & Assert
@@ -963,9 +963,9 @@ class TestDeleteTenant:
         deleted_by = "admin_user"
 
         # Mock dependencies to raise ValidationError during deletion
-        with patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config, \
-             patch('management.services.permission.identity.tenants.deactivate_tenant_models'), \
-             patch('management.services.permission.identity.tenants.get_users_by_tenant_id') as mock_get_users:
+        with patch('management.services.identity.tenants.get_single_config_info') as mock_get_config, \
+             patch('management.services.identity.tenants.deactivate_tenant_models'), \
+             patch('management.services.identity.tenants.get_users_by_tenant_id') as mock_get_users:
             mock_get_config.return_value = {"tenant_config_id": 1}
             mock_get_users.side_effect = ValidationError("Database error")
 
@@ -980,16 +980,16 @@ class TestDeleteTenant:
         tenant_id = "test_tenant"
         deleted_by = "admin_user"
 
-        with patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config, \
-             patch('management.services.permission.identity.tenants.get_users_by_tenant_id') as mock_get_users, \
-             patch('management.services.permission.identity.tenants.query_groups_by_tenant') as mock_query_groups, \
-             patch('management.services.permission.identity.tenants.remove_group') as mock_remove_group, \
-             patch('management.services.permission.identity.tenants.deactivate_tenant_models') as mock_deactivate, \
-             patch('management.services.permission.identity.tenants.query_all_agent_info_by_tenant_id') as mock_get_agents, \
-             patch('management.services.permission.identity.tenants.get_mcp_records_by_tenant') as mock_get_mcp, \
-             patch('management.services.permission.identity.tenants.query_invitations_by_tenant') as mock_get_invitations, \
-             patch('management.services.permission.identity.tenants.get_all_configs_by_tenant_id') as mock_get_all_configs, \
-             patch('management.services.permission.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
+        with patch('management.services.identity.tenants.get_single_config_info') as mock_get_config, \
+             patch('management.services.identity.tenants.get_users_by_tenant_id') as mock_get_users, \
+             patch('management.services.identity.tenants.query_groups_by_tenant') as mock_query_groups, \
+             patch('management.services.identity.tenants.remove_group') as mock_remove_group, \
+             patch('management.services.identity.tenants.deactivate_tenant_models') as mock_deactivate, \
+             patch('management.services.identity.tenants.query_all_agent_info_by_tenant_id') as mock_get_agents, \
+             patch('management.services.identity.tenants.get_mcp_records_by_tenant') as mock_get_mcp, \
+             patch('management.services.identity.tenants.query_invitations_by_tenant') as mock_get_invitations, \
+             patch('management.services.identity.tenants.get_all_configs_by_tenant_id') as mock_get_all_configs, \
+             patch('management.services.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
 
             mock_get_config.return_value = {"tenant_config_id": 1}
 
@@ -1023,16 +1023,16 @@ class TestDeleteTenant:
         tenant_id = "test_tenant"
         deleted_by = "admin_user"
 
-        with patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config, \
-             patch('management.services.permission.identity.tenants.get_users_by_tenant_id') as mock_get_users, \
-             patch('management.services.permission.identity.tenants.query_groups_by_tenant') as mock_query_groups, \
-             patch('management.services.permission.identity.tenants.remove_group') as mock_remove_group, \
-             patch('management.services.permission.identity.tenants.deactivate_tenant_models') as mock_deactivate, \
-             patch('management.services.permission.identity.tenants.query_all_agent_info_by_tenant_id') as mock_get_agents, \
-             patch('management.services.permission.identity.tenants.get_mcp_records_by_tenant') as mock_get_mcp, \
-             patch('management.services.permission.identity.tenants.query_invitations_by_tenant') as mock_get_invitations, \
-             patch('management.services.permission.identity.tenants.get_all_configs_by_tenant_id') as mock_get_all_configs, \
-             patch('management.services.permission.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
+        with patch('management.services.identity.tenants.get_single_config_info') as mock_get_config, \
+             patch('management.services.identity.tenants.get_users_by_tenant_id') as mock_get_users, \
+             patch('management.services.identity.tenants.query_groups_by_tenant') as mock_query_groups, \
+             patch('management.services.identity.tenants.remove_group') as mock_remove_group, \
+             patch('management.services.identity.tenants.deactivate_tenant_models') as mock_deactivate, \
+             patch('management.services.identity.tenants.query_all_agent_info_by_tenant_id') as mock_get_agents, \
+             patch('management.services.identity.tenants.get_mcp_records_by_tenant') as mock_get_mcp, \
+             patch('management.services.identity.tenants.query_invitations_by_tenant') as mock_get_invitations, \
+             patch('management.services.identity.tenants.get_all_configs_by_tenant_id') as mock_get_all_configs, \
+             patch('management.services.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
 
             mock_get_config.return_value = {"tenant_config_id": 1}
 
@@ -1069,16 +1069,16 @@ class TestDeleteTenant:
         tenant_id = "test_tenant"
         deleted_by = "admin_user"
 
-        with patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config, \
-             patch('management.services.permission.identity.tenants.get_users_by_tenant_id') as mock_get_users, \
-             patch('management.services.permission.identity.tenants.query_groups_by_tenant') as mock_query_groups, \
-             patch('management.services.permission.identity.tenants.remove_group') as mock_remove_group, \
-             patch('management.services.permission.identity.tenants.deactivate_tenant_models') as mock_deactivate, \
-             patch('management.services.permission.identity.tenants.query_all_agent_info_by_tenant_id') as mock_get_agents, \
-             patch('management.services.permission.identity.tenants.get_mcp_records_by_tenant') as mock_get_mcp, \
-             patch('management.services.permission.identity.tenants.query_invitations_by_tenant') as mock_get_invitations, \
-             patch('management.services.permission.identity.tenants.get_all_configs_by_tenant_id') as mock_get_all_configs, \
-             patch('management.services.permission.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
+        with patch('management.services.identity.tenants.get_single_config_info') as mock_get_config, \
+             patch('management.services.identity.tenants.get_users_by_tenant_id') as mock_get_users, \
+             patch('management.services.identity.tenants.query_groups_by_tenant') as mock_query_groups, \
+             patch('management.services.identity.tenants.remove_group') as mock_remove_group, \
+             patch('management.services.identity.tenants.deactivate_tenant_models') as mock_deactivate, \
+             patch('management.services.identity.tenants.query_all_agent_info_by_tenant_id') as mock_get_agents, \
+             patch('management.services.identity.tenants.get_mcp_records_by_tenant') as mock_get_mcp, \
+             patch('management.services.identity.tenants.query_invitations_by_tenant') as mock_get_invitations, \
+             patch('management.services.identity.tenants.get_all_configs_by_tenant_id') as mock_get_all_configs, \
+             patch('management.services.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
 
             mock_get_config.return_value = {"tenant_config_id": 1}
             mock_query_groups.return_value = {"data": []}
@@ -1104,16 +1104,16 @@ class TestDeleteTenant:
         tenant_id = "test_tenant"
         deleted_by = "admin_user"
 
-        with patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config, \
-             patch('management.services.permission.identity.tenants.get_users_by_tenant_id') as mock_get_users, \
-             patch('management.services.permission.identity.tenants.query_groups_by_tenant') as mock_query_groups, \
-             patch('management.services.permission.identity.tenants.remove_group') as mock_remove_group, \
-             patch('management.services.permission.identity.tenants.deactivate_tenant_models') as mock_deactivate, \
-             patch('management.services.permission.identity.tenants.query_all_agent_info_by_tenant_id') as mock_get_agents, \
-             patch('management.services.permission.identity.tenants.get_mcp_records_by_tenant') as mock_get_mcp, \
-             patch('management.services.permission.identity.tenants.query_invitations_by_tenant') as mock_get_invitations, \
-             patch('management.services.permission.identity.tenants.get_all_configs_by_tenant_id') as mock_get_all_configs, \
-             patch('management.services.permission.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
+        with patch('management.services.identity.tenants.get_single_config_info') as mock_get_config, \
+             patch('management.services.identity.tenants.get_users_by_tenant_id') as mock_get_users, \
+             patch('management.services.identity.tenants.query_groups_by_tenant') as mock_query_groups, \
+             patch('management.services.identity.tenants.remove_group') as mock_remove_group, \
+             patch('management.services.identity.tenants.deactivate_tenant_models') as mock_deactivate, \
+             patch('management.services.identity.tenants.query_all_agent_info_by_tenant_id') as mock_get_agents, \
+             patch('management.services.identity.tenants.get_mcp_records_by_tenant') as mock_get_mcp, \
+             patch('management.services.identity.tenants.query_invitations_by_tenant') as mock_get_invitations, \
+             patch('management.services.identity.tenants.get_all_configs_by_tenant_id') as mock_get_all_configs, \
+             patch('management.services.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
 
             mock_get_config.return_value = {"tenant_config_id": 1}
             mock_query_groups.return_value = {"data": []}
@@ -1137,19 +1137,19 @@ class TestDeleteTenant:
         tenant_id = "test_tenant"
         deleted_by = "admin_user"
 
-        with patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config, \
-             patch('management.services.permission.identity.tenants.get_users_by_tenant_id') as mock_get_users, \
-             patch('management.services.permission.identity.tenants.query_groups_by_tenant') as mock_query_groups, \
-             patch('management.services.permission.identity.tenants.remove_group') as mock_remove_group, \
-             patch('management.services.permission.identity.tenants.deactivate_tenant_models') as mock_deactivate, \
-             patch('management.services.permission.identity.tenants.query_all_agent_info_by_tenant_id') as mock_get_agents, \
-             patch('management.services.permission.identity.tenants.delete_tools_by_agent_id') as mock_delete_tools, \
-             patch('management.services.permission.identity.tenants.delete_agent_relationship') as mock_delete_rel, \
-             patch('management.services.permission.identity.tenants.delete_agent_by_id') as mock_delete_agent, \
-             patch('management.services.permission.identity.tenants.get_mcp_records_by_tenant') as mock_get_mcp, \
-             patch('management.services.permission.identity.tenants.query_invitations_by_tenant') as mock_get_invitations, \
-             patch('management.services.permission.identity.tenants.get_all_configs_by_tenant_id') as mock_get_all_configs, \
-             patch('management.services.permission.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
+        with patch('management.services.identity.tenants.get_single_config_info') as mock_get_config, \
+             patch('management.services.identity.tenants.get_users_by_tenant_id') as mock_get_users, \
+             patch('management.services.identity.tenants.query_groups_by_tenant') as mock_query_groups, \
+             patch('management.services.identity.tenants.remove_group') as mock_remove_group, \
+             patch('management.services.identity.tenants.deactivate_tenant_models') as mock_deactivate, \
+             patch('management.services.identity.tenants.query_all_agent_info_by_tenant_id') as mock_get_agents, \
+             patch('management.services.identity.tenants.delete_tools_by_agent_id') as mock_delete_tools, \
+             patch('management.services.identity.tenants.delete_agent_relationship') as mock_delete_rel, \
+             patch('management.services.identity.tenants.delete_agent_by_id') as mock_delete_agent, \
+             patch('management.services.identity.tenants.get_mcp_records_by_tenant') as mock_get_mcp, \
+             patch('management.services.identity.tenants.query_invitations_by_tenant') as mock_get_invitations, \
+             patch('management.services.identity.tenants.get_all_configs_by_tenant_id') as mock_get_all_configs, \
+             patch('management.services.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
 
             mock_get_config.return_value = {"tenant_config_id": 1}
             mock_query_groups.return_value = {"data": []}
@@ -1180,17 +1180,17 @@ class TestDeleteTenant:
         tenant_id = "test_tenant"
         deleted_by = "admin_user"
 
-        with patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config, \
-             patch('management.services.permission.identity.tenants.get_users_by_tenant_id') as mock_get_users, \
-             patch('management.services.permission.identity.tenants.query_groups_by_tenant') as mock_query_groups, \
-             patch('management.services.permission.identity.tenants.remove_group') as mock_remove_group, \
-             patch('management.services.permission.identity.tenants.deactivate_tenant_models') as mock_deactivate, \
-             patch('management.services.permission.identity.tenants.query_all_agent_info_by_tenant_id') as mock_get_agents, \
-             patch('management.services.permission.identity.tenants.get_mcp_records_by_tenant') as mock_get_mcp, \
-             patch('management.services.permission.identity.tenants.delete_mcp_record_by_name_and_url') as mock_delete_mcp, \
-             patch('management.services.permission.identity.tenants.query_invitations_by_tenant') as mock_get_invitations, \
-             patch('management.services.permission.identity.tenants.get_all_configs_by_tenant_id') as mock_get_all_configs, \
-             patch('management.services.permission.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
+        with patch('management.services.identity.tenants.get_single_config_info') as mock_get_config, \
+             patch('management.services.identity.tenants.get_users_by_tenant_id') as mock_get_users, \
+             patch('management.services.identity.tenants.query_groups_by_tenant') as mock_query_groups, \
+             patch('management.services.identity.tenants.remove_group') as mock_remove_group, \
+             patch('management.services.identity.tenants.deactivate_tenant_models') as mock_deactivate, \
+             patch('management.services.identity.tenants.query_all_agent_info_by_tenant_id') as mock_get_agents, \
+             patch('management.services.identity.tenants.get_mcp_records_by_tenant') as mock_get_mcp, \
+             patch('management.services.identity.tenants.delete_mcp_record_by_name_and_url') as mock_delete_mcp, \
+             patch('management.services.identity.tenants.query_invitations_by_tenant') as mock_get_invitations, \
+             patch('management.services.identity.tenants.get_all_configs_by_tenant_id') as mock_get_all_configs, \
+             patch('management.services.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
 
             mock_get_config.return_value = {"tenant_config_id": 1}
             mock_query_groups.return_value = {"data": []}
@@ -1219,17 +1219,17 @@ class TestDeleteTenant:
         tenant_id = "test_tenant"
         deleted_by = "admin_user"
 
-        with patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config, \
-             patch('management.services.permission.identity.tenants.get_users_by_tenant_id') as mock_get_users, \
-             patch('management.services.permission.identity.tenants.query_groups_by_tenant') as mock_query_groups, \
-             patch('management.services.permission.identity.tenants.remove_group') as mock_remove_group, \
-             patch('management.services.permission.identity.tenants.deactivate_tenant_models') as mock_deactivate, \
-             patch('management.services.permission.identity.tenants.query_all_agent_info_by_tenant_id') as mock_get_agents, \
-             patch('management.services.permission.identity.tenants.get_mcp_records_by_tenant') as mock_get_mcp, \
-             patch('management.services.permission.identity.tenants.query_invitations_by_tenant') as mock_get_invitations, \
-             patch('management.services.permission.identity.tenants.remove_invitation') as mock_remove_invitation, \
-             patch('management.services.permission.identity.tenants.get_all_configs_by_tenant_id') as mock_get_all_configs, \
-             patch('management.services.permission.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
+        with patch('management.services.identity.tenants.get_single_config_info') as mock_get_config, \
+             patch('management.services.identity.tenants.get_users_by_tenant_id') as mock_get_users, \
+             patch('management.services.identity.tenants.query_groups_by_tenant') as mock_query_groups, \
+             patch('management.services.identity.tenants.remove_group') as mock_remove_group, \
+             patch('management.services.identity.tenants.deactivate_tenant_models') as mock_deactivate, \
+             patch('management.services.identity.tenants.query_all_agent_info_by_tenant_id') as mock_get_agents, \
+             patch('management.services.identity.tenants.get_mcp_records_by_tenant') as mock_get_mcp, \
+             patch('management.services.identity.tenants.query_invitations_by_tenant') as mock_get_invitations, \
+             patch('management.services.identity.tenants.remove_invitation') as mock_remove_invitation, \
+             patch('management.services.identity.tenants.get_all_configs_by_tenant_id') as mock_get_all_configs, \
+             patch('management.services.identity.tenants.delete_config_by_tenant_config_id') as mock_delete_config:
 
             mock_get_config.return_value = {"tenant_config_id": 1}
             mock_query_groups.return_value = {"data": []}
@@ -1262,8 +1262,8 @@ class TestCheckTenantNameExists:
         tenant_ids = ["tenant1", "tenant2", "tenant3"]
 
         # Mock with fresh mocks to avoid fixture conflicts
-        with patch('management.services.permission.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
-             patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config:
+        with patch('management.services.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
+             patch('management.services.identity.tenants.get_single_config_info') as mock_get_config:
             # Each tenant has a different name
             mock_get_config.side_effect = [
                 {"config_value": "Tenant 1"},  # tenant1
@@ -1284,8 +1284,8 @@ class TestCheckTenantNameExists:
         tenant_ids = ["tenant1", "tenant2", "tenant3"]
 
         # Mock with fresh mocks
-        with patch('management.services.permission.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
-             patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config:
+        with patch('management.services.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
+             patch('management.services.identity.tenants.get_single_config_info') as mock_get_config:
             # tenant2 has the name we're looking for
             mock_get_config.side_effect = [
                 {"config_value": "Tenant 1"},  # tenant1
@@ -1307,8 +1307,8 @@ class TestCheckTenantNameExists:
         tenant_ids = ["tenant1", "tenant2", "tenant3"]
 
         # Mock with fresh mocks
-        with patch('management.services.permission.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
-             patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config:
+        with patch('management.services.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
+             patch('management.services.identity.tenants.get_single_config_info') as mock_get_config:
             # tenant2 has the name, but should be excluded
             mock_get_config.side_effect = [
                 {"config_value": "My Tenant"},  # tenant1 - match (not excluded)
@@ -1328,7 +1328,7 @@ class TestCheckTenantNameExists:
         tenant_name = "Any Tenant"
 
         # Mock dependencies - no tenants
-        with patch('management.services.permission.identity.tenants.get_all_tenant_ids', return_value=[]):
+        with patch('management.services.identity.tenants.get_all_tenant_ids', return_value=[]):
 
             # Execute
             result = check_tenant_name_exists(tenant_name)
@@ -1343,8 +1343,8 @@ class TestCheckTenantNameExists:
         tenant_ids = ["tenant1"]
 
         # Mock with fresh mock
-        with patch('management.services.permission.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
-             patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config:
+        with patch('management.services.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
+             patch('management.services.identity.tenants.get_single_config_info') as mock_get_config:
             mock_get_config.return_value = {"config_value": "My Tenant"}  # different case
 
             # Execute
@@ -1360,8 +1360,8 @@ class TestCheckTenantNameExists:
         tenant_ids = ["tenant1", "tenant2"]
 
         # Mock with fresh mocks
-        with patch('management.services.permission.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
-             patch('management.services.permission.identity.tenants.get_single_config_info') as mock_get_config:
+        with patch('management.services.identity.tenants.get_all_tenant_ids', return_value=tenant_ids), \
+             patch('management.services.identity.tenants.get_single_config_info') as mock_get_config:
             # tenant1 has empty name config (empty dict is falsy), tenant2 has different name
             mock_get_config.side_effect = [
                 None,  # tenant1 - empty/falsy config
@@ -1388,8 +1388,8 @@ async def test_delete_skills_for_tenant_listing_failure_isolated():
     """
     tenant_id = "test_tenant"
 
-    with patch('management.services.permission.identity.tenants.skill_db') as mock_skill_db, \
-            patch('management.services.permission.identity.tenants.CONTAINER_SKILLS_PATH', ""):
+    with patch('management.services.identity.tenants.skill_db') as mock_skill_db, \
+            patch('management.services.identity.tenants.CONTAINER_SKILLS_PATH', ""):
         mock_skill_db.list_skills.side_effect = Exception("skill listing failed")
 
         # Must not raise; the failure only skips per-skill soft-deletion.
@@ -1409,13 +1409,13 @@ class TestDeleteTenantRuntimeTransport:
     ])
     async def test_runtime_transport_error_propagates_without_local_cascade(self, error):
         with patch(
-            'management.services.permission.identity.tenants.tenant_exists',
+            'management.services.identity.tenants.tenant_exists',
             return_value=True,
         ), patch(
-            'management.services.permission.identity.tenants.deactivate_tenant_models',
+            'management.services.identity.tenants.deactivate_tenant_models',
             side_effect=error,
         ) as mock_deactivate, patch(
-            'management.services.permission.identity.tenants.get_users_by_tenant_id',
+            'management.services.identity.tenants.get_users_by_tenant_id',
         ) as mock_users:
             with pytest.raises(type(error)):
                 await delete_tenant("tenant-1", deleted_by="user-1")
@@ -1425,10 +1425,10 @@ class TestDeleteTenantRuntimeTransport:
 
     async def test_unexpected_error_still_wraps_as_validation_error(self):
         with patch(
-            'management.services.permission.identity.tenants.tenant_exists',
+            'management.services.identity.tenants.tenant_exists',
             return_value=True,
         ), patch(
-            'management.services.permission.identity.tenants.deactivate_tenant_models',
+            'management.services.identity.tenants.deactivate_tenant_models',
             side_effect=RuntimeError("database down"),
         ):
             with pytest.raises(ValidationError):

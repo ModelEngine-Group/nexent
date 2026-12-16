@@ -117,7 +117,7 @@ async def test_runtime_hybrid_redacts_remote_errors_without_legacy_replay(runtim
 
 async def test_northbound_cutover_uses_agentos_without_constructing_elasticsearch(monkeypatch):
     from management.services.knowledge_base import common, names
-    from management.services.northbound import search_hybrid_for_northbound
+    from management.services.northbound.service import search_hybrid_for_northbound
 
     monkeypatch.setattr(names, "resolve_search_index_names", AsyncMock(return_value=["resolved"]))
     legacy = Mock()
@@ -177,7 +177,7 @@ async def test_timed_out_search_is_not_replayed(runtime_search):
 async def test_northbound_passes_original_actor_and_handles_unresolved_name(monkeypatch):
     from contracts.knowledge import HybridSearchRequest
     from management.services.knowledge_base import names
-    from management.services.northbound import search_hybrid_for_northbound
+    from management.services.northbound.service import search_hybrid_for_northbound
 
     lookup = AsyncMock(return_value=["mapped", "raw"])
     monkeypatch.setattr(names, "resolve_search_index_names", lookup)

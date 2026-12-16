@@ -10,14 +10,14 @@ from contracts.knowledge_ingestion import (
     ACTIVE_LEGACY_FILE_IDS,
     LegacyIngestionSnapshot,
 )
-from management.services.knowledge_base.deletion_selection import (
+from management.services.knowledge_base.deletion.selection import (
     DeletionSourceUnverified,
     prepare_deletion,
 )
-from management.services.knowledge_base.legacy_vector_file_links import (
+from management.services.knowledge_base.legacy.vector_file_links import (
     active_file_alias,
 )
-from management.services.knowledge_base.source_deletion import SourceDeletion
+from management.services.knowledge_base.source.deletion import SourceDeletion
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import StorageScope
 

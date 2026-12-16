@@ -14,7 +14,7 @@ from contracts.agentos_knowledge import (
     FileCleanseLookup,
     ObjectReference,
 )
-from management.services.file.cleanse import cleanse_object
+from management.services.file.cleanse.projection import cleanse_object
 from nexent.storage.models import ObjectMetadata, ObjectRef, OperationContext, Revision
 
 

@@ -15,15 +15,17 @@ from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from infrastructure.agent_output import creator_stream
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.agent_model_config import create_model_config_from_record
-from management.api.agent import creator
+from management.api.agent.creator import routes as creator
 from management.services.agent import creator_run
-from management.services.agent import authorization, nl2agent
-from management.services.conversation import creator_execution
+from management.services.agent import authorization
+from management.services.agent.nl2agent import service as nl2agent
+from management.services.conversation.creator import execution as creator_execution
 from nexent.core.agents.context import ContextItemInput, ContextItemType
 from runtime.agentos import creator_definition, prepared_agent_creator
 from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
-from management.services.agent import nl2agent_prompt_service, nl2agent_resource_flow
-from management.services.agent.nl2agent_state_service import ResourceScope
+from management.services.agent.nl2agent import prompt_service as nl2agent_prompt_service
+from management.services.agent.nl2agent import resource_flow as nl2agent_resource_flow
+from management.services.agent.nl2agent.state_service import ResourceScope
 from test.common.creator_runtime_boundary import isolate_creator_runtime
 from ..app.test_agentos_prepared_evaluation import model_record
 

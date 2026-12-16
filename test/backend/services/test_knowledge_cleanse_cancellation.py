@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 from contracts.agentos_knowledge import KnowledgeFileReference
 from contracts.knowledge_deletion import KnowledgeDeletionIntent
-from management.services.file.cleanse_cancellation import cancel_knowledge_executions
-from management.services.file.knowledge_cleanse_service import KnowledgeCleanseService
+from management.services.file.cleanse.cancellation import cancel_knowledge_executions
+from management.services.file.knowledge.cleanse_service import KnowledgeCleanseService
 from nexent.storage.errors import NotFound, ScopeDenied
 from nexent.storage.models import PageRequest, RecordQuery, StorageScope
 

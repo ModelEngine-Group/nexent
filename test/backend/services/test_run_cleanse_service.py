@@ -7,7 +7,7 @@ from contracts.agentos_knowledge import (
     FileCleanseRequest,
     ObjectReference,
 )
-from management.services.file.run_cleanse_service import FileCleanseService
+from management.services.file.run_cleanse.service import FileCleanseService
 from nexent.storage.errors import Conflict, NotFound, ScopeDenied
 from nexent.storage.models import PageRequest, RecordQuery
 

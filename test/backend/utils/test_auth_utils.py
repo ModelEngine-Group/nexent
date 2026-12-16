@@ -212,8 +212,8 @@ sys.modules['management.db.identity.account'] = MagicMock()
 sys.modules['management.db.identity.cas_session'] = MagicMock()
 
 # Now import the module under test
-import management.services.permission.identity.session as au
-import management.services.permission.identity.northbound as nb_auth
+import management.services.identity.session as au
+import management.services.identity.northbound as nb_auth
 
 # Ensure exceptions in module under test are real exception classes, not mocks
 au.UnauthorizedError = UnauthorizedError
@@ -1137,9 +1137,9 @@ def test_validate_aksk_authentication_unexpected_error(monkeypatch):
 @pytest.fixture(autouse=True)
 def active_local_account(monkeypatch):
     # These units exercise the explicitly disabled-boundary session adapter.
-    monkeypatch.setattr("gateway.identity.downstream.enabled", lambda: False)
+    monkeypatch.setattr("permission.identity.downstream.enabled", lambda: False)
     # Credential/account-state integration is proved separately by native auth tests.
     monkeypatch.setattr(au, "JWT_ISSUER", "nexent")
-    from management.services.permission.identity import northbound as northbound_auth
+    from management.services.identity import northbound as northbound_auth
     monkeypatch.setattr(northbound_auth, "require_active_account", lambda uid: {})
     monkeypatch.setattr(au, "require_active_account", lambda user_id: {"user_id": user_id, "token_version": 0})

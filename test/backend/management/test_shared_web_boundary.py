@@ -22,7 +22,7 @@ def test_shared_web_has_no_business_service_imports(file):
         assert all(name and name.split(".")[0] not in {"management", "runtime"} for name in names)
 
 
-@pytest.mark.parametrize("path", ["management/api/application.py", "management/api/northbound_application.py",
+@pytest.mark.parametrize("path", ["management/api/system/application.py", "management/api/northbound/application.py",
                                   "runtime/api/application.py"])
 def test_backend_assemblies_use_the_canonical_shared_factory(path):
     tree = ast.parse((BACKEND / path).read_text(encoding="utf-8"))

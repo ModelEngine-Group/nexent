@@ -7,12 +7,12 @@ from threading import Event
 
 from contracts.agentos_knowledge import CleanseArtifact, ObjectReference
 from contracts.knowledge_cleanse import KnowledgeCleanseLookup, KnowledgeCleanseRequest
-from management.services.file.cleanse_execution import consume_cleanse_once
-from management.services.file.cleanse_executor import CleanseExecutor
-from management.services.file.cleanse_jobs import DATASET
-from management.services.file.cleanse_root import dispatch_ready, serve
-from management.services.file.cleanse_worker import HANDLER
-from management.services.file.knowledge_cleanse_service import KnowledgeCleanseService
+from management.services.file.cleanse.execution import consume_cleanse_once
+from management.services.file.cleanse.executor import CleanseExecutor
+from management.services.file.cleanse.jobs import DATASET
+from management.services.file.cleanse.root import dispatch_ready, serve
+from management.services.file.cleanse.worker import HANDLER
+from management.services.file.knowledge.cleanse_service import KnowledgeCleanseService
 from nexent.storage.errors import NotFound
 from nexent.storage.models import (
     Comparison,

@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from management.api.memory import memory_dreaming as memory_dreaming_app
+from management.api.memory import dreaming as memory_dreaming_app
 from contracts import memory as memory_dreaming_app_management_memory_memory_dreaming
 
 

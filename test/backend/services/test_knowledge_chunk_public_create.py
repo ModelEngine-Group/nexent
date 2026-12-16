@@ -9,7 +9,7 @@ import pytest
 from contracts.knowledge import ChunkCreateRequest
 from contracts.knowledge_chunk_mutation import ChunkMutationState, ChunkMutationTarget
 from contracts.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
-from management.services.knowledge_base.chunk_creation import create_manual_chunk
+from management.services.knowledge_base.chunk.creation import create_manual_chunk
 from management.services.knowledge_base.chunks_authorization import (
     chunks_resource_grant,
 )
@@ -50,7 +50,7 @@ def creation(monkeypatch):
         contexts.append(kwargs["context"])
         return action(*args, **kwargs)
 
-    monkeypatch.setattr("management.services.knowledge_base.chunk_creation.run_blocking", blocking)
+    monkeypatch.setattr("management.services.knowledge_base.chunk.creation.run_blocking", blocking)
     return SimpleNamespace(**locals())
 
 

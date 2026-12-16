@@ -58,7 +58,7 @@ patch('nexent.storage.storage_client_factory.create_storage_client_from_config',
 patch('nexent.storage.minio_config.MinIOStorageConfig.validate', lambda self: None).start()
 patch('infrastructure.object_storage.client.MinioClient', return_value=minio_client_mock).start()
 
-from management.services.knowledge_base.summary import extract_representative_chunks_smart, summarize_document, summarize_cluster, summarize_clusters_map_reduce, merge_cluster_summaries
+from management.services.knowledge_base.summary.generate import extract_representative_chunks_smart, summarize_document, summarize_cluster, summarize_clusters_map_reduce, merge_cluster_summaries
 from management.services.knowledge_base.clustering import analyze_cluster_coherence, calculate_document_embedding, auto_determine_k, kmeans_cluster_documents, merge_duplicate_documents_in_clusters
 
 
@@ -158,8 +158,8 @@ class TestSummarizeCluster:
 class TestSummarizeClustersMapReduce:
     """Test Map-Reduce cluster summarization"""
     
-    @patch('management.services.knowledge_base.summary.summarize_document')
-    @patch('management.services.knowledge_base.summary.summarize_cluster')
+    @patch('management.services.knowledge_base.summary.generate.summarize_document')
+    @patch('management.services.knowledge_base.summary.generate.summarize_cluster')
     def test_summarize_clusters_map_reduce(self, mock_sum_cluster, mock_sum_doc):
         """Test Map-Reduce summarization"""
         document_samples = {
@@ -231,9 +231,9 @@ class TestAdditionalCoverage:
 
     def test_document_embeddings_without_vectors(self):
         """Keep the former processing helper's unusable-embedding regression."""
-        from management.services.knowledge_base.summary import document_embeddings
+        from management.services.knowledge_base.summary.generate import document_embeddings
 
-        with patch('management.services.knowledge_base.summary.calculate_document_embedding', return_value=None):
+        with patch('management.services.knowledge_base.summary.generate.calculate_document_embedding', return_value=None):
             assert document_embeddings({'doc1': {'chunks': [{'content': 'one'}]}}) == {}
 
 
@@ -363,10 +363,10 @@ class TestAdditionalCoverage:
         }
         clusters = {0: ['doc1', 'missing_doc']}
         
-        with patch('management.services.knowledge_base.summary.summarize_document') as mock_sum_doc:
+        with patch('management.services.knowledge_base.summary.generate.summarize_document') as mock_sum_doc:
             mock_sum_doc.return_value = "Doc summary"
             
-            with patch('management.services.knowledge_base.summary.summarize_cluster') as mock_sum_cluster:
+            with patch('management.services.knowledge_base.summary.generate.summarize_cluster') as mock_sum_cluster:
                 mock_sum_cluster.return_value = "Cluster summary"
                 
                 result = summarize_clusters_map_reduce(document_samples, clusters)
@@ -386,10 +386,10 @@ class TestAdditionalCoverage:
         }
         clusters = {0: ['doc1']}
         
-        with patch('management.services.knowledge_base.summary.summarize_document') as mock_sum_doc:
+        with patch('management.services.knowledge_base.summary.generate.summarize_document') as mock_sum_doc:
             mock_sum_doc.return_value = "Doc summary"
             
-            with patch('management.services.knowledge_base.summary.summarize_cluster') as mock_sum_cluster:
+            with patch('management.services.knowledge_base.summary.generate.summarize_cluster') as mock_sum_cluster:
                 mock_sum_cluster.return_value = "Cluster summary"
                 
                 result = summarize_clusters_map_reduce(document_samples, clusters)
@@ -409,10 +409,10 @@ class TestAdditionalCoverage:
         }
         clusters = {0: ['doc1']}
         
-        with patch('management.services.knowledge_base.summary.summarize_document') as mock_sum_doc:
+        with patch('management.services.knowledge_base.summary.generate.summarize_document') as mock_sum_doc:
             mock_sum_doc.return_value = "Doc summary"
             
-            with patch('management.services.knowledge_base.summary.summarize_cluster') as mock_sum_cluster:
+            with patch('management.services.knowledge_base.summary.generate.summarize_cluster') as mock_sum_cluster:
                 mock_sum_cluster.return_value = "Cluster summary"
                 
                 result = summarize_clusters_map_reduce(document_samples, clusters)
@@ -429,10 +429,10 @@ class TestAdditionalCoverage:
         }
         clusters = {0: ['doc1']}
         
-        with patch('management.services.knowledge_base.summary.summarize_document') as mock_sum_doc:
+        with patch('management.services.knowledge_base.summary.generate.summarize_document') as mock_sum_doc:
             mock_sum_doc.return_value = ""  # Empty summary
             
-            with patch('management.services.knowledge_base.summary.summarize_cluster') as mock_sum_cluster:
+            with patch('management.services.knowledge_base.summary.generate.summarize_cluster') as mock_sum_cluster:
                 mock_sum_cluster.return_value = "Cluster summary"
                 
                 result = summarize_clusters_map_reduce(document_samples, clusters)

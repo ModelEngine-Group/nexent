@@ -11,7 +11,7 @@ from contracts.errors.exceptions import (
 )
 from contracts.evaluation import AgentEvaluationTrialRunRequest
 from fastapi import APIRouter, HTTPException, Request
-from gateway.identity.context import trusted_identity
+from permission.identity.context import trusted_identity
 from runtime.agentos.evaluation_trial_preparation import prepare_trial_snapshot
 from runtime.agentos.evaluation_trial_scoring import (
     resolve_trial_evaluator_ids,

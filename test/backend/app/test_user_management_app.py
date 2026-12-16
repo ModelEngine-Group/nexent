@@ -534,7 +534,7 @@ class TestRefreshToken:
 
     @pytest.mark.parametrize(("conflict", "status"), [(False, 401), (True, 409)])
     def test_refresh_maps_domain_rejections_and_forwards_request_id(self, conflict, status):
-        from management.services.permission.identity.local_session import RefreshConflict
+        from management.services.identity.local_session import RefreshConflict
 
         detail = "Session refresh was already processed" if conflict else "Invalid or expired access token"
         error = RefreshConflict(detail) if conflict else UnauthorizedError(detail)

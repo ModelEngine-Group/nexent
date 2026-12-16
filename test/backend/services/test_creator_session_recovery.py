@@ -10,9 +10,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest, SystemAgentRef
-from management.services.conversation import creator_checkpoints as checkpoints
-from management.services.conversation import creator_execution as execution
-from management.services.conversation import creator_runtime as runtime
+from management.services.conversation.creator import checkpoints as checkpoints
+from management.services.conversation.creator import execution as execution
+from management.services.conversation.creator import runtime as runtime
 
 
 @pytest.fixture

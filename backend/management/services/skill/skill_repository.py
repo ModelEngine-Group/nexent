@@ -6,7 +6,7 @@ import logging
 import math
 import re
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
-from management.db.repository_transactions import repository_transaction
+from management.db.repository.transactions import repository_transaction
 
 from sqlalchemy.orm import Session
 
@@ -54,7 +54,7 @@ from management.services.notification.service import (
     create_repository_review_notification,
     deactivate_notifications,
 )
-from management.services.permission.identity.display import (
+from management.services.identity.display import (
     enrich_cas_usernames,
     enrich_repository_identities,
     repository_identity_fields,
@@ -295,7 +295,7 @@ def ensure_skill_repository_access(user_id: str) -> None:
     user_role = _get_user_role(user_id)
     if has_any_role(user_role, {"DEV", "ADMIN", "SU", "ASSET_OWNER"}):
         return
-    from management.db.identity.role_permission import check_role_permission
+    from management.db.permission.roles import check_role_permission
 
     if not check_role_permission(user_role, permission_type="LEFT_NAV_MENU", permission_subtype="/resource-space"):
         raise ForbiddenError("User is not authorized to access Skill Repository")
@@ -525,7 +525,7 @@ def create_skill_repository_listing_impl(
     card_fields: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Create or update a repository listing from the current skill snapshot."""
-    from management.db.repository_transactions import current_repository_session, lock_repository_source
+    from management.db.repository.transactions import current_repository_session, lock_repository_source
     session = current_repository_session()
     lock_repository_source(session, "skill", tenant_id, skill_id)
     if not lock_skill_repository_source(skill_id, db_session=session):

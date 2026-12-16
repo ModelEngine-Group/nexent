@@ -104,7 +104,7 @@ def test_management_packages_creator_imports_without_sharing_them_with_runtime()
     dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
     management = dockerfile.split(" AS management\n", 1)[1].split("\nFROM ", 1)[0]
     assert "COPY backend/management /opt/backend/management" in management.splitlines()
-    assert (ROOT / "backend/management/services/agent/nl2agent_state_service.py").is_file()
+    assert (ROOT / "backend/management/services/agent/nl2agent/state_service.py").is_file()
     catalog = "backend/management/services/model/configs/model_catalog.json"
     assert (ROOT / catalog).is_file()
     for target in ("runtime", "backend-common-files", "backend-common"):
@@ -389,10 +389,11 @@ def test_downstream_images_copy_one_shared_gateway_identity_package():
     dockerfiles = ROOT / "deploy/images/dockerfiles"
     main = (dockerfiles / "main/Dockerfile").read_text(encoding="utf-8")
     ops = (dockerfiles / "ops/Dockerfile").read_text(encoding="utf-8")
-    shared_identity = "COPY backend/gateway/identity /opt/backend/gateway/identity"
+    shared_identity = "COPY backend/permission /opt/backend/permission"
     for service in ("management", "runtime"):
         stage = main.split(f" AS {service}\n", 1)[1].split("\nFROM ", 1)[0]
-        assert stage.count(shared_identity) == 1
+        expected = shared_identity if service == "management" else "COPY backend/permission/identity /opt/backend/permission/identity"
+        assert stage.count(expected) == 1
         assert "COPY backend/gateway/security" not in stage
     assert ops.count(shared_identity) == 1
     assert "backend/gateway/security" not in ops

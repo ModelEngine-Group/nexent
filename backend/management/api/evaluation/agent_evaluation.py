@@ -29,7 +29,7 @@ from management.services.evaluation.runs import (
 )
 from management.services.evaluation.reporting.report import generate_agent_evaluation_report_impl
 from management.services.evaluation.runs import run_evaluation_trial_in_worker
-from management.services.permission.identity.session import get_current_user_id, get_current_user_info
+from management.services.identity.session import get_current_user_id, get_current_user_info
 from nexent.core.concurrency import run_blocking
 
 
@@ -615,7 +615,7 @@ def _safe_extract_language(request: Request | None) -> str:
     if request is None:
         return "zh"
     try:
-        from management.services.permission.identity.session import parse_language_from_request
+        from management.services.identity.session import parse_language_from_request
 
         return str(parse_language_from_request(request) or "zh")
     except Exception:

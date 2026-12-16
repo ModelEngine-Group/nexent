@@ -12,8 +12,8 @@ from contracts.errors.exceptions import RuntimeServiceUnavailableError
 from contracts.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
 from runtime.agentos import a2a_ingress, a2a_preparation
 from runtime.api import northbound_a2a
 from starlette.responses import JSONResponse, StreamingResponse

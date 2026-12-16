@@ -451,7 +451,7 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None):
             "updated_by_name": updated_by_email_map.get(tool.get("updated_by"), ""),
         }
         formatted_tools.append(formatted_tool)
-    from management.services.permission.identity.display import enrich_cas_usernames
+    from management.services.identity.display import enrich_cas_usernames
 
     return enrich_cas_usernames(
         formatted_tools, {"updated_by_cas_username": "updated_by"}

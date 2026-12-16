@@ -1113,7 +1113,7 @@ publish_shared_workbench() {
     # A Ready config pod has completed SQL migrations; use its release environment.
     echo "Initializing and publishing shared Workbench..."
     if ! kubectl exec -n "$NAMESPACE" "$config_pod" -c nexent-management -- sh -c \
-        'cd /opt/backend && python -m management.services.agent.system_initialize && python -m management.services.agent.system_release'; then
+        'cd /opt/backend && python -m management.services.agent.system.initialize && python -m management.services.agent.system.release'; then
         echo "Error: shared Workbench initialization or publication failed." >&2
         return 1
     fi

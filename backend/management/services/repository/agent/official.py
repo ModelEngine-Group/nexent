@@ -715,7 +715,7 @@ async def _index_binary_docs(
     from starlette.datastructures import UploadFile
 
     from management.services.file.service import upload_files_impl
-    from management.services.knowledge_base.ingestion import submit_knowledge_files
+    from management.services.knowledge_base.ingestion.admission import submit_knowledge_files
     from infrastructure.agentos_identity import ServicePrincipal
 
     files_to_process: List[Dict[str, str]] = []

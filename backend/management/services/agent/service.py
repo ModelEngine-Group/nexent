@@ -90,7 +90,7 @@ from management.services.conversation.service import (
     save_message_unit,  # noqa: F401 - retained as a compatibility re-export
     update_unit_status,  # noqa: F401 - retained as a compatibility re-export
 )
-from management.services.permission.identity.display import enrich_cas_usernames
+from management.services.identity.display import enrich_cas_usernames
 from contracts.authentication import AuthenticatedIdentity
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.utils.serialization import convert_list_to_string, convert_string_to_list
@@ -146,7 +146,7 @@ from management.services.conversation.service import (
     update_unit_status,  # noqa: F401 - retained as a compatibility re-export
 )
 from management.services.permission.asset_owner import resolve_agent_list_permission
-from management.services.permission.identity.display import enrich_cas_usernames
+from management.services.identity.display import enrich_cas_usernames
 from management.services.skill.service import SkillService
 from management.utils.serialization import (
     convert_list_to_string,

@@ -21,10 +21,10 @@ from contracts.errors.exceptions import (
     RuntimeServiceUnavailableError, RuntimeUpstreamError, SnapshotCompilationError, UnauthorizedError,
     UnknownMCPArgumentOverrideError, ValidationError,
 )
-from management.services.agent.runtime_client import (
+from management.services.agent.runtime.client import (
     forward_active_run, forward_conversation_resume, forward_conversation_run, forward_debug_stop, forward_scoped_stop,
 )
-from management.services.permission.identity.session import get_current_user_id
+from management.services.identity.session import get_current_user_id
 from management.utils.request_context import get_request_id, get_user_language
 
 router = APIRouter(prefix="/agent", route_class=ConversationRunRoute)
@@ -127,7 +127,7 @@ async def stop_conversation(
             if not re.fullmatch(r"[0-9]{1,10}", run_id) or not 0 < int(run_id) <= 2147483647:
                 raise HTTPException(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"})
             conversation_id = int(run_id)
-            from management.services.conversation.creator_runtime import stop_creator
+            from management.services.conversation.creator.runtime import stop_creator
 
             creator_stopped = await stop_creator(conversation_id, user_id, generation)
             if creator_stopped is not None or generation is not None:

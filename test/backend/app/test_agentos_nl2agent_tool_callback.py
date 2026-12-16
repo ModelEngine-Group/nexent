@@ -11,9 +11,9 @@ from contracts.agentos import ManagementOperation, NL2AgentToolCall
 from contracts.constants import environment
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from management.api.agent import nl2agent_callback as api
-from management.services.agent import nl2agent_callback as service
-from management.services.agent import nl2agent
-from management.services.agent import nl2agent_tools as tools
+from management.services.agent.nl2agent import callback as service
+from management.services.agent.nl2agent import service as nl2agent
+from management.services.agent.nl2agent import tools as tools
 
 _ACTOR = ServicePrincipal("user-a", "tenant-a")
 _RUN_ID = "a" * 32

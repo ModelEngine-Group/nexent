@@ -9,7 +9,7 @@ boundary; assertions describe user-visible policy, not implementation calls.
 
 from __future__ import annotations
 
-import management.services.permission.identity.session as depends_dependencies
+import management.services.identity.session as depends_dependencies
 from types import SimpleNamespace
 
 import pytest
@@ -24,9 +24,9 @@ STAGE = pytest.mark.stage("D1")
 @STAGE
 @pytest.mark.case_id("UT-BE-002")
 def test_permission_rejects_missing_auth_and_cross_tenant(monkeypatch: pytest.MonkeyPatch) -> None:
-    import permissions.depends as depends
-    from permissions.models import CurrentUser
-    from permissions.tenant_scope import resolve_personal_target_tenant
+    import permission.depends as depends
+    from permission.models import CurrentUser
+    from permission.tenant_scope import resolve_personal_target_tenant
 
     monkeypatch.setattr(depends, "IS_SPEED_MODE", False)
     monkeypatch.setattr(depends_dependencies, "IS_SPEED_MODE", False)

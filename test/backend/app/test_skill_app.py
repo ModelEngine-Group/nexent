@@ -132,17 +132,15 @@ consts_const_mock.STREAMABLE_CONTENT_TYPES = frozenset(["text/event-stream"])
 
 # Keep permission dependencies inert in endpoint tests that exercise legacy
 # authentication and stream behavior rather than RBAC itself.
-permissions_mock = types.ModuleType("permissions")
-permissions_depends_mock = types.ModuleType("permissions.depends")
-permissions_models_mock = types.ModuleType("permissions.models")
-permissions_resource_access_mock = types.ModuleType("permissions.resource_access")
+permissions_depends_mock = types.ModuleType("permission.depends")
+permissions_models_mock = types.ModuleType("permission.models")
+permissions_resource_access_mock = types.ModuleType("permission.resource_access")
 permissions_resource_access_mock.resource_read_tenant = lambda request, *, shared=False: None
 permissions_depends_mock.require = lambda _permission: (lambda: None)
 permissions_models_mock.CurrentUser = object
-sys.modules["permissions"] = permissions_mock
-sys.modules["permissions.depends"] = permissions_depends_mock
-sys.modules["permissions.models"] = permissions_models_mock
-sys.modules["permissions.resource_access"] = permissions_resource_access_mock
+sys.modules["permission.depends"] = permissions_depends_mock
+sys.modules["permission.models"] = permissions_models_mock
+sys.modules["permission.resource_access"] = permissions_resource_access_mock
 
 class SkillException(Exception):
     pass
@@ -289,10 +287,10 @@ services_asset_owner_visibility_mock.can_view_skill = MagicMock(return_value=Tru
 # Mock utils
 utils_mock = types.ModuleType('utils')
 utils_mock.__path__ = []  # Empty __path__ to make it a namespace package
-utils_auth_utils_mock = types.ModuleType('management.services.permission.identity.session')
+utils_auth_utils_mock = types.ModuleType('management.services.identity.session')
 utils_config_utils_mock = types.ModuleType('management.services.configuration.tenant.settings')
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_auth_utils_mock
+sys.modules['management.services.identity.session'] = utils_auth_utils_mock
 sys.modules['management.services.configuration.tenant.settings'] = utils_config_utils_mock
 utils_auth_utils_mock.get_current_user_id = MagicMock(return_value=("user123", "tenant123"))
 utils_auth_utils_mock.get_current_user_info = MagicMock(return_value=("user123", "tenant123", "zh"))
@@ -339,11 +337,11 @@ nexent_storage_minio_config_mock.MinIOStorageConfig = MockMinIOStorageConfig
 # These patches would fail because the modules are already mocked
 
 # The HTTP suite controls orchestration; persistence is exercised in creator service UT and D5.
-creator_execution_mock = types.ModuleType("management.services.conversation.creator_execution")
+creator_execution_mock = types.ModuleType("management.services.conversation.creator.execution")
 async def start_creation_turn_boundary(request, *, stream_factory, **kwargs):
     return await stream_factory(request, None), 42
 creator_execution_mock.start_creation_turn = start_creation_turn_boundary
-sys.modules["management.services.conversation.creator_execution"] = creator_execution_mock
+sys.modules["management.services.conversation.creator.execution"] = creator_execution_mock
 
 # Now import the app module
 from management.api.skill import skill as skill_app

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from contracts.knowledge_collections import KnowledgeCollectionsUsageResult
-from management.services.knowledge_base import usage_cache
+from management.services.knowledge_base.usage import cache as usage_cache
 from nexent.storage.errors import Conflict, ScopeDenied
 
 from infrastructure.agentos_identity import ServicePrincipal
@@ -29,7 +29,7 @@ async def test_empty_tenant_preserves_zero_totals_without_runtime_request(usage)
 
 @pytest.fixture
 def usage(mocker):
-    from management.services.knowledge_base import quota_usage as module
+    from management.services.knowledge_base.quota import usage as module
 
     usage_cache.invalidate_usage_cache()
     rows = [{'knowledge_id': i, 'index_name': 'kb-' + str(i), 'knowledge_name': 'Name ' + str(i),

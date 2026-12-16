@@ -12,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from contracts.agentos import RUN_ID_PATTERN, AgentStop, CompatibilityStop, CreatorRunStop, DebugRunReference
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
-from gateway.identity.context import trusted_identity
+from permission.identity.context import trusted_identity
 from infrastructure.agentos_client import management_client
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import RunIdentity, active_creator_owner, request_runtime_creator_stop

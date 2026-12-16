@@ -23,8 +23,8 @@ from contracts.errors.exceptions import (
     LimitExceededError, NorthboundStopInProgressError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
 )
 from contracts.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundChatRequest
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb import conversation_message_write
 from infrastructure.system_configuration.catalog import DEFAULT_CATALOG

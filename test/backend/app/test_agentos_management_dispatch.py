@@ -13,7 +13,8 @@ from contracts.constants import environment
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from infrastructure.rdb.agent_admission import AdmissionClaim
 from web.server import conversation_submission
-from management.services.agent import prepared_turn, runtime_client
+from management.services.agent.prepared import turn as prepared_turn
+from management.services.agent.runtime import client as runtime_client
 from runtime.agentos import prepared_run
 from runtime.agentos.middleware import AgentOSMiddleware
 from test.backend.app.test_agentos_prepared_run import payload

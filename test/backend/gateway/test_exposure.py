@@ -9,9 +9,9 @@ import httpx
 import pytest
 
 from gateway.application import create_gateway_app
-from gateway.configuration import GatewaySettings
+from gateway.utils.configuration import GatewaySettings
 from gateway.exposure.registry import ExposureRegistry, default_registry
-from gateway.routing import select_upstream
+from gateway.proxy.routing import select_upstream
 
 
 def document():
@@ -108,7 +108,8 @@ def test_conversation_share_and_pins_are_mounted_by_management():
     root = Path(__file__).resolve().parents[3] / "backend"
     owners = {"workbench_pins_router", "conversation_share_router"}
     for service, expected in (("management", owners), ("runtime", set())):
-        tree = ast.parse((root / service / "api/application.py").read_text(encoding="utf-8"))
+        entry = "api/system/application.py" if service == "management" else "api/application.py"
+        tree = ast.parse((root / service / entry).read_text(encoding="utf-8"))
         mounted = {
             node.args[0].id
             for node in ast.walk(tree)
@@ -131,7 +132,8 @@ def test_conversation_snapshot_target_matches_the_mounting_service():
     root = Path(__file__).resolve().parents[3] / "backend"
     mount_owner = {}
     for service in ("management", "runtime", "ops"):
-        tree = ast.parse((root / service / "api/application.py").read_text(encoding="utf-8"))
+        entry = "api/system/application.py" if service == "management" else "api/application.py"
+        tree = ast.parse((root / service / entry).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and node.func.attr == "include_router" and node.args):
@@ -147,7 +149,7 @@ def test_conversation_snapshot_target_matches_the_mounting_service():
     snapshot = json.loads(
         (Path(__file__).resolve().parents[3] / "backend/gateway/exposure/registry.json").read_text(encoding="utf-8"))
     conversation_rows = [row for row in snapshot["routes"]
-                         if row.get("source", "").endswith("conversation/conversation_management.py")]
+                         if row.get("source", "").endswith("conversation/management.py")]
     assert conversation_rows
     assert {row["target"] for row in conversation_rows} == {"management"}, sorted(
         {row["target"] for row in conversation_rows})
@@ -303,7 +305,7 @@ def test_nb_ops_monitoring_rows_can_be_emergency_excluded_by_capability(monkeypa
     rows = [row for row in document["routes"] if row["path"].startswith("/nb/v1/monitoring/")]
     assert rows and all(row.get("capability_id", "").startswith("monitoring.") for row in rows)
 
-    import gateway.configuration as configuration
+    import gateway.utils.configuration as configuration
 
     settings = configuration.load_settings(
         {**dict(GATEWAY_AUTH_ENABLED="true"), "GATEWAY_NB_EXCLUDED_CAPABILITIES": "monitoring.models.refresh"}
@@ -452,7 +454,7 @@ async def test_tenant_memory_switch_rejects_anonymous_before_upstream(method):
 
 @pytest.mark.parametrize("prefix", ["", "/api"])
 def test_presigned_file_proxy_only_allows_anonymous_get(prefix):
-    from gateway.identity.policy import is_public_request
+    from permission.identity.policy import is_public_request
 
     path = prefix + "/nb/v1/file/fetch"
     route = default_registry().match("GET", path)

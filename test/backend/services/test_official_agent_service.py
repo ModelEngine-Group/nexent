@@ -1430,7 +1430,7 @@ async def test_create_knowledge_bases_uploads_binary_docs(tmp_path):
     fake_file_svc.upload_files_impl = AsyncMock(
         return_value=([], ["minio/a.docx"], ["a.docx"])
     )
-    fake_utils = types.ModuleType("management.services.knowledge_base.ingestion")
+    fake_utils = types.ModuleType("management.services.knowledge_base.ingestion.admission")
     fake_utils.submit_knowledge_files = AsyncMock()
 
     with patch.dict(
@@ -1444,7 +1444,7 @@ async def test_create_knowledge_bases_uploads_binary_docs(tmp_path):
             "management.services.model.resolver": fake_model_resolver,
             "management.db.identity.group": fake_group_db,
             "management.services.file.service": fake_file_svc,
-            "management.services.knowledge_base.ingestion": fake_utils,
+            "management.services.knowledge_base.ingestion.admission": fake_utils,
         },
     ):
         mapping = await official_agent_service._create_knowledge_bases(
@@ -1742,7 +1742,7 @@ async def test_index_binary_docs_skips_processing_when_upload_returns_no_path(tm
     binary_file.write_bytes(b"pdf")
     fake_file_svc = types.ModuleType("management.services.file.service")
     fake_file_svc.upload_files_impl = AsyncMock(return_value=([], [], []))
-    fake_utils = types.ModuleType("management.services.knowledge_base.ingestion")
+    fake_utils = types.ModuleType("management.services.knowledge_base.ingestion.admission")
     fake_utils.submit_knowledge_files = AsyncMock()
     doc = _KnowledgeBaseSeedDoc(file_name="guide.pdf", file_path=str(binary_file))
 
@@ -1750,7 +1750,7 @@ async def test_index_binary_docs_skips_processing_when_upload_returns_no_path(tm
         sys.modules,
         {
             "management.services.file.service": fake_file_svc,
-            "management.services.knowledge_base.ingestion": fake_utils,
+            "management.services.knowledge_base.ingestion.admission": fake_utils,
         },
     ):
         await official_agent_service._index_binary_docs(

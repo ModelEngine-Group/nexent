@@ -5,8 +5,8 @@ from unittest import mock
 
 import pytest
 
-from management.services.model import run_budget
-from management.services.model.run_budget import _resolve_context_budget
+from management.services.model.run import budget as run_budget
+from management.services.model.run.budget import _resolve_context_budget
 from nexent.core.models.capacity_budget import (
     CapacityReservePolicy,
     ContextBudgetSnapshot,

@@ -149,7 +149,7 @@ def test_context_uses_server_receipt_only_for_local_capture(
     )
     monkeypatch.setitem(
         sys.modules,
-        "management.services.monitor.identity",
+        "management.services.monitoring.identity",
         SimpleNamespace(
             resolve_monitoring_user_email=Mock(return_value="owner@example.test"),
         ),

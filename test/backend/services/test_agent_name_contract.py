@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from contracts.agent import AgentInfoRequest, ExportAndImportAgentInfo, ExportAndImportDataFormat
 from contracts.authentication import AuthenticatedIdentity
-from management.services.agent.nl2agent_tools import AgentDraftFields
+from management.services.agent.nl2agent.tools import AgentDraftFields
 
 
 @pytest.mark.parametrize("name", ["agent_one", "中文助手", "a" * 100])
@@ -98,7 +98,7 @@ async def test_regeneration_retries_invalid_model_output(mocker):
 ])
 @pytest.mark.asyncio
 async def test_generation_completion_uses_the_same_identifier_contract(mocker, name, valid):
-    from management.services.agent import nl2agent as service
+    from management.services.agent.nl2agent import service as service
 
     draft = {
         "name": name, "description": "Ready", "prompt": "Ready", "greeting_message": "Hello",

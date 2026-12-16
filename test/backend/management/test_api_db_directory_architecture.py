@@ -97,7 +97,7 @@ def test_model_registry_retains_shared_metadata_without_opening_clients():
 import json
 import sys
 from management.db import models
-from management.db.base import SimpleTableBase, TableBase
+from management.db.schema.base import SimpleTableBase, TableBase
 classes = {value for value in vars(models).values()
            if isinstance(value, type) and hasattr(value, '__tablename__')}
 assert len(classes) == 77

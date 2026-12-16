@@ -17,7 +17,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from management.api.application import app
+from management.api.system.application import app
 from web.logging import (
     configure_elasticsearch_logging,
     get_uvicorn_logging_config,

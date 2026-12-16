@@ -120,7 +120,7 @@ def test_saved_parameter_transform_reaches_actual_http_body(peer, request, enabl
 
 @pytest.mark.parametrize("enabled", [True, False])
 def test_migrated_legacy_configuration_reaches_shared_http_without_extra_defaults(peer, request, enabled):
-    from management.services.model.outlet_migration import build_legacy_outlet_snapshot
+    from management.services.model.outlet.migration import build_legacy_outlet_snapshot
 
     main = request.module
     scenario = "legacy-migration"

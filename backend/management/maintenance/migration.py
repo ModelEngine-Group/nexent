@@ -18,7 +18,7 @@ from contracts.knowledge_ingestion import (
 from contracts.knowledge_ingestion import (
     legacy_ingestion_plan_hash as plan_hash,
 )
-from management.services.knowledge_base.legacy_migration import LegacyMigrationService
+from management.services.knowledge_base.legacy.migration import LegacyMigrationService
 from nexent.core.concurrency import (
     LanePolicy,
     RunCancellationScope,

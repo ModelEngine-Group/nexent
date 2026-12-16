@@ -2,15 +2,15 @@
 """Retained public quota formatting, warning and shared-cache regression assertions."""
 
 import pytest
-from management.services.knowledge_base.quota_formatting import (
+from management.services.knowledge_base.quota.formatting import (
     bytes_to_readable as _bytes_to_readable,
 )
-from management.services.knowledge_base.quota_formatting import parse_store_size
-from management.services.knowledge_base.usage_cache import (
+from management.services.knowledge_base.quota.formatting import parse_store_size
+from management.services.knowledge_base.usage.cache import (
     _usage_cache,
     invalidate_usage_cache,
 )
-from management.services.knowledge_base.usage_projection import warning_level
+from management.services.knowledge_base.usage.projection import warning_level
 
 GB = 1024 ** 3
 

@@ -3,7 +3,7 @@
 
 import pytest
 from contracts.knowledge_ingestion import INGESTION_DATASET, LegacyIngestionSnapshot
-from management.services.knowledge_base.ingestion_journal import IngestionJournal
+from management.services.knowledge_base.ingestion.journal import IngestionJournal
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import FieldPatch
 from pydantic import ValidationError

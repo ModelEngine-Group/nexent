@@ -16,7 +16,7 @@ from contracts.errors.exceptions import (
 )
 from fastapi import APIRouter, HTTPException
 from fastapi.encoders import jsonable_encoder
-from gateway.identity.context import trusted_identity
+from permission.identity.context import trusted_identity
 from nexent.core.concurrency import (
     ThreadCapacityExceeded,
     ThreadQueueTimedOut,

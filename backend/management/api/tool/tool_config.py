@@ -22,8 +22,8 @@ from contracts.tool import (
 from fastapi import APIRouter, Body, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from management.db.identity.user_tenant import get_user_email_map
-from management.services.monitor.audit import record_security_event
-from management.services.permission.identity.session import get_current_user_id
+from management.services.monitoring.audit import record_security_event
+from management.services.identity.session import get_current_user_id
 from management.services.tool.configuration import (
     _refresh_openapi_services_in_mcp,
     delete_openapi_service,
@@ -37,7 +37,7 @@ from management.services.tool.configuration import (
     validate_tool_impl,
 )
 from nexent.core.concurrency import run_blocking
-from permissions.resource_access import resource_read_tenant
+from permission.resource_access import resource_read_tenant
 
 router = APIRouter(prefix="/tool")
 logger = logging.getLogger("tool_config_app")
@@ -356,7 +356,7 @@ async def update_tool_labels_api(
         if not updated:
             raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Tool not found or access denied")
         updated_by_name = get_user_email_map([user_id]).get(user_id, "")
-        from management.services.permission.identity.display import load_cas_identities
+        from management.services.identity.display import load_cas_identities
 
         cas_identity = load_cas_identities([user_id]).get(user_id, {})
         return JSONResponse(

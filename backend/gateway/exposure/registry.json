@@ -7,7 +7,7 @@
       "path": "/api/a2a/client/agents",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-728e09a4dbca76cd",
       "credential_kinds": [
         "session"
@@ -18,7 +18,7 @@
       "path": "/api/a2a/client/agents/{external_agent_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-547dbd3aff2bba1b",
       "credential_kinds": [
         "session"
@@ -29,7 +29,7 @@
       "path": "/api/a2a/client/agents/{external_agent_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-9b951afb1d771840",
       "credential_kinds": [
         "session"
@@ -40,7 +40,7 @@
       "path": "/api/a2a/client/agents/{external_agent_id}/chat",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-93095dd3c8b02ce5",
       "credential_kinds": [
         "session"
@@ -51,7 +51,7 @@
       "path": "/api/a2a/client/agents/{external_agent_id}/protocol",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-639600f21168232c",
       "credential_kinds": [
         "session"
@@ -62,7 +62,7 @@
       "path": "/api/a2a/client/agents/{external_agent_id}/refresh",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-00ce7ba82008facb",
       "credential_kinds": [
         "session"
@@ -73,7 +73,7 @@
       "path": "/api/a2a/client/agents/{external_agent_id}/security-credentials",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-47040caabf6ad380",
       "credential_kinds": [
         "session"
@@ -84,7 +84,7 @@
       "path": "/api/a2a/client/discover/nacos",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-a659391d3650ca58",
       "credential_kinds": [
         "session"
@@ -95,7 +95,7 @@
       "path": "/api/a2a/client/discover/url",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-399ce741bb303e33",
       "credential_kinds": [
         "session"
@@ -106,7 +106,7 @@
       "path": "/api/a2a/client/nacos-configs",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-91651af2a170e0a6",
       "credential_kinds": [
         "session"
@@ -117,7 +117,7 @@
       "path": "/api/a2a/client/nacos-configs",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-1c1a04c61676768d",
       "credential_kinds": [
         "session"
@@ -128,7 +128,7 @@
       "path": "/api/a2a/client/nacos-configs/test-connection",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-b235ef25dbc1de76",
       "credential_kinds": [
         "session"
@@ -139,7 +139,7 @@
       "path": "/api/a2a/client/nacos-configs/{config_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-29a9f00dff1d5f5a",
       "credential_kinds": [
         "session"
@@ -150,7 +150,7 @@
       "path": "/api/a2a/client/nacos-configs/{config_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-2d28c8f6b4838f9c",
       "credential_kinds": [
         "session"
@@ -161,7 +161,7 @@
       "path": "/api/a2a/client/nacos-configs/{config_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-5ee7011790a8cf00",
       "credential_kinds": [
         "session"
@@ -172,7 +172,7 @@
       "path": "/api/a2a/client/relations",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-81cbc03a666bb945",
       "credential_kinds": [
         "session"
@@ -183,7 +183,7 @@
       "path": "/api/a2a/client/relations",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-8a29e9d6b4f19ce4",
       "credential_kinds": [
         "session"
@@ -194,7 +194,7 @@
       "path": "/api/a2a/client/relations/{local_agent_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-3fe895e157b21919",
       "credential_kinds": [
         "session"
@@ -205,7 +205,7 @@
       "path": "/api/a2a/client/sub-agents/{local_agent_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_client.py",
+      "source": "backend/management/api/a2a/client.py",
       "route_id": "route-e9826c4571f0f134",
       "credential_kinds": [
         "session"
@@ -216,7 +216,7 @@
       "path": "/api/a2a/management/agents",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_server.py",
+      "source": "backend/management/api/a2a/server.py",
       "route_id": "route-686a377514f24236",
       "credential_kinds": [
         "session"
@@ -227,7 +227,7 @@
       "path": "/api/a2a/management/agents/{agent_id}/disable",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_server.py",
+      "source": "backend/management/api/a2a/server.py",
       "route_id": "route-324b7af56a8a3323",
       "credential_kinds": [
         "session"
@@ -238,7 +238,7 @@
       "path": "/api/a2a/management/agents/{agent_id}/enable",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_server.py",
+      "source": "backend/management/api/a2a/server.py",
       "route_id": "route-dfc92a43b69134b1",
       "credential_kinds": [
         "session"
@@ -249,7 +249,7 @@
       "path": "/api/a2a/management/agents/{agent_id}/settings",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_server.py",
+      "source": "backend/management/api/a2a/server.py",
       "route_id": "route-e1160675f7f16231",
       "credential_kinds": [
         "session"
@@ -260,7 +260,7 @@
       "path": "/api/a2a/management/agents/{agent_id}/settings",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/a2a/a2a_server.py",
+      "source": "backend/management/api/a2a/server.py",
       "route_id": "route-403a2bcca6a1d070",
       "credential_kinds": [
         "session"
@@ -656,7 +656,7 @@
       "path": "/api/agent/nl2agent/knowledge_recommendations",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/agent/creator.py",
+      "source": "backend/management/api/agent/creator/routes.py",
       "route_id": "route-2e6097a0a63eb8d3",
       "credential_kinds": [
         "session"
@@ -667,7 +667,7 @@
       "path": "/api/agent/nl2agent/resource_installation_attempts",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/agent/creator.py",
+      "source": "backend/management/api/agent/creator/routes.py",
       "route_id": "route-9bb4d46c7b7f0a77",
       "credential_kinds": [
         "session"
@@ -678,7 +678,7 @@
       "path": "/api/agent/nl2agent/resource_installations",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/agent/creator.py",
+      "source": "backend/management/api/agent/creator/routes.py",
       "route_id": "route-0b0c7d19b4ff9733",
       "credential_kinds": [
         "session"
@@ -689,7 +689,7 @@
       "path": "/api/agent/nl2agent/resource_links",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/agent/creator.py",
+      "source": "backend/management/api/agent/creator/routes.py",
       "route_id": "route-4d4c5dee4c60bea6",
       "credential_kinds": [
         "session"
@@ -1943,7 +1943,7 @@
       "path": "/api/conversation/agent_groups",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-76a4de925dd02c72",
       "credential_kinds": [
         "session"
@@ -1954,7 +1954,7 @@
       "path": "/api/conversation/agent_groups/{agent_id}/conversation_ids",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-10457a116eae49c7",
       "credential_kinds": [
         "session"
@@ -1965,7 +1965,7 @@
       "path": "/api/conversation/agent_groups/{group_key}/conversations",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-e3067c58fed16f62",
       "credential_kinds": [
         "session"
@@ -1976,7 +1976,7 @@
       "path": "/api/conversation/batch-delete",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-3f881b0ecf68bf97",
       "credential_kinds": [
         "session"
@@ -1987,7 +1987,7 @@
       "path": "/api/conversation/branch",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-9dde36faeae0f9ec",
       "credential_kinds": [
         "session"
@@ -1998,7 +1998,7 @@
       "path": "/api/conversation/create",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-0e2fec25c52d0f9d",
       "credential_kinds": [
         "session"
@@ -2009,7 +2009,7 @@
       "path": "/api/conversation/creator_histories",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "web-conversation-creator-histories",
       "credential_kinds": [
         "session"
@@ -2020,7 +2020,7 @@
       "path": "/api/conversation/generate_title",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-3d8ebe55e8062bad",
       "credential_kinds": [
         "session"
@@ -2031,7 +2031,7 @@
       "path": "/api/conversation/list",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-b11b73192502db17",
       "credential_kinds": [
         "session"
@@ -2042,7 +2042,7 @@
       "path": "/api/conversation/message/id",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-c007c02db837b96d",
       "credential_kinds": [
         "session"
@@ -2053,7 +2053,7 @@
       "path": "/api/conversation/message/update_opinion",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-044317de22af3b0b",
       "credential_kinds": [
         "session"
@@ -2064,7 +2064,7 @@
       "path": "/api/conversation/rename",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-dd9117b7730cdccd",
       "credential_kinds": [
         "session"
@@ -2075,7 +2075,7 @@
       "path": "/api/conversation/sources",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-ce783ca63662cdaf",
       "credential_kinds": [
         "session"
@@ -2097,7 +2097,7 @@
       "path": "/api/conversation/{conversation_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-9b581dff93db1b6b",
       "credential_kinds": [
         "session"
@@ -2108,7 +2108,7 @@
       "path": "/api/conversation/{conversation_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-5243b2d571d3c255",
       "credential_kinds": [
         "session"
@@ -2130,7 +2130,7 @@
       "path": "/api/conversation/{conversation_id}/creation_mode_responses",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "web-conversation-creation-mode-responses",
       "credential_kinds": [
         "session"
@@ -2141,7 +2141,7 @@
       "path": "/api/conversation/{conversation_id}/knowledge-scope",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-5fb5283f3e7ac19c",
       "credential_kinds": [
         "session"
@@ -2152,7 +2152,7 @@
       "path": "/api/conversation/{conversation_id}/model_preferences",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-73f7a5098f260d29",
       "credential_kinds": [
         "session"
@@ -2163,7 +2163,7 @@
       "path": "/api/conversation/{conversation_id}/model_preferences",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-fc6aeaef483b9aa5",
       "credential_kinds": [
         "session"
@@ -2174,7 +2174,7 @@
       "path": "/api/conversation/{conversation_id}/model_preferences/{model_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-5463f198ffb741b2",
       "credential_kinds": [
         "session"
@@ -2185,7 +2185,7 @@
       "path": "/api/conversation/{conversation_id}/model_preferences/{model_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-1cfa509729cfba5f",
       "credential_kinds": [
         "session"
@@ -2196,7 +2196,7 @@
       "path": "/api/conversation/{conversation_id}/target",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "web-conversation-target",
       "credential_kinds": [
         "session"
@@ -2207,7 +2207,7 @@
       "path": "/api/conversation/{conversation_id}/workbench-config",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_management.py",
+      "source": "backend/management/api/conversation/management.py",
       "route_id": "route-4bdf29af85e36ff2",
       "credential_kinds": [
         "session"
@@ -2273,7 +2273,7 @@
       "path": "/api/evaluation-annotations/schemas",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_annotation.py",
+      "source": "backend/management/api/evaluation/annotation.py",
       "route_id": "route-4d2c2590ba0e08f0",
       "credential_kinds": [
         "session"
@@ -2284,7 +2284,7 @@
       "path": "/api/evaluation-annotations/schemas",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_annotation.py",
+      "source": "backend/management/api/evaluation/annotation.py",
       "route_id": "route-aa1beb62f26e952a",
       "credential_kinds": [
         "session"
@@ -2295,7 +2295,7 @@
       "path": "/api/evaluation-annotations/schemas/{schema_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_annotation.py",
+      "source": "backend/management/api/evaluation/annotation.py",
       "route_id": "route-4f4fb1b8c629d884",
       "credential_kinds": [
         "session"
@@ -2306,7 +2306,7 @@
       "path": "/api/evaluation-annotations/schemas/{schema_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_annotation.py",
+      "source": "backend/management/api/evaluation/annotation.py",
       "route_id": "route-a71d30b7b0560954",
       "credential_kinds": [
         "session"
@@ -2317,7 +2317,7 @@
       "path": "/api/evaluation-annotations/{agent_evaluation_id}/annotation-stats",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_annotation.py",
+      "source": "backend/management/api/evaluation/annotation.py",
       "route_id": "route-fc482ad197072b8f",
       "credential_kinds": [
         "session"
@@ -2328,7 +2328,7 @@
       "path": "/api/evaluation-annotations/{agent_evaluation_id}/annotations",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_annotation.py",
+      "source": "backend/management/api/evaluation/annotation.py",
       "route_id": "route-585742239ad9e51e",
       "credential_kinds": [
         "session"
@@ -2339,7 +2339,7 @@
       "path": "/api/evaluation-annotations/{agent_evaluation_id}/annotations",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_annotation.py",
+      "source": "backend/management/api/evaluation/annotation.py",
       "route_id": "route-f88d3cf73fdcbf0d",
       "credential_kinds": [
         "session"
@@ -2350,7 +2350,7 @@
       "path": "/api/evaluation-annotations/{agent_evaluation_id}/annotations",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_annotation.py",
+      "source": "backend/management/api/evaluation/annotation.py",
       "route_id": "route-4cf446376f4422c7",
       "credential_kinds": [
         "session"
@@ -2361,7 +2361,7 @@
       "path": "/api/evaluation-sets",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_set.py",
+      "source": "backend/management/api/evaluation/set.py",
       "route_id": "route-55d65a0c6d1dd9e3",
       "credential_kinds": [
         "session"
@@ -2372,7 +2372,7 @@
       "path": "/api/evaluation-sets",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_set.py",
+      "source": "backend/management/api/evaluation/set.py",
       "route_id": "route-c354452deaae6e20",
       "credential_kinds": [
         "session"
@@ -2383,7 +2383,7 @@
       "path": "/api/evaluation-sets/config",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_set.py",
+      "source": "backend/management/api/evaluation/set.py",
       "route_id": "route-fbbd98d8c03f6863",
       "credential_kinds": [
         "session"
@@ -2394,7 +2394,7 @@
       "path": "/api/evaluation-sets/generate-cases-async",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_set.py",
+      "source": "backend/management/api/evaluation/set.py",
       "route_id": "route-302242b667826b34",
       "credential_kinds": [
         "session"
@@ -2405,7 +2405,7 @@
       "path": "/api/evaluation-sets/template",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_set.py",
+      "source": "backend/management/api/evaluation/set.py",
       "route_id": "route-06f6601557965e45",
       "credential_kinds": [
         "session"
@@ -2416,7 +2416,7 @@
       "path": "/api/evaluation-sets/upload",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_set.py",
+      "source": "backend/management/api/evaluation/set.py",
       "route_id": "route-c1ab694f9c95fbc2",
       "credential_kinds": [
         "session"
@@ -2427,7 +2427,7 @@
       "path": "/api/evaluation-sets/{evaluation_set_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_set.py",
+      "source": "backend/management/api/evaluation/set.py",
       "route_id": "route-2579a30f38e59494",
       "credential_kinds": [
         "session"
@@ -2438,7 +2438,7 @@
       "path": "/api/evaluation-sets/{evaluation_set_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_set.py",
+      "source": "backend/management/api/evaluation/set.py",
       "route_id": "route-f1e4872905601256",
       "credential_kinds": [
         "session"
@@ -2449,7 +2449,7 @@
       "path": "/api/evaluation-sets/{evaluation_set_id}/cases",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_set.py",
+      "source": "backend/management/api/evaluation/set.py",
       "route_id": "route-80b405807eff6ccf",
       "credential_kinds": [
         "session"
@@ -2460,7 +2460,7 @@
       "path": "/api/evaluation-sets/{evaluation_set_id}/cases",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_set.py",
+      "source": "backend/management/api/evaluation/set.py",
       "route_id": "route-ffc7e903ab8f297b",
       "credential_kinds": [
         "session"
@@ -2471,7 +2471,7 @@
       "path": "/api/evaluation-sets/{evaluation_set_id}/cases/batch-delete",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_set.py",
+      "source": "backend/management/api/evaluation/set.py",
       "route_id": "route-5eea512da3c6baad",
       "credential_kinds": [
         "session"
@@ -2482,7 +2482,7 @@
       "path": "/api/evaluation-sets/{evaluation_set_id}/cases/{case_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_set.py",
+      "source": "backend/management/api/evaluation/set.py",
       "route_id": "route-60f7c5895d53b058",
       "credential_kinds": [
         "session"
@@ -2493,7 +2493,7 @@
       "path": "/api/evaluation-sets/{evaluation_set_id}/cases/{case_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_set.py",
+      "source": "backend/management/api/evaluation/set.py",
       "route_id": "route-810f30725d0b106b",
       "credential_kinds": [
         "session"
@@ -2504,7 +2504,7 @@
       "path": "/api/evaluation-sets/{evaluation_set_id}/export",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/evaluation/evaluation_set.py",
+      "source": "backend/management/api/evaluation/set.py",
       "route_id": "route-173bea4536c2ea97",
       "credential_kinds": [
         "session"
@@ -3758,7 +3758,7 @@
       "path": "/api/memory/config/disable_agent",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_config.py",
+      "source": "backend/management/api/memory/config.py",
       "route_id": "route-adc28e8786ac5484",
       "credential_kinds": [
         "session"
@@ -3769,7 +3769,7 @@
       "path": "/api/memory/config/disable_agent/{agent_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_config.py",
+      "source": "backend/management/api/memory/config.py",
       "route_id": "route-a43edbfafa8f3726",
       "credential_kinds": [
         "session"
@@ -3780,7 +3780,7 @@
       "path": "/api/memory/config/disable_useragent",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_config.py",
+      "source": "backend/management/api/memory/config.py",
       "route_id": "route-1e3726f67e26adc2",
       "credential_kinds": [
         "session"
@@ -3791,7 +3791,7 @@
       "path": "/api/memory/config/disable_useragent/{agent_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_config.py",
+      "source": "backend/management/api/memory/config.py",
       "route_id": "route-72d468dccb950c7e",
       "credential_kinds": [
         "session"
@@ -3802,7 +3802,7 @@
       "path": "/api/memory/config/dreaming",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_config.py",
+      "source": "backend/management/api/memory/config.py",
       "route_id": "route-67fcbc95d394c4ee",
       "credential_kinds": [
         "session"
@@ -3813,7 +3813,7 @@
       "path": "/api/memory/config/embedding-status",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_config.py",
+      "source": "backend/management/api/memory/config.py",
       "route_id": "route-df43e85da0467a9d",
       "credential_kinds": [
         "session"
@@ -3824,7 +3824,7 @@
       "path": "/api/memory/config/load",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_config.py",
+      "source": "backend/management/api/memory/config.py",
       "route_id": "route-b45c4fd402e98306",
       "credential_kinds": [
         "session"
@@ -3835,7 +3835,7 @@
       "path": "/api/memory/config/set",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_config.py",
+      "source": "backend/management/api/memory/config.py",
       "route_id": "route-5559b3b5f7835069",
       "credential_kinds": [
         "session"
@@ -3846,7 +3846,7 @@
       "path": "/api/memory/config/tenant-switch",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_config.py",
+      "source": "backend/management/api/memory/config.py",
       "route_id": "route-fed989f4c3dee7e1",
       "credential_kinds": [
         "session"
@@ -3857,7 +3857,7 @@
       "path": "/api/memory/config/tenant-switch",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_config.py",
+      "source": "backend/management/api/memory/config.py",
       "route_id": "route-114554631c1bfc9f",
       "credential_kinds": [
         "session"
@@ -3868,7 +3868,7 @@
       "path": "/api/memory/context",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_record.py",
+      "source": "backend/management/api/memory/record.py",
       "route_id": "route-5f6e88f26a669335",
       "credential_kinds": [
         "session"
@@ -3879,7 +3879,7 @@
       "path": "/api/memory/dreaming/audit",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_dreaming.py",
+      "source": "backend/management/api/memory/dreaming.py",
       "route_id": "route-c24249117d485062",
       "credential_kinds": [
         "session"
@@ -3890,7 +3890,7 @@
       "path": "/api/memory/dreaming/parameters",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_dreaming.py",
+      "source": "backend/management/api/memory/dreaming.py",
       "route_id": "route-27f30d27f6b275d6",
       "credential_kinds": [
         "session"
@@ -3901,7 +3901,7 @@
       "path": "/api/memory/dreaming/run",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_dreaming.py",
+      "source": "backend/management/api/memory/dreaming.py",
       "route_id": "route-3b9581243afb4756",
       "credential_kinds": [
         "session"
@@ -3912,7 +3912,7 @@
       "path": "/api/memory/dreaming/schedule",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_dreaming.py",
+      "source": "backend/management/api/memory/dreaming.py",
       "route_id": "route-5e1e3defc369a2e2",
       "credential_kinds": [
         "session"
@@ -3923,7 +3923,7 @@
       "path": "/api/memory/dreaming/schedule",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_dreaming.py",
+      "source": "backend/management/api/memory/dreaming.py",
       "route_id": "route-c0e1f182a2af4fb3",
       "credential_kinds": [
         "session"
@@ -3934,7 +3934,7 @@
       "path": "/api/memory/long-term/{scope}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_long_term.py",
+      "source": "backend/management/api/memory/long_term.py",
       "route_id": "route-2b7ec12438aa604a",
       "credential_kinds": [
         "session"
@@ -3945,7 +3945,7 @@
       "path": "/api/memory/long-term/{scope}/versions",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_long_term.py",
+      "source": "backend/management/api/memory/long_term.py",
       "route_id": "route-24650e0a8f30b1d3",
       "credential_kinds": [
         "session"
@@ -3956,7 +3956,7 @@
       "path": "/api/memory/long-term/{scope}/versions",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_long_term.py",
+      "source": "backend/management/api/memory/long_term.py",
       "route_id": "route-188a46e08edc9e16",
       "credential_kinds": [
         "session"
@@ -3967,7 +3967,7 @@
       "path": "/api/memory/long-term/{scope}/versions/{version_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_long_term.py",
+      "source": "backend/management/api/memory/long_term.py",
       "route_id": "route-0cae6adfa0712b55",
       "credential_kinds": [
         "session"
@@ -3978,7 +3978,7 @@
       "path": "/api/memory/long-term/{scope}/versions/{version_id}/activate",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_long_term.py",
+      "source": "backend/management/api/memory/long_term.py",
       "route_id": "route-523b3de296cc49f3",
       "credential_kinds": [
         "session"
@@ -3989,7 +3989,7 @@
       "path": "/api/memory/provider-plugins",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_provider.py",
+      "source": "backend/management/api/memory/provider.py",
       "route_id": "route-384a165beb09bf36",
       "credential_kinds": [
         "session"
@@ -4000,7 +4000,7 @@
       "path": "/api/memory/providers",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_provider.py",
+      "source": "backend/management/api/memory/provider.py",
       "route_id": "route-e93d37890bd57ba7",
       "credential_kinds": [
         "session"
@@ -4011,7 +4011,7 @@
       "path": "/api/memory/providers",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_provider.py",
+      "source": "backend/management/api/memory/provider.py",
       "route_id": "route-667a2f0186ff99bf",
       "credential_kinds": [
         "session"
@@ -4022,7 +4022,7 @@
       "path": "/api/memory/providers/{provider_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_provider.py",
+      "source": "backend/management/api/memory/provider.py",
       "route_id": "route-c2434821e6d4f32d",
       "credential_kinds": [
         "session"
@@ -4033,7 +4033,7 @@
       "path": "/api/memory/providers/{provider_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_provider.py",
+      "source": "backend/management/api/memory/provider.py",
       "route_id": "route-3c8d30bcdfa3c330",
       "credential_kinds": [
         "session"
@@ -4044,7 +4044,7 @@
       "path": "/api/memory/providers/{provider_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_provider.py",
+      "source": "backend/management/api/memory/provider.py",
       "route_id": "route-6616f79c904254e5",
       "credential_kinds": [
         "session"
@@ -4055,7 +4055,7 @@
       "path": "/api/memory/providers/{provider_id}/test-ingest",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_provider.py",
+      "source": "backend/management/api/memory/provider.py",
       "route_id": "route-f52e99a3b4ddb07e",
       "credential_kinds": [
         "session"
@@ -4066,7 +4066,7 @@
       "path": "/api/memory/providers/{provider_id}/test-search",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_provider.py",
+      "source": "backend/management/api/memory/provider.py",
       "route_id": "route-e72fea4da6bd56c3",
       "credential_kinds": [
         "session"
@@ -4077,7 +4077,7 @@
       "path": "/api/memory/records",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_record.py",
+      "source": "backend/management/api/memory/record.py",
       "route_id": "route-2f0c6dec5c9fcef8",
       "credential_kinds": [
         "session"
@@ -4088,7 +4088,7 @@
       "path": "/api/memory/records",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_record.py",
+      "source": "backend/management/api/memory/record.py",
       "route_id": "route-9835f501b4020614",
       "credential_kinds": [
         "session"
@@ -4099,7 +4099,7 @@
       "path": "/api/memory/records/search",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_record.py",
+      "source": "backend/management/api/memory/record.py",
       "route_id": "route-c2f14d35a006804d",
       "credential_kinds": [
         "session"
@@ -4110,7 +4110,7 @@
       "path": "/api/memory/records/{memory_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_record.py",
+      "source": "backend/management/api/memory/record.py",
       "route_id": "route-a41f9dae807fba74",
       "credential_kinds": [
         "session"
@@ -4121,7 +4121,7 @@
       "path": "/api/memory/records/{memory_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_record.py",
+      "source": "backend/management/api/memory/record.py",
       "route_id": "route-abf12fd0468063a1",
       "credential_kinds": [
         "session"
@@ -4132,7 +4132,7 @@
       "path": "/api/memory/records/{memory_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/memory/memory_record.py",
+      "source": "backend/management/api/memory/record.py",
       "route_id": "route-e12e774c2a7a16d7",
       "credential_kinds": [
         "session"
@@ -4561,7 +4561,7 @@
       "path": "/api/nb/a2a/{endpoint_id}/.well-known/agent-card.json",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-766a8f22de7bc7e0",
       "credential_kinds": [
         "anonymous",
@@ -4595,7 +4595,7 @@
       "path": "/api/nb/a2a/{endpoint_id}/tasks/{task_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-a22946f7810a4abe",
       "credential_kinds": [
         "api_key"
@@ -4617,7 +4617,7 @@
       "path": "/api/nb/v1/agents",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-5cd5f2e1822aeffc",
       "credential_kinds": [
         "api_key"
@@ -4628,7 +4628,7 @@
       "path": "/api/nb/v1/agents/{agent_name}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-8d825461e1902474",
       "credential_kinds": [
         "api_key"
@@ -4639,7 +4639,7 @@
       "path": "/api/nb/v1/agents/{agent_name}/knowledge-bases",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-04f35de29d140275",
       "credential_kinds": [
         "api_key"
@@ -4650,7 +4650,7 @@
       "path": "/api/nb/v1/api-keys",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-b17ebde2d4860c9d",
       "credential_kinds": [
         "api_key"
@@ -4661,7 +4661,7 @@
       "path": "/api/nb/v1/api-keys/refresh",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-580070d1b8fafaa3",
       "credential_kinds": [
         "api_key"
@@ -4672,7 +4672,7 @@
       "path": "/api/nb/v1/api-users/batch",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-75dfea1214949e05",
       "credential_kinds": [
         "api_key"
@@ -4683,7 +4683,7 @@
       "path": "/api/nb/v1/chat/attachments/upload",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-aceb79abdf9b2f89",
       "credential_kinds": [
         "api_key"
@@ -4716,7 +4716,7 @@
       "path": "/api/nb/v1/conversations",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-59f5e6b2bc872240",
       "credential_kinds": [
         "api_key"
@@ -4727,7 +4727,7 @@
       "path": "/api/nb/v1/conversations/{conversation_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-34577d71fb3004a8",
       "credential_kinds": [
         "api_key"
@@ -4738,7 +4738,7 @@
       "path": "/api/nb/v1/conversations/{conversation_id}/title",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-206331d754369bc6",
       "credential_kinds": [
         "api_key"
@@ -4749,7 +4749,7 @@
       "path": "/api/nb/v1/file/fetch",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-350731bc17230f9c",
       "credential_kinds": [
         "api_key",
@@ -4761,7 +4761,7 @@
       "path": "/api/nb/v1/generate_title",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-51d9941c101c25e7",
       "credential_kinds": [
         "api_key"
@@ -4772,7 +4772,7 @@
       "path": "/api/nb/v1/health",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-c8379045b327507c",
       "credential_kinds": [
         "anonymous",
@@ -4784,7 +4784,7 @@
       "path": "/api/nb/v1/knowledge-bases/{kds_id}/files/{file_uuid}/download",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-386a8336734eb73d",
       "credential_kinds": [
         "api_key"
@@ -4795,7 +4795,7 @@
       "path": "/api/nb/v1/knowledge/file/download/{object_name:path}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-20ed23dee113414b",
       "credential_kinds": [
         "api_key"
@@ -4806,7 +4806,7 @@
       "path": "/api/nb/v1/knowledge/file/upload",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-b851e0c4e6c3fea9",
       "credential_kinds": [
         "api_key"
@@ -4817,7 +4817,7 @@
       "path": "/api/nb/v1/knowledge/indices",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-2ae4373ac69bcb86",
       "credential_kinds": [
         "api_key"
@@ -4828,7 +4828,7 @@
       "path": "/api/nb/v1/knowledge/indices/search/hybrid",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-e831fa0fefeb6dad",
       "credential_kinds": [
         "api_key"
@@ -4839,7 +4839,7 @@
       "path": "/api/nb/v1/knowledge/indices/{index_name}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-58992a1638d1790c",
       "credential_kinds": [
         "api_key"
@@ -4850,7 +4850,7 @@
       "path": "/api/nb/v1/knowledge/indices/{index_name}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-1ae563680e1f4cc3",
       "credential_kinds": [
         "api_key"
@@ -4861,7 +4861,7 @@
       "path": "/api/nb/v1/knowledge/indices/{index_name}/chunks",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-9478912285b5ca30",
       "credential_kinds": [
         "api_key"
@@ -4872,7 +4872,7 @@
       "path": "/api/nb/v1/knowledge/indices/{index_name}/documents",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-c3d5f5ef9936423e",
       "credential_kinds": [
         "api_key"
@@ -4883,7 +4883,7 @@
       "path": "/api/nb/v1/knowledge/indices/{index_name}/files",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-86efefd44ecc92c4",
       "credential_kinds": [
         "api_key"
@@ -4894,7 +4894,7 @@
       "path": "/api/nb/v1/models",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-db110c724295692e",
       "credential_kinds": [
         "api_key"
@@ -5224,7 +5224,7 @@
       "path": "/api/ops/v1/thread-capacity/management",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/application.py",
+      "source": "backend/management/api/system/application.py",
       "route_id": "ops-thread-capacity-management",
       "credential_kinds": [
         "session"
@@ -5598,7 +5598,7 @@
       "path": "/api/share/conversation/{conversation_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_share.py",
+      "source": "backend/management/api/conversation/share.py",
       "route_id": "route-fdf735d68912dc91",
       "credential_kinds": [
         "session"
@@ -5609,7 +5609,7 @@
       "path": "/api/share/{share_token}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_share.py",
+      "source": "backend/management/api/conversation/share.py",
       "route_id": "route-57074332384320f1",
       "credential_kinds": [
         "anonymous",
@@ -5621,7 +5621,7 @@
       "path": "/api/share/{share_token}/assets/{asset_id}/download",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_share.py",
+      "source": "backend/management/api/conversation/share.py",
       "route_id": "route-bb4a100e19f70e70",
       "credential_kinds": [
         "anonymous",
@@ -5633,7 +5633,7 @@
       "path": "/api/share/{share_token}/assets/{asset_id}/preview",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/conversation/conversation_share.py",
+      "source": "backend/management/api/conversation/share.py",
       "route_id": "route-eb28ffc79ffa4cb5",
       "credential_kinds": [
         "anonymous",
@@ -7227,7 +7227,7 @@
       "path": "/nb/a2a/{endpoint_id}/.well-known/agent-card.json",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-013b817ac295aafd",
       "credential_kinds": [
         "anonymous",
@@ -7261,7 +7261,7 @@
       "path": "/nb/a2a/{endpoint_id}/tasks/{task_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-5288e33340114b76",
       "credential_kinds": [
         "api_key"
@@ -7283,7 +7283,7 @@
       "path": "/nb/v1/agents",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-1d077daaf0c07485",
       "credential_kinds": [
         "api_key"
@@ -7294,7 +7294,7 @@
       "path": "/nb/v1/agents/{agent_name}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-762573a9cecbad96",
       "credential_kinds": [
         "api_key"
@@ -7305,7 +7305,7 @@
       "path": "/nb/v1/agents/{agent_name}/knowledge-bases",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-9c09b5fa57f65cf9",
       "credential_kinds": [
         "api_key"
@@ -7316,7 +7316,7 @@
       "path": "/nb/v1/api-keys",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-0b6d93ea50b45951",
       "credential_kinds": [
         "api_key"
@@ -7327,7 +7327,7 @@
       "path": "/nb/v1/api-keys/refresh",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-b623a57e4ad12700",
       "credential_kinds": [
         "api_key"
@@ -7338,7 +7338,7 @@
       "path": "/nb/v1/api-users/batch",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-aa195e4ca442dd22",
       "credential_kinds": [
         "api_key"
@@ -7349,7 +7349,7 @@
       "path": "/nb/v1/automations",
       "transport": "http",
       "target": "management",
-      "source": "management.api.northbound_gates.automations.nb_list_automations",
+      "source": "management.api.northbound.gates.automations.nb_list_automations",
       "route_id": "route-072fe7cb7adbd559",
       "capability_id": "automations.list",
       "credential_kinds": [
@@ -7361,7 +7361,7 @@
       "path": "/nb/v1/automations/{task_id}",
       "transport": "http",
       "target": "management",
-      "source": "management.api.northbound_gates.automations.nb_get_automation",
+      "source": "management.api.northbound.gates.automations.nb_get_automation",
       "route_id": "route-33e33f81254a2715",
       "capability_id": "automations.detail",
       "credential_kinds": [
@@ -7373,7 +7373,7 @@
       "path": "/nb/v1/chat/attachments/upload",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-bca1379452c721bb",
       "credential_kinds": [
         "api_key"
@@ -7406,7 +7406,7 @@
       "path": "/nb/v1/conversations",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-a7d58c75a3c59a53",
       "credential_kinds": [
         "api_key"
@@ -7417,7 +7417,7 @@
       "path": "/nb/v1/conversations/batch-delete",
       "transport": "http",
       "target": "management",
-      "source": "management.api.northbound_gates.conversations.nb_delete_conversations_batch",
+      "source": "management.api.northbound.gates.conversations.nb_delete_conversations_batch",
       "route_id": "route-ae902de6d85c0eba",
       "capability_id": "conversations.batch_delete",
       "credential_kinds": [
@@ -7429,7 +7429,7 @@
       "path": "/nb/v1/conversations/{conversation_id}",
       "transport": "http",
       "target": "management",
-      "source": "management.api.northbound_gates.conversations.nb_delete_conversation",
+      "source": "management.api.northbound.gates.conversations.nb_delete_conversation",
       "route_id": "route-beb523b77b3d7957",
       "capability_id": "conversations.delete",
       "credential_kinds": [
@@ -7441,7 +7441,7 @@
       "path": "/nb/v1/conversations/{conversation_id}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-7f050fd88f3eddd6",
       "credential_kinds": [
         "api_key"
@@ -7452,7 +7452,7 @@
       "path": "/nb/v1/conversations/{conversation_id}/title",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-304322fea3f63ac2",
       "credential_kinds": [
         "api_key"
@@ -7463,7 +7463,7 @@
       "path": "/nb/v1/file/download/{object_name:path}",
       "transport": "http",
       "target": "management",
-      "source": "management.api.northbound_gates.files.nb_get_storage_file",
+      "source": "management.api.northbound.gates.files.nb_get_storage_file",
       "route_id": "route-a684835a9abec2c4",
       "capability_id": "file.download",
       "credential_kinds": [
@@ -7475,7 +7475,7 @@
       "path": "/nb/v1/file/fetch",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-b2351fc0b57440f5",
       "credential_kinds": [
         "api_key",
@@ -7487,7 +7487,7 @@
       "path": "/nb/v1/generate_title",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-3b4b8ffd65aa8cfe",
       "credential_kinds": [
         "api_key"
@@ -7498,7 +7498,7 @@
       "path": "/nb/v1/health",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-43b25562966e8eed",
       "credential_kinds": [
         "anonymous",
@@ -7510,7 +7510,7 @@
       "path": "/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download",
       "transport": "http",
       "target": "management",
-      "source": "management.api.northbound_gates.knowledge.nb_download_knowledge_base_image",
+      "source": "management.api.northbound.gates.knowledge.nb_download_knowledge_base_image",
       "route_id": "route-5cde8ff49a551bae",
       "capability_id": "knowledge.image.download",
       "credential_kinds": [
@@ -7522,7 +7522,7 @@
       "path": "/nb/v1/knowledge-bases/{kds_id}/files/{file_uuid}/download",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-d52395b842c5b1a2",
       "credential_kinds": [
         "api_key"
@@ -7533,7 +7533,7 @@
       "path": "/nb/v1/knowledge/file/download/{object_name:path}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-05cefb8b3c6edc9c",
       "credential_kinds": [
         "api_key"
@@ -7544,7 +7544,7 @@
       "path": "/nb/v1/knowledge/file/upload",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-e8b327a3ef5824d3",
       "credential_kinds": [
         "api_key"
@@ -7555,7 +7555,7 @@
       "path": "/nb/v1/knowledge/indices",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-f77b6c73c8761f7e",
       "credential_kinds": [
         "api_key"
@@ -7566,7 +7566,7 @@
       "path": "/nb/v1/knowledge/indices/search/hybrid",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-2f88b37790061e20",
       "credential_kinds": [
         "api_key"
@@ -7577,7 +7577,7 @@
       "path": "/nb/v1/knowledge/indices/{index_name}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-8f3b643a96551740",
       "credential_kinds": [
         "api_key"
@@ -7588,7 +7588,7 @@
       "path": "/nb/v1/knowledge/indices/{index_name}",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-a00401c45256ba60",
       "credential_kinds": [
         "api_key"
@@ -7599,7 +7599,7 @@
       "path": "/nb/v1/knowledge/indices/{index_name}/chunks",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-1feecb874779208d",
       "credential_kinds": [
         "api_key"
@@ -7610,7 +7610,7 @@
       "path": "/nb/v1/knowledge/indices/{index_name}/documents",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-cd6cadd00fa81a53",
       "credential_kinds": [
         "api_key"
@@ -7621,7 +7621,7 @@
       "path": "/nb/v1/knowledge/indices/{index_name}/files",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-736f2102beaaaa92",
       "credential_kinds": [
         "api_key"
@@ -7632,7 +7632,7 @@
       "path": "/nb/v1/models",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/northbound.py",
+      "source": "backend/management/api/northbound/routes.py",
       "route_id": "route-8a04feb31fc1d67f",
       "credential_kinds": [
         "api_key"

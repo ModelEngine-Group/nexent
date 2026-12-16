@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 from infrastructure.rdb.agent_record import AgentInfo as AgentInfo, AgentRelation as AgentRelation, AgentVersion as AgentVersion
 from infrastructure.rdb.repository_review_fields import RepositoryReviewFields
-from management.db.base import (
+from management.db.schema.base import (
     SCHEMA,
     TableBase,
     _PUBLISHER_TENANT_ID_DOC,

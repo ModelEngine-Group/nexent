@@ -17,8 +17,8 @@ from contracts.agentos import AgentResume, AgentRunReference, PreparedAgentRun, 
 from contracts.constants import environment
 from contracts.northbound_chat import NorthboundPreparedChat
 from gateway.application import create_gateway_app
-from gateway.configuration import GatewaySettings
-from gateway.identity.middleware import GatewayIdentityMiddleware
+from gateway.utils.configuration import GatewaySettings
+from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agent_output.northbound import finish_chat_response, with_sse_heartbeat
 from infrastructure.agentos_identity import ServicePrincipal
 from runtime.agentos import conversation_ingress, northbound_ingress

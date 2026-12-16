@@ -4,7 +4,7 @@
 from types import SimpleNamespace
 
 import pytest
-from management.services.knowledge_base.ingestion_selection import (
+from management.services.knowledge_base.ingestion.selection import (
     resolve_ingestion_file,
 )
 from nexent.storage.errors import NotFound, ScopeDenied

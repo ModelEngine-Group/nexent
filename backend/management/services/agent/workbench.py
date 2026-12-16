@@ -41,12 +41,12 @@ from contracts.errors.exceptions import (
 )
 from contracts.knowledge import ConversationKnowledgeScopeRequest
 from contracts.roles import has_any_role
-from management.services.agent.runtime_config import clone_runtime_config
+from management.services.agent.runtime.config import clone_runtime_config
 from management.db.agent.repository import search_agent_info_by_agent_id
 from management.db.identity.group import query_group_ids_by_user
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import query_tools_by_ids
-from management.services.agent.system import (
+from management.services.agent.system.service import (
     system_agent_provider,
 )
 from management.services.knowledge_base.scope import (
@@ -432,7 +432,7 @@ def assert_workbench_version(
 def prepare_portable_workbench(
     request: AgentRequest, conversation: Mapping[str, Any] | None, user_id: str, tenant_id: str,
 ) -> PreparedWorkbench | None:
-    from management.services.model.run_controls import validate_agent_model_selection
+    from management.services.model.run.controls import validate_agent_model_selection
 
     if not ENABLE_AGENT_WORKBENCH:
         raise WorkbenchError("WORKBENCH_DISABLED", status_code=404)

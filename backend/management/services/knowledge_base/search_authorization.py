@@ -9,11 +9,11 @@ from contracts.agentos_knowledge import (
     KnowledgeSearchAuthorization,
     KnowledgeSearchGrant,
 )
-from management.services.knowledge_base.file_authorization import (
+from management.services.knowledge_base.file.authorization import (
     KnowledgeFileAuthorization,
 )
-from management.services.knowledge_base.file_reader import KnowledgeFileReader
-from management.services.knowledge_base.legacy_vector_file_links import (
+from management.services.knowledge_base.file.reader import KnowledgeFileReader
+from management.services.knowledge_base.legacy.vector_file_links import (
     active_file_aliases,
     conflicting_source_addresses,
     legacy_source_addresses,

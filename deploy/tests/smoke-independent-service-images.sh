@@ -119,8 +119,8 @@ docker exec "$prefix-management" sh -ec '
   test ! -d /opt/backend/data_process
 '
 docker exec "$prefix-management" python -c '
-import management.services.agent.nl2agent_knowledge_recommendations
-import management.services.agent.nl2agent_resource_flow
+import management.services.agent.nl2agent.knowledge_recommendations
+import management.services.agent.nl2agent.resource_flow
 import backend.tools.mcp.nl2agent_configuration_tools
 import backend.tools.mcp.nl2agent_resource_tools
 '
@@ -247,7 +247,7 @@ from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
 from contracts.constants.environment import TRAJECTORY_ROOT_DIR
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from infrastructure.rdb.client import get_db_session
 from infrastructure.trace.trajectory_store import TrajectoryFileStore
 from management.db.identity.models import UserAccount, UserTenant
@@ -355,7 +355,7 @@ if [ "$#" -eq 3 ]; then
   docker exec "$prefix-ops" sh -ec '
     test ! -e /opt/backend/management/launcher.py
     test ! -e /opt/backend/runtime/launcher.py
-    test ! -e /opt/backend/management/api/application.py
+    test ! -e /opt/backend/management/api/system/application.py
     test ! -d /opt/backend/data_process
     test ! -d /opt/deploy/sql
     test ! -d /opt/sdk

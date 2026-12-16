@@ -28,7 +28,7 @@ def _resolve_model_reasoning_capability(model_info: Optional[dict]) -> Optional[
     if not isinstance(model_info, dict):
         return None
     if model_info.get("profile_schema_version") is not None and model_info.get("model_type") in {"llm", "chat"}:
-        from management.services.model.outlet_projection import project_saved_outlet
+        from management.services.model.outlet.projection import project_saved_outlet
 
         return (project_saved_outlet(model_info) or {}).get("reasoning_capability")
     capability = model_info.get("reasoning_capability")

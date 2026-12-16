@@ -5,7 +5,7 @@
 import pytest
 
 from test.backend.app import test_a2a_client_app as legacy
-from management.api.a2a import a2a_client as app
+from management.api.a2a import client as app
 from contracts.errors.exceptions import AgentNotFoundError, ForbiddenError
 
 

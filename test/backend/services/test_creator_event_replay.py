@@ -8,11 +8,11 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from management.services.conversation.creator_events import CreatorAnswer, creator_event_content, unit_event, unpack_creator_event
+from management.services.conversation.creator.events import CreatorAnswer, creator_event_content, unit_event, unpack_creator_event
 from management.services.conversation.nexent_output import normalize_nexent_history
 from infrastructure.agent_stream_channels import StreamingChannel
-from management.services.conversation import creator_checkpoints as checkpoints
-from management.services.conversation import creator_runtime as runtime
+from management.services.conversation.creator import checkpoints as checkpoints
+from management.services.conversation.creator import runtime as runtime
 from test.backend.services.test_creator_session_recovery import store  # noqa: F401
 
 

@@ -43,11 +43,11 @@ sys.modules.setdefault("services", services_pkg)
 import importlib.util
 
 _audit_spec = importlib.util.spec_from_file_location(
-    "management.services.monitor.audit",
-    os.path.join(BACKEND_ROOT, "management", "services", "monitor", "audit.py"),
+    "management.services.monitoring.audit",
+    os.path.join(BACKEND_ROOT, "management", "services", "monitoring", "audit.py"),
 )
 _audit_module = importlib.util.module_from_spec(_audit_spec)
-sys.modules["management.services.monitor.audit"] = _audit_module
+sys.modules["management.services.monitoring.audit"] = _audit_module
 _audit_spec.loader.exec_module(_audit_module)
 
 sfms_stub = types.ModuleType("management.services.file.service")
@@ -162,12 +162,12 @@ sys.modules["management.services.knowledge_base.service"] = vdb_service_stub
 setattr(services_pkg, "vectordatabase_service", vdb_service_stub)
 
 
-# Stub management.services.permission.identity.session.get_current_user_id (the function actually used in the app)
+# Stub management.services.identity.session.get_current_user_id (the function actually used in the app)
 utils_pkg = types.ModuleType("utils")
 utils_pkg.__path__ = [os.path.join(BACKEND_ROOT, "utils")]
 sys.modules.setdefault("utils", utils_pkg)
 
-auth_utils_stub = types.ModuleType("management.services.permission.identity.session")
+auth_utils_stub = types.ModuleType("management.services.identity.session")
 
 def _stub_get_current_user_id(authorization):
     """Stub for get_current_user_id - returns user_id and tenant_id tuple."""
@@ -177,16 +177,16 @@ def _stub_get_current_user_id(authorization):
     return ("user1", "tenant1")
 
 auth_utils_stub.get_current_user_id = _stub_get_current_user_id
-sys.modules["management.services.permission.identity.session"] = auth_utils_stub
+sys.modules["management.services.identity.session"] = auth_utils_stub
 setattr(utils_pkg, "auth_utils", auth_utils_stub)
 
 
-# Stub management.services.knowledge_base.ingestion.submit_knowledge_files
-fmu_stub = types.ModuleType("management.services.knowledge_base.ingestion")
+# Stub management.services.knowledge_base.ingestion.admission.submit_knowledge_files
+fmu_stub = types.ModuleType("management.services.knowledge_base.ingestion.admission")
 async def _stub_submit_knowledge_files(files: List[dict], index_name: str, actor, **kwargs):
     return {"task_id": "task-1"}
 fmu_stub.submit_knowledge_files = _stub_submit_knowledge_files
-sys.modules["management.services.knowledge_base.ingestion"] = fmu_stub
+sys.modules["management.services.knowledge_base.ingestion.admission"] = fmu_stub
 setattr(utils_pkg, "file_management_utils", fmu_stub)
 
 

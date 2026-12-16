@@ -11,7 +11,7 @@ from infrastructure.rdb.tag_records import (
     TagDefinition as TagDefinition,
     TagValue as TagValue,
 )
-from management.db.base import SCHEMA, TableBase, _TENANT_ID_DOC
+from management.db.schema.base import SCHEMA, TableBase, _TENANT_ID_DOC
 
 
 class DocumentTagProjection(TableBase):

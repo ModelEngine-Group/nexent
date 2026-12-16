@@ -19,7 +19,7 @@ MB = 1024 * 1024
 
 @pytest.fixture
 def writing(allocation):  # noqa: F811
-    from management.services.knowledge_base.quota_write import QuotaWriter
+    from management.services.knowledge_base.quota.write import QuotaWriter
 
     from infrastructure.quota_write import bind_quota_write_records
 
@@ -77,7 +77,7 @@ def test_hard_none_soft_deletes_only_first_and_removes_editable(writing):
 
 
 def test_admin_editable_rule_and_existing_delete_semantics(writing):
-    from management.services.knowledge_base.quota_write import QuotaWriteDenied
+    from management.services.knowledge_base.quota.write import QuotaWriteDenied
 
     s = writing
     s.update('cleanse_accounts', user_roles=['ADMIN'])
@@ -90,7 +90,7 @@ def test_admin_editable_rule_and_existing_delete_semantics(writing):
 
 @pytest.mark.parametrize(('action', 'tenant'), [('hard', 'tenant-a'), ('capacity', 'tenant-a'), ('update', 'tenant-b')])
 def test_admin_scope_denied_before_metadata(writing, action, tenant):
-    from management.services.knowledge_base.quota_write import QuotaWriteDenied
+    from management.services.knowledge_base.quota.write import QuotaWriteDenied
 
     s = writing
     s.update('cleanse_accounts', user_roles=['ADMIN'])
@@ -100,7 +100,7 @@ def test_admin_scope_denied_before_metadata(writing, action, tenant):
 
 
 def test_warning_validation_preserves_hard_commit_order(writing):
-    from management.services.knowledge_base.quota_write import InvalidQuotaWarning
+    from management.services.knowledge_base.quota.write import InvalidQuotaWarning
 
     s = writing
     with pytest.raises(InvalidQuotaWarning, match='warning_pct must be 1-100'):
@@ -158,7 +158,7 @@ def test_disabled_actor_never_writes(writing):
 
 
 def test_platform_delete_cannot_be_used_by_own_tenant_admin(writing):
-    from management.services.knowledge_base.quota_write import QuotaWriteDenied
+    from management.services.knowledge_base.quota.write import QuotaWriteDenied
 
     s = writing
     s.update('cleanse_accounts', user_roles=['ADMIN'])
@@ -187,7 +187,7 @@ def test_revocation_before_pair_commit_rolls_back(writing, mocker):
 
 
 def test_lock_wait_has_request_budget_and_never_opens_target(writing, mocker):
-    from management.services.knowledge_base import quota_write as module
+    from management.services.knowledge_base.quota import write as module
     from nexent.storage.errors import DeadlineExceeded
 
     s = writing

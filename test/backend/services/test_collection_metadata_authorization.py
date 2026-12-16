@@ -9,9 +9,7 @@ import pytest
 import sqlalchemy as sa
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.knowledge_collections import KnowledgeCollectionsAuthorization
-from management.services.knowledge_base import (
-    collection_metadata_authorization as module,
-)
+from management.services.knowledge_base.collection import metadata_authorization as module
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import OperationContext
 

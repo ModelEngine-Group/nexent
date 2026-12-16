@@ -17,8 +17,8 @@ from sqlalchemy import insert
 from sqlalchemy.schema import CreateSchema
 
 from contracts.constants import environment
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.rdb.account_record import UserAccount, UserTenant
 from infrastructure.rdb.base import SCHEMA, TableBase
 from infrastructure.rdb.client import db_client, get_db_session
@@ -416,8 +416,9 @@ def test_trace_lookup_snapshot_segments_respect_count_and_byte_budgets(lookup, w
 def test_trace_lookup_signed_share_cannot_read_private_trajectory(lookup, monkeypatch):
     # The file service creates its upload directory when the routes are imported.
     monkeypatch.setattr(environment, "UPLOAD_FOLDER", str(lookup.upload_dir))
-    from management.api.conversation import conversation_management, conversation_share
-    from management.services.permission.identity.session import get_current_user_context
+    from management.api.conversation import management as conversation_management
+    from management.api.conversation import share as conversation_share
+    from management.services.identity.session import get_current_user_context
 
     monkeypatch.setattr(environment, "GATEWAY_AUTH_ENABLED", True)
     monkeypatch.setattr(environment, "GATEWAY_SIGNING_SECRET", token_hex(32))

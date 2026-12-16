@@ -7,7 +7,7 @@ import pytest
 from contracts.agentos_knowledge import KnowledgeJobState, knowledge_job_id
 from contracts.knowledge_cleanse import KnowledgeCleanseState, cleanse_job_id
 from contracts.knowledge_ingestion import INGESTION_DATASET
-from management.services.knowledge_base.ingestion_journal import IngestionJournal
+from management.services.knowledge_base.ingestion.journal import IngestionJournal
 from nexent.storage.errors import Conflict, OutcomeUnknown, ScopeDenied
 from nexent.storage.models import WriteOutcome, WriteReceipt
 

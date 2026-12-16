@@ -1086,7 +1086,7 @@ def test_provider_document_helpers_for_local_and_aidp_providers(monkeypatch):
 
     es_service = MagicMock()
     monkeypatch.setattr(
-        "management.services.knowledge_base.file_listing.list_knowledge_files",
+        "management.services.knowledge_base.file.listing.list_knowledge_files",
         fake_list_files,
     )
     es_service.resolve_knowledge_base_permission.return_value = "READ"

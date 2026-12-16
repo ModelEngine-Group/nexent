@@ -60,7 +60,7 @@ patch('nexent.storage.minio_config.MinIOStorageConfig.validate', lambda self: No
 patch('infrastructure.object_storage.client.MinioClient', return_value=minio_client_mock).start()
 
 from management.services.knowledge_base.clustering import calculate_document_embedding, auto_determine_k, kmeans_cluster_documents, analyze_cluster_coherence, merge_duplicate_documents_in_clusters
-from management.services.knowledge_base.summary import extract_representative_chunks_smart, summarize_document, summarize_cluster, summarize_clusters_map_reduce, merge_cluster_summaries
+from management.services.knowledge_base.summary.generate import extract_representative_chunks_smart, summarize_document, summarize_cluster, summarize_clusters_map_reduce, merge_cluster_summaries
 
 
 class TestDocumentEmbedding:
@@ -259,7 +259,7 @@ class TestSummarizeDocument:
 
     def test_summarize_document_with_model_success(self):
         """Test document summarization when model config exists and LLM returns value"""
-        with patch('management.services.knowledge_base.summary.invoke_chat_prompt_in_worker') as mock_llm:
+        with patch('management.services.knowledge_base.summary.generate.invoke_chat_prompt_in_worker') as mock_llm:
             mock_llm.return_value = "Generated summary\n"
 
             result = summarize_document(
@@ -303,7 +303,7 @@ class TestSummarizeCluster:
 
     def test_summarize_cluster_with_model_success(self):
         """Test cluster summarization when model config exists and LLM returns value"""
-        with patch('management.services.knowledge_base.summary.invoke_chat_prompt_in_worker') as mock_llm:
+        with patch('management.services.knowledge_base.summary.generate.invoke_chat_prompt_in_worker') as mock_llm:
             mock_llm.return_value = "Cluster summary text  "
 
             result = summarize_cluster(
@@ -340,8 +340,8 @@ class TestSummarizeClustersMapReduce:
         }
         clusters = {0: ['doc1', 'doc2']}
 
-        with patch('management.services.knowledge_base.summary.summarize_document') as mock_summarize_doc, \
-             patch('management.services.knowledge_base.summary.summarize_cluster') as mock_summarize_cluster:
+        with patch('management.services.knowledge_base.summary.generate.summarize_document') as mock_summarize_doc, \
+             patch('management.services.knowledge_base.summary.generate.summarize_cluster') as mock_summarize_cluster:
 
             mock_summarize_doc.return_value = "Document summary"
             mock_summarize_cluster.return_value = "Cluster summary"
@@ -367,8 +367,8 @@ class TestSummarizeClustersMapReduce:
         }
         clusters = {0: ['doc1']}
 
-        with patch('management.services.knowledge_base.summary.summarize_document') as mock_summarize_doc, \
-             patch('management.services.knowledge_base.summary.summarize_cluster') as mock_summarize_cluster:
+        with patch('management.services.knowledge_base.summary.generate.summarize_document') as mock_summarize_doc, \
+             patch('management.services.knowledge_base.summary.generate.summarize_cluster') as mock_summarize_cluster:
 
             mock_summarize_doc.return_value = ""
             mock_summarize_cluster.return_value = "Mock cluster summary"

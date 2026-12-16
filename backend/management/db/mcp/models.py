@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from management.db.base import (
+from management.db.schema.base import (
     _MCP_NAME_DOC,
     _PUBLISHER_TENANT_ID_DOC,
     _PUBLISHER_USER_ID_DOC,

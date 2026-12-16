@@ -23,7 +23,7 @@ from test.backend.services.test_tenant_quota_usage_read import usage  # noqa: F4
 
 @pytest.fixture
 def capacity(personal, usage):  # noqa: F811
-    from management.services.knowledge_base.personal_capacity_read import (
+    from management.services.knowledge_base.personal_capacity.read import (
         PersonalCapacityReader,
     )
 

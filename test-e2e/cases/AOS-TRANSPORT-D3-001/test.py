@@ -23,8 +23,8 @@ from contracts.agentos import (
 )
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeUpstreamError
-from gateway.identity.middleware import GatewayIdentityMiddleware
-from gateway.identity.context import trusted_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
+from permission.identity.context import trusted_identity
 from infrastructure import (
     agent_preparation_analysis, agent_snapshot, agent_snapshot_local_tool,
     agent_snapshot_models, workbench_plan,
@@ -517,10 +517,14 @@ async def _assert_public_workbench_aidp_turn(monkeypatch, session_factory, runti
     from infrastructure.agent_model_config import create_model_config_from_record
     from management.api.agent import conversation_run
     from management.db.tool import repository
-    from management.services.agent import conversation_submission, prepared_turn, runtime_client, tool_identity, workbench
+    from management.services.agent import conversation_submission
+    from management.services.agent.prepared import turn as prepared_turn
+    from management.services.agent.runtime import client as runtime_client
+    from management.services.agent import tool_identity
+    from management.services.agent import workbench
     from management.services.agent.preparation import run as preparation, tools
     from management.services.knowledge_base import mount, scope
-    from management.services.model import run_controls
+    from management.services.model.run import controls as run_controls
     from nexent.core.agents.contracts.config import AgentConfig
 
     async def inline(_name, function, *args, lane=None, owner=None, **kwargs):
@@ -973,7 +977,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
     from infrastructure import ind_aidp_images
     from infrastructure.local_tool_execution import build_local_tool
     from management.services.knowledge_base.providers import aidp as independent_aidp_proxy
-    from management.services.agent import runtime_client
+    from management.services.agent.runtime import client as runtime_client
     from management.services.agent.preparation import analysis, evaluation_snapshot, knowledge_search, tools
     from management.services.knowledge_base import permission as knowledge_permission
     from infrastructure.a2a_execution import build_external_agent_config
@@ -1511,7 +1515,8 @@ async def _assert_resume_over_signed_http(monkeypatch):
     from infrastructure.rdb.agent_admission import AdmissionScopeError
     from infrastructure.redis.agent_events import START
     from management.api.agent import conversation_run
-    from management.services.agent import prepared_turn, runtime_client
+    from management.services.agent.prepared import turn as prepared_turn
+    from management.services.agent.runtime import client as runtime_client
     from runtime.agentos import resume
 
     run_id = "1" * 32
@@ -1713,7 +1718,7 @@ async def _assert_run_lifecycle_over_signed_http(monkeypatch):
 async def test_runtime_public_stop_receives_gateway_identity(monkeypatch):
     from unittest.mock import AsyncMock
 
-    from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
+    from permission.identity.downstream import IDENTITY_HEADER, sign_identity
     from runtime.api import agent_stop
 
     monkeypatch.setattr(environment, "JWT_SECRET", "runtime-public-stop-fixture-secret")
@@ -1780,7 +1785,9 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     from infrastructure.redis.agent_events import START
     from management.api.agent import conversation_run
     from management.api.memory import agentos_callback as memory_api
-    from management.services.agent import agentos_events, prepared_projection, runtime_client
+    from management.services.agent import agentos_events
+    from management.services.agent.prepared import projection as prepared_projection
+    from management.services.agent.runtime import client as runtime_client
     from management.services.agent.preparation import evaluation_snapshot, run as compile_run
     from management.services.automation import runner as automation
     from management.services.memory import agentos_callback as memory_callback
@@ -1912,7 +1919,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     monkeypatch.setattr(environment, "NEXENT_SANDBOX_DEFAULT_LEVEL", "local")
     monkeypatch.setattr("management.db.agent.repository.search_agent_info_by_agent_id", lambda **_: {"model_ids": [11]})
     monkeypatch.setattr(
-        "management.services.model.run_controls.get_model_by_model_id",
+        "management.services.model.run.controls.get_model_by_model_id",
         lambda model_id, tenant_id: model_record if (model_id, tenant_id) == (11, actor.tenant_id) else None,
     )
     monkeypatch.setattr(
@@ -2343,7 +2350,7 @@ def _serve_workbench_aidp_images():
 
 async def _assert_workbench_root_skills_over_signed_http(monkeypatch, tmp_path, provider_url, provider_calls):
     from contracts.agentos import EvaluationSkillTool, ManagementOperation, WorkbenchSkillLookup, WorkbenchSkillMounts
-    from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
+    from permission.identity.downstream import IDENTITY_HEADER, sign_identity
     from infrastructure import ind_aidp_images, langchain_plugins
     from infrastructure.agent_model_config import model_record_revision
     from infrastructure.local_tool_execution import build_local_tool
@@ -2599,7 +2606,9 @@ async def _assert_public_prepared_turn_over_signed_http(
     from infrastructure.redis.agent_events import START
     from management.api.agent import conversation_run
     from web.server import conversation_submission
-    from management.services.agent import prepared_projection, prepared_turn, runtime_client
+    from management.services.agent.prepared import projection as prepared_projection
+    from management.services.agent.prepared import turn as prepared_turn
+    from management.services.agent.runtime import client as runtime_client
     from runtime.agentos import prepared_run, resume
 
     raw_new = raw_prior_users is not None
@@ -2775,7 +2784,7 @@ async def _assert_public_prepared_turn_over_signed_http(
             assert (model_id, tenant_id) == (requested_model_id, actor.tenant_id)
             return {"model_type": "llm"}
 
-        monkeypatch.setattr("management.services.model.run_controls.get_model_by_model_id", lookup_model)
+        monkeypatch.setattr("management.services.model.run.controls.get_model_by_model_id", lookup_model)
     if use_knowledge_scope:
         from management.services.knowledge_base import mount, scope
 
@@ -2970,9 +2979,10 @@ async def _assert_northbound_prepared_turn(management, monkeypatch, reference, a
     from unittest.mock import AsyncMock, Mock, call
 
     from contracts.authentication import NorthboundContext
-    from management.api import northbound as northbound_api
-    from management.services import northbound as northbound_service
-    from management.services.agent import prepared_turn, runtime_client
+    from management.api.northbound import routes as northbound_api
+    from management.services.northbound import service as northbound_service
+    from management.services.agent.prepared import turn as prepared_turn
+    from management.services.agent.runtime import client as runtime_client
     from runtime.agentos import resume
 
     async def authenticate(request):
@@ -3112,9 +3122,11 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
     from contracts.knowledge import ResolvedKnowledgeScope
     from contracts.tool import ToolParamsRequest
     from management.api.agent import conversation_run
-    from management.services.agent import agentos_events, authorization, runtime_client
+    from management.services.agent import agentos_events
+    from management.services.agent import authorization
+    from management.services.agent.runtime import client as runtime_client
     from management.services.agent.preparation import evaluation_snapshot, run as compile_run
-    from management.services.model import run_controls
+    from management.services.model.run import controls as run_controls
     from nexent.core.agents.orchestration import entry as sdk_runner
     from nexent.core.agents.cores.smolagents.plan_repo import PlanRepo
     from nexent.core.concurrency import LanePolicy, ThreadManager
@@ -3537,8 +3549,10 @@ async def test_nl2skill_creation_over_signed_agentos(monkeypatch):
 
     from contracts.agent import SystemAgentRef
     from management.api.skill import creation
-    from management.services.agent import runtime_client
-    from management.services.conversation import creator_checkpoints, creator_execution, model_preferences
+    from management.services.agent.runtime import client as runtime_client
+    from management.services.conversation.creator import checkpoints as creator_checkpoints
+    from management.services.conversation.creator import execution as creator_execution
+    from management.services.conversation import model_preferences
     from management.services.skill import creation as skill_service
     from management.services.model import creator_snapshot
     from nexent.core.agents.orchestration import entry as sdk_runner
@@ -3697,8 +3711,12 @@ async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
 
     from contracts.agentos import ManagementOperation, NL2AgentToolCall
     from infrastructure.nl2agent_tool_config import NL2A_WRAPPER_NAME, SAVE_AGENT_DRAFT_FIELDS_NAME
-    from management.api.agent import creator, nl2agent_callback as callback_api
-    from management.services.agent import creator_run, nl2agent_callback, nl2agent, runtime_client
+    from management.api.agent.creator import routes as creator
+    from management.api.agent import nl2agent_callback as callback_api
+    from management.services.agent import creator_run
+    from management.services.agent.nl2agent import callback as nl2agent_callback
+    from management.services.agent.nl2agent import service as nl2agent
+    from management.services.agent.runtime import client as runtime_client
     from management.services.model import creator_snapshot
     from nexent.core.agents.orchestration import entry as sdk_runner
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
@@ -3870,7 +3888,8 @@ async def test_background_management_handoff_over_signed_http(monkeypatch, mode)
     from web.server.app_factory import create_app
     from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, ManagementOperation
     from management.db.conversation.prepared_turn import SavedUserTurn
-    from management.services.agent import background, runtime_client
+    from management.services.agent import background
+    from management.services.agent.runtime import client as runtime_client
     from contracts.conversation import HistoryItem
 
     actor = ServicePrincipal("background-user", "background-tenant")
@@ -4094,7 +4113,7 @@ async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypat
     from infrastructure.agent_model_config import create_model_config_from_record
     from management.services.agent import tool_identity
     from management.services.agent.preparation import run as preparation
-    from management.services.model import run_controls
+    from management.services.model.run import controls as run_controls
     from nexent.core.agents.contracts.config import AgentConfig
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
     from nexent.core.model_service.profiles.runtime_parameters import merge_runtime_parameters
@@ -4227,7 +4246,10 @@ async def test_background_without_automation_record_over_signed_agentos(monkeypa
     from web.server.app_factory import create_app
     from contracts.agentos import BODY_KEY, PRINCIPAL_KEY
     from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionRequestConflict
-    from management.services.agent import background, background_compatibility as compatible, prepared_projection, runtime_client
+    from management.services.agent import background
+    from management.services.agent import background_compatibility as compatible
+    from management.services.agent.prepared import projection as prepared_projection
+    from management.services.agent.runtime import client as runtime_client
     from runtime.agentos import prepared_run
 
     actor = ServicePrincipal("compat-user", "compat-tenant")
@@ -4438,7 +4460,7 @@ def test_independent_package_calls_both_hosts(tmp_path, monkeypatch):
     from pathlib import Path
 
     import agentos
-    from management.api.agentos_request import read_agentos_callback
+    from management.api.system.agentos_request import read_agentos_callback
     from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, CreatorRunStop, ManagementOperation
 
     secret = "standalone-synthetic-only-agentos-test-key"
@@ -4495,7 +4517,7 @@ asyncio.run(exercise())
 @pytest.mark.asyncio
 async def test_durable_creator_stop_crosses_the_owner_boundary(monkeypatch):
     from unittest.mock import AsyncMock
-    from management.api.agent import creator_stop_callback
+    from management.api.agent.creator import stop_callback as creator_stop_callback
     from runtime.api import agent_stop
 
     actor = ServicePrincipal("operator", "tenant")

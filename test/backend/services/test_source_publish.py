@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 import sqlalchemy as sa
-from management.services.file.source_publish import SourcePublisher
+from management.services.file.source.publish import SourcePublisher
 from nexent.storage.errors import Conflict, OutcomeUnknown, ScopeDenied
 from nexent.storage.models import ObjectMetadata, ObjectRef, Revision, StorageScope
 

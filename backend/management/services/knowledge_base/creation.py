@@ -20,7 +20,7 @@ from management.services.knowledge_base.catalog_policy import enforce_catalog_cr
 from management.services.knowledge_base.chunks_authorization import (
     chunks_resource_grant,
 )
-from management.services.knowledge_base.file_reader import KnowledgeFileReader
+from management.services.knowledge_base.file.reader import KnowledgeFileReader
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import NotFound, Conflict, DeadlineExceeded, InvalidInput, ScopeDenied
 from nexent.storage.models import FieldPatch, OperationContext, Revision, WriteOutcome

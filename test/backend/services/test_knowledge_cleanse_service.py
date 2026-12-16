@@ -5,7 +5,7 @@ from contextlib import contextmanager
 
 import pytest
 from contracts.knowledge_cleanse import KnowledgeCleanseLookup
-from management.services.file import knowledge_cleanse_service as service
+from management.services.file.knowledge import cleanse_service as service
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 from nexent.storage.models import PageRequest, Revision, StorageScope
 

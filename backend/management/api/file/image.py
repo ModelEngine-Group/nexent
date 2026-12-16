@@ -9,7 +9,7 @@ from fastapi.responses import StreamingResponse
 from http import HTTPStatus
 
 from management.services.file.image_proxy import proxy_image_impl
-from management.services.permission.identity.session import get_current_user_id
+from management.services.identity.session import get_current_user_id
 
 # Create router
 router = APIRouter()

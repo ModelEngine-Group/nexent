@@ -11,7 +11,7 @@ from http import HTTPStatus
 from contracts.constants.constants import MOCK_USER, MOCK_SESSION
 from contracts.errors.exceptions import UnauthorizedError
 from contracts.identity import UserSignInRequest, UserSignUpRequest
-from management.services.permission.identity.authentication import get_user_info
+from management.services.identity.authentication import get_user_info
 
 logger = logging.getLogger("mock_user_management_app")
 router = APIRouter(prefix="/user", tags=["user"])

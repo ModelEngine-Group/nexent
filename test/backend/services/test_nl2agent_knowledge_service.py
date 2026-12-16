@@ -173,8 +173,8 @@ async def test_aidp_catalog_preserves_authorized_string_ids_and_filters_inactive
 async def test_recommendation_enriches_real_card_and_preserves_current_binding(
     mocker, tool_name
 ):
-    from management.services.agent import nl2agent as service
-    from management.services.agent.nl2agent_tools import ResourceCandidate
+    from management.services.agent.nl2agent import service as service
+    from management.services.agent.nl2agent.tools import ResourceCandidate
 
     field = "kds_list" if tool_name == "aidp_search" else "index_names"
     actual = {
@@ -241,8 +241,8 @@ async def test_recommendation_enriches_real_card_and_preserves_current_binding(
 
 @pytest.mark.asyncio
 async def test_no_match_keeps_generic_and_provider_error_is_retryable(mocker):
-    from management.services.agent import nl2agent as service
-    from management.services.agent.nl2agent_tools import ResourceCandidate
+    from management.services.agent.nl2agent import service as service
+    from management.services.agent.nl2agent.tools import ResourceCandidate
 
     actual = {
         "candidate_ref": "tool:7",
@@ -310,8 +310,8 @@ def test_metadata_bulk_read_skips_empty_and_returns_active_query(mocker):
 async def test_installed_search_carries_matched_intent_to_concrete_recommendation(
     mocker,
 ):
-    from management.services.agent import nl2agent as service
-    from management.services.agent.nl2agent_tools import ResourceRequirement
+    from management.services.agent.nl2agent import service as service
+    from management.services.agent.nl2agent.tools import ResourceRequirement
 
     actual = {
         "candidate_ref": "tool:7",

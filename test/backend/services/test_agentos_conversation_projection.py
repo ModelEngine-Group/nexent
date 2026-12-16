@@ -13,7 +13,7 @@ from contracts.agentos import AgentRunReference
 from contracts.conversation import MessageSource
 from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.agent_output.prepared_projection import _collect_checkpoint
-from management.services.agent import prepared_projection
+from management.services.agent.prepared import projection as prepared_projection
 from management.services.agent.stream import AssistantMessageProjection
 
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)

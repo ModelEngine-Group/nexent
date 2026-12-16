@@ -47,8 +47,8 @@ class _FakeRawBody:
 @pytest.fixture()
 def gate_client(monkeypatch):
     """A client over the real gate routers with the business lanes mocked."""
-    import management.api.northbound_gates.automations as auto_gates
-    import management.api.northbound_gates.conversations as conv_gates
+    import management.api.northbound.gates.automations as auto_gates
+    import management.api.northbound.gates.conversations as conv_gates
     from management.services.file import access as file_access
     from management.services.file import service as file_service
 
@@ -95,8 +95,8 @@ def gate_client(monkeypatch):
     )
 
     audit_calls = []
-    from management.services.monitor import audit as audit_mod
-    from management.services.permission.identity import northbound as nb_ident
+    from management.services.monitoring import audit as audit_mod
+    from management.services.identity import northbound as nb_ident
 
     monkeypatch.setattr(
         audit_mod, "record_security_event", lambda *a, **k: audit_calls.append((a, k))
@@ -104,8 +104,8 @@ def gate_client(monkeypatch):
     monkeypatch.setattr(nb_ident, "submit_api_key_usage", lambda principal, request=None: None)
 
     app = create_app(title="nb-gates", enable_monitoring=False)
-    from management.api.northbound_gates import nb_capability_routers
-    from management.services.permission.identity import dependency as dep
+    from management.api.northbound.gates import nb_capability_routers
+    from management.services.identity import dependency as dep
 
     for router in nb_capability_routers():
         app.include_router(router)
@@ -187,7 +187,7 @@ def test_file_download_stream_mode_bypasses_the_envelope(gate_client):
 
 def test_denied_delete_still_records_audit(gate_client, monkeypatch):
     client, audit_calls = gate_client
-    import management.api.northbound_gates.conversations as conv_gates
+    import management.api.northbound.gates.conversations as conv_gates
     from contracts.errors.exceptions import ForbiddenError
 
     async def deny(cid, uid, tenant_id=None):
@@ -213,7 +213,7 @@ def test_missing_conversation_delete_maps_to_404_not_500(gate_client, monkeypatc
     registered 404 translation. The async mock reproduces the real shape.
     """
     client, _ = gate_client
-    import management.api.northbound_gates.conversations as conv_gates
+    import management.api.northbound.gates.conversations as conv_gates
     from contracts.errors.exceptions import ConversationNotFoundError
 
     async def missing(cid, uid, tenant_id=None):
@@ -244,7 +244,7 @@ def test_file_download_gate_accepts_expires_boundaries(gate_client):
 def test_batch_delete_gate_caps_id_count(gate_client):
     """The partner contract caps one batch at NB_BATCH_DELETE_MAX_IDS ids."""
     client, audit_calls = gate_client
-    from management.api.northbound_gates.conversations import NB_BATCH_DELETE_MAX_IDS
+    from management.api.northbound.gates.conversations import NB_BATCH_DELETE_MAX_IDS
 
     oversized = list(range(1, NB_BATCH_DELETE_MAX_IDS + 2))
     response = client.post("/nb/v1/conversations/batch-delete", json={"conversation_ids": oversized})
@@ -362,7 +362,7 @@ def kb_ledger(monkeypatch):
     """Drive the real storage-object resolver with a controlled ledger."""
     from management.services.file import access
 
-    monkeypatch.setattr("management.services.knowledge_base.source_reference.MINIO_DEFAULT_BUCKET", "test-bucket")
+    monkeypatch.setattr("management.services.knowledge_base.source.reference.MINIO_DEFAULT_BUCKET", "test-bucket")
     state = {"ledger": None, "knowledge": None}
 
     def port(key):

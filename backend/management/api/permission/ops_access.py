@@ -3,10 +3,10 @@
 
 from fastapi import APIRouter, Depends, Query
 
-from management.services.permission.identity.session import authenticate
+from management.services.identity.session import authenticate
 from management.services.permission.ops_access import resource_inventory
-from permissions.models import CurrentUser
-from permissions.operations import authorization_metadata, operations_scope
+from permission.models import CurrentUser
+from permission.operations import authorization_metadata, operations_scope
 
 router = APIRouter(prefix="/ops", tags=["operations access"])
 

@@ -186,8 +186,8 @@ def test_authorized_resource_card_pauses_full_generation_and_clears_pending_acti
 async def test_signed_resource_tool_uses_persisted_conversation_scope(mocker):
     from contracts.agentos import NL2AgentToolCall
     from fastmcp.tools.tool import ToolResult
-    from management.services.agent import nl2agent_callback as callback
-    from management.services.agent import nl2agent_tools as tools
+    from management.services.agent.nl2agent import callback as callback
+    from management.services.agent.nl2agent import tools as tools
     from backend.tools.mcp import nl2agent_resource_tools as resources
 
     scope = tools.NL2AgentToolScope(7, "owner", "tenant", False, "a" * 32, "9")

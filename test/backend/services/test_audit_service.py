@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../backend"))
 
-from management.services.monitor.audit import (
+from management.services.monitoring.audit import (
     AUDIT_LOG_PREFIX,
     USER_AGENT_MAX_LENGTH,
     format_audit_entry,

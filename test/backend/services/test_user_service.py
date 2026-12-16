@@ -1,14 +1,14 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """
-Unit tests for management.services.permission.identity.users module
+Unit tests for management.services.identity.users module
 """
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from contracts.errors.exceptions import ForbiddenError, NotFoundException, RoleAssignmentConflict
-from management.services.permission.identity import users as user_service
-from management.services.permission.identity.users import (
+from management.services.identity import users as user_service
+from management.services.identity.users import (
     delete_user_and_cleanup,
     get_users,
     get_users_for_requester,
@@ -19,13 +19,13 @@ from management.services.permission.identity.users import (
 
 @pytest.fixture(autouse=True)
 def private_cleanup_collaborators(mocker):
-    mocker.patch('management.services.permission.identity.users.enrich_cas_usernames')
+    mocker.patch('management.services.identity.users.enrich_cas_usernames')
     for name in ('remove_user_from_all_groups', 'soft_delete_all_configs_by_user_id',
                  'soft_delete_all_conversations_by_user', 'soft_delete_all_oauth_accounts_by_user_id',
                  'soft_delete_tokens_by_user'):
-        mocker.patch('management.services.permission.identity.users.' + name, return_value=0)
-    mocker.patch("management.services.permission.identity.users.prepare_private_cleanup", new_callable=AsyncMock)
-    mocker.patch("management.services.permission.identity.users.execute_cleanup", new_callable=AsyncMock, return_value=None)
+        mocker.patch('management.services.identity.users.' + name, return_value=0)
+    mocker.patch("management.services.identity.users.prepare_private_cleanup", new_callable=AsyncMock)
+    mocker.patch("management.services.identity.users.execute_cleanup", new_callable=AsyncMock, return_value=None)
 
 
 class TestUserAuthorization:
@@ -33,7 +33,7 @@ class TestUserAuthorization:
 
     def test_admin_can_list_own_tenant(self, mocker):
         mock_get_users = mocker.patch(
-            "management.services.permission.identity.users.get_users",
+            "management.services.identity.users.get_users",
             return_value={"users": [], "total": 0},
         )
 
@@ -61,11 +61,11 @@ class TestUserAuthorization:
     @pytest.mark.asyncio
     async def test_admin_can_update_non_su_in_own_tenant(self, mocker):
         mocker.patch(
-            "management.services.permission.identity.users.get_user_tenant_by_user_id",
+            "management.services.identity.users.get_user_tenant_by_user_id",
             return_value={"tenant_id": "tenant-1", "user_role": "USER"},
         )
         mock_update = mocker.patch(
-            "management.services.permission.identity.users.update_user",
+            "management.services.identity.users.update_user",
             return_value={"id": "user-2", "role": "DEV"},
         )
 
@@ -89,7 +89,7 @@ class TestUserAuthorization:
         ],
     )
     async def test_admin_cannot_update_cross_tenant_or_su(self, mocker, target):
-        mocker.patch("management.services.permission.identity.users.get_user_tenant_by_user_id", return_value=target)
+        mocker.patch("management.services.identity.users.get_user_tenant_by_user_id", return_value=target)
 
         with pytest.raises(ForbiddenError, match="update this user"):
             await update_user_for_requester(
@@ -102,7 +102,7 @@ class TestUserAuthorization:
 
     @pytest.mark.asyncio
     async def test_update_missing_user_returns_not_found(self, mocker):
-        mocker.patch("management.services.permission.identity.users.get_user_tenant_by_user_id", return_value=None)
+        mocker.patch("management.services.identity.users.get_user_tenant_by_user_id", return_value=None)
 
         with pytest.raises(NotFoundException, match="not found"):
             await update_user_for_requester(
@@ -118,9 +118,9 @@ class TestUserAuthorization:
 def reset_mocks(mocker):
     for name in ('get_users_by_tenant_id', 'get_user_tenant_by_user_id',
                  'soft_delete_user_tenant_by_user_id', 'remove_user_from_all_groups'):
-        mocker.patch('management.services.permission.identity.users.' + name)
-    mocker.patch('management.services.permission.identity.users.query_groups_by_users', return_value={})
-    mocker.patch('management.services.permission.identity.users.query_group_ids_by_users', return_value={})
+        mocker.patch('management.services.identity.users.' + name)
+    mocker.patch('management.services.identity.users.query_groups_by_users', return_value={})
+    mocker.patch('management.services.identity.users.query_group_ids_by_users', return_value={})
 
 
 class TestGetUsers:
@@ -435,7 +435,7 @@ class TestUpdateUser:
     @pytest.mark.parametrize("values,legacy", [({"role": "DEV"}, True), ({"roles": ["DEV", "OPS"]}, False)])
     async def test_delegates_atomic_assignment(self, mocker, values, legacy):
         assigned = ("DEV",) if legacy else ("DEV", "OPS")
-        replace = mocker.patch("management.services.permission.identity.users.replace_roles", return_value={
+        replace = mocker.patch("management.services.identity.users.replace_roles", return_value={
             "user_id": "target", "user_email": "user@example.com", "user_role": "DEV", "roles": assigned})
         result = await update_user("target", values, "actor")
         assert result["roles"] == list(assigned)
@@ -448,7 +448,7 @@ class TestUpdateUser:
             await update_user("target", values, "actor")
 
     async def test_atomic_assignment_failure_propagates(self, mocker):
-        mocker.patch("management.services.permission.identity.users.replace_roles", side_effect=RoleAssignmentConflict("last administrator"))
+        mocker.patch("management.services.identity.users.replace_roles", side_effect=RoleAssignmentConflict("last administrator"))
         with pytest.raises(RoleAssignmentConflict):
             await update_user("target", {"roles": ["USER"]}, "actor")
 
@@ -461,26 +461,26 @@ class TestDeleteUserAndCleanup:
         """Test successful complete user deletion and cleanup"""
         # Mock all the dependencies
         mock_soft_delete_tenant = mocker.patch(
-            "management.services.permission.identity.users.soft_delete_user_tenant_by_user_id",
+            "management.services.identity.users.soft_delete_user_tenant_by_user_id",
             return_value=True
         )
         mock_remove_groups = mocker.patch(
-            "management.services.permission.identity.users.remove_user_from_all_groups",
+            "management.services.identity.users.remove_user_from_all_groups",
             return_value=1
         )
         mock_soft_delete_configs = mocker.patch(
-            "management.services.permission.identity.users.soft_delete_all_configs_by_user_id"
+            "management.services.identity.users.soft_delete_all_configs_by_user_id"
         )
         mock_soft_delete_convs = mocker.patch(
-            "management.services.permission.identity.users.soft_delete_all_conversations_by_user",
+            "management.services.identity.users.soft_delete_all_conversations_by_user",
             return_value=5
         )
         mock_soft_delete_oauth = mocker.patch(
-            "management.services.permission.identity.users.soft_delete_all_oauth_accounts_by_user_id",
+            "management.services.identity.users.soft_delete_all_oauth_accounts_by_user_id",
             return_value=0
         )
         mock_get_admin = mocker.patch(
-            "management.services.permission.identity.users.delete_account"
+            "management.services.identity.users.delete_account"
         )
 
         # Setup mock admin client
@@ -506,27 +506,27 @@ class TestDeleteUserAndCleanup:
         """Test that errors in individual steps don't fail the entire cleanup"""
         # Mock all dependencies with exceptions
         mocker.patch(
-            "management.services.permission.identity.users.soft_delete_user_tenant_by_user_id",
+            "management.services.identity.users.soft_delete_user_tenant_by_user_id",
             side_effect=Exception("tenant deletion failed")
         )
         mocker.patch(
-            "management.services.permission.identity.users.remove_user_from_all_groups",
+            "management.services.identity.users.remove_user_from_all_groups",
             side_effect=Exception("groups removal failed")
         )
         mocker.patch(
-            "management.services.permission.identity.users.soft_delete_all_configs_by_user_id",
+            "management.services.identity.users.soft_delete_all_configs_by_user_id",
             side_effect=Exception("configs failed")
         )
         mocker.patch(
-            "management.services.permission.identity.users.soft_delete_all_conversations_by_user",
+            "management.services.identity.users.soft_delete_all_conversations_by_user",
             side_effect=Exception("convs failed")
         )
         mocker.patch(
-            "management.services.permission.identity.users.soft_delete_all_oauth_accounts_by_user_id",
+            "management.services.identity.users.soft_delete_all_oauth_accounts_by_user_id",
             side_effect=Exception("oauth failed")
         )
         mocker.patch(
-            "management.services.permission.identity.users.delete_account",
+            "management.services.identity.users.delete_account",
             return_value=None
         )
 
@@ -544,7 +544,7 @@ class TestCoverageGaps:
 
     def test_superuser_can_list_any_tenant(self, mocker):
         mock_get_users = mocker.patch(
-            "management.services.permission.identity.users.get_users",
+            "management.services.identity.users.get_users",
             return_value={"users": [], "total": 0},
         )
 
@@ -558,7 +558,7 @@ class TestCoverageGaps:
     def test_requester_forwards_resource_filters(self, mocker):
         """Test that authorized requests with filters use the filtered call path."""
         mock_get_users = mocker.patch(
-            "management.services.permission.identity.users.get_users",
+            "management.services.identity.users.get_users",
             return_value={"users": [], "total": 0},
         )
 
@@ -575,11 +575,11 @@ class TestCoverageGaps:
     @pytest.mark.asyncio
     async def test_superuser_can_update_any_user(self, mocker):
         mocker.patch(
-            "management.services.permission.identity.users.get_user_tenant_by_user_id",
+            "management.services.identity.users.get_user_tenant_by_user_id",
             return_value={"tenant_id": "tenant-2", "user_role": "SU"},
         )
         mock_update = mocker.patch(
-            "management.services.permission.identity.users.update_user",
+            "management.services.identity.users.update_user",
             return_value={"id": "user-2", "role": "USER"},
         )
 
@@ -597,25 +597,25 @@ class TestCoverageGaps:
     @pytest.mark.asyncio
     async def test_cleanup_disables_local_account(self, mocker):
         mocker.patch(
-            "management.services.permission.identity.users.soft_delete_user_tenant_by_user_id",
+            "management.services.identity.users.soft_delete_user_tenant_by_user_id",
             return_value=True,
         )
-        mocker.patch("management.services.permission.identity.users.delete_account", return_value=None)
+        mocker.patch("management.services.identity.users.delete_account", return_value=None)
 
         await delete_user_and_cleanup("user-1", "tenant-1")
 
     @pytest.mark.asyncio
     async def test_cleanup_revokes_api_keys_and_disables_account_without_email(self, mocker):
         mocker.patch(
-            "management.services.permission.identity.users.get_user_tenant_by_user_id",
+            "management.services.identity.users.get_user_tenant_by_user_id",
             return_value={"user_id": "user-1", "user_email": None},
         )
         mocker.patch(
-            "management.services.permission.identity.users.soft_delete_user_tenant_by_user_id",
+            "management.services.identity.users.soft_delete_user_tenant_by_user_id",
             return_value=True,
         )
-        mock_revoke = mocker.patch("management.services.permission.identity.users.soft_delete_tokens_by_user")
-        mock_get_admin = mocker.patch("management.services.permission.identity.users.delete_account")
+        mock_revoke = mocker.patch("management.services.identity.users.soft_delete_tokens_by_user")
+        mock_get_admin = mocker.patch("management.services.identity.users.delete_account")
 
         await delete_user_and_cleanup("user-1", "tenant-1")
 

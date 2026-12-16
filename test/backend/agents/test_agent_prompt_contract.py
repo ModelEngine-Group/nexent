@@ -7,9 +7,9 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from management.services.agent import nl2agent_tools as tools
+from management.services.agent.nl2agent import tools as tools
 from contracts.agent_prompt import normalize_imported_agent_prompt
-from management.services.agent.nl2agent_prompt_service import build_verified_bound_resources_context
+from management.services.agent.nl2agent.prompt_service import build_verified_bound_resources_context
 
 
 @pytest.mark.parametrize("fields", [
@@ -88,7 +88,7 @@ def test_external_import_consolidates_old_bundle_once_and_exports_only_prompt():
 
 @pytest.mark.asyncio
 async def test_verified_draft_context_exposes_only_the_unified_prompt(mocker):
-    from management.services.agent import nl2agent as nl2agent_service
+    from management.services.agent.nl2agent import service as nl2agent_service
 
     mocker.patch.object(nl2agent_service, "_load_verified_nl2agent_state", return_value=({
         "prompt": "Complete prompt",

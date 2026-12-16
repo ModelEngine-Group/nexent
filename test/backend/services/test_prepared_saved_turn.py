@@ -13,7 +13,7 @@ from contracts.agent import AgentRequest
 from contracts.agentos import AgentRunReference, CompatibilityConversationRun
 from contracts.conversation import MessageSource
 from management.db.conversation.prepared_turn import PreparedTurn, SavedUserTurn
-from management.services.agent import prepared_turn as service
+from management.services.agent.prepared import turn as service
 
 
 @pytest.mark.asyncio

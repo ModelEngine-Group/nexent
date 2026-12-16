@@ -18,7 +18,7 @@ from management.db.tag.models import (
 )
 from model_controls.nl2agent_evidence import tool_receipt
 from model_controls.runtime import runtime_fixture
-from management.services.agent import nl2agent as nl2agent_service
+from management.services.agent.nl2agent import service as nl2agent_service
 
 pytestmark = [pytest.mark.case_id("NL2A-CONFIG-D3-001"), pytest.mark.stage("D3")]
 PATH = "/api/agent/nl2agent/run"
@@ -151,7 +151,7 @@ def test_update_configuration_sections_and_reject_forbidden_patch(monkeypatch):
             )} == {11, 12}
         catalogs.assert_not_awaited()
 
-        from management.services.agent import nl2agent_configuration
+        from management.services.agent.nl2agent import configuration as nl2agent_configuration
 
         with runtime.storage["sessions"]() as session:
             previous_relations = {item.selected_agent_id for item in session.scalars(

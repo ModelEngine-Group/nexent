@@ -6,7 +6,7 @@ from contracts.agentos_knowledge import KnowledgeJobState
 from contracts.knowledge_cleanse import KnowledgeCleanseState
 from nexent.storage.errors import Conflict
 
-from management.services.knowledge_base.file_projection import public_file_state
+from management.services.knowledge_base.file.projection import public_file_state
 from test.backend.infrastructure.test_knowledge_ingestion_records import (
     records,  # noqa: F401
 )

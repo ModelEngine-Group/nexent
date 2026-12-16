@@ -15,7 +15,7 @@ from contracts.automation_ingress import (
 from contracts.errors.exceptions import AgentAutomationError, AutomationCapabilityBindingInvalidError, AutomationNotFoundError
 from infrastructure.automation_execution import automation_task_revision
 from infrastructure.rdb.automation_execution import get_run
-from management.api.agentos_request import read_agentos_callback
+from management.api.system.agentos_request import read_agentos_callback
 from management.api.automation.agent_automation import _map_error, _public_run
 from management.services.automation.runner import agent_automation_runner
 from management.services.automation.service import agent_automation_facade

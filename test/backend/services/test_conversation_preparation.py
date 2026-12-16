@@ -14,7 +14,7 @@ from contracts.knowledge import ResolvedKnowledgeScope
 from contracts.tool import ToolParamsRequest
 from management.services.agent import conversation_preparation as preparation, workbench
 from management.services.knowledge_base import scope as knowledge
-from management.services.model import run_controls
+from management.services.model.run import controls as run_controls
 
 WORKBENCH = WorkbenchSessionConfig(mode="generic_chat")
 

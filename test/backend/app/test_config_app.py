@@ -125,17 +125,17 @@ class TestConfigAppRouterConfiguration:
 
         router_modules = {
             "management.api.identity.gateway_identity": {"router": APIRouter()},
-            "management.api.northbound": {"router": APIRouter(), "a2a_router": APIRouter()},
+            "management.api.northbound.routes": {"router": APIRouter(), "a2a_router": APIRouter()},
             "management.api.agent.agent": {"agent_config_router": APIRouter()},
             "management.api.agent.conversation_run": {"router": APIRouter()},
             "management.api.agent.conversation_ingress": {"router": APIRouter()},
             "management.api.agent.northbound_ingress": {"router": APIRouter()},
             "management.api.agent.a2a_ingress": {"router": APIRouter()},
             "management.api.agent.automation_ingress": {"router": APIRouter()},
-            "management.api.agent.creator_ingress": {"router": APIRouter()},
+            "management.api.agent.creator.ingress": {"router": APIRouter()},
             "management.api.agent.evaluation_trial_ingress": {"router": APIRouter()},
-            "management.api.agent.creator": {"router": APIRouter()},
-            "management.api.agent.creator_stop_callback": {"router": APIRouter()},
+            "management.api.agent.creator.routes": {"router": APIRouter()},
+            "management.api.agent.creator.stop_callback": {"router": APIRouter()},
             "management.api.skill.creation": {"skill_creator_router": APIRouter()},
             "management.api.agent.nl2agent_callback": {"router": APIRouter()},
             "management.api.agent.workbench_callback": {"router": APIRouter()},
@@ -158,8 +158,8 @@ class TestConfigAppRouterConfiguration:
             "management.api.knowledge_base.agentos_authorization": {"create_knowledge_authorization_router": lambda: APIRouter()},
             "management.api.file.image": {"router": APIRouter()},
             "management.api.file.storage": {"router": APIRouter()},
-            "management.api.conversation.conversation_management": {"router": APIRouter()},
-            "management.api.conversation.conversation_share": {"router": APIRouter()},
+            "management.api.conversation.management": {"router": APIRouter()},
+            "management.api.conversation.share": {"router": APIRouter()},
             "management.api.conversation.workbench_pins": {"router": APIRouter()},
             "management.api.knowledge_base.knowledge_summary": {"router": APIRouter()},
             "management.api.permission.ops_access": {"router": APIRouter()},
@@ -175,26 +175,26 @@ class TestConfigAppRouterConfiguration:
             "management.api.identity.tenant": {"router": APIRouter()},
             "management.api.identity.group": {"router": APIRouter()},
             "management.api.identity.user": {"router": APIRouter()},
-            "management.api.northbound": {"router": APIRouter(), "a2a_router": APIRouter()},
+            "management.api.northbound.routes": {"router": APIRouter(), "a2a_router": APIRouter()},
             "management.api.identity.api_key": {"router": api_key_router},
             "management.api.identity.invitation": {"router": APIRouter()},
             "management.api.notification.notification": {"router": APIRouter()},
-            "management.api.a2a.a2a_client": {"router": APIRouter()},
+            "management.api.a2a.client": {"router": APIRouter()},
             "management.api.monitoring.monitoring": {"router": APIRouter()},
-            "management.api.a2a.a2a_server": {"router": APIRouter()},
+            "management.api.a2a.server": {"router": APIRouter()},
             "management.api.knowledge_base.haotian": {"router": APIRouter()},
             "management.api.knowledge_base.ind_aidp": {"router": APIRouter()},
-            "management.api.evaluation.evaluation_set": {"router": APIRouter()},
+            "management.api.evaluation.set": {"router": APIRouter()},
             "management.api.evaluation.agent_evaluation": {"router": APIRouter()},
             "management.api.evaluation.evaluator": {"router": APIRouter()},
-            "management.api.evaluation.evaluation_annotation": {"router": APIRouter()},
+            "management.api.evaluation.annotation": {"router": APIRouter()},
             "management.api.identity.cas": {"router": APIRouter()},
             "management.api.identity.gateway_identity": {"router": APIRouter()},
-            "management.api.memory.memory_config": {"router": APIRouter()},
-            "management.api.memory.memory_record": {"router": APIRouter()},
-            "management.api.memory.memory_long_term": {"router": APIRouter()},
-            "management.api.memory.memory_dreaming": {"router": APIRouter()},
-            "management.api.memory.memory_provider": {"router": APIRouter()},
+            "management.api.memory.config": {"router": APIRouter()},
+            "management.api.memory.record": {"router": APIRouter()},
+            "management.api.memory.long_term": {"router": APIRouter()},
+            "management.api.memory.dreaming": {"router": APIRouter()},
+            "management.api.memory.provider": {"router": APIRouter()},
             "management.api.tag.tag_management": {"router": APIRouter()},
             "management.api.knowledge_base.quota": {
                 "tenant_quota_router": APIRouter(),
@@ -216,19 +216,19 @@ class TestConfigAppRouterConfiguration:
         # The northbound capability gates import real conversation/automation
         # services; stub the gate package so the stubbed application module
         # does not pull the database layer.
-        gates_pkg = types.ModuleType("management.api.northbound_gates")
+        gates_pkg = types.ModuleType("management.api.northbound.gates")
         gates_pkg.__path__ = []
         gates_pkg.nb_capability_routers = lambda: ()
-        monkeypatch.setitem(sys.modules, "management.api.northbound_gates", gates_pkg)
+        monkeypatch.setitem(sys.modules, "management.api.northbound.gates", gates_pkg)
 
-        component = types.ModuleType("management.api.northbound_application")
+        component = types.ModuleType("management.api.northbound.application")
 
         @asynccontextmanager
         async def _northbound_lifespan(_app):
             yield
 
         component.northbound_lifespan = _northbound_lifespan
-        monkeypatch.setitem(sys.modules, "management.api.northbound_application", component)
+        monkeypatch.setitem(sys.modules, "management.api.northbound.application", component)
 
         const_module = types.ModuleType("contracts.constants.environment")
         const_module.AIDP_API_KEY = ""
@@ -273,7 +273,7 @@ class TestConfigAppRouterConfiguration:
         repository = types.ModuleType("management.db.model.repository")
         repository.fail_detecting_models_on_startup = MagicMock()
         monkeypatch.setitem(sys.modules, repository.__name__, repository)
-        migration = types.ModuleType("management.services.model.outlet_migration")
+        migration = types.ModuleType("management.services.model.outlet.migration")
         migration.migrate_legacy_outlets = MagicMock(return_value={"migrated": 2, "failed": 1})
         monkeypatch.setitem(sys.modules, migration.__name__, migration)
         concurrency_module.set_default_thread_manager = MagicMock()
@@ -301,16 +301,16 @@ class TestConfigAppRouterConfiguration:
         monkeypatch.setitem(sys.modules, "infrastructure.redis.run_state",
                             types.SimpleNamespace(runtime_state_service=runtime_state,
                                                   creator_runtime_state_service=MagicMock()))
-        component_path = Path(backend_dir) / "management/api/northbound_application.py"
-        component_spec = importlib.util.spec_from_file_location("management.api.northbound_application", component_path)
+        component_path = Path(backend_dir) / "management/api/northbound/application.py"
+        component_spec = importlib.util.spec_from_file_location("management.api.northbound.application", component_path)
         component = importlib.util.module_from_spec(component_spec)
         component_spec.loader.exec_module(component)
-        monkeypatch.setitem(sys.modules, "management.api.northbound_application", component)
+        monkeypatch.setitem(sys.modules, "management.api.northbound.application", component)
 
         recover_config_tasks = MagicMock()
         schedule_upload_cleanup = AsyncMock()
         startup_recovery_module = types.ModuleType(
-            "management.recovery"
+            "management.services.system.recovery"
         )
         startup_recovery_module.recover_config_tasks = recover_config_tasks
         startup_recovery_module.recover_northbound_tasks = MagicMock()
@@ -319,7 +319,7 @@ class TestConfigAppRouterConfiguration:
         )
         monkeypatch.setitem(
             sys.modules,
-            "management.recovery",
+            "management.services.system.recovery",
             startup_recovery_module,
         )
 
@@ -355,7 +355,7 @@ class TestConfigAppRouterConfiguration:
         ))
 
         shutdown_creators = AsyncMock()
-        monkeypatch.setitem(sys.modules, "management.services.conversation.creator_runtime", types.SimpleNamespace(
+        monkeypatch.setitem(sys.modules, "management.services.conversation.creator.runtime", types.SimpleNamespace(
             shutdown_creator_streams=shutdown_creators,
         ))
         renew_leases = MagicMock()
@@ -381,10 +381,10 @@ class TestConfigAppRouterConfiguration:
             finally:
                 ingestion_events.append("ingestion-stop")
 
-        monkeypatch.setitem(sys.modules, "management.services.file.cleanse_lifespan", types.SimpleNamespace(
+        monkeypatch.setitem(sys.modules, "management.services.file.cleanse.lifespan", types.SimpleNamespace(
             cleanse_lifespan=cleansing_lifespan,
         ))
-        monkeypatch.setitem(sys.modules, "management.services.knowledge_base.ingestion_dispatch", types.SimpleNamespace(
+        monkeypatch.setitem(sys.modules, "management.services.knowledge_base.ingestion.dispatch", types.SimpleNamespace(
             ingestion_lifespan=ingestion_lifespan,
         ))
 
@@ -396,11 +396,11 @@ class TestConfigAppRouterConfiguration:
             finally:
                 ingestion_events.append("summary-stop")
 
-        monkeypatch.setitem(sys.modules, "management.services.knowledge_base.summary_dispatch", types.SimpleNamespace(
+        monkeypatch.setitem(sys.modules, "management.services.knowledge_base.summary.dispatch", types.SimpleNamespace(
             summary_lifespan=summary_lifespan,
         ))
 
-        module_path = Path(backend_dir) / 'management' / 'api' / 'application.py'
+        module_path = Path(backend_dir) / 'management' / 'api' / 'system' / 'application.py'
         spec = importlib.util.spec_from_file_location("isolated_config_app", module_path)
         config_app = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(config_app)
@@ -412,7 +412,7 @@ class TestConfigAppRouterConfiguration:
         )
         assert api_key_router in config_app.app.included_routers
         assert router_modules["management.api.file.storage"]["router"] in config_app.app.included_routers
-        for router in router_modules["management.api.northbound"].values():
+        for router in router_modules["management.api.northbound.routes"].values():
             assert router in config_app.app.included_routers
         assert {route.path for route in api_key_router.routes} == {
             "/api-keys",

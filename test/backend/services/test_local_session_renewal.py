@@ -11,9 +11,9 @@ import jwt
 import pytest
 
 from contracts.errors.exceptions import TokenExpiredError, UnauthorizedError
-from gateway.identity.protocol import IdentityError
+from permission.identity.protocol import IdentityError
 from management.db.identity import local_session as session_db
-from management.services.permission.identity import authentication, gateway_lookup, local_session, session
+from management.services.identity import authentication, gateway_lookup, local_session, session
 
 
 USER_ID = "native-user"

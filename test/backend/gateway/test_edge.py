@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from gateway.application import create_gateway_app
-from gateway.routing import select_upstream, filtered_headers
+from gateway.proxy.routing import select_upstream, filtered_headers
 
 
 @pytest.mark.asyncio

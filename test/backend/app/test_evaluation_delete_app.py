@@ -42,7 +42,7 @@ _STUB_SYMBOLS = {
         "update_evaluation_set_case_impl",
     ),
     "management.db.evaluation.runs": ("update_annotation_schema_ids",),
-    "management.services.permission.identity.session": ("get_current_user_id", "get_current_user_info", "generate_internal_runtime_jwt"),
+    "management.services.identity.session": ("get_current_user_id", "get_current_user_info", "generate_internal_runtime_jwt"),
     "management.services.evaluation.spreadsheet": (
         "build_evaluation_set_excel_template_bytes", "parse_evaluation_cases_from_excel",
     ),
@@ -75,7 +75,7 @@ for _module_name, _symbols in _STUB_SYMBOLS.items():
 _PATCH_TARGETS = [
     "management.services.evaluation.runs.delete_agent_evaluation_run_impl",
     "management.services.evaluation.sets.delete_evaluation_set_impl",
-    "management.services.permission.identity.session.get_current_user_id",
+    "management.services.identity.session.get_current_user_id",
     "management.services.evaluation.runs.create_agent_evaluation_run_impl",
     "management.services.evaluation.reporting.report.generate_agent_evaluation_report_impl",
     "management.services.evaluation.runs.get_agent_evaluation_run_impl",
@@ -86,7 +86,7 @@ _PATCH_TARGETS = [
     "management.services.evaluation.sets.get_evaluation_set_impl",
     "management.services.evaluation.sets.list_evaluation_set_cases_impl",
     "management.services.evaluation.sets.list_evaluation_sets_impl",
-    "management.services.permission.identity.session.get_current_user_info",
+    "management.services.identity.session.get_current_user_info",
 ]
 
 
@@ -100,7 +100,7 @@ def _build_app():
 
     app.add_middleware(ExceptionHandlerMiddleware)
     from management.api.evaluation.agent_evaluation import router as eval_router
-    from management.api.evaluation.evaluation_set import router as set_router
+    from management.api.evaluation.set import router as set_router
 
     app.include_router(eval_router)
     app.include_router(set_router)
@@ -152,7 +152,7 @@ class TestEvaluationDeleteEndpoints(unittest.TestCase):
         # the ``*_impl`` symbols to the (already patched) mock objects.
         for mod in [
             "management.api.evaluation.agent_evaluation",
-            "management.api.evaluation.evaluation_set",
+            "management.api.evaluation.set",
         ]:
             sys.modules.pop(mod, None)
 

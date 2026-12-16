@@ -4,7 +4,7 @@
 import pytest
 
 from contracts.errors.exceptions import ForbiddenError
-from permissions.role_assignment import check_managed_target
+from permission.role_assignment import check_managed_target
 
 
 def _actor(**overrides):

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from management.services.agent import nl2agent_tools as tools
+from management.services.agent.nl2agent import tools as tools
 from backend.tools.mcp import nl2agent_resource_tools as resource_tools
 
 
@@ -27,7 +27,7 @@ async def test_discovery_rejects_invalid_short_search_query(mocker, search_query
 )
 async def test_resource_search_preserves_batch_boundary(mocker, search, count, expected):
     service = mocker.patch(
-        f"management.services.agent.nl2agent.{search.__name__}_impl",
+        f"management.services.agent.nl2agent.service.{search.__name__}_impl",
         return_value=tools.ResourceSearchOutput(candidates=[], uncovered_requirement_ids=[]),
     )
     resolve_agent = mocker.patch.object(tools, "_resolve_agent_context_id", return_value=42)

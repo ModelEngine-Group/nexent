@@ -129,7 +129,7 @@ async def _runtime_lifecycle(identity) -> None:
     assert_status(automations, 200)
     backend = repo_root() / "backend"
     runtime = (backend / "runtime/api/application.py").read_text(encoding="utf-8")
-    management = (backend / "management/api/application.py").read_text(encoding="utf-8")
+    management = (backend / "management/api/system/application.py").read_text(encoding="utf-8")
     assert "cleanup_orphaned_agent_workspaces()" in runtime
     assert "await agent_automation_scheduler.start()" in management
     assert "await agent_automation_scheduler.stop()" in management

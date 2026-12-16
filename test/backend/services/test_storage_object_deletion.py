@@ -35,7 +35,7 @@ def deletion(reader, mocker):  # noqa: F811
             'index_name': 'kb-one', 'bucket_name': 'owned', 'object_name': 'knowledge_base/one', 'raw_bytes': 10,
             'status': 'COMMITTED', 'version': 1, 'created_by': 'user-a', 'delete_flag': 'N'})
     mocker.patch.object(module.environment, 'MINIO_DEFAULT_BUCKET', 'owned')
-    mocker.patch('management.services.knowledge_base.source_reference.MINIO_DEFAULT_BUCKET', 'owned')
+    mocker.patch('management.services.knowledge_base.source.reference.MINIO_DEFAULT_BUCKET', 'owned')
     opened, events, closed = [], [], []
 
     @contextmanager
@@ -168,7 +168,7 @@ def test_current_upload_cleanup_does_not_scan_or_delete_other_keys(deletion):
 
 
 def test_release_invalidates_only_current_tenant_real_shared_cache(deletion):
-    from management.services.knowledge_base import usage_cache
+    from management.services.knowledge_base.usage import cache as usage_cache
 
     s = deletion
     usage_cache.invalidate_usage_cache()

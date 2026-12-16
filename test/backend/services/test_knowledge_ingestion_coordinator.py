@@ -12,10 +12,10 @@ import sqlalchemy as sa
 from contracts.agentos_knowledge import KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE, KnowledgeJobState
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from contracts.knowledge_cleanse import KnowledgeCleanseState
-from management.services.knowledge_base.ingestion_coordinator import (
+from management.services.knowledge_base.ingestion.coordinator import (
     IngestionCoordinator,
 )
-from management.services.knowledge_base.file_projection import public_file_state
+from management.services.knowledge_base.file.projection import public_file_state
 from nexent.core.concurrency import (
     LanePolicy,
     ThreadManager,
@@ -337,7 +337,7 @@ async def test_total_deadline_cancels_stalled_model_lookup_without_admission(set
 
 @pytest.mark.asyncio
 async def test_delete_during_child_submission_fences_result(setup):
-    from management.services.knowledge_base.ingestion_journal import IngestionPhaseChanged
+    from management.services.knowledge_base.ingestion.journal import IngestionPhaseChanged
 
     s = setup
     await s.coordinator.admit(s.value, s.actor, context=context())
@@ -381,7 +381,7 @@ async def test_two_coordinators_with_same_snapshot_only_submit_one_cleanse(setup
         second.advance(s.value.file_id, s.actor, context=context()),
         return_exceptions=True,
     )
-    from management.services.knowledge_base.ingestion_journal import (
+    from management.services.knowledge_base.ingestion.journal import (
         IngestionPhaseChanged,
     )
 
@@ -494,7 +494,7 @@ async def test_timeout_logs_one_safe_warning_without_duplicate_error(setup, capl
     logged = [
         record
         for record in caplog.records
-        if record.name.endswith("ingestion_coordinator")
+        if record.name == "management.services.knowledge_base.ingestion.coordinator"
     ]
     assert len(logged) == 1 and logged[0].levelname == "WARNING"
     assert "operation_id=safe-op" in logged[0].message

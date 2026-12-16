@@ -17,14 +17,14 @@ from contracts.roles import has_any_role, roles_from_record
 from infrastructure.rdb.client import get_db_session
 from management.db.agent.models import AgentInfo
 from management.db.identity.models import UserTenant
-from management.db.identity.role_permission import check_role_permission
+from management.db.permission.roles import check_role_permission
 from management.db.mcp.models import McpRecord
-from management.db.repository_reviews import REVIEW_MODELS, get_review, list_reviews
-from management.db.repository_transactions import (
+from management.db.repository.reviews import REVIEW_MODELS, get_review, list_reviews
+from management.db.repository.transactions import (
     lock_repository_source,
     repository_unit_of_work,
 )
-from management.db.resource_review_model import ResourceReview
+from management.db.repository.review_model import ResourceReview
 from management.db.skill.catalog import retire_inactive_skill_listings
 from management.db.skill.models import SkillInfo
 from management.services.repository.review_notifications import (
@@ -593,7 +593,7 @@ def get_legacy_repository_review(
     resource_type, repository_id, user_id, tenant_id, role
 ):
     """Resolve only a unique visible application for an old repository identity."""
-    from management.db.repository_reviews import scope_conditions
+    from management.db.repository.reviews import scope_conditions
 
     require_repository_access(role)
     with get_db_session() as session:
@@ -613,7 +613,7 @@ def get_legacy_repository_review(
 def attach_latest_reviews(items, resource_type, source_key, user_id, tenant_id):
     """Batch project application status separately from current repository state."""
     from management.db.identity.user_tenant import get_user_tenant_by_user_id
-    from management.db.repository_reviews import scope_conditions
+    from management.db.repository.reviews import scope_conditions
 
     source_ids = [
         int(item[source_key]) for item in items if item.get(source_key) is not None

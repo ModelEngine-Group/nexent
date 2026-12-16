@@ -166,7 +166,7 @@ async def _resolve_provider_document(
     normalized_provider = provider.strip().lower()
     if normalized_provider == LOCAL_DOCUMENT_PROVIDER:
 
-        from management.services.knowledge_base.file_listing import list_knowledge_files
+        from management.services.knowledge_base.file.listing import list_knowledge_files
 
         from infrastructure.agentos_identity import ServicePrincipal
 

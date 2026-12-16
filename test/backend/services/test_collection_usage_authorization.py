@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 from contracts.knowledge_collections import KnowledgeCollectionsAuthorization
-from management.services.knowledge_base.collection_metadata_authorization import (
+from management.services.knowledge_base.collection.metadata_authorization import (
     authorize_collection_metadata,
 )
-from management.services.knowledge_base.file_authorization import (
+from management.services.knowledge_base.file.authorization import (
     KnowledgeFileAuthorization,
 )
 from nexent.storage.errors import ScopeDenied

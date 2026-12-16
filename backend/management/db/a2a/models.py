@@ -18,7 +18,7 @@ from infrastructure.rdb.a2a_execution_records import A2AExternalAgent as A2AExte
 from infrastructure.rdb.a2a_execution_records import A2AExternalAgentRelation as A2AExternalAgentRelation
 from infrastructure.rdb.a2a_execution_records import A2AServerAgent as A2AServerAgent
 from infrastructure.rdb.a2a_task_records import A2AMessage as A2AMessage, A2ATask as A2ATask
-from management.db.base import SCHEMA, SimpleTableBase, TableBase, _PRIMARY_KEY_DOC
+from management.db.schema.base import SCHEMA, SimpleTableBase, TableBase, _PRIMARY_KEY_DOC
 
 
 class A2ANacosConfig(TableBase):

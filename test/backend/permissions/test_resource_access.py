@@ -4,13 +4,13 @@
 import pytest
 from fastapi import HTTPException, Request
 
-from permissions.models import CurrentUser
-from permissions.resource_access import resource_read_tenant
+from permission.models import CurrentUser
+from permission.resource_access import resource_read_tenant
 
 
 @pytest.fixture(autouse=True)
 def inventory_grant(mocker):
-    mocker.patch("permissions.resource_access.has_permission", side_effect=lambda roles, permission: "OPS" in roles)
+    mocker.patch("permission.resource_access.has_permission", side_effect=lambda roles, permission: "OPS" in roles)
 
 
 @pytest.mark.parametrize(
@@ -25,14 +25,14 @@ def inventory_grant(mocker):
     ],
 )
 def test_resource_reads_use_the_inventory_grant(mocker, roles, query, tenant):
-    mocker.patch("permissions.resource_access.get_current_user_context", return_value=("actor", "a", roles))
+    mocker.patch("permission.resource_access.get_current_user_context", return_value=("actor", "a", roles))
     request = Request({"type": "http", "headers": [(b"authorization", b"Bearer token")], "query_string": query})
     assert resource_read_tenant(request, shared=True) == tenant
 
 
 @pytest.mark.parametrize("query", [b"tenant_id=b", b"tenant_id=b&tenant_id=a"])
 def test_resource_inventory_rejects_foreign_tenant_targets(mocker, query):
-    mocker.patch("permissions.resource_access.get_current_user_context", return_value=("actor", "a", ("OPS",)))
+    mocker.patch("permission.resource_access.get_current_user_context", return_value=("actor", "a", ("OPS",)))
     request = Request({"type": "http", "headers": [(b"authorization", b"Bearer token")], "query_string": query})
     with pytest.raises(HTTPException) as error:
         resource_read_tenant(request)
@@ -40,6 +40,6 @@ def test_resource_inventory_rejects_foreign_tenant_targets(mocker, query):
 
 
 def test_resource_read_reuses_authenticated_user(mocker):
-    lookup = mocker.patch("permissions.resource_access.get_current_user_context")
+    lookup = mocker.patch("permission.resource_access.get_current_user_context")
     assert resource_read_tenant(None, user=CurrentUser("actor", "a", "OPS")) == "a"
     lookup.assert_not_called()

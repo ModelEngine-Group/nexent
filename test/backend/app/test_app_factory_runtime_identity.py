@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from web.server import app_factory
-from gateway.identity import downstream, internal_tokens, middleware
+from permission.identity import downstream, internal_tokens, middleware
 
 
 @pytest.mark.parametrize("monitoring_enabled", [False, True])

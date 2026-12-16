@@ -25,7 +25,7 @@ from management.api.knowledge_base.quota import (
     platform_quota_router,
     tenant_quota_router,
 )
-from management.services.knowledge_base.personal_capacity_access import (
+from management.services.knowledge_base.personal_capacity.access import (
     PersonalQuotaDenied,
 )
 
@@ -111,12 +111,12 @@ def mock_personal_auth():
         ):
             stack.enter_context(
                 patch(
-                    "management.services.permission.identity.session.get_current_user_context",
+                    "management.services.identity.session.get_current_user_context",
                     return_value=(user_id, tenant_id, role),
                 )
             )
             stack.enter_context(
-                patch("permissions.depends.has_permission", return_value=permission)
+                patch("permission.depends.has_permission", return_value=permission)
             )
 
         yield _set

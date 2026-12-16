@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 from management.services.agent.preparation import resources
-from management.services.knowledge_base import summary_metadata
-from management.services.knowledge_base.summary_metadata import run_summary_metadata
+from management.services.knowledge_base.summary import metadata as summary_metadata
+from management.services.knowledge_base.summary.metadata import run_summary_metadata
 from nexent.core.concurrency import (
     LanePolicy,
     ThreadManager,

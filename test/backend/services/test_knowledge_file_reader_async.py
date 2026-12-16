@@ -5,7 +5,7 @@ import asyncio
 from time import monotonic
 
 import pytest
-from management.services.knowledge_base import file_reader as module
+from management.services.knowledge_base.file import reader as module
 from nexent.storage.errors import Unavailable
 from nexent.storage.models import OperationContext
 
@@ -66,7 +66,7 @@ async def test_timeout_cancels_once_and_logs_no_document_path(monkeypatch, caplo
 async def test_public_list_service_propagates_timeout_before_querying_runtime(monkeypatch):
     from unittest.mock import AsyncMock, Mock
 
-    from management.services.knowledge_base import file_listing
+    from management.services.knowledge_base.file import listing as file_listing
     from nexent.storage.errors import DeadlineExceeded
 
     read = AsyncMock(side_effect=DeadlineExceeded())

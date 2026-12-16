@@ -12,7 +12,7 @@ from contracts.errors.exceptions import (
     RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError, ValidationError,
 )
 from infrastructure.agentos_identity import ServicePrincipal, verify_call
-from management.services.agent import runtime_client as proxy
+from management.services.agent.runtime import client as proxy
 
 
 @pytest.fixture

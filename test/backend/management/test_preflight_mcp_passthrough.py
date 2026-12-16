@@ -15,7 +15,7 @@ from infrastructure.mcp_execution import build_mcp_tool
 from management.db.agent import repository
 from infrastructure import mcp_snapshot_headers
 from management.services.agent.preparation import evaluation_snapshot, run
-from management.services.model import run_controls
+from management.services.model.run import controls as run_controls
 from runtime.agentos import prepared_evaluation, prepared_mcp
 from test.backend.app.test_agentos_prepared_evaluation import model_record
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog

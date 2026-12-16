@@ -8,10 +8,10 @@ from contracts.constants.environment import MAX_KNOWLEDGE_FILE_SIZE_BYTES
 from contracts.knowledge_ingestion import INGESTION_DATASET
 from fastapi import UploadFile
 from management.services.file.local_source_staging import LocalSourceStaging
-from management.services.knowledge_base.file_authorization import (
+from management.services.knowledge_base.file.authorization import (
     KnowledgeFileAuthorization,
 )
-from management.services.knowledge_base.ingestion_journal import IngestionJournal
+from management.services.knowledge_base.ingestion.journal import IngestionJournal
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, OutcomeUnknown, ScopeDenied
 from nexent.storage.models import FieldPatch, Revision, WriteOutcome

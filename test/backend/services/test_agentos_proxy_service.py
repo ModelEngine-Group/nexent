@@ -11,7 +11,7 @@ from contracts.agentos import AgentOperation, PreparedAgentCreatorRun, PreparedE
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.agentos_identity import ServicePrincipal, verify_call
-from management.services.agent import runtime_client as proxy
+from management.services.agent.runtime import client as proxy
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context
 
 
@@ -22,7 +22,7 @@ def agentos_key(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_prepared_northbound_turn(monkeypatch):
-    from management.services.agent import prepared_turn
+    from management.services.agent.prepared import turn as prepared_turn
 
     monkeypatch.setattr(prepared_turn, "find_pending_turn", AsyncMock(return_value=None))
 

@@ -30,13 +30,13 @@ def native_runtime():
         }.items():
             patch.setenv(name, value)
         from contracts.errors.exceptions import AppException
-        from management.services.permission.identity import session as helpers
+        from management.services.identity import session as helpers
         from management.api.identity import user_management as routes
         from infrastructure.system_configuration.runtime import load_system_configuration, stop_system_configuration
         from management.db import models
         from infrastructure.rdb.client import db_client
         from infrastructure.rdb.tenant_config_record import TenantConfig
-        from management.services.permission.identity import authentication as auth
+        from management.services.identity import authentication as auth
 
         tables = [
             models.UserAccount,

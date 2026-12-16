@@ -13,7 +13,7 @@ from smolagents import CodeAgent
 from smolagents.memory import TaskStep
 
 from infrastructure.agentos_identity import ServicePrincipal
-from management.services.agent.nl2agent_tools import (
+from management.services.agent.nl2agent.tools import (
     AgentDraftFields,
     DISCOVER_REQUIREMENTS_NAME,
     VERIFY_REQUIREMENTS_NAME,

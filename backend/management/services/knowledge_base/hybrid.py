@@ -15,9 +15,9 @@ from contracts.agentos_knowledge import (
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeUpstreamError
 from management.services.knowledge_base.common import KnowledgeBaseNeedsModelConfigError
-from management.services.knowledge_base.file_reader import KnowledgeFileReader
+from management.services.knowledge_base.file.reader import KnowledgeFileReader
 from management.services.knowledge_base.image_ticket import issue_image_url
-from management.services.knowledge_base.legacy_image import pin_legacy_image
+from management.services.knowledge_base.legacy.image import pin_legacy_image
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import (
     Conflict,

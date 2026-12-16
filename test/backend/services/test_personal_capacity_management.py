@@ -15,9 +15,7 @@ from test.backend.services.test_cleanse_jobs import context
 
 @pytest.fixture
 def management_capacity(mocker):
-    from management.services.knowledge_base import (
-        personal_capacity_management as module,
-    )
+    from management.services.knowledge_base.personal_capacity import management as module
 
     rows = [{'knowledge_id': key, 'tenant_id': 'resource', 'index_name': 'kb-'+str(key), 'knowledge_name': 'Name '+str(key),
         'created_by': user, 'knowledge_sources': 'datamate' if key==3 else 'elasticsearch', 'ingroup_permission': 'PRIVATE',
@@ -136,9 +134,7 @@ async def test_empty_tenant_has_no_runtime_request_or_display_query(management_c
 async def test_root_deadline_cancels_work_and_logs_once(management_capacity, mocker, caplog):
     import asyncio
 
-    from management.services.knowledge_base import (
-        personal_capacity_management as module,
-    )
+    from management.services.knowledge_base.personal_capacity import management as module
     from nexent.storage.errors import DeadlineExceeded
     from nexent.storage.models import OperationContext
 

@@ -9,11 +9,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 BACKEND = ROOT / "backend"
 CREATOR_MODULES = {
-    "nl2agent_configuration",
-    "nl2agent_knowledge_recommendations",
-    "nl2agent_prompt_service",
-    "nl2agent_resource_flow",
-    "nl2agent_state_service",
+    "nl2agent/configuration",
+    "nl2agent/knowledge_recommendations",
+    "nl2agent/prompt_service",
+    "nl2agent/resource_flow",
+    "nl2agent/state_service",
 }
 
 
@@ -29,7 +29,7 @@ def test_creator_services_are_owned_by_agent_management():
     assert (BACKEND / "runtime/api/application.py").is_file()
     assert (BACKEND / "gateway/application.py").is_file()
     assert not (BACKEND / "gateway/api").exists()
-    assert (BACKEND / "management/api/northbound.py").is_file()
+    assert (BACKEND / "management/api/northbound/routes.py").is_file()
     assert (BACKEND / "runtime/api/__init__.py").is_file()
 
 

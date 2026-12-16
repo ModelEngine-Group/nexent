@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 from contracts.errors.exceptions import ModelOutletValidationError, RunModelControlsError
-from management.services.model import run_controls
+from management.services.model.run import controls as run_controls
 
 
 def request(**changes):
@@ -82,7 +82,7 @@ def test_saved_preferences_inherit_agent_or_tenant_selection(monkeypatch, config
 @pytest.mark.parametrize("selected", [None, 42])
 def test_creator_selection_copies_model_and_preserves_other_roots(monkeypatch, selected):
     from management.services.agent.preparation import run
-    from management.services.model import run_bindings
+    from management.services.model.run import bindings as run_bindings
     record = {"model_id": 42}
     source = Mock()
     root = SimpleNamespace(cite_name="creator_root_model")

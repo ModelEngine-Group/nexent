@@ -15,8 +15,8 @@ from types import SimpleNamespace
 import pytest
 
 from gateway import launcher
-from gateway import access_log
-from gateway.configuration import GatewaySettings
+from gateway.utils import access_log
+from gateway.utils.configuration import GatewaySettings
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -83,7 +83,7 @@ import sys
 
 sys.path[:0] = sys.argv[1:3]
 from gateway import launcher
-from gateway.access_log import request_context, request_log_context
+from gateway.utils.access_log import request_context, request_log_context
 
 launcher.create_gateway_app = lambda **kwargs: object()
 

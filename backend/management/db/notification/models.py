@@ -13,7 +13,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 
 
-from management.db.base import SCHEMA, TableBase, _TENANT_ID_DOC
+from management.db.schema.base import SCHEMA, TableBase, _TENANT_ID_DOC
 
 
 class Notification(TableBase):

@@ -3,7 +3,7 @@
 
 from fastapi import HTTPException
 
-from permissions.operations import operations_scope
+from permission.operations import operations_scope
 
 
 def authorize_operations(user, permission="ops.configuration:read"):

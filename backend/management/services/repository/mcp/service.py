@@ -23,7 +23,7 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
 )
 from contracts.roles import has_any_role, roles_from_record
-from management.db.repository_transactions import repository_transaction
+from management.db.repository.transactions import repository_transaction
 from management.db.identity.group import query_group_ids_by_user
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.db.mcp import remote as remote_mcp_db
@@ -50,7 +50,7 @@ from management.services.notification.service import (
     create_repository_review_notification,
     deactivate_notifications,
 )
-from management.services.permission.identity.display import enrich_cas_usernames
+from management.services.identity.display import enrich_cas_usernames
 from management.utils.serialization import (
     convert_list_to_string,
     convert_string_to_list,
@@ -466,7 +466,7 @@ async def publish_community_mcp_service(
 
     Stores a frozen review application without creating a marketplace record.
     """
-    from management.db.repository_transactions import current_repository_session, lock_repository_source
+    from management.db.repository.transactions import current_repository_session, lock_repository_source
     lock_repository_source(current_repository_session(), "mcp", tenant_id, mcp_id)
     source_record = get_mcp_record_by_id_and_tenant(mcp_id=mcp_id, tenant_id=tenant_id)
     if not source_record:

@@ -12,7 +12,7 @@ sys.path[:0] = [str(root), str(root / "backend"), str(root / "sdk")]
 
 
 async def main():
-    from management.services.knowledge_base.ingestion_dispatch import (
+    from management.services.knowledge_base.ingestion.dispatch import (
         default_coordinator,
         ingestion_lifespan,
     )

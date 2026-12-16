@@ -25,7 +25,7 @@ from contracts.errors.exceptions import AgentNotFoundError, AgentRelationConflic
 from management.utils.managed_read import managed_read, run_management_read
 from contracts.errors.exceptions import ManagementReadBusyError
 from management.services.permission.asset_owner import apply_agent_detail_prompt_visibility
-from management.services.monitor.audit import AUDIT_DETAIL_LIST_LIMIT, record_security_event
+from management.services.monitoring.audit import AUDIT_DETAIL_LIST_LIMIT, record_security_event
 
 from management.services.agent.service import (
     get_agent_info_impl,
@@ -75,11 +75,11 @@ from management.services.agent.versions import (
     list_published_discovery_page,
     list_agent_monitoring_statuses,
 )
-from management.services.permission.identity.session import (
+from management.services.identity.session import (
     get_current_user_context, get_current_user_info, get_current_user_id, verify_internal_runtime_jwt,
 )
-from permissions.models import CurrentUser
-from permissions.resource_access import require_inventory_scope, resource_read_tenant
+from permission.models import CurrentUser
+from permission.resource_access import require_inventory_scope, resource_read_tenant
 
 agent_config_router = APIRouter(prefix="/agent")
 

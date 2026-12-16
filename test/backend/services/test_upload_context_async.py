@@ -12,7 +12,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 
 
 async def test_actual_actor_passed_to_managed_read_and_context_closed(mocker):
-    from management.services.file import upload_context as module
+    from management.services.file.upload import context as module
 
     actor, contexts = ServicePrincipal('reader', 'actual-tenant'), []
 
@@ -28,7 +28,7 @@ async def test_actual_actor_passed_to_managed_read_and_context_closed(mocker):
 
 
 async def test_metadata_timeout_cancels_pending_work_and_warns_once(mocker, caplog):
-    from management.services.file import upload_context as module
+    from management.services.file.upload import context as module
 
     contexts, closed = [], []
 
@@ -50,7 +50,7 @@ async def test_metadata_timeout_cancels_pending_work_and_warns_once(mocker, capl
 
 
 async def test_refusal_is_not_converted_to_generic_upload_or_retried(mocker):
-    from management.services.file import upload_context as module
+    from management.services.file.upload import context as module
 
     runner = mocker.patch.object(module, 'run_blocking', side_effect=ScopeDenied())
     with pytest.raises(ScopeDenied):

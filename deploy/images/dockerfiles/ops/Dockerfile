@@ -29,16 +29,14 @@ RUN --mount=type=cache,id=nexent-ops-apt-cache-${TARGETARCH},target=/var/cache/a
 
 COPY backend/contracts /opt/backend/contracts
 COPY backend/agentos /opt/backend/agentos
-COPY backend/gateway/identity /opt/backend/gateway/identity
 COPY backend/ops /opt/backend/ops
-COPY backend/permissions /opt/backend/permissions
+COPY backend/permission /opt/backend/permission
 COPY infrastructure/monitoring /opt/infrastructure/monitoring
 COPY infrastructure/system_configuration /opt/infrastructure/system_configuration
 COPY backend/__init__.py /opt/backend/
 COPY backend/ext_components/__init__.py /opt/backend/ext_components/
 COPY backend/ext_components/aidp/__init__.py /opt/backend/ext_components/aidp/
 COPY backend/ext_components/aidp/consts/aidp_exceptions.py /opt/backend/ext_components/aidp/consts/
-COPY backend/gateway/__init__.py /opt/backend/gateway/
 COPY web/__init__.py web/logging.py web/rotating_file_handler.py /opt/web/
 COPY web/server/__init__.py web/server/exception_handlers.py web/server/northbound.py web/server/request_context.py /opt/web/server/
 COPY infrastructure/redis /opt/infrastructure/redis
@@ -46,11 +44,14 @@ COPY backend/management/__init__.py /opt/backend/management/
 COPY backend/management/api/__init__.py /opt/backend/management/api/
 COPY backend/management/api/permission /opt/backend/management/api/permission
 COPY \
-    backend/management/db/__init__.py \
-    backend/management/db/base.py \
-    backend/management/db/repository_review_fields.py \
-    backend/management/db/resource_review_model.py \
-    /opt/backend/management/db/
+    backend/management/db/__init__.py /opt/backend/management/db/
+COPY backend/management/db/permission /opt/backend/management/db/permission
+COPY backend/management/db/schema /opt/backend/management/db/schema
+COPY \
+    backend/management/db/repository/__init__.py \
+    backend/management/db/repository/review_fields.py \
+    backend/management/db/repository/review_model.py \
+    /opt/backend/management/db/repository/
 COPY backend/management/db/agent/__init__.py backend/management/db/agent/models.py /opt/backend/management/db/agent/
 COPY \
     backend/management/db/automation/__init__.py \
@@ -78,7 +79,6 @@ COPY \
     backend/management/db/identity/local_session.py \
     backend/management/db/identity/membership.py \
     backend/management/db/identity/models.py \
-    backend/management/db/identity/role_permission.py \
     backend/management/db/identity/roles.py \
     backend/management/db/identity/token.py \
     backend/management/db/identity/user_tenant.py \
@@ -94,12 +94,12 @@ COPY \
     backend/management/services/permission/ops_access.py \
     /opt/backend/management/services/permission/
 COPY \
-    backend/management/services/permission/identity/__init__.py \
-    backend/management/services/permission/identity/credentials.py \
-    backend/management/services/permission/identity/northbound.py \
-    backend/management/services/permission/identity/session.py \
-    backend/management/services/permission/identity/signatures.py \
-    /opt/backend/management/services/permission/identity/
+    backend/management/services/identity/__init__.py \
+    backend/management/services/identity/credentials.py \
+    backend/management/services/identity/northbound.py \
+    backend/management/services/identity/session.py \
+    backend/management/services/identity/signatures.py \
+    /opt/backend/management/services/identity/
 COPY \
     backend/management/utils/__init__.py \
     backend/management/utils/account_passwords.py \

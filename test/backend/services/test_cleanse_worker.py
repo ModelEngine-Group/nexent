@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 from contracts.agentos_knowledge import FileCleanseLookup
-from management.services.file.cleanse_worker import (
+from management.services.file.cleanse.worker import (
     HANDLER,
     CleanseHandler,
     HandlerRegistry,

@@ -24,8 +24,8 @@ def test_api_only_batch_http_and_atomic_rollback(runtime, monkeypatch):
     from management.db.identity.token import create_token
     from management.db.identity.user_tenant import update_user_tenant_role
     from management.services.permission import api_keys
-    from management.api import northbound as routes
-    from management.services.permission.identity import northbound as northbound_auth
+    from management.api.northbound import routes as routes
+    from management.services.identity import northbound as northbound_auth
 
     client, auth, helpers, models = runtime
     client.app.include_router(routes.router)
@@ -83,7 +83,7 @@ def test_api_only_batch_http_and_atomic_rollback(runtime, monkeypatch):
 
 def test_native_http_identity_password_and_api_keys(runtime):
     client, auth, helpers, models = runtime
-    from management.services.permission.identity import northbound
+    from management.services.identity import northbound
     assert client.get("/api/user/service_health").status_code == 200
     data = register(client)
     token = data["session"]["access_token"]
@@ -148,7 +148,7 @@ def test_native_http_identity_password_and_api_keys(runtime):
 def test_native_http_rotates_once_and_replays_only_the_same_request(runtime, caplog):
     from contracts.constants import environment
     from sqlalchemy import text
-    from gateway.identity.protocol import IdentityError
+    from permission.identity.protocol import IdentityError
     from gateway.security.database_provider import DatabaseIdentityProvider
     from infrastructure.rdb.client import get_db_session
     from infrastructure.rdb.identity import IdentityRepository
@@ -396,7 +396,7 @@ def test_native_account_bootstrap_and_cas_provisioning(runtime):
     from contracts.errors.exceptions import AccountConflictError
     from management.db.identity.account import get_account_by_email
     from management.utils.account_passwords import verify_password
-    from management.services.permission.identity.cas import (
+    from management.services.identity.cas import (
         CasPrincipal,
         _resolve_project_user,
     )
@@ -436,7 +436,7 @@ def test_native_account_bootstrap_and_cas_provisioning(runtime):
 
 def test_native_http_revoke_disables_credentials_and_api_keys(runtime):
     client, auth, helpers, models = runtime
-    from management.services.permission.identity import northbound
+    from management.services.identity import northbound
     data = register(client)
     token = data["session"]["access_token"]
     issued_key = client.post("/api/user/tokens", headers=bearer(token))

@@ -2979,7 +2979,7 @@ async def test_import_agent_from_repository_defaults_skill_resolutions_to_none()
 def isolate_repository_transaction_boundary(monkeypatch):
     """Service UT isolates the DB owner; transaction behavior has dedicated tests."""
     from contextlib import nullcontext
-    import management.db.repository_transactions as transactions
+    import management.db.repository.transactions as transactions
 
     monkeypatch.setattr(transactions, "repository_unit_of_work", lambda: nullcontext())
     import management.services.repository.agent.publishing as publishing

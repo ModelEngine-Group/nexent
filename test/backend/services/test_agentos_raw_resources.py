@@ -13,9 +13,10 @@ from contracts.agentos import CompatibilityConversationRun, PreparedEphemeralRun
 from contracts.knowledge import ResolvedKnowledgeScope
 from contracts.tool import ToolParamsRequest
 from infrastructure.agentos_identity import ServicePrincipal
-from management.services.agent import runtime_client, workbench
+from management.services.agent.runtime import client as runtime_client
+from management.services.agent import workbench
 from management.services.agent.preparation import evaluation_snapshot
-from management.services.model import run_controls
+from management.services.model.run import controls as run_controls
 from .test_agentos_raw_preparation import ACTOR, preparation
 
 

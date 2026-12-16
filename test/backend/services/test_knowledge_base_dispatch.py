@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from management.services.knowledge_base import ingestion_dispatch as dispatch
+from management.services.knowledge_base.ingestion import dispatch as dispatch
 from nexent.storage.errors import InvalidInput, ScopeDenied
 from nexent.storage.models import Page
 

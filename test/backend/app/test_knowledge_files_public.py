@@ -7,7 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from management.api.knowledge_base import vectordatabase as ordinary
-from management.services.knowledge_base import file_listing
+from management.services.knowledge_base.file import listing as file_listing
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 
 from web.server.exception_handlers import register_exception_handlers
@@ -67,7 +67,7 @@ def test_public_errors_do_not_return_empty_success(public, error, status):
 
 
 async def test_northbound_service_preserves_actor_without_vdb(mocker):
-    from management.services.northbound import list_knowledge_files_for_northbound
+    from management.services.northbound.service import list_knowledge_files_for_northbound
 
     query = mocker.patch.object(
         file_listing, "list_knowledge_files", return_value={"files": [{"file": "one"}]}

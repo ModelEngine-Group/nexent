@@ -17,8 +17,8 @@ from management.services.permission.api_keys import (
     refresh_user_api_key,
     revoke_user_api_keys,
 )
-from management.services.monitor.audit import record_security_event
-from management.services.permission.identity.session import get_current_user_context
+from management.services.monitoring.audit import record_security_event
+from management.services.identity.session import get_current_user_context
 
 logger = logging.getLogger("api_key_app")
 router = APIRouter(prefix="/api-keys", tags=["api-keys"])

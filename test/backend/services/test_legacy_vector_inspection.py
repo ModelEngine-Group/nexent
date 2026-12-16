@@ -7,8 +7,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from management.services.knowledge_base.legacy_vectors import LegacyVectorInspector
-from management.services.knowledge_base.legacy_chunk_migration import LegacyChunkMigration
+from management.services.knowledge_base.legacy.vectors import LegacyVectorInspector
+from management.services.knowledge_base.legacy.chunk_migration import LegacyChunkMigration
 from contracts.agentos_knowledge import KnowledgeChunk
 from contracts.knowledge_chunk_mutation import ChunkMutationState, ChunkMutationTarget
 from contracts.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY

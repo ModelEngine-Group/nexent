@@ -68,17 +68,13 @@ async def test_creator_http_reconnect_ownership_and_retry(monkeypatch, kind):
     from contracts.agent import SystemAgentRef
     from contracts.agentos import PreparedAgentCreatorRun, PreparedSkillCreatorRun
     from management.api.agent import conversation_run
-    from management.api.agent import creator as agent_api
+    from management.api.agent.creator import routes as agent_api
     from management.api.skill import creation as skill_api
-    from management.services.conversation import (
-        creation_history,
-        creator_checkpoints,
-        creator_events,
-        creator_runtime,
-    )
-    from management.services.conversation import (
-        creator_execution as executor,
-    )
+    from management.services.conversation import creation_history
+    from management.services.conversation.creator import checkpoints as creator_checkpoints
+    from management.services.conversation.creator import events as creator_events
+    from management.services.conversation.creator import runtime as creator_runtime
+    from management.services.conversation.creator import execution as executor
 
     rows = []
     gate = asyncio.Event()

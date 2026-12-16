@@ -4,7 +4,7 @@
 from collections import Counter
 
 from contracts.constants import environment
-from permissions.dac import resolve_knowledge_permissions
+from permission.dac import resolve_knowledge_permissions
 
 from infrastructure.agent_knowledge_scope import resolve_aidp_access_snapshot
 from infrastructure.nl2agent_knowledge_ranking import aidp_knowledge_metadata

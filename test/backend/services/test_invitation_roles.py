@@ -13,7 +13,7 @@ from contracts.identity import (
     InvitationUpdateRequest,
     UserUpdateRequest,
 )
-from management.services.permission.identity import invitations as service
+from management.services.identity import invitations as service
 
 
 @pytest.fixture

@@ -5,7 +5,7 @@ from datetime import timedelta
 from unittest.mock import Mock
 
 import pytest
-from management.services.file.cleanse_lease import CleanseLeaseGuard
+from management.services.file.cleanse.lease import CleanseLeaseGuard
 from nexent.storage.errors import (
     InvalidInput,
     OperationCancelled,

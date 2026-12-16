@@ -23,7 +23,7 @@ from management.services.knowledge_base.chunks_authorization import (
 )
 from management.services.knowledge_base.document_append import append_documents
 from management.services.knowledge_base.document_images import pin_document_image
-from management.services.knowledge_base.file_reader import KnowledgeFileReader
+from management.services.knowledge_base.file.reader import KnowledgeFileReader
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput
 from nexent.storage.models import OperationContext

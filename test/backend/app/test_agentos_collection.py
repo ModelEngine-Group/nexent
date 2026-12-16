@@ -19,7 +19,7 @@ from contracts.knowledge_collections import (
 )
 from fastapi import FastAPI
 from management.api.knowledge_base import agentos_authorization
-from management.services.knowledge_base.collection_authorization import (
+from management.services.knowledge_base.collection.authorization import (
     authorize_collection,
 )
 from runtime.agentos.knowledge import create_knowledge_router

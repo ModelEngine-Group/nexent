@@ -261,15 +261,15 @@ oauth_providers_mock.WECHAT_PROVIDER = WECHAT_DEF
 sys.modules["management.utils.oauth_providers"] = oauth_providers_mock
 
 # Provider helpers do not execute account completion or tenant provisioning.
-sys.modules["management.services.permission.identity.authentication"] = MagicMock()
-sys.modules["management.services.permission.identity.groups"] = MagicMock()
-sys.modules["management.services.permission.identity.invitations"] = MagicMock()
+sys.modules["management.services.identity.authentication"] = MagicMock()
+sys.modules["management.services.identity.groups"] = MagicMock()
+sys.modules["management.services.identity.invitations"] = MagicMock()
 sys.modules["management.services.tool.configuration"] = MagicMock()
 
-import management.services.permission.identity.oauth as oauth_service_module
+import management.services.identity.oauth as oauth_service_module
 oauth_service_module.DEFAULT_TENANT_ID = "default-tenant-id"
-from management.services.permission.identity.session import parse_state, parse_pending_oauth_token
-from management.services.permission.identity.oauth import (
+from management.services.identity.session import parse_state, parse_pending_oauth_token
+from management.services.identity.oauth import (
     create_or_update_oauth_account,
     ensure_user_tenant_exists,
     exchange_code_for_provider_token,
@@ -710,7 +710,7 @@ class TestFindLocalAccountUserIdByEmail(unittest.TestCase):
 
     def test_lookup_uses_local_account_store(self):
         from unittest.mock import patch
-        with patch("management.services.permission.identity.oauth.get_account_by_email") as lookup:
+        with patch("management.services.identity.oauth.get_account_by_email") as lookup:
             lookup.return_value = {"user_id": "stable-user"}
             self.assertEqual(find_account_user_id_by_email("existing@example.com"), "stable-user")
             lookup.assert_called_once_with("existing@example.com")
@@ -767,7 +767,7 @@ class TestHTTPHelpers(unittest.TestCase):
         mock_cm.__enter__ = MagicMock(return_value=mock_response)
         mock_cm.__exit__ = MagicMock(return_value=False)
         with patch("urllib.request.urlopen", return_value=mock_cm):
-            import management.services.permission.identity.oauth as svc
+            import management.services.identity.oauth as svc
             result = svc._http_post_json("https://test.com/token", {"code": "abc"})
             self.assertEqual(result["access_token"], "test_token")
 
@@ -778,7 +778,7 @@ class TestHTTPHelpers(unittest.TestCase):
         mock_cm.__enter__ = MagicMock(return_value=mock_response)
         mock_cm.__exit__ = MagicMock(return_value=False)
         with patch("urllib.request.urlopen", return_value=mock_cm):
-            import management.services.permission.identity.oauth as svc
+            import management.services.identity.oauth as svc
             result = svc._http_get_json("https://test.com/user")
             self.assertEqual(result["id"], "12345")
 
@@ -789,7 +789,7 @@ class TestHTTPHelpers(unittest.TestCase):
         mock_cm.__enter__ = MagicMock(return_value=mock_response)
         mock_cm.__exit__ = MagicMock(return_value=False)
         with patch("urllib.request.urlopen", return_value=mock_cm) as mock_urlopen:
-            import management.services.permission.identity.oauth as svc
+            import management.services.identity.oauth as svc
             svc._http_post_json("https://test.com/token", {"code": "abc"}, headers={"X-Custom": "value"})
             self.assertTrue(mock_urlopen.called)
 
@@ -800,7 +800,7 @@ class TestHTTPHelpers(unittest.TestCase):
         mock_cm.__enter__ = MagicMock(return_value=mock_response)
         mock_cm.__exit__ = MagicMock(return_value=False)
         with patch("urllib.request.urlopen", return_value=mock_cm):
-            import management.services.permission.identity.oauth as svc
+            import management.services.identity.oauth as svc
             result = svc._http_get_json("https://test.com/user", headers={"Authorization": "Bearer token"})
             self.assertEqual(result["result"], "ok")
 

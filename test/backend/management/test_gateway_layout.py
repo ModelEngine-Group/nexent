@@ -16,7 +16,7 @@ BACKEND = Path(__file__).resolve().parents[3] / "backend"
 def test_gateway_routes_keep_all_original_paths_methods_and_handlers():
     expected = json.loads(Path(__file__).with_name("gateway_route_baseline.json").read_text(encoding="utf-8"))
     actual = []
-    for file in ("management/api/northbound.py", "management/api/northbound_application.py"):
+    for file in ("management/api/northbound/routes.py", "management/api/northbound/application.py"):
         tree = ast.parse((BACKEND / file).read_text(encoding="utf-8"))
         for node in tree.body:
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -37,19 +37,19 @@ def test_gateway_authentication_and_management_route_ownership():
         "__init__.py", "browser_session.py", "credentials.py", "management_client.py", "delegation.py",
         "database_provider.py",
     }
-    assert {p.name for p in (BACKEND / "gateway/identity").glob("*.py")} == {
+    assert {p.name for p in (BACKEND / "permission/identity").glob("*.py")} == {
         "__init__.py", "protocol.py", "policy.py", "token_codec.py", "service_tokens.py", "context.py",
         "downstream.py", "internal_tokens.py", "middleware.py",
     }
     assert not list((BACKEND / "gateway/downstream").glob("*.py"))
     assert not list((BACKEND / "management/security").glob("*.py"))
     assert not list((BACKEND / "gateway/api").glob("*.py"))
-    assert (BACKEND / "management/services/permission/identity/session.py").is_file()
-    assert (BACKEND / "management/services/permission/identity/northbound.py").is_file()
+    assert (BACKEND / "management/services/identity/session.py").is_file()
+    assert (BACKEND / "management/services/identity/northbound.py").is_file()
     assert not (BACKEND / "gateway/api/northbound").exists()
     assert not (BACKEND / "gateway/api/knowledge_base").exists()
-    assert (BACKEND / "management/api/northbound.py").is_file()
-    assembly = (BACKEND / "management/api/northbound_application.py").read_text(encoding="utf-8")
+    assert (BACKEND / "management/api/northbound/routes.py").is_file()
+    assembly = (BACKEND / "management/api/northbound/application.py").read_text(encoding="utf-8")
     assert assembly.count("northbound_app.include_router(") == 2
 
 

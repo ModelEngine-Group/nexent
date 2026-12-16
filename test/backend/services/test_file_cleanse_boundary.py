@@ -10,8 +10,8 @@ from unittest.mock import Mock
 import pytest
 from contracts.agentos_knowledge import CleanseArtifact, ObjectReference
 from contracts.knowledge_cleanse import KnowledgeCleanseRequest
-from management.services.file.cleanse import prepare_artifact
-from management.services.file.cleanse_executor import CleanseExecutor
+from management.services.file.cleanse.projection import prepare_artifact
+from management.services.file.cleanse.executor import CleanseExecutor
 from nexent.storage.models import ObjectRef, OperationContext, Revision
 
 from infrastructure.file_processing.conversion import convert_office_to_pdf

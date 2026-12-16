@@ -7,8 +7,8 @@ from pydantic import ValidationError
 
 from contracts.nl2agent_resources import RequirementDiscoveryInput, RequirementEdit, ResourceCardAction, VerificationCheck
 from infrastructure import nl2agent_resource_flow as shared_flow
-from management.services.agent import nl2agent_resource_flow as flow
-from management.services.agent.nl2agent_state_service import ResourceScope, ResourceStateError
+from management.services.agent.nl2agent import resource_flow as flow
+from management.services.agent.nl2agent.state_service import ResourceScope, ResourceStateError
 
 
 def resource(index, name, description):
@@ -112,7 +112,7 @@ def test_legacy_inflight_batches_remain_compatible():
 
 
 def test_coverage_and_binding_defaults_preserve_all_positive_candidates():
-    from management.services.agent.nl2agent_tools import ResourceCandidate
+    from management.services.agent.nl2agent.tools import ResourceCandidate
 
     catalog = [{**resource(index, name, "Search public web information"), "config": []}
                for index, name in enumerate(["exa_search", "linkup_search", "tavily_search", "deepseek_search"])]

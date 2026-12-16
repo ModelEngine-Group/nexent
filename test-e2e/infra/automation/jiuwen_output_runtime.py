@@ -18,7 +18,9 @@ async def persist_output(monkeypatch, info, output, *, metrics_run_id=None):
     from management.db.conversation.repository import (
         create_conversation, create_conversation_message, get_conversation_history,
     )
-    from management.services.agent import agentos_events, prepared_projection, runtime_client
+    from management.services.agent import agentos_events
+    from management.services.agent.prepared import projection as prepared_projection
+    from management.services.agent.runtime import client as runtime_client
     from management.services.agent.agentos_events import present_public_resume
 
     # Match the fixed Management deployment to the actual root runtime under test.

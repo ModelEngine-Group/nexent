@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from contracts.agentos_knowledge import CleanseArtifact, KnowledgeContentRequest
 from contracts.errors.exceptions import RuntimeUpstreamError
 from contracts.knowledge_cleanse import KnowledgeCleanseRequest
-from management.services.file.cleanse import cleanse_object
+from management.services.file.cleanse.projection import cleanse_object
 from nexent.storage.models import ObjectRef, Revision
 from nexent.storage.objects import read_verified_object
 from PIL import Image

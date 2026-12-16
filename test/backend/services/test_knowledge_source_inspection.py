@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import pytest
 import sqlalchemy as sa
 from contracts.knowledge_maintenance import INSPECTION_FILES, INSPECTION_LEDGER
-from management.services.knowledge_base.source_inspection import (
+from management.services.knowledge_base.source.inspection import (
     KnowledgeSourceInspector,
 )
 from nexent.storage.errors import Conflict, NotFound, ScopeDenied, Unavailable

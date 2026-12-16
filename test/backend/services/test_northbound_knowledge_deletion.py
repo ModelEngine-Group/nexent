@@ -5,9 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from management.services import northbound as module
-from management.services.knowledge_base import deletion
-from management.services.knowledge_base.deletion_selection import DocumentLedgerNotFound
+from management.services.northbound import service as module
+from management.services.knowledge_base.deletion import execute as deletion
+from management.services.knowledge_base.deletion.selection import DocumentLedgerNotFound
 from nexent.storage.errors import ScopeDenied
 
 from infrastructure.agentos_identity import ServicePrincipal

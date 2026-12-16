@@ -37,14 +37,14 @@ def lifecycle(monkeypatch):
     monkeypatch.setitem(sys.modules, "infrastructure.redis.run_state", SimpleNamespace(
         runtime_state_service=state, creator_runtime_state_service=creator_state,
     ))
-    monkeypatch.setitem(sys.modules, "management.api.northbound", SimpleNamespace(router=APIRouter(), a2a_router=APIRouter()))
+    monkeypatch.setitem(sys.modules, "management.api.northbound.routes", SimpleNamespace(router=APIRouter(), a2a_router=APIRouter()))
     monkeypatch.setitem(sys.modules, "web.server.app_factory", SimpleNamespace(create_app=lambda **kw: FastAPI()))
-    monkeypatch.setitem(sys.modules, "management.recovery", recovery)
-    monkeypatch.setitem(sys.modules, "management.services.file.source_recovery", recovery)
+    monkeypatch.setitem(sys.modules, "management.services.system.recovery", recovery)
+    monkeypatch.setitem(sys.modules, "management.services.file.source.recovery", recovery)
     config = SimpleNamespace(start_system_configuration=AsyncMock(),
                              stop_system_configuration=AsyncMock())
     monkeypatch.setitem(sys.modules, "infrastructure.system_configuration.runtime", config)
-    path = Path(__file__).resolve().parents[3] / "backend/management/api/northbound_application.py"
+    path = Path(__file__).resolve().parents[3] / "backend/management/api/northbound/application.py"
     spec = importlib.util.spec_from_file_location("isolated_management_northbound", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -77,13 +77,13 @@ async def test_management_owns_recovery_and_releases_cleanup_tasks(lifecycle):
         refresh, recover = manager.run.await_args_list
         assert refresh.args[0] == "control-io"
         assert refresh.args[1].task_name == "system-configuration-refresh"
-        assert recover.args[1].owner == "management.api.northbound_application"
+        assert recover.args[1].owner == "management.api.northbound.application"
         state.set_thread_manager.assert_called_once_with(manager)
         module.creator_runtime_state_service.set_thread_manager.assert_called_once_with(manager)
         recovery.recover_northbound_tasks.assert_called_once_with()
         assert [call.args[0] for call in recovery.schedule_interrupted_upload_cleanup.await_args_list] == [
             "nexent-config", "nexent-northbound"]
-        assert manager.run.await_args.args[1].owner == "management.api.northbound_application"
+        assert manager.run.await_args.args[1].owner == "management.api.northbound.application"
     assert [call.args[0] for call in recovery.schedule_source_reconciliation.await_args_list] == [
         "nexent-config", "nexent-northbound"]
     assert len(tasks) == 4 and all(task.cancelled() for task in tasks)
@@ -127,8 +127,8 @@ async def test_startup_or_request_failure_always_closes_management_manager(lifec
 
 def test_business_implementations_have_one_management_owner():
     backend = Path(__file__).resolve().parents[3] / "backend"
-    assert (backend / "management/api/northbound.py").is_file()
-    assert (backend / "management/services/northbound.py").is_file()
+    assert (backend / "management/api/northbound/routes.py").is_file()
+    assert (backend / "management/services/northbound/service.py").is_file()
     assert not (backend / "gateway/api/northbound.py").exists()
     assert not (backend / "services/northbound_service.py").exists()
     tree = ast.parse((backend / "gateway/application.py").read_text(encoding="utf-8"))

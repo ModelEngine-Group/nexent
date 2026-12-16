@@ -146,7 +146,7 @@ async def _run_agent_to_final_answer(
     conversation_id: int | None = None,
 ) -> tuple[str, list[dict]]:
     """Run agent once; return (final_answer_text, [all_observer_events])."""
-    from management.services.agent.runtime_client import forward_evaluation_case
+    from management.services.agent.runtime.client import forward_evaluation_case
 
     result = await forward_evaluation_case(
         EvaluationAgentRun(

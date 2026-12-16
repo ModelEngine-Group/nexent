@@ -6,7 +6,7 @@ from contracts.errors.exceptions import PlatformQuotaConflictError
 
 
 def test_tenant_below_usage_preserves_complete_error():
-    from management.services.knowledge_base.quota_allocation_rules import (
+    from management.services.knowledge_base.quota.allocation_rules import (
         validate_tenant_allocation,
     )
 
@@ -19,7 +19,7 @@ def test_tenant_below_usage_preserves_complete_error():
 
 
 def test_current_limit_is_replaced_and_capacity_conflict_preserves_details():
-    from management.services.knowledge_base.quota_allocation_rules import (
+    from management.services.knowledge_base.quota.allocation_rules import (
         validate_tenant_allocation,
     )
 
@@ -37,7 +37,7 @@ def test_current_limit_is_replaced_and_capacity_conflict_preserves_details():
 
 @pytest.mark.parametrize('current', [None, 0])
 def test_unlimited_platform_and_exact_usage_boundary(current):
-    from management.services.knowledge_base.quota_allocation_rules import (
+    from management.services.knowledge_base.quota.allocation_rules import (
         validate_tenant_allocation,
     )
 
@@ -46,7 +46,7 @@ def test_unlimited_platform_and_exact_usage_boundary(current):
 
 
 def test_platform_capacity_preserves_conflict_details_and_boundary():
-    from management.services.knowledge_base.quota_allocation_rules import (
+    from management.services.knowledge_base.quota.allocation_rules import (
         validate_platform_capacity,
     )
 

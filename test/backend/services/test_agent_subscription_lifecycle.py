@@ -15,7 +15,7 @@ from starlette.requests import ClientDisconnect
 from contracts.agent import AgentRequest
 from contracts.agentos import AgentResume, AgentStop
 from infrastructure.rdb.agent_execution import ActiveExecutionError, RunIdentity
-from management.services.agent import prepared_turn
+from management.services.agent.prepared import turn as prepared_turn
 from nexent.monitor import AgentRunMetadata
 from runtime.agentos import ephemeral, prepared_run, resume
 from ..app.test_agentos_prepared_run import ACTOR, RUN_ID, payload, runtime

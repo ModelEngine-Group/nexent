@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from management.api.configuration import resource_denylist as tenant_api
 from management.services.configuration.resource_denylist import DenylistConflict
 from ops.api import system_configurations as global_api
-from permissions.models import CurrentUser
+from permission.models import CurrentUser
 
 
 @pytest.fixture(params=["tenant", "global"])

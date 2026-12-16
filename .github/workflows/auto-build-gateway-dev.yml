@@ -13,6 +13,7 @@ on:
     branches: [develop, 'release/**', 'hotfix/**']
     paths:
       - 'backend/gateway/**'
+      - 'backend/permission/**'
       - 'backend/__init__.py'
       - 'infrastructure/__init__.py'
       - 'infrastructure/rdb/__init__.py'
@@ -26,6 +27,7 @@ on:
     branches: [develop, 'release/**', 'hotfix/**']
     paths:
       - 'backend/gateway/**'
+      - 'backend/permission/**'
       - 'backend/__init__.py'
       - 'infrastructure/__init__.py'
       - 'infrastructure/rdb/__init__.py'

@@ -23,7 +23,7 @@ from management.services.knowledge_base.common import (
     get_vector_db_core,
     logger,
 )
-from management.services.knowledge_base.deletion import (
+from management.services.knowledge_base.deletion.execute import (
     KnowledgeBaseDocumentDeletionService,
 )
 from nexent.vector_database.base import VectorDatabaseCore

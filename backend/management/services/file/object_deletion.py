@@ -11,11 +11,11 @@ from contracts.constants import environment
 from contracts.constants.constants import ASSET_OWNER_ATTACHMENTS_PREFIX
 from contracts.knowledge import StorageObjectReference
 from management.services.file.access import check_file_access
-from management.services.knowledge_base.file_reader import KnowledgeFileReader
-from management.services.knowledge_base.source_reference import (
+from management.services.knowledge_base.file.reader import KnowledgeFileReader
+from management.services.knowledge_base.source.reference import (
     resolve_storage_reference,
 )
-from management.services.knowledge_base.usage_cache import invalidate_usage_cache
+from management.services.knowledge_base.usage.cache import invalidate_usage_cache
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import (
     Conflict,

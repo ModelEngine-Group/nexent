@@ -49,7 +49,7 @@ class NorthboundContext:
     token_id: int = 0
 
 # Stub the Northbound service operations used by the router.
-northbound_service_module = types.ModuleType("management.services.northbound")
+northbound_service_module = types.ModuleType("management.services.northbound.service")
 northbound_service_module.NorthboundContext = NorthboundContext
 northbound_service_module.search_hybrid_for_northbound = AsyncMock()
 northbound_service_module.get_conversation_history = MagicMock()
@@ -71,16 +71,16 @@ northbound_service_module.delete_knowledge_base_for_northbound = AsyncMock()
 northbound_service_module.list_knowledge_files_for_northbound = AsyncMock()
 northbound_service_module.list_knowledge_indices_for_northbound = AsyncMock()
 northbound_service_module.delete_knowledge_document_for_northbound = AsyncMock()
-sys.modules['management.services.northbound'] = northbound_service_module
+sys.modules['management.services.northbound.service'] = northbound_service_module
 
-# management.services.agent.a2a.service - stub with a2a_server_service object and exceptions
-a2a_service_module = types.ModuleType("management.services.agent.a2a.service")
+# management.services.a2a.service - stub with a2a_server_service object and exceptions
+a2a_service_module = types.ModuleType("management.services.a2a.service")
 a2a_service_module.EndpointNotFoundError = type("EndpointNotFoundError", (Exception,), {})
 a2a_service_module.AgentNotEnabledError = type("AgentNotEnabledError", (Exception,), {})
 a2a_service_module.TaskNotFoundError = type("TaskNotFoundError", (Exception,), {})
 a2a_service_module.UnsupportedOperationError = type("UnsupportedOperationError", (Exception,), {})
 a2a_service_module.A2AServerServiceError = type("A2AServerServiceError", (Exception,), {})
-sys.modules['management.services.agent.a2a.service'] = a2a_service_module
+sys.modules['management.services.a2a.service'] = a2a_service_module
 
 # Create a proper mock service instance with all methods
 a2a_server_service_mock = MagicMock()
@@ -255,14 +255,14 @@ sys.modules["infrastructure.redis.run_state"] = runtime_state_module
 # ---------------------------------------------------------------------------
 # BLOCK 3: Mock remaining dependencies referenced by northbound_app
 # ---------------------------------------------------------------------------
-# Mock management.api.northbound - provides the _get_northbound_context helper
+# Mock management.api.northbound.routes - provides the _get_northbound_context helper
 northbound_app_router = APIRouter()
 
 @northbound_app_router.get("/dummy")
 async def _dummy_route():
     return {"msg": "ok"}
 
-northbound_app_module = types.ModuleType("management.api.northbound")
+northbound_app_module = types.ModuleType("management.api.northbound.routes")
 northbound_app_module.router = northbound_app_router
 
 # _get_northbound_context helper used by a2a endpoints
@@ -277,7 +277,7 @@ async def _get_northbound_context_fake(request):
     )
 
 northbound_app_module._get_northbound_context = _get_northbound_context_fake
-sys.modules['management.services.permission.identity.northbound'] = northbound_app_module
+sys.modules['management.services.identity.northbound'] = northbound_app_module
 northbound_app_module.get_northbound_context = _get_northbound_context_fake
 
 # Mock management.api.file.file_management - used by northbound_knowledge_app
@@ -356,17 +356,17 @@ database_a2a_module.PROTOCOL_HTTP_JSON = "http+json"
 database_a2a_module.PROTOCOL_JSONRPC = "jsonrpc"
 sys.modules['management.db.a2a.repository'] = database_a2a_module
 
-# Mock management.services.permission.identity.session (referenced by northbound_app._get_northbound_context)
-auth_utils_module = types.ModuleType("management.services.permission.identity.session")
+# Mock management.services.identity.session (referenced by northbound_app._get_northbound_context)
+auth_utils_module = types.ModuleType("management.services.identity.session")
 auth_utils_module.validate_bearer_token = MagicMock(return_value=(True, {"user_id": "test", "tenant_id": "test"}))
 auth_utils_module.generate_session_jwt = MagicMock(return_value="jwt-token")
 auth_utils_module.get_current_user_id = MagicMock(return_value=("test", "test"))
-sys.modules['management.services.permission.identity.session'] = auth_utils_module
+sys.modules['management.services.identity.session'] = auth_utils_module
 
-# Mock management.services.knowledge_base.ingestion to avoid database/storage imports
-file_management_utils_module = types.ModuleType("management.services.knowledge_base.ingestion")
+# Mock management.services.knowledge_base.ingestion.admission to avoid database/storage imports
+file_management_utils_module = types.ModuleType("management.services.knowledge_base.ingestion.admission")
 file_management_utils_module.trigger_data_process = AsyncMock(return_value=[])
-sys.modules["management.services.knowledge_base.ingestion"] = file_management_utils_module
+sys.modules["management.services.knowledge_base.ingestion.admission"] = file_management_utils_module
 
 # ---------------------------------------------------------------------------
 # Helper to build async iterators without passing keyword args through mock
@@ -383,13 +383,13 @@ async def _async_iter(items):
 # Other business handlers share the router but are outside this test boundary.
 sys.modules["management.db.identity.user_tenant"] = MagicMock()
 sys.modules["management.services.permission.api_keys"] = MagicMock()
-sys.modules["management.services.monitor.audit"] = MagicMock()
+sys.modules["management.services.monitoring.audit"] = MagicMock()
 auth_utils_module.get_user_language = lambda request: "en"
 sys.modules["infrastructure.redis.legacy_task_state"] = MagicMock()
 
 from contracts.a2a import GatewayA2AServerSettings as A2AServerSettings
-from management.api import northbound_application as northbound_base_app_module
-from management.api.northbound_application import northbound_app as app
+from management.api.northbound import application as northbound_base_app_module
+from management.api.northbound.application import northbound_app as app
 
 
 class TestNorthboundBaseApp(unittest.TestCase):
@@ -402,7 +402,7 @@ class TestNorthboundBaseApp(unittest.TestCase):
         recover_northbound_tasks = MagicMock()
         schedule_upload_cleanup = AsyncMock()
         startup_recovery_module = types.ModuleType(
-            "management.recovery"
+            "management.services.system.recovery"
         )
         startup_recovery_module.recover_northbound_tasks = recover_northbound_tasks
         startup_recovery_module.schedule_interrupted_upload_cleanup = (
@@ -411,7 +411,7 @@ class TestNorthboundBaseApp(unittest.TestCase):
 
         with patch.dict(
             sys.modules,
-            {"management.recovery": startup_recovery_module},
+            {"management.services.system.recovery": startup_recovery_module},
         ):
             asyncio.run(
                 northbound_base_app_module.recover_northbound_tasks_on_startup()

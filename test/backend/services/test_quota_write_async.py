@@ -12,7 +12,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 
 
 async def test_managed_write_receives_actual_actor_and_closes_context(mocker):
-    from management.services.knowledge_base import quota_write as module
+    from management.services.knowledge_base.quota import write as module
 
     actor, contexts = ServicePrincipal('su', 'actual'), []
 
@@ -28,7 +28,7 @@ async def test_managed_write_receives_actual_actor_and_closes_context(mocker):
 
 
 async def test_deadline_cancels_and_warns_once(mocker, caplog):
-    from management.services.knowledge_base import quota_write as module
+    from management.services.knowledge_base.quota import write as module
 
     contexts, closed = [], []
 

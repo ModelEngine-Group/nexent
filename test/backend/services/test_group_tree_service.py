@@ -27,14 +27,14 @@ patch('infrastructure.object_storage.client.MinioClient',
       return_value=minio_client_mock).start()
 
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, UnauthorizedError, ValidationError
-from management.services.permission.identity.group_tree import (
+from management.services.identity.group_tree import (
     MAX_GROUP_LEVEL,
     is_descendant,
     path_ids,
     path_level,
     subtree_max_depth,
 )
-from management.services.permission.identity.groups import (
+from management.services.identity.groups import (
     create_group,
     delete_group,
     get_group_tree,
@@ -42,7 +42,7 @@ from management.services.permission.identity.groups import (
     update_group,
 )
 
-SERVICE = 'management.services.permission.identity.groups'
+SERVICE = 'management.services.identity.groups'
 
 
 @pytest.fixture

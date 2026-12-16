@@ -34,9 +34,9 @@ from ops.monitoring.runtime import MONITORING_KINDS
 from ops.monitoring.search import DAILY, FACTS, filters, install_templates, partition
 from ops.monitoring.service import Monitoring
 from ops.monitoring.store import ControlStore
-from management.services.permission.identity.session import authenticate
-from permissions import rbac
-from permissions.models import CurrentUser
+from management.services.identity.session import authenticate
+from permission import rbac
+from permission.models import CurrentUser
 
 
 pytestmark = [pytest.mark.case_id("OPS-MCP-TOOL-MONITORING-D3-001"), pytest.mark.stage("D3")]

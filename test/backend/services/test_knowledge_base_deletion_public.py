@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock
 import pytest
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from management.services.knowledge_base import base_deletion_public as projection
-from management.services.knowledge_base import deletion as module
+from management.services.knowledge_base.base_deletion import public as projection
+from management.services.knowledge_base.deletion import execute as module
 from nexent.storage.errors import Conflict, ScopeDenied
 
 

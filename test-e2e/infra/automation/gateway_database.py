@@ -14,7 +14,7 @@ from sqlalchemy.engine import make_url
 
 @contextmanager
 def isolated_identity_database(admin_dsn):
-    from management.db.base import TableBase
+    from management.db.schema.base import TableBase
     from management.db.identity.models import UserAccount, UserTenant, UserTokenInfo, UserCasSession
 
     url = make_url(admin_dsn)

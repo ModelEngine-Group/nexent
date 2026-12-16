@@ -26,14 +26,14 @@ from infrastructure.rdb.automation_agent_identity import bound_agent_deleted as 
 from management.db.automation import repository as agent_automation_db
 from management.db.conversation.repository import get_conversation, get_prepared_projection_receipt
 from management.services.agent.preparation.evaluation_snapshot import prepare_conversation_snapshot
-from management.services.agent.prepared_projection import ProjectedRun, acknowledge_projection, resume_assistant_projection
-from management.services.agent.runtime_client import (
+from management.services.agent.prepared.projection import ProjectedRun, acknowledge_projection, resume_assistant_projection
+from management.services.agent.runtime.client import (
     _agentos_client, forward_active_run, forward_scoped_stop, forward_tracked_background,
 )
 from management.services.agent.workbench import prepare_portable_workbench
 from management.services.automation.capabilities import validate_bindings_available
 from management.services.automation.conversation import automation_conversation_adapter
-from management.services.model.run_controls import validate_selected_model
+from management.services.model.run.controls import validate_selected_model
 from nexent.core.concurrency import run_blocking
 
 

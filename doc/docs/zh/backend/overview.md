@@ -19,18 +19,26 @@ backend/
 ├── contracts/
 ├── ext_components/
 ├── gateway/
+│   ├── exposure/
+│   ├── proxy/
+│   ├── security/
+│   └── utils/
 ├── management/
 │   ├── api/
+│   ├── cli/
+│   ├── clients/
 │   ├── db/
+│   ├── maintenance/
 │   └── services/
-│       ├── agent/          # NL2Agent
+│       ├── agent/nl2agent/
 │       ├── evaluation/
 │       ├── model/          # configs/model_catalog.json, migrate_model_outlets.py
 │       └── ...
 ├── mcp/
 ├── agentos/
 ├── ops/
-├── permissions/
+├── permission/
+│   └── identity/
 ├── plugins/memory/
 ├── runtime/
 └── tools/
@@ -49,6 +57,8 @@ web/
 ├── rotating_file_handler.py
 └── server/
 ```
+
+Management 的 `api/`、`services/` 和 `db/` 按业务域对应。开发时钟仅提供 API，北向接口复用各业务库。表结构基类和模型注册只放在数据库层。
 
 ## 架构职责
 

@@ -32,7 +32,7 @@ from management.services.notification.service import (
     create_repository_review_notification,
     deactivate_notifications,
 )
-from management.services.permission.identity.display import (
+from management.services.identity.display import (
     enrich_repository_identities,
     repository_identity_fields,
 )

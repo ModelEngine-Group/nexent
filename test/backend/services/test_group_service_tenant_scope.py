@@ -27,7 +27,7 @@ patch('infrastructure.object_storage.client.MinioClient',
       return_value=minio_client_mock).start()
 
 from contracts.errors.exceptions import NotFoundException, ValidationError  # noqa: E402
-from management.services.permission.identity.groups import (  # noqa: E402
+from management.services.identity.groups import (  # noqa: E402
     batch_delete_groups,
     batch_move_groups,
     create_group,
@@ -36,7 +36,7 @@ from management.services.permission.identity.groups import (  # noqa: E402
     update_group,
 )
 
-SERVICE = "management.services.permission.identity.groups"
+SERVICE = "management.services.identity.groups"
 TENANT = "tenant-a"
 FOREIGN_TENANT = "tenant-b"
 

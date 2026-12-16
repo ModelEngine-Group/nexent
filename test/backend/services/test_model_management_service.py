@@ -335,9 +335,9 @@ utils_name_mod.split_repo_name = _split_repo_name
 utils_name_mod.sort_models_by_id = _sort_models_by_id
 sys.modules["management.services.model.names"] = utils_name_mod
 
-# Stub management.services.file.upload so file_management_service can be imported
+# Stub management.services.file.upload.utils so file_management_service can be imported
 # by other tests in the same pytest process without pulling auth/database deps.
-utils_file_mgmt_mod = types.ModuleType("management.services.file.upload")
+utils_file_mgmt_mod = types.ModuleType("management.services.file.upload.utils")
 
 
 async def _save_upload_file(*args, **kwargs):
@@ -345,7 +345,7 @@ async def _save_upload_file(*args, **kwargs):
 
 
 utils_file_mgmt_mod.save_upload_file = _save_upload_file
-sys.modules["management.services.file.upload"] = utils_file_mgmt_mod
+sys.modules["management.services.file.upload.utils"] = utils_file_mgmt_mod
 
 # Stub management.db.model.repository to avoid importing heavy DB client
 database_mod = types.ModuleType("database")
@@ -492,8 +492,8 @@ async def _clear_model_memories(**kwargs):
 nexent_memory_mod.clear_model_memories = _clear_model_memories
 sys.modules["nexent.memory.memory_service"] = nexent_memory_mod
 
-# Stub management.services.permission.identity.tenants required by list_models_for_admin BEFORE any imports
-services_tenant_mod = types.ModuleType("management.services.permission.identity.tenants")
+# Stub management.services.identity.tenants required by list_models_for_admin BEFORE any imports
+services_tenant_mod = types.ModuleType("management.services.identity.tenants")
 
 
 def _get_tenant_info(tenant_id):
@@ -505,7 +505,7 @@ def _get_tenant_info(tenant_id):
 
 
 services_tenant_mod.get_tenant_info = _get_tenant_info
-sys.modules["management.services.permission.identity.tenants"] = services_tenant_mod
+sys.modules["management.services.identity.tenants"] = services_tenant_mod
 
 
 def _add_repo_to_name(model_repo, model_name):

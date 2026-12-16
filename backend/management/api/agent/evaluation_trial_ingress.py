@@ -7,7 +7,7 @@ from contracts.agentos import MAX_REQUEST_BYTES, EvaluationAgentRun, ManagementO
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.evaluation_trial import EvaluationTrialPreparation, EvaluationTrialScore, PreparedEvaluationTrial
-from management.api.agentos_request import read_agentos_callback
+from management.api.system.agentos_request import read_agentos_callback
 from management.services.agent.preparation.evaluation_snapshot import prepare_evaluation_snapshot
 from management.services.evaluation.runs import load_trial_evaluators, run_evaluation_trial_in_worker
 from nexent.core.concurrency import run_blocking

@@ -126,7 +126,7 @@ def test_accepted_base_deletion_returns_202_and_status_is_read_only(public, mock
 
 
 def test_file_snapshot_conflict_surfaces_as_a_read_conflict(public, mocker):
-    mocker.patch('management.services.knowledge_base.file_listing.list_knowledge_files', side_effect=Conflict())
+    mocker.patch('management.services.knowledge_base.file.listing.list_knowledge_files', side_effect=Conflict())
     response = public.client.get('/indices/kb/files')
     assert response.status_code == 409
     assert response.json()['message'] == 'Document list changed while loading. Refresh and try again.'

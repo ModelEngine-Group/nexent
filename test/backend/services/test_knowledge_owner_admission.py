@@ -10,7 +10,7 @@ import pytest
 from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
 from contracts.knowledge_admission import UPLOAD_ADMISSION_DATASET as FILES
 from contracts.knowledge_admission import KnowledgeOwnerCleanup
-from management.services.knowledge_base import base_deletion as module
+from management.services.knowledge_base.base_deletion import execute as module
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import FieldPatch
 
@@ -119,7 +119,7 @@ def test_same_actual_owner_can_upgrade_own_parent_with_fresh_deprovision_authori
 
 
 def test_prepare_entry_persists_authority_without_any_runtime_submission(owned, monkeypatch):
-    from management.services.knowledge_base.base_deletion_coordinator import (
+    from management.services.knowledge_base.base_deletion.coordinator import (
         KnowledgeBaseDeletionCoordinator,
     )
 
@@ -135,7 +135,7 @@ def test_prepare_entry_persists_authority_without_any_runtime_submission(owned, 
         kwargs.pop('owner')
         return await asyncio.to_thread(fn, *args, **kwargs)
 
-    monkeypatch.setattr('management.services.knowledge_base.base_deletion_coordinator.run_blocking', blocking)
+    monkeypatch.setattr('management.services.knowledge_base.base_deletion.coordinator.run_blocking', blocking)
     client = SimpleNamespace(delete_knowledge_base=AsyncMock(), inspect_knowledge_base_deletion=AsyncMock())
     coordinator = KnowledgeBaseDeletionCoordinator(None, client, ports=ports)
     row = asyncio.run(coordinator.admit_owner_cleanup('kb-one', 'owner', s.actor))

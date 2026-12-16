@@ -10,7 +10,7 @@ import psutil
 import sqlalchemy as sa
 from contracts.constants import environment
 from fastapi import FastAPI
-from management.services.file.cleanse_lifespan import cleanse_lifespan
+from management.services.file.cleanse.lifespan import cleanse_lifespan
 
 from web.server.health import install_health_contract
 from infrastructure.file_processing.root_process import CleanseProcess
@@ -51,7 +51,7 @@ async def main():
                 monitor = app.state.required_background_tasks[-1]
                 assert pid != os.getpid() and psutil.pid_exists(pid)
                 assert (
-                    "management.services.file.cleanse_root"
+                    "management.services.file.cleanse.root"
                     in psutil.Process(pid).cmdline()
                 )
                 assert (await client.get("/health/ready")).status_code == 200

@@ -43,8 +43,8 @@ def test_config_chart_launches_the_package_module(paused):
         assert {"name": "NEXENT_SQL_STARTUP_MODE", "value": "migrate"} in bootstrap["env"]
         assert {"name": "NEXENT_SQL_SKIP_IF_CURRENT", "value": "false"} in bootstrap["env"]
         assert bootstrap["command"][:2] == ["sh", "-c"]
-        assert "python -m management.services.agent.system_initialize" in bootstrap["command"][2]
-        assert "python -m management.services.agent.system_release" in bootstrap["command"][2]
+        assert "python -m management.services.agent.system.initialize" in bootstrap["command"][2]
+        assert "python -m management.services.agent.system.release" in bootstrap["command"][2]
 
 
 @pytest.mark.parametrize("suffix", [".yml", ".prod.yml"])

@@ -9,9 +9,9 @@ from fastapi import HTTPException
 from contracts.agent import AgentRequest
 from contracts.errors.exceptions import RunModelControlsError
 from management.db.agent import repository
-from management.services.agent import prepared_turn
+from management.services.agent.prepared import turn as prepared_turn
 from management.services.agent.preparation import evaluation_snapshot, run
-from management.services.model import run_controls
+from management.services.model.run import controls as run_controls
 from .test_prepared_public_turn import ACTOR, PAYLOAD, flow
 
 

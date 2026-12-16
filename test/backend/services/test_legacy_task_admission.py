@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 from contracts.knowledge_maintenance import LEGACY_TASKS
-from management.services.knowledge_base.legacy_migration import LegacyMigrationService
+from management.services.knowledge_base.legacy.migration import LegacyMigrationService
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, InvalidInput, ScopeDenied
 from nexent.storage.models import FieldPatch, StorageScope
@@ -151,7 +151,7 @@ async def test_archive_does_not_suppress_other_source_findings(archived):
 
 
 async def test_oversized_report_is_rejected_before_file_or_task_io(archived, monkeypatch):
-    from management.services.knowledge_base import legacy_task_archive as module
+    from management.services.knowledge_base.legacy import task_archive as module
 
     a = archived
     file = Mock()

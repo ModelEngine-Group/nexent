@@ -10,12 +10,12 @@ from nexent.storage.errors import Conflict, DeadlineExceeded, NotFound, Operatio
 
 from contracts.knowledge import ChangeSummaryRequest, VectorDatabaseType
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, TokenExpiredError
-from permissions.models import CurrentUser
-from permissions.resource_access import resource_read_tenant
-from management.services.knowledge_base.summary_metadata import read_default_summary_model, read_summary, update_summary
+from permission.models import CurrentUser
+from permission.resource_access import resource_read_tenant
+from management.services.knowledge_base.summary.metadata import read_default_summary_model, read_summary, update_summary
 from infrastructure.agentos_identity import ServicePrincipal
-from management.services.knowledge_base.summary_service import KnowledgeSummaryService
-from management.services.permission.identity.session import get_current_user_id, get_current_user_info, authenticate
+from management.services.knowledge_base.summary.service import KnowledgeSummaryService
+from management.services.identity.session import get_current_user_id, get_current_user_info, authenticate
 
 router = APIRouter(prefix="/summary")
 logger = logging.getLogger("knowledge_summary_app")

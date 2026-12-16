@@ -26,8 +26,8 @@ from contracts.constants import environment
 from contracts.knowledge_cleanse import parse_cleanse_request
 from fastapi import FastAPI, Response
 from management.api.file.agentos_cleanse import create_file_cleanse_router
-from management.services.file.cleanse_executor import CleanseExecutor
-from management.services.file.run_cleanse_service import FileCleanseService
+from management.services.file.cleanse.executor import CleanseExecutor
+from management.services.file.run_cleanse.service import FileCleanseService
 from nexent.core.concurrency import (
     LanePolicy,
     ThreadManager,

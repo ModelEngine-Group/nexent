@@ -10,8 +10,8 @@ import pytest
 
 from contracts.agent import NL2AgentRunRequest, SystemAgentRef
 from contracts.errors.exceptions import RuntimeCoordinationUnavailableError
-from management.services.conversation import creator_execution as execution
-from management.services.conversation import creator_runtime as runtime
+from management.services.conversation.creator import execution as execution
+from management.services.conversation.creator import runtime as runtime
 from test.backend.services.test_creator_session_recovery import store  # noqa: F401
 
 

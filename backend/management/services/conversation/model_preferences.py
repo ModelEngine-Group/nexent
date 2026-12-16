@@ -46,7 +46,7 @@ def _conversation_agent_entry(conversation_id, outlet_id, user_id, tenant_id):
         return {}
     from types import SimpleNamespace
     from management.db.agent.repository import search_agent_info_by_agent_id
-    from management.services.model.run_controls import _agent_record_for_run
+    from management.services.model.run.controls import _agent_record_for_run
 
     request = SimpleNamespace(agent_id=conversation["agent_id"], version_no=None, is_debug=False)
     agent = _agent_record_for_run(request, tenant_id, search_agent_info_by_agent_id)
@@ -131,7 +131,7 @@ def validate_model_preferences(preferences, tenant_id, *, allowed_model_ids=None
     """Validate first-turn drafts with the same frozen rules as preference PATCH."""
     from contracts.errors.exceptions import ForbiddenError
     from management.db.model.outlets import get_resolved_model_record
-    from management.services.model.run_controls import validate_selected_model
+    from management.services.model.run.controls import validate_selected_model
     from nexent.core.model_service.registry import model_service_references
 
     if not isinstance(preferences, dict):
@@ -167,7 +167,7 @@ def patch_model_selection(conversation_id, request, user_id, tenant_id):
     from management.db.agent.repository import search_agent_info_by_agent_id
     from management.db.conversation.model_preferences import model_preferences
     from management.services.conversation.service import get_conversation_service
-    from management.services.model.run_controls import validate_agent_model_selection
+    from management.services.model.run.controls import validate_agent_model_selection
 
     conversation = get_conversation_service(conversation_id, user_id, tenant_id)
     if conversation is None:

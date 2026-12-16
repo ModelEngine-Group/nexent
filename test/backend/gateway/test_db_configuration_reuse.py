@@ -3,7 +3,7 @@
 
 import pytest
 
-from gateway.configuration import load_settings
+from gateway.utils.configuration import load_settings
 
 
 BASE = {"POSTGRES_HOST": "existing-db", "POSTGRES_PORT": "5544", "POSTGRES_DB": "existing",

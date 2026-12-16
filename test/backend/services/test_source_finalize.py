@@ -4,7 +4,7 @@
 from contextlib import contextmanager
 
 import pytest
-from management.services.file.source_finalize import SourceFinalizer
+from management.services.file.source.finalize import SourceFinalizer
 from nexent.storage.errors import Conflict, OutcomeUnknown, ScopeDenied
 from nexent.storage.models import ObjectMetadata, RecordQuery, Revision, StorageScope
 
@@ -134,7 +134,7 @@ def test_unknown_account_commit_replays_without_second_charge(finalization, mock
             raise OutcomeUnknown()
 
     mocker.patch.object(records, "transaction", side_effect=lost_reply)
-    from management.services.knowledge_base.usage_cache import _usage_cache
+    from management.services.knowledge_base.usage.cache import _usage_cache
 
     _usage_cache["tenant-a"] = (0, {"total_bytes": 0})
     with pytest.raises(OutcomeUnknown):

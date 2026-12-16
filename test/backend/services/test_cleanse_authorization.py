@@ -4,7 +4,7 @@
 import pytest
 import sqlalchemy as sa
 from contracts.knowledge_cleanse import KnowledgeCleanseLookup
-from management.services.file.cleanse_authorization import KnowledgeCleanseAuthorization
+from management.services.file.cleanse.authorization import KnowledgeCleanseAuthorization
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import StorageScope
 

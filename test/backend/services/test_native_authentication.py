@@ -10,10 +10,10 @@ import pytest
 
 from contracts.errors.exceptions import AppException, UnauthorizedError, TenantResourceLimitError
 from management.utils.account_passwords import hash_password
-from management.services.permission.identity import registration
+from management.services.identity import registration
 from management.db.models import TenantInvitationCode
-from management.services.permission.identity import authentication as auth
-from management.services.permission.identity import session as helpers
+from management.services.identity import authentication as auth
+from management.services.identity import session as helpers
 
 
 @pytest.fixture
@@ -248,7 +248,7 @@ def test_jwt_signature_type_and_account_revision(monkeypatch, account):
 
 @pytest.mark.asyncio
 async def test_legacy_refresh_never_mints_a_local_jwt(monkeypatch):
-    from management.services.permission.identity import local_session
+    from management.services.identity import local_session
 
     monkeypatch.setattr(local_session, "JWT_SECRET", "test-jwt-signing-key-with-32-bytes")
     with pytest.raises(UnauthorizedError):

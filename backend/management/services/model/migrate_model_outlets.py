@@ -20,7 +20,7 @@ def main():
     parser.add_argument("--apply", action="store_true", help="Persist snapshots; default is a read-only preview")
     parser.add_argument("--batch-size", type=int, default=100)
     arguments = parser.parse_args()
-    from management.services.model.outlet_migration import migrate_legacy_outlets
+    from management.services.model.outlet.migration import migrate_legacy_outlets
 
     report = migrate_legacy_outlets(dry_run=not arguments.apply, batch_size=arguments.batch_size)
     print(json.dumps(report, ensure_ascii=False, indent=2))

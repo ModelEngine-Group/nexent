@@ -4,7 +4,7 @@
 import asyncio
 
 import pytest
-from management.services.knowledge_base import usage_cache as cache
+from management.services.knowledge_base.usage import cache as cache
 from nexent.core.concurrency import LanePolicy, ManagedTaskSpec, ThreadManager
 
 

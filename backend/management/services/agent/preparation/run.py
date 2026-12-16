@@ -20,7 +20,7 @@ from management.db.agent.version import query_current_version_no, update_agent_s
 from management.db.model.repository import get_model_by_model_id
 from management.services.agent.preparation.compiler import create_agent_config
 from management.services.agent.preparation.inputs import join_minio_file_description_to_query
-from management.services.model.run_bindings import create_model_config_list
+from management.services.model.run.bindings import create_model_config_list
 from infrastructure.agent_run_budget import _OPERATOR_OVERRIDE_FIELDS
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 from nexent.monitor.phase_capture import capture_preparation
@@ -80,7 +80,7 @@ def apply_root_generation_overlay(
     """Add a root-only model alias without changing child Agent aliases."""
     if not generation_config:
         return
-    from management.services.model.run_controls import overlay_root_model
+    from management.services.model.run.controls import overlay_root_model
 
     for model_config in model_list:
         if model_config.cite_name != agent_config.model_name:
@@ -134,7 +134,7 @@ async def create_agent_run_info(
     memory_query_deadline: float | None = None,
 ):
     if override_model_id is not None:
-        from management.services.model.run_controls import validate_selected_record
+        from management.services.model.run.controls import validate_selected_record
 
         validate_selected_record(
             get_model_by_model_id(override_model_id, tenant_id=tenant_id)
@@ -261,7 +261,7 @@ async def create_agent_run_info(
 
     # Apply Workbench reasoning settings when no turn overlay is present.
     if turn_generation is None and (reasoning_effort is not None or reasoning_budget_tokens is not None):
-        from management.services.model.run_controls import overlay_root_model
+        from management.services.model.run.controls import overlay_root_model
 
         selected_config = next(
             (m for m in model_list if m.cite_name == agent_config.model_name), None

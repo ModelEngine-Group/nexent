@@ -19,13 +19,14 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from management.api.agent import creator as agent_creator_api, nl2agent_callback as callback_api
-from management.services.agent import nl2agent_callback
+from management.api.agent.creator import routes as agent_creator_api
+from management.api.agent import nl2agent_callback as callback_api
+from management.services.agent.nl2agent import callback as nl2agent_callback
 from runtime.agentos import nl2agent_draft_tools
 from contracts.constants import environment
 from management.api.skill import creation as skill_app_creation
 from management.clients.agentos import AgentOSClient
-from management.services.agent import runtime_client
+from management.services.agent.runtime import client as runtime_client
 from runtime.agentos import ephemeral
 from runtime.agentos.middleware import AgentOSMiddleware
 from infrastructure import mcp_execution
@@ -144,10 +145,10 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
     # Import the public Management and signed Runtime entrypoints before the
     # disposable PostgreSQL fixture binds their repository dependencies.
     from management.api.agent import conversation_run
-    from management.api.conversation import conversation_management
+    from management.api.conversation import management as conversation_management
     from runtime.agentos import prepared_run, resume
 
-    importlib.import_module("management.services.agent.prepared_turn")
+    importlib.import_module("management.services.agent.prepared.turn")
     async def load_defaults():
         return DEFAULT_CATALOG.defaults
 
@@ -179,7 +180,7 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
                         monkeypatch.setattr(module, "get_current_user_info", lambda *a, **k: (owner, tenant, "en"))
                     if hasattr(module, "get_current_user_context"):
                         monkeypatch.setattr(module, "get_current_user_context", lambda *a, **k: (owner, tenant, "DEV"))
-            from permissions import rbac
+            from permission import rbac
             old_permissions, old_initialized = rbac._ROLE_PERMISSIONS.copy(), rbac._INITIALIZED
             rbac.init_rbac()
             # Ordinary Agent preparation resolves MCP through this imported

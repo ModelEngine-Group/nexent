@@ -5,7 +5,7 @@ from threading import Event
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from management.services.file import source_upload
+from management.services.file.source import upload as source_upload
 from nexent.storage.errors import OutcomeUnknown, Unavailable
 
 

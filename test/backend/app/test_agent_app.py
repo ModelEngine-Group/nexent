@@ -29,13 +29,13 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ForbiddenError, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
 from contracts.agent import NL2AgentRunRequest
 from contracts.errors.exceptions import AgentDraftEditError, AgentRunAlreadyActiveError
-from management.services.agent.nl2agent import Nl2AgentDraftSaveError
+from management.services.agent.nl2agent.service import Nl2AgentDraftSaveError
 from infrastructure.agentos_identity import ServicePrincipal
 # Load the Runtime dependencies before the local SDK stubs.
 import runtime.agentos.ephemeral
 import management.services.model.adapter
-from management.api import northbound
-from management.api.agent.creator import nl2agent_run_api, require_agent_create_permission, router as agent_creator_router
+from management.api.northbound import routes as northbound
+from management.api.agent.creator.routes import nl2agent_run_api, require_agent_create_permission, router as agent_creator_router
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context
 
 # Filter out deprecation warnings from third-party libraries
@@ -151,8 +151,8 @@ sys.modules["management.services.agent.preparation.run"] = MagicMock()
 sys.modules["management.services.agent.preparation.tools"] = MagicMock()
 
 sys.modules['nexent.core.agents.orchestration.entry'] = MagicMock()
-sys.modules['management.services.permission.identity.session'] = MagicMock()
-sys.modules['management.services.permission.identity.session'].get_current_user_id.return_value = ('test_user', 'test_tenant')
+sys.modules['management.services.identity.session'] = MagicMock()
+sys.modules['management.services.identity.session'].get_current_user_id.return_value = ('test_user', 'test_tenant')
 sys.modules['management.services.configuration.tenant.settings'] = MagicMock()
 sys.modules['utils.thread_utils'] = MagicMock()
 sys.modules['infrastructure.trace.bootstrap'] = MagicMock()
@@ -313,9 +313,9 @@ async def test_workbench_bootstrap_is_unavailable_when_disabled(mocker):
 
 @pytest.fixture(autouse=True)
 def creator_history_boundary(mocker, monkeypatch):
-    mocker.patch("permissions.resource_access.get_current_user_context", return_value=("test_user", "test_tenant", ("DEV",)))
+    mocker.patch("permission.resource_access.get_current_user_context", return_value=("test_user", "test_tenant", ("DEV",)))
     from contracts.agent import SystemAgentRef
-    from management.services.conversation import creator_execution
+    from management.services.conversation.creator import execution as creator_execution
     mocker.patch.object(creator_execution.system_agent_provider, "get_creator_ref", return_value=SystemAgentRef("shared", "nl2agent_main", 77, 0))
     mocker.patch.object(creator_execution, "authorize_target", side_effect=lambda target, *_: target)
     mocker.patch.object(creator_execution, "prepare_creation_history", return_value=(42, 1))
@@ -328,7 +328,7 @@ async def test_nl2agent_run_api_streams_for_existing_draft(
     mocker, mock_auth_header
 ):
     mocker.patch(
-        "management.api.agent.creator.get_current_user_info",
+        "management.api.agent.creator.routes.get_current_user_info",
         return_value=("user-a", "tenant-a", "en"),
     )
 
@@ -338,8 +338,8 @@ async def test_nl2agent_run_api_streams_for_existing_draft(
     from contracts.agentos import AgentVersionReference
 
     prepared = Mock()
-    compile_run = mocker.patch("management.api.agent.creator.prepare_nl2agent_snapshot", return_value=prepared)
-    create_stream = mocker.patch("management.api.agent.creator.create_nl2agent_stream", return_value=mock_stream())
+    compile_run = mocker.patch("management.api.agent.creator.routes.prepare_nl2agent_snapshot", return_value=prepared)
+    create_stream = mocker.patch("management.api.agent.creator.routes.create_nl2agent_stream", return_value=mock_stream())
 
     response = await nl2agent_run_api(
         nl2agent_request=NL2AgentRunRequest(
@@ -374,18 +374,18 @@ async def test_nl2agent_run_api_streams_for_existing_draft(
 async def test_nl2agent_workbench_creation_returns_persistent_conversation_id(
     mocker, mock_auth_header, creator_history_boundary
 ):
-    mocker.patch("management.api.agent.creator.ENABLE_AGENT_WORKBENCH", True)
+    mocker.patch("management.api.agent.creator.routes.ENABLE_AGENT_WORKBENCH", True)
     mocker.patch(
-        "management.api.agent.creator.get_current_user_info",
+        "management.api.agent.creator.routes.get_current_user_info",
         return_value=("user-a", "tenant-a", "en"),
     )
     async def mock_stream():
         yield 'data: {"type":"final_answer","content":"done"}\n\n'
 
-    mocker.patch("management.api.agent.creator.prepare_nl2agent_snapshot", return_value=Mock())
-    mocker.patch("management.api.agent.creator.create_nl2agent_stream", return_value=mock_stream())
+    mocker.patch("management.api.agent.creator.routes.prepare_nl2agent_snapshot", return_value=Mock())
+    mocker.patch("management.api.agent.creator.routes.create_nl2agent_stream", return_value=mock_stream())
     prepare = mocker.patch(
-        "management.services.conversation.creator_execution.prepare_creation_history", return_value=(42, 1)
+        "management.services.conversation.creator.execution.prepare_creation_history", return_value=(42, 1)
     )
     response = await nl2agent_run_api(
         nl2agent_request=NL2AgentRunRequest(
@@ -510,8 +510,8 @@ def test_conversation_dispatch_preserves_identity_and_request_context(mocker, mo
 @pytest.mark.parametrize("run_found", [False, True])
 async def test_cursorless_resume_uses_existing_projection_before_legacy_runtime(mocker, run_found):
     from contracts.agentos import AgentLegacyResume, CompatibilityConversationRun
-    from management.services.agent import prepared_turn
-    from management.services.agent import runtime_client as forwarder
+    from management.services.agent.prepared import turn as prepared_turn
+    from management.services.agent.runtime import client as forwarder
 
     client = mocker.patch.object(forwarder, "_agentos_client").return_value
     client.resume_legacy = AsyncMock(return_value=object())
@@ -533,7 +533,7 @@ async def test_cursorless_resume_uses_existing_projection_before_legacy_runtime(
 @pytest.mark.parametrize("conversation_id,is_debug", [(None, False), (0, False), (-1, False), (42, True)])
 async def test_invalid_resume_never_reaches_runtime(mocker, conversation_id, is_debug):
     from contracts.agentos import CompatibilityConversationRun
-    from management.services.agent import runtime_client as forwarder
+    from management.services.agent.runtime import client as forwarder
 
     client = mocker.patch.object(forwarder, "_agentos_client")
     payload = CompatibilityConversationRun(
@@ -550,7 +550,7 @@ async def test_invalid_resume_never_reaches_runtime(mocker, conversation_id, is_
 async def test_background_dispatch_checks_owner_before_opening_runtime(mocker):
     from contracts.agentos import BackgroundRun
     from management.services.agent import background
-    from management.services.agent import runtime_client as forwarder
+    from management.services.agent.runtime import client as forwarder
 
     owner = mocker.patch.object(background, "conversation_belongs_to", return_value=False)
     client = mocker.patch.object(forwarder, "_agentos_client")
@@ -570,7 +570,7 @@ async def test_nl2agent_run_api_streams_without_persistent_ids(
     mocker, mock_auth_header
 ):
     mocker.patch(
-        "management.api.agent.creator.get_current_user_info",
+        "management.api.agent.creator.routes.get_current_user_info",
         return_value=("user-a", "tenant-a", "en"),
     )
 
@@ -578,8 +578,8 @@ async def test_nl2agent_run_api_streams_without_persistent_ids(
         yield 'data: {"type":"final_answer","content":"done"}\n\n'
 
     prepared = object()
-    compile_run = mocker.patch("management.api.agent.creator.prepare_nl2agent_snapshot", return_value=prepared)
-    create_stream = mocker.patch("management.api.agent.creator.create_nl2agent_stream", return_value=mock_stream())
+    compile_run = mocker.patch("management.api.agent.creator.routes.prepare_nl2agent_snapshot", return_value=prepared)
+    create_stream = mocker.patch("management.api.agent.creator.routes.create_nl2agent_stream", return_value=mock_stream())
 
     response = await nl2agent_run_api(
         nl2agent_request=NL2AgentRunRequest(
@@ -613,10 +613,10 @@ async def test_nl2agent_run_api_streams_without_persistent_ids(
 @pytest.mark.asyncio
 async def test_nl2agent_run_api_maps_authentication_failure_to_401(mocker):
     mocker.patch(
-        "management.api.agent.creator.get_current_user_info",
+        "management.api.agent.creator.routes.get_current_user_info",
         side_effect=UnauthorizedError("Invalid access token"),
     )
-    create_stream = mocker.patch("management.api.agent.creator.create_nl2agent_stream")
+    create_stream = mocker.patch("management.api.agent.creator.routes.create_nl2agent_stream")
 
     with pytest.raises(HTTPException) as exc_info:
         await nl2agent_run_api(
@@ -637,11 +637,11 @@ async def test_nl2agent_run_api_maps_authentication_failure_to_401(mocker):
 @pytest.mark.asyncio
 async def test_nl2agent_run_api_hides_internal_startup_errors(mocker):
     mocker.patch(
-        "management.api.agent.creator.get_current_user_info",
+        "management.api.agent.creator.routes.get_current_user_info",
         return_value=("user-a", "tenant-a", "en"),
     )
     mocker.patch(
-        "management.api.agent.creator.prepare_nl2agent_snapshot",
+        "management.api.agent.creator.routes.prepare_nl2agent_snapshot",
         new_callable=AsyncMock,
         side_effect=RuntimeError("private model configuration"),
     )
@@ -684,11 +684,11 @@ async def test_nl2agent_run_api_maps_draft_identity_errors(
     expected_code,
 ):
     mocker.patch(
-        "management.api.agent.creator.get_current_user_info",
+        "management.api.agent.creator.routes.get_current_user_info",
         return_value=("user-a", "tenant-a", "en"),
     )
     mocker.patch(
-        "management.api.agent.creator.prepare_nl2agent_snapshot",
+        "management.api.agent.creator.routes.prepare_nl2agent_snapshot",
         new_callable=AsyncMock,
         side_effect=error,
     )
@@ -710,8 +710,8 @@ async def test_nl2agent_run_api_maps_draft_identity_errors(
 
 @pytest.mark.asyncio
 async def test_nl2agent_run_api_requires_target_for_new_conversation(mocker):
-    mocker.patch("management.api.agent.creator.get_current_user_info", return_value=("user", "tenant", "en"))
-    mocker.patch("management.services.conversation.creator_execution.system_agent_provider.get_creator_ref")
+    mocker.patch("management.api.agent.creator.routes.get_current_user_info", return_value=("user", "tenant", "en"))
+    mocker.patch("management.services.conversation.creator.execution.system_agent_provider.get_creator_ref")
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=config_creator_app),
         base_url="http://test",
@@ -757,7 +757,7 @@ def test_agent_run_maps_scope_errors(mocker, mock_auth_header, error, status):
 @pytest.mark.parametrize("cancelled", [True, False])
 def test_agent_stop_looks_up_and_stops_only_the_scoped_run(mocker, mock_auth_header, cancelled):
     from contracts.agentos import AgentRunState, AgentStop
-    from management.services.conversation import creator_runtime
+    from management.services.conversation.creator import runtime as creator_runtime
 
     run_id = "a" * 32
     mocker.patch.object(creator_runtime, "stop_creator", return_value=None)

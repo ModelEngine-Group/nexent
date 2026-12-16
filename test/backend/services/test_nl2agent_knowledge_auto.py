@@ -7,12 +7,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from management.services.agent.nl2agent_state_service import ResourceScope, ResourceStateError
+from management.services.agent.nl2agent.state_service import ResourceScope, ResourceStateError
 
 
 @pytest.fixture
 def context(monkeypatch):
-    module = importlib.import_module("management.services.agent.nl2agent_knowledge_recommendations")
+    module = importlib.import_module("management.services.agent.nl2agent.knowledge_recommendations")
     state = {"conversation_id": "2", "version": 3, "card": {"id": "card", "subtype": "requirement_resources"},
              "requirements": {"r1": {"query": "员工报销政策", "installed": [{"candidate_ref": "tool:7", "resource_type": "tool",
                  "source": "LOCAL_TOOL", "name": "knowledge_base_search", "description": "Search knowledge", "retrieval_score": .9}],
@@ -144,7 +144,7 @@ async def test_tool_permission_revoked_during_matching_is_rejected(context, monk
 
 
 def test_native_catalog_only_requests_counts_for_authorized_names(monkeypatch):
-    module = importlib.import_module("management.services.agent.nl2agent_knowledge_recommendations")
+    module = importlib.import_module("management.services.agent.nl2agent.knowledge_recommendations")
     scope = ResourceScope("tenant", "user", 1, "2", "")
     from unittest.mock import Mock
     visible = [{"id": "1", "binding_value": "allowed", "name": "Policy", "embedding_model_id": 99}]

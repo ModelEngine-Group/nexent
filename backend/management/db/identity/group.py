@@ -10,7 +10,7 @@ from infrastructure.rdb import account_access
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.client import get_db_session
 from management.db.models import TenantGroupInfo, TenantGroupUser
-from management.services.permission.identity.group_tree import (
+from management.services.identity.group_tree import (
     MAX_GROUP_LEVEL,
     is_descendant,
     path_level,

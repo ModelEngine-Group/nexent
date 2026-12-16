@@ -12,11 +12,11 @@ from types import SimpleNamespace
 import sqlalchemy as sa
 from contracts.errors.exceptions import RuntimeServiceTimeoutError
 from contracts.knowledge_ingestion import KnowledgeIngestionIntent
-from management.services.file.knowledge_cleanse_service import KnowledgeCleanseService
-from management.services.knowledge_base.ingestion_coordinator import (
+from management.services.file.knowledge.cleanse_service import KnowledgeCleanseService
+from management.services.knowledge_base.ingestion.coordinator import (
     IngestionCoordinator,
 )
-from management.services.knowledge_base.ingestion_dispatch import ingestion_lifespan
+from management.services.knowledge_base.ingestion.dispatch import ingestion_lifespan
 from nexent.core.concurrency import run_blocking
 
 from infrastructure.agentos_identity import ServicePrincipal

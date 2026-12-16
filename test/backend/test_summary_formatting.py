@@ -54,7 +54,7 @@ patch('nexent.storage.storage_client_factory.create_storage_client_from_config',
 patch('nexent.storage.minio_config.MinIOStorageConfig.validate', lambda self: None).start()
 patch('infrastructure.object_storage.client.MinioClient', return_value=minio_client_mock).start()
 
-from management.services.knowledge_base.summary import merge_cluster_summaries
+from management.services.knowledge_base.summary.generate import merge_cluster_summaries
 
 
 class TestSummaryFormatting:

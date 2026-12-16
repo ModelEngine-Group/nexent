@@ -44,10 +44,10 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
     from management.api.knowledge_base.agentos_authorization import (
         create_knowledge_authorization_router,
     )
-    from management.services.file.cleanse_authorization import (
+    from management.services.file.cleanse.authorization import (
         KnowledgeCleanseAuthorization,
     )
-    from management.services.file.cleanse_jobs import CleanseJobs
+    from management.services.file.cleanse.jobs import CleanseJobs
     from nexent.core.concurrency import (
         LanePolicy,
         ThreadManager,
@@ -498,7 +498,7 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
                             "backend/runtime/knowledge_base/service.py",
                             "backend/management/services/knowledge_base/authorization.py",
                             "infrastructure/agentos_client.py",
-                            "backend/management/services/knowledge_base/ingestion_coordinator.py",
+                            "backend/management/services/knowledge_base/ingestion/coordinator.py",
                         )
                     },
                 },

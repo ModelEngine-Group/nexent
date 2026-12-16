@@ -14,15 +14,15 @@ from starlette.responses import JSONResponse
 from contracts.roles import has_any_role
 from contracts.constants.constants import SU_ROLES
 from contracts.identity import PaginationRequest, TenantCreateRequest, TenantUpdateRequest
-from management.services.monitor.audit import record_security_event
-from management.services.permission.identity.tenants import (
+from management.services.monitoring.audit import record_security_event
+from management.services.identity.tenants import (
     create_tenant,
     get_tenant_info_for_user,
     get_tenants_paginated_for_user,
     update_tenant_info_for_user,
     delete_tenant,
 )
-from management.services.permission.identity.session import get_current_user_context
+from management.services.identity.session import get_current_user_context
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/tenants", tags=["tenants"])

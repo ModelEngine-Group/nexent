@@ -306,7 +306,7 @@ async def _probe_with_disconnect(profile, key, headers, is_disconnected, *, user
 
 async def probe_model_profile(profile, key, *, http_headers=None, user_id=None, tenant_id=None):
     """Probe the captured profile only in the authenticated tenant."""
-    from gateway.identity.context import trusted_identity
+    from permission.identity.context import trusted_identity
     from management.services.model import profile_probe
 
     identity = trusted_identity()

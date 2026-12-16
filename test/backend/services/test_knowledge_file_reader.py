@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from management.services.knowledge_base.file_reader import KnowledgeFileReader
+from management.services.knowledge_base.file.reader import KnowledgeFileReader
 from nexent.storage.errors import NotFound, ScopeDenied
 from nexent.storage.models import StorageScope
 

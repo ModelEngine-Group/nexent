@@ -62,7 +62,7 @@ if "management.db.configuration.tenant" not in sys.modules:
     sys.modules["management.db.configuration.tenant"] = tenant_config_db_mod
     setattr(sys.modules["database"], "tenant_config_db", tenant_config_db_mod)
 
-from management.services.knowledge_base.summary import summarize_document, summarize_cluster
+from management.services.knowledge_base.summary.generate import summarize_document, summarize_cluster
 
 
 class TestLLMIntegration:

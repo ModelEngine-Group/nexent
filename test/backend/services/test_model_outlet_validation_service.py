@@ -90,7 +90,7 @@ def probe(monkeypatch, outlet_database):
     monkeypatch.setattr(model_service.ModelService, "astream", stream)
     db, _ = outlet_database
     db.update_model_outlet_connectivity = Mock()
-    from gateway.identity.context import identity_context
+    from permission.identity.context import identity_context
     token = identity_context.set({"user_id": "probe-owner", "tenant_id": "tenant"})
     try:
         yield profile, loader, invoke, db.update_model_outlet_connectivity

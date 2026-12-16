@@ -2,7 +2,7 @@
 
 """Actual router/DTO/RBAC contracts with an isolated service boundary."""
 
-import management.services.permission.identity.session as depends_dependencies
+import management.services.identity.session as depends_dependencies
 import json
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -12,21 +12,21 @@ from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
 from management.api.agent import conversation_run as conversation_run_api
-from management.api.agent import creator as agent_creator_api
+from management.api.agent.creator import routes as agent_creator_api
 from management.api.skill import creation as skill_app_creation
 from management.services.skill import creation as skill_service
 from management.services.conversation.model_preferences import merge_model_preferences
 from management.services.model import creator_snapshot
-from gateway.identity.context import identity_context
+from permission.identity.context import identity_context
 from infrastructure import agent_model_config
-from management.services.model import run_bindings
+from management.services.model.run import bindings as run_bindings
 from contracts.agent import AgentRequest
 from contracts.errors.exceptions import ForbiddenError
-from management.services.model import run_controls
+from management.services.model.run import controls as run_controls
 from nexent.core.agents.contracts.config import AgentConfig
-import permissions.depends as depends
-from permissions import rbac
-from permissions.models import CurrentUser
+import permission.depends as depends
+from permission import rbac
+from permission.models import CurrentUser
 
 EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 CAPABILITY = {"status": "supported", "control": "effort", "levels": EFFORTS,

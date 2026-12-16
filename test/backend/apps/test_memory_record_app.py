@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Unit tests for ``management.api.memory.memory_record`` (Phase 2).
+"""Unit tests for ``management.api.memory.record`` (Phase 2).
 
 Tests use FastAPI's ``TestClient`` against the app router with stubbed
 services so the request/response shape can be validated without touching
@@ -106,10 +106,10 @@ sys.modules["nexent.memory"] = memory_pkg
 
 
 # Stub auth utils
-auth_utils_mod = types.ModuleType("management.services.permission.identity.session")
+auth_utils_mod = types.ModuleType("management.services.identity.session")
 auth_utils_mod.get_current_user_id = MagicMock(return_value=("u1", "t1"))
-sys.modules["management.services.permission.identity.session"] = auth_utils_mod
-sys.modules["management.services.permission.identity.session"] = auth_utils_mod
+sys.modules["management.services.identity.session"] = auth_utils_mod
+sys.modules["management.services.identity.session"] = auth_utils_mod
 
 
 # Stub exceptions
@@ -123,7 +123,7 @@ install_shared_contract_stub(exceptions_mod, 'exceptions')
 @pytest.fixture
 def client(monkeypatch):
     """Build a TestClient and patch services per test."""
-    from management.api.memory import memory_record as memory_record_app
+    from management.api.memory import record as memory_record_app
 
     user_tenant_db_mod.get_user_tenant_by_user_id.return_value = {
         "user_role": "ADMIN"
@@ -735,7 +735,7 @@ def test_create_user_record_with_minimal_payload_is_gone(client):
 
 def test_create_record_missing_authorization_raises(monkeypatch):
     """An exception in auth_utils should surface as a 500 from the endpoint."""
-    from management.api.memory import memory_record as app_module
+    from management.api.memory import record as app_module
 
     monkeypatch.setattr(
         app_module,

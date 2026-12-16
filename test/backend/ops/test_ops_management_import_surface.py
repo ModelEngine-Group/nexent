@@ -31,7 +31,7 @@ DEVELOP_BASELINE = {
     "management.db.identity.models",
     "management.db.model.models",
     "management.services.configuration.resource_denylist",
-    "management.services.permission.identity.session",
+    "management.services.identity.session",
     "management.utils.serialization",
 }
 

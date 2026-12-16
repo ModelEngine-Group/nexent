@@ -10,7 +10,7 @@ layer contract:
 - Return structured responses consistent with existing patterns for backward compatibility.
 
 Authorization: Mutating endpoints require RBAC permissions (model:create /
-model:update / model:delete) via ``permissions.depends.require``; read endpoints
+model:update / model:delete) via ``permission.depends.require``; read endpoints
 require ``model:read``. Cross-tenant ``/manage/*`` endpoints additionally
 require the SU role, or the ADMIN role when the targeted tenant is the
 caller's own. Identity is resolved from the bearer token into a
@@ -69,7 +69,7 @@ from contracts.model import (
 )
 from contracts.model import CapacitySuggestionRequestFields as CapacitySuggestionFields
 from contracts.roles import has_any_role
-from management.services.permission.identity.session import authenticate, get_current_user_id
+from management.services.identity.session import authenticate, get_current_user_id
 from management.utils.managed_read import managed_read
 from management.utils.model_credentials import sanitize_model_credentials as _sanitize_model_credentials
 from contracts.errors.exceptions import ManagementReadBusyError
@@ -100,15 +100,15 @@ from management.services.model.profiles import (
 from management.services.model.reasoning import (
     get_model_reasoning_capability,
 )
-from management.services.permission.identity.session import authenticate, get_current_user_id
-from permissions.depends import require
-from permissions.models import CurrentUser
+from management.services.identity.session import authenticate, get_current_user_id
+from permission.depends import require
+from permission.models import CurrentUser
 from nexent.core.concurrency import run_blocking
 from management.db.model.repository import get_model_by_model_id
-from management.services.monitor.audit import record_security_event
+from management.services.monitoring.audit import record_security_event
 from web.server.app_factory import ModelCredentialRoute
-from permissions.resource_access import INVENTORY_READ, require_inventory_scope
-from permissions.tenant_scope import resolve_tenant_scope
+from permission.resource_access import INVENTORY_READ, require_inventory_scope
+from permission.tenant_scope import resolve_tenant_scope
 
 # Permission strings normalized by backend RBAC cache (lower-case type:subtype).
 # Roles allowed on the cross-tenant /manage/* endpoints. ADMIN shares the same

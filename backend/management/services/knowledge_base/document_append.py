@@ -17,8 +17,8 @@ from contracts.knowledge_documents import (
 from management.services.knowledge_base.chunks_authorization import (
     chunks_resource_grant,
 )
-from management.services.knowledge_base.file_reader import KnowledgeFileReader
-from management.services.knowledge_base.summary_schedule import SummaryScheduleJournal
+from management.services.knowledge_base.file.reader import KnowledgeFileReader
+from management.services.knowledge_base.summary.schedule import SummaryScheduleJournal
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput, ScopeDenied
 from nexent.storage.models import OperationContext

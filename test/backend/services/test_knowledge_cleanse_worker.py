@@ -8,9 +8,9 @@ from unittest.mock import Mock
 import pytest
 from contracts.agentos_knowledge import FileCleanseLookup
 from contracts.knowledge_cleanse import KnowledgeCleanseLookup
-from management.services.file import cleanse_execution as worker
-from management.services.file.cleanse_lease import CleanseLeaseGuard
-from management.services.file.cleanse_worker import HANDLER
+from management.services.file.cleanse import execution as worker
+from management.services.file.cleanse.lease import CleanseLeaseGuard
+from management.services.file.cleanse.worker import HANDLER
 from nexent.storage.errors import OutcomeUnknown, ScopeDenied
 from nexent.storage.models import PageRequest, RecordQuery, StorageScope, TaskEnvelope
 from nexent.storage.queue import Delivery

@@ -38,7 +38,7 @@ async def test_knowledge_upload_uses_one_snapshot_for_bytes_and_error(mocker):
 
 
 def test_evaluation_upload_uses_current_database_limit(mocker):
-    from management.api.evaluation import evaluation_set
+    from management.api.evaluation import set as evaluation_set
 
     mocker.patch.object(
         evaluation_set,
@@ -138,7 +138,7 @@ def test_identity_limit_uses_snapshot_instead_of_import_time_constant(mocker):
 
 async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
     from infrastructure import agent_model_catalog
-    from management.services.model import run_bindings
+    from management.services.model.run import bindings as run_bindings
 
     main_record = {
         "model_id": None,
@@ -173,7 +173,7 @@ async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
 
 async def test_resolved_model_bindings_capture_current_logprobs_flag(mocker):
     from infrastructure import agent_model_catalog
-    from management.services.model import run_bindings
+    from management.services.model.run import bindings as run_bindings
     from test.sdk.core.model_service.conftest import (
         openai_profile as resolved_profile_fixture,
     )

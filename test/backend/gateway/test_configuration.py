@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from gateway.configuration import GatewaySettings, load_settings
-from gateway.identity.protocol import IdentityError, derive_signing_key, sign_identity, verify_identity
+from gateway.utils.configuration import GatewaySettings, load_settings
+from permission.identity.protocol import IdentityError, derive_signing_key, sign_identity, verify_identity
 
 
 BACKEND = Path(__file__).resolve().parents[3] / "backend"
@@ -98,7 +98,7 @@ def test_unknown_https_mode_and_non_http_scheme_are_rejected():
 
 def test_pure_protocol_has_no_implicit_key_and_derived_key_matches_backend(monkeypatch):
     from contracts.constants import environment
-    from gateway.identity.downstream import sign_identity as backend_sign, signing_key
+    from permission.identity.downstream import sign_identity as backend_sign, signing_key
 
     identity = {"user_id": "u1", "tenant_id": "t1", "kind": "session"}
     key = derive_signing_key("master-fixture")
@@ -115,12 +115,11 @@ def test_pure_protocol_has_no_implicit_key_and_derived_key_matches_backend(monke
 
 def test_gateway_imports_only_its_package_and_declared_runtime_libraries():
     allowed = set(sys.stdlib_module_names) | {
-        "gateway", "fastapi", "starlette", "httpx", "jwt", "uvicorn", "websockets",
+        "gateway", "permission", "fastapi", "starlette", "httpx", "jwt", "uvicorn", "websockets",
     }
     downstream_modules = {"downstream", "internal_tokens", "middleware"}
-    for path in (BACKEND / "gateway").rglob("*.py"):
-        if path.parent.name == "identity" and path.stem in downstream_modules:
-            continue
+    shared = [BACKEND / "permission/identity" / name for name in ("__init__.py", "policy.py", "protocol.py", "token_codec.py")]
+    for path in [*(BACKEND / "gateway").rglob("*.py"), *shared]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             modules = [node.module] if isinstance(node, ast.ImportFrom) else [item.name for item in node.names] if isinstance(node, ast.Import) else []
@@ -130,8 +129,8 @@ def test_gateway_imports_only_its_package_and_declared_runtime_libraries():
                     or module == "infrastructure.rdb.identity"
                     or module == "web.rotating_file_handler" and path == BACKEND / "gateway/launcher.py"
                 ), (path, module)
-                assert module not in {f"gateway.identity.{name}" for name in downstream_modules}, (path, module)
-            if isinstance(node, ast.ImportFrom) and node.module == "gateway.identity":
+                assert module not in {f"permission.identity.{name}" for name in downstream_modules}, (path, module)
+            if isinstance(node, ast.ImportFrom) and node.module == "permission.identity":
                 assert not downstream_modules.intersection(item.name for item in node.names), path
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os" and node.attr in {"environ", "getenv"}:
                 assert path.name == "configuration.py", path
@@ -157,18 +156,18 @@ def test_only_gateway_sources_can_import_launcher_in_an_isolated_directory(tmp_p
                     output.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(entry, output)
     backend = tmp_path / "backend"
-    assert (backend / "gateway/identity/protocol.py").is_file()
+    assert (backend / "permission/identity/protocol.py").is_file()
     code = """import json,sys
 sys.path[:0] = sys.argv[1:3]
 sys.modules["bcrypt"] = None
 import http.client
 import logging.handlers
 from gateway import launcher as gateway_service
-from gateway.configuration import load_settings
+from gateway.utils.configuration import load_settings
 from gateway.application import create_gateway_app
 app=create_gateway_app(settings=load_settings({'GATEWAY_AUTH_ENABLED':'false'}))
-assert not {'management','runtime','contracts','infrastructure.rdb.client','gateway.identity.downstream',
-            'gateway.identity.middleware','gateway.identity.internal_tokens','nexent','dotenv','sqlalchemy'} & sys.modules.keys()
+assert not {'management','runtime','contracts','infrastructure.rdb.client','permission.identity.downstream',
+            'permission.identity.middleware','permission.identity.internal_tokens','nexent','dotenv','sqlalchemy'} & sys.modules.keys()
 print(json.dumps({'imported':True,'routes':len(app.routes)}))
 """
     env = os.environ.copy()

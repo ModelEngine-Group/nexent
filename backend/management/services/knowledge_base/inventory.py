@@ -17,7 +17,7 @@ from contracts.knowledge_collections import (
     KnowledgeCollectionsDescribe,
     KnowledgeCollectionsDescribed,
 )
-from management.services.knowledge_base.collection_metadata_authorization import authorize_collection_metadata
+from management.services.knowledge_base.collection.metadata_authorization import authorize_collection_metadata
 from management.services.knowledge_base.inventory_records import KnowledgeListingReader
 from management.services.knowledge_base.listing import knowledge_list_sort_key, prepare_indices_page
 from nexent.core.concurrency import run_blocking

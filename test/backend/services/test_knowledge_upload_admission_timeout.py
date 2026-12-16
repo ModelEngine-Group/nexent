@@ -7,7 +7,7 @@ from time import monotonic
 from types import SimpleNamespace
 
 import pytest
-from management.services.file import upload_admission as module
+from management.services.file.upload import admission as module
 from nexent.storage.errors import DeadlineExceeded, OperationCancelled
 
 

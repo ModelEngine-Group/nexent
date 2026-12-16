@@ -9,8 +9,8 @@ import sqlalchemy as sa
 from contracts.agentos_knowledge import KnowledgeJobState
 from contracts.knowledge_deletion import DELETION_DATASET
 from contracts.knowledge_ingestion import INGESTION_DATASET
-from management.services.knowledge_base.deletion_journal import DeletionJournal
-from management.services.knowledge_base.ingestion_journal import IngestionJournal
+from management.services.knowledge_base.deletion.journal import DeletionJournal
+from management.services.knowledge_base.ingestion.journal import IngestionJournal
 from nexent.storage.errors import Conflict, OutcomeUnknown, ScopeDenied
 from nexent.storage.models import StorageScope, WriteOutcome, WriteReceipt
 

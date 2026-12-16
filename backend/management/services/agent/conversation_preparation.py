@@ -66,7 +66,7 @@ async def prepare_conversation_request(
     *, export_resources: bool = False,
 ) -> PreparedConversationRequest:
     """Apply the compatibility request's conversation and authorization rules."""
-    from management.services.model import run_controls
+    from management.services.model.run import controls as run_controls
 
     if agent_request.entrypoint == "workbench" and not ENABLE_AGENT_WORKBENCH:
         raise WorkbenchError("WORKBENCH_DISABLED", status_code=404)

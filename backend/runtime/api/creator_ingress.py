@@ -8,7 +8,7 @@ from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest
 from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, AgentOperation
 from contracts.creator_ingress import CreatorPromptAction
 from contracts.errors.exceptions import AgentDraftEditError
-from gateway.identity.context import trusted_identity
+from permission.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 from runtime.agentos.creator_local import open_transient_creator

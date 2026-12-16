@@ -2,7 +2,7 @@
 
 
 from typing import Any, Dict, Optional
-from management.db.repository_transactions import repository_transaction, repository_unit_of_work
+from management.db.repository.transactions import repository_transaction, repository_unit_of_work
 
 from contracts.agent import AgentRepositorySnapshot
 from contracts.constants.constants import (
@@ -36,7 +36,7 @@ from management.services.notification.service import (
     create_repository_review_notification,
     deactivate_notifications,
 )
-from management.services.permission.identity.display import (
+from management.services.identity.display import (
     enrich_repository_identities,
     repository_identity_fields,
 )
@@ -427,7 +427,7 @@ async def create_agent_repository_listing_impl(
     if version_no < 0:
         raise ValueError("version_no must be >= 0")
 
-    from management.db.repository_transactions import current_repository_session, lock_repository_source
+    from management.db.repository.transactions import current_repository_session, lock_repository_source
     lock_repository_source(current_repository_session(), "agent", tenant_id, agent_id)
     repository_data = await _build_repository_data_from_agent(
         agent_id,

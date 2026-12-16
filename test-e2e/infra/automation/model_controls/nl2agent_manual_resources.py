@@ -20,19 +20,19 @@ from contracts.nl2agent_resources import RequirementDiscoveryInput, ResourceCard
 from infrastructure import nl2agent_semantic_retrieval as semantic
 from infrastructure.redis import nl2agent_retrieval_progress as progress, nl2agent_state as state_service
 from infrastructure.system_configuration import runtime as configuration
-from management.api.agent import creator
+from management.api.agent.creator import routes as creator
 from management.api.mcp import remote_mcp
 from management.api.skill import skill as skill_api
 from management.api.tool import tool_config
-from management.services.agent import nl2agent
+from management.services.agent.nl2agent import service as nl2agent
 from management.services.configuration import resource_denylist
 from management.services.skill import service as skills
 from management.services.tool import configuration as tools, discovery as tool_discovery
 from model_controls.database import database_fixture
 from model_controls.runtime import serve_fixture
 from nexent.skills.skill_manager import SkillManager
-from management.services.agent import nl2agent_resource_flow as flow
-from management.services.agent.nl2agent_state_service import ResourceScope, ResourceStateError
+from management.services.agent.nl2agent import resource_flow as flow
+from management.services.agent.nl2agent.state_service import ResourceScope, ResourceStateError
 from shared.factories.redis_target import deployed_redis_urls
 from shared.postgres import postgres_url
 

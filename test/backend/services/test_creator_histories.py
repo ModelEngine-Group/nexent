@@ -5,7 +5,7 @@
 import pytest
 
 from contracts.agent import SystemAgentRef
-from management.services.conversation import creator_histories as service
+from management.services.conversation.creator import histories as service
 
 
 @pytest.fixture

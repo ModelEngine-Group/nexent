@@ -17,10 +17,10 @@ _MODULES_TO_RESTORE = [
     "management.db.identity.cas_session",
     "management.db.identity.oauth_account",
     "management.db.identity.user_tenant",
-    "management.services.permission.identity.oauth",
+    "management.services.identity.oauth",
     "management.services.skill.transfer",
     "management.services.tool.configuration",
-    "management.services.permission.identity.session",
+    "management.services.identity.session",
 ]
 _ORIGINAL_MODULES = {name: sys.modules.get(name) for name in _MODULES_TO_RESTORE}
 
@@ -58,12 +58,12 @@ install_business_constant_stubs(consts_mock.const)
 sys.modules["management.db.identity.cas_session"] = MagicMock()
 sys.modules["management.db.identity.oauth_account"] = MagicMock()
 sys.modules["management.db.identity.user_tenant"] = MagicMock()
-sys.modules["management.services.permission.identity.oauth"] = MagicMock()
+sys.modules["management.services.identity.oauth"] = MagicMock()
 sys.modules["management.services.skill.transfer"] = MagicMock()
 sys.modules["management.services.tool.configuration"] = MagicMock()
-sys.modules["management.services.permission.identity.session"] = MagicMock()
+sys.modules["management.services.identity.session"] = MagicMock()
 
-from management.services.permission.identity.cas import (  # noqa: E402
+from management.services.identity.cas import (  # noqa: E402
     CasAuthenticationError,
     build_login_url,
     build_logout_url,
@@ -79,7 +79,7 @@ for _name, _module in _ORIGINAL_MODULES.items():
         sys.modules.pop(_name, None)
     else:
         sys.modules[_name] = _module
-sys.modules.pop("management.services.permission.identity.cas", None)
+sys.modules.pop("management.services.identity.cas", None)
 
 
 class TestCasServiceParsing(unittest.TestCase):

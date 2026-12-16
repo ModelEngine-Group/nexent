@@ -4,7 +4,7 @@
 
 from infrastructure.memory.ingestion import MemoryIngestionEventService as SharedIngestionService
 from management.db.memory import external_ingest_event_log as memory_external_ingest_event_log_db
-from management.db.memory import provider_config_param as memory_provider_config_param_db
+from management.db.memory.provider import param as memory_provider_config_param_db
 
 
 class MemoryIngestionEventService(SharedIngestionService):

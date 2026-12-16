@@ -7,8 +7,8 @@ from fastapi import HTTPException
 
 from contracts.conversation import ConversationTarget
 from contracts.errors.exceptions import AgentDraftEditError, WorkbenchError
-from management.api.conversation import conversation_management as routes
-from management.services.conversation import creator_targets
+from management.api.conversation import management as routes
+from management.services.conversation.creator import targets as creator_targets
 
 
 @pytest.mark.asyncio

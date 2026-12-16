@@ -10,7 +10,7 @@ from contracts.agentos_knowledge import (
 )
 from contracts.knowledge_cleanse import knowledge_artifact_prefix, parse_cleanse_request
 from contracts.knowledge_deletion import KnowledgeDeletionIntent
-from management.services.knowledge_base.file_authorization import (
+from management.services.knowledge_base.file.authorization import (
     KnowledgeFileAuthorization,
 )
 from nexent.storage.errors import ScopeDenied

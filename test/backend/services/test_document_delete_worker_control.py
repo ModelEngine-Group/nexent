@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from infrastructure.agentos_identity import ServicePrincipal
-from management.services.knowledge_base import deletion
+from management.services.knowledge_base.deletion import execute as deletion
 
 
 @pytest.mark.parametrize("scope", ["full", "source_only"])

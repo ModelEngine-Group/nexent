@@ -58,7 +58,7 @@ def get_installation_states(
 
 
 def uninstall_repository_copy(repository_id: int | None, skill_id: int, tenant_id: str, user_id: str) -> None:
-    from management.db.repository_transactions import repository_unit_of_work
+    from management.db.repository.transactions import repository_unit_of_work
     from management.services.skill.service import SkillService
 
     with repository_unit_of_work() as session:

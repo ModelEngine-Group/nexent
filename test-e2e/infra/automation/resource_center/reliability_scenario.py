@@ -13,10 +13,10 @@ from sqlalchemy import event, func, select
 
 from contracts.errors.exceptions import ReviewConflictError
 from management.db.models import AgentRepository, McpRecord, Notification
-from management.db.repository_reviews import REVIEW_MODELS
-from management.db.resource_review_model import ResourceReview
+from management.db.repository.reviews import REVIEW_MODELS
+from management.db.repository.review_model import ResourceReview
 from management.services.repository import reviews, review_notifications
-from management.db import repository_transactions
+from management.db.repository import transactions as repository_transactions
 
 
 def run_together(*operations):
@@ -180,7 +180,7 @@ import os, sys
 from sqlalchemy.orm import sessionmaker
 from infrastructure.rdb.client import db_client
 from management.services.repository import reviews, review_notifications
-from management.db import repository_transactions
+from management.db.repository import transactions as repository_transactions
 from contracts.review import ReviewDecisionRequest
 engine = db_client.engine.execution_options(schema_translate_map={'nexent':sys.argv[1]})
 db_client.session_maker = sessionmaker(bind=engine)

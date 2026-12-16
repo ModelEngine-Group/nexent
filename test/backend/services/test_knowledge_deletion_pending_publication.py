@@ -12,8 +12,8 @@ from contracts.knowledge_deletion import (
     DELETION_KNOWLEDGE_DATASET,
     KnowledgeDeletionIntent,
 )
-from management.services.knowledge_base.deletion_journal import DeletionJournal
-from management.services.knowledge_base.source_deletion import SourceDeletion
+from management.services.knowledge_base.deletion.journal import DeletionJournal
+from management.services.knowledge_base.source.deletion import SourceDeletion
 from nexent.storage.errors import Conflict, NotFound, OutcomeUnknown, ScopeDenied
 from nexent.storage.models import DeleteReceipt, RecordQuery, StorageScope
 
@@ -187,7 +187,7 @@ def test_original_finalizer_finishes_with_waiting_intent_then_charge_is_released
 
 
 def test_request_racing_put_keeps_existing_reconciliation_owner_and_never_reuploads(publication):  # noqa: F811
-    from management.services.file.source_reconcile import SourceReconciler
+    from management.services.file.source.reconcile import SourceReconciler
 
     publisher, upload, objects, update = publication
     update(upload_owner_service='nexent-config')

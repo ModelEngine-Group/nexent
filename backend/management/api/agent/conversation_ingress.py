@@ -32,13 +32,13 @@ from infrastructure.redis.workbench_debug_grant import (
     WorkbenchDebugGrantUnavailable,
     release_workbench_debug_grant,
 )
-from management.api.agentos_request import read_agentos_callback
-from management.services.agent import prepared_turn
+from management.api.system.agentos_request import read_agentos_callback
+from management.services.agent.prepared import turn as prepared_turn
 from management.services.agent.conversation_submission import submit_conversation
 from management.services.agent.preparation.evaluation_snapshot import (
     prepare_debug_snapshot,
 )
-from management.services.agent.runtime_client import (
+from management.services.agent.runtime.client import (
     _agentos_client,
     grant_prepared_debug,
 )

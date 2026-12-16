@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """D1 backend unit contracts derived from the functional baseline.
 
 These tests import production modules directly and never import Nexent's old
@@ -42,9 +44,9 @@ def _profile(version: str = "2026-01") -> SimpleNamespace:
 @STAGE
 @pytest.mark.case_id("UT-BE-007")
 def test_rbac_matrix_and_tenant_scope_are_case_normalized(monkeypatch: pytest.MonkeyPatch) -> None:
-    from permissions import rbac
-    from permissions.models import CurrentUser
-    from permissions.tenant_scope import resolve_personal_target_tenant
+    from permission import rbac
+    from permission.models import CurrentUser
+    from permission.tenant_scope import resolve_personal_target_tenant
 
     monkeypatch.setattr(rbac, "_INITIALIZED", True)
     monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {"ADMIN": {"knowledge:read", "knowledge:edit"}})

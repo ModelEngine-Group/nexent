@@ -10,10 +10,10 @@ from contracts.agentos_knowledge import (
     FileCleanseRequest,
     ObjectReference,
 )
-from management.services.file.cleanse_execution import consume_cleanse_once
-from management.services.file.cleanse_executor import CleanseExecutor
-from management.services.file.cleanse_worker import HANDLER
-from management.services.file.run_cleanse_service import FileCleanseService
+from management.services.file.cleanse.execution import consume_cleanse_once
+from management.services.file.cleanse.executor import CleanseExecutor
+from management.services.file.cleanse.worker import HANDLER
+from management.services.file.run_cleanse.service import FileCleanseService
 from nexent.storage.errors import NotFound, ScopeDenied
 from nexent.storage.models import ObjectRef, Revision, StorageScope, TaskEnvelope
 

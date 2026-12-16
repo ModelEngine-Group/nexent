@@ -10,7 +10,7 @@ from nexent.core.concurrency import run_blocking
 
 from infrastructure.file_processing.process import run_conversion_process
 
-logger = logging.getLogger("management.services.file.upload")
+logger = logging.getLogger("management.services.file.upload.utils")
 
 
 def ensure_secure_libreoffice_profile_dir(profile_dir: str) -> Path:

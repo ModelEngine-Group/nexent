@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 from fastapi import FastAPI
-from management.services.knowledge_base import summary_dispatch as module
+from management.services.knowledge_base.summary import dispatch as module
 from nexent.storage.errors import Conflict, InvalidInput, ScopeDenied, Unavailable
 from nexent.storage.models import Page
 

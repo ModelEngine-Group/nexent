@@ -6,15 +6,15 @@ import logging
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.knowledge import KEY_TENANT_HARD_LIMIT_BYTES, STORAGE_LEDGER_DATASET
-from management.services.knowledge_base.file_reader import KnowledgeFileReader
-from management.services.knowledge_base.quota_rules import (
+from management.services.knowledge_base.file.reader import KnowledgeFileReader
+from management.services.knowledge_base.quota.rules import (
     check_kb_capacity,
     check_tenant_capacity,
     check_user_capacity,
     parse_personal_quota,
     source_sizes,
 )
-from management.services.knowledge_base.source_reference import (
+from management.services.knowledge_base.source.reference import (
     resolve_storage_reference,
 )
 from nexent.storage.errors import (

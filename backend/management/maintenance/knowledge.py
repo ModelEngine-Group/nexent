@@ -17,7 +17,7 @@ from contracts.knowledge_maintenance import (
     TASK_PENDING_CHECKS,
     VECTOR_PENDING_CHECKS,
 )
-from management.services.knowledge_base.source_inspection import (
+from management.services.knowledge_base.source.inspection import (
     KnowledgeSourceInspector,
 )
 from nexent.core.concurrency import (
@@ -60,7 +60,7 @@ def _scan_sources(args, scope, context, emit):
 
 
 def _scan_vectors(args, scope, context, emit):
-    from management.services.knowledge_base.legacy_vectors import LegacyVectorInspector
+    from management.services.knowledge_base.legacy.vectors import LegacyVectorInspector
 
     inspector = LegacyVectorInspector(cancellation_scope=scope)
     options = {'resolve_files': True} if getattr(args, 'resolve_files', False) else {}
@@ -115,8 +115,8 @@ async def inspect_vectors(args):
 
 
 async def _verify_vector_files(args, scope, context, emit):
-    from management.services.knowledge_base.legacy_migration import LegacyMigrationService
-    from management.services.knowledge_base.legacy_vectors import LegacyVectorInspector
+    from management.services.knowledge_base.legacy.migration import LegacyMigrationService
+    from management.services.knowledge_base.legacy.vectors import LegacyVectorInspector
 
     actor = ServicePrincipal(args.user_id, args.tenant_id)
     inspector = LegacyVectorInspector(cancellation_scope=scope)
@@ -147,7 +147,7 @@ async def _verify_vector_files(args, scope, context, emit):
 
 
 def _scan_tasks(args, scope, context, emit):
-    from management.services.knowledge_base.legacy_tasks import LegacyTaskInspector
+    from management.services.knowledge_base.legacy.tasks import LegacyTaskInspector
 
     inspector = LegacyTaskInspector(cancellation_scope=scope)
     return inspector.scan(args.knowledge_id, ServicePrincipal(args.user_id, args.tenant_id),
@@ -155,7 +155,7 @@ def _scan_tasks(args, scope, context, emit):
 
 
 def _archive_tasks(args, scope, context, emit):
-    from management.services.knowledge_base.legacy_tasks import LegacyTaskInspector
+    from management.services.knowledge_base.legacy.tasks import LegacyTaskInspector
 
     if getattr(args, 'legacy_quiesced', False) is not True:
         raise InvalidInput()
@@ -187,7 +187,7 @@ async def inspect_runtime(args):
 
 
 async def _migrate_chunk(args, scope, context, emit):
-    from management.services.knowledge_base.legacy_chunk_migration import LegacyChunkMigration
+    from management.services.knowledge_base.legacy.chunk_migration import LegacyChunkMigration
 
     return await LegacyChunkMigration(cancellation_scope=scope).migrate(
         args.knowledge_id, args.document_id, args.collection_revision, args.document_revision,

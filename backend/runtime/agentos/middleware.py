@@ -2,7 +2,7 @@
 """Connect the AgentOS server to the Runtime identity context."""
 
 from contracts.constants import environment
-from gateway.identity.context import identity_context
+from permission.identity.context import identity_context
 from agentos.server import AgentOSMiddleware as ProtocolMiddleware
 
 

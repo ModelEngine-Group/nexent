@@ -15,7 +15,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 
 @pytest.fixture
 def quota(mocker):
-    from management.services.file import upload_quota as module
+    from management.services.file.upload import quota as module
 
     actor = ServicePrincipal('user', 'tenant')
     storage = SimpleNamespace(tenant_id='tenant', knowledge_id=1, index_name='kb', ingroup_permission='PRIVATE')

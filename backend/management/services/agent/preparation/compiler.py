@@ -23,7 +23,7 @@ from management.db.agent.repository import (
     search_agent_info_by_agent_id,
 )
 from management.db.model.repository import get_model_by_model_id
-from management.services.knowledge_base.summary_metadata import run_summary_metadata
+from management.services.knowledge_base.summary.metadata import run_summary_metadata
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.agent_context_inputs import build_context_inputs
 from infrastructure.agent_context_policy import (
@@ -62,7 +62,7 @@ from infrastructure.agent_run_budget import (
     _resolve_input_budget,
     build_context_manager_config,
 )
-from management.services.model.run_controls import select_configured_model_id
+from management.services.model.run.controls import select_configured_model_id
 from nexent.core.agents.contracts.config import (
     AgentConfig,
     ToolConfig,
@@ -315,7 +315,7 @@ async def create_agent_config(
     # Build the system prompt from the single stored Agent instruction field
     prompt = agent_info.get("prompt", "")
     if agent_info.get("agent_origin") == "SYSTEM":
-        from management.services.agent.system import localized_system_prompt
+        from management.services.agent.system.service import localized_system_prompt
 
         prompt = localized_system_prompt(agent_info, language)
 

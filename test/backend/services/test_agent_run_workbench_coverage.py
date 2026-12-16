@@ -20,10 +20,13 @@ from contracts.knowledge import ResolvedKnowledgeScope
 from contracts.tool import ToolParamsRequest
 from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
 from management.api.agent import conversation_run
-from management.services.agent import conversation_submission, prepared_turn, runtime_client, workbench
+from management.services.agent import conversation_submission
+from management.services.agent.prepared import turn as prepared_turn
+from management.services.agent.runtime import client as runtime_client
+from management.services.agent import workbench
 from management.services.agent.preparation import evaluation_snapshot
 from management.services.knowledge_base import mount, scope
-from management.services.model import run_controls
+from management.services.model.run import controls as run_controls
 
 from .test_agentos_raw_preparation import preparation
 from .test_prepared_public_turn import ACTOR, PAYLOAD, REFERENCE, flow

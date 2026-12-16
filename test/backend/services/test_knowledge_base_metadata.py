@@ -27,7 +27,7 @@ from contracts.knowledge_base_metadata import (
     KNOWLEDGE_TOOL_BINDINGS as TOOLS,
 )
 from contracts.knowledge_deletion import KnowledgeDeletionIntent
-from management.services.knowledge_base.base_deletion import (
+from management.services.knowledge_base.base_deletion.execute import (
     request_knowledge_base_deletion,
 )
 from management.services.knowledge_base.base_metadata import (
@@ -222,7 +222,7 @@ def test_unfinished_file_rolls_back_parent_and_leaves_all_bindings(metadata):
 
 
 def test_coordinator_finishes_metadata_pending_without_any_new_rpc(metadata, monkeypatch):
-    from management.services.knowledge_base.base_deletion_coordinator import (
+    from management.services.knowledge_base.base_deletion.coordinator import (
         KnowledgeBaseDeletionCoordinator,
     )
 
@@ -238,7 +238,7 @@ def test_coordinator_finishes_metadata_pending_without_any_new_rpc(metadata, mon
         kwargs.pop('owner')
         return await asyncio.to_thread(fn, *args, **kwargs)
 
-    monkeypatch.setattr('management.services.knowledge_base.base_deletion_coordinator.run_blocking', blocking)
+    monkeypatch.setattr('management.services.knowledge_base.base_deletion.coordinator.run_blocking', blocking)
     client = SimpleNamespace(delete_knowledge_base=AsyncMock(), inspect_knowledge_base_deletion=AsyncMock())
     coordinator = KnowledgeBaseDeletionCoordinator(None, client, ports=ports, metadata_ports=ports)
     result = asyncio.run(coordinator.request('kb-one', m.s.actor))

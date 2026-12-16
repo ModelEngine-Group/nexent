@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from backend.mcp import launcher as service
-from gateway.identity.context import identity_context
-from gateway.identity.protocol import IdentityError
+from permission.identity.context import identity_context
+from permission.identity.protocol import IdentityError
 
 
 @pytest.mark.asyncio

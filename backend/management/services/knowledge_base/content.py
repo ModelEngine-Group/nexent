@@ -10,7 +10,7 @@ from contracts.agentos_knowledge import KnowledgeLegacyImageRequest
 from management.services.knowledge_base.content_authorization import (
     authorize_knowledge_content,
 )
-from management.services.knowledge_base.legacy_image import fetch_legacy_image
+from management.services.knowledge_base.legacy.image import fetch_legacy_image
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 from nexent.storage.models import OperationContext

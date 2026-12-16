@@ -38,7 +38,7 @@ sys.path.insert(0, str(REPO_ROOT / "backend"))
 sys.path.insert(0, str(REPO_ROOT))  # infrastructure/ lives at the repo root
 
 SNAPSHOT = REPO_ROOT / "backend" / "gateway" / "exposure" / "registry.json"
-GATE_PACKAGES = ("management.api.northbound_gates", "ops.api.northbound_gates")
+GATE_PACKAGES = ("management.api.northbound.gates", "ops.api.northbound_gates")
 LEGACY_PREFIXES = ("/nb/a2a/",)  # preserved sections owned elsewhere
 
 # Gate module prefix -> the real microservice the gate lives in. The gateway
@@ -55,7 +55,7 @@ SERVICE_OWNERSHIP = {
 def _gate_service(module_name: str) -> str:
     """Resolve the owning microservice from the gate module path.
 
-    ``management.api.northbound_gates.*`` -> management; a future
+    ``management.api.northbound.gates.*`` -> management; a future
     ``runtime.api.northbound_gates.*`` -> runtime. Fails loud on unknown
     owners so a new service cannot ride the wrong prefix silently.
     """
@@ -84,7 +84,7 @@ def _audit_dependency_present(endpoint) -> bool:
 def _collect_gate_rows():
     """Import the gate routers and derive one snapshot row per capability.
 
-    Every service exposing /nb gates owns a ``northbound_gates`` package with
+    Every service exposing /nb gates declares a gate package in ``GATE_PACKAGES`` with
     a ``nb_capability_routers()`` entry point; importing them all keeps one
     declaration -> one row pipeline across services (SERVICE_OWNERSHIP maps
     each package root to the real owning microservice).
@@ -177,7 +177,7 @@ def main() -> int:
 
     def _is_gate_row(r):
         expected = _route_id(r["method"], r["path"], r.get("transport", "http"))
-        return r["route_id"] == expected and "northbound_gates" in r.get("source", "")
+        return r["route_id"] == expected and r.get("source", "").startswith(tuple(package + "." for package in GATE_PACKAGES))
 
     kept = [r for r in existing_rows if not _is_gate_row(r)]
     # Check collisions against preserved rows only (idempotent regeneration).

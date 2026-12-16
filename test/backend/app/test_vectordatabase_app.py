@@ -427,7 +427,7 @@ async def test_delete_index_success(vdb_core_mock, redis_service_mock, auth_data
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("infrastructure.redis.legacy_task_state.get_redis_service", return_value=redis_service_mock), \
-            patch("management.services.knowledge_base.file_listing.list_knowledge_files") as mock_list_files, \
+            patch("management.services.knowledge_base.file.listing.list_knowledge_files") as mock_list_files, \
             patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.delete_knowledge_base") as mock_full_delete, \
             patch("management.services.tag.library.TagManagementService.cleanup_resource_assignments") as cleanup_resource, \
             patch("management.services.tag.library.TagManagementService.cleanup_document_assignments_for_knowledge_base") as cleanup_documents:
@@ -554,7 +554,7 @@ async def test_delete_index_redis_error(vdb_core_mock, redis_service_mock, auth_
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("infrastructure.redis.legacy_task_state.get_redis_service", return_value=redis_service_mock), \
-            patch("management.services.knowledge_base.file_listing.list_knowledge_files") as mock_list_files, \
+            patch("management.services.knowledge_base.file.listing.list_knowledge_files") as mock_list_files, \
             patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.delete_knowledge_base") as mock_full_delete, \
             patch("management.services.tag.library.TagManagementService.cleanup_resource_assignments"), \
             patch("management.services.tag.library.TagManagementService.cleanup_document_assignments_for_knowledge_base"):
@@ -847,7 +847,7 @@ async def test_get_index_files_success(vdb_core_mock):
     """
     # Setup mocks
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.services.knowledge_base.file_listing.list_knowledge_files") as mock_list_files:
+            patch("management.services.knowledge_base.file.listing.list_knowledge_files") as mock_list_files:
 
         index_name = "test_index"
         expected_files = {
@@ -879,7 +879,7 @@ async def test_get_index_files_exception(vdb_core_mock, auth_data):
     """
     # Setup mocks
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.services.knowledge_base.file_listing.list_knowledge_files") as mock_list_files:
+            patch("management.services.knowledge_base.file.listing.list_knowledge_files") as mock_list_files:
 
         index_name = "test_index"
 
@@ -911,7 +911,7 @@ async def test_get_index_files_validation_exception(vdb_core_mock):
     """
     # Setup mocks
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.services.knowledge_base.file_listing.list_knowledge_files") as mock_list_files:
+            patch("management.services.knowledge_base.file.listing.list_knowledge_files") as mock_list_files:
 
         index_name = "test_index"
 
@@ -940,7 +940,7 @@ async def test_get_index_files_timeout_exception(vdb_core_mock):
     """
     # Setup mocks
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.services.knowledge_base.file_listing.list_knowledge_files") as mock_list_files:
+            patch("management.services.knowledge_base.file.listing.list_knowledge_files") as mock_list_files:
 
         index_name = "test_index"
 
@@ -969,7 +969,7 @@ async def test_get_index_files_permission_exception(vdb_core_mock):
     """
     # Setup mocks
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.services.knowledge_base.file_listing.list_knowledge_files") as mock_list_files:
+            patch("management.services.knowledge_base.file.listing.list_knowledge_files") as mock_list_files:
 
         index_name = "test_index"
 
@@ -2795,7 +2795,7 @@ async def test_get_index_files_preserves_read_permission_error(vdb_core_mock, au
         "management.api.knowledge_base.vectordatabase.get_vector_db_core",
         return_value=vdb_core_mock,
     ), patch(
-        "management.services.knowledge_base.file_listing.list_knowledge_files",
+        "management.services.knowledge_base.file.listing.list_knowledge_files",
         side_effect=ScopeDenied(),
     ) as mock_list_files:
         response = client.get(
@@ -2814,7 +2814,7 @@ async def test_get_index_files_delegates_document_tags_once_as_actual_actor(mock
     files = [{"path_or_url": "knowledge_base/a.txt", "file": "a.txt"}, {"file": "lifecycle-only.txt"}]
     assignment = {"definition_id": 3, "display_value": "Finance"}
     mocker.patch.object(module, "get_current_user_id", return_value=("user-1", "tenant-1"))
-    mocker.patch("management.services.knowledge_base.file_listing.list_knowledge_files", return_value={"files": files})
+    mocker.patch("management.services.knowledge_base.file.listing.list_knowledge_files", return_value={"files": files})
     tags = mocker.patch.object(module, "project_authorized_document_tags", return_value=[dict(files[0], tags=[assignment]), dict(files[1], tags=[])])
     response = await module.get_index_files("kb-index", "Bearer token")
     assert response == {"status": "success", "files": tags.return_value}
@@ -3015,7 +3015,7 @@ class TestVectordatabaseAuditEntries:
 
 
 def test_delete_document_returns_conflict_for_unverified_source(auth_data):
-    from management.services.knowledge_base.deletion_selection import DeletionSourceUnverified
+    from management.services.knowledge_base.deletion.selection import DeletionSourceUnverified
 
     with patch("management.api.knowledge_base.vectordatabase.get_current_user_id",
                return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
@@ -3033,7 +3033,7 @@ def test_delete_document_returns_conflict_for_unverified_source(auth_data):
 
 @pytest.mark.parametrize("error_type", [TimeoutError, DeadlineExceeded])
 def test_file_list_timeout_preserves_failure_envelope_without_duplicate_error_log(auth_data, caplog, error_type):
-    with patch("management.services.knowledge_base.file_listing.list_knowledge_files", new=AsyncMock(side_effect=error_type())) as listing:
+    with patch("management.services.knowledge_base.file.listing.list_knowledge_files", new=AsyncMock(side_effect=error_type())) as listing:
         response = client.get(f"/indices/{auth_data['index_name']}/files", headers=auth_data["auth_header"])
     assert response.status_code == 500
     assert response.json() == {"detail": f"Error indexing documents: {error_type()}"}

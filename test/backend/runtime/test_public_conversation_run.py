@@ -15,8 +15,8 @@ from contracts.errors.exceptions import (
     AgentNotFoundError, ForbiddenError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError,
     RuntimeUpstreamError, SnapshotCompilationError, UnknownMCPArgumentOverrideError, ValidationError,
 )
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agentos_identity import ServicePrincipal
 from runtime.agentos import debug_preparation
 from runtime.api import conversation_run

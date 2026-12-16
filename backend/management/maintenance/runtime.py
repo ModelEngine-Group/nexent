@@ -19,7 +19,7 @@ from infrastructure.rdb.agent_execution import recover_expired_executions
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.model_records import fail_detecting_models_on_startup
 from infrastructure.workspace_cleanup import cleanup_orphaned_agent_workspaces
-from management.recovery import recover_runtime_tasks
+from management.services.system.recovery import recover_runtime_tasks
 
 
 logger = logging.getLogger(__name__)

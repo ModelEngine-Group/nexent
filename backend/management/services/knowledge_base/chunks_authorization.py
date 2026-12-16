@@ -5,7 +5,7 @@ from contracts.agentos_knowledge import (
     KnowledgeChunksAuthorization,
     KnowledgeChunksGrant,
 )
-from management.services.knowledge_base.file_reader import KnowledgeFileReader
+from management.services.knowledge_base.file.reader import KnowledgeFileReader
 from nexent.storage.errors import ScopeDenied
 
 from infrastructure.knowledge_search import knowledge_search_revision

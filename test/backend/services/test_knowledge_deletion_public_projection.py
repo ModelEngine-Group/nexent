@@ -2,7 +2,7 @@
 """DELETE-PUBLIC-02: confirmed results preserve the public deletion fields."""
 
 import pytest
-from management.services.knowledge_base.deletion_public import (
+from management.services.knowledge_base.deletion.public import (
     project_deletion,
     with_cleanup_summary,
 )

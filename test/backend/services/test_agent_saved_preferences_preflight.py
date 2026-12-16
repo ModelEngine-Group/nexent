@@ -7,9 +7,9 @@ from pydantic import ValidationError
 from contracts.agent import AgentRequest
 from contracts.agentos import AgentRunReference, CompatibilityConversationRun
 from contracts.errors.exceptions import RunModelControlsError
-from management.services.agent import runtime_client
+from management.services.agent.runtime import client as runtime_client
 from management.services.agent.preparation import evaluation_snapshot, run
-from management.services.model import run_controls
+from management.services.model.run import controls as run_controls
 
 
 @pytest.mark.asyncio

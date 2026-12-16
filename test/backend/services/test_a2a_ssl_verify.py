@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from contracts.a2a import DiscoverExternalAgentFromUrlRequest as DiscoverFromUrlRequest
-from management.services.agent.a2a import catalog
+from management.services.a2a import catalog
 
 
 @pytest.mark.parametrize("value", [True, False])

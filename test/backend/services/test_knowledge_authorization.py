@@ -8,8 +8,8 @@ import pytest
 from contracts.agentos_knowledge import KnowledgeAuthorizationRequest, ObjectReference
 from contracts.knowledge_collections import KnowledgeCollectionAuthorization
 from contracts.knowledge_deletion import KnowledgeDeletionIntent
-from management.services.file.cleanse_jobs import CleanseJobs
-from management.services.knowledge_base import collection_authorization
+from management.services.file.cleanse.jobs import CleanseJobs
+from management.services.knowledge_base.collection import authorization as collection_authorization
 from management.services.knowledge_base.authorization import KnowledgeAuthorization
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import (

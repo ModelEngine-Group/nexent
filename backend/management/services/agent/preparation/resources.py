@@ -13,7 +13,7 @@ from infrastructure.a2a_execution import (
     extract_url_from_card as _extract_url_from_card,
     _resolve_scheme_field as _resolve_scheme_field,
 )
-from management.services.knowledge_base.summary_metadata import SummaryMetadata
+from management.services.knowledge_base.summary.metadata import SummaryMetadata
 from nexent.storage.errors import DeadlineExceeded, OperationCancelled
 from nexent.core.agents.contracts.config import ExternalA2AAgentConfig, ToolConfig
 

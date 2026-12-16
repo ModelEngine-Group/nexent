@@ -7,8 +7,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from gateway.identity.downstream import IdentityError
-from management.services.permission.identity.gateway_lookup import resolve_gateway_identity
+from permission.identity.downstream import IdentityError
+from management.services.identity.gateway_lookup import resolve_gateway_identity
 
 
 @pytest.fixture

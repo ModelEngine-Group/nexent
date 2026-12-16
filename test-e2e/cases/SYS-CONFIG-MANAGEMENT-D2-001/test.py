@@ -5,13 +5,13 @@ from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
-from management.services.permission.identity.session import authenticate
+from management.services.identity.session import authenticate
 from infrastructure.system_configuration.catalog import (
     DEFAULT_CATALOG,
     ConfigurationValidationError,
 )
 from ops.api.application import create_app
-from permissions.models import CurrentUser
+from permission.models import CurrentUser
 
 
 def _items():
@@ -49,7 +49,7 @@ def test_catalog_and_authorization_contract():
 
     for role, expected_status in (("SU", 200), ("OPS", 403)):
         with (
-            patch("permissions.operations.has_permission", return_value=True),
+            patch("permission.operations.has_permission", return_value=True),
             patch(
                 "ops.api.system_configurations.list_system_configurations",
                 return_value=_items(),
@@ -68,7 +68,7 @@ def test_catalog_and_authorization_contract():
 
     for role in ("ADMIN", "USER"):
         with (
-            patch("permissions.operations.has_permission", return_value=False),
+            patch("permission.operations.has_permission", return_value=False),
             patch("ops.api.system_configurations.list_system_configurations") as query,
         ):
             denied = _request("GET", "/system_configurations", role)
@@ -168,7 +168,7 @@ def test_atomic_save_and_notification_degradation_contract():
 def test_only_su_can_save_platform_configuration():
     for role, expected_status in (("SU", 200), ("OPS", 403)):
         with (
-            patch("permissions.operations.has_permission", return_value=True),
+            patch("permission.operations.has_permission", return_value=True),
             patch(
                 "ops.api.system_configurations.save_system_configurations",
                 return_value={

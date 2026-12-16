@@ -11,7 +11,7 @@ from contracts.agentos_knowledge import (
     FileCleanseRequest,
     ObjectReference,
 )
-from management.services.file.cleanse_jobs import CleanseJobs
+from management.services.file.cleanse.jobs import CleanseJobs
 from nexent.storage.errors import Conflict, NotFound
 from nexent.storage.models import PageRequest, RecordQuery, Revision, StorageScope
 

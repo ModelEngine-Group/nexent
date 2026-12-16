@@ -35,10 +35,10 @@ from management.db.file.attachment import (
 )
 from management.db.model.repository import get_model_by_model_id
 from management.services.configuration.tenant.settings import tenant_config_manager
-from management.services.file.source_upload import upload_knowledge_source
-from management.services.file.upload_admission import admit_knowledge_uploads, update_upload_record
-from management.services.file.upload_context import resolve_upload_context
-from management.services.knowledge_base.usage_cache import invalidate_usage_cache
+from management.services.file.source.upload import upload_knowledge_source
+from management.services.file.upload.admission import admit_knowledge_uploads, update_upload_record
+from management.services.file.upload.context import resolve_upload_context
+from management.services.knowledge_base.usage.cache import invalidate_usage_cache
 from management.services.model.names import get_model_name_from_config
 from nexent import MessageObserver
 from nexent.core.concurrency import run_blocking
@@ -365,7 +365,7 @@ async def upload_files_impl(
                     zip(lifecycle_record_indices, lifecycle_records))
         quota_service = None
         if storage_context:
-            from management.services.file.upload_quota import UploadQuota
+            from management.services.file.upload.quota import UploadQuota
 
             total_file_size = await _get_complete_upload_batch_size(file)
             quota_service = UploadQuota(actor, storage_context)
@@ -448,7 +448,7 @@ async def upload_files_impl(
         # Resolve filename conflicts against existing KB documents by renaming (e.g., name -> name_1)
         if index_name:
             try:
-                from management.services.knowledge_base.file_listing import (
+                from management.services.knowledge_base.file.listing import (
                     list_knowledge_files,
                 )
 

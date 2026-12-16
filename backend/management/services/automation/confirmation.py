@@ -13,7 +13,7 @@ from infrastructure.automation_chat_confirmation import (
 from management.clients.model import invoke_chat_prompt
 from management.db.automation import repository
 from management.db.conversation.prepared_turn import previous_automation_invitation
-from management.services.automation.intent import resolve_automation_model_id
+from management.services.automation.intent.service import resolve_automation_model_id
 from management.services.automation.prompt import detect_instruction_language
 from management.services.automation.service import agent_automation_facade
 from management.services.model.text import remove_think_blocks

@@ -3,9 +3,9 @@
 
 import jwt
 
-from gateway.identity.policy import canonical_path, is_public_request
-from gateway.identity.protocol import IdentityError, bearer_token
-from gateway.identity.token_codec import decode_session
+from permission.identity.policy import canonical_path, is_public_request
+from permission.identity.protocol import IdentityError, bearer_token
+from permission.identity.token_codec import decode_session
 from gateway.security.browser_session import ACCESS
 from gateway.security.management_client import IdentityUnavailable
 

@@ -7,18 +7,18 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from management.services.knowledge_base.personal_capacity_access import (
+from management.services.knowledge_base.personal_capacity.access import (
     PersonalCapacityAccess,
 )
-from management.services.knowledge_base.personal_capacity_read import (
+from management.services.knowledge_base.personal_capacity.read import (
     PersonalCapacityReader,
 )
-from management.services.knowledge_base.quota_authorization import require_quota_scope
-from management.services.knowledge_base.quota_config_records import (
+from management.services.knowledge_base.quota.authorization import require_quota_scope
+from management.services.knowledge_base.quota.config_records import (
     QuotaConfigurationRecords,
 )
-from management.services.knowledge_base.quota_formatting import bytes_to_readable
-from management.services.knowledge_base.quota_rules import (
+from management.services.knowledge_base.quota.formatting import bytes_to_readable
+from management.services.knowledge_base.quota.rules import (
     check_user_quota_allocation,
     parse_personal_quota,
 )

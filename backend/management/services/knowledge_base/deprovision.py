@@ -36,7 +36,7 @@ class KnowledgeCleanupPlan:
 
 
 def _coordinator():
-    from management.services.knowledge_base.ingestion_dispatch import (
+    from management.services.knowledge_base.ingestion.dispatch import (
         default_base_deletion_coordinator,
         default_coordinator,
     )

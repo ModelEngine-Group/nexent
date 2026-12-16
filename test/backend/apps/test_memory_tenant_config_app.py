@@ -5,7 +5,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from management.api.memory import memory_config
+from management.api.memory import config as memory_config
 
 
 @pytest.fixture

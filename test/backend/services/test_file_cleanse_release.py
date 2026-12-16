@@ -13,8 +13,8 @@ from contracts.agentos_knowledge import (
     FileCleanseLookup,
     ObjectReference,
 )
-from management.services.file import run_cleanse_service
-from management.services.file.cleanse_jobs import DATASET
+from management.services.file.run_cleanse import service as run_cleanse_service
+from management.services.file.cleanse.jobs import DATASET
 from nexent.storage.errors import (
     Conflict,
     InvalidInput,
@@ -223,7 +223,7 @@ def test_reservation_cas_rejects_stale_revision_before_any_object_access(complet
 
 
 def test_lost_final_commit_does_not_repeat_object_deletion(completed, mocker):
-    from management.services.file.cleanse_jobs import CleanseJobs
+    from management.services.file.cleanse.jobs import CleanseJobs
 
     service, reference, port, data, deletes, factory, _ = completed
     mocker.patch.object(CleanseJobs, "finish_release", side_effect=Conflict())
@@ -238,7 +238,7 @@ def test_lost_final_commit_does_not_repeat_object_deletion(completed, mocker):
 
 @pytest.mark.parametrize("changed", ["source", "parser"])
 def test_manifest_identity_is_verified_before_deleting_anything(changed):
-    from management.services.file.cleanse_release import release_artifacts
+    from management.services.file.cleanse.release import release_artifacts
 
     reference = request()
     scope = FileCleanseLookup(run_id=reference.run_id, job_id="c" * 32)

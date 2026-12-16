@@ -9,7 +9,7 @@ from contracts.knowledge_chunk_projection import (
     public_id_matches,
     public_path_matches,
 )
-from management.services.knowledge_base.chunk_browser import KnowledgeChunkBrowser
+from management.services.knowledge_base.chunk.browser import KnowledgeChunkBrowser
 from nexent.storage.errors import ScopeDenied
 from pydantic import ValidationError
 

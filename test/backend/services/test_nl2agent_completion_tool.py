@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from contracts.errors.exceptions import AgentDraftEditError
-from management.services.agent import nl2agent as service
-from management.services.agent import nl2agent_tools as tools
+from management.services.agent.nl2agent import service as service
+from management.services.agent.nl2agent import tools as tools
 
 
 @pytest.fixture

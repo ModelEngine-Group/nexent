@@ -6,7 +6,7 @@ from unittest.mock import ANY, AsyncMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from management.api.conversation import conversation_share as conversation_share_app
+from management.api.conversation import share as conversation_share_app
 
 from test.common.file_streams import object_stream
 
@@ -39,7 +39,7 @@ def test_parse_range_header():
 
 def test_create_conversation_share_endpoint_success(mocker):
     mock_get_user = mocker.patch(
-        "management.api.conversation.conversation_share.get_current_user_id",
+        "management.api.conversation.share.get_current_user_id",
         return_value=("user_1", "tenant_1"),
     )
     def create_snapshot(**_kwargs):
@@ -53,7 +53,7 @@ def test_create_conversation_share_endpoint_success(mocker):
         }
 
     mock_create = mocker.patch(
-        "management.api.conversation.conversation_share.create_share_snapshot_service",
+        "management.api.conversation.share.create_share_snapshot_service",
         side_effect=create_snapshot,
     )
 
@@ -85,11 +85,11 @@ def test_create_conversation_share_endpoint_success(mocker):
 
 def test_create_conversation_share_endpoint_defaults_to_legacy_renderer(mocker):
     mocker.patch(
-        "management.api.conversation.conversation_share.get_current_user_id",
+        "management.api.conversation.share.get_current_user_id",
         return_value=("user_1", "tenant_1"),
     )
     mock_create = mocker.patch(
-        "management.api.conversation.conversation_share.create_share_snapshot_service",
+        "management.api.conversation.share.create_share_snapshot_service",
         return_value={"share_id": "share_token"},
     )
 
@@ -101,11 +101,11 @@ def test_create_conversation_share_endpoint_defaults_to_legacy_renderer(mocker):
 
 def test_create_conversation_share_endpoint_value_error(mocker):
     mocker.patch(
-        "management.api.conversation.conversation_share.get_current_user_id",
+        "management.api.conversation.share.get_current_user_id",
         return_value=("user_1", "tenant_1"),
     )
     mocker.patch(
-        "management.api.conversation.conversation_share.create_share_snapshot_service",
+        "management.api.conversation.share.create_share_snapshot_service",
         side_effect=ValueError("Conversation is not accessible"),
     )
 
@@ -117,14 +117,14 @@ def test_create_conversation_share_endpoint_value_error(mocker):
 
 def test_create_conversation_share_endpoint_unexpected_error(mocker):
     mocker.patch(
-        "management.api.conversation.conversation_share.get_current_user_id",
+        "management.api.conversation.share.get_current_user_id",
         return_value=("user_1", "tenant_1"),
     )
     mocker.patch(
-        "management.api.conversation.conversation_share.create_share_snapshot_service",
+        "management.api.conversation.share.create_share_snapshot_service",
         side_effect=RuntimeError("db down"),
     )
-    mock_logger = mocker.patch("management.api.conversation.conversation_share.logger")
+    mock_logger = mocker.patch("management.api.conversation.share.logger")
 
     response = client.post("/share/conversation/7", json={"mode": "all"})
 
@@ -135,7 +135,7 @@ def test_create_conversation_share_endpoint_unexpected_error(mocker):
 
 def test_get_conversation_share_endpoint_success(mocker):
     mock_get = mocker.patch(
-        "management.api.conversation.conversation_share.get_share_snapshot_service",
+        "management.api.conversation.share.get_share_snapshot_service",
         return_value={"share_id": "share_token", "snapshot": {"message": []}},
     )
 
@@ -148,7 +148,7 @@ def test_get_conversation_share_endpoint_success(mocker):
 
 def test_get_conversation_share_endpoint_not_found(mocker):
     mocker.patch(
-        "management.api.conversation.conversation_share.get_share_snapshot_service",
+        "management.api.conversation.share.get_share_snapshot_service",
         side_effect=ValueError("Share not found"),
     )
 
@@ -160,7 +160,7 @@ def test_get_conversation_share_endpoint_not_found(mocker):
 
 def test_download_share_asset_endpoint_success(mocker):
     mocker.patch(
-        "management.api.conversation.conversation_share.get_share_asset_service",
+        "management.api.conversation.share.get_share_asset_service",
         return_value={
             "object_name": "attachments/user_1/report.pdf",
             "filename": "report.pdf",
@@ -171,7 +171,7 @@ def test_download_share_asset_endpoint_success(mocker):
         yield b"bc"
 
     mocker.patch(
-        "management.api.conversation.conversation_share.open_download",
+        "management.api.conversation.share.open_download",
         new_callable=AsyncMock,
         return_value=(chunks(), "application/pdf"),
     )
@@ -187,7 +187,7 @@ def test_download_share_asset_endpoint_success(mocker):
 
 def test_download_share_asset_endpoint_not_found(mocker):
     mocker.patch(
-        "management.api.conversation.conversation_share.get_share_asset_service",
+        "management.api.conversation.share.get_share_asset_service",
         side_effect=ValueError("Share asset not found"),
     )
 
@@ -199,20 +199,20 @@ def test_download_share_asset_endpoint_not_found(mocker):
 
 def test_preview_share_asset_endpoint_full_content(mocker):
     mocker.patch(
-        "management.api.conversation.conversation_share.get_share_asset_service",
+        "management.api.conversation.share.get_share_asset_service",
         return_value={
             "object_name": "attachments/user_1/report.pdf",
             "filename": "report.pdf",
         },
     )
     mocker.patch(
-        "management.api.conversation.conversation_share.resolve_preview_file",
+        "management.api.conversation.share.resolve_preview_file",
         new_callable=AsyncMock,
         return_value=("attachments/user_1/report.pdf", "application/pdf", 6),
     )
     stream = object_stream(b"abcdef")
     mock_get_stream = mocker.patch(
-        "management.api.conversation.conversation_share.open_preview",
+        "management.api.conversation.share.open_preview",
         return_value=stream,
     )
 
@@ -227,17 +227,17 @@ def test_preview_share_asset_endpoint_full_content(mocker):
 
 def test_preview_share_asset_endpoint_partial_content(mocker):
     mocker.patch(
-        "management.api.conversation.conversation_share.get_share_asset_service",
+        "management.api.conversation.share.get_share_asset_service",
         return_value={"object_name": "attachments/user_1/report.pdf"},
     )
     mocker.patch(
-        "management.api.conversation.conversation_share.resolve_preview_file",
+        "management.api.conversation.share.resolve_preview_file",
         new_callable=AsyncMock,
         return_value=("attachments/user_1/report.pdf", "application/pdf", 10),
     )
     stream = object_stream(b"cde")
     mock_get_stream = mocker.patch(
-        "management.api.conversation.conversation_share.open_preview",
+        "management.api.conversation.share.open_preview",
         return_value=stream,
     )
 
@@ -255,11 +255,11 @@ def test_preview_share_asset_endpoint_partial_content(mocker):
 
 def test_preview_share_asset_endpoint_invalid_range(mocker):
     mocker.patch(
-        "management.api.conversation.conversation_share.get_share_asset_service",
+        "management.api.conversation.share.get_share_asset_service",
         return_value={"object_name": "attachments/user_1/report.pdf"},
     )
     mocker.patch(
-        "management.api.conversation.conversation_share.resolve_preview_file",
+        "management.api.conversation.share.resolve_preview_file",
         new_callable=AsyncMock,
         return_value=("attachments/user_1/report.pdf", "application/pdf", 10),
     )
@@ -275,11 +275,11 @@ def test_preview_share_asset_endpoint_invalid_range(mocker):
 
 def test_preview_share_asset_endpoint_resolve_file_error(mocker):
     mocker.patch(
-        "management.api.conversation.conversation_share.get_share_asset_service",
+        "management.api.conversation.share.get_share_asset_service",
         return_value={"object_name": "attachments/user_1/report.pdf"},
     )
     mocker.patch(
-        "management.api.conversation.conversation_share.resolve_preview_file",
+        "management.api.conversation.share.resolve_preview_file",
         new_callable=AsyncMock,
         side_effect=conversation_share_app.UnsupportedFileTypeException("unsupported"),
     )
@@ -294,7 +294,7 @@ def test_create_conversation_share_endpoint_token_expired(mocker):
     from contracts.errors.exceptions import TokenExpiredError
 
     mocker.patch(
-        "management.api.conversation.conversation_share.get_current_user_id",
+        "management.api.conversation.share.get_current_user_id",
         side_effect=TokenExpiredError("expired"),
     )
 

@@ -47,10 +47,10 @@ def stub_project_modules(monkeypatch, tmp_path):
     setattr(sys.modules["database"], "attachment_db", attach_mod)
     setattr(sys.modules["database"], "knowledge_db", knowledge_mod)
 
-    # management.services.permission.identity.session
-    auth_mod = types.ModuleType("management.services.permission.identity.session")
+    # management.services.identity.session
+    auth_mod = types.ModuleType("management.services.identity.session")
     setattr(auth_mod, "get_current_user_id", lambda authorization: ("user-1", "tenant-1"))
-    sys.modules["management.services.permission.identity.session"] = auth_mod
+    sys.modules["management.services.identity.session"] = auth_mod
 
     # management.services.configuration.tenant.settings
     cfg_mod = types.ModuleType("management.services.configuration.tenant.settings")
@@ -65,7 +65,7 @@ def stub_project_modules(monkeypatch, tmp_path):
 @pytest.fixture()
 def fmu(monkeypatch, request):
     # Import after stubbing collaborators
-    from management.services.file import upload as fmu
+    from management.services.file.upload import utils as fmu
     return fmu
 
 

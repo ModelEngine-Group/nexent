@@ -74,7 +74,7 @@ async def test_unknown_or_cancelled_batch_never_publishes_success(mocker, outcom
     mocker.patch.dict(
         sys.modules,
         {
-            "management.services.file.upload_quota": SimpleNamespace(
+            "management.services.file.upload.quota": SimpleNamespace(
                 UploadQuota=Mock(return_value=quota)
             )
         },
@@ -103,7 +103,7 @@ async def test_unknown_or_cancelled_batch_never_publishes_success(mocker, outcom
         "upload_to_minio",
         new=AsyncMock(return_value=[upload_result]),
     )
-    mocker.patch("management.services.knowledge_base.file_listing.list_knowledge_files", new=AsyncMock(return_value={"files": []}))
+    mocker.patch("management.services.knowledge_base.file.listing.list_knowledge_files", new=AsyncMock(return_value={"files": []}))
     transition = mocker.patch.object(
         service, "update_upload_record", new=AsyncMock(return_value=None)
     )

@@ -5,7 +5,7 @@ import asyncio
 from time import monotonic
 
 import pytest
-from management.services.knowledge_base import quota_read as module
+from management.services.knowledge_base.quota import read as module
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 from nexent.storage.models import OperationContext
 

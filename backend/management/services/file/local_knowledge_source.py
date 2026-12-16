@@ -9,10 +9,10 @@ from uuid import uuid4
 from contracts.agentos_knowledge import KnowledgeFileReference
 from contracts.file import UploadFilesResult
 from contracts.knowledge_ingestion import INGESTION_DATASET
-from management.services.knowledge_base.file_authorization import (
+from management.services.knowledge_base.file.authorization import (
     KnowledgeFileAuthorization,
 )
-from management.services.knowledge_base.ingestion_journal import IngestionJournal
+from management.services.knowledge_base.ingestion.journal import IngestionJournal
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, OutcomeUnknown, ScopeDenied
 from nexent.storage.models import FieldPatch, OperationContext, Revision, WriteOutcome

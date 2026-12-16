@@ -12,9 +12,9 @@ from contracts.northbound_a2a import (
     NorthboundA2AResult,
     NorthboundA2ATask,
 )
-from management.api.agentos_request import read_agentos_callback
+from management.api.system.agentos_request import read_agentos_callback
 from management.db.a2a import repository
-from management.services.agent.a2a.service import (
+from management.services.a2a.service import (
     AgentNotEnabledError,
     EndpointNotFoundError,
     TaskNotFoundError,

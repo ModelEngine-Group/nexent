@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from contracts.errors.exceptions import OAuthProviderError, UnauthorizedError
-from management.services.permission.identity import session as gateway
+from management.services.identity import session as gateway
 from management.db.identity import user_tenant
-from management.services.permission.identity import authentication as auth
+from management.services.identity import authentication as auth
 
 
 @pytest.fixture

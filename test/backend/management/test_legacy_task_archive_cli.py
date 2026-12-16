@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 from management.maintenance import knowledge as module
-from management.services.knowledge_base import legacy_tasks
+from management.services.knowledge_base.legacy import tasks as legacy_tasks
 from nexent.storage.errors import InvalidInput
 
 

@@ -29,7 +29,7 @@ from contracts.errors.exceptions import (
     ValidationError,
 )
 from web.server.request_context import ConversationRunRoute, get_request_id
-from gateway.identity.context import trusted_identity
+from permission.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.capacity import runtime_capacity_response

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from management.services.file.cleanse_lifespan import cleanse_lifespan
+from management.services.file.cleanse.lifespan import cleanse_lifespan
 from nexent.storage.errors import InvalidInput
 
 

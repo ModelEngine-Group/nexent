@@ -145,7 +145,7 @@ class BusinessImportGuard(importlib.abc.MetaPathFinder):
         allowed_shared_import = (
             fullname in allowed_base_imports
             or fullname.startswith('management.db.')
-            or fullname.startswith('management.services.permission.identity')
+            or fullname.startswith('management.services.identity')
             or fullname in {'management.services', 'management.services.permission'}
             or fullname.startswith('infrastructure.system_configuration.')
             or fullname == 'nexent' or fullname.startswith('nexent.')

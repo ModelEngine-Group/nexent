@@ -7,13 +7,13 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
-from management.services.permission.identity.session import authenticate
+from management.services.identity.session import authenticate
 from infrastructure.system_configuration.catalog import (
     DEFAULT_CATALOG,
     ConfigurationValidationError,
 )
 from ops.api.application import create_app
-from permissions.models import CurrentUser
+from permission.models import CurrentUser
 
 from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
 
@@ -184,7 +184,7 @@ def test_patch_database_failure_is_a_safe_503(mocker):
 def test_standard_operations_scope_controls_catalog_access(mocker, role, expected_status):
     user = CurrentUser("actor", "tenant", role, roles=(role,))
     mocker.patch(
-        "permissions.operations.has_permission",
+        "permission.operations.has_permission",
         side_effect=lambda roles, _permission: bool(set(roles) & {"OPS", "SU"}),
     )
     query = mocker.patch(
@@ -209,7 +209,7 @@ def test_platform_configuration_write_requires_operations_role(
     mocker, role, expected_status
 ):
     user = CurrentUser("actor", "tenant", role, roles=(role,))
-    mocker.patch("permissions.operations.has_permission", return_value=True)
+    mocker.patch("permission.operations.has_permission", return_value=True)
     save = mocker.patch(
         "ops.api.system_configurations.save_system_configurations",
         return_value={"items": [_items()[0]], "notification": "published"},
@@ -231,7 +231,7 @@ def test_platform_configuration_write_requires_operations_role(
 @pytest.mark.parametrize("role", ["SU"])
 def test_platform_configuration_write_requires_update_grant(mocker, role):
     user = CurrentUser("actor", "tenant", role, roles=(role,))
-    mocker.patch("permissions.operations.has_permission", return_value=False)
+    mocker.patch("permission.operations.has_permission", return_value=False)
     save = mocker.patch(
         "ops.api.system_configurations.save_system_configurations"
     )

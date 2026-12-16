@@ -10,7 +10,7 @@ from contracts.agentos import AgentRunReference, PreparedAgentRun, PreparedEphem
 from infrastructure.agent_model_config import create_model_config_from_record
 from management.services.agent import authorization, tool_identity
 from management.services.agent.preparation import evaluation_snapshot, run
-from management.services.model import run_controls
+from management.services.model.run import controls as run_controls
 from nexent.core.agents.contracts.config import AgentConfig
 from runtime.agentos import prepared_evaluation
 from ..app.test_agentos_prepared_evaluation import model_record

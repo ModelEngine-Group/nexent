@@ -16,7 +16,7 @@ from test.backend.services.test_cleanse_jobs import context
 
 @pytest.fixture
 def display(mocker):
-    from management.services.knowledge_base.personal_capacity_display import (
+    from management.services.knowledge_base.personal_capacity.display import (
         PersonalCapacityDisplay,
     )
 

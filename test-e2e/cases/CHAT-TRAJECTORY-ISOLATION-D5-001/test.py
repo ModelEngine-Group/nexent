@@ -18,8 +18,8 @@ from sqlalchemy import text
 
 # isort: split
 from contracts.constants import environment
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
 from management.db.agent.models import AgentInfo
 from nexent.core.concurrency import LanePolicy, ThreadManager
 from ops.api import trajectory, trajectory_directory

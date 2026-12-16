@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Resolve document selection to current authorized knowledge file identities."""
 
-from management.services.knowledge_base.file_authorization import KnowledgeFileAuthorization
+from management.services.knowledge_base.file.authorization import KnowledgeFileAuthorization
 
 from infrastructure.knowledge_cleanse import knowledge_resource_ports
 from infrastructure.knowledge_tool_files import resolve_authorized_tool_files

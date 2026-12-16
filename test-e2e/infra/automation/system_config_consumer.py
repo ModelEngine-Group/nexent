@@ -36,7 +36,7 @@ class _BusinessSession:
 
 def _config_probe():
     from contracts.errors.exceptions import AppException, TenantResourceLimitError
-    from management.api.evaluation import evaluation_set
+    from management.api.evaluation import set as evaluation_set
     from management.db.identity import user_tenant
 
     session = _BusinessSession()

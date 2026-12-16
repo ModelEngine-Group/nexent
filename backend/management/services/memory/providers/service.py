@@ -4,7 +4,7 @@
 
 from contracts.constants import environment as consts
 from infrastructure.memory.provider import MemoryExternalProviderService as SharedProviderService
-from management.db.memory import provider_config as memory_provider_config_db
+from management.db.memory.provider import repository as memory_provider_config_db
 from management.services.memory.providers.configuration import MemoryProviderConfigService
 from management.services.memory.providers.plugins import PluginLoader
 

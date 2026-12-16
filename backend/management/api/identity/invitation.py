@@ -23,11 +23,11 @@ from contracts.identity import (
     InvitationListRequest,
     InvitationUpdateRequest,
 )
-from management.services.permission.identity.session import get_current_user_id
+from management.services.identity.session import get_current_user_id
 from management.utils.managed_read import managed_read
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.services.monitor.audit import record_security_event
-from management.services.permission.identity.invitations import (
+from management.services.monitoring.audit import record_security_event
+from management.services.identity.invitations import (
     check_invitation_available,
     create_invitation_code,
     delete_invitation_code,
@@ -38,7 +38,7 @@ from management.services.permission.identity.invitations import (
     use_invitation_code,
 )
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.services.permission.identity.session import get_current_user_id
+from management.services.identity.session import get_current_user_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/invitations", tags=["invitations"])

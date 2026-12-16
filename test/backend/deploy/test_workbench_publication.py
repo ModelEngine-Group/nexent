@@ -46,7 +46,7 @@ publish_shared_workbench
     assert "<--env>\n<NEXENT_SQL_SKIP_IF_CURRENT=false>" in result.stdout
     assert "<--entrypoint>\n</opt/nexent/scripts/start-backend.sh>\n<nexent-management>" in result.stdout
     assert "</deployment with spaces/.env>" in result.stdout
-    assert "system_initialize && python -m management.services.agent.system_release" in result.stdout
+    assert "system.initialize && python -m management.services.agent.system.release" in result.stdout
 
 
 @pytest.mark.parametrize("services", ["nexent-web", "nexent-runtime nexent-mcp", ""])
@@ -100,8 +100,8 @@ publish_shared_workbench
         assert "<exec>" not in result.stdout
     else:
         assert "<exec>\n<-n>\n<test-namespace>\n<config-new>\n<-c>\n<nexent-management>" in result.stdout
-        assert "cd /opt/backend && python -m management.services.agent.system_initialize" in result.stdout
-        assert "system_initialize && python -m management.services.agent.system_release" in result.stdout
+        assert "cd /opt/backend && python -m management.services.agent.system.initialize" in result.stdout
+        assert "system.initialize && python -m management.services.agent.system.release" in result.stdout
 
 
 def test_k8s_application_hook_runs_after_skills_and_before_success():
@@ -138,7 +138,7 @@ execute_hook() {
         cd() { return 0; }
         python() {
             echo "PYTHON $*"
-            if [[ "$*" == *system_initialize ]]; then
+            if [[ "$*" == *system.initialize ]]; then
                 return ''' + str(21 if initialize_fails else 0) + r'''
             fi
             return 0
@@ -150,12 +150,12 @@ kubectl() { execute_hook "$@"; }
 publish_shared_workbench
 ''')
     assert result.returncode == (1 if initialize_fails else 0), result.stderr
-    assert "PYTHON -m management.services.agent.system_initialize" in result.stdout
-    release = "PYTHON -m management.services.agent.system_release"
+    assert "PYTHON -m management.services.agent.system.initialize" in result.stdout
+    release = "PYTHON -m management.services.agent.system.release"
     if initialize_fails:
         assert release not in result.stdout
     else:
-        assert result.stdout.index("system_initialize") < result.stdout.index(release)
+        assert result.stdout.index("system.initialize") < result.stdout.index(release)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Native MSYS argument conversion requires Windows Git Bash")
@@ -359,8 +359,8 @@ prepare_core_service_deployment nexent-management nexent-runtime nexent-web
     assert result.returncode == (1 if failed_stage else 0), result.stderr
     assert "config --quiet" in result.stdout
     if failed_stage not in ("config", "pull", "local_missing"):
-        assert "--entrypoint sh nexent-management -c test -r management/services/agent/system_initialize.py" in result.stdout
-        assert "system_release.py" in result.stdout
+        assert "--entrypoint sh nexent-management -c test -r management/services/agent/system/initialize.py" in result.stdout
+        assert "system/release.py" in result.stdout
     else:
         assert "--entrypoint" not in result.stdout
     assert "start-backend.sh" not in result.stdout

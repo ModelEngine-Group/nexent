@@ -5,8 +5,8 @@ import pytest
 
 from contracts.constants import environment
 from contracts.errors.exceptions import TokenExpiredError
-from gateway.identity.context import identity_context
-from management.services.permission.identity import northbound as api_key, session as session
+from permission.identity.context import identity_context
+from management.services.identity import northbound as api_key, session as session
 
 
 @pytest.mark.parametrize("kind", ["session", "api_key"])

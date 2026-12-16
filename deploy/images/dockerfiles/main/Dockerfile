@@ -188,14 +188,12 @@ COPY backend/__init__.py /opt/backend/
 COPY backend/management /opt/backend/management
 COPY --from=litellm-models /models_dev_catalog.json /opt/backend/management/services/model/configs/models_dev_catalog.json
 COPY backend/contracts /opt/backend/contracts
-COPY backend/permissions /opt/backend/permissions
 COPY backend/ext_components /opt/backend/ext_components
 COPY backend/plugins/memory /opt/backend/plugins/memory
 COPY backend/tools/langchain /opt/backend/tools/langchain
 COPY backend/tools/mcp /opt/backend/tools/mcp
 COPY backend/mcp /opt/backend/mcp
-COPY backend/gateway/__init__.py /opt/backend/gateway/
-COPY backend/gateway/identity /opt/backend/gateway/identity
+COPY backend/permission /opt/backend/permission
 
 # Runtime target excludes Management business code.
 FROM backend-common AS runtime
@@ -225,7 +223,7 @@ ENV MODEL_CATALOG_JSON_PATH=/opt/nexent/model_catalog.json \
 COPY backend/plugins/memory /opt/backend/plugins/memory
 COPY backend/tools/langchain /opt/backend/tools/langchain
 COPY backend/contracts /opt/backend/contracts
-COPY backend/permissions/__init__.py backend/permissions/dac.py backend/permissions/models.py /opt/backend/permissions/
+COPY backend/permission/__init__.py backend/permission/dac.py backend/permission/models.py /opt/backend/permission/
 COPY backend/ext_components/__init__.py /opt/backend/ext_components/
 COPY backend/ext_components/aidp/__init__.py /opt/backend/ext_components/aidp/
 COPY backend/ext_components/aidp/consts /opt/backend/ext_components/aidp/consts
@@ -235,5 +233,4 @@ COPY backend/ext_components/aidp/services/__init__.py \
     backend/ext_components/aidp/services/aidp_client.py \
     backend/ext_components/aidp/services/aidp_permission_service.py \
     backend/ext_components/aidp/services/aidp_service.py /opt/backend/ext_components/aidp/services/
-COPY backend/gateway/__init__.py /opt/backend/gateway/
-COPY backend/gateway/identity /opt/backend/gateway/identity
+COPY backend/permission/identity /opt/backend/permission/identity

@@ -10,7 +10,7 @@ from management.db.agent.models import AgentInfo
 from management.db.mcp.models import McpRecord
 from management.db.model.models import ModelRecord
 from management.utils.serialization import convert_string_to_list
-from permissions.resource_access import require_inventory_scope
+from permission.resource_access import require_inventory_scope
 
 
 def resource_inventory(user, tenant_id=None, page=1, page_size=20):

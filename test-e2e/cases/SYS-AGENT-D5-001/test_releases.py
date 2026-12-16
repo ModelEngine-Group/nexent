@@ -39,9 +39,9 @@ with (
     )
     from management.db.tool.models import ToolInstance, ToolInfo
     from management.db.skill.models import SkillInstance, SkillInfo, SkillToolRelation
-    from management.services.agent import system as provider_module
-    from management.services.agent import system_release as release_module
-    from management.services.agent import system_initialize as initialize_module
+    from management.services.agent.system import service as provider_module
+    from management.services.agent.system import release as release_module
+    from management.services.agent.system import initialize as initialize_module
     from management.db.skill import repository as skill_db
     from management.db.tool import repository as tool_db
     from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
@@ -648,7 +648,7 @@ def test_history_sql_requires_seeded_creator_ids(release_database, missing_key):
 
 @pytest.mark.parametrize("kind", ["agent", "skill"])
 def test_creator_history_page_filters_executor_target_and_owner(release_database, kind):
-    from management.services.conversation.creator_histories import list_creator_histories
+    from management.services.conversation.creator.histories import list_creator_histories
 
     engine = release_database
     identities = initialize_installation(engine)

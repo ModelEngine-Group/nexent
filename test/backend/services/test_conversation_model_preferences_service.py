@@ -156,7 +156,7 @@ def test_conversation_cannot_store_locked_value_even_when_identical_to_outlet(pr
 
 @pytest.mark.parametrize("values", [{"temperature": 0, "top_p": 1}, {"enable_thinking": False}])
 def test_su_ac_02_first_turn_uses_same_profile_validation(persistence, profile, monkeypatch, values):
-    from management.services.model import run_controls
+    from management.services.model.run import controls as run_controls
     monkeypatch.setattr(run_controls, "validate_selected_model", Mock())
     service.validate_model_preferences({"42": values}, "tenant", allowed_model_ids=[42])
     assert profile.parameter_values["enable_thinking"] is True
@@ -164,7 +164,7 @@ def test_su_ac_02_first_turn_uses_same_profile_validation(persistence, profile, 
 
 @pytest.mark.parametrize("key", ["0", "-1", "1.5", "042", "true"])
 def test_su_ac_05_invalid_outlet_identity_rejected_before_lookup(persistence, monkeypatch, key):
-    from management.services.model import run_controls
+    from management.services.model.run import controls as run_controls
     lookup = Mock()
     monkeypatch.setattr(run_controls, "validate_selected_model", lookup)
     with pytest.raises(ModelOutletValidationError):
@@ -174,7 +174,7 @@ def test_su_ac_05_invalid_outlet_identity_rejected_before_lookup(persistence, mo
 
 def test_su_ac_05_draft_cannot_bypass_agent_scope(persistence, monkeypatch):
     from contracts.errors.exceptions import ForbiddenError
-    from management.services.model import run_controls
+    from management.services.model.run import controls as run_controls
     lookup = Mock()
     monkeypatch.setattr(run_controls, "validate_selected_model", lookup)
     with pytest.raises(ForbiddenError):
@@ -183,7 +183,7 @@ def test_su_ac_05_draft_cannot_bypass_agent_scope(persistence, monkeypatch):
 
 
 def test_su_ac_05_draft_rejects_dependency_conflicts(persistence, monkeypatch):
-    from management.services.model import run_controls
+    from management.services.model.run import controls as run_controls
     monkeypatch.setattr(run_controls, "validate_selected_model", Mock())
     with pytest.raises(ModelOutletValidationError):
         service.validate_model_preferences({"42": {"enable_thinking": False, "reasoning_budget_tokens": 64}}, "tenant")

@@ -13,7 +13,7 @@ from contracts.agent import WorkbenchSessionConfig
 from contracts.agentos import ToolBinding, WorkbenchDebugSkillLookup, WorkbenchSkillMounts
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.redis import workbench_debug_grant
-from management.services.agent import runtime_client
+from management.services.agent.runtime import client as runtime_client
 
 RUN_ID = "a" * 32
 

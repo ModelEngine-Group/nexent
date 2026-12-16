@@ -45,18 +45,18 @@ from management.db.knowledge_base.repository import (
 )
 from management.db.model.repository import get_model_by_model_id
 from management.services.file.service import check_file_access
-from management.services.knowledge_base.chunk_browser import KnowledgeChunkBrowser
-from management.services.knowledge_base.chunk_creation import create_manual_chunk
-from management.services.knowledge_base.chunk_deletion import delete_manual_chunk
-from management.services.knowledge_base.chunk_update import update_manual_chunk
+from management.services.knowledge_base.chunk.browser import KnowledgeChunkBrowser
+from management.services.knowledge_base.chunk.creation import create_manual_chunk
+from management.services.knowledge_base.chunk.deletion import delete_manual_chunk
+from management.services.knowledge_base.chunk.update import update_manual_chunk
 from management.services.knowledge_base.creation import create_knowledge_base
-from management.services.knowledge_base.deletion_public import with_cleanup_summary
-from management.services.knowledge_base.deletion_selection import DeletionSourceUnverified
+from management.services.knowledge_base.deletion.public import with_cleanup_summary
+from management.services.knowledge_base.deletion.selection import DeletionSourceUnverified
 from management.services.knowledge_base.document_admission import (
     prepare_document_admission,
 )
 from management.services.knowledge_base.documents import index_documents
-from management.services.knowledge_base.file_reader import read_document_error
+from management.services.knowledge_base.file.reader import read_document_error
 from management.services.knowledge_base.health import check_knowledge_health
 from management.services.knowledge_base.inventory import (
     KnowledgeInventory,
@@ -74,11 +74,11 @@ from management.services.knowledge_base.service import (
     KnowledgeBaseNeedsModelConfigError,
     get_vector_db_core,
 )
-from management.services.knowledge_base.summary_settings import (
+from management.services.knowledge_base.summary.settings import (
     configure_summary_schedule,
 )
-from management.services.monitor.audit import record_security_event
-from management.services.permission.identity.session import (
+from management.services.monitoring.audit import record_security_event
+from management.services.identity.session import (
     get_current_user_context,
     get_current_user_id,
 )
@@ -773,7 +773,7 @@ async def get_index_files(
     """Get all files from an index, including those that are not yet stored in ES"""
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        from management.services.knowledge_base.file_listing import list_knowledge_files
+        from management.services.knowledge_base.file.listing import list_knowledge_files
 
         result = await list_knowledge_files(index_name, ServicePrincipal(user_id, tenant_id))
 

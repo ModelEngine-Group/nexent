@@ -3,7 +3,7 @@
 
 import pytest
 
-from management.services.permission.identity.authentication import format_role_permissions
+from management.services.identity.authentication import format_role_permissions
 
 
 def nav(subtype):

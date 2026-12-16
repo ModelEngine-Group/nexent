@@ -10,7 +10,8 @@ from starlette.background import BackgroundTask
 from starlette.responses import StreamingResponse
 from .test_agentos_native_projection import REQUEST, RUN, chain, collect, observer, response, terminal
 
-from management.services.agent import prepared_turn, runtime_client
+from management.services.agent.prepared import turn as prepared_turn
+from management.services.agent.runtime import client as runtime_client
 
 
 @pytest.fixture(autouse=True)

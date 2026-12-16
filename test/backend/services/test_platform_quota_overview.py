@@ -16,7 +16,7 @@ GB = 1024 ** 3
 
 @pytest.fixture
 def overview(mocker):
-    from management.services.knowledge_base import platform_quota as module
+    from management.services.knowledge_base.platform_quota import service as module
 
     snapshot = {'capacity_bytes': 100 * GB, 'tenants': [
         {'tenant_id': 'managed', 'tenant_name': 'Managed', 'hard_limit_bytes': 40 * GB},

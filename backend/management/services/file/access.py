@@ -8,7 +8,7 @@ from typing import Optional
 
 from contracts.constants.constants import ASSET_OWNER_ATTACHMENTS_PREFIX
 from contracts.knowledge import STORAGE_LEDGER_DATASET
-from management.services.knowledge_base.source_reference import resolve_storage_reference
+from management.services.knowledge_base.source.reference import resolve_storage_reference
 from nexent.storage.models import Comparison, Junction, OperationContext, PageRequest, RecordQuery
 
 from infrastructure.agentos_identity import ServicePrincipal

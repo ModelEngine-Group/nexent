@@ -18,7 +18,7 @@ from management.db.identity.membership import (
     lock_tenants,
     locked_members,
 )
-from permissions.role_assignment import check_managed_target
+from permission.role_assignment import check_managed_target
 
 
 def write_roles(session, member, roles, actor):

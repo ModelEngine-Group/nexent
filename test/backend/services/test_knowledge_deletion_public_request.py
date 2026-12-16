@@ -98,7 +98,7 @@ async def test_current_permission_denial_is_never_returned_as_pending(ready):
 
 
 async def test_artifact_cleanup_revision_race_keeps_the_admitted_public_request_pending(ready):
-    from management.services.knowledge_base.deletion_journal import DeletionPhaseChanged
+    from management.services.knowledge_base.deletion.journal import DeletionPhaseChanged
 
     s = ready
     s.client.delete_knowledge_file.return_value = s.child('deleted', physical_cleanup_complete=True)

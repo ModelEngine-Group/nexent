@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 from web.server.thread_capacity import operator_thread_capacity
-from gateway.identity.context import identity_context
+from permission.identity.context import identity_context
 
 
 @pytest.mark.parametrize(

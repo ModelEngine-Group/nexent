@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from management.api.knowledge_base import quota as module
-from management.services.knowledge_base.personal_capacity_access import (
+from management.services.knowledge_base.personal_capacity.access import (
     PersonalQuotaDenied,
 )
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
@@ -21,7 +21,7 @@ PATHS = [('users', '/api/capacity/personal/users'), ('details', '/api/capacity/p
 def test_foreign_su_keeps_actual_actor_and_only_details_subject(client, mock_personal_auth, mocker, operation, path):  # noqa: F811
     mock_personal_auth(role='SU', tenant_id='home', user_id='actual')
     service = mocker.patch.object(module, 'personal_capacity_operation', new_callable=AsyncMock, return_value={'total': 0})
-    guard = mocker.patch('permissions.depends.has_permission', side_effect=AssertionError('Old RBAC cache'))
+    guard = mocker.patch('permission.depends.has_permission', side_effect=AssertionError('Old RBAC cache'))
     response = client.get(path, params={'tenant_id': 'target'})
     assert response.status_code == 200 and response.json() == {'total': 0}
     expected = {}

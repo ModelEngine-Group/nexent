@@ -110,7 +110,7 @@ auth_utils_mock.get_jwt_expiry_seconds = MagicMock(return_value=3600)
 auth_utils_mock.calculate_expires_at = MagicMock(return_value=1735689600)
 auth_utils_mock.get_supabase_admin_client = MagicMock()
 auth_utils_mock.generate_session_jwt = MagicMock(return_value="eyJ.mock.jwt.token")
-sys.modules["management.services.permission.identity.session"] = auth_utils_mock
+sys.modules["management.services.identity.session"] = auth_utils_mock
 
 oauth_service_mock = MagicMock()
 oauth_service_mock.parse_state = MagicMock(
@@ -136,10 +136,10 @@ oauth_service_mock.get_oauth_config = MagicMock(
 )
 sys.modules["services"] = MagicMock()
 auth_utils_mock.parse_state = oauth_service_mock.parse_state
-sys.modules["management.services.permission.identity.oauth"] = oauth_service_mock
-# management.api.identity.oauth imports management.services.monitor.audit; the blanket `services` MagicMock
+sys.modules["management.services.identity.oauth"] = oauth_service_mock
+# management.api.identity.oauth imports management.services.monitoring.audit; the blanket `services` MagicMock
 # above is not a package, so the audit submodule must be pre-registered.
-sys.modules["management.services.monitor.audit"] = MagicMock()
+sys.modules["management.services.monitoring.audit"] = MagicMock()
 
 nexent_mock = MagicMock()
 sys.modules["nexent"] = nexent_mock

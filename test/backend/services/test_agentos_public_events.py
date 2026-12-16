@@ -12,7 +12,8 @@ from starlette.responses import StreamingResponse
 from contracts.agentos import AgentResume, CompatibilityConversationRun
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from management.services.agent import agentos_events as public_events
-from management.services.agent import prepared_turn, runtime_client
+from management.services.agent.prepared import turn as prepared_turn
+from management.services.agent.runtime import client as runtime_client
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 
 

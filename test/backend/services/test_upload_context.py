@@ -16,7 +16,7 @@ from test.backend.services.test_cleanse_jobs import context
 
 @pytest.fixture
 def upload(resources, mocker):  # noqa: F811
-    from management.services.file.upload_context import UploadContextReader
+    from management.services.file.upload.context import UploadContextReader
 
     from infrastructure import upload_context as module
 
@@ -79,7 +79,7 @@ def test_empty_index_does_not_open_resources(upload):
 
 
 def test_resolve_requires_configured_bucket(upload):
-    from management.services.file.upload_context import UploadContextReader
+    from management.services.file.upload.context import UploadContextReader
 
     s = upload
     with pytest.raises(RuntimeError, match='default bucket'):
@@ -96,7 +96,7 @@ def test_disabled_actor_cannot_open_catalog(upload, dataset):
 
 
 def test_identity_revoked_before_response_is_refused(upload, mocker):
-    from management.services.file import upload_context as module
+    from management.services.file.upload import context as module
 
     s = upload
     original, calls = module.quota_identity_roles, []
@@ -137,7 +137,7 @@ def test_duplicate_index_keeps_original_first_mapping(upload):
 
 
 def test_metadata_resolution_does_not_grant_edit_access(upload):
-    from management.services.knowledge_base.file_authorization import (
+    from management.services.knowledge_base.file.authorization import (
         KnowledgeFileAuthorization,
     )
 

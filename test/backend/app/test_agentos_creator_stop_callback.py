@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from contracts.agentos import CreatorRunStop, ManagementOperation
 from contracts.constants import environment
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
-from management.api.agent import creator_stop_callback
+from management.api.agent.creator import stop_callback as creator_stop_callback
 
 OPERATION = ManagementOperation.CREATOR_RUN_STOP
 GENERATION = "b" * 32

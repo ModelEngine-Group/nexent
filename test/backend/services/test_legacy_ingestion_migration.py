@@ -18,7 +18,7 @@ from contracts.knowledge_maintenance import (
     SourceFinding,
     SourceInspectionPage,
 )
-from management.services.knowledge_base.legacy_migration import LegacyMigrationService
+from management.services.knowledge_base.legacy.migration import LegacyMigrationService
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput, ScopeDenied
 from nexent.storage.models import FieldPatch, OperationContext

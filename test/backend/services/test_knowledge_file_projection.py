@@ -2,7 +2,7 @@
 """UT-BE-DPR-FILE-LIST-02: preserve public fields from durable observations."""
 
 import pytest
-from management.services.knowledge_base.file_projection import (
+from management.services.knowledge_base.file.projection import (
     merge_lifecycle_files,
     public_file_state,
 )

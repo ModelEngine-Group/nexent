@@ -9,8 +9,8 @@ import pytest
 from contracts.errors.exceptions import ModelOutletValidationError
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
 from nexent.core.model_service.registry import model_service_references
-from management.services.model import outlet_legacy as service
-from management.services.model.outlet_migration import build_legacy_outlet_snapshot
+from management.services.model.outlet import legacy as service
+from management.services.model.outlet.migration import build_legacy_outlet_snapshot
 
 
 def legacy_row(**changes):

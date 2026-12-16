@@ -9,7 +9,7 @@ from contracts.agent import NL2SkillRunRequest
 from contracts.agentos import PreparedSkillCreatorRun
 from management.services.agent.agentos_events import iter_sse_frames
 from management.services.agent.preparation.evaluation_snapshot import build_evaluation_input
-from management.services.agent.runtime_client import forward_creator_run
+from management.services.agent.runtime.client import forward_creator_run
 from management.services.model.creator_snapshot import prepare_creator_model
 from management.services.skill.nl2skill import _extract_target_files, _normalize_draft_snapshot, project_creation_events
 

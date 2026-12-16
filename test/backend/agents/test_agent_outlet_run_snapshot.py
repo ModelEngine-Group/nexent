@@ -10,7 +10,7 @@ import pytest
 
 from infrastructure import agent_model_catalog, agent_model_config
 from management.services.agent.preparation import compiler, run as run_preparation
-from management.services.model import run_bindings as model_bindings
+from management.services.model.run import bindings as model_bindings
 from test.backend.database.model_outlet_helpers import REGISTRY, profile  # noqa: F401
 
 

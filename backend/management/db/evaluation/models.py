@@ -19,7 +19,7 @@ from infrastructure.rdb.evaluation_ownership import (
     AgentEvaluationCase as AgentEvaluationCase,
     Evaluator as Evaluator,
 )
-from management.db.base import SCHEMA, TableBase, _PRIMARY_KEY_DOC, _TENANT_ID_DOC
+from management.db.schema.base import SCHEMA, TableBase, _PRIMARY_KEY_DOC, _TENANT_ID_DOC
 
 
 class EvaluationSet(TableBase):

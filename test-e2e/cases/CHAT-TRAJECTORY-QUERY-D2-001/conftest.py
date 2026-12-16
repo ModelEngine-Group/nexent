@@ -178,7 +178,7 @@ def harness(tmp_path, monkeypatch):
     app = FastAPI()
     app.state.thread_manager = manager
     app.include_router(api.router)
-    from management.api.conversation import conversation_management as conversations
+    from management.api.conversation import management as conversations
     from management.api.identity import user as users_api
     from ops.api import trajectory_directory
 

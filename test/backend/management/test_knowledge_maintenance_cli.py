@@ -57,7 +57,8 @@ async def test_jsonl_pages_use_managed_worker_and_finished_marker(cli):
 
 
 async def test_verify_files_checks_each_link_once_and_keeps_unresolved_documents(cli, monkeypatch):
-    from management.services.knowledge_base import legacy_migration, legacy_vectors
+    from management.services.knowledge_base.legacy import migration as legacy_migration
+    from management.services.knowledge_base.legacy import vectors as legacy_vectors
 
     s = cli
     s.args.verify_files = True
@@ -204,7 +205,7 @@ def test_vectors_command_uses_shared_managed_report_without_source_reads(cli, mo
     scanner = Mock()
     scanner.scan.return_value = {'documents': 3, 'documents_with_issues': 1}
     factory = Mock(return_value=scanner)
-    monkeypatch.setattr('management.services.knowledge_base.legacy_vectors.LegacyVectorInspector', factory)
+    monkeypatch.setattr('management.services.knowledge_base.legacy.vectors.LegacyVectorInspector', factory)
     arguments = argv(cli); arguments[0] = 'inspect-vectors'
     assert module.main(arguments) == 0
     values = [json.loads(line) for line in cli.args.output.read_text().splitlines()]
@@ -238,7 +239,7 @@ def test_tasks_command_uses_managed_report_and_keeps_unattributable_evidence_pen
     scanner = Mock()
     scanner.scan.return_value = {'tasks': 2, 'tasks_with_issues': 1, 'redis_only_tasks': 1, 'snapshot': False}
     factory = Mock(return_value=scanner)
-    monkeypatch.setattr('management.services.knowledge_base.legacy_tasks.LegacyTaskInspector', factory)
+    monkeypatch.setattr('management.services.knowledge_base.legacy.tasks.LegacyTaskInspector', factory)
     arguments = argv(cli); arguments[0] = 'inspect-tasks'
     assert module.main(arguments) == 0
     values = [json.loads(line) for line in cli.args.output.read_text().splitlines()]

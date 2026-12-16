@@ -6,12 +6,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 from contracts.file import UploadFilesResult
-from management.services.northbound import process_uploaded_knowledge_for_northbound
+from management.services.northbound.service import process_uploaded_knowledge_for_northbound
 
 
 @pytest.fixture
 def adapter(monkeypatch):
-    from management.services.knowledge_base import ingestion
+    from management.services.knowledge_base.ingestion import admission as ingestion
 
     submit = AsyncMock()
     monkeypatch.setattr(ingestion, "submit_knowledge_files", submit)
@@ -121,12 +121,12 @@ async def test_single_failure_keeps_the_existing_northbound_error_message(adapte
 
 
 async def test_file_list_adapter_passes_actual_actor_and_preserves_service_payload(monkeypatch):
-    from management.services import northbound as module
+    from management.services.northbound import service as module
 
     payload = {"files": [{"file": "a.txt", "status": "FORWARDING"}]}
     listing = AsyncMock(return_value=payload)
     from infrastructure.agentos_identity import ServicePrincipal
-    from management.services.knowledge_base import file_listing
+    from management.services.knowledge_base.file import listing as file_listing
 
     monkeypatch.setattr(file_listing, "list_knowledge_files", listing)
     ctx = SimpleNamespace(user_id="reader", tenant_id="asset-tenant")
@@ -136,7 +136,7 @@ async def test_file_list_adapter_passes_actual_actor_and_preserves_service_paylo
 
 
 async def test_delete_adapter_passes_actor_without_new_public_parameters(monkeypatch):
-    from management.services import northbound as module
+    from management.services.northbound import service as module
 
     payload = {"status": "success", "deleted_minio": True}
     deletion = AsyncMock(return_value=payload)

@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from contracts.errors.exceptions import RuntimeUpstreamError
 from contracts.knowledge_sources import KnowledgeSourcesResult
-from management.services.knowledge_base.file_listing import KnowledgeFileListing
-from management.services.knowledge_base.file_source_display import FileSourceDisplay
+from management.services.knowledge_base.file.listing import KnowledgeFileListing
+from management.services.knowledge_base.file.source_display import FileSourceDisplay
 from nexent.core.concurrency import (
     LanePolicy,
     ThreadManager,
@@ -248,7 +248,7 @@ async def test_invalid_original_time_uses_existing_current_time_rule(
 ):
     s = listing
     mocker.patch(
-        "management.services.knowledge_base.file_listing.time.time", return_value=1234
+        "management.services.knowledge_base.file.listing.time.time", return_value=1234
     )
     source = s.response.sources[0].model_copy(update={"create_time": value})
     s.client.list_knowledge_sources.return_value = s.response.model_copy(

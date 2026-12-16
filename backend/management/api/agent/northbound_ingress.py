@@ -27,11 +27,11 @@ from contracts.northbound_chat import (
 )
 from infrastructure.redis.run_state import runtime_state_service
 from management.api.agent.conversation_ingress import stage_authorized_conversation
-from management.api.agentos_request import read_agentos_callback
+from management.api.system.agentos_request import read_agentos_callback
 from management.db.identity.token import log_token_usage
-from management.services import northbound
-from management.services.agent import prepared_turn
-from management.services.agent.runtime_client import _agentos_client
+from management.services.northbound import service as northbound
+from management.services.agent.prepared import turn as prepared_turn
+from management.services.agent.runtime.client import _agentos_client
 
 router = APIRouter()
 logger = logging.getLogger(__name__)

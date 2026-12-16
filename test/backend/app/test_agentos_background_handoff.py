@@ -10,7 +10,8 @@ from contracts.agentos import AgentRunLookup, TrackedBackgroundResult
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from infrastructure.agentos_identity import ServicePrincipal
 from management.db.automation import repository
-from management.services.agent import background, runtime_client
+from management.services.agent import background
+from management.services.agent.runtime import client as runtime_client
 
 
 ACTOR = ServicePrincipal("actor", "tenant")

@@ -9,8 +9,8 @@ from fastapi.testclient import TestClient
 
 from contracts.constants import environment
 from contracts.errors.exceptions import TokenExpiredError
-from gateway.identity import internal_tokens
-from gateway.identity.downstream import IDENTITY_HEADER, identity_context, sign_identity
+from permission.identity import internal_tokens
+from permission.identity.downstream import IDENTITY_HEADER, identity_context, sign_identity
 from web.server.app_factory import create_app
 
 

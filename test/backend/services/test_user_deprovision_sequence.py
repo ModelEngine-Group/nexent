@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from management.services.permission.identity import users
+from management.services.identity import users
 
 
 @pytest.fixture

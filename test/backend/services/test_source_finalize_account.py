@@ -2,7 +2,7 @@
 """Normal upload accounting shares recovery policy without applying batch quota early."""
 
 import pytest
-from management.services.file.source_finalize import SourceFinalizer
+from management.services.file.source.finalize import SourceFinalizer
 from nexent.storage.errors import Conflict, NotFound, OutcomeUnknown
 from nexent.storage.models import ObjectMetadata, RecordQuery, Revision
 

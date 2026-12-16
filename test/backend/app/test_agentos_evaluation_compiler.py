@@ -20,7 +20,8 @@ from contracts.knowledge import ResolvedKnowledgeScope
 from contracts.tool import ToolParamsRequest
 from infrastructure.agent_model_config import create_model_config_from_record, create_tenant_default_model_config
 from infrastructure.agentos_identity import ServicePrincipal
-from management.services.agent import runtime_client, workbench
+from management.services.agent.runtime import client as runtime_client
+from management.services.agent import workbench
 from management.services.agent.preparation import compiler, evaluation_snapshot, run
 from test.common.local_agent_tools import create_local_tool
 from nexent.core.concurrency import LanePolicy, ThreadManager
@@ -176,7 +177,7 @@ async def test_workbench_debug_runs_through_agentos(mocker, mode, child_ids, sco
     raw = evaluation_payload()
     raw["resource"]["origin"] = "SYSTEM"
     if explicit_preferences:
-        mocker.patch("management.services.model.run_controls.get_model_by_model_id", return_value=model_record(connect_status="available"))
+        mocker.patch("management.services.model.run.controls.get_model_by_model_id", return_value=model_record(connect_status="available"))
         raw["models"]["llm"]["conversation_parameters"] = preferences["11"]
     if children:
         raw["models"]["additional_llms"] = [{"model_id": 11, "alias": "child_model", "revision": "revision-1"}]
@@ -426,7 +427,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
                 selected_model_id=11, model_parameter_preferences=conversation_preferences,
             )
             mocker.patch("management.db.agent.repository.search_agent_info_by_agent_id", side_effect=read_agent)
-            mocker.patch("management.services.model.run_controls.get_model_by_model_id", return_value=record)
+            mocker.patch("management.services.model.run.controls.get_model_by_model_id", return_value=record)
             mocker.patch.object(run, "get_model_by_model_id", return_value=record)
         if kind == "clear_metadata":
             request.version_no = 2
@@ -541,7 +542,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
         from management.services.agent import authorization
 
         authorize = mocker.patch.object(authorization, "authorize_debug_version", return_value={})
-        mocker.patch("management.services.model.run_controls.preflight_turn_controls")
+        mocker.patch("management.services.model.run.controls.preflight_turn_controls")
         request = AgentRequest(
             agent_id=7, is_debug=True, enable_plan=True, query="hello",
             history=[{"role": "system", "content": "ignored client history"}],
@@ -892,7 +893,7 @@ async def test_debug_snapshot_uses_the_tenant_group_and_version_before_compilati
     groups = mocker.patch.object(agent_debug_access, "query_group_ids_by_user_in_tenant", return_value=[member_group])
     memory = mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=True)
     conversation = mocker.patch.object(evaluation_snapshot, "get_conversation")
-    mocker.patch("management.services.model.run_controls.preflight_turn_controls")
+    mocker.patch("management.services.model.run.controls.preflight_turn_controls")
     fields = evaluation_payload()
     fields["resource"]["version_no"] = version
     compile_run = mocker.patch.object(run, "create_agent_run_info", return_value=PreparedEvaluationRun.model_validate(fields))

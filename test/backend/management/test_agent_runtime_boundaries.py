@@ -142,8 +142,9 @@ class BlockRuntime(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, BlockRuntime())
 with patch("nexent.core.nlp.stopwords.load_stopwords"):
-    from management.api.application import app
-    from management.services.agent import runtime_client, prepared_turn
+    from management.api.system.application import app
+    from management.services.agent.runtime import client as runtime_client
+    from management.services.agent.prepared import turn as prepared_turn
 
 assert not hasattr(runtime_client, "agent_run_manager")
 assert not hasattr(prepared_turn, "_agent_stream_producer_tasks")
@@ -176,7 +177,7 @@ def test_source_scan_ignores_dependencies_but_detects_owned_legacy_imports(tmp_p
 
 
 def test_management_compiler_and_legacy_streams_do_not_import_runtime_factory_or_sdk_alias():
-    for name in ("preparation/run.py", "prepared_projection.py", "runtime_client.py", "prepared_turn.py"):
+    for name in ("preparation/run.py", "prepared/projection.py", "runtime/client.py", "prepared/turn.py"):
         path = ROOT / "backend" / "management" / "services" / "agent" / name
         tree = ast.parse(path.read_bytes(), filename=str(path))
         forbidden = "runtime" if name.startswith("preparation/") else "runtime.adapters"
@@ -193,7 +194,7 @@ def test_management_compiler_and_legacy_streams_do_not_import_runtime_factory_or
 
 
 def test_management_run_and_subscription_do_not_import_runtime_thread_manager():
-    for name in ("runtime_client.py", "prepared_turn.py"):
+    for name in ("runtime/client.py", "prepared/turn.py"):
         path = ROOT / "backend" / "management" / "services" / "agent" / name
         tree = ast.parse(path.read_bytes(), filename=str(path))
         for node in ast.walk(tree):
@@ -321,7 +322,7 @@ def test_assistant_projection_is_a_separate_responsibility():
         isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "canonicalize_assistant_units"
         for node in ast.walk(tree)
     )
-    execution = (ROOT / "backend/management/services/agent/prepared_projection.py").read_text(encoding="utf-8")
+    execution = (ROOT / "backend/management/services/agent/prepared/projection.py").read_text(encoding="utf-8")
     assert "read_assistant_projection(" in execution
     assert "persist_prepared_assistant_projection" in execution
 

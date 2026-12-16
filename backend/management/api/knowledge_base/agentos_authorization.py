@@ -21,27 +21,27 @@ from contracts.knowledge_collections import (
     KnowledgeCollectionsAuthorization,
 )
 from fastapi import APIRouter, HTTPException, Request
-from management.api.agentos_request import read_agentos_callback
+from management.api.system.agentos_request import read_agentos_callback
 from management.services.knowledge_base.authorization import authorize_knowledge
-from management.services.knowledge_base.base_deletion_authorization import (
+from management.services.knowledge_base.base_deletion.authorization import (
     authorize_knowledge_base_deletion,
 )
-from management.services.knowledge_base.chunk_write_authorization import (
+from management.services.knowledge_base.chunk.write_authorization import (
     authorize_chunk_mutation,
 )
 from management.services.knowledge_base.chunks_authorization import (
     authorize_chunks_resource,
 )
-from management.services.knowledge_base.collection_authorization import (
+from management.services.knowledge_base.collection.authorization import (
     authorize_collection,
 )
-from management.services.knowledge_base.collection_metadata_authorization import (
+from management.services.knowledge_base.collection.metadata_authorization import (
     authorize_collection_metadata,
 )
 from management.services.knowledge_base.content_authorization import (
     authorize_knowledge_content,
 )
-from management.services.knowledge_base.legacy_image import (
+from management.services.knowledge_base.legacy.image import (
     authorize_legacy_image_access,
 )
 from management.services.knowledge_base.search_authorization import (

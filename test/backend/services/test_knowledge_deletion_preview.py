@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from management.services.knowledge_base.deletion_coordinator import DeletionCoordinator
+from management.services.knowledge_base.deletion.coordinator import DeletionCoordinator
 from nexent.storage.errors import NotFound, Unavailable
 from nexent.storage.models import ObjectMetadata, ObjectRef, Revision
 

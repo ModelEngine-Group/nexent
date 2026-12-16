@@ -11,7 +11,7 @@ from contracts.knowledge_admission import (
 from contracts.roles import has_any_role, roles_from_record
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import PageRequest, RecordQuery
-from permissions.role_assignment import check_managed_target
+from permission.role_assignment import check_managed_target
 from pydantic import ValidationError
 
 from infrastructure.knowledge_owner_cleanup import owner_cleanup_identity_ports

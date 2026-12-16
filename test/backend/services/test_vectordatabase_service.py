@@ -358,9 +358,9 @@ sys.modules['infrastructure.redis.legacy_task_state'] = redis_service_mock
 setattr(sys.modules['services'], 'redis_service', redis_service_mock)
 
 # Create mock group_service module
-group_service_mock = types.ModuleType('management.services.permission.identity.groups')
+group_service_mock = types.ModuleType('management.services.identity.groups')
 group_service_mock.get_tenant_default_group_id = MagicMock(return_value=1)
-sys.modules['management.services.permission.identity.groups'] = group_service_mock
+sys.modules['management.services.identity.groups'] = group_service_mock
 setattr(sys.modules['services'], 'group_service', group_service_mock)
 
 # Create mock asset_owner_visibility module
@@ -397,9 +397,9 @@ backend_utils_mock = types.ModuleType('backend.utils')
 backend_utils_mock.__path__ = []  # Empty __path__ makes it a namespace package
 sys.modules['backend.utils'] = backend_utils_mock
 
-file_management_utils_mock = types.ModuleType('management.services.file.upload')
+file_management_utils_mock = types.ModuleType('management.services.file.upload.utils')
 file_management_utils_mock.get_file_size = MagicMock(return_value=0)
-sys.modules['management.services.file.upload'] = file_management_utils_mock
+sys.modules['management.services.file.upload.utils'] = file_management_utils_mock
 setattr(sys.modules['utils'], 'file_management_utils', file_management_utils_mock)
 setattr(sys.modules['backend.utils'], 'file_management_utils', file_management_utils_mock)
 
@@ -3166,7 +3166,7 @@ def _install_fake_celery_app(monkeypatch, inspector=None, task_result=None):
     app_module.app = celery_app
     monkeypatch.setitem(sys.modules, "data_process", package)
     monkeypatch.setitem(sys.modules, "data_process.app", app_module)
-    monkeypatch.setattr("management.services.knowledge_base.deletion.celery_app", celery_app)
+    monkeypatch.setattr("management.services.knowledge_base.deletion.execute.celery_app", celery_app)
     return celery_app
 
 

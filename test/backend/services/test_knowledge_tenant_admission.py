@@ -7,7 +7,7 @@ import pytest
 from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
 from contracts.knowledge_admission import UPLOAD_ADMISSION_DATASET as FILES
 from contracts.knowledge_admission import KnowledgeTenantCleanup
-from management.services.knowledge_base import base_deletion as module
+from management.services.knowledge_base.base_deletion import execute as module
 from nexent.storage.errors import ScopeDenied
 
 from test.backend.services.test_cleanse_authorization import resources  # noqa: F401

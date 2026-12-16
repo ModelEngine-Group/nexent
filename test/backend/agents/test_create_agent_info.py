@@ -189,7 +189,7 @@ utils_mock.context_utils.build_context_inputs = MagicMock(return_value=[])
 
 # Add the mocked utils module to sys.modules
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
+sys.modules['management.services.identity.session'] = utils_mock.auth_utils
 sys.modules['management.services.agent.context'] = utils_mock.context_utils
 
 # Provide a stub for the `boto3` module so that it can be imported safely even
@@ -623,7 +623,7 @@ import management.services.agent.preparation.resources as resource_preparation
 import management.services.agent.preparation.run as run_preparation
 import management.services.agent.preparation.tools as tool_preparation
 from infrastructure import agent_run_budget as model_budget
-import management.services.model.run_bindings as model_bindings
+import management.services.model.run.bindings as model_bindings
 from infrastructure import agent_model_catalog, model_capacity_catalog
 
 preparation_compiler.get_agent_prompt_template = MagicMock()
@@ -633,7 +633,7 @@ run_preparation.urljoin = MagicMock()
 from management.services.agent.preparation.tools import discover_langchain_tools
 from management.services.agent.preparation.tools import create_tool_config_list
 from management.services.agent.preparation.compiler import create_agent_config
-from management.services.model.run_bindings import create_model_config_list
+from management.services.model.run.bindings import create_model_config_list
 from management.services.agent.preparation.tools import filter_mcp_servers_and_tools
 from management.services.agent.preparation.inputs import join_minio_file_description_to_query
 from management.services.agent.preparation.inputs import prepare_prompt_templates
@@ -653,8 +653,8 @@ from management.services.agent.preparation.tools import _normalize_tool_params_r
 from management.services.agent.preparation.tools import _get_agent_tool_overrides
 from management.services.agent.preparation.tools import _merge_tool_params
 from management.services.agent.resource_resolver import _resolve_runtime_tool_records
-from management.services.model.run_budget import _resolve_input_budget
-from management.services.model.run_budget import _resolve_context_budget
+from management.services.model.run.budget import _resolve_input_budget
+from management.services.model.run.budget import _resolve_context_budget
 from management.services.agent.preparation.compiler import _get_external_provider_service_for_search
 from management.services.agent.preparation.run import create_agent_run_info
 

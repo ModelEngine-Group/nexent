@@ -105,7 +105,7 @@ async def _prepare_workbench_debug_snapshot(request, user_id, tenant_id, *, lang
         PreparedWorkbench, resolve_runtime_workbench_plan, resolve_workbench_knowledge, runtime_skill_snapshot,
     )
     from infrastructure.agentos_identity import ServicePrincipal
-    from management.services.model.run_controls import preflight_agent_turn_controls, validate_agent_model_selection
+    from management.services.model.run.controls import preflight_agent_turn_controls, validate_agent_model_selection
 
     config = request.workbench
     if config is None:
@@ -184,7 +184,7 @@ async def prepare_debug_snapshot(
 
     from management.services.agent.authorization import authorize_debug_version
     from management.services.agent.preparation.run import create_agent_run_info
-    from management.services.model.run_controls import preflight_turn_controls
+    from management.services.model.run.controls import preflight_turn_controls
 
     if request.entrypoint or request.workbench is not None or not request.agent_id:
         return None
@@ -297,7 +297,7 @@ async def prepare_conversation_snapshot(
     """Compile a conversation bound to an owned row or an internal reserved sequence value."""
     from management.db.agent.repository import search_agent_info_by_agent_id
     from management.services.agent.preparation.run import create_agent_run_info
-    from management.services.model.run_controls import (
+    from management.services.model.run.controls import (
         preflight_agent_turn_controls,
         validate_agent_model_selection,
     )

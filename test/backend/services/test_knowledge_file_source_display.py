@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from management.services.knowledge_base.file_source_display import FileSourceDisplay
+from management.services.knowledge_base.file.source_display import FileSourceDisplay
 from nexent.storage.errors import DeadlineExceeded, NotFound, ScopeDenied, Unavailable
 from nexent.storage.models import ObjectRef, OperationContext
 

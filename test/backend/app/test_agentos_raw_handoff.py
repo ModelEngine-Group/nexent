@@ -11,7 +11,7 @@ from contracts.errors.exceptions import (
     UnknownMCPArgumentOverrideError, ValidationError,
 )
 from management.api.agent import conversation_run
-from management.services.agent import runtime_client
+from management.services.agent.runtime import client as runtime_client
 from management.services.agent.preparation import evaluation_snapshot
 
 

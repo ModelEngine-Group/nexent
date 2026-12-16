@@ -12,16 +12,16 @@ SPLIT_MODULES = (
     (
         "management.services.file.service", "management.services.file.access",
         "management.services.file.preview", "management.services.file.image_proxy",
-        "management.services.file.upload", "management.services.model.media",
+        "management.services.file.upload.utils", "management.services.model.media",
         "infrastructure.file_processing.conversion",
     ),
     (
-        "management.services.permission.identity.session", "management.services.permission.identity.northbound",
-        "management.services.permission.identity.provider",
-        "gateway.identity.internal_tokens", "management.services.permission.identity.signatures",
-        "gateway.identity.token_codec", "gateway.identity.service_tokens",
+        "management.services.identity.session", "management.services.identity.northbound",
+        "management.services.identity.provider",
+        "permission.identity.internal_tokens", "management.services.identity.signatures",
+        "permission.identity.token_codec", "permission.identity.service_tokens",
     ),
-    ("management.services.monitor.audit", "management.utils.request_context"),
+    ("management.services.monitoring.audit", "management.utils.request_context"),
     ("management.services.notification.service", "management.services.repository.review_notifications"),
     tuple("management.services.evaluation." + name for name in (
         "runs", "execution", "scoring", "case_generation", "analysis", "queries", "common")) + ("infrastructure.evaluation_scoring",),

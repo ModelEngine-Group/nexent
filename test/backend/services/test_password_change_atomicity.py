@@ -17,9 +17,9 @@ from sqlalchemy.dialects import postgresql
 
 from contracts.errors.exceptions import AppException, TokenExpiredError, UnauthorizedError
 from infrastructure.rdb import client as rdb_client
-from management.services.permission.identity import authentication as auth
-from management.services.permission.identity import local_session
-from management.services.permission.identity import session as session_helpers
+from management.services.identity import authentication as auth
+from management.services.identity import local_session
+from management.services.identity import session as session_helpers
 from management.utils.account_passwords import hash_password
 
 SECRET = "synthetic-atomicity-signing-key-32-bytes"

@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
-from management.services.knowledge_base.quota_read import TenantQuotaReader
+from management.services.knowledge_base.quota.read import TenantQuotaReader
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import StorageScope
 

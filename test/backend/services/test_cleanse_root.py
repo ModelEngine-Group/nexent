@@ -7,7 +7,7 @@ from threading import Event
 from unittest.mock import Mock
 
 import pytest
-from management.services.file import cleanse_root as root
+from management.services.file.cleanse import root as root
 from nexent.storage.errors import InvalidInput, Unavailable
 
 

@@ -11,7 +11,7 @@ import pytest
 import sqlalchemy as sa
 from contracts.agentos_knowledge import KnowledgeSampleResult
 from contracts.knowledge_summary import SUMMARY_DATASET, SUMMARY_MODEL_DATASET
-from management.services.knowledge_base.summary_coordinator import (
+from management.services.knowledge_base.summary.coordinator import (
     SummaryCoordinator,
     is_due,
 )
@@ -168,7 +168,7 @@ async def test_late_changes_never_publish_summary(coordinator, change):
 @pytest.mark.parametrize('phase', ['admit', 'complete'])
 async def test_unknown_write_is_never_followed_by_failure_or_replay(coordinator, monkeypatch, phase):
     s = coordinator
-    from management.services.knowledge_base.summary_schedule import (
+    from management.services.knowledge_base.summary.schedule import (
         SummaryScheduleJournal,
     )
     failure = []
@@ -194,7 +194,7 @@ async def test_new_visible_data_can_admit_after_failed_current_version(coordinat
 @pytest.mark.parametrize('phase', ['admit', 'complete'])
 @pytest.mark.parametrize('error', [OutcomeUnknown, DeadlineExceeded])
 async def test_write_then_lost_reply_keeps_durable_state_without_followup_write(coordinator, monkeypatch, phase, error):
-    from management.services.knowledge_base.summary_schedule import (
+    from management.services.knowledge_base.summary.schedule import (
         SummaryScheduleJournal,
     )
 

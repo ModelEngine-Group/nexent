@@ -12,7 +12,7 @@ from contracts.constants.constants import (
 from contracts.errors.exceptions import ManagementReadBusyError
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from management.api import northbound
+from management.api.northbound import routes as northbound
 from nexent.storage.errors import DeadlineExceeded
 
 

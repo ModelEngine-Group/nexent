@@ -20,7 +20,7 @@ PRODUCTION_PATHS = (
     "backend/management/services/evaluation/runs.py",
     "backend/management/services/evaluation/sets.py",
     "backend/management/services/evaluation/evaluators.py",
-    'backend/management/services/knowledge_base/summary.py',
+    'backend/management/services/knowledge_base/summary/generate.py',
     "infrastructure/memory/extraction.py",
     "backend/management/services/memory/dreaming/summarizer.py",
     "backend/management/services/agent/profile.py",
@@ -58,7 +58,7 @@ def test_ut_be_fps_018_backend_imports_only_current_assembly_modules():
         assert not any(module in source for module in old_modules), path
     direct_callers = {
         "backend/management/services/evaluation/sets.py": "nexent.core.agents.prompt.evaluation",
-        'backend/management/services/knowledge_base/summary.py': "nexent.core.agents.prompt.document",
+        'backend/management/services/knowledge_base/summary/generate.py': "nexent.core.agents.prompt.document",
         "infrastructure/memory/extraction.py": "nexent.core.agents.prompt.memory",
         "infrastructure/agent_attachments.py": "nexent.core.agents.prompt.user_context",
     }

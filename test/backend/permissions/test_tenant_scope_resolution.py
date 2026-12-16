@@ -4,8 +4,8 @@
 import pytest
 from fastapi import HTTPException
 
-from permissions.models import CurrentUser
-from permissions.tenant_scope import resolve_personal_target_tenant, resolve_tenant_scope
+from permission.models import CurrentUser
+from permission.tenant_scope import resolve_personal_target_tenant, resolve_tenant_scope
 
 
 def _user(role="ADMIN", tenant_id="tenant-a", roles=None):

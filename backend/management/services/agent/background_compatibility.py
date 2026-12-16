@@ -16,7 +16,7 @@ from infrastructure.rdb.agent_admission import (
 from management.db.conversation import prepared_turn as store
 from management.db.conversation.repository import get_conversation, get_prepared_projection_receipt
 from management.services.agent.preparation.evaluation_snapshot import prepare_conversation_snapshot, prepare_native_knowledge
-from management.services.agent.prepared_projection import acknowledge_projection, resume_assistant_projection
+from management.services.agent.prepared.projection import acknowledge_projection, resume_assistant_projection
 from management.services.conversation.service import get_current_run_user_message_id
 from nexent.core.concurrency import run_blocking
 
@@ -33,7 +33,7 @@ async def _prepare(request, reference, actor):
     workbench = None
     knowledge = None
     if request.entrypoint == "workbench":
-        from management.services.agent.prepared_turn import _prepare_workbench
+        from management.services.agent.prepared.turn import _prepare_workbench
 
         workbench = await _prepare_workbench(request, reference.conversation_id, actor.user_id, actor.tenant_id)
         if workbench is None:
@@ -150,7 +150,7 @@ async def run_background(client, payload, actor):
             try:
                 admitted = await client.start_prepared_run(snapshot, actor.user_id, actor.tenant_id)
             except RuntimeUpstreamError as exc:
-                from management.services.agent.prepared_turn import _definitive_rejection
+                from management.services.agent.prepared.turn import _definitive_rejection
 
                 if _definitive_rejection(exc):
                     await _io("background-compat-rejected", store.close_turn, turn)
@@ -161,7 +161,7 @@ async def run_background(client, payload, actor):
             confirmed = await _io("background-compat-confirm", store.confirm_turn, turn)
         except (AdmissionScopeError, store.PreparedTurnConflict, RuntimeMetadataVersionConflict,
                 WorkbenchConfigVersionConflict, WorkbenchError):
-            from management.services.agent.prepared_turn import _cancel_unbound_turn
+            from management.services.agent.prepared.turn import _cancel_unbound_turn
 
             await _cancel_unbound_turn(client, turn)
             raise

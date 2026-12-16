@@ -8,7 +8,7 @@ import pytest
 from contracts.errors.exceptions import ForbiddenError, RoleAssignmentConflict
 from management.db.identity import membership
 from management.db.identity import roles as repository
-from management.services.permission.identity import roles as service
+from management.services.identity import roles as service
 
 
 @pytest.fixture

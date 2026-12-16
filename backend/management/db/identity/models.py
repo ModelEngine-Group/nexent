@@ -13,7 +13,7 @@ from sqlalchemy import (
 
 from sqlalchemy.dialects.postgresql import ARRAY
 
-from management.db.base import SCHEMA, TableBase
+from management.db.schema.base import SCHEMA, TableBase
 from infrastructure.rdb.account_record import (
     RolePermission as RolePermission,
     TenantGroupUser as TenantGroupUser,

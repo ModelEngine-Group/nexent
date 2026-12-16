@@ -12,10 +12,10 @@ from contracts.errors.exceptions import (
     RuntimeUpstreamError,
 )
 from fastapi import FastAPI
-from management.services.agent import runtime_client
+from management.services.agent.runtime import client as runtime_client
 from runtime.agentos.middleware import AgentOSMiddleware
 from runtime.api import creator_ingress
-from management.services.agent import nl2agent_prompt_service
+from management.services.agent.nl2agent import prompt_service as nl2agent_prompt_service
 
 from infrastructure.agentos_client import AgentOSClient
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
