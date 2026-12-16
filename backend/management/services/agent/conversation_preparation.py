@@ -24,6 +24,7 @@ from contracts.knowledge import (
     ResolvedKnowledgeScope,
 )
 from contracts.runtime_metadata import validate_runtime_metadata
+from infrastructure.workbench_credentials import conversation_mount_scope, prepare_workbench_config_input
 from management.db.agent.repository import search_agent_info_by_agent_id
 from management.db.conversation.repository import resolve_conversation_runtime_metadata
 from management.services.agent.agentos_events import knowledge_scope_event_content
@@ -116,17 +117,11 @@ async def prepare_conversation_request(
             resolve_workbench_config,
         )
 
-        requested_workbench = agent_request.workbench
+        supplied = agent_request.workbench
         if conversation is not None:
             assert_workbench_version(
                 conversation, agent_request.expected_workbench_config_version
             )
-            if requested_workbench is None and isinstance(
-                conversation.get("workbench_config"), dict
-            ):
-                requested_workbench = WorkbenchSessionConfig.model_validate(
-                    conversation["workbench_config"]
-                )
             if (
                 agent_request.metadata is not None
                 and agent_request.expected_metadata_version is not None
@@ -139,10 +134,15 @@ async def prepare_conversation_request(
                         ErrorCode.CHAT_METADATA_VERSION_CONFLICT,
                         details={"current_version": current_metadata_version},
                     )
+        requested_workbench = prepare_workbench_config_input(
+            supplied.model_dump(mode="json") if supplied is not None else None,
+            (conversation or {}).get("workbench_config"),
+            conversation_mount_scope(resolved_user_id, agent_request.conversation_id),
+        )
         if requested_workbench is None:
             raise ValidationError("Workbench configuration is required")
         canonical_workbench, resolved_tree = resolve_workbench_config(
-            requested_workbench,
+            WorkbenchSessionConfig.model_validate(requested_workbench),
             tenant_id=resolved_tenant_id,
             is_debug=bool(agent_request.is_debug),
             user_id=resolved_user_id,

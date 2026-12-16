@@ -314,6 +314,8 @@ class ToolResources:
                 kwargs["authorized_skill_names"] = params["authorized_skill_names"]
             if params.get("isolated_skills_root"):
                 kwargs["isolated_skills_root"] = True
+            if params.get("shared_config_skill_names"):
+                kwargs["shared_config_skill_names"] = params["shared_config_skill_names"]
             return ReadSkillMdTool(**kwargs)
         elif class_name == "ReadSkillConfigTool":
             from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
@@ -395,6 +397,11 @@ class ToolResources:
             tool_obj = self.create_builtin_tool(tool_config)
         else:
             raise ValueError(f"unsupported tool source: {source}")
+        if class_name == "RunSkillScriptTool" and source in {"builtin", "local"}:
+            from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
+
+            if type(tool_obj) is RunSkillScriptTool:
+                tool_obj.requires_isolation = True
         mapping = getattr(self, "workspace_mapping", None)
         if mapping is not None and class_name in {
             "CreateFileTool", "ReadFileTool", "DeleteFileTool", "DownloadFromS3Tool", "UploadToS3Tool",

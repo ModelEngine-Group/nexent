@@ -24,6 +24,7 @@ from nexent.consts.mcp_errors import (
     MCPToolTimeoutError,
 )
 from nexent.core.agents.contracts.run import AgentRunInfo
+from nexent.core.agents.sandbox.execution_policy import check_remote_isolation
 from nexent.core.concurrency import ManagedExecution, ManagedTaskSpec, RunCancellationScope, ThreadManager
 from nexent.monitor.mcp_fact import observe_mcp_tool_call, resolve_mcp_server_identity
 
@@ -63,6 +64,7 @@ class ManagedMCPToolCollection:
         connect_timeout_seconds: float | None = None,
         session_context_factory: Callable[..., Any] | None = None,
         tool_builder: Callable[..., Any] | None = None,
+        require_remote_isolation: bool = False,
     ):
         if tool_timeout_seconds <= 0:
             raise ValueError("MCP tool timeout must be greater than zero")
@@ -83,6 +85,7 @@ class ManagedMCPToolCollection:
         self.connect_timeout_seconds = connect_timeout_seconds
         self._session_context_factory = session_context_factory
         self._tool_builder = tool_builder
+        self._require_remote_isolation = require_remote_isolation
         # Normalize once so lazy routing works whether callers pass raw
         # strings/dicts or already-normalized entries; entries may carry a
         # server "name" for tool->server routing.
@@ -345,6 +348,7 @@ class ManagedMCPToolCollection:
         Called from tool-execution lanes; the coroutine is bridged onto the
         dedicated session loop and tracked for cancellation on close.
         """
+        check_remote_isolation(self._require_remote_isolation)
         with self._lock:
             loop = self._loop
         if loop is None or self._close_requested.is_set():

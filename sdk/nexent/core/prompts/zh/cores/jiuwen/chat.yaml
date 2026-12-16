@@ -21,6 +21,8 @@ automation_proposal_text: |-
 parallel_executor:
   description: 并行执行已授权且相互独立的资源调用，有依赖的操作须分步执行。
   tasks: 每个任务为一个对象，包含已授权的 tool_name、参数对象 arguments 和可选的 result_key。结果键须全部提供或全部省略。
+parallel_skill_kubernetes: |-
+  一次 {{tool_name}} 调用可以与独立的 Runtime 读取操作（如读取技能说明和配置）放在同一响应中。其他脚本和工作区访问须分步执行。
 parallel_skill: |-
   独立的 {{tool_name}} 调用可以放在同一响应中。各脚本使用同一本次运行工作区。并行写入应使用不同输出路径，写入同一路径或依赖前序产物时须分步。
 read_only: |-

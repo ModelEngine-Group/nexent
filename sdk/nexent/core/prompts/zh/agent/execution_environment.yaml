@@ -3,6 +3,8 @@ sandbox_workspace_guidance: |-
   从用户消息中的 `Run workspace:` 读取本次运行的实际工作目录。上传文件位于该目录下的 `inputs`，生成文件写入该目录下的 `outputs`。
   代码执行器的当前目录是本次运行的 `outputs` 目录。生成文件时使用裸相对路径，例如 `report.pdf`，不要写成 `outputs/report.pdf`。
   禁止通过 subprocess、os.system 或 Shell 执行系统命令。唯一的依赖安装例外：仅在沙箱允许联网且确实需要安装依赖时，使用合法且不经过 Shell 的 Python：`import sys, subprocess; subprocess.run([sys.executable, "-m", "pip", "install", "python-docx"], check=True)`。不要把 Shell 命令语法当作 Python 代码。其他系统能力必须通过可用工具或技能脚本完成。
+  只在本次工作区内读写任务文件。写入被拒绝时报告失败，禁止改写到共享目录、用户主目录或 /tmp。输出文件会自动上传，禁止重复上传或编造下载链接。
+  仅当用户询问执行环境且任务已需要 Python 时，在同一代码块中读取 os.getenv("NEXENT_KERNEL_ID")、os.getpid() 和 socket.gethostname()。仅委派时转述下级实测值，不为查询标识启动 Python。
 restricted_python_execution: |-
   ### Python 代码执行边界
   当前代码执行器是受限解释器。写入可执行代码前，必须遵守以下规则：

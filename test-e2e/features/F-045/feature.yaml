@@ -148,6 +148,8 @@ feature:
       existing bindings. Leave multiple newly added MCP tools unchecked.
       The automatic refresh renders the updated resource card directly. Refresh
       errors remain visible in the creator panel.
+  - rule_id: F-045-RULE-14
+    description: Prefer a verified, eligible official single-tool Skill in Creator recommendations and preserve authorized Local Tool fallback and independent bindings.
   required_test_stages:
   - D4
   - D1

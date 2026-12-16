@@ -374,7 +374,14 @@ def mock_skills_draft():
     ]
 
 
-def test_publish_version_impl_success(monkeypatch, mock_agent_draft, mock_tools_draft, mock_relations_draft, mock_skills_draft):
+@pytest.fixture(autouse=True)
+def publication_guard(mocker):
+    return mocker.patch("management.services.skill.shared_tool.validate_publication")
+
+
+def test_publish_version_impl_success(
+    monkeypatch, mock_agent_draft, mock_tools_draft, mock_relations_draft, mock_skills_draft, publication_guard,
+):
     """Test successfully publishing a version"""
     mock_agent_draft["enable_protocol_repair_retry"] = False
     # Mock query_agent_draft
@@ -416,6 +423,7 @@ def test_publish_version_impl_success(monkeypatch, mock_agent_draft, mock_tools_
 
     assert result["version_no"] == 1
     assert result["id"] == 100
+    assert publication_guard.call_args.args[1:] == ("tenant1", 1, mock_skills_draft)
     assert "message" in result
     mock_insert_agent.assert_called_once()
     assert mock_insert_tool.call_count == 2

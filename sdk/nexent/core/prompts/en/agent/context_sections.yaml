@@ -64,7 +64,7 @@ history:
     next_steps: Next Steps
     context_to_preserve: Context to Preserve
 builtin_tools:
-  run_skill_script: Execute an enabled skill script or a script generated in this run's workspace inside the Docker sandbox. Ordinary agent code must not use shell commands.
+  run_skill_script: Execute an enabled skill script or a script generated in this run's workspace in the configured sandbox. Use runtime metadata to identify the backend. Ordinary agent code must not use shell commands.
   read_skill_md: Read an enabled skill's guide and any needed additional files.
   read_skill_config: Read skill configuration and return workflow variables.
   download_from_s3: Download an authorized S3/MinIO object into this run's isolated workspace. Files uploaded with the current request are downloaded automatically.

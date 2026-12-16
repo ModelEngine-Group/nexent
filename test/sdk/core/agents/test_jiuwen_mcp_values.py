@@ -5,6 +5,7 @@
 import asyncio
 from contextlib import nullcontext
 from copy import deepcopy
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -14,8 +15,15 @@ from openjiuwen.core.foundation.tool.mcp.base import McpToolCard
 from nexent.core.agents.cores.jiuwen.mcp import _ObservedMCPTool
 
 
+def mcp_client(call_tool=None):
+    return Mock(
+        owner=SimpleNamespace(_require_remote_isolation=False),
+        call_tool=call_tool if call_tool is not None else AsyncMock(return_value="accepted"),
+    )
+
+
 def make_tool():
-    client = Mock(call_tool=AsyncMock(return_value="accepted"))
+    client = mcp_client()
     card = McpToolCard(name="preserve", server_name="fixture", input_params={
         "type": "object", "properties": {"payload": {}, "count": {"type": "integer"}},
         "required": ["payload", "count"], "additionalProperties": False,
@@ -64,7 +72,7 @@ async def test_invalid_schema_inputs_fail_before_client_dispatch(arguments):
     ({"enabled": False, "count": 0}, {"enabled": False, "count": 0}),
 ])
 async def test_omitted_optional_values_are_not_invented(supplied, expected):
-    client = Mock(call_tool=AsyncMock(return_value="accepted"))
+    client = mcp_client()
     item = {"type": "object", "properties": {"texture": {"type": ["string", "null"]}}}
     card = McpToolCard(name="chart", server_name="fixture", input_params={
         "type": "object", "properties": {
@@ -101,7 +109,7 @@ async def test_concurrent_tool_calls_keep_independent_input_presence():
             "query": {"type": "string"}, "style": {"type": ["object", "null"]},
         }, "required": ["query"],
     })
-    tool = _ObservedMCPTool(Mock(call_tool=call_tool), card, Mock(return_value=nullcontext()), None)
+    tool = _ObservedMCPTool(mcp_client(call_tool), card, Mock(return_value=nullcontext()), None)
     await asyncio.gather(tool.invoke({"query": "omitted"}), tool.invoke({"query": "explicit", "style": None}))
     assert sorted(observed, key=lambda item: item["query"]) == [
         {"query": "explicit", "style": None}, {"query": "omitted"},
@@ -111,7 +119,7 @@ async def test_concurrent_tool_calls_keep_independent_input_presence():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("arguments,expected", [({}, {"style": {"theme": "default"}}), ({"style": {}}, {"style": {}})])
 async def test_nested_object_defaults_are_preserved_without_inventing_siblings(arguments, expected):
-    client = Mock(call_tool=AsyncMock(return_value="accepted"))
+    client = mcp_client()
     card = McpToolCard(name="chart", server_name="fixture", input_params={
         "type": "object", "properties": {
             "style": {"type": "object", "default": {"theme": "default"}, "properties": {
@@ -129,7 +137,7 @@ async def test_nested_object_defaults_are_preserved_without_inventing_siblings(a
 @pytest.mark.parametrize("keyword", ["oneOf", "anyOf"])
 @pytest.mark.parametrize("mode,expected", [("a", {"mode": "a"}), ("b", {"mode": "b", "style": None})])
 async def test_only_matching_union_branch_can_supply_a_default(keyword, mode, expected):
-    client = Mock(call_tool=AsyncMock(return_value="accepted"))
+    client = mcp_client()
     schema = {
         "type": "object", "properties": {"mode": {"type": "string"}, "style": {"type": ["object", "null"]}},
         "required": ["mode"], keyword: [
@@ -145,7 +153,7 @@ async def test_only_matching_union_branch_can_supply_a_default(keyword, mode, ex
 
 @pytest.mark.asyncio
 async def test_referenced_default_null_is_not_discarded():
-    client = Mock(call_tool=AsyncMock(return_value="accepted"))
+    client = mcp_client()
     card = McpToolCard(name="chart", server_name="fixture", input_params={
         "type": "object", "$defs": {"style": {"type": ["object", "null"], "default": None}},
         "properties": {"style": {"$ref": "#/$defs/style"}},

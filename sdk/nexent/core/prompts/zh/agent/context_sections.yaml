@@ -64,7 +64,7 @@ history:
     next_steps: 后续步骤
     context_to_preserve: 需保留的上下文
 builtin_tools:
-  run_skill_script: 在 Docker 沙箱中执行已启用技能的脚本或本轮生成的工作区脚本。普通智能体代码不得用 Shell 执行系统命令。
+  run_skill_script: 在已配置的沙箱中执行已启用技能的脚本或本轮生成的工作区脚本。后端类型以运行时提供的信息为准。普通智能体代码不得用 Shell 执行系统命令。
   read_skill_md: 读取已启用技能的执行指南及按需附加文件。
   read_skill_config: 读取技能配置并返回工作流变量。
   download_from_s3: 将已授权的 S3/MinIO 对象下载到本轮隔离工作区。当前请求上传的文件会自动下载。

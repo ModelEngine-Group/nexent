@@ -6,6 +6,8 @@ implementations:
   file: test_runtime.py
   selector: test_
 acceptance_bindings:
+  AC-OFFICIAL-SKILL-PREFERENCE:
+  - test_official_skill_replaces_local_tool_until_access_is_revoked
   AC-TOOL-DENYLIST:
   - test_tool_denylist_filters_catalog_and_rejects_stale_card
   - test_mcp_and_skill_denylist_persistence_and_binding
