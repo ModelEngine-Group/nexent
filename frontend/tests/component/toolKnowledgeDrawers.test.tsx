@@ -21,6 +21,30 @@ vi.mock("@/components/providers/AuthorizationProvider", () => ({
 }));
 vi.mock("@/hooks/model/useModelList", () => ({ useModelList: () => ({}) }));
 
+it("keeps saved datasets selected while loading and disables empty datasets", () => {
+  const props = {
+    isOpen: true,
+    toolType: "dify_search" as const,
+    selectedIds: ["kb"],
+    onClose: vi.fn(),
+    onConfirm: vi.fn(),
+    onSync: vi.fn(),
+  };
+  const { rerender } = render(
+    <KnowledgeSelectorDrawer {...props} isLoading knowledgeBases={[]} />
+  );
+  const entries = [
+    { id: "kb", name: "Saved", source: "dify", documentCount: 2 },
+    { id: "empty", name: "Empty", source: "dify", documentCount: 0 },
+  ] as KnowledgeBase[];
+  rerender(<KnowledgeSelectorDrawer {...props} knowledgeBases={entries} />);
+  expect(screen.getByRole("option", { name: "Saved" })).toHaveAttribute(
+    "aria-selected",
+    "true"
+  );
+  expect(screen.getByRole("option", { name: "Empty" })).toBeDisabled();
+});
+
 it.each([
   ["knowledge_base_search", "nexent"],
   ["dify_search", "dify"],

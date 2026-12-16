@@ -60,6 +60,7 @@ class ReadSkillMdTool(Tool):
         authorized_skill_names: Optional[list[str]] = None,
         isolated_skills_root: bool = False,
         skill_id_by_name: Optional[dict[str, str | int]] = None,
+        shared_config_skill_names: Optional[list[str]] = None,
     ):
         """Initialize the tool with local skills directory and agent context.
 
@@ -77,6 +78,7 @@ class ReadSkillMdTool(Tool):
         self.version_no = version_no
         self.isolated_skills_root = isolated_skills_root
         self.skill_id_by_name = dict(skill_id_by_name or {})
+        self.shared_config_skill_names = frozenset(shared_config_skill_names or [])
         self.authorized_skill_names = (
             frozenset(authorized_skill_names) if authorized_skill_names is not None else None
         )
@@ -107,7 +109,7 @@ class ReadSkillMdTool(Tool):
         pattern = r'^---\s*\n.*?\n---\s*\n'
         return re.sub(pattern, '', content, count=1, flags=re.DOTALL)
 
-    def _read_skill_file(self, skill_dir: str, file_path: str) -> Tuple[str, bool]:
+    def _read_skill_file(self, skill_dir: str, file_path: str, *, protect_config: bool = False) -> Tuple[str, bool]:
         """Read a file from skill directory.
 
         Args:
@@ -130,6 +132,10 @@ class ReadSkillMdTool(Tool):
             if self.authorized_skill_names is not None:
                 if not Path(full_path).resolve().is_relative_to(Path(skill_dir).resolve()):
                     return "File access is not authorized", False
+            if protect_config and str(Path(full_path).resolve()).casefold() == str(
+                (Path(skill_dir) / "config" / "config.yaml").resolve(),
+            ).casefold():
+                return "File access is not authorized", False
             if os.path.exists(full_path):
                 content = _read_text_file(full_path)
                 # Strip frontmatter if it's a markdown file
@@ -185,7 +191,9 @@ class ReadSkillMdTool(Tool):
             else:
                 # Additional files provided - only read those files, not SKILL.md by default
                 for file_path in additional_files:
-                    file_content, found = self._read_skill_file(local_path, file_path)
+                    file_content, found = self._read_skill_file(
+                        local_path, file_path, protect_config=skill_name in self.shared_config_skill_names,
+                    )
                     if found:
                         result_parts.append(f"\n\n---\n\n## {file_path}\n\n")
                         result_parts.append(file_content)

@@ -403,12 +403,35 @@ def search_tool_info_impl(
     """
     tool_instance = query_tool_instances_by_id(agent_id, tool_id, tenant_id)
 
+    definitions = query_tools_by_ids([tool_id]) if canonical_schema else []
+    definition = definitions[0] if definitions else {}
+    name = knowledge_tool_name(definition.get("name"), definition.get("class_name"))
+
+    if user_id and not (tool_instance and tool_instance["enabled"]):
+        from management.services.skill.shared_tool import implicit_tool_config
+
+        legacy = implicit_tool_config(agent_id, tool_id, tenant_id, user_id)
+        if legacy:
+            if canonical_schema and definition.get("source") == "local":
+                legacy = {**legacy, "params": project_knowledge_params(name, legacy.get("params"))}
+            return legacy
     if tool_instance:
         params = dict(tool_instance["params"] or {})
-        definitions = query_tools_by_ids([tool_id]) if user_id or canonical_schema else []
-        definition = definitions[0] if definitions else {}
-        name = knowledge_tool_name(definition.get("name"), definition.get("class_name"))
-        if user_id and name == "aidp_search":
+        is_aidp_search = bool(user_id) and (
+            name == "aidp_search" if canonical_schema else _is_aidp_search_tool(tool_id)
+        )
+        if user_id and not is_aidp_search:
+            from management.services.skill.shared_tool import project_tool_config
+
+            shared = project_tool_config(tool_id, tenant_id, params)
+            if shared is not None:
+                values, fields = shared
+                if canonical_schema and definition.get("source") == "local":
+                    values = project_knowledge_params(name, values)
+                return {"params": values, "enabled": tool_instance["enabled"],
+                        "config_source": "tool", "configured_fields": fields,
+                        "is_skill_dependency_only": tool_instance.get("is_skill_dependency_only", False)}
+        if is_aidp_search:
             snapshot = _resolve_aidp_snapshot(user_id, tenant_id)
             existing_ids = _parse_kds_list(params.get("kds_list"))
             params["kds_list"] = [

@@ -27,7 +27,7 @@ function safeSetFieldValue(form: FormInstance, field: string, value: unknown) {
   });
 }
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useAgentStore } from "@/stores/agentStore";
+import { refreshDraftResourceBindings, useAgentStore } from "@/stores/agentStore";
 import { CloseOutlined } from "@ant-design/icons";
 import { SlidersHorizontal, Wrench } from "lucide-react";
 
@@ -50,6 +50,7 @@ import AidpKnowledgeSelectorModal from "@/ext_components/aidp/features/knowledge
 import { useConfig } from "@/hooks/useConfig";
 import {
   useKnowledgeBasesForToolConfig,
+  useIdataSpaces,
   knowledgeBaseKeys,
 } from "@/hooks/useKnowledgeBaseSelector";
 import {
@@ -68,6 +69,7 @@ import {
   parseKbIds,
 } from "@/lib/utils";
 import { ModelOption, ModelType } from "@/types/modelConfig";
+import { diffSharedToolParams } from "./utils";
 
 function normalizeAidpParams(params: ToolParam[]): ToolParam[] {
   const resolved = resolveAidpConfig(
@@ -82,7 +84,7 @@ export interface ToolConfigModalProps {
   isOpen: boolean;
   onCancel: () => void;
   onSave?: (params: ToolParam[]) => void;
-  onSaveTool?: (tool: Tool) => void;
+  onSaveTool?: (tool: Tool, sharedFields?: Record<string, unknown>) => void;
   tool: Tool;
   initialParams: ToolParam[];
   selectedTool?: Tool | null;
@@ -331,13 +333,6 @@ export default function ToolConfigModal({
     userId: "",
     knowledgeSpaceId: "",
   });
-
-  // iData knowledge spaces state
-  const [idataKnowledgeSpaces, setIdataKnowledgeSpaces] = useState<
-    Array<{ id: string; name: string }>
-  >([]);
-  const [idataKnowledgeSpacesLoading, setIdataKnowledgeSpacesLoading] =
-    useState(false);
 
   // DataMate URL from knowledge base configuration
   const [knowledgeBaseDataMateUrl, setKnowledgeBaseDataMateUrl] =
@@ -590,46 +585,28 @@ export default function ToolConfigModal({
     };
   }, [toolKbType, currentParams]);
 
-  // Fetch iData knowledge spaces when config is available
-  useEffect(() => {
-    if (
-      toolKbType === "idata_search" &&
-      idataConfig.serverUrl &&
-      idataConfig.apiKey &&
-      idataConfig.userId
-    ) {
-      setIdataKnowledgeSpacesLoading(true);
-      knowledgeBaseService
-        .getIdataKnowledgeSpaces(
-          idataConfig.serverUrl,
-          idataConfig.apiKey,
-          idataConfig.userId
-        )
-        .then((spaces) => {
-          setIdataKnowledgeSpaces(spaces);
-          setIdataKnowledgeSpacesLoading(false);
-        })
-        .catch((error) => {
-          log.error("Failed to fetch iData knowledge spaces:", error);
-          setIdataKnowledgeSpaces([]);
-          setIdataKnowledgeSpacesLoading(false);
-        });
-    } else if (toolKbType === "idata_search") {
-      setIdataKnowledgeSpaces([]);
-    }
-  }, [
-    toolKbType,
-    idataConfig.serverUrl,
-    idataConfig.apiKey,
-    idataConfig.userId,
-  ]);
+  const bindingToolId = Number(tool?.id);
+  const savedBinding = useMemo(() => {
+    if (!currentAgentId || !bindingToolId || !initialParams.some(
+      (param) => param.name === "api_key" && param.configured
+    )) return undefined;
+    const initial = (name: string) => initialParams.find((p) => p.name === name)?.value;
+    const provider = toolKbType === "idata_search" ? idataConfig : difyConfig;
+    if (provider.apiKey || provider.serverUrl !== initial("server_url")) return undefined;
+    if (toolKbType === "idata_search" && idataConfig.userId !== initial("user_id")) return undefined;
+    return { agentId: currentAgentId, toolId: bindingToolId };
+  }, [currentAgentId, initialParams, bindingToolId, toolKbType, idataConfig, difyConfig]);
+
+  const { data: idataKnowledgeSpaces = [], isFetching: idataKnowledgeSpacesLoading } =
+    useIdataSpaces(isOpen && toolKbType === "idata_search", idataConfig.serverUrl,
+      idataConfig.userId, idataConfig.apiKey, savedBinding);
 
   // Resolve which config payload the shared "knowledge bases" hook needs for
   // the current tool. Returns ``undefined`` when required fields are missing
   // (the hook uses this to short-circuit refetching).
   const resolveKbConfig = () => {
     if (toolKbType === "dify_search") {
-      return difyConfig;
+      return { ...difyConfig, saved: savedBinding };
     }
     if (toolKbType === "datamate_search") {
       return { serverUrl: datamateServerUrl };
@@ -637,7 +614,7 @@ export default function ToolConfigModal({
     if (toolKbType === "idata_search") {
       if (
         !idataConfig.serverUrl ||
-        !idataConfig.apiKey ||
+        (!idataConfig.apiKey && !savedBinding) ||
         !idataConfig.userId ||
         !idataConfig.knowledgeSpaceId
       ) {
@@ -648,6 +625,7 @@ export default function ToolConfigModal({
         apiKey: idataConfig.apiKey,
         userId: idataConfig.userId,
         knowledgeSpaceId: idataConfig.knowledgeSpaceId,
+        saved: savedBinding,
       };
     }
     if (toolKbType === "aidp_search") {
@@ -778,7 +756,7 @@ export default function ToolConfigModal({
       toolKbType === "idata_search" &&
       idataConfig.knowledgeSpaceId &&
       idataConfig.serverUrl &&
-      idataConfig.apiKey &&
+      (idataConfig.apiKey || savedBinding) &&
       idataConfig.userId
     ) {
       // Only trigger if knowledge space ID actually changed
@@ -827,6 +805,7 @@ export default function ToolConfigModal({
     idataConfig.knowledgeSpaceId,
     idataConfig.serverUrl,
     idataConfig.apiKey,
+    savedBinding,
     idataConfig.userId,
     refetchKnowledgeBases,
     currentParams,
@@ -1304,7 +1283,7 @@ export default function ToolConfigModal({
   // during the initial refetch. Returns ``true`` when a refetch was issued.
   const refetchForCurrentTool = (): boolean => {
     if (toolKbType === "dify_search") {
-      if (difyConfig.serverUrl && difyConfig.apiKey) {
+      if (difyConfig.serverUrl && (difyConfig.apiKey || savedBinding)) {
         refetchKnowledgeBases();
         return true;
       }
@@ -1347,6 +1326,7 @@ export default function ToolConfigModal({
     refetchHaotianSets,
     toolKbType,
     difyConfig,
+    savedBinding,
     ragflowConfig,
     haotianConfig,
   ]);
@@ -1473,7 +1453,7 @@ export default function ToolConfigModal({
   };
 
   const handleSave = async () => {
-    if (aidpInvalid) return;
+    if (aidpInvalid || isLoading) return;
     // Mark that user has attempted to submit the form
     setHasSubmitted(true);
 
@@ -1527,12 +1507,36 @@ export default function ToolConfigModal({
           }
         });
       }
-      // Persist the same effective AIDP values the form displayed and validated.
-      // Legacy caps stored as 0 are normalized to their positive defaults here
-      // instead of being sent back to the backend unchanged.
+      // Persist the effective values displayed for legacy AIDP configurations.
       const saveParams = isAidpTool(toolToSave.name)
         ? normalizeAidpParams(syncedParams)
         : syncedParams;
+      const sharedFields = toolToSave.config_source === "tool"
+        ? diffSharedToolParams(
+          saveParams,
+          withExtraToolParams(initialParams, toolToSave.name)
+        )
+        : undefined;
+      if (!localOnly && currentAgentId && sharedFields) {
+        if (Object.keys(sharedFields).length > 0) {
+          setIsLoading(true);
+          try {
+            const result = await updateToolConfig(Number(toolToSave.id), currentAgentId, sharedFields, true);
+            if (!result.success) {
+              message.error(result.message);
+              return;
+            }
+            if (!(await refreshDraftResourceBindings(currentAgentId))) {
+              message.warning(t("nl2agent.resourceBinding.syncFailed"));
+            }
+          } finally {
+            setIsLoading(false);
+          }
+        }
+        message.success(t("toolConfig.message.saveSuccess"));
+        handleClose();
+        return;
+      }
       setCurrentParams(saveParams);
 
       // Update local state: Add tool to selected tools with updated params and display_names
@@ -1577,7 +1581,7 @@ export default function ToolConfigModal({
       // Call onSaveTool with the full tool (including display_names) when
       // the parent handles the draft commit itself (localOnly mode).
       if (onSaveTool) {
-        onSaveTool(updatedTool);
+        onSaveTool(updatedTool, sharedFields);
       }
     } catch {
       // Form validation failed, error will be shown by antd Form
@@ -2066,7 +2070,7 @@ export default function ToolConfigModal({
           if (isSecureField) {
             return (
               <Input.Password
-                placeholder={t("toolConfig.input.string.placeholder", {
+                placeholder={param.configured ? t("toolConfig.input.savedCredential") : t("toolConfig.input.string.placeholder", {
                   name: getLocalizedDescription(
                     param.description,
                     param.description_zh
@@ -2511,6 +2515,11 @@ export default function ToolConfigModal({
             tool={tool}
             onClose={handleClose}
             configParams={currentParams}
+            savedBinding={
+              currentAgentId && bindingToolId && initialParams.some((param) => param.configured)
+                ? { agentId: currentAgentId, toolId: bindingToolId }
+                : undefined
+            }
             toolRequiresKbSelection={toolRequiresKbSelection}
             knowledgeBases={knowledgeBases}
             kbLoading={kbLoading}

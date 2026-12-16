@@ -2,6 +2,7 @@
 
 import io
 import json
+from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
 from zipfile import ZipFile
@@ -115,23 +116,26 @@ def test_official_refresh_preserves_bound_scope(package, old_scope_field, mocker
 
     record = {}
     manager = mocker.Mock()
-    manager.resolve_tenant_dir.return_value = None
+    manager.resolve_tenant_dir.return_value = str(tmp_path / "installed")
+    from management.services.skill import files
+
+    mocker.patch.object(files, "CONTAINER_SKILLS_PATH", str(tmp_path))
+    mocker.patch.object(skills, "get_db_session", return_value=nullcontext(object()))
     mocker.patch.object(skills, "get_skill_manager", return_value=manager)
     mocker.patch.object(skills, "get_config_snapshot", return_value={"MAX_SKILL_UPLOAD_SIZE_MB": 1})
     mocker.patch.object(transfer, "OFFICIAL_SKILLS_ZIP_PATH", str(tmp_path))
     mocker.patch.object(skills.skill_db, "get_skill_by_name", side_effect=lambda *_: record or None)
     mocker.patch.object(skills.skill_db, "get_skill_by_id", return_value=record)
-    mocker.patch.object(skills.skill_db, "get_tool_ids_by_names", return_value=[29])
+    mocker.patch.object(skills.skill_db, "find_available_local_tool_ids", return_value=[29])
 
     def persist(data):
         record.update(data, skill_id=17)
         return record
 
-    mocker.patch.object(skills.skill_db, "create_skill", side_effect=lambda data, *_: persist(data))
+    mocker.patch.object(skills.skill_db, "create_skill", side_effect=lambda data, *args, **kwargs: persist(data))
     mocker.patch.object(skills.skill_db, "update_skill", side_effect=lambda _, data, *args, **kwargs: persist(data))
     mocker.patch.object(skills.SkillService, "_resolve_local_skills_dir_for_overlay", return_value=None)
     mocker.patch.object(skills.SkillService, "_delete_local_skill_files")
-    upload = mocker.patch.object(skills.SkillService, "_upload_zip_files")
 
     bundle.write_bytes(historical.getvalue())
     assert transfer.install_skills_from_zip_for_tenant([package], "tenant") == [package]
@@ -144,7 +148,8 @@ def test_official_refresh_preserves_bound_scope(package, old_scope_field, mocker
     assert record["tool_ids"] == [29]
     assert record["config_values"]["index_names"] == ["saved-default"]
     assert next(field for field in record["config_schemas"] if field["name"] == "index_names")["type"] == "array"
-    assert yaml.safe_load(upload.call_args.kwargs["file_overrides"][config_member])["index_names"] == ["saved-default"]
+    installed = tmp_path / "installed" / config_member
+    assert yaml.safe_load(installed.read_bytes())["index_names"] == []
     [mounted] = skills.SkillService(tenant_id="tenant").get_enabled_skills_for_agent(42, "tenant")
     assert mounted["config_values"]["index_names"] == ["saved-agent"]
     assert binding["config_values"] == {old_scope_field: '["saved-agent"]'}

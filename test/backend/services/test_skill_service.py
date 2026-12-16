@@ -1265,6 +1265,17 @@ class TestSkillServiceBuildSkillsSummary:
 class TestSkillServiceGetSkillContent:
     """Test SkillService.get_skill_content method."""
 
+
+@pytest.fixture
+def save_skill_binding(monkeypatch):
+    binding_service = types.ModuleType("management.services.skill.shared_tool")
+    binding_service.save_skill_binding = MagicMock(return_value={
+        "skill_instance_id": 1, "skill_id": 1, "agent_id": 1, "enabled": True,
+    })
+    monkeypatch.setitem(sys.modules, binding_service.__name__, binding_service)
+    return binding_service.save_skill_binding
+
+
 class TestSkillServiceSkillInstances:
     """Test SkillService skill instance methods."""
 
@@ -2831,27 +2842,11 @@ class TestSkillServiceGetSkillInstance:
 class TestSkillServiceCreateOrUpdateSkillInstance:
     """Test create_or_update_skill_instance."""
 
-    def test_create_or_update_skill_instance(self):
-        """Test creating/updating skill instance."""
-        from management.db.skill import repository as skill_db_module
-        original_func = getattr(skill_db_module, 'create_or_update_skill_by_skill_info', None)
+    def test_create_or_update_skill_instance(self, save_skill_binding):
+        skill_info = {"skill_id": 1, "agent_id": 1, "enabled": False}
+        SkillService().create_or_update_skill_instance(skill_info, "tenant1", "user1", version_no=3)
 
-        if original_func is not None:
-            setattr(skill_db_module, 'create_or_update_skill_by_skill_info', lambda *args, **kwargs: {
-                "skill_instance_id": 1, "skill_id": 1, "enabled": True
-            })
-            try:
-                service = SkillService()
-                result = service.create_or_update_skill_instance(
-                    skill_info={"skill_id": 1, "enabled": True},
-                    tenant_id="tenant1",
-                    user_id="user1"
-                )
-                assert "skill_instance_id" in result
-            finally:
-                setattr(skill_db_module, 'create_or_update_skill_by_skill_info', original_func)
-        else:
-            pytest.skip("management.db.skill.repository module not fully available")
+        save_skill_binding.assert_called_once_with(skill_info, "tenant1", "user1", version_no=3)
 
 
 class TestUploadZipFilesWithZipError:

@@ -146,7 +146,7 @@ interface SelectedKnowledgeBase {
 
 interface KnowledgeBaseConfigState {
   profile: KnowledgeToolProfile;
-  selectedIds: string[];
+  selectorSelectedIds: string[];
   selectedKnowledgeBases: SelectedKnowledgeBase[];
   knowledgeBases: KnowledgeBase[];
   configurableParams: ToolParam[];
@@ -186,17 +186,20 @@ function useKnowledgeBaseConfigState(): KnowledgeBaseConfigState | null {
       ),
     [availableTools, profile.toolName]
   );
-  const selectedKnowledgeSearchTool = useMemo(
+  const boundKnowledgeSearchTool = useMemo(
     () =>
       selectedTools.find(
         (tool) => getSemanticToolName(tool) === profile.toolName
       ),
     [selectedTools, profile.toolName]
   );
+  const selectedKnowledgeSearchTool = boundKnowledgeSearchTool?.is_skill_dependency_only
+    ? undefined
+    : boundKnowledgeSearchTool;
   const configuredKnowledgeSearchTool =
-    selectedKnowledgeSearchTool || availableKnowledgeSearchTool
+    boundKnowledgeSearchTool || availableKnowledgeSearchTool
       ? sanitizeManagedTool(
-          (selectedKnowledgeSearchTool || availableKnowledgeSearchTool) as Tool,
+          (boundKnowledgeSearchTool || availableKnowledgeSearchTool) as Tool,
           profile
         )
       : undefined;
@@ -243,6 +246,7 @@ function useKnowledgeBaseConfigState(): KnowledgeBaseConfigState | null {
     selectedTools.some(
       (tool) =>
         isManagedKnowledgeTool(tool) &&
+          !tool.is_skill_dependency_only &&
         getSemanticToolName(tool) !== profile.toolName
     );
 
@@ -276,6 +280,7 @@ function useKnowledgeBaseConfigState(): KnowledgeBaseConfigState | null {
     );
     replaceManagedKnowledgeTool({
       ...updatedTool,
+      is_skill_dependency_only: false,
       display_names: displayNames,
     });
   };
@@ -311,7 +316,7 @@ function useKnowledgeBaseConfigState(): KnowledgeBaseConfigState | null {
 
   return {
     profile,
-    selectedIds,
+    selectorSelectedIds: parseSelection(boundKnowledgeSearchTool, profile),
     selectedKnowledgeBases,
     knowledgeBases,
     configurableParams,
@@ -392,7 +397,7 @@ export function KnowledgeBaseConfigActions() {
           state.onKnowledgeBaseConfirm(knowledgeBaseList);
           setSelectorOpen(false);
         }}
-        selectedIds={state.selectedIds}
+        selectedIds={state.selectorSelectedIds}
         maxSelect={state.profile.maxSelect}
         isAidpSearch={state.profile.selectorType === "aidp_search"}
         knowledgeBases={state.knowledgeBases}
@@ -745,7 +750,7 @@ export default function KnowledgeBaseConfig({
                 state.onKnowledgeBaseConfirm(knowledgeBaseList);
                 setSelectorOpen(false);
               }}
-              selectedIds={state.selectedIds}
+              selectedIds={state.selectorSelectedIds}
               maxSelect={state.profile.maxSelect}
               isAidpSearch={state.profile.selectorType === "aidp_search"}
               knowledgeBases={state.knowledgeBases}

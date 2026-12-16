@@ -196,6 +196,7 @@ def _validate_local_tool(
     tenant_id: Optional[str] = None,
     user_id: Optional[str] = None,
     language: str = "zh",
+    *, protected: bool = False,
 ) -> Dict[str, Any]:
     """
     Validate local tool by actually instantiating and calling it.
@@ -458,6 +459,8 @@ def _validate_local_tool(
     except ValidationError:
         raise
     except Exception as e:
+        if protected:
+            raise ToolExecutionException("Tool test failed. Check the connection and credentials.") from None
         logger.error(f"Local tool validation failed for {tool_name}: {e}")
         raise ToolExecutionException(
             f"Local tool {tool_name} validation failed: {str(e)}"
@@ -505,6 +508,14 @@ def _validate_langchain_tool(
         )
 
 
+def _test_saved_tool(request, tenant_id, user_id):
+    from management.services.skill.shared_tool import saved_test_config
+
+    params = saved_test_config(request, tenant_id, user_id)
+    return _validate_local_tool(request.name, request.inputs, params, tenant_id, user_id,
+                                language=request.language, protected=True)
+
+
 async def validate_tool_impl(
     request: ToolValidateRequest,
     tenant_id: Optional[str] = None,
@@ -527,6 +538,11 @@ async def validate_tool_impl(
         ToolExecutionException: If tool execution fails
         Exception: If unsupported tool source is provided
     """
+    if getattr(request, "use_saved_config", False) is True:
+        return await run_blocking(
+            "validate-local-tool", _test_saved_tool, request, tenant_id, user_id,
+            lane="model-tool-io", owner="management.services.tool.configuration",
+        )
     try:
         tool_name, inputs, source, usage, params = (
             request.name,
