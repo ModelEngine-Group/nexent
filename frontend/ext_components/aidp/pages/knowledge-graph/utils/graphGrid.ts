@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-interface Bounds {
+interface Bounds<T> {
+  value?: T;
   left: number;
   right: number;
   top: number;
@@ -8,10 +9,16 @@ interface Bounds {
 }
 
 /** Uniform grid for nearby labels and node footprints. */
-export class GraphGrid {
-  private cells = new Map<number, Map<number, Bounds[]>>();
+export class GraphGrid<T = never> {
+  private cells = new Map<number, Map<number, Bounds<T>[]>>();
 
-  overlaps(x: number, y: number, halfWidth: number, halfHeight: number) {
+  overlaps(
+    x: number,
+    y: number,
+    halfWidth: number,
+    halfHeight: number,
+    matches?: (value: T) => boolean
+  ) {
     const left = x - halfWidth,
       right = x + halfWidth,
       top = y - halfHeight,
@@ -28,7 +35,8 @@ export class GraphGrid {
                 left < b.right &&
                 right > b.left &&
                 top < b.bottom &&
-                bottom > b.top
+                bottom > b.top &&
+                (!matches || (b.value !== undefined && matches(b.value)))
             )
         )
           return true;
@@ -37,8 +45,9 @@ export class GraphGrid {
     return false;
   }
 
-  add(x: number, y: number, halfWidth: number, halfHeight: number) {
+  add(x: number, y: number, halfWidth: number, halfHeight: number, value?: T) {
     const bounds = {
+      value,
       left: x - halfWidth,
       right: x + halfWidth,
       top: y - halfHeight,

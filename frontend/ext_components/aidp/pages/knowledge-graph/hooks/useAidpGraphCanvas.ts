@@ -205,7 +205,7 @@ export const useAidpGraphCanvas = (
       };
       worker.onmessage = ({ data }: MessageEvent<GraphLayout>) => finish(data);
       worker.onerror = () => finish();
-      worker.onmessageerror = () => finish();
+      worker.addEventListener("messageerror", () => finish(), { once: true });
       worker.postMessage({
         previous,
         nodes: nodes.map(({ id }) => ({ id })),

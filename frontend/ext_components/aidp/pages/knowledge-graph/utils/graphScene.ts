@@ -1,66 +1,11 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import type {
-  AidpGraphNode,
-  AidpGraphEdge,
-} from "@/ext_components/aidp/shared/types/graph";
+import type { AidpGraphNode } from "@/ext_components/aidp/shared/types/graph";
 import type { GraphLayout, GraphPoint } from "./graphLayout";
 import { GraphGrid } from "./graphGrid";
 import { nodeDegrees } from "./graphLevels";
-
-export interface EdgeRoute {
-  edge: AidpGraphEdge;
-  path: string;
-  start: GraphPoint;
-  end: GraphPoint;
-  control: GraphPoint;
-}
-
-// A common path for rendering, pointer hit testing and label placement.
-export function routeEdges(edges: AidpGraphEdge[], layout: GraphLayout) {
-  const pairs = new Map<string, AidpGraphEdge[]>();
-  for (const edge of edges) {
-    const key = JSON.stringify([edge.source, edge.target].sort());
-    const group = pairs.get(key);
-    if (group) group.push(edge);
-    else pairs.set(key, [edge]);
-  }
-  const routes: EdgeRoute[] = [];
-  for (const group of pairs.values()) {
-    group.forEach((edge, index) => {
-      const a = layout.positions[edge.source],
-        b = layout.positions[edge.target];
-      if (!a || !b) return;
-      const dx = b.x - a.x,
-        dy = b.y - a.y;
-      const length = Math.hypot(dx, dy);
-      const offset =
-        (index - (group.length - 1) / 2) *
-        50 *
-        (edge.source > edge.target ? -1 : 1);
-      const control = length
-        ? {
-            x: (a.x + b.x) / 2 - (offset * dy) / length,
-            y: (a.y + b.y) / 2 + (offset * dx) / length,
-          }
-        : { x: a.x, y: a.y - 88 - index * 52 };
-      const endpoint = (point: GraphPoint, r: number, side: number) => {
-        const angle =
-          Math.atan2(control.y - point.y, control.x - point.x) +
-          (length ? 0 : side * 1.05);
-        return {
-          x: point.x + r * Math.cos(angle),
-          y: point.y + r * Math.sin(angle),
-        };
-      };
-      const start = endpoint(a, (layout.radius[edge.source] || 14) + 2, -1);
-      const end = endpoint(b, (layout.radius[edge.target] || 14) + 4, 1);
-      const path = `M${start.x} ${start.y} Q${control.x} ${control.y} ${end.x} ${end.y}`;
-      routes.push({ edge, start, end, control, path });
-    });
-  }
-  return routes;
-}
+import type { EdgeRoute } from "./graphRouting";
+export { routeEdges, createEdgeRouter, type EdgeRoute } from "./graphRouting";
 
 export interface SceneLabel extends GraphPoint {
   text: string;
@@ -179,8 +124,21 @@ export function placeLabels(
     candidates.push({ id, name, x, y, r, priority });
   }
   const drawEdge = (route: EdgeRoute, important: boolean) => {
-    const { edge, start, end, control } = route;
-    const length = Math.hypot(end.x - start.x, end.y - start.y) * scale;
+    const { edge, segments } = route;
+    let start = route.start;
+    // Anchor labels to the same pieces used by the SVG and Canvas paths.
+    const spans = segments.map(({ control, end }) => {
+      const span = {
+        start,
+        control,
+        end,
+        length: Math.hypot(end.x - start.x, end.y - start.y),
+      };
+      start = end;
+      return span;
+    });
+    const total = spans.reduce((sum, span) => sum + span.length, 0);
+    const length = total * scale;
     const width = Math.min(
       important ? 164 : 120,
       edge.source === edge.target ? 100 : length - 10
@@ -195,7 +153,15 @@ export function placeLabels(
       edgeSize,
       (_hw, hh) => {
         const options = [];
-        for (const t of [0.5, 0.35, 0.65]) {
+        for (const fraction of [0.5, 0.35, 0.65]) {
+          let distance = total * fraction;
+          const { start, control, end, length } =
+            spans.find((span) => {
+              if (distance <= span.length) return true;
+              distance -= span.length;
+              return false;
+            }) ?? spans[0];
+          const t = length ? distance / length : 0.5;
           const u = 1 - t;
           const x =
             (u * u * start.x + 2 * t * u * control.x + t * t * end.x) * scale;
@@ -220,8 +186,8 @@ export function placeLabels(
     const place = (limit: number, width: number) =>
       reserve("node", id, name, limit, width, normalSize, (hw, hh) =>
         directions.map(([dx, dy]) => ({
-          x: x + dx * (r + hw),
-          y: y + dy * (r + hh),
+          x: x + dx * (r + hw + 0.5),
+          y: y + dy * (r + hh + 0.5),
         }))
       );
     if (place(12, priority >= 3 ? 152 : 112)) continue;

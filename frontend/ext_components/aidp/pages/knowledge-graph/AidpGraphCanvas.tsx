@@ -26,12 +26,13 @@ import type {
 
 import GraphEdgeLayer from "./GraphEdgeLayer";
 import GraphMarks from "./GraphMarks";
-import { routeEdges } from "./utils/graphScene";
+import { useGraphRoutes } from "./hooks/useGraphRoutes";
 import type { GraphLayout } from "./utils/graphLayout";
 
-const MIN_SCALE = 0.12;
+const MIN_SCALE = 0.04;
 const MAX_SCALE = 4;
 const FIT_PADDING = 32;
+const TOOLBAR_WIDTH = 48;
 
 const EDGE_COLOR = "#94A3B8";
 const EDGE_SELECTED_COLOR = "#0067D1";
@@ -200,6 +201,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     [clampScale]
   );
 
+  const { routes, pending } = useGraphRoutes(nodes, edges, layout);
   const fitView = useCallback(() => {
     if (nodes.length === 0 || viewport.width <= 0 || viewport.height <= 0) {
       return;
@@ -218,11 +220,25 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
       maxY = Math.max(maxY, point.y + radius);
     }
     if (!Number.isFinite(minX) || !Number.isFinite(minY)) return;
+    // Include bends and loops outside the node bounds when fitting a scene.
+    for (const { start, segments } of routes) {
+      let p = start;
+      for (const { control, end } of segments) {
+        const x = (p.x + 2 * control.x + end.x) / 4,
+          y = (p.y + 2 * control.y + end.y) / 4;
+        minX = Math.min(minX, x, p.x, end.x);
+        maxX = Math.max(maxX, x, p.x, end.x);
+        minY = Math.min(minY, y, p.y, end.y);
+        maxY = Math.max(maxY, y, p.y, end.y);
+        p = end;
+      }
+    }
     const contentWidth = Math.max(1, maxX - minX);
     const contentHeight = Math.max(1, maxY - minY);
+    const rightInset = Math.max(TOOLBAR_WIDTH, insets.right);
     const availableWidth = Math.max(
       120,
-      viewport.width - insets.left - insets.right - FIT_PADDING * 2
+      viewport.width - insets.left - rightInset - FIT_PADDING * 2
     );
     const availableHeight = Math.max(
       120,
@@ -234,7 +250,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     const centerX = (minX + maxX) / 2;
     const centerY = (minY + maxY) / 2;
     const viewCenterX =
-      insets.left + (viewport.width - insets.left - insets.right) / 2;
+      insets.left + (viewport.width - insets.left - rightInset) / 2;
     const viewCenterY =
       insets.top + (viewport.height - insets.top - insets.bottom) / 2;
     setView({
@@ -251,6 +267,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     layout.positions,
     layout.radius,
     nodes,
+    routes,
     viewport,
   ]);
 
@@ -259,7 +276,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
       fittedRef.current = false;
       return;
     }
-    if (!viewport.width || !viewport.height) return;
+    if (!viewport.width || !viewport.height || pending) return;
     // Keep the camera stable on expand, collapse and panel changes.
     if (fittedRef.current && lastFitSignalRef.current === fitSignal) return;
     const frame = requestAnimationFrame(() => {
@@ -269,7 +286,14 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
       fitView();
     });
     return () => cancelAnimationFrame(frame);
-  }, [fitSignal, fitView, nodes.length, viewport.height, viewport.width]);
+  }, [
+    fitSignal,
+    fitView,
+    nodes.length,
+    pending,
+    viewport.height,
+    viewport.width,
+  ]);
 
   useEffect(() => {
     const element = containerRef.current;
@@ -400,7 +424,6 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     const timer = window.setTimeout(() => setLabelScale(view.scale), 85);
     return () => window.clearTimeout(timer);
   }, [view.scale]);
-  const routes = useMemo(() => routeEdges(edges, layout), [edges, layout]);
   const byNode = useMemo(
     () => new Map(nodes.map((node) => [node.id, node])),
     [nodes]
@@ -529,6 +552,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
           </pattern>
           <marker
             id="aidp-graph-arrow"
+            markerUnits="userSpaceOnUse"
             viewBox="0 0 10 10"
             refX="8"
             refY="5"
@@ -540,6 +564,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
           </marker>
           <marker
             id="aidp-graph-arrow-selected"
+            markerUnits="userSpaceOnUse"
             viewBox="0 0 10 10"
             refX="8"
             refY="5"

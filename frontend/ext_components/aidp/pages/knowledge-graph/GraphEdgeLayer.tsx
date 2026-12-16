@@ -43,7 +43,7 @@ export default function GraphEdgeLayer({
       view.tx * ratio,
       view.ty * ratio
     );
-    for (const { edge, start, end, control } of routes) {
+    for (const { edge, start, segments } of routes) {
       const highlight = edge.id === selected;
       const near = active?.has(edge.id) ?? false;
       ctx.globalAlpha = active && !near ? 0.16 : 1;
@@ -51,22 +51,21 @@ export default function GraphEdgeLayer({
       ctx.lineWidth = highlight ? 2.6 : 1.3;
       ctx.beginPath();
       ctx.moveTo(start.x, start.y);
-      ctx.quadraticCurveTo(control.x, control.y, end.x, end.y);
+      for (const { control, end } of segments) {
+        ctx.quadraticCurveTo(control.x, control.y, end.x, end.y);
+      }
       ctx.stroke();
+      const { control, end } = segments[segments.length - 1];
       const theta = Math.atan2(end.y - control.y, end.x - control.x);
       const dx = Math.cos(theta),
         dy = Math.sin(theta);
-      const len = ctx.lineWidth * 5;
+      // Match the SVG marker's 6-unit box and (8, 5) reference point.
+      // Selection changes the stroke without enlarging the arrow into a node.
+      const len = 4.8;
       ctx.beginPath();
-      ctx.moveTo(end.x + dx, end.y + dy);
-      ctx.lineTo(
-        end.x - len * dx + len * 0.5 * dy,
-        end.y - len * dy - len * 0.5 * dx
-      );
-      ctx.lineTo(
-        end.x - len * dx - len * 0.5 * dy,
-        end.y - len * dy + len * 0.5 * dx
-      );
+      ctx.moveTo(end.x + dx * 1.2, end.y + dy * 1.2);
+      ctx.lineTo(end.x - len * dx + 3 * dy, end.y - len * dy - 3 * dx);
+      ctx.lineTo(end.x - len * dx - 3 * dy, end.y - len * dy + 3 * dx);
       ctx.fill();
     }
   }, [routes, view, viewport, selected, active]);
