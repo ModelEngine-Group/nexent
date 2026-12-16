@@ -2,10 +2,10 @@
 
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useState } from "react";
 import { useConfirmModal } from "@/ext_components/aidp/shared/hooks/useConfirmModal";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   App,
   Button,
@@ -20,6 +20,7 @@ import {
 import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { AIDP_ONTOLOGY_MANAGER_ROLES } from "@/ext_components/aidp/shared/utils/aidpOntologyRoles";
@@ -29,11 +30,7 @@ import {
   AIDP_METADATA_TYPE_LABEL_KEYS,
   aidpMetadataFieldKey,
 } from "@/ext_components/aidp/pages/ontology/utils/aidpOntologyMetadata";
-import AidpOntologyFieldLabel from "@/ext_components/aidp/shared/components/AidpOntologyFieldLabel";
-import {
-  METADATA_FIELD_LIMIT,
-  validateFieldName,
-} from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
+import { METADATA_FIELD_LIMIT } from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
 import AidpResizableTitle, {
   type AidpResizableTitleProps,
@@ -45,7 +42,6 @@ import type {
   AidpMetadataFieldType,
   AidpOntologyMetadataField,
 } from "@/ext_components/aidp/shared/types/ontology";
-import drawerStyles from "@/ext_components/aidp/shared/styles/AidpOntologyDrawer.module.css";
 import tableStyles from "@/ext_components/aidp/shared/styles/AidpOntologyTable.module.css";
 import styles from "./AidpOntologyMetadataFields.module.css";
 import {
@@ -85,45 +81,24 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
   const [createError, setCreateError] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState("");
-  const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(AIDP_METADATA_DEFAULT_PAGE_SIZE);
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const next = searchInput.trim();
-      setSearch((current) => (current === next ? current : next));
-      setPage(1);
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [searchInput]);
 
-  const query = useQuery({
-    queryKey: [
-      ...scope.key,
-      "ontology-metadata-fields",
-      domainId,
-      { page, pageSize, search },
-    ],
-    queryFn: () =>
-      aidpOntologyService.listMetadataFields(
-        domainId,
-        page,
-        pageSize,
-        search || undefined
-      ),
-    enabled: scope.enabled && !!domainId,
-    staleTime: 0,
-    retry: false,
-  });
-
-  const fields = useMemo(() => query.data?.value ?? [], [query.data?.value]);
+  const query = useAidpMetadataFields(domainId);
+  const allFields = query.data?.value ?? [];
+  const keyword = searchInput.trim().toLowerCase();
+  const filteredFields = allFields.filter((field) =>
+    field.field_name.toLowerCase().includes(keyword)
+  );
+  const total = filteredFields.length;
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(total / pageSize)));
+  const fields = filteredFields.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize
+  );
   const limit = query.data?.limit ?? METADATA_FIELD_LIMIT;
-  const total = query.data?.total_count ?? 0;
-  const allCount = query.data?.all_count ?? total;
-  const hasMore = query.data?.has_more ?? false;
-  const totalReliable = query.data?.total_reliable !== false;
-  const atLimit = allCount >= limit;
+  const atLimit = allFields.length >= limit;
   const selectedFields = fields.filter((field) =>
     selectedKeys.includes(aidpMetadataFieldKey(field))
   );
@@ -536,7 +511,11 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
           prefix={<SearchOutlined />}
           placeholder={t("aidpKnowledge.ontologyMetadataSearchPlaceholder")}
           value={searchInput}
-          onChange={(event) => setSearchInput(event.target.value)}
+          onChange={(event) => {
+            setSearchInput(event.target.value);
+            setPage(1);
+            setSelectedKeys([]);
+          }}
         />
         <div className={tableStyles.toolbarActions}>
           <Button
@@ -622,12 +601,12 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       {fields.length > 0 && (
         <div className={tableStyles.paginationRow}>
           <AidpPagination
-            currentPage={page}
+            currentPage={currentPage}
             pageSize={pageSize}
             pageSizeOptions={AIDP_METADATA_PAGE_SIZE_OPTIONS}
             total={total}
-            totalReliable={totalReliable}
-            hasMore={hasMore}
+            totalReliable
+            hasMore={currentPage * pageSize < total}
             selectionHint={
               selectedKeys.length
                 ? t("aidpKnowledge.selectedCount", {
@@ -635,8 +614,12 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
                   })
                 : undefined
             }
-            onPageChange={setPage}
+            onPageChange={(nextPage) => {
+              setPage(nextPage);
+              setSelectedKeys([]);
+            }}
             onPageSizeChange={(nextSize) => {
+              setSelectedKeys([]);
               setPageSize(nextSize);
               setPage(1);
             }}

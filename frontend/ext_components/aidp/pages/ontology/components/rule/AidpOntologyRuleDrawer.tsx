@@ -29,12 +29,11 @@ import dayjs, { type Dayjs } from "dayjs";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
-import AidpOntologyOptionSelect from "@/ext_components/aidp/shared/components/AidpOntologyOptionSelect";
+import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import AidpOntologyFieldLabel from "@/ext_components/aidp/shared/components/AidpOntologyFieldLabel";
 import { ruleOperatorLabel } from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
 import { parseAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import {
-  METADATA_FIELD_LIMIT,
   RULE_DESCRIPTION_MAX_BYTES,
   RULE_NAME_MAX_BYTES,
   byteCountText,
@@ -243,40 +242,22 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
     staleTime: 0,
     retry: false,
   });
-  // Existing rules store field names without types. Resolve the schema before
-  // hydrating date controls, independent of the current dropdown search.
-  const metadataQuery = useQuery({
-    queryKey: [
-      ...scope.key,
-      "ontology-metadata-fields",
-      domainId,
-      "rule-schema",
-    ],
-    queryFn: async ({ signal }) => {
-      const { value } = await aidpOntologyService.listMetadataFields(
-        domainId,
-        1,
-        METADATA_FIELD_LIMIT,
-        undefined,
-        signal
-      );
-      return new Map(
-        value.map((field) => [
-          "metadata_json." + field.field_name,
-          field.field_type,
-        ])
-      );
-    },
-    enabled: scope.enabled && open && !!ruleId,
-    retry: false,
-  });
-  const [chosenTypes, setChosenTypes] = useState<Record<string, FieldType>>({});
-  const rememberType = (field: string, type: FieldType) =>
-    setChosenTypes((prev) => ({ ...prev, [field]: type }));
-  const fieldTypeByName = useMemo(
+  const metadataQuery = useAidpMetadataFields(open ? domainId : null);
+  const fieldOptions = useMemo(
     () =>
-      new Map([...(metadataQuery.data ?? []), ...Object.entries(chosenTypes)]),
-    [metadataQuery.data, chosenTypes]
+      (metadataQuery.data?.value ?? []).map((field) => ({
+        value: "metadata_json." + field.field_name,
+        label: field.field_name,
+        fieldType: field.field_type,
+      })),
+    [metadataQuery.data]
+  );
+  const fieldTypeByName = useMemo(
+    () => new Map(fieldOptions.map((field) => [field.value, field.fieldType])),
+    [fieldOptions]
+  );
+  const scaleFieldOptions = fieldOptions.filter(
+    ({ fieldType }) => fieldType === "number" || fieldType === "date"
   );
 
   const rule = detailQuery.data;
@@ -370,7 +351,6 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
   }, [form, initialValues, open, rule, ruleId, metadataQuery.data]);
 
   const close = () => {
-    setChosenTypes({});
     setErrorMessage(null);
     setSaving(false);
     form.resetFields();
@@ -385,11 +365,11 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
       return;
     }
     for (const condition of values.conditions) {
-      if (!fieldTypeByName.has(condition.field)) {
+      const fieldType = fieldTypeByName.get(condition.field);
+      if (!fieldType) {
         message.error(t("aidpKnowledge.ontologyRulesFieldInvalid"));
         return;
       }
-      const fieldType = fieldTypeByName.get(condition.field) ?? "string";
       if (!OPERATORS_BY_TYPE[fieldType].includes(condition.operator)) {
         message.error(t("aidpKnowledge.ontologyRulesOperatorInvalid"));
         return;
@@ -416,7 +396,6 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
         await aidpOntologyService.createRule(domainId, payload);
         message.success(t("aidpKnowledge.ontologyRulesCreated"));
       }
-      setChosenTypes({});
       onSaved();
     } catch (error) {
       setErrorMessage(
@@ -434,8 +413,8 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
   };
 
   const scaleFieldType = fieldTypeByName.get(scaleField ?? "") ?? "number";
-  const loading = editing && (detailQuery.isLoading || metadataQuery.isLoading);
-  const loadError = editing && (detailQuery.error || metadataQuery.error);
+  const loading = detailQuery.isLoading || metadataQuery.isLoading;
+  const loadError = detailQuery.error || metadataQuery.error;
   return (
     <Drawer
       rootClassName={drawerStyles.drawer}
@@ -601,18 +580,12 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
                               rules={[{ required: true, whitespace: true }]}
                               className={styles.conditionField}
                             >
-                              <AidpOntologyOptionSelect
-                                kind="metadata"
-                                domainId={domainId}
-                                onChange={(value, option) => {
-                                  if (
-                                    !option ||
-                                    Array.isArray(option) ||
-                                    !option.fieldType
-                                  )
-                                    return;
-                                  const nextType = option.fieldType;
-                                  rememberType(value, nextType);
+                              <Select
+                                showSearch={{ optionFilterProp: "label" }}
+                                options={fieldOptions}
+                                onChange={(value: string) => {
+                                  const nextType =
+                                    fieldTypeByName.get(value) ?? "string";
                                   form.setFieldValue(
                                     ["conditions", field.name, "field_type"],
                                     nextType
@@ -772,13 +745,10 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
                   }
                   rules={[{ required: true }]}
                 >
-                  <AidpOntologyOptionSelect
-                    kind="scale"
-                    domainId={domainId}
-                    onChange={(value, option) => {
-                      if (!option || Array.isArray(option) || !option.fieldType)
-                        return;
-                      rememberType(value, option.fieldType);
+                  <Select
+                    showSearch={{ optionFilterProp: "label" }}
+                    options={scaleFieldOptions}
+                    onChange={() => {
                       form.setFieldsValue({
                         range_start: undefined,
                         range_end: undefined,

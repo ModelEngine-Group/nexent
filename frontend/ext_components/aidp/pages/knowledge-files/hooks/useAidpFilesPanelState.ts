@@ -13,10 +13,7 @@ import type {
 } from "@/ext_components/aidp/shared/types/management";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
-import {
-  useKbOntologyBinding,
-  useOntologyMetadataSchema,
-} from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpChunkMetadata";
+import { useAidpChunkMetadata } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpChunkMetadata";
 import { useAidpFolderTree } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpFolderTree";
 import { useAidpFlatFiles } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpFlatFiles";
 import type { AidpFolderNodeTarget } from "@/ext_components/aidp/pages/knowledge-files/components/AidpFolderTree";
@@ -119,10 +116,10 @@ export const useAidpFilesPanelState = ({
     null
   );
   const [metadataSubmitting, setMetadataSubmitting] = useState(false);
-  const bindingQuery = useKbOntologyBinding(knowledgeBase.kds_id);
-  const odId = bindingQuery.data?.binding?.od_id ?? null;
-  const metadataSchemaQuery = useOntologyMetadataSchema(odId);
-  const metadataFields = metadataSchemaQuery.data ?? [];
+  const { odId, metadataFields } = useAidpChunkMetadata({
+    id: knowledgeBase.bind_lib_id,
+    type: knowledgeBase.bind_lib_type,
+  });
   const [moveFailures, setMoveFailures] = useState<FileMoveFailure | null>(
     null
   );
@@ -432,9 +429,7 @@ export const useAidpFilesPanelState = ({
     setTagEditFiles,
     metadataSubmitting,
     setMetadataSubmitting,
-    bindingQuery,
     odId,
-    metadataSchemaQuery,
     metadataFields,
     moveFailures,
     setMoveFailures,

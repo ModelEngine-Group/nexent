@@ -9,22 +9,19 @@ import { Button, Select, Spin, type SelectProps } from "antd";
 
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import aidpOntologyService from "../services/aidpOntologyService";
-import type { AidpMetadataFieldType } from "../types/ontology";
 
 interface Option {
   label: string;
   value: string;
-  fieldType?: AidpMetadataFieldType;
 }
 
 interface Props<T> extends Omit<SelectProps<T, Option>, "options"> {
   domainId?: string | number | null;
-  kind: "metadata" | "scale" | "tag";
 }
 
-export default function AidpOntologyOptionSelect<
+export default function AidpOntologyTagSelect<
   T extends string | string[] = string,
->({ domainId, kind, onChange, ...props }: Props<T>) {
+>({ domainId, onChange, ...props }: Props<T>) {
   const { t } = useTranslation();
   const scope = useAidpQueryScope();
   const [open, setOpen] = useState(false);
@@ -35,13 +32,12 @@ export default function AidpOntologyOptionSelect<
     return () => window.clearTimeout(timer);
   }, [search]);
   const searching = keyword !== search.trim();
-  const tags = kind === "tag";
   const query = useInfiniteQuery({
     queryKey: [
       ...scope.key,
-      tags ? "ontology-entity-options" : "ontology-metadata-fields",
+      "ontology-entity-options",
       String(domainId),
-      kind,
+      "tag",
       keyword,
     ],
     enabled: scope.enabled && open && domainId != null && !searching,
@@ -50,37 +46,19 @@ export default function AidpOntologyOptionSelect<
       pageParam,
       signal,
     }): Promise<{ options: Option[]; more: boolean }> => {
-      if (tags) {
-        const page = await aidpOntologyService.listEntities(
-          String(domainId),
-          pageParam,
-          20,
-          keyword,
-          "entity",
-          signal
-        );
-        return {
-          options: page.value.map((item) => {
-            const name = (item.display_name || "").trim();
-            return { value: name, label: name };
-          }),
-          more: page.has_more && page.value.length > 0,
-        };
-      }
-      const page = await aidpOntologyService.listMetadataFields(
+      const page = await aidpOntologyService.listEntities(
         String(domainId),
         pageParam,
-        10,
+        20,
         keyword,
-        signal,
-        kind === "scale"
+        "entity",
+        signal
       );
       return {
-        options: page.value.map((item) => ({
-          value: "metadata_json." + item.field_name,
-          label: item.field_name,
-          fieldType: item.field_type,
-        })),
+        options: page.value.map((item) => {
+          const name = (item.display_name || "").trim();
+          return { value: name, label: name };
+        }),
         more: page.has_more && page.value.length > 0,
       };
     },
@@ -112,27 +90,16 @@ export default function AidpOntologyOptionSelect<
         setSearch("");
         onChange?.(value, option);
       }}
-      labelRender={({ value, label }) =>
-        label ??
-        (tags ? String(value) : String(value).replace(/^metadata_json\./, ""))
-      }
+      labelRender={({ value, label }) => label ?? String(value)}
       options={loading ? [] : [...options.values()]}
       loading={loading || query.isFetching}
       notFoundContent={
         loading ? (
           <Spin size="small" />
         ) : query.isError ? (
-          t(
-            tags
-              ? "aidpKnowledge.ontologyEntityLoadFailed"
-              : "aidpKnowledge.ontologyMetadataFieldsLoadFailed"
-          )
+          t("aidpKnowledge.ontologyEntityLoadFailed")
         ) : (
-          t(
-            tags
-              ? "aidpKnowledge.batchTagsEmpty"
-              : "aidpKnowledge.ontologyMetadataTableEmpty"
-          )
+          t("aidpKnowledge.batchTagsEmpty")
         )
       }
       onPopupScroll={({ currentTarget: el }) => {

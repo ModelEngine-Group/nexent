@@ -17,6 +17,7 @@ import {
 } from "antd";
 import { ApartmentOutlined, SearchOutlined } from "@ant-design/icons";
 
+import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import AidpRelationTags from "@/ext_components/aidp/shared/components/AidpRelationTags";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
@@ -54,8 +55,8 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
     useAidpPagedSearch();
   const pageSize = 10;
 
-  const domainId =
-    bindingType === "ontology" && bindingId ? String(bindingId) : null;
+  const isOntologyBound = bindingType === "ontology";
+  const domainId = isOntologyBound ? bindingId?.toString() : undefined;
   const isJargonBound = bindingType === "jargon";
 
   const domainQuery = useQuery({
@@ -66,25 +67,9 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
     retry: false,
   });
 
-  const metadataQuery = useQuery({
-    queryKey: [
-      ...scope.key,
-      "ontology-metadata-fields",
-      domainId,
-      page,
-      search,
-    ],
-    queryFn: () =>
-      aidpOntologyService.listMetadataFields(
-        domainId as string,
-        page,
-        pageSize,
-        search
-      ),
-    enabled: scope.enabled && !!domainId && view === "metadata",
-    staleTime: 0,
-    retry: false,
-  });
+  const metadataQuery = useAidpMetadataFields(
+    view === "metadata" ? domainId : null
+  );
   const entitiesQuery = useQuery({
     queryKey: [...scope.key, "kb-ontology-entities", domainId, page, search],
     queryFn: () =>
@@ -217,24 +202,24 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
     },
   ];
 
-  const metadataRows = metadataQuery.data?.value ?? [];
+  const keyword = search.toLowerCase();
+  const metadataRows = (metadataQuery.data?.value ?? []).filter((field) =>
+    field.field_name.toLowerCase().includes(keyword)
+  );
   const entityRows = entitiesQuery.data?.value ?? [];
-  const ruleKeyword = search.toLowerCase();
   const ruleRows = (rulesQuery.data?.value ?? []).filter((rule) =>
-    (rule.name ?? "").toLowerCase().includes(ruleKeyword)
+    (rule.name ?? "").toLowerCase().includes(keyword)
   );
   const total =
     view === "metadata"
-      ? (metadataQuery.data?.total_count ?? metadataRows.length)
+      ? metadataRows.length
       : view === "entities"
         ? (entitiesQuery.data?.total_count ?? entityRows.length)
         : ruleRows.length;
   const hasMore =
-    view === "metadata"
-      ? (metadataQuery.data?.has_more ?? page * pageSize < total)
-      : view === "entities"
-        ? (entitiesQuery.data?.has_more ?? page * pageSize < total)
-        : page * pageSize < total;
+    view === "entities"
+      ? (entitiesQuery.data?.has_more ?? page * pageSize < total)
+      : page * pageSize < total;
 
   const renderReadonly = () => {
     if (view === "metadata") {
@@ -246,7 +231,10 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
           size="middle"
           className={tableStyles.table}
           columns={metadataColumns}
-          dataSource={metadataRows}
+          dataSource={metadataRows.slice(
+            (page - 1) * pageSize,
+            page * pageSize
+          )}
           pagination={false}
           scroll={{ x: 760 }}
         />
@@ -309,7 +297,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
     );
   }
 
-  if (!domainId) {
+  if (!isOntologyBound) {
     return (
       <div className={styles.emptyBlock}>
         <Empty

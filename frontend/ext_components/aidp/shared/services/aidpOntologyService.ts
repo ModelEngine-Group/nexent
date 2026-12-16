@@ -233,19 +233,10 @@ class AidpOntologyService {
 
   listMetadataFields(
     domainId: string,
-    page = 1,
-    pageSize = 10,
-    search?: string,
-    signal?: AbortSignal,
-    scaleOnly = false
+    signal?: AbortSignal
   ): Promise<AidpOntologyMetadataFieldListResponse> {
     return jsonRequest<AidpOntologyMetadataFieldListResponse>(
-      buildUrl(API_ENDPOINTS.aidpMgmt.ontology.metadataFields(domainId), {
-        scale_only: scaleOnly || undefined,
-        page,
-        page_size: pageSize,
-        search: search?.trim() || undefined,
-      }),
+      API_ENDPOINTS.aidpMgmt.ontology.metadataFields(domainId),
       { signal }
     );
   }

@@ -45,8 +45,7 @@ import {
   useAidpFileChunks,
 } from "./hooks/useAidpFileChunks";
 import {
-  useKbOntologyBinding,
-  useOntologyMetadataSchema,
+  useAidpChunkMetadata,
   type AidpKbBindingInput,
 } from "./hooks/useAidpChunkMetadata";
 import styles from "./AidpSemanticChunks.module.css";
@@ -112,13 +111,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
   );
   // Tags and user metadata come from the bound ontology domain; without a
   // binding the drawer keeps the plain text-only form.
-  const bindingQuery = useKbOntologyBinding(kdsId, binding);
-  const odId = bindingQuery.data?.binding?.od_id ?? null;
-  const metadataSchemaQuery = useOntologyMetadataSchema(odId);
-  const metadataFields = useMemo(
-    () => metadataSchemaQuery.data ?? [],
-    [metadataSchemaQuery.data]
-  );
+  const { odId, metadataFields } = useAidpChunkMetadata(binding);
   const chunks = useMemo(
     () => chunksQuery.data?.value ?? [],
     [chunksQuery.data]

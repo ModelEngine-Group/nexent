@@ -5,7 +5,7 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Drawer, Input } from "antd";
-import AidpOntologyOptionSelect from "@/ext_components/aidp/shared/components/AidpOntologyOptionSelect";
+import AidpOntologyTagSelect from "@/ext_components/aidp/shared/components/AidpOntologyTagSelect";
 
 import {
   CloseOutlined,
@@ -491,8 +491,7 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
               </div>
               {tagRows.map((tag, index) => (
                 <div key={`tag-${index}`} className={styles.tagTableRow}>
-                  <AidpOntologyOptionSelect<string>
-                    kind="tag"
+                  <AidpOntologyTagSelect<string>
                     domainId={odId}
                     className={styles.metadataFieldControl}
                     value={tag || undefined}

@@ -6,7 +6,7 @@ import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { App, Button, Modal } from "antd";
 
-import AidpOntologyOptionSelect from "@/ext_components/aidp/shared/components/AidpOntologyOptionSelect";
+import AidpOntologyTagSelect from "@/ext_components/aidp/shared/components/AidpOntologyTagSelect";
 import styles from "./AidpSemanticChunks.module.css";
 
 interface AidpBatchTagModalProps {
@@ -86,8 +86,7 @@ const AidpBatchTagModal: React.FC<AidpBatchTagModalProps> = ({
             ? t("aidpKnowledge.batchTagsFileHint", { count })
             : t("aidpKnowledge.batchTagsChunkHint", { count })}
         </p>
-        <AidpOntologyOptionSelect<string[]>
-          kind="tag"
+        <AidpOntologyTagSelect<string[]>
           domainId={odId}
           mode="multiple"
           allowClear

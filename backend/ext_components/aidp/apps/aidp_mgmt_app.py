@@ -747,7 +747,7 @@ async def list_knowledge_bases(
     1. Fetch the AIDP catalog visible to the configured credentials, narrowed
        server-side by ``keyword`` when one is supplied.
     2. Intersect that catalog with the caller's effective Nexent permissions.
-    3. For binding candidates, keep only unbound KBs before pagination.
+    3. For binding candidates, exclude KBs linked to an ontology before pagination.
     4. Fetch visible card details for the regular knowledge base list.
 
     A non-blank ``keyword`` therefore narrows both the fetched set and the
@@ -769,7 +769,7 @@ async def list_knowledge_bases(
     )
     access_resolve_ms = (time.perf_counter() - started_at) * 1000
     if unbound_only:
-        rows = [row for row in rows if row.get("bind_lib_id") in (0, "0")]
+        rows = [row for row in rows if row.get("bind_lib_type") != "ontology"]
 
     total_count = len(rows)
     if total_count == 0:

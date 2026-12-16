@@ -264,13 +264,13 @@ class TestListKnowledgeBases:
         from ext_components.aidp.apps import aidp_mgmt_app
 
         rows = [
-            {"kb_id": str(i), "bind_lib_id": 2, "permission": "EDIT"}
+            {"kb_id": str(i), "bind_lib_type": "ontology", "permission": "EDIT"}
             for i in range(1, 101)
         ]
-        rows.extend(
-            {"kb_id": str(i), "kds_name": f"kb{i}", "permission": "EDIT", "bind_lib_id": binding}
-            for i, binding in [(101, 0), (102, "0"), (103, "3")]
-        )
+        rows.extend([
+            {"kb_id": "101", "bind_lib_type": "none", "permission": "EDIT"},
+            {"kb_id": "102", "bind_lib_type": "jargon", "bind_lib_id": 3, "permission": "EDIT"},
+        ])
         with patch.object(aidp_mgmt_app, "_current_accessible_rows", return_value=rows), patch.object(
             aidp_mgmt_app, "_load_cached_kb_detail"
         ) as load:
