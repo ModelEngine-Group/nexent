@@ -4,6 +4,8 @@
 
 import { getAuthHeaders } from "@/lib/auth";
 import type {
+  SandboxNetworkAllowlist,
+  SandboxNetworkRule,
   SystemConfigurationChanges,
   SystemConfigurationListResponse,
   SystemConfigurationSaveResponse,
@@ -34,6 +36,31 @@ export async function saveSystemConfigurations(
       headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
       body: JSON.stringify({ changes }),
       signal,
+    }
+  );
+  return response.json();
+}
+
+export async function getSandboxNetworkAllowlist(
+  signal?: AbortSignal
+): Promise<SandboxNetworkAllowlist> {
+  const response = await fetchWithErrorHandling(
+    API_ENDPOINTS.sandboxNetworkAllowlist,
+    { headers: getAuthHeaders(), signal }
+  );
+  return response.json();
+}
+
+export async function saveSandboxNetworkAllowlist(
+  expectedVersion: number,
+  rules: SandboxNetworkRule[]
+): Promise<SandboxNetworkAllowlist> {
+  const response = await fetchWithErrorHandling(
+    API_ENDPOINTS.sandboxNetworkAllowlist,
+    {
+      method: "PUT",
+      headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify({ expected_version: expectedVersion, rules }),
     }
   );
   return response.json();

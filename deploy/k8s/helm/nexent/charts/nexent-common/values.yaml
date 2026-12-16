@@ -195,7 +195,8 @@ config:
     cpuQuota: "1.0"
     # Sandbox execution timeout per step (seconds).
     timeoutSeconds: "30"
-    # Sandbox network policy: enabled / disabled.
+    # Sandbox network policy: disabled / restricted / enabled.
+    # Restricted tasks require a verified proxy and network isolation.
     network: "disabled"
     # Shell execution policy: disabled / restricted / boxed.
     # 'disabled' is recommended — blocks subprocess/os shell calls at AST-parse time.

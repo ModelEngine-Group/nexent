@@ -8,7 +8,7 @@ global:
   # Only for local verification; sandbox Pods stay on the Runtime node.
   sandboxSingleNodeDevelopment: false
   # Confirm only after the target cluster passes the network-policy negative probe.
-  sandboxNetworkPolicyVerified: true
+  sandboxNetworkPolicyVerified: false
   # Deployment scripts keep business Pods stopped until bootstrap succeeds.
   businessPaused: false
   bootstrapRunId: ""

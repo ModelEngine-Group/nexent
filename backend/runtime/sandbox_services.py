@@ -26,6 +26,7 @@ def kubernetes_api():
 def get_sandbox_services(owner, profile, workspace_root: str, volume_mount: str, single_node_development=False):
     workspace = KubernetesWorkspace(workspace_root, owner, execution_gid=profile.execution_gid)
     from runtime.sandbox_runtime import get_coordinator
+    from runtime.sandbox_proxy_lifecycle import get_sandbox_proxy
 
     coordinator = get_coordinator()
     if coordinator is None or coordinator.owner_facts is None:
@@ -39,6 +40,7 @@ def get_sandbox_services(owner, profile, workspace_root: str, volume_mount: str,
         kubernetes_api, workspace_subpath=workspace.volume_subpath(volume_mount),
         single_node_development=single_node_development, verify_workspace=verify_workspace,
         resource_events=coordinator.owner_facts,
+        get_network_proxy=get_sandbox_proxy,
     )
     callbacks = SandboxCallbackRegistry(owner)
     coordinator.sandbox_backend = backend

@@ -13,7 +13,9 @@ import {
 import { beforeEach, expect, test, vi } from "vitest";
 
 import { SystemConfigPage } from "@/features/system-config/SystemConfigPage";
+import zh from "@/public/locales/zh/common.json";
 import type {
+  SandboxNetworkAllowlist,
   SystemConfigurationItem,
   SystemConfigurationListResponse,
 } from "@/types/systemConfiguration";
@@ -21,16 +23,26 @@ import type {
 const state = vi.hoisted(() => ({
   list: vi.fn(),
   save: vi.fn(),
+  readRules: vi.fn(),
+  saveRules: vi.fn(),
 }));
 
 vi.mock("@/services/systemConfigurationService", () => ({
   listSystemConfigurations: (...args: unknown[]) => state.list(...args),
   saveSystemConfigurations: (...args: unknown[]) => state.save(...args),
+  getSandboxNetworkAllowlist: (...args: unknown[]) => state.readRules(...args),
+  saveSandboxNetworkAllowlist: (...args: unknown[]) => state.saveRules(...args),
 }));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, options?: { count?: number }) => {
+    t: (key: string, options?: Record<string, number>) => {
+      if (key.startsWith("systemConfig.sandbox.")) {
+        return String(zh[key as keyof typeof zh] ?? key).replace(
+          /{{(\w+)}}/g,
+          (_, name) => String(options?.[name])
+        );
+      }
       const templates: Record<string, string> = {
         "systemConfig.metric.managedValue": "{{count}}",
         "systemConfig.metric.groupsValue": "{{count}}",
@@ -137,7 +149,20 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
+const policy: SandboxNetworkAllowlist = {
+  rules: [
+    { type: "domain", address: "api.example.com", port: 443 },
+    { type: "ip", address: "10.20.30.40", port: 8080 },
+  ],
+  network_mode: "restricted",
+  desired_version: 3,
+  applied_version: 3,
+  status: "applied",
+};
+
 beforeEach(() => {
+  state.readRules.mockReset().mockResolvedValue(policy);
+  state.saveRules.mockReset();
   state.list.mockReset();
   state.save.mockReset();
   state.list.mockResolvedValue(response());
@@ -181,7 +206,7 @@ test("renders the exact catalog as one table without decorative panels", async (
   expect(screen.getByTestId("config-content")).toHaveClass("w-full");
   expect(screen.getByRole("table")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(document.querySelector(".ant-card")).not.toBeInTheDocument();
+  expect(screen.getByText("沙箱可访问地址")).toBeInTheDocument();
   expect(screen.queryByTestId("config-summary")).not.toBeInTheDocument();
   expect(
     screen.queryByLabelText("systemConfig.searchLabel")
@@ -242,6 +267,192 @@ test("renders the exact catalog as one table without decorative panels", async (
     }
   );
   expect(screen.getAllByTestId(/^config-row-/)).toHaveLength(1);
+});
+
+function renderSandbox() {
+  state.list.mockResolvedValue({ items: [item("MAX_TENANT_COUNT")], total: 1 });
+  renderPage();
+  fireEvent.click(
+    screen.getByText("沙箱管理", { selector: ".ant-segmented-item-label" })
+  );
+}
+
+test("keeps the independent sandbox editor available when filtering unsaved parameters", async () => {
+  renderPage();
+  const toggle = screen.getByRole("switch", {
+    name: "systemConfig.onlyModified",
+  });
+  fireEvent.click(toggle);
+  await waitFor(() =>
+    expect(screen.queryAllByTestId(/^config-row-/)).toHaveLength(0)
+  );
+  fireEvent.click(screen.getByText("沙箱管理"));
+  expect(
+    screen.queryByRole("switch", { name: "systemConfig.onlyModified" })
+  ).toBeNull();
+  expect(await screen.findByText("共 2 条网络设置，已生效 2 条")).toBeVisible();
+  expect(screen.queryByText(/已保存版本|已生效版本/)).toBeNull();
+  fireEvent.click(screen.getByText("systemConfig.filter.all 18"));
+  expect(
+    screen.getByRole("switch", { name: "systemConfig.onlyModified" })
+  ).toBeChecked();
+});
+
+test.each([
+  ["restricted", "pending", null, "待生效"],
+  ["restricted", "failed", null, "生效失败"],
+  ["disabled", "inactive", null, "当前模式不使用白名单"],
+  ["enabled", "inactive", null, "当前模式不使用白名单"],
+  ["restricted", "applied", 2, "待生效"],
+])(
+  "does not count unconfirmed rules in %s / %s",
+  async (mode, status, version, label) => {
+    state.readRules.mockResolvedValue({
+      ...policy,
+      network_mode: mode,
+      status,
+      applied_version: version,
+    });
+    renderSandbox();
+    expect(
+      await screen.findByText("共 2 条网络设置，已生效 0 条")
+    ).toBeVisible();
+    expect(screen.getByText(String(label))).toBeVisible();
+  }
+);
+
+async function openSandboxEditor() {
+  renderSandbox();
+  const configure = await screen.findByRole("button", { name: /配\s*置/ });
+  await waitFor(() => expect(configure).toBeEnabled());
+  fireEvent.click(configure);
+  return within(await screen.findByRole("dialog"));
+}
+
+test("revalidates untouched saved addresses immediately when switching their types", async () => {
+  const editor = await openSandboxEditor();
+  const types = editor.getAllByRole("combobox", { name: "地址类型" });
+  const [domain, ip] = editor.getAllByLabelText("地址");
+  async function selectType(row: number, label: string) {
+    fireEvent.mouseDown(types[row]);
+    const list = document.getElementById(
+      types[row].getAttribute("aria-controls")!
+    );
+    const dropdown = list!.closest(".ant-select-dropdown") as HTMLElement;
+    fireEvent.click(
+      within(dropdown).getByText(label, {
+        selector: ".ant-select-item-option-content",
+      })
+    );
+  }
+  await selectType(0, "IP");
+  expect(await editor.findByText("请输入正确的IP地址")).toBeVisible();
+  expect(domain).toHaveValue("api.example.com");
+  expect(ip).not.toHaveAttribute("aria-invalid", "true");
+  await selectType(1, "域名");
+  expect(await editor.findByText("请输入正确的域名地址")).toBeVisible();
+  expect(ip).toHaveValue("10.20.30.40");
+  await selectType(0, "域名");
+  await waitFor(() =>
+    expect(editor.queryByText("请输入正确的IP地址")).toBeNull()
+  );
+  expect(editor.getByText("请输入正确的域名地址")).toBeVisible();
+  await selectType(1, "IP");
+  await waitFor(() =>
+    expect(editor.queryByText("请输入正确的域名地址")).toBeNull()
+  );
+  expect(state.saveRules).not.toHaveBeenCalled();
+});
+
+test("steps only the selected port within its bounds and saves it as a number", async () => {
+  state.saveRules.mockResolvedValue(policy);
+  const editor = await openSandboxEditor();
+  const [first, second] = editor.getAllByRole("spinbutton", { name: "端口" });
+  const step = (key: string) => fireEvent.keyDown(first, { key });
+  step("ArrowUp");
+  expect(first).toHaveValue("444");
+  step("ArrowDown");
+  expect(first).toHaveValue("443");
+  fireEvent.change(first, { target: { value: "1" } });
+  step("ArrowDown");
+  expect(first).toHaveValue("1");
+  fireEvent.change(first, { target: { value: "65535" } });
+  step("ArrowUp");
+  expect(first).toHaveValue("65535");
+  step("ArrowDown");
+  expect(first).toHaveValue("65534");
+  expect(second).toHaveValue("8080");
+  fireEvent.click(editor.getByText("保存白名单"));
+  await waitFor(() =>
+    expect(state.saveRules).toHaveBeenCalledWith(3, [
+      { ...policy.rules[0], port: 65534 },
+      policy.rules[1],
+    ])
+  );
+});
+
+test("validates each rule, discards invalid edits, and submits numeric ports only", async () => {
+  state.saveRules.mockResolvedValue({
+    ...policy,
+    desired_version: 4,
+    applied_version: null,
+    status: "pending",
+  });
+  renderSandbox();
+  const configure = await screen.findByRole("button", { name: /配\s*置/ });
+  await waitFor(() => expect(configure).toBeEnabled());
+  fireEvent.click(configure);
+  const editor = within(await screen.findByRole("dialog"));
+  const [domain, ip] = editor.getAllByLabelText("地址");
+  const [port] = editor.getAllByLabelText("端口");
+  fireEvent.change(domain, { target: { value: "bad" } });
+  fireEvent.change(ip, { target: { value: "300.2.3.4" } });
+  expect(await editor.findByText("请输入正确的域名地址")).toBeVisible();
+  expect(await editor.findByText("请输入正确的IP地址")).toBeVisible();
+  for (const value of ["", "0", "65536", "1.2", "abc"]) {
+    fireEvent.change(port, { target: { value } });
+    fireEvent.blur(port);
+    expect(await editor.findByText("请输入正确的端口号")).toBeVisible();
+    expect(port).toHaveValue(value);
+  }
+  fireEvent.click(editor.getByText("保存白名单"));
+  await waitFor(() => expect(state.saveRules).not.toHaveBeenCalled());
+  fireEvent.click(editor.getByText("common.cancel"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(configure);
+  const reopened = within(await screen.findByRole("dialog"));
+  expect(reopened.getAllByLabelText("地址")[0]).toHaveValue("api.example.com");
+  const ports = reopened.getAllByLabelText("端口");
+  fireEvent.change(ports[0], { target: { value: "1" } });
+  fireEvent.change(ports[1], { target: { value: "65535" } });
+  fireEvent.click(reopened.getByText("保存白名单"));
+  await waitFor(() =>
+    expect(state.saveRules).toHaveBeenCalledWith(3, [
+      { ...policy.rules[0], port: 1 },
+      { ...policy.rules[1], port: 65535 },
+    ])
+  );
+  expect(await screen.findByText("待生效")).toBeVisible();
+  expect(screen.getByText("共 2 条网络设置，已生效 0 条")).toBeVisible();
+});
+
+test("keeps other parameters available when the allowlist response is incomplete", async () => {
+  state.readRules.mockResolvedValue({ data: {} });
+  renderPage();
+  expect(await screen.findByText("无法加载沙箱可访问地址。")).toBeVisible();
+  expect(screen.getByTestId("config-table")).toBeVisible();
+  expect(screen.getByRole("button", { name: /^配\s*置$/ })).toBeDisabled();
+  expect(screen.queryByText(/条网络设置/)).toBeNull();
+});
+
+test("refreshes the allowlist separately and shows no count on an initial read failure", async () => {
+  state.readRules.mockRejectedValue(new Error("unavailable"));
+  renderSandbox();
+  expect(await screen.findByText("无法加载沙箱可访问地址。")).toBeVisible();
+  expect(screen.queryByText(/条网络设置/)).toBeNull();
+  state.readRules.mockResolvedValue({ ...policy, rules: [] });
+  fireEvent.click(screen.getByRole("button", { name: "systemConfig.refresh" }));
+  expect(await screen.findByText("共 0 条网络设置，已生效 0 条")).toBeVisible();
 });
 
 test("resizes system parameter columns with the keyboard", async () => {

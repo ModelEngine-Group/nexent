@@ -76,7 +76,8 @@ def script_matrix(parent, config, workspace, run_id):
         assert run('outputs/work.py', origin='workspace').strip() == 'WORKSPACE_PY_OK'
         assert run('outputs/work.js', origin='workspace').strip() == 'JS_OK function'
         assert run('outputs/work.mjs', origin='workspace').strip() == 'MJS_OK function'
-        assert run('offline.sh').strip() == 'OFFLINE_OK'
+        offline_result = run('offline.sh').strip()
+        assert offline_result == 'OFFLINE_OK', offline_result
         failure = json.loads(run('fail.py'))
         assert 'EXPECTED_STDERR' in failure['error'] and 'EXPECTED_STDOUT' in failure['output']
         runner._timeout_seconds = 1

@@ -524,7 +524,14 @@ NEXENT_SANDBOX_TIMEOUT_S = int(os.getenv('NEXENT_SANDBOX_TIMEOUT_S', '30'))
 _NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_RAW = os.getenv('NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_S', '').strip()
 NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_S = float(_NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_RAW) if _NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_RAW and float(_NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_RAW) > 0 else None
 # Optional Runtime host-tool bridge timeout. Empty or non-positive disables it.
-NEXENT_SANDBOX_NETWORK_DISABLED = os.getenv('NEXENT_SANDBOX_NETWORK', 'disabled').lower() == 'disabled'
+NEXENT_SANDBOX_NETWORK_MODE = _require_choice(
+    os.getenv('NEXENT_SANDBOX_NETWORK', 'disabled').strip().lower(),
+    {'disabled', 'restricted', 'enabled'},
+    'NEXENT_SANDBOX_NETWORK must be disabled, restricted or enabled',
+)
+NEXENT_SANDBOX_NETWORK_DISABLED = NEXENT_SANDBOX_NETWORK_MODE != 'enabled'
+NEXENT_SANDBOX_RESTRICTED_VERIFIED = os.getenv('NEXENT_SANDBOX_RESTRICTED_VERIFIED', 'false').lower() == 'true'
+NEXENT_SANDBOX_PROXY_PROTECTED_CIDRS = os.getenv('NEXENT_SANDBOX_PROXY_PROTECTED_CIDRS', '')
 NEXENT_SANDBOX_SHELL_POLICY = os.getenv('NEXENT_SANDBOX_SHELL_POLICY', 'disabled').lower()
 # Shell execution policy: disabled / restricted / boxed.
 #    'disabled' is recommended — blocks subprocess/os shell calls at AST-parse time.

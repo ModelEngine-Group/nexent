@@ -336,7 +336,7 @@ class TestSandboxSkillScriptRunner:
         assert sandbox_module._ensure_sandbox_control_network(client) is network
 
         client.containers.get.assert_called_once_with("runtime-host")
-        network.connect.assert_called_once_with(runtime_container)
+        network.connect.assert_called_once_with(runtime_container, aliases=["nexent-runtime"])
         assert network.reload.call_count == 2
 
     def test_attach_sandbox_reuses_existing_control_network_membership(self, monkeypatch):

@@ -76,6 +76,7 @@ from nexent.core.agents.sandbox_contracts import (
     SandboxOwner,
     SandboxPreExecutionError,
     SystemSandboxProfile,
+    sandbox_proxy_environment,
 )
 from nexent.core.concurrency import (
     ManagedTaskSpec,
@@ -162,6 +163,9 @@ class SandboxSkillScriptRunner:
 
     def _execute_process(self, command: list[str], **kwargs: Any) -> Any:
         """Keep the existing Docker call contract at the process boundary."""
+        config = getattr(self._executor, "_nexent_sandbox_config", None)
+        if isinstance(config, SandboxConfig):
+            _check_managed_docker_network(config, self._container)
         return self._container.exec_run(command, **kwargs)
 
     def _normalize_staged_shell(self, script: str) -> None:
@@ -1507,7 +1511,7 @@ def _ensure_sandbox_control_network(client: Any) -> Any:
         runtime_container = client.containers.get(socket.gethostname())
         connected = (network.attrs or {}).get("Containers") or {}
         if runtime_container.id not in connected:
-            network.connect(runtime_container)
+            network.connect(runtime_container, aliases=["nexent-runtime"])
             network.reload()
     return network
 
@@ -1526,6 +1530,140 @@ def _attach_sandbox_to_control_network(
         network.connect(container, aliases=[alias])
         network.reload()
     return network
+
+
+def _require_docker_attachment(
+    client: Any, container: Any, network_name: str, *, internal: bool, allow_loopback: bool = False,
+) -> Any:
+    """Verify the actual network, not the requested Docker creation options."""
+    try:
+        container.reload()
+        config = container.attrs["HostConfig"]
+        settings = container.attrs["NetworkSettings"]
+        attached = settings["Networks"]
+        network_id = attached.get(network_name, {}).get("NetworkID")
+        if (
+            set(attached) != {network_name}
+            or not network_id
+            or config["NetworkMode"] not in (network_name, network_id)
+            or config.get("PublishAllPorts")
+        ):
+            raise SandboxBackendUnavailableError("Docker sandbox must use only its expected control network")
+        bindings = config.get("PortBindings") or {}
+        active_ports = settings.get("Ports") or {}
+        if allow_loopback:
+            expected_port = f"{SANDBOX_JUPYTER_PORT}/tcp"
+            for ports in (bindings, active_ports):
+                for port, endpoints in ports.items():
+                    if endpoints and (port != expected_port or any(
+                        endpoint.get("HostIp") != "127.0.0.1" for endpoint in endpoints
+                    )):
+                        raise SandboxBackendUnavailableError("Docker sandbox has an unexpected published port")
+            _published_sandbox_port(container)
+        elif any(bindings.values()) or any(active_ports.values()):
+            raise SandboxBackendUnavailableError("Docker sandbox control network must not publish ports")
+        network = client.networks.get(network_id)
+        network.reload()
+        if (
+            network.id != network_id or network.attrs.get("Name") != network_name
+            or network.attrs.get("Driver") != "bridge" or network.attrs.get("Internal") is not internal
+        ):
+            raise SandboxBackendUnavailableError("Docker sandbox control network properties do not match policy")
+        return network
+    except SandboxBackendUnavailableError:
+        raise
+    except Exception as exc:
+        raise SandboxBackendUnavailableError("Cannot inspect the Docker sandbox control network") from exc
+
+
+def _check_managed_docker_network(config: SandboxConfig, container: Any) -> tuple[Any, Any] | None:
+    if not (config.require_internal_docker_network or config.isolate_docker_session_network or config.network_proxy):
+        return
+    client = container.client
+    containerized = _is_containerized_runtime()
+    if (config.require_internal_docker_network or config.network_proxy) and not containerized:
+        raise SandboxBackendUnavailableError("No verified internal sandbox network is available for the host Runtime")
+    network_name = f"{container.name}-control" if config.isolate_docker_session_network else SANDBOX_NETWORK_NAME
+    network = _require_docker_attachment(
+        client, container, network_name, internal=config.network_disabled, allow_loopback=not containerized,
+    )
+    members = {container.id}
+    runtime = None
+    if containerized:
+        _require_no_runtime_forwarding()
+        try:
+            runtime = client.containers.get(socket.gethostname())
+            members.add(runtime.id)
+        except Exception as exc:
+            raise SandboxBackendUnavailableError("Cannot inspect Docker Runtime control network membership") from exc
+    if set(network.attrs.get("Containers") or {}) != members:
+        raise SandboxBackendUnavailableError("Unexpected Docker sandbox control network membership")
+    if config.network_proxy is not None:
+        host = container.attrs["HostConfig"]
+        configured = dict(item.split("=", 1) for item in (container.attrs["Config"].get("Env") or []) if "=" in item)
+        expected = sandbox_proxy_environment(_docker_endpoint_ip(network, runtime.id))
+        dropped = {name.removeprefix("CAP_") for name in (host.get("CapDrop") or [])}
+        if (host.get("Privileged") or host.get("CapAdd") or not {"NET_RAW", "NET_ADMIN"} <= dropped
+                or any(configured.get(key) != value for key, value in expected.items())):
+            raise SandboxBackendUnavailableError("Docker sandbox proxy environment or security properties do not match policy")
+    return network, runtime
+
+
+def _docker_endpoint_ip(network: Any, container_id: str) -> str:
+    endpoint = (network.attrs.get("Containers") or {}).get(container_id, {})
+    address = endpoint.get("IPv4Address", "").partition("/")[0]
+    if not address:
+        raise SandboxBackendUnavailableError("Docker sandbox proxy endpoint has no verified IPv4 address")
+    return address
+
+
+def _docker_proxy_run_options(network: Any, runtime: Any, run_kwargs: dict) -> None:
+    network.reload()
+    run_kwargs["environment"] = {**(run_kwargs.get("environment") or {}),
+                                 **sandbox_proxy_environment(_docker_endpoint_ip(network, runtime.id))}
+    run_kwargs["cap_drop"] = ["NET_RAW", "NET_ADMIN"]
+
+
+def _bind_docker_proxy(config: SandboxConfig, container: Any) -> Any:
+    if config.network_proxy is None:
+        return None
+    network, runtime = _check_managed_docker_network(config, container)
+    runtime_address = _docker_endpoint_ip(network, runtime.id)
+    sandbox_address = _docker_endpoint_ip(network, container.id)
+
+    def verify():
+        current, current_runtime = _check_managed_docker_network(config, container)
+        if (container.status != "running" or current.id != network.id or current_runtime.id != runtime.id
+                or _docker_endpoint_ip(current, container.id) != sandbox_address
+                or _docker_endpoint_ip(current, runtime.id) != runtime_address):
+            raise SandboxBackendUnavailableError("Docker sandbox proxy ownership changed")
+
+    return config.network_proxy.attach(container.id, sandbox_address, runtime_address, verify=verify)
+
+
+def _require_no_runtime_forwarding() -> None:
+    """A Docker Runtime attached to multiple networks must not route between them."""
+    ipv4 = Path("/proc/sys/net/ipv4/ip_forward")
+    ipv6 = Path("/proc/sys/net/ipv6/conf/all/forwarding")
+    try:
+        settings = [ipv4.read_text(encoding="ascii").strip()]
+        if ipv6.exists():
+            settings.append(ipv6.read_text(encoding="ascii").strip())
+    except OSError as exc:
+        raise SandboxBackendUnavailableError("Cannot verify Docker Runtime IP forwarding") from exc
+    if any(value != "0" for value in settings):
+        raise SandboxBackendUnavailableError("Docker Runtime IP forwarding must be disabled")
+
+
+def _remove_session_network(network: Any, runtime: Any, logger_: logging.Logger) -> None:
+    """Release only the network and Runtime endpoint allocated by this session."""
+    try:
+        network.reload()
+        if runtime is not None and runtime.id in (network.attrs.get("Containers") or {}):
+            network.disconnect(runtime)
+        network.remove()
+    except Exception as exc:
+        logger_.warning("Unable to clean up Docker session control network %s: %s", network.id, type(exc).__name__)
 
 
 def _seed_pnpm_offline_store(container: Any) -> None:
@@ -1665,15 +1803,34 @@ class _RecoveredDockerExecutor:
         self.additional_imports = additional_imports or []
         self.installed_packages = []
         self._nexent_backend = "docker"
+        self._session_network: tuple[Any, Any] | None = None
+        self._close_proxy = None
+
+    def detach_proxy(self) -> None:
+        """Release only the proxy binding acquired by this Runtime."""
+        try:
+            if self._close_proxy is not None:
+                try:
+                    self._close_proxy()
+                finally:
+                    self._close_proxy = None
+        except SandboxBackendUnavailableError as exc:
+            self._logger.warning("Docker sandbox proxy cleanup deferred: %s", type(exc).__name__)
 
     def cleanup(self) -> None:
         """Stop and remove the recovered container when the pool is shut down."""
+        self.detach_proxy()
         try:
             self.container.remove(force=True)
         except Exception as exc:
             self._logger.warning("Failed to remove recovered sandbox container: %s", exc)
         finally:
-            self.tls_client.close()
+            try:
+                self.tls_client.close()
+            finally:
+                if self._session_network is not None:
+                    _remove_session_network(*self._session_network, self._logger)
+                    self._session_network = None
 
 
 class _JupyterKernelLease:
@@ -1864,6 +2021,9 @@ class _JupyterKernelLease:
         self._check_execution_cancelled()
         if self._closed:
             raise RuntimeError("Sandbox kernel lease is already closed")
+        config = getattr(self, "_nexent_sandbox_config", None)
+        if isinstance(config, SandboxConfig) and self._nexent_backend == "docker":
+            _check_managed_docker_network(config, self.container)
         if self._unhealthy:
             self._replace_unhealthy_kernel()
 
@@ -2580,6 +2740,8 @@ class SandboxPoolManager:
             def validate():
                 self._check_system_startup_cancelled(cancellation_scope)
                 assert_generation()
+                if config.level == SandboxLevel.DOCKER:
+                    _check_managed_docker_network(config, owner.container)
                 if check_policy is not None:
                     check_policy(owner)
                     assert_generation()
@@ -2630,6 +2792,7 @@ class SandboxPoolManager:
             previous.docker_image != config.docker_image
             or previous.scope != config.scope
             or previous.network_disabled != config.network_disabled
+            or bool(previous.network_proxy) != bool(config.network_proxy)
             or previous.memory_limit_mb != config.memory_limit_mb
             or previous.cpu_quota != config.cpu_quota
         ):
@@ -2736,7 +2899,10 @@ class SandboxPoolManager:
             if cancelled or existing is not owner:
                 # An unpublished recovery may still serve work from the previous Runtime.
                 if recovered:
-                    owner.tls_client.close()
+                    try:
+                        owner.detach_proxy()
+                    finally:
+                        owner.tls_client.close()
                 else:
                     self._destroy_executor(owner, logger_)
                 if cancelled:
@@ -2767,6 +2933,7 @@ class SandboxPoolManager:
                 "container",
             ):
                 return container_executor
+            _check_managed_docker_network(config, container_executor.container)
             try:
                 self._check_system_startup_cancelled(cancellation_scope)
                 # Revalidate immediately before creating the kernel. This closes
@@ -3116,11 +3283,19 @@ class SandboxPoolManager:
                     "Drain active runs and explicitly stop it before recreating."
                 )
             _validate_recovered_docker_config(container, config)
+            _check_managed_docker_network(config, container)
 
             networks = (container.attrs.get("NetworkSettings") or {}).get("Networks") or {}
             containerized_runtime = _is_containerized_runtime()
             if containerized_runtime and SANDBOX_NETWORK_NAME not in networks:
                 raise SandboxBackendUnavailableError("Missing SYSTEM sandbox control network; container preserved")
+            if containerized_runtime and not config.network_disabled and "bridge" not in networks:
+                raise SandboxBackendUnavailableError("Running SYSTEM sandbox lacks the requested egress network")
+            if config.network_proxy is None and any(
+                key.lower() in {"http_proxy", "https_proxy", "all_proxy"} and value
+                for key, _, value in (entry.partition("=") for entry in container.attrs["Config"].get("Env") or [])
+            ):
+                raise SandboxBackendUnavailableError("Running SYSTEM sandbox has unexpected proxy settings")
 
             connection_port = SANDBOX_JUPYTER_PORT if containerized_runtime else _published_sandbox_port(container)
             try:
@@ -3160,9 +3335,10 @@ class SandboxPoolManager:
                 port=connection_port,
                 tls_client=tls_client,
             )
-            tls_client = None
             recovered._nexent_sandbox_config = replace(config, extra_kwargs=dict(config.extra_kwargs))
             recovered._nexent_workspace_identity = workspace_identity
+            recovered._close_proxy = _bind_docker_proxy(config, container)
+            tls_client = None
             recovered._nexent_kernel_count = len(kernels)
             logger_.info(
                 "Recovered persisted Docker sandbox container %s (url=%s, active_kernels=%d)",
@@ -3254,18 +3430,20 @@ class SandboxPoolManager:
             # loopback or to the Nexent Docker network.
             "network_disabled": False,
         })
-        if config.network_disabled:
+        if config.network_disabled and not config.isolate_docker_session_network:
             logger_.warning(
                 "Docker NetworkDisabled cannot be used for the Jupyter control plane; "
                 "the session sandbox is reachable only through its local control endpoint. "
                 "Enforce outbound restrictions with the deployment network or firewall."
             )
 
-        if _is_containerized_runtime():
+        containerized_runtime = _is_containerized_runtime()
+        if containerized_runtime:
             # The runtime's 127.0.0.1 is not the Docker host. Connect directly
             # over the shared Docker network using this container's unique DNS
             # name and do not publish a host port.
-            _ensure_sandbox_control_network(client)
+            if not config.isolate_docker_session_network:
+                _ensure_sandbox_control_network(client)
             run_kwargs.pop("ports", None)
             if config.network_disabled:
                 run_kwargs["network"] = SANDBOX_NETWORK_NAME
@@ -3285,21 +3463,37 @@ class SandboxPoolManager:
             connection_host = "127.0.0.1"
             connection_port = 0
 
-        self._check_system_startup_cancelled(cancellation_scope)
-        container = client.containers.run(config.docker_image, **run_kwargs)
+        container = None
+        session_network = None
+        runtime = None
         owner = None
         tls_client = None
         try:
             self._check_system_startup_cancelled(cancellation_scope)
-            if _is_containerized_runtime() and not config.network_disabled:
+            if config.isolate_docker_session_network:
+                session_network = client.networks.create(
+                    f"{container_name}-control", driver="bridge", internal=config.network_disabled,
+                    labels={"com.nexent.sandbox.session": container_name},
+                )
+                if containerized_runtime:
+                    runtime = client.containers.get(socket.gethostname())
+                    session_network.connect(runtime, aliases=["nexent-runtime"])
+                    if config.network_proxy is not None:
+                        _docker_proxy_run_options(session_network, runtime, run_kwargs)
+                run_kwargs["network"] = session_network.name
+            self._check_system_startup_cancelled(cancellation_scope)
+            container = client.containers.run(config.docker_image, **run_kwargs)
+            self._check_system_startup_cancelled(cancellation_scope)
+            if containerized_runtime and not (config.network_disabled or config.isolate_docker_session_network):
                 _attach_sandbox_to_control_network(
                     client,
                     container,
                     alias=container_name,
                 )
+            _check_managed_docker_network(config, container)
             _seed_pnpm_offline_store(container)
             container.reload()
-            if not _is_containerized_runtime():
+            if not containerized_runtime:
                 connection_port = _published_sandbox_port(container)
 
             tls_client = load_container_tls(container, timeout=max(10, config.timeout_seconds))
@@ -3333,8 +3527,12 @@ class SandboxPoolManager:
                 tls_client=tls_client,
             )
             tls_client = None
+            if session_network is not None:
+                owner._session_network = session_network, runtime
+                session_network = None
             owner._nexent_sandbox_config = config
             owner._nexent_workspace_identity = workspace_identity
+            owner._close_proxy = _bind_docker_proxy(config, container)
             self._check_system_startup_cancelled(cancellation_scope)
             return _SessionDockerContainerGroup(owner)
         except BaseException:
@@ -3342,11 +3540,13 @@ class SandboxPoolManager:
                 tls_client.close()
             if owner is not None:
                 owner.cleanup()
-            else:
+            elif container is not None:
                 try:
                     container.remove(force=True)
                 except Exception:
                     pass
+            if session_network is not None:
+                _remove_session_network(session_network, runtime, logger_)
             raise
 
     def _lease_session_docker_kernel(
@@ -3356,6 +3556,9 @@ class SandboxPoolManager:
         container_group: _SessionDockerContainerGroup,
     ) -> Any:
         """Lease an isolated kernel from an agent-tree session container."""
+        if config.require_internal_docker_network or config.isolate_docker_session_network:
+            self._check_docker_environment_config(container_group.container_executor, config)
+            _check_managed_docker_network(config, container_group.container_executor.container)
         if not self._is_alive(container_group.container_executor):
             raise RuntimeError("Shared session sandbox container is not running")
         executor = _SessionDockerExecutor(
@@ -3392,6 +3595,9 @@ class SandboxPoolManager:
         containerized_runtime = _is_containerized_runtime()
         if containerized_runtime:
             run_kwargs.pop("ports", None)
+            if config.network_proxy is not None:
+                network = _ensure_sandbox_control_network(client)
+                _docker_proxy_run_options(network, client.containers.get(socket.gethostname()), run_kwargs)
         else:
             run_kwargs["network"] = "bridge"
             run_kwargs["network_disabled"] = False
@@ -3427,6 +3633,7 @@ class SandboxPoolManager:
                     container,
                     alias=SANDBOX_CONTAINER_NAME,
                 )
+            _check_managed_docker_network(config, container)
             container.reload()
             host_config = container.attrs.get("HostConfig", {})
             network_settings = container.attrs.get("NetworkSettings", {})
@@ -3491,9 +3698,10 @@ class SandboxPoolManager:
                 port=connection_port,
                 tls_client=tls_client,
             )
-            tls_client = None
             executor._nexent_sandbox_config = replace(config, extra_kwargs=dict(config.extra_kwargs))
             executor._nexent_workspace_identity = workspace_identity
+            executor._close_proxy = _bind_docker_proxy(config, container)
+            tls_client = None
             logger_.info(
                 "Sandbox CREATED scope=system container_id=%s (url=%s, network=%s)",
                 container.short_id,
@@ -3521,6 +3729,15 @@ class SandboxPoolManager:
         environment_only: bool = False,
     ) -> Any:
         """Construct a Docker executor with Nexent hardening."""
+        if config.require_internal_docker_network or config.network_proxy is not None:
+            if not _is_containerized_runtime():
+                raise SandboxBackendUnavailableError("No verified internal sandbox network is available for the host Runtime")
+            if config.failure_policy != "error":
+                raise SandboxBackendUnavailableError("Docker offline network policy forbids local fallback")
+            if config.network_proxy is not None and config.scope == SandboxScope.SESSION and not config.isolate_docker_session_network:
+                raise SandboxBackendUnavailableError("Restricted Docker sessions require a dedicated internal network")
+        if (config.require_internal_docker_network or config.isolate_docker_session_network) and _is_containerized_runtime():
+            _require_no_runtime_forwarding()
         try:
             from nexent.core.agents.sandbox.compatibility import DockerExecutor
             from nexent.utils.docker_logging import bounded_docker_log_config
@@ -3529,7 +3746,7 @@ class SandboxPoolManager:
                 raise ImportError("DockerExecutor is unavailable")
             log_config = bounded_docker_log_config()
         except ImportError:
-            if config.failure_policy == "error":
+            if config.failure_policy == "error" or config.isolate_docker_session_network:
                 raise RuntimeError("Docker sandbox FAILED phase=dependency; local fallback is disabled")
             logger_.error(
                 "DockerExecutor requires smolagents[docker]. "
@@ -3604,7 +3821,10 @@ class SandboxPoolManager:
                     raise RuntimeError("Docker sandbox FAILED phase=network_setup") from exc
                 logger_.warning("Could not prepare Docker network %s: %s", SANDBOX_NETWORK_NAME, exc)
 
-        if host_tools_exist and config.network_disabled and config.scope != SandboxScope.SYSTEM:
+        if (
+            host_tools_exist and config.network_disabled and config.scope != SandboxScope.SYSTEM
+            and not config.isolate_docker_session_network
+        ):
             logger_.warning(
                 "Docker network isolation is relaxed to bridge mode so sandbox code can call "
                 "token-authenticated Nexent host tools"
@@ -3643,10 +3863,10 @@ class SandboxPoolManager:
                 config.memory_limit_mb,
                 network_mode,
             )
-        except FuturesCancelledError:
+        except (FuturesCancelledError, SandboxBackendUnavailableError):
             raise
         except Exception as exc:
-            if config.failure_policy == "error":
+            if config.failure_policy == "error" or config.isolate_docker_session_network:
                 logger_.exception("Docker sandbox FAILED phase=create_or_connect: %s", exc)
                 raise RuntimeError("Docker sandbox unavailable; local fallback is disabled") from exc
             logger_.error(

@@ -5,14 +5,17 @@ import json
 import logging
 
 import redis
-from contracts.constants.environment import REDIS_URL
+from contracts.configuration import SandboxAllowlist, SandboxAllowlistUpdate
+from contracts.constants.environment import NEXENT_SANDBOX_NETWORK_MODE, REDIS_URL
 from infrastructure.system_configuration.catalog import (
     DEFAULT_CATALOG,
     ConfigValue,
     SystemConfigurationSnapshot,
 )
 from infrastructure.system_configuration.database import configuration_database
+from infrastructure.system_configuration.models import SANDBOX_NETWORK_ALLOWLIST_KEY
 from infrastructure.system_configuration.repository import SystemConfigurationRepository
+from infrastructure.system_configuration.sandbox_proxy_status import effective_proxy_policy
 from infrastructure.system_configuration.runtime import (
     CONFIGURATION_CHANGED,
     CONFIGURATION_CHANNEL,
@@ -21,6 +24,53 @@ from nexent.core.concurrency import ManagedTaskSpec
 
 logger = logging.getLogger(__name__)
 repository = SystemConfigurationRepository()
+
+
+class SandboxAllowlistConflict(ValueError):
+    """The desired policy changed while this administrator edited it."""
+
+
+def _allowlist_status(value: SandboxAllowlist, *, applied: int | None = None) -> dict:
+    return {
+        "rules": [rule.model_dump() for rule in value.rules],
+        "network_mode": NEXENT_SANDBOX_NETWORK_MODE,
+        "desired_version": value.version,
+        "applied_version": applied,
+        "status": ("applied" if applied is not None else "pending")
+        if NEXENT_SANDBOX_NETWORK_MODE == "restricted" else "inactive",
+    }
+
+
+def _read_allowlist_row(row) -> SandboxAllowlist:
+    return SandboxAllowlist.model_validate(row.configuration_value) if row is not None else SandboxAllowlist()
+
+
+def read_sandbox_allowlist() -> dict:
+    with configuration_database.session() as session:
+        desired = repository.load_sandbox_allowlist(session)
+        applied = effective_proxy_policy(session, desired.version) if NEXENT_SANDBOX_NETWORK_MODE == "restricted" else None
+        return _allowlist_status(desired, applied=applied)
+
+
+def save_sandbox_allowlist(payload: SandboxAllowlistUpdate, *, actor: str) -> dict:
+    with configuration_database.session() as session:
+        repository.lock_configuration(session)
+        row = repository.sandbox_allowlist_row(session)
+        current = _read_allowlist_row(row)
+        if payload.expected_version != current.version:
+            raise SandboxAllowlistConflict("The sandbox allowlist changed. Reload before saving.")
+        if payload.rules == current.rules:
+            return _allowlist_status(current)
+        desired = SandboxAllowlist(version=current.version + 1, rules=payload.rules)
+        repository.write_sandbox_allowlist(session, row, desired.model_dump(), actor)
+    response = _allowlist_status(desired)
+    try:
+        publish_configuration_change([SANDBOX_NETWORK_ALLOWLIST_KEY])
+        response["notification"] = "published"
+    except Exception:  # noqa: BLE001 - persistence is already committed
+        response["notification"] = "degraded"
+        logger.error("Sandbox allowlist was saved but notification failed, desired_version=%s", desired.version)
+    return response
 
 
 async def run_system_configuration_io(manager, fn, *args, **kwargs):

@@ -110,11 +110,23 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
               permissions: authorized
                 ? ["ops.configuration:read", "ops.configuration:update"]
                 : [],
-              accessibleRoutes: authorized
-                ? ["/ops/configuration"]
-                : ["/newchat"],
+              accessiblePages: authorized ? ["ops-configuration"] : [],
             },
           },
+        },
+      });
+    }
+    if (pathname === "/api/system_configurations/sandbox_network_allowlist") {
+      if (!authorized || actorRole !== "SU") {
+        return route.fulfill({ status: 403, json: { detail: "Forbidden" } });
+      }
+      return route.fulfill({
+        json: {
+          rules: [],
+          network_mode: "disabled",
+          desired_version: 0,
+          applied_version: null,
+          status: "inactive",
         },
       });
     }
@@ -483,8 +495,7 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
       };
     });
     await page
-      .locator('a[href="/"]')
-      .first()
+      .getByRole("link", { name: "首页", exact: true })
       .evaluate((anchor: HTMLAnchorElement) => anchor.click());
     await expect
       .poll(() =>

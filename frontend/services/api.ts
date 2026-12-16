@@ -7,9 +7,7 @@ import { ErrorCode } from "@/const/errorCode";
 import { withBasePath } from "@/lib/basePath";
 import { handleSessionExpired } from "@/lib/session";
 import log from "@/lib/logger";
-import type {
-  AgentRepositoryListingListParams,
-} from "@/types/agentRepository";
+import type { AgentRepositoryListingListParams } from "@/types/agentRepository";
 import type {
   MyEditableSkillListParams,
   SkillRepositoryListingListParams,
@@ -44,6 +42,7 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/reviews/${encodeURIComponent(id)}/decision`,
   },
   systemConfigurations: `${API_BASE_URL}/system_configurations`,
+  sandboxNetworkAllowlist: `${API_BASE_URL}/system_configurations/sandbox_network_allowlist`,
   resourceDenylist: {
     global: `${API_BASE_URL}/system_configurations/resource_denylist`,
     tenant: `${API_BASE_URL}/tenant_config/resource_denylist`,
@@ -141,7 +140,12 @@ export const API_ENDPOINTS = {
     rename: `${API_BASE_URL}/conversation/rename`,
     branch: `${API_BASE_URL}/conversation/branch`,
     detail: (id: number) => `${API_BASE_URL}/conversation/${id}`,
-    historyPage: (id: number, turnLimit: number, cursor?: string, newerCursor?: string) => {
+    historyPage: (
+      id: number,
+      turnLimit: number,
+      cursor?: string,
+      newerCursor?: string
+    ) => {
       const query = new URLSearchParams({ turn_limit: String(turnLimit) });
       if (cursor) query.set("cursor", cursor);
       if (newerCursor) query.set("newer_cursor", newerCursor);

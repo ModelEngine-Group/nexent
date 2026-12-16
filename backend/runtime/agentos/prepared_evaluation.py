@@ -55,6 +55,7 @@ from nexent.core.agents.cores.smolagents.agent import get_local_python_authorize
 from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
 from nexent.core.agents.prompt.composer import EXECUTOR_CONTEXT_IDS
 from nexent.core.agents.sandbox.config import SandboxLevel
+from nexent.core.agents.sandbox_contracts import SandboxBackendUnavailableError
 from nexent.core.concurrency import run_blocking
 from runtime.adapters.nexent.factory import materialize_run
 from runtime.adapters.nexent.runner import agent_run
@@ -451,6 +452,9 @@ def prepare_run_snapshot(
             apply_agent_core_policy(agent_config, NEXENT_AGENT_CORE)
             if used_aliases != aliases:
                 raise ValueError("Unused evaluation model binding")
+        except SandboxBackendUnavailableError as exc:
+            logger.warning("Sandbox preparation denied: %s", exc)
+            raise HTTPException(status_code=422, detail={"code": "AGENTOS_RESOURCE_UNSUPPORTED"}) from exc
         except (ValidationError, TypeError, ValueError) as exc:
             raise HTTPException(status_code=422, detail={"code": "AGENTOS_RESOURCE_UNSUPPORTED"}) from exc
 

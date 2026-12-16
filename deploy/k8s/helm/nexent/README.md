@@ -126,6 +126,20 @@ Set `global.sandboxProvider: kubernetes` in this chart's `values.yaml` and deplo
 
 Set `global.sandboxNetworkPolicyVerified: true` after verifying that the cluster's CNI enforces the sandbox NetworkPolicy. Use shared RWX workspace storage, or set `global.sandboxSingleNodeDevelopment: true` for a single-node development cluster. The sandbox image configured for Nexent must be available to Kubernetes when the first Agent run needs it.
 
+For restricted egress, configure the Runtime environment with `NEXENT_SANDBOX_NETWORK=restricted`. Set `NEXENT_SANDBOX_PROXY_PROTECTED_CIDRS` to the comma-separated Pod, Service, node, and platform control ranges that must remain outside the business allowlist. Confirm `NEXENT_SANDBOX_RESTRICTED_VERIFIED=true` after the target topology verifies direct egress denial, authorized proxy and callback traffic, and denial of traffic through another Runtime's proxy. Restricted Docker deployments also require a containerized Runtime with forwarding disabled.
+
+The Runtime image includes Squid and keeps its upstream listener on loopback. The sandbox policy permits proxy TCP port 19091 only to Runtime Pods. Runtime verifies the source Pod and its container generation before relaying each new connection. Unrenewed policy leases close forwarding within 12 seconds, and the administrator's applied version requires agreement among all unexpired Runtime receipts.
+
+Before deploying Runtime, use the same namespace and values as the intended release to render the sandbox policies. Disable only the Runtime subchart during rendering and select the policy template.
+
+```bash
+helm template nexent ./helm/nexent -f ./helm/nexent/values.yaml \
+  --set global.sandboxProvider=kubernetes,nexent-runtime.enabled=false \
+  --show-only charts/nexent-common/templates/sandbox-network-policy.yaml
+```
+
+Apply those policies before running the target-cluster probes. Check an independently reachable target, allowed Runtime control and callbacks, blocked offline egress, and blocked access between independently owned sandboxes. Check other policies in the namespace because their allow rules are additive. Repeat verification when the CNI, policies, or relevant topology changes.
+
 ### Deploying During an Idle Window
 
 Use `bash deploy.sh k8s` (or `--release-scope nexent`) during an idle window with no in-flight work. The script acquires a PostgreSQL session lock, stops and waits for the old business Pods, runs system bootstrap, and starts the configured replica counts. System bootstrap applies pending SQL migrations and initializes the system Agents. The deployment finishes after the enabled workloads are ready.

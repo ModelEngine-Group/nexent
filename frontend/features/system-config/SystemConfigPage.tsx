@@ -3,6 +3,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   App,
@@ -23,6 +24,10 @@ import { useSystemConfigurations } from "@/hooks/system/useSystemConfigurations"
 import type { SystemConfigurationChanges } from "@/types/systemConfiguration";
 import { ConfigTable } from "./components/ConfigTable";
 import {
+  SANDBOX_ALLOWLIST_QUERY_KEY,
+  SandboxNetworkAllowlist,
+} from "./components/SandboxNetworkAllowlist";
+import {
   SaveReviewModal,
   type ConfigChange,
 } from "./components/SaveReviewModal";
@@ -34,10 +39,11 @@ import {
   type ConfigValue,
 } from "./systemConfigData";
 
-type GroupFilter = "all" | ConfigGroupId;
+type GroupFilter = "all" | "sandbox" | ConfigGroupId;
 
 export function SystemConfigPage() {
   const { t } = useTranslation("common");
+  const queryClient = useQueryClient();
   const { message } = App.useApp();
   const { data, isLoading, isFetching, error, refetch, saveMutation } =
     useSystemConfigurations();
@@ -164,6 +170,14 @@ export function SystemConfigPage() {
   }, [hasUnsavedChanges, t]);
 
   const normalizedQuery = query.trim().toLowerCase();
+  const showSandboxAllowlist =
+    groupFilter === "sandbox" ||
+    (groupFilter === "all" &&
+      !onlyModified &&
+      (!normalizedQuery ||
+        t("systemConfig.sandbox.allowlist")
+          .toLowerCase()
+          .includes(normalizedQuery)));
   const visibleItems = items.filter((item) => {
     const matchesGroup = groupFilter === "all" || item.group === groupFilter;
     const matchesQuery =
@@ -200,7 +214,12 @@ export function SystemConfigPage() {
                   className={isFetching ? "h-4 w-4 animate-spin" : "h-4 w-4"}
                 />
               }
-              onClick={() => void refetch()}
+              onClick={() => {
+                void refetch();
+                void queryClient.invalidateQueries({
+                  queryKey: SANDBOX_ALLOWLIST_QUERY_KEY,
+                });
+              }}
             />
           </Tooltip>
         </header>
@@ -276,30 +295,39 @@ export function SystemConfigPage() {
                               label: `${t(group.labelKey)} ${items.filter((item) => item.group === group.id).length}`,
                               value: group.id,
                             })),
+                            {
+                              label: t("systemConfig.sandbox.title"),
+                              value: "sandbox",
+                            },
                           ]}
                         />
-                        <label className="flex cursor-pointer items-center gap-2 text-[12px] text-[var(--color-text-secondary)] md:ml-auto">
-                          <Switch
-                            size="small"
-                            checked={onlyModified}
-                            onChange={setOnlyModified}
-                            aria-label={t("systemConfig.onlyModified")}
-                          />
-                          {t("systemConfig.onlyModified")}
-                        </label>
+                        {groupFilter !== "sandbox" && (
+                          <label className="flex cursor-pointer items-center gap-2 text-[12px] text-[var(--color-text-secondary)] md:ml-auto">
+                            <Switch
+                              size="small"
+                              checked={onlyModified}
+                              onChange={setOnlyModified}
+                              aria-label={t("systemConfig.onlyModified")}
+                            />
+                            {t("systemConfig.onlyModified")}
+                          </label>
+                        )}
                       </div>
-                      <ConfigTable
-                        key={`${query}\n${groupFilter}\n${onlyModified}`}
-                        items={visibleItems}
-                        loading={isLoading}
-                        valueOf={valueOf}
-                        isModified={isModified}
-                        errorByKey={errorByKey}
-                        onValueChange={updateDraft}
-                        onReset={(item) =>
-                          updateDraft(item, item.default_value)
-                        }
-                      />
+                      {groupFilter !== "sandbox" && (
+                        <ConfigTable
+                          key={`${query}\n${groupFilter}\n${onlyModified}`}
+                          items={visibleItems}
+                          loading={isLoading}
+                          valueOf={valueOf}
+                          isModified={isModified}
+                          errorByKey={errorByKey}
+                          onValueChange={updateDraft}
+                          onReset={(item) =>
+                            updateDraft(item, item.default_value)
+                          }
+                        />
+                      )}
+                      {showSandboxAllowlist && <SandboxNetworkAllowlist />}
                     </>
                   ) : null}
                   {changes.length ? (

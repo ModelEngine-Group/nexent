@@ -1,0 +1,23 @@
+schema_version: '1.0'
+case_id: NSC-PROXY-D5-001
+implementations:
+  - framework: pytest
+    file: test.py
+    selector: test_proxy_ownership_revocation_and_authority_loss
+    profiles: [mock]
+timeout_seconds: 360
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+acceptance_bindings:
+  AC-01: [test_proxy_ownership_revocation_and_authority_loss]
+  AC-02: [test_proxy_ownership_revocation_and_authority_loss]
+  AC-03: [test_proxy_ownership_revocation_and_authority_loss]
+notes: >-
+  Self-contained Linux Docker fixture with local Runtime, sandbox and PostgreSQL images.
+  Uses two real sandbox lifecycles, an owned CONNECT destination, and an owned
+  database relay for interrupting only one Runtime's authority path. No shared
+  deployment, credentials or model provider. The test stops both Runtime processes,
+  verifies retired receipts, and removes its containers, networks and database even after failure.

@@ -3,7 +3,10 @@
 export type SystemConfigurationValue = number | boolean;
 export type SystemConfigurationKind = "integer" | "number" | "boolean";
 export type SystemConfigurationGroup =
-  "tenant" | "capacity" | "upload" | "runtime";
+  | "tenant"
+  | "capacity"
+  | "upload"
+  | "runtime";
 
 export interface SystemConfigurationItem {
   key: string;
@@ -32,4 +35,19 @@ export interface SystemConfigurationSaveResponse {
   saved: true;
   items: SystemConfigurationItem[];
   notification: "published" | "degraded";
+}
+export interface SandboxNetworkRule {
+  type: "ip" | "domain";
+  address: string;
+  port: number;
+  remark?: string | null;
+}
+
+export interface SandboxNetworkAllowlist {
+  rules: SandboxNetworkRule[];
+  network_mode: "disabled" | "restricted" | "enabled";
+  desired_version: number;
+  applied_version: number | null;
+  status: "inactive" | "pending" | "applied" | "failed";
+  notification?: "published" | "degraded";
 }

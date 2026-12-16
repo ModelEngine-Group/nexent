@@ -3,8 +3,10 @@
 
 import logging
 from http import HTTPStatus
+from typing import Annotated
 
 from contracts.configuration import (
+    SandboxAllowlistUpdate,
     SystemConfigurationChangesRequest,
     SystemConfigurationRecommendationRequest,
 )
@@ -22,8 +24,11 @@ from ops.services.authorization import (
     authorize_operations,
 )
 from ops.services.system_configuration import (
+    SandboxAllowlistConflict,
     list_system_configurations,
+    read_sandbox_allowlist,
     run_system_configuration_io,
+    save_sandbox_allowlist,
     save_system_configurations,
 )
 from permissions.models import CurrentUser
@@ -93,6 +98,32 @@ async def get_configurations(
             "Configuration database is unavailable",
         )
     return {"items": items, "total": len(items)}
+
+
+@router.get("/sandbox_network_allowlist")
+async def get_sandbox_allowlist(request: Request, user: Annotated[CurrentUser, Depends(authenticate)]):
+    authorize_operations(user)
+    try:
+        return await run_system_configuration_io(request.app.state.thread_manager, read_sandbox_allowlist)
+    except Exception:  # noqa: BLE001 - return a safe dependency error
+        logger.error("Sandbox allowlist query failed")
+        return _error(HTTPStatus.SERVICE_UNAVAILABLE, "ALLOWLIST_UNAVAILABLE", "Sandbox allowlist is unavailable")
+
+
+@router.put("/sandbox_network_allowlist")
+async def put_sandbox_allowlist(
+    payload: SandboxAllowlistUpdate, request: Request, user: Annotated[CurrentUser, Depends(authenticate)],
+):
+    actor = authorize_configuration_write(user)
+    try:
+        return await run_system_configuration_io(
+            request.app.state.thread_manager, save_sandbox_allowlist, payload, actor=actor,
+        )
+    except SandboxAllowlistConflict as exc:
+        return _error(HTTPStatus.CONFLICT, "ALLOWLIST_VERSION_CONFLICT", str(exc))
+    except Exception:  # noqa: BLE001 - return a safe dependency error
+        logger.error("Sandbox allowlist save failed")
+        return _error(HTTPStatus.SERVICE_UNAVAILABLE, "ALLOWLIST_UNAVAILABLE", "Sandbox allowlist is unavailable")
 
 
 @router.patch("")

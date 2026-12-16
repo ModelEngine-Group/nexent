@@ -7,10 +7,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 
 from nexent.core.agents.resources.workspace import DockerWorkspaceMount, SandboxWorkspace, validate_container_root
-from nexent.core.agents.sandbox_contracts import SandboxOwner, SystemSandboxProfile
+from nexent.core.agents.sandbox_contracts import (
+    SandboxBackendUnavailableError,
+    SandboxOwner,
+    SandboxProxyBinding,
+    SystemSandboxProfile,
+)
 
 
 class SandboxLevel(str, Enum):
@@ -38,6 +43,39 @@ class SandboxScope(str, Enum):
 
     SESSION = "session"
     SYSTEM = "system"
+
+
+class SandboxNetworkMode(str, Enum):
+    """Network authorization modes in the serialized sandbox policy."""
+
+    DISABLED = "disabled"
+    RESTRICTED = "restricted"
+    ENABLED = "enabled"
+
+
+def resolve_network_mode(
+    policy: Mapping[str, Any], *, default: SandboxNetworkMode = SandboxNetworkMode.DISABLED,
+) -> SandboxNetworkMode:
+    """Resolve serialized modes without treating missing and invalid inputs alike."""
+    legacy_mode = None
+    if "network_disabled" in policy:
+        value = policy["network_disabled"]
+        if type(value) is not bool:
+            raise ValueError("Sandbox network_disabled must be a boolean")
+        legacy_mode = SandboxNetworkMode.DISABLED if value else SandboxNetworkMode.ENABLED
+    if "network_mode" not in policy:
+        return legacy_mode or default
+
+    value = policy["network_mode"]
+    if not isinstance(value, str):
+        raise ValueError("Sandbox network_mode must be disabled, restricted or enabled")
+    try:
+        mode = SandboxNetworkMode(value.strip().lower())
+    except ValueError as exc:
+        raise ValueError("Sandbox network_mode must be disabled, restricted or enabled") from exc
+    if legacy_mode is not None and legacy_mode != mode:
+        raise ValueError("Sandbox network_mode and network_disabled conflict")
+    return mode
 
 
 class ShellPolicy(str, Enum):
@@ -92,6 +130,10 @@ class SandboxConfig:
     run_lifecycle: Any = field(default=None, repr=False)
     # The deployment supplies this path separately from serialized Agent policies.
     docker_workspace_source: Optional[str] = None
+    # Set only by a trusted deployment adapter, never by serialized Agent policy.
+    require_internal_docker_network: bool = False
+    isolate_docker_session_network: bool = False
+    network_proxy: SandboxProxyBinding | None = field(default=None, repr=False)
 
     @property
     def execution_image(self) -> str:
@@ -99,12 +141,17 @@ class SandboxConfig:
         return self.docker_image
 
     def __post_init__(self) -> None:
+        if type(self.network_disabled) is not bool:
+            raise ValueError("Sandbox network_disabled must be a boolean")
         if self.level == SandboxLevel.KUBERNETES and self.scope != SandboxScope.SYSTEM:
             raise ValueError("Kubernetes SESSION sandbox is not supported in S1")
         if self.workspace_mode not in {"legacy", "bind"}:
             raise ValueError("Unknown sandbox workspace mode")
         if self.failure_policy not in {"local", "error"}:
             raise ValueError("Unknown sandbox failure policy")
+        if self.network_proxy is not None and (not self.network_disabled or self.failure_policy != "error"
+                or self.level not in (SandboxLevel.DOCKER, SandboxLevel.KUBERNETES)):
+            raise ValueError("Restricted networking requires an isolated backend with no local fallback")
         if self.workspace_mode == "bind":
             validate_container_root(self.container_workspace_root)
 
@@ -132,10 +179,13 @@ class SandboxConfig:
         return None
 
     @classmethod
-    def from_dict(cls, data: Optional[dict[str, Any]]) -> "SandboxConfig":
+    def from_dict(cls, data: Optional[dict[str, Any]], *, network_proxy: SandboxProxyBinding | None = None) -> "SandboxConfig":
         """Build a SandboxConfig from a plain dict (e.g. from AgentConfig.sandbox_policy)."""
         if not data:
             return cls()
+        network_mode = resolve_network_mode(data)
+        if network_mode == SandboxNetworkMode.RESTRICTED and network_proxy is None:
+            raise SandboxBackendUnavailableError("Restricted sandbox networking requires a verified proxy and isolation")
         host_tool_timeout_raw = data.get("host_tool_timeout_seconds")
         host_tool_timeout_seconds = None
         if host_tool_timeout_raw not in (None, ""):
@@ -148,7 +198,8 @@ class SandboxConfig:
             docker_image=data.get("docker_image", "nexent/nexent-sandbox:latest"),
             memory_limit_mb=int(data.get("memory_limit_mb", 2048)),
             cpu_quota=float(data.get("cpu_quota", 1.0)),
-            network_disabled=bool(data.get("network_disabled", True)),
+            network_disabled=network_mode != SandboxNetworkMode.ENABLED,
+            network_proxy=network_proxy if network_mode == SandboxNetworkMode.RESTRICTED else None,
             timeout_seconds=int(data.get("timeout_seconds", 120)),
             host_tool_timeout_seconds=host_tool_timeout_seconds,
             shell_policy=ShellPolicy(data.get("shell_policy", "disabled")),

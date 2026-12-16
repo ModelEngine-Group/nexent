@@ -53,6 +53,7 @@ from runtime.trajectory import configure_runtime_trajectory
 from runtime.thread_management import runtime_thread_manager, shutdown_agent_stream_tasks
 from runtime.identity import uses_distributed_runtime
 from runtime.sandbox_runtime import configure_runtime_coordination
+from runtime.sandbox_proxy_lifecycle import start_sandbox_proxy, stop_sandbox_proxy
 from infrastructure.redis.agent_events import journal_follower
 from infrastructure.redis.run_state import runtime_state_service
 
@@ -136,6 +137,7 @@ async def runtime_lifespan(_app):
             runtime_thread_manager,
             getattr(_app, "state", None),
         )
+        start_sandbox_proxy(run_configuration_io)
         await _warm_agent_core(NEXENT_AGENT_CORE)
         recovery = asyncio.create_task(recover_pending_turns(), name="prepared-public-turn-recovery")
         first_recovery = asyncio.create_task(recover_first_turns(), name="first-conversation-recovery")
@@ -184,7 +186,10 @@ async def runtime_lifespan(_app):
                         )
                 finally:
                     try:
-                        await stop_system_configuration()
+                        try:
+                            await stop_sandbox_proxy()
+                        finally:
+                            await stop_system_configuration()
                     finally:
                         try:
                             await journal_follower.close()

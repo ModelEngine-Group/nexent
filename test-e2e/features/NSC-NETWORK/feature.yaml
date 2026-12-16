@@ -1,0 +1,27 @@
+schema_version: '1.0'
+module:
+  id: RUNTIME-SANDBOX
+  name: Runtime sandbox
+feature:
+  feature_id: NSC-NETWORK
+  name: Sandbox network policy
+  status: active
+  description: Resolve the deployment-owned network policy before selecting a sandbox execution environment.
+  business_rules:
+    - rule_id: NSC-NETWORK-R1
+      description: An omitted deployment network mode defaults to disabled. Explicit modes and legacy Boolean fields are validated before the effective policy is selected.
+    - rule_id: NSC-NETWORK-R2
+      description: Agent policy may only request a deployment-authorized mode and backend. A SYSTEM request matches its deployment mode and unavailable restricted execution is refused.
+    - rule_id: NSC-NETWORK-R3
+      description: Managed Docker offline leases require an inspected internal network, reject mismatched reuse and preserve existing resources during recovery refusal.
+    - rule_id: NSC-NETWORK-R4
+      description: Kubernetes sandbox deployment is disabled until the operator confirms network policy verification. The policies can be rendered before Runtime is deployed.
+    - rule_id: NSC-NETWORK-R5
+      description: Only super administrators can manage the versioned allowlist. Saved configuration is distinct from applied Runtime policy.
+    - rule_id: NSC-NETWORK-R6
+      description: A restricted proxy serves only a verified local owner while its authoritative policy lease is current. Revision changes and lease loss terminate connections made under the old authorization. Runtime logs correlate sanitized access decisions and revocations with the verified owner and policy revision.
+  required_test_stages: [D2, D4, D5]
+  source:
+    requirement_ids: [NET-R01, NET-R02, NET-R03]
+    spec_path: docs/Developing/runtime-sandbox-network-control/proposal.md
+    notes: NET-T01 configuration increment. Runtime data plane, proxy, administration and T2/T7 acceptance remain subsequent work.

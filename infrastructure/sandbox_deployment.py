@@ -10,6 +10,13 @@ def default_sandbox_policy() -> dict | None:
     if level == "local":
         return None
 
+    # Keep the existing serialized policy for two-mode clients. A restricted
+    # request must reach the Runtime as its own mode, never as a Boolean.
+    network_policy = (
+        {"network_mode": "restricted"}
+        if environment.NEXENT_SANDBOX_NETWORK_MODE == "restricted"
+        else {"network_disabled": environment.NEXENT_SANDBOX_NETWORK_DISABLED}
+    )
     return {
         "level": level,
         "scope": environment.NEXENT_SANDBOX_DEFAULT_SCOPE,
@@ -18,7 +25,7 @@ def default_sandbox_policy() -> dict | None:
         "cpu_quota": environment.NEXENT_SANDBOX_CPU_QUOTA,
         "timeout_seconds": environment.NEXENT_SANDBOX_TIMEOUT_S,
         "host_tool_timeout_seconds": environment.NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_S,
-        "network_disabled": environment.NEXENT_SANDBOX_NETWORK_DISABLED,
+        **network_policy,
         "shell_policy": environment.NEXENT_SANDBOX_SHELL_POLICY,
         "auto_sync_outputs": environment.NEXENT_SANDBOX_AUTO_SYNC_OUTPUTS,
     }

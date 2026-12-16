@@ -1,0 +1,339 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+"""Prove restricted egress with two Runtime lifecycles and two real Docker sandboxes."""
+
+import json
+import os
+from contextlib import closing, suppress
+from pathlib import Path
+from secrets import token_hex
+from tempfile import TemporaryDirectory
+from time import monotonic, sleep
+
+import docker
+import pytest
+from shared.case_evidence import write_case_evidence
+
+CASE = Path(__file__).resolve().parent
+ROOT = CASE.parents[2]
+TARGET_PORT = 39490
+AUTHORITY_PORT = 15432
+OWNER_LABEL = "nexent.test.owner"
+pytestmark = [pytest.mark.case_id("NSC-PROXY-D5-001"), pytest.mark.stage("D5"), pytest.mark.sec]
+
+
+def eventually(probe, timeout, description):
+    deadline = monotonic() + timeout
+    while monotonic() < deadline:
+        if result := probe():
+            return result
+        sleep(0.1)
+    pytest.fail(description)
+
+
+class Owner:
+    def __init__(self, container, control):
+        self.container = container
+        self.control = control
+        self.sequence = 0
+        self.ready = eventually(lambda: self.read(control / "ready.json"), 110, "Runtime sandbox never became ready")
+
+    def read(self, path):
+        if path.is_file():
+            return json.loads(path.read_text(encoding="utf-8"))
+        self.container.reload()
+        if self.container.status != "running":
+            pytest.fail(self.container.logs(tail=80).decode(errors="replace"))
+        return None
+
+    def call(self, command, argument=None, *, timeout=20):
+        self.sequence += 1
+        path = self.control / f"{self.sequence}.request.json"
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps([command, argument]), encoding="utf-8")
+        temporary.replace(path)
+        if command == "stop":
+            result = self.container.wait(timeout=40)
+            assert result["StatusCode"] == 0, self.container.logs(tail=70).decode(errors="replace")
+            return None
+        reply = self.control / f"{self.sequence}.reply.json"
+        # Test replies may contain False, None, or another false-valued result.
+        return eventually(lambda: [self.read(reply)] if reply.is_file() else self.read(reply),
+                          timeout, f"Runtime did not complete {command}")[0]
+
+    def kernel(self, expression):
+        return self.call("kernel", expression)
+
+    def audit(self):
+        lines = self.container.logs().decode(errors="replace").splitlines()
+        events = [line.split("sandbox_proxy event=", 1)[1] for line in lines if "sandbox_proxy event=" in line]
+        assert not any(marker in line for line in events for marker in
+                       ("private-", "held-before-", "owned-a", "owned-b", "fresh-recovery")), "Proxy leaked test data"
+        return [dict(field.split("=", 1) for field in ("event=" + line).split() if "=" in field)
+                for line in events]
+
+    def assert_event(self, **expected):
+        expected["runtime"] = self.ready["process_epoch"]
+        expected["mode"] = "restricted"
+        if expected["event"] in ("access", "tunnel_open", "revoke"):
+            expected["sandbox"] = self.ready["container"]
+        eventually(lambda: any(expected.items() <= row.items() for row in self.audit()), 3,
+                   f"Missing Runtime audit event {expected}")
+
+    def assert_retained(self):
+        current = self.call("identity")
+        assert current == {"container": self.ready["container"], "kernel": self.ready["kernel"],
+                           "running": True, "marker": "retained"}
+
+
+def checked_exec(container, command):
+    result = container.exec_run(command)
+    output = result.output.decode(errors="replace").strip()
+    assert result.exit_code == 0, output
+    return output
+
+
+class OwnedStack:
+    def __init__(self, client, folder):
+        self.client = client
+        self.folder = folder
+        self.prefix = "nsc-proxy-d5-" + token_hex(6)
+        self.label = f"{OWNER_LABEL}={self.prefix}"
+        self.network_name = self.prefix + "-services"
+        self.runtime_names = [self.prefix + "-" + owner for owner in ("a", "b")]
+        self.network = None
+        self.evidence = {}
+
+    def start(self, image, suffix, command=None, **options):
+        return self.client.containers.run(
+            image, command, name=self.prefix + "-" + suffix, detach=True, network=self.network_name,
+            labels={OWNER_LABEL: self.prefix}, **options,
+        )
+
+    def address(self, container):
+        container.reload()
+        return container.attrs["NetworkSettings"]["Networks"][self.network_name]["IPAddress"]
+
+    def prepare(self):
+        self.runtime_image = os.environ.get("NEXENT_RUNTIME_IMAGE", "nexent/nexent-runtime:latest")
+        self.sandbox_image = os.environ.get("NEXENT_SANDBOX_LEASE_TEST_IMAGE", "nexent/nexent-sandbox-full:latest")
+        database_image = "postgres:15-alpine"
+        assert self.client.info()["OSType"] == "linux", "Use the Linux Docker Engine for this D5 case"
+        # Check the local assets first. The case never pulls or publishes an image.
+        self.evidence["images"] = {name: self.client.images.get(name).id
+                                   for name in (self.runtime_image, self.sandbox_image, database_image)}
+        self.network = self.client.networks.create(
+            self.network_name, internal=True, driver="bridge", labels={OWNER_LABEL: self.prefix})
+        password = token_hex(24)
+        db_environment = {"POSTGRES_USER": "root", "POSTGRES_DB": "nexent", "POSTGRES_PASSWORD": password}
+        script = self.folder / "migrate.sh"
+        script.write_text((ROOT / "deploy/common/run-sql-migrations.sh").read_text(encoding="utf-8"),
+                          encoding="utf-8", newline="\n")
+        self.db = self.start(database_image, "db", environment=db_environment,
+                             tmpfs={"/var/lib/postgresql/data": "rw,nosuid,nodev"})
+        migration = self.start(
+            self.runtime_image, "migrate", ["/fixture-migrate.sh", "--migrate"], entrypoint="bash",
+            environment={**db_environment, "POSTGRES_HOST": self.db.name, "NEXENT_SQL_WAIT_TIMEOUT_SECONDS": "30"},
+            volumes={str(ROOT / "deploy/sql"): {"bind": "/opt/nexent/sql", "mode": "ro"},
+                     str(script): {"bind": "/fixture-migrate.sh", "mode": "ro"}},
+        )
+        assert migration.wait(timeout=45)["StatusCode"] == 0, migration.logs(tail=35).decode(errors="replace")
+
+        audit_folder = self.folder / "target"
+        audit_folder.mkdir()
+        self.audit = audit_folder / "requests"
+        self.target = self.fixture_process("target", ["target", "/control/requests"], audit_folder)
+        eventually(self.audit.is_file, 12, "The owned CONNECT destination did not start")
+        self.destination = (self.address(self.target), TARGET_PORT)
+        self.relay = self.fixture_process("relay", ["authority-relay", self.db.name])
+        protected = f"{self.address(self.db)}/32,{self.address(self.relay)}/32,169.254.0.0/16"
+        db_environment.update(NEXENT_POSTGRES_PASSWORD=password)
+        self.a = self.runtime("a", self.relay.name, AUTHORITY_PORT, db_environment, protected)
+        self.b = self.runtime("b", self.db.name, 5432, db_environment, protected)
+        self.evidence["prepared"] = True
+
+    def fixture_process(self, suffix, arguments, control=None, **options):
+        volumes = {str(CASE): {"bind": "/fixture", "mode": "ro"}}
+        if control is not None:
+            volumes[str(control)] = {"bind": "/control", "mode": "rw"}
+        volumes.update(options.pop("volumes", {}))
+        return self.start(self.runtime_image, suffix, ["-B", "-u", "/fixture/runtime_fixture.py", *arguments],
+                          entrypoint="python", working_dir="/tmp", volumes=volumes, **options)
+
+    def runtime(self, suffix, database, port, db_environment, protected):
+        control = self.folder / suffix
+        control.mkdir()
+        runtime = self.fixture_process(
+            suffix, ["runtime", self.prefix + "-" + suffix, "/control"], control,
+            sysctls={"net.ipv4.ip_forward": "0"},
+            volumes={**{str(ROOT / part): {"bind": f"/source/{part}", "mode": "ro"}
+                        for part in ("backend", "infrastructure", "sdk")},
+                     "/var/run/docker.sock": {"bind": "/var/run/docker.sock", "mode": "ro"}},
+            environment={**db_environment, "POSTGRES_HOST": database, "POSTGRES_PORT": str(port),
+                         "PYTHONPATH": "/source:/source/backend:/source/sdk",
+                         "NEXENT_SANDBOX_PROVIDER": "docker", "NEXENT_SANDBOX_ENABLED": "true",
+                         "NEXENT_SANDBOX_NETWORK": "restricted", "NEXENT_SANDBOX_RESTRICTED_VERIFIED": "true",
+                         "NEXENT_SANDBOX_DEFAULT_LEVEL": "docker", "NEXENT_SANDBOX_DEFAULT_SCOPE": "system",
+                         "NEXENT_SANDBOX_TIMEOUT_S": "45", "NEXENT_SANDBOX_FAILURE_POLICY": "error",
+                         "NEXENT_SANDBOX_AUTO_SYNC_OUTPUTS": "false",
+                         "NEXENT_SANDBOX_PROXY_PROTECTED_CIDRS": protected,
+                         "NEXENT_SANDBOX_DOCKER_IMAGE": self.sandbox_image},
+        )
+        return Owner(runtime, control)
+
+    def policy(self, expected_version, *, allow):
+        rules = [{"type": "ip", "address": self.destination[0], "port": self.destination[1]}] if allow else []
+        report = self.b.call("save", {"expected_version": expected_version, "rules": rules})
+        assert report["desired_version"] == expected_version + 1
+        return report["desired_version"]
+
+    def assert_applied(self, version):
+        def converged():
+            status = self.b.call("status")
+            return status if status["status"] == "applied" and status["applied_version"] == version else None
+
+        eventually(converged, 20, f"Ops did not report the applied allowlist version {version}")
+
+    def target_events(self):
+        return self.audit.read_text(encoding="utf-8").splitlines()
+
+    def cleanup(self):
+        # Container names from the runtime's private test namespace are exact, as are fixture labels.
+        for name in self.runtime_names:
+            with suppress(docker.errors.NotFound):
+                self.client.containers.get(name + "-sandbox").remove(force=True, v=True)
+        for container in self.client.containers.list(all=True, filters={"label": self.label}):
+            with suppress(docker.errors.NotFound):
+                container.remove(force=True, v=True)
+        for name in self.runtime_names:
+            with suppress(docker.errors.NotFound):
+                self.client.networks.get(name + "-control").remove()
+        if self.network is not None:
+            self.network.remove()
+        assert not self.client.containers.list(all=True, filters={"label": self.label})
+        assert not self.client.networks.list(filters={"label": self.label})
+        assert all(not self.client.containers.list(all=True, filters={"name": name + "-sandbox"})
+                   and not self.client.networks.list(names=[name + "-control"]) for name in self.runtime_names)
+        self.evidence["cleanup"] = "verified"
+        write_case_evidence("NSC-PROXY-D5-001", self.evidence)
+
+
+@pytest.fixture
+def stack():
+    with TemporaryDirectory(prefix="proxy-d5-", dir=os.environ.get("NEXENT_TEST_HOME")) as directory:
+        with closing(docker.from_env(timeout=45)) as client:
+            owned = OwnedStack(client, Path(directory))
+            try:
+                owned.prepare()
+                yield owned
+            finally:
+                owned.cleanup()
+
+
+def test_proxy_ownership_revocation_and_authority_loss(stack):
+    a, b, destination = stack.a, stack.b, stack.destination
+    assert a.ready["process_epoch"] != b.ready["process_epoch"]
+    assert a.ready["container"] != b.ready["container"] and a.ready["kernel"] != b.ready["kernel"]
+    assert a.ready["proxy"] != b.ready["proxy"]
+    version = stack.policy(0, allow=True)
+    stack.assert_applied(version)
+    target = {"host": destination[0], "port": str(destination[1])}
+    for method, status in (("GET", 403), ("POST", 200)):
+        assert a.kernel(f"http_probe({destination!r}, '{method}')") == status
+        assert stack.target_events()[-1] == "origin-" + method
+        a.assert_event(event="access", version=str(version), decision="allow", method=method,
+                       status=str(status), **target)
+    for owner, foreign, name in ((a, b, "a"), (b, a, "b")):
+        assert owner.kernel(f"check(assigned, {destination!r}, 'owned-{name}')") == "allowed"
+        events = stack.target_events()
+        assert events[-2:] == ["connected", f"owned-{name}"]
+        assert owner.kernel(f"check({foreign.ready['proxy']!r}, {destination!r}, 'foreign-{name}')") == "transport-denied"
+        assert stack.target_events() == events
+        assert owner.call("unassigned", destination) is True
+        assert stack.target_events() == events
+        owner.assert_event(event="admission", decision="deny", reason="source_mismatch", sandbox="-")
+        owner.assert_event(event="tunnel_open", decision="allow", method="CONNECT", version=str(version),
+                           status="200", **target)
+
+    assert a.kernel(f"hold({destination!r}, 'held-before-removal')") == "allowed"
+    version = stack.policy(version, allow=False)
+    assert a.kernel("closed(12)") is True
+    stack.assert_applied(version)
+    events = stack.target_events()
+    assert a.kernel(f"check(assigned, {destination!r}, 'removed')") == "policy-denied"
+    assert stack.target_events() == events
+    a.assert_event(event="revoke", reason="policy_changed", version=str(version - 1), method="CONNECT", **target)
+    a.assert_event(event="access", version=str(version), decision="deny", method="CONNECT", status="403", **target)
+    assert a.kernel(f"http_probe({destination!r}, 'GET')") == 403
+    assert stack.target_events() == events
+    a.assert_event(event="access", version=str(version), decision="deny", method="GET", status="403", **target)
+    a.assert_retained()
+    stack.evidence["AC-01"] = {
+        "assigned_routes_allowed": 2, "cross_owner_routes_denied": 2, "unassigned_listener_sources_denied": 2,
+        "removed_connect_closed": True, "new_connect_denied": True, "kernel_and_container_retained": True,
+    }
+
+    version = stack.policy(version, allow=True)
+    stack.assert_applied(version)
+    assert a.kernel(f"hold({destination!r}, 'held-before-outage')") == "allowed"
+    started = monotonic()
+    stack.relay.pause()
+    try:
+        lease_seconds = a.ready["lease_seconds"]
+        assert a.kernel(f"closed({lease_seconds})") is True
+        elapsed = monotonic() - started
+        assert elapsed <= lease_seconds + 2, f"CONNECT closure exceeded lease plus probe overhead: {elapsed:.2f}s"
+        events = stack.target_events()
+        assert a.kernel(f"check(assigned, {destination!r}, 'expired')") == "transport-denied"
+        assert stack.target_events() == events
+        assert b.kernel(f"check(assigned, {destination!r}, 'healthy')") == "allowed"
+        assert stack.target_events()[-2:] == ["connected", "healthy"]
+        version = stack.policy(version, allow=False)
+        stack.assert_applied(version)
+    finally:
+        stack.relay.unpause()
+
+    # Recovery must apply the current denied policy before a newly authorized revision can open egress.
+    events = stack.target_events()
+    eventually(lambda: a.kernel(f"check(assigned, {destination!r}, 'restored-with-empty-policy')") == "policy-denied",
+               26, "Runtime A did not recover with the current empty policy")
+    assert stack.target_events() == events
+    version = stack.policy(version, allow=True)
+    stack.assert_applied(version)
+    assert a.kernel(f"check(assigned, {destination!r}, 'fresh-recovery')") == "allowed"
+    assert stack.target_events()[-2:] == ["connected", "fresh-recovery"]
+    a.assert_retained()
+    b.assert_retained()
+    stack.evidence["AC-02"] = {
+        "lease_seconds": lease_seconds, "closure_observed_seconds": round(elapsed, 3),
+        "expired_owner_denied": True, "healthy_owner_allowed": True, "fresh_authority_recovery": True,
+        "both_kernels_and_containers_retained": True,
+    }
+    a.assert_event(event="policy", state="active", version=str(version - 1))
+    a.assert_event(event="tunnel_open", method="CONNECT", version=str(version), decision="allow", **target)
+    a.assert_event(event="admission", decision="deny", reason="no_lease", sandbox="-")
+    assert any(row.get("event") == "revoke" and row.get("reason") in {"lease_expired", "authority_failed"}
+               and row.get("version") == str(version - 2) and row.get("sandbox") == a.ready["container"]
+               and target.items() <= row.items() for row in a.audit())
+    for owner in (a, b):
+        assert all(row["runtime"] == owner.ready["process_epoch"] and row["sandbox"] in ("-", owner.ready["container"])
+                   for row in owner.audit())
+        rows = owner.audit()
+        connected = {row["connection"] for row in rows if row["event"] == "connection"}
+        assert connected
+        assert all(row["connection"] in connected for row in rows
+                   if row["event"] in {"tunnel_open", "tunnel_closed", "access", "revoke"})
+        for index, row in enumerate(rows):
+            if row["event"] == "revoke" and row["method"] == "CONNECT":
+                assert not any(later.get("connection") == row["connection"] and later.get("decision") == "allow"
+                               for later in rows[index + 1:])
+    stack.evidence["AC-03"] = {
+        "origin_403_distinguished": True, "proxy_denial_verified": True, "both_owners_verified": True,
+        "revocation_and_recovery_verified": True, "sensitive_markers_absent": True,
+        "runtime_events": {name: owner.audit() for name, owner in (("a", a), ("b", b))},
+    }
+    for owner in (a, b):
+        owner.call("stop")
+    assert checked_exec(stack.db, ["psql", "-U", "root", "-d", "nexent", "-Atc",
+                                  "SELECT count(*) FROM nexent.sys_sandbox_proxy_lease_t WHERE delete_flag='N'"]) == "0"
+    stack.evidence["active_receipts_after_stop"] = 0

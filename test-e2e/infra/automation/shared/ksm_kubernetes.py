@@ -2,12 +2,15 @@
 
 """Owned single-node verification resources; never replace a developer stack."""
 
+import base64
 import hashlib
+import io
 import json
 import os
 import secrets
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 import uuid
@@ -18,15 +21,20 @@ from kubernetes import client, config
 from kubernetes.stream import stream
 
 
-def verification_image(repo, evidence):
-    tracked = subprocess.run(['git', 'ls-files', 'backend', 'infrastructure', 'sdk/nexent'], cwd=repo,
+def _source_paths(repo):
+    tracked = subprocess.run(['git', 'ls-files', '--cached', '--', 'backend', 'infrastructure', 'sdk/nexent'], cwd=repo,
                              capture_output=True, text=True, check=True).stdout.splitlines()
     owned = list((repo / 'backend/runtime').glob('*.py'))
+    owned += list((repo / 'infrastructure/system_configuration').glob('*.py'))
     owned += [repo / 'backend/runtime/api/sandbox.py', repo / 'backend/management/db/runtime_recovery.py']
     owned += list((repo / 'sdk/nexent/core/agents').glob('sandbox_*.py'))
-    paths = sorted(set(tracked + [p.relative_to(repo).as_posix() for p in owned if p.is_file()]))
-    manifest = {rel: hashlib.sha256((repo / rel).read_bytes()).hexdigest() for rel in paths
-                if (repo / rel).is_file() and '.env' not in Path(rel).name and not rel.endswith('.pyc')}
+    paths = set(tracked + [p.relative_to(repo).as_posix() for p in owned])
+    return [rel for rel in sorted(paths) if (repo / rel).is_file() and (repo / rel).resolve().is_relative_to(repo.resolve())
+            and '.env' not in Path(rel).name and not rel.endswith('.pyc')]
+
+
+def verification_image(repo, evidence):
+    manifest = {rel: hashlib.sha256((repo / rel).read_bytes()).hexdigest() for rel in _source_paths(repo)}
     base = os.environ.get('NEXENT_KSM_RUNTIME_BASE', 'nexent/nexent:v2.8.4')
     if any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./:@-' for c in base):
         raise ValueError('Verification base must be a plain OCI image reference')
@@ -63,6 +71,35 @@ def verification_image(repo, evidence):
     return image
 
 
+def _verification_sources(repo, evidence, image, fixture):
+    """Stage current source independently of the Docker Desktop node image store."""
+    payload = io.BytesIO()
+    files = {}
+    with tarfile.open(fileobj=payload, mode='w:gz') as archive:
+        for rel in _source_paths(repo):
+            contents = (repo / rel).read_bytes()
+            files[rel] = hashlib.sha256(contents).hexdigest()
+            member = tarfile.TarInfo(rel)
+            member.size = len(contents)
+            archive.addfile(member, io.BytesIO(contents))
+    (evidence / 'sources.json').write_text(json.dumps({'image': image, 'files': files,
+        'fixture_sha256': hashlib.sha256(fixture.read_bytes()).hexdigest()}, indent=2), encoding='utf-8')
+    return payload.getvalue()
+
+
+def _mount_verification_sources(api, namespace, payload):
+    # Stay below the one MiB ConfigMap limit, including base64 overhead.
+    chunk_size = 512 * 1024
+    sources = []
+    for index, offset in enumerate(range(0, len(payload), chunk_size)):
+        name = f'runtime-source-{index:04d}'
+        chunk = base64.b64encode(payload[offset:offset + chunk_size]).decode('ascii')
+        api.create_namespaced_config_map(namespace, {'metadata': {'name': name}, 'binaryData': {name: chunk}})
+        sources.append({'configMap': {'name': name}})
+    return [{'name': 'source-archive', 'projected': {'sources': sources}},
+            {'name': 'current-source', 'emptyDir': {}}]
+
+
 def run_owned_runtime_probe(repo, evidence, *, scenario='core', runtime_overlay=None):
     if scenario not in {'core', 'w01', 'files', 'security', 'multiruntime', 'group2', 'group2-exit', 'group2-invalid', 'group2-memory'}:
         raise ValueError('Unknown Kubernetes verification scenario')
@@ -74,7 +111,13 @@ def run_owned_runtime_probe(repo, evidence, *, scenario='core', runtime_overlay=
     if scenario.startswith('group2'):
         data['ksm_group2_fixture.py'] = fixture.with_name('ksm_group2_fixture.py').read_text(encoding='utf-8')
     mounts = [{'name': 'probe', 'mountPath': '/probe', 'readOnly': True}]
-    if runtime_overlay is None:
+    preloaded_image = os.environ.get('NEXENT_KSM_PRELOADED_IMAGE')
+    source_payload = None
+    if preloaded_image and runtime_overlay is None:
+        image = preloaded_image
+        source_payload = _verification_sources(repo, evidence, image, fixture)
+        mounts.append({'name': 'current-source', 'mountPath': '/current-source', 'readOnly': True})
+    elif runtime_overlay is None:
         image = verification_image(repo, evidence)
     else:
         image = os.environ['NEXENT_KSM_RUNTIME_BASE']
@@ -106,6 +149,7 @@ def run_owned_runtime_probe(repo, evidence, *, scenario='core', runtime_overlay=
         api.create_namespace({'metadata': {'name': namespace, 'labels': {'nexent-test-owner': namespace}}})
         try:
             api.create_namespaced_config_map(namespace, {'metadata': {'name': 'runtime-fixture'}, 'data': data})
+            source_volumes = _mount_verification_sources(api, namespace, source_payload) if source_payload else []
             api.create_namespaced_service_account(namespace, {'metadata': {'name': 'runtime'}})
             rbac.create_namespaced_role(namespace, {'metadata': {'name': 'runtime'}, 'rules': [
                 {'apiGroups': [''], 'resources': ['pods', 'services'], 'verbs': ['get', 'list', 'watch', 'create', 'delete']},
@@ -150,33 +194,48 @@ def run_owned_runtime_probe(repo, evidence, *, scenario='core', runtime_overlay=
                     'NEXENT_SANDBOX_WORKSPACE_CLAIM': 'workspace', 'NEXENT_SANDBOX_SINGLE_NODE_DEVELOPMENT': 'true',
                     'NEXENT_SANDBOX_DOCKER_IMAGE': os.environ.get('NEXENT_KSM_SANDBOX_IMAGE', 'nexent/nexent-sandbox-full:latest'),
                     'NEXENT_SANDBOX_NETWORK': 'enabled' if name == 'runtime-b' else 'disabled',
-                    'JWT_SECRET': secrets.token_hex(32), 'ENABLE_TELEMETRY': 'false',
+                    'JWT_SECRET': secrets.token_hex(32), 'ENABLE_TELEMETRY': 'false', 'OPS_MONITORING_ENABLED': 'false',
                     'GATEWAY_AUTH_ENABLED': 'true'}
                 if runtime_overlay is not None:
                     values['PYTHONPATH'] = '/opt/backend'
+                if source_volumes:
+                    values['PYTHONPATH'] = '/current-source/sdk:/current-source:/current-source/backend'
                 if scenario == 'group2-memory':
                     values['NEXENT_SANDBOX_MEMORY_LIMIT_MB'] = '192'
                 env = [{'name': k, 'value': v} for k, v in values.items()]
                 env += [{'name': key, 'valueFrom': {'fieldRef': {'fieldPath': field}}} for key, field in [
                     ('NEXENT_RUNTIME_POD_NAME', 'metadata.name'), ('NEXENT_RUNTIME_POD_NAMESPACE', 'metadata.namespace'),
                     ('NEXENT_RUNTIME_POD_UID', 'metadata.uid'), ('NEXENT_RUNTIME_POD_IP', 'status.podIP')]]
+                init_containers = [{'name': 'permissions', 'image': image, 'imagePullPolicy': 'Never',
+                    'command': ['python', '-c', "import os;os.chown('/mnt/nexent',-1,1000);os.chmod('/mnt/nexent',0o2775)"],
+                    'volumeMounts': [{'name': 'workspace', 'mountPath': '/mnt/nexent'}]}]
+                if source_volumes:
+                    init_containers.append({'name': 'source', 'image': image, 'imagePullPolicy': 'Never',
+                        'command': ['python', '-c', 'import io,tarfile; from pathlib import Path; '
+                                    'p=Path("/source-archive"); '
+                                    'b=io.BytesIO(b"".join(f.read_bytes() for f in sorted(p.glob("runtime-source-*")))); '
+                                    'tarfile.open(fileobj=b,mode="r:gz").extractall("/current-source",filter="data")'],
+                        'volumeMounts': [{'name': 'source-archive', 'mountPath': '/source-archive', 'readOnly': True},
+                                         {'name': 'current-source', 'mountPath': '/current-source'}]})
                 api.create_namespaced_pod(namespace, {'metadata': {'name': name, 'labels': {'app': 'nexent-runtime'}},
                     'spec': {'enableServiceLinks': False, 'serviceAccountName': 'runtime', 'restartPolicy': 'Never',
-                        'initContainers': [{'name': 'permissions', 'image': image, 'imagePullPolicy': 'Never',
-                            'command': ['python', '-c', "import os;os.chown('/mnt/nexent',-1,1000);os.chmod('/mnt/nexent',0o2775)"],
-                            'volumeMounts': [{'name': 'workspace', 'mountPath': '/mnt/nexent'}]}],
+                        'initContainers': init_containers,
                         'containers': [{'name': 'nexent-runtime', 'image': image, 'imagePullPolicy': 'Never',
                             'command': ['python', '/probe/runtime_fixture.py'], 'env': env,
                             'resources': {'limits': {'memory': '1200Mi', 'cpu': '1'}},
                             'volumeMounts': [{'name': 'workspace', 'mountPath': '/mnt/nexent'}, *mounts],
                             'readinessProbe': {'httpGet': {'path': '/health/ready', 'port': 5014}, 'periodSeconds': 2}}],
-                        'volumes': [{'name': 'workspace', 'persistentVolumeClaim': {'claimName': 'workspace'}}, {'name': 'probe', 'configMap': {'name': 'runtime-fixture'}}]}})
+                        'volumes': [{'name': 'workspace', 'persistentVolumeClaim': {'claimName': 'workspace'}},
+                                    {'name': 'probe', 'configMap': {'name': 'runtime-fixture'}}, *source_volumes]}})
                 deadline = time.monotonic() + 100
                 while True:
                     pod = api.read_namespaced_pod(name, namespace)
                     if any(c.type == 'Ready' and c.status == 'True' for c in pod.status.conditions or []):
                         break
                     if pod.status.phase in ('Failed', 'Succeeded') or time.monotonic() >= deadline:
+                        for status in pod.status.init_container_statuses or []:
+                            if status.state.waiting:
+                                raise RuntimeError(f'Verification Runtime init {status.name}: {status.state.waiting.reason}')
                         print(api.read_namespaced_pod_log(name, namespace, container='nexent-runtime', tail_lines=60))
                         raise RuntimeError('Current Runtime startup failed: ' + name)
                     time.sleep(0.5)

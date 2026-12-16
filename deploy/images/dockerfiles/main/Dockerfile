@@ -121,6 +121,7 @@ COPY frontend/public/locales/en/custom.json /opt/frontend/public/locales/en/
 ENV NEXENT_SQL_STARTUP_MODE=migrate
 COPY deploy/sql/tools/supabase_to_postgres /opt/deploy/sql/tools/supabase_to_postgres
 COPY deploy/sql/migrations/v2.9.0_merged_migrations.sql /opt/deploy/sql/migrations/v2.9.0_merged_migrations.sql
+COPY deploy/sql/migrations/v2.9.2_003_sandbox_network_allowlist.sql /opt/deploy/sql/migrations/
 COPY deploy/common/run-sql-migrations.sh /opt/nexent/scripts/
 RUN chmod +x /opt/nexent/scripts/run-sql-migrations.sh
 
@@ -153,7 +154,7 @@ FROM backend-common AS runtime
 
 RUN --mount=type=cache,id=nexent-main-apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=nexent-main-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
-    apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sysstat
+    apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sysstat squid util-linux
 
 ENV NEXENT_SQL_STARTUP_MODE=off
 

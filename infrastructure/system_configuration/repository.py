@@ -3,13 +3,18 @@
 
 from collections import Counter
 
+from contracts.configuration import SandboxAllowlist
 from infrastructure.system_configuration.catalog import (
     DEFAULT_CATALOG,
     ConfigurationValidationError,
     ConfigValue,
     SystemConfigurationSnapshot,
 )
-from infrastructure.system_configuration.models import RESOURCE_DENYLIST_KEY, SystemConfiguration
+from infrastructure.system_configuration.models import (
+    RESOURCE_DENYLIST_KEY,
+    SANDBOX_NETWORK_ALLOWLIST_KEY,
+    SystemConfiguration,
+)
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
@@ -31,7 +36,7 @@ class SystemConfigurationRepository:
         rows = session.scalars(
             select(SystemConfiguration).where(
                 SystemConfiguration.delete_flag == "N",
-                SystemConfiguration.configuration_key != RESOURCE_DENYLIST_KEY,
+                SystemConfiguration.configuration_key.not_in((RESOURCE_DENYLIST_KEY, SANDBOX_NETWORK_ALLOWLIST_KEY)),
             )
         ).all()
         counts = Counter(row.configuration_key for row in rows)
@@ -50,10 +55,7 @@ class SystemConfigurationRepository:
         *,
         actor: str,
     ) -> SystemConfigurationSnapshot:
-        session.execute(
-            text("SELECT pg_advisory_xact_lock(hashtext(:lock_name))"),
-            {"lock_name": CONFIGURATION_LOCK_NAME},
-        )
+        self.lock_configuration(session)
         current = self.load_snapshot(session)
         snapshot = DEFAULT_CATALOG.validate_changes(current.values, changes)
         for key, value in changes.items():
@@ -72,3 +74,36 @@ class SystemConfigurationRepository:
                 )
             )
         return snapshot
+
+    @staticmethod
+    def lock_configuration(session: Session) -> None:
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:lock_name))"),
+            {"lock_name": CONFIGURATION_LOCK_NAME},
+        )
+
+    @staticmethod
+    def sandbox_allowlist_row(session: Session) -> SystemConfiguration | None:
+        return session.scalars(select(SystemConfiguration).where(
+            SystemConfiguration.configuration_key == SANDBOX_NETWORK_ALLOWLIST_KEY,
+            SystemConfiguration.delete_flag == "N",
+        )).one_or_none()
+
+    def load_sandbox_allowlist(self, session: Session, *, read_only: bool = False) -> SandboxAllowlist:
+        if read_only:
+            session.execute(text(f"SET LOCAL ROLE {CONFIGURATION_READER_ROLE}"))
+        row = self.sandbox_allowlist_row(session)
+        return SandboxAllowlist.model_validate(row.configuration_value) if row is not None else SandboxAllowlist()
+
+    @staticmethod
+    def write_sandbox_allowlist(session: Session, row: SystemConfiguration | None, value: dict, actor: str) -> None:
+        actor = actor[:100] or "unknown"
+        if row is None:
+            session.add(SystemConfiguration(
+                configuration_key=SANDBOX_NETWORK_ALLOWLIST_KEY, configuration_value=value,
+                created_by=actor, updated_by=actor, delete_flag="N",
+            ))
+        else:
+            row.configuration_value = value
+            row.updated_by = actor
+            row.update_time = func.now()
