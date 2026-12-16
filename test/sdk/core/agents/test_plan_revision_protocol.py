@@ -3,7 +3,9 @@
 
 import pytest
 
-from nexent.core.agents.contracts.planning import build_plan, parse_plan_update_call
+from nexent.core.agents.contracts.planning import (
+    build_plan, build_plan_revision, parse_plan_call, parse_plan_update_call,
+)
 
 STEPS = [{"id": "a", "title": "A", "description": "Verify a"}]
 
@@ -43,3 +45,30 @@ def test_confirmed_content_carries_only_valid_non_active_status(status):
     plan = build_plan("Confirmed", [dict(STEPS[0], status=status)])
     assert plan.steps[0].status == status
     assert plan.current_step_index == (0 if status == "pending" else 1)
+
+
+@pytest.mark.parametrize("parser,name", [(parse_plan_call, "create_plan"), (parse_plan_update_call, "update_plan")])
+@pytest.mark.parametrize(
+    "arguments,error",
+    [
+        ("title='T', steps=[{'id':'a','id':'b','title':'A','description':'D'}]", "Duplicate plan fields"),
+        ("title='T'", "required|require title and steps"),
+        ("title='T', steps=[], require_confirmation=1", "must be a boolean"),
+        ("title='T', steps=" + repr([0] * 4097), "literal data"),
+        ("title=" + repr("x" * 32768) + ", steps=[]", "size budget"),
+    ],
+)
+def test_plan_action_limits_fail_closed(parser, name, arguments, error):
+    with pytest.raises(ValueError, match=error):
+        parser(f"{name}({arguments})")
+
+
+@pytest.mark.parametrize("status", [None, 1, [], "unknown"])
+def test_structural_update_rejects_invalid_status_assertions(status):
+    with pytest.raises(ValueError, match="valid plan status"):
+        build_plan_revision("Changed", [dict(STEPS[0], status=status)])
+
+
+def test_structural_update_requires_a_list():
+    with pytest.raises(ValueError, match="list of steps"):
+        build_plan_revision("Changed", {"a": STEPS[0]})

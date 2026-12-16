@@ -25,13 +25,15 @@ change:
   traditional_ut:
     decision: strengthen
     behaviors:
-    - A delayed actual SSE plan/progress stream survives the same draft receiving its server ID.
+    - A delayed actual SSE plan/progress stream survives the same draft receiving its server ID, whether its previous conversation placeholder is empty or equals the local thread ID.
+    - Literal plan action parsing rejects duplicate fields, oversized code or AST data, missing required arguments and non-boolean confirmation; structural status assertions remain validated.
     - True thread/conversation switches still retire stale stream ownership.
     - Disabled planning exports same-named business MCP tools through the persisted MCP path.
     - Enabled conflicts fail without mutating business tools, and partial internal injection completes exactly once.
     test_selectors:
     - frontend/tests/workbench/PlanningScope.test.ts
     - frontend/tests/workbench/PlanningStreams.test.ts
+    - test/sdk/core/agents/test_plan_revision_protocol.py
     - test/backend/services/test_plan_tool_identity.py
     - test/backend/services/test_snapshot_export_boundaries.py
     - test/backend/agents/test_create_agent_info.py

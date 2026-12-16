@@ -57,45 +57,48 @@ async function consume(input: ChatModelRunOptions) {
     }
 }
 
-it("keeps delayed SSE plan and progress after a draft receives its server ID", async () => {
-  let controller: ReadableStreamDefaultController<Uint8Array>;
-  service.runAgent.mockImplementation(async () =>
-    new ReadableStream<Uint8Array>({
-      start(value) {
-        controller = value;
+it.each([undefined, "draft-thread"])(
+  "keeps delayed SSE plan and progress after placeholder %s receives its server ID",
+  async (placeholder) => {
+    let controller: ReadableStreamDefaultController<Uint8Array>;
+    service.runAgent.mockImplementation(async () =>
+      new ReadableStream<Uint8Array>({
+        start(value) {
+          controller = value;
+        },
+      }).getReader()
+    );
+    const store = createPlanStore();
+    restoreHistoricalPlan(placeholder, store, "draft-thread");
+    const active = consume(options(store));
+    await vi.waitFor(() => expect(service.runAgent).toHaveBeenCalledTimes(1));
+    restoreHistoricalPlan("12", store, "draft-thread");
+    const rows = [
+      {
+        type: "plan",
+        content: JSON.stringify({
+          title: "Delayed live plan",
+          steps: [{ id: "a", title: "A", status: "in_progress" }],
+        }),
       },
-    }).getReader()
-  );
-  const store = createPlanStore();
-  restoreHistoricalPlan(undefined, store, "draft-thread");
-  const active = consume(options(store));
-  await vi.waitFor(() => expect(service.runAgent).toHaveBeenCalledTimes(1));
-  restoreHistoricalPlan("12", store, "draft-thread");
-  const rows = [
-    {
-      type: "plan",
-      content: JSON.stringify({
-        title: "Delayed live plan",
-        steps: [{ id: "a", title: "A", status: "in_progress" }],
-      }),
-    },
-    {
-      type: "plan_step_update",
-      content: JSON.stringify({ step_id: "a", status: "completed" }),
-    },
-    { type: "final_answer", content: "done" },
-  ];
-  controller!.enqueue(
-    new TextEncoder().encode(
-      rows.map((row) => `data: ${JSON.stringify(row)}\n\n`).join("")
-    )
-  );
-  controller!.close();
-  await active;
-  expect(store.data?.title).toBe("Delayed live plan");
-  expect(store.data?.steps[0].status).toBe("completed");
-  restoreHistoricalPlan();
-});
+      {
+        type: "plan_step_update",
+        content: JSON.stringify({ step_id: "a", status: "completed" }),
+      },
+      { type: "final_answer", content: "done" },
+    ];
+    controller!.enqueue(
+      new TextEncoder().encode(
+        rows.map((row) => `data: ${JSON.stringify(row)}\n\n`).join("")
+      )
+    );
+    controller!.close();
+    await active;
+    expect(store.data?.title).toBe("Delayed live plan");
+    expect(store.data?.steps[0].status).toBe("completed");
+    restoreHistoricalPlan();
+  }
+);
 
 it("interleaved adapters update only their bound runtime plan store", async () => {
   const controllers: ReadableStreamDefaultController<Uint8Array>[] = [];
