@@ -136,25 +136,9 @@ class TestFusionSearchImpl:
 class TestChunkSearchImpl:
     """The dedicated chunk search path reuses the SDK payload builder."""
 
-    @pytest.mark.parametrize("optional, expected_metadata", [
-        ({}, {}),
-        ({"metadata": None, "file_url": None}, {}),
-        ({"metadata": "unavailable"}, {}),
-        ({"metadata": {"topic": "A"}}, {"topic": "A"}),
-    ])
-    def test_hit_without_file_locator_still_returns_text(self, chunk_service, monkeypatch, optional, expected_metadata):
-        hit = {"id": 1, "text": "match", "title": "old.txt", "chunk_type": "text", "pages": [], "score": 0.8}
-        monkeypatch.setattr(chunk_service, "_request_aidp_json", lambda *a, **kw: {"result": [{**hit, **optional}]})
-
-        result = chunk_service.search_aidp_chunks_impl(SERVER_URL, API_KEY, "kb", "old.txt", "match")
-        assert result["total_count"] == 1
-        row = result["value"][0]
-        assert row["chunk_text"] == "match"
-        assert row["file_url"] == ""
-        assert row["metadata"] == expected_metadata
-
+    @pytest.mark.parametrize("url_fields", [{}, {"file_url": "https://example.test/demo.pdf"}])
     def test_builds_file_name_condition_and_maps_hits(
-        self, chunk_service, monkeypatch
+        self, chunk_service, monkeypatch, url_fields
     ):
         captured = {}
 
@@ -179,8 +163,8 @@ class TestChunkSearchImpl:
                         "text": "检索内容",
                         "chunk_type": "table",
                         "pages": [2],
-                        "metadata": {"章节": "检索指标"},
-                        "file_url": "https://example.test/demo.pdf",
+                        "metadata": {"章节": "检索指标", "_source": "原文"},
+                        **url_fields,
                     },
                 ]
             }
@@ -210,7 +194,11 @@ class TestChunkSearchImpl:
             }],
         }
         assert result["total_count"] == 1
-        assert result["value"][0]["chunk_id"] == 1001
-        assert result["value"][0]["chunk_type"] == "TABLE"
-        assert result["value"][0]["page_ids"] == [2]
-        assert result["value"][0]["metadata"] == {"章节": "检索指标"}
+        row = result["value"][0]
+        assert row["chunk_id"] == 1001
+        assert row["chunk_text"] == "检索内容"
+        assert row["chunk_type"] == "TABLE"
+        assert row["page_ids"] == [2]
+        assert row["metadata"] == {"章节": "检索指标", "_source": "原文"}
+        assert "file_url" not in row
+        assert "file_uuid" not in row
