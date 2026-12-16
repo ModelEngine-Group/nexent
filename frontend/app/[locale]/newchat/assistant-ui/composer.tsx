@@ -402,7 +402,10 @@ export const Composer: FC<ComposerProps> = ({
         historySend && onSendSubmitting
           ? () => {
               if (runtime.threads.getState().mainThreadId !== threadId) return;
-              stopWatchingHistorySend = thread.unstable_on("runEnd", clearPendingHistorySend);
+              stopWatchingHistorySend = thread.unstable_on(
+                "runEnd",
+                clearPendingHistorySend
+              );
               setPendingHistorySend(historySend);
               onSendSubmitting();
             }
@@ -897,7 +900,9 @@ export const Composer: FC<ComposerProps> = ({
         {onChatModeChange &&
           !creationMode &&
           !configurationLayout &&
-          !hidePlan && <PlanView className="-mx-4" />}
+          !hidePlan && (
+            <PlanView className="-mx-3 first:-mt-2 sm:-mx-4 sm:first:-mt-3" />
+          )}
         {configurationLayout && (
           <div className="flex px-4 pt-4">
             <span className="inline-flex items-center gap-1 rounded-full bg-[#669fff]/[0.15] px-2 text-xs leading-[22px] text-[#477bd5]">
