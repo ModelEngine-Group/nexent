@@ -138,6 +138,8 @@ async def test_native_prompt_and_retry_configuration(monkeypatch, saved_profile)
     monkeypatch.setattr(adapter, "_bind_text_executor", bind_executor)
     monkeypatch.setattr(jiuwen, "AgentResources", lambda **kwargs: SimpleNamespace(
         _prepare_file_workspace=lambda query: query,
+        _run_sandbox_session=lambda info: None,
+        _bind_sandbox_skill_scripts=Mock(),
     ))
     factory = Mock()
     retry_factory = Mock()

@@ -31,7 +31,13 @@ vi.mock("@/lib/session", () => ({
 
 afterEach(() => vi.unstubAllGlobals());
 
-function ChatComposer({ conversationId }: { conversationId?: number }) {
+function ChatComposer({
+  conversationId,
+  onSendSubmitting,
+}: {
+  conversationId?: number;
+  onSendSubmitting?: () => void;
+}) {
   const runtime = useLocalRuntime(remoteChatModelAdapter);
   useEffect(() => {
     runtime.thread.composer.setRunConfig({
@@ -41,7 +47,12 @@ function ChatComposer({ conversationId }: { conversationId?: number }) {
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <TooltipProvider>
-        <Composer models={[]} chatMode="execution" showModelSelector={false} />
+        <Composer
+          models={[]}
+          chatMode="execution"
+          showModelSelector={false}
+          onSendSubmitting={onSendSubmitting}
+        />
       </TooltipProvider>
     </AssistantRuntimeProvider>
   );
@@ -83,22 +94,18 @@ it.each([
       defaultNS: "common",
       resources: { zh: { common: zh }, en: { common: en } },
     });
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          code: "120104",
-          message: "Conversation limit",
-          details: { resource, limit: 1, current_count: 1 },
-        }),
-        { status: 429 }
-      )
-    );
+    const response = Promise.withResolvers<Response>();
+    const fetchMock = vi.fn().mockReturnValue(response.promise);
+    const onSendSubmitting = conversationId ? vi.fn() : undefined;
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();
     render(
       <I18nextProvider i18n={i18n} defaultNS="common">
         <QueryClientProvider client={new QueryClient()}>
-          <ChatComposer conversationId={conversationId} />
+          <ChatComposer
+            conversationId={conversationId}
+            onSendSubmitting={onSendSubmitting}
+          />
         </QueryClientProvider>
       </I18nextProvider>
     );
@@ -107,7 +114,28 @@ it.each([
     await user.type(input, "Keep my question");
     await user.click(screen.getByRole("button", { name: sendLabel }));
 
+    const sending = i18n.t("chat.composer.sending");
+    try {
+      if (onSendSubmitting) {
+        expect(await screen.findByText(sending)).toHaveAttribute("role", "status");
+        expect(onSendSubmitting).toHaveBeenCalledOnce();
+      } else {
+        expect(screen.queryByText(sending)).not.toBeInTheDocument();
+      }
+    } finally {
+      response.resolve(
+        new Response(
+          JSON.stringify({
+            code: "120104",
+            message: "Conversation limit",
+            details: { resource, limit: 1, current_count: 1 },
+          }),
+          { status: 429 }
+        )
+      );
+    }
     expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+    expect(screen.queryByText(sending)).not.toBeInTheDocument();
     expect(input).toHaveValue("Keep my question");
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining("/api/agent/run"),

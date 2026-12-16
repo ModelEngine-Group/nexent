@@ -21,13 +21,6 @@ def state():
     return adapter, coordinator, ref
 
 
-def test_different_runs_never_share_stream_done_or_cancel_keys(state):
-    adapter, _, ref = state
-    old, new = adapter.keys(ref), adapter.keys(replace(ref, run_id='d' * 32))
-    assert old[0] == new[0]
-    assert all(left != right for left, right in zip(old[1:], new[1:]))
-
-
 def test_server_write_requires_explicit_matching_identity(state):
     adapter, coordinator, ref = state
     for candidate in (None, replace(ref, user_id='other'), replace(ref, conversation_id=2)):

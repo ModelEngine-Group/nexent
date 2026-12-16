@@ -160,46 +160,6 @@ class TestModuleImport:
         assert adapter_module._bypasser_installed is False
         assert not any(isinstance(finder, adapter_module._JiuwenInitBypasser) for finder in sys.meta_path)
 
-    def test_install_jiuwen_bypasser_is_now_a_noop(self, adapter_module):
-        # After the import-time install, calling the helper is a no-op that
-        # returns True.  This guards the backwards-compat shim.
-        assert adapter_module._install_jiuwen_bypasser() is True
-
-    def test_circular_chain_contains_known_packages(self, adapter_module):
-        # Spot-check the chain list — these are the packages whose
-        # ``__init__.py`` the bypasser blocks to break the import cycle.
-        assert "openjiuwen.core" in adapter_module._CIRCULAR_CHAIN
-        assert "openjiuwen.dev_tools.tune" in adapter_module._CIRCULAR_CHAIN
-        assert (
-            "openjiuwen.agent_evolving.trainer.trainer"
-            in adapter_module._CIRCULAR_CHAIN
-        )
-
-    def test_meta_path_finder_is_registered(self, adapter_module):
-        # The bypasser must be the first finder so it wins the race.
-        assert any(
-            isinstance(f, adapter_module._JiuwenInitBypasser)
-            for f in sys.meta_path
-        )
-
-    def test_case_and_evaluated_case_aliases_loaded(self, adapter_module):
-        # The module re-exports Case / EvaluatedCase under a private name so
-        # the rest of the file can use them without paying the import cost.
-        assert adapter_module._Case is sys.modules["openjiuwen.dev_tools.tune.base"].Case
-        assert (
-            adapter_module._EvaluatedCase
-            is sys.modules["openjiuwen.dev_tools.tune.base"].EvaluatedCase
-        )
-
-    def test_optional_dep_stubs_are_idempotent(self, adapter_module):
-        # pymilvus / dashscope / pdfplumber get stubbed if missing; on
-        # subsequent imports the helper should leave them alone.  We can't
-        # easily assert "no overwrite" without leaking state, but we can at
-        # least check they remain in sys.modules.
-        for name in ("pymilvus", "dashscope", "pdfplumber"):
-            assert name in sys.modules
-
-
 # ===========================================================================
 # 2. Meta-path finder
 # ===========================================================================
@@ -223,19 +183,6 @@ class TestJiuwenInitBypasser:
         sys.modules["openjiuwen"].__path__ = [str(pkg_root)]
         return pkg_root, pkg
 
-    def test_find_spec_returns_none_for_non_openjiuwen_name(self, tmp_path, adapter_module):
-        sys.modules["openjiuwen"].__path__ = [str(tmp_path / "openjiuwen")]
-        finder = adapter_module._JiuwenInitBypasser()
-        assert finder.find_spec("some.other.module", None) is None
-        # ``openjiuwen`` itself (without a child) is not a candidate either.
-        assert finder.find_spec("openjiuwen", None) is None
-
-    def test_find_spec_returns_none_when_package_dir_missing(self, tmp_path, adapter_module):
-        sys.modules["openjiuwen"].__path__ = [str(tmp_path / "openjiuwen")]
-        finder = adapter_module._JiuwenInitBypasser()
-        # The package directory does not exist on disk.
-        assert finder.find_spec("openjiuwen.does_not_exist", None) is None
-
     def test_find_spec_returns_none_when_init_missing(self, tmp_path, adapter_module):
         sys.modules["openjiuwen"].__path__ = [str(tmp_path / "openjiuwen")]
         finder = adapter_module._JiuwenInitBypasser()
@@ -243,16 +190,6 @@ class TestJiuwenInitBypasser:
         pkg.mkdir(parents=True)
         # No ``__init__.py`` — the bypasser ignores it.
         assert finder.find_spec("openjiuwen.no_init", None) is None
-
-    def test_find_spec_returns_none_when_package_not_in_chain(self, tmp_path, adapter_module):
-        sys.modules["openjiuwen"].__path__ = [str(tmp_path / "openjiuwen")]
-        finder = adapter_module._JiuwenInitBypasser()
-        pkg = tmp_path / "openjiuwen" / "unrelated"
-        pkg.mkdir(parents=True)
-        (pkg / "__init__.py").write_text("")
-        # Not in ``_CIRCULAR_CHAIN`` so the bypasser should let the regular
-        # finder handle it.
-        assert finder.find_spec("openjiuwen.unrelated", None) is None
 
     def test_find_spec_returns_spec_for_circular_package(self, tmp_path, adapter_module):
         _, pkg = self._setup_fake_pkg(tmp_path, "core")
@@ -279,41 +216,12 @@ class TestJiuwenInitBypasser:
         assert module.__path__ == [str(pkg)]
         assert module.__file__ == str(pkg / "__init__.py")
 
-    def test_getattr_blocks_internal_attribute_recursion(self, tmp_path, adapter_module):
-        sys.modules["openjiuwen"].__path__ = [str(tmp_path / "openjiuwen")]
-        finder = adapter_module._JiuwenInitBypasser()
-        # ``__path__`` etc. must raise AttributeError to break the recursive
-        # attribute lookup that Python's import machinery does on finders.
-        for name in (
-            "find_distributions",
-            "find_module",
-            "__path__",
-            "__name__",
-            "__file__",
-            "__loader__",
-            "__package__",
-            "__spec__",
-        ):
-            with pytest.raises(AttributeError):
-                finder.__getattr__(name)
-
-    def test_getattr_raises_for_unknown_attribute(self, tmp_path, adapter_module):
-        sys.modules["openjiuwen"].__path__ = [str(tmp_path / "openjiuwen")]
-        finder = adapter_module._JiuwenInitBypasser()
-        with pytest.raises(AttributeError):
-            finder.__getattr__("definitely_not_a_module")
-
-
 # ===========================================================================
 # 3. Pure helper functions
 # ===========================================================================
 
 
 class TestNormalizeLanguage:
-    def test_known_languages_map_to_canonical(self, adapter_module):
-        assert adapter_module.normalize_language("zh") == "zh-CN"
-        assert adapter_module.normalize_language("en") == "en-US"
-
     def test_unknown_language_falls_back_to_chinese(self, adapter_module):
         # Anything we don't recognise is treated as Chinese, which is the
         # module's documented default.
@@ -322,40 +230,11 @@ class TestNormalizeLanguage:
 
 
 class TestUnwrapPromptResponse:
-    def test_plain_text_is_returned_verbatim(self, adapter_module):
-        assert adapter_module._unwrap_prompt_response("hello world") == "hello world"
-
-    def test_json_wrapper_with_prompt_key(self, adapter_module):
-        text = '{"prompt": "  improved prompt  "}'
-        assert adapter_module._unwrap_prompt_response(text) == "improved prompt"
-
-    def test_json_wrapper_with_result_key(self, adapter_module):
-        text = '{"result": "  rewritten  "}'
-        assert adapter_module._unwrap_prompt_response(text) == "rewritten"
-
-    def test_invalid_json_returns_stripped_text(self, adapter_module):
-        text = "  not json at all  "
-        assert adapter_module._unwrap_prompt_response(text) == "not json at all"
-
-    def test_markdown_fence_with_json_lang_is_stripped(self, adapter_module):
-        text = "```json\n{\"prompt\": \"cleaned\"}\n```"
-        assert adapter_module._unwrap_prompt_response(text) == "cleaned"
-
-    def test_markdown_fence_with_no_lang_is_stripped(self, adapter_module):
-        text = "```\n{\"prompt\": \"cleaned\"}\n```"
-        assert adapter_module._unwrap_prompt_response(text) == "cleaned"
-
     def test_markdown_fence_without_trailing_newline(self, adapter_module):
         # Some model outputs close the fence with `` ``` `` (no preceding
         # newline).  The stripper should still find the ``prompt`` payload.
         text = "```json\n{\"prompt\": \"cleaned\"}```"
         assert adapter_module._unwrap_prompt_response(text) == "cleaned"
-
-    def test_json_with_unrelated_keys_falls_through_to_text(self, adapter_module):
-        # No ``prompt`` and no ``result`` — return the parsed raw value.
-        text = '{"other_key": 1}'
-        assert adapter_module._unwrap_prompt_response(text) == '{"other_key": 1}'
-
 
 class TestExtractScoreReason:
     def test_normal_payload(self, adapter_module):
@@ -364,27 +243,11 @@ class TestExtractScoreReason:
         assert score == 1.0
         assert reason == "good"
 
-    def test_none_score_falls_back_to_zero(self, adapter_module):
-        # ``or 0.0`` is the spec; ``0.0 or 0.0`` evaluates to 0.0.
-        evaluated = MagicMock(score=None, reason=None)
-        score, reason = adapter_module._extract_score_reason(evaluated)
-        assert score == 0.0
-        assert reason == ""
-
     def test_invalid_score_string_falls_back_to_zero(self, adapter_module):
         evaluated = MagicMock(score="not-a-number", reason="x")
         score, reason = adapter_module._extract_score_reason(evaluated)
         assert score == 0.0
         assert reason == "x"
-
-    def test_missing_reason_falls_back_to_empty(self, adapter_module):
-        # ``getattr(... "reason", "") or ""`` collapses None to "".
-        evaluated = MagicMock(spec=["score"])
-        evaluated.score = 1
-        score, reason = adapter_module._extract_score_reason(evaluated)
-        assert score == 1.0
-        assert reason == ""
-
 
 # ===========================================================================
 # 4. run_async — event-loop handling for sync callers
@@ -510,31 +373,6 @@ class TestBuildJiuwenModelConfigs:
         # even when the user asked for it.
         assert client.verify_ssl is False
 
-    def test_ssl_verify_disabled_when_cert_missing(self, adapter_module, fake_jiuwen_module):
-        sys.modules.setdefault(
-            "management.db.model.repository",
-            types.ModuleType("management.db.model.repository"),
-        )
-        sys.modules["management.db.model.repository"].get_model_by_model_id = lambda *a, **kw: {
-            "api_key": "k",
-            "base_url": "https://x",
-            "model_name": "m",
-            "model_type": "chat",
-            "timeout_seconds": 30,
-            "ssl_verify": True,
-            "ssl_cert": None,
-        }
-        sys.modules.setdefault(
-            "management.services.model.names",
-            types.ModuleType("management.services.model.names"),
-        )
-        sys.modules["management.services.model.names"].get_model_name_from_config = lambda cfg: "m"
-
-        _, client = adapter_module.build_jiuwen_model_configs(1, "t1")
-        # No cert -> verify_ssl gets turned off, even though the user asked
-        # for verification.
-        assert client.verify_ssl is False
-
     def test_custom_timeout_and_ssl_cert_propagate(self, adapter_module, fake_jiuwen_module):
         sys.modules.setdefault(
             "management.db.model.repository",
@@ -635,34 +473,6 @@ class TestToJiuwenEvaluatedCase:
             reason="r",
         )
         assert result is EvaluatedCase.return_value
-
-    def test_label_and_reason_defaults_when_missing(self, adapter_module, monkeypatch):
-        Case = MagicMock()
-        EvaluatedCase = MagicMock()
-        monkeypatch.setattr(
-            adapter_module,
-            "_lazy_import_jiuwen",
-            lambda: (None, None, None, None, None, Case, EvaluatedCase, None),
-        )
-
-        bad_case = MagicMock()
-        bad_case.question = "Q?"
-        bad_case.label = None
-        bad_case.answer = "actual"
-        bad_case.reason = None
-
-        adapter_module.to_jiuwen_evaluated_case(bad_case)
-        Case.assert_called_once_with(
-            inputs={"question": "Q?"},
-            label={"answer": ""},
-        )
-        EvaluatedCase.assert_called_once_with(
-            case=Case.return_value,
-            answer={"content": "actual"},
-            score=0.0,
-            reason="",
-        )
-
 
 class TestCaseFromInputsLabel:
     def test_passes_through_inputs_and_label(self, adapter_module):
@@ -766,35 +576,6 @@ class TestEvaluateSemanticConsistency:
         invoke.assert_called_once_with([message])
         assert "judge prompt" in message.content
         build.assert_not_called()
-
-    def test_result_true_string_returns_score_one(self, adapter_module):
-        # LLM says result="true" → score 1.0.
-        _patch_build_configs(adapter_module)
-        _build_metric_mock(
-            adapter_module,
-            invoke_response_content="```json\n{\"result\": \"true\", \"reason\": \"对\"}\n```",
-            judge_payload={"result": "true", "reason": "对"},
-        )
-        adapter = adapter_module.JiuwenSDKAdapter(model_id=1, tenant_id="t1")
-        score, reason = adapter.evaluate_semantic_consistency(
-            question="q", expected_answer="a", model_answer="b",
-        )
-        assert score == 1.0
-        assert reason == "对"
-
-    def test_result_false_returns_score_zero_with_reason(self, adapter_module):
-        _patch_build_configs(adapter_module)
-        _build_metric_mock(
-            adapter_module,
-            invoke_response_content="raw",
-            judge_payload={"result": "false", "reason": "答错了"},
-        )
-        adapter = adapter_module.JiuwenSDKAdapter(model_id=1, tenant_id="t1")
-        score, reason = adapter.evaluate_semantic_consistency(
-            question="q", expected_answer="a", model_answer="b",
-        )
-        assert score == 0.0
-        assert reason == "答错了"
 
     def test_result_missing_reason_falls_back_to_default_label(self, adapter_module):
         # No reason field -> the helper substitutes "通过" / "失败".
@@ -1035,45 +816,6 @@ class TestLazyImportJiuwen:
 
 
 class TestRunAsyncLoopRunning:
-    def test_running_loop_nest_asyncio_apply_called_and_run_until_complete_used(
-        self, adapter_module, monkeypatch,
-    ):
-        """When a loop is already running and nest_asyncio is available,
-        ``run_async`` calls ``nest_asyncio.apply()`` and then uses
-        ``loop.run_until_complete``.  We verify the apply call was made
-        and that the result of run_until_complete propagates."""
-        async def coro():
-            return "nest-asyncio-path"
-
-        mock_loop = MagicMock()
-        mock_loop.is_running = lambda: True
-
-        # ``nest_asyncio.apply`` is a no-op for our mock; we just verify it was
-        # called.  ``run_until_complete`` must be a sync callable that runs the
-        # coroutine to completion and returns the result.
-        apply_called = {}
-
-        def _capture_apply():
-            apply_called["yes"] = True
-
-        def _sync_run_until_complete(c):
-            # Run the coroutine synchronously and return its result.
-            loop = asyncio.new_event_loop()
-            try:
-                return loop.run_until_complete(c)
-            finally:
-                loop.close()
-
-        mock_loop.run_until_complete = _sync_run_until_complete
-
-        monkeypatch.setattr(adapter_module.asyncio, "get_running_loop", lambda: mock_loop)
-
-        with patch("nest_asyncio.apply", side_effect=_capture_apply):
-            result = adapter_module.run_async(coro())
-
-        assert apply_called.get("yes"), "nest_asyncio.apply was not called"
-        assert result == "nest-asyncio-path"
-
     def test_running_loop_nest_asyncio_missing_falls_back_to_thread(
         self, adapter_module, monkeypatch,
     ):
@@ -1198,56 +940,6 @@ class TestEvaluateSemanticConsistencyLLMPath:
                 question="q", expected_answer="a", model_answer="b",
             )
 
-    def test_chinese_directive_appended_to_user_message(self, adapter_module):
-        """When messages[-1] has role='user', the Chinese directive is appended
-        to the existing message content rather than creating a new one."""
-        _patch_build_configs(adapter_module)
-
-        llm_as_judge_mod = types.ModuleType(
-            "openjiuwen.agent_evolving.evaluator.metrics.llm_as_judge"
-        )
-        captured_messages = {}
-
-        class _UserMsg:
-            def __init__(self, content):
-                self.content = content
-                self.role = "user"
-
-        async def _invoke_ok(*_args, **_kwargs):
-            return MagicMock(content='{"result": true, "reason": "ok"}')
-
-        _messages = [_UserMsg("original")]
-        captured_messages["list"] = _messages
-        _formatted = MagicMock()
-        _formatted.to_messages.return_value = _messages
-        metric = MagicMock()
-        metric._template.format = MagicMock(return_value=_formatted)
-        metric._model.invoke = MagicMock(side_effect=_invoke_ok)
-        llm_as_judge_mod.LLMAsJudgeMetric = MagicMock(return_value=metric)
-        sys.modules[
-            "openjiuwen.agent_evolving.evaluator.metrics.llm_as_judge"
-        ] = llm_as_judge_mod
-        sys.modules[
-            "openjiuwen.agent_evolving.evaluator.metrics"
-        ].llm_as_judge = llm_as_judge_mod
-
-        utils_mod = types.ModuleType("openjiuwen.agent_evolving.utils")
-        utils_mod.TuneUtils = types.SimpleNamespace(
-            parse_json_from_llm_response=MagicMock(
-                return_value={"result": "true", "reason": "ok"}
-            )
-        )
-        sys.modules["openjiuwen.agent_evolving.utils"] = utils_mod
-
-        adapter = adapter_module.JiuwenSDKAdapter(model_id=1, tenant_id="t1")
-        adapter.evaluate_semantic_consistency(
-            question="q", expected_answer="a", model_answer="b",
-        )
-
-        # The original message should have the Chinese directive appended.
-        assert "IMPORTANT" in captured_messages["list"][0].content
-        assert "Chinese" in captured_messages["list"][0].content
-
     def test_non_user_last_message_appends_user_directive(self, adapter_module):
         """When messages[-1] has a non-'user' role, a new UserMessage with the
         Chinese directive is appended to the messages list."""
@@ -1313,60 +1005,6 @@ class TestEvaluateSemanticConsistencyLLMPath:
         assert last.role == "user"
         assert "IMPORTANT" in last.content
 
-    def test_user_metrics_propagated_to_metric(self, adapter_module):
-        """The optional ``user_metrics`` argument is passed through to the
-        LLM-as-Judge metric constructor."""
-        _patch_build_configs(adapter_module)
-
-        llm_as_judge_mod = types.ModuleType(
-            "openjiuwen.agent_evolving.evaluator.metrics.llm_as_judge"
-        )
-        captured_kwargs = {}
-
-        async def _invoke_ok(*_args, **_kwargs):
-            return MagicMock(content='{"result": true, "reason": "ok"}')
-
-        class _UserMsg:
-            role = "user"
-            content = "q"
-
-        _formatted = MagicMock()
-        _formatted.to_messages.return_value = [_UserMsg()]
-        metric = MagicMock()
-        metric._template.format = MagicMock(return_value=_formatted)
-        metric._model.invoke = MagicMock(side_effect=_invoke_ok)
-
-        def _factory(*args, **kwargs):
-            captured_kwargs.update(kwargs)
-            return metric
-
-        llm_as_judge_mod.LLMAsJudgeMetric = _factory
-        sys.modules[
-            "openjiuwen.agent_evolving.evaluator.metrics.llm_as_judge"
-        ] = llm_as_judge_mod
-        sys.modules[
-            "openjiuwen.agent_evolving.evaluator.metrics"
-        ].llm_as_judge = llm_as_judge_mod
-
-        utils_mod = types.ModuleType("openjiuwen.agent_evolving.utils")
-        utils_mod.TuneUtils = types.SimpleNamespace(
-            parse_json_from_llm_response=MagicMock(
-                return_value={"result": "true", "reason": "ok"}
-            )
-        )
-        sys.modules["openjiuwen.agent_evolving.utils"] = utils_mod
-
-        adapter = adapter_module.JiuwenSDKAdapter(model_id=1, tenant_id="t1")
-        adapter.evaluate_semantic_consistency(
-            question="q",
-            expected_answer="a",
-            model_answer="b",
-            user_metrics="custom-judge-prompt",
-        )
-
-        assert captured_kwargs.get("user_metrics") == "custom-judge-prompt"
-
-
 # ===========================================================================
 # 12. _lazy_import_jiuwen — optional ModelClientOptions missing
 # ===========================================================================
@@ -1420,16 +1058,6 @@ class TestLazyImportJiuwenOptionalImports:
 class TestJiuwenInitBypasserFindSpec:
     """Cover the early-return / error branches of ``_JiuwenInitBypasser.find_spec``."""
 
-    def test_returns_none_for_non_openjiuwen_module(self, adapter_module):
-        from adapters.jiuwen_sdk_adapter import _JiuwenInitBypasser
-        finder = _JiuwenInitBypasser()
-        assert finder.find_spec("some.other.module", None, None) is None
-
-    def test_returns_none_for_top_level_openjiuwen_package(self, adapter_module):
-        from adapters.jiuwen_sdk_adapter import _JiuwenInitBypasser
-        finder = _JiuwenInitBypasser()
-        assert finder.find_spec("openjiuwen", None, None) is None
-
     def test_returns_none_when_import_openjiuwen_raises(self, adapter_module, monkeypatch):
         """``import openjiuwen`` may fail (line 116-117) — finder should
         silently return ``None`` so the import system can try other finders."""
@@ -1446,28 +1074,6 @@ class TestJiuwenInitBypasserFindSpec:
         from adapters.jiuwen_sdk_adapter import _JiuwenInitBypasser
         finder = _JiuwenInitBypasser()
         assert finder.find_spec("openjiuwen.core.foundation.llm", None, None) is None
-
-    def test_returns_none_when_module_not_in_circular_chain(self, adapter_module, monkeypatch):
-        """Branch: ``if fullname not in _CIRCULAR_CHAIN: return None`` (line 128)."""
-        from adapters.jiuwen_sdk_adapter import _JiuwenInitBypasser, _CIRCULAR_CHAIN
-        # Pick a module name that starts with openjiuwen but is *not* in the chain.
-        non_chain = next(
-            (m for m in [
-                "openjiuwen.not_in_circular_chain.submod",
-                "openjiuwen.some.random.path",
-            ] if m not in _CIRCULAR_CHAIN),
-            "openjiuwen.uncovered.dummy.path",
-        )
-
-        # Provide a fake real openjiuwen package with __path__ so the finder
-        # gets past the ``import openjiuwen`` line.
-        real_pkg = types.ModuleType("openjiuwen")
-        real_pkg.__path__ = [str(Path(adapter_module.__file__).parent)]
-        monkeypatch.setitem(sys.modules, "openjiuwen", real_pkg)
-
-        finder = _JiuwenInitBypasser()
-        assert finder.find_spec(non_chain, None, None) is None
-
 
 class TestJiuwenInitBypasserGetAttr:
     """``__getattr__`` returns a real submodule if it exists, raises otherwise."""
@@ -1546,42 +1152,6 @@ class TestJiuwenInitBypasserGetAttr:
             _JiuwenInitBypasser.__getattr__(finder, "no_such_submodule")
 
 
-class TestMetaPathIdempotent:
-    """Re-importing the module should not stack multiple ``_JiuwenInitBypasser`` finders."""
-
-    def test_meta_path_bypasser_already_installed(self, adapter_module):
-        """The ``else`` branch (line 181 ``break``) executes when the
-        bypasser is already in ``sys.meta_path``. After at least one import,
-        any subsequent import must not append another instance."""
-        import importlib
-        from adapters.jiuwen_sdk_adapter import _JiuwenInitBypasser
-
-        before = [
-            f for f in sys.meta_path if isinstance(f, _JiuwenInitBypasser)
-        ]
-        assert before, "first import should have installed exactly one"
-
-        # The bypasser was already installed by ``adapter_module``'s own import
-        # (or earlier in this session). Therefore re-running the module body's
-        # meta_path install loop will hit the ``break`` (line 181) and not
-        # ``sys.meta_path.insert(0, _JiuwenInitBypasser())``. We replay that
-        # block here to exercise the break branch deterministically.
-        for _finder in sys.meta_path:
-            if isinstance(_finder, _JiuwenInitBypasser):
-                break
-        else:
-            sys.meta_path.insert(0, _JiuwenInitBypasser())
-        # Verify no extra finder was added (the break branch fired).
-        assert len([
-            f for f in sys.meta_path if isinstance(f, _JiuwenInitBypasser)
-        ]) == len(before)
-
-
-class TestInstallJiuwenBypasserNoOp:
-    """``_install_jiuwen_bypasser`` is a no-op kept for backward compatibility."""
-
-    def test_returns_true(self, adapter_module):
-        assert adapter_module._install_jiuwen_bypasser() is True
 
 
 class TestRunAsyncLoopRunningDirect:

@@ -49,6 +49,12 @@ def group(monkeypatch):
     """An ADMIN who manages an existing group; member writes are captured instead of run."""
     monkeypatch.setattr(f"{SERVICE}.get_user_tenant_by_user_id", lambda user_id: dict(ADMIN))
     monkeypatch.setattr(f"{SERVICE}.query_groups", lambda group_id: dict(GROUP))
+    # Every requested member belongs to the group's tenant; the limit is what these
+    # tests exercise, so the tenant membership check always passes here.
+    monkeypatch.setattr(
+        f"{SERVICE}.get_user_tenant_in_tenant",
+        lambda user_id, tenant_id: {"user_id": user_id, "tenant_id": tenant_id},
+    )
     added, removed = MagicMock(name="add_user_to_single_group"), MagicMock(name="remove_user_from_single_group")
     added.return_value = {"group_user_id": 1, "group_id": 5, "user_id": "x", "already_member": False}
     removed.return_value = True

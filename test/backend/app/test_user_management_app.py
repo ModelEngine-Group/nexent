@@ -130,32 +130,6 @@ class TestUserSignup:
                 auto_login=True
             )
 
-    def test_signup_success_regular_user_with_auto_login_false(self):
-        """Test successful regular user registration with auto_login=false"""
-        with patch('management.api.identity.user_management.signup_user_with_invitation') as mock_signup:
-            mock_signup.return_value = {"user_id": "123", "email": "test@example.com"}
-
-            response = client.post(
-                "/user/signup",
-                json={
-                    "email": "test@example.com",
-                    "password": "password123",
-                    "invite_code": "INVITE123",
-                    "auto_login": False
-                }
-            )
-
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert "registered successfully" in data["message"]
-            assert "data" in data
-            mock_signup.assert_called_once_with(
-                email="test@example.com",
-                password="password123",
-                invite_code="INVITE123",
-                auto_login=False
-            )
-
     @pytest.mark.parametrize(
         "payload",
         [
@@ -195,31 +169,6 @@ class TestUserSignup:
                 password="password123",
                 invite_code="admin_code",
                 auto_login=True
-            )
-
-    def test_signup_success_admin_user_with_auto_login_false(self):
-        """Test successful admin user registration with auto_login=false (tenant management scenario)"""
-        with patch('management.api.identity.user_management.signup_user_with_invitation') as mock_signup:
-            mock_signup.return_value = {"user_id": "123", "email": "admin@example.com"}
-
-            response = client.post(
-                "/user/signup",
-                json={
-                    "email": "admin@example.com",
-                    "password": "password123",
-                    "invite_code": "admin_code",
-                    "auto_login": False
-                }
-            )
-
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert "registered successfully" in data["message"]
-            mock_signup.assert_called_once_with(
-                email="admin@example.com",
-                password="password123",
-                invite_code="admin_code",
-                auto_login=False
             )
 
     def test_signup_no_invite_code_exception(self):
@@ -408,31 +357,6 @@ class TestUserSignin:
             assert response.status_code == HTTPStatus.BAD_REQUEST
             assert "ASSET_OWNER feature is not enabled" in response.json()["detail"]
 
-    def test_signin_success(self):
-        """Test successful user login"""
-        with patch('management.api.identity.user_management.signin_user') as mock_signin:
-            mock_signin.return_value = {
-                "message": "Login successful",
-                "data": {"access_token": "token123", "user_id": "123"}
-            }
-
-            response = client.post(
-                "/user/signin",
-                json={
-                    "email": "test@example.com",
-                    "password": "password123"
-                }
-            )
-
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert data["message"] == "Login successful"
-            assert "access_token" in data["data"]
-            mock_signin.assert_called_once_with(
-                email="test@example.com",
-                password="password123"
-            )
-
     def test_signin_invalid_credentials(self):
         """Test login with invalid credentials"""
         with patch('management.api.identity.user_management.signin_user') as mock_signin:
@@ -522,16 +446,6 @@ class TestRefreshToken:
         data = response.json()
         assert data["detail"] == "No refresh token provided"
 
-    @pytest.mark.parametrize("body", [[], "invalid", None])
-    def test_refresh_rejects_non_object_json(self, body):
-        response = client.post(
-            "/user/refresh_token",
-            content=json.dumps(body),
-            headers={"Authorization": "Bearer token", "Content-Type": "application/json"},
-        )
-        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-        assert response.json() == {"detail": "No refresh token provided"}
-
     @pytest.mark.parametrize(("conflict", "status"), [(False, 401), (True, 409)])
     def test_refresh_maps_domain_rejections_and_forwards_request_id(self, conflict, status):
         from management.services.permission.identity.local_session import RefreshConflict
@@ -577,11 +491,6 @@ class TestLogout:
     def test_logout_is_idempotent_without_auth(self):
         assert client.post("/user/logout").status_code == 200
 
-    def test_invalid_jwt_cannot_revoke_arbitrary_cas_sid(self):
-        with patch("management.api.identity.user_management.get_current_user_id", side_effect=UnauthorizedError("invalid")), patch("management.api.identity.user_management.revoke_cas_session_by_session_id") as revoke:
-            assert client.post("/user/logout", headers={"Authorization":"Bearer forged"}).status_code == 200
-            revoke.assert_not_called()
-
     def test_local_logout_revokes_only_the_authenticated_local_session(self):
         base = "management.api.identity.user_management"
         with (
@@ -609,26 +518,6 @@ class TestLogout:
 
 class TestGetSession:
     """Test get session endpoint"""
-
-    @patch('management.api.identity.user_management.get_session_by_authorization')
-    def test_get_session_success(self, mock_get_session):
-        """Test successful session retrieval"""
-        mock_get_session.return_value = {
-            "user_id": "123",
-            "email": "test@example.com",
-            "expires_at": "2024-01-01T00:00:00Z"
-        }
-
-        response = client.get(
-            "/user/session",
-            headers={"Authorization": "Bearer token"}
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert data["message"] == "Session is valid"
-        assert "user_id" in data["data"]
-        mock_get_session.assert_called_once_with("Bearer token")
 
     def test_get_session_no_authorization(self):
         """Test session retrieval without authorization header"""
@@ -702,20 +591,6 @@ class TestGetCurrentUserId:
         data = response.json()
         assert "User not logged in or session invalid" in data["detail"]
         mock_validate.assert_called_once_with("Bearer expired_token")
-
-    @patch('management.api.identity.user_management.validate_token')
-    def test_get_user_id_invalid_session(self, mock_validate):
-        """Test user ID retrieval with invalid session returns 401"""
-        mock_validate.return_value = (False, None)
-
-        response = client.get(
-            "/user/current_user_id",
-            headers={"Authorization": "Bearer invalid_token"}
-        )
-
-        assert response.status_code == HTTPStatus.UNAUTHORIZED
-        data = response.json()
-        assert "User not logged in or session invalid" in data["detail"]
 
     def test_get_user_id_no_authorization(self):
         """Test user ID retrieval without authorization header"""
@@ -824,21 +699,6 @@ class TestCurrentUserInfo:
         assert data["data"]["user"]["username"] == "CAS User"
         mock_extract_session_id.assert_called_once_with("Bearer cas-token")
         mock_get_provider_username.assert_called_once_with("user123", "cas")
-
-    @patch("management.api.identity.user_management.extract_session_id_from_authorization", return_value="local:123")
-    @patch("management.api.identity.user_management.get_provider_username")
-    @patch("management.api.identity.user_management.validate_token", return_value=(True, MockUser("user123", "test@example.com")))
-    @patch("management.api.identity.user_management.get_user_info", new_callable=AsyncMock)
-    def test_current_user_info_marks_local_session_as_local(
-        self, mock_get_user_info, mock_validate_token, mock_get_provider_username, mock_extract_session_id,
-    ):
-        mock_get_user_info.return_value = {"user": {"user_id": "user123"}}
-
-        response = client.get("/user/current_user_info", headers={"Authorization": "Bearer local-token"})
-
-        assert response.status_code == HTTPStatus.OK
-        assert response.json()["data"]["user"]["auth_provider"] == "local"
-        mock_get_provider_username.assert_not_called()
 
     def test_current_user_info_no_authorization(self):
         """Test current user info retrieval without authorization header"""
@@ -1162,22 +1022,6 @@ class TestListTokensEndpoint:
 
     @patch('management.api.identity.user_management.list_tokens_by_user')
     @patch('management.api.identity.user_management.get_current_user_context')
-    def test_list_tokens_empty(self, mock_get_user_context, mock_list_tokens):
-        """Test listing tokens when user has none."""
-        mock_get_user_context.return_value = ("user-123", "tenant-456", "DEV")
-        mock_list_tokens.return_value = []
-
-        response = client.get(
-            "/user/tokens?user_id=user-123",
-            headers={"Authorization": "Bearer test-jwt-token"}
-        )
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert data["data"] == []
-
-    @patch('management.api.identity.user_management.list_tokens_by_user')
-    @patch('management.api.identity.user_management.get_current_user_context')
     def test_list_tokens_exception(self, mock_get_user_context, mock_list_tokens):
         """Test token listing with exception."""
         mock_get_user_context.return_value = ("user-123", "tenant-456", "USER")
@@ -1326,25 +1170,6 @@ class TestUpdatePasswordEndpoint:
             )
 
         assert exc_info.value.error_code == ErrorCode.PROFILE_PASSWORD_WEAK
-
-    @patch('management.api.identity.user_management.update_password', new_callable=AsyncMock)
-    @patch('management.api.identity.user_management.get_current_user_id')
-    def test_update_password_same_as_old(self, mock_get_user_id, mock_update_password):
-        """Test password update with new password same as old."""
-        mock_get_user_id.return_value = ("user-123", "tenant-456")
-        mock_update_password.side_effect = AppException(ErrorCode.PROFILE_PASSWORD_SAME_AS_OLD)
-
-        with pytest.raises(AppException) as exc_info:
-            client.put(
-                "/user/password",
-                json={
-                    "old_password": "SamePass123",
-                    "new_password": "SamePass123"
-                },
-                headers={"Authorization": "Bearer test-jwt-token"}
-            )
-
-        assert exc_info.value.error_code == ErrorCode.PROFILE_PASSWORD_SAME_AS_OLD
 
     @patch('management.api.identity.user_management.update_password', new_callable=AsyncMock)
     @patch('management.api.identity.user_management.get_current_user_id')

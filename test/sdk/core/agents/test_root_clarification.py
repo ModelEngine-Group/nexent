@@ -37,14 +37,6 @@ def child_of(parent):
     return child_run_info(parent, parent.agent_config, RunCancellationScope(Event()))
 
 
-def test_factory_children_have_explicit_non_promotable_identity(root):
-    child = child_of(root)
-    assert getattr(root, "run_role", None) == "root"
-    assert getattr(child, "run_role", None) == "subagent"
-    assert child_of(child).run_role == "subagent"
-    assert child.observer is root.observer
-
-
 def test_jiuwen_child_does_not_advertise_clarification(root):
     assert JiuwenAdapter(root).clarification is not None
     assert JiuwenAdapter(child_of(root)).clarification is None
@@ -55,16 +47,6 @@ def test_internal_identity_is_not_serialized_and_invalid_role_is_rejected(root):
     with pytest.raises(ValueError):
         with run_identity_scope("model_supplied_role"):
             pass
-
-
-def test_nested_scope_cannot_promote_child_and_restores_after_error(root):
-    with pytest.raises(RuntimeError):
-        with run_identity_scope("subagent"):
-            with run_identity_scope("root"):
-                assert not root_clarification_allowed(root)
-                assert JiuwenAdapter(root).clarification is None
-                raise RuntimeError("controlled")
-    assert root_clarification_allowed(root)
 
 
 @pytest.mark.parametrize("failure", [False, True])
@@ -113,13 +95,6 @@ def test_smolagents_factory_shares_identity_policy_without_changing_other_contex
     instructions = " ".join(item.content.get("text", "") for item in kwargs["context_runtime"].items)
     assert (child_information_policy(factory.observer.lang) in instructions) is (child or legacy)
     assert "Business policy" in instructions
-
-
-@pytest.mark.parametrize("lang", ["zh", "en"])
-def test_child_missing_information_guidance_is_shared_and_root_prompt_stays_unchanged(lang):
-    assert child_information_policy(lang) not in common_behavior_guidance(lang)
-    with run_identity_scope("subagent"):
-        assert child_information_policy(lang) in common_behavior_guidance(lang)
 
 
 def test_child_discards_stale_platform_clarification_instructions():

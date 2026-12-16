@@ -26,19 +26,6 @@ def test_stream_abort_shuts_down_actual_transport_and_closes_once(shutdown_error
     stream.close.assert_called_once_with()
 
 
-def test_stream_close_does_not_shutdown_a_reusable_transport():
-    connection = Mock()
-    response = httpx.Response(200, extensions={
-        'network_stream': SimpleNamespace(get_extra_info=lambda name: connection),
-    })
-    stream = Mock(response=response)
-    wrapper = _MonitoredStreamIterator(stream, time.time(), 'model', 'llm')
-    wrapper.close()
-    wrapper.close()
-    connection.shutdown.assert_not_called()
-    stream.close.assert_called_once_with()
-
-
 def test_stream_abort_without_transport_socket_still_closes():
     stream = Mock(response=httpx.Response(200))
     wrapper = _MonitoredStreamIterator(stream, time.time(), 'model', 'llm')

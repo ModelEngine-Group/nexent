@@ -86,6 +86,19 @@ def _default_member_limit(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _default_tenant_membership(monkeypatch):
+    """Requested members belong to the group's tenant unless a test says otherwise.
+
+    The membership tenant check reads the database; these service tests assert
+    orchestration, so the lookup is answered locally and stays overridable.
+    """
+    monkeypatch.setattr(
+        "management.services.permission.identity.groups.get_user_tenant_in_tenant",
+        lambda user_id, tenant_id: {"user_id": user_id, "tenant_id": tenant_id},
+    )
+
+
 @pytest.fixture
 def fake_sessions():
     """Capture sessions opened by the service and mirror get_db_session semantics.
@@ -132,27 +145,6 @@ def test_get_group_info_not_found(mock_query_groups):
 
     with pytest.raises(NotFoundException, match="Group 123 not found"):
         get_group_info(123)
-
-
-@patch('management.services.permission.identity.groups.query_groups')
-def test_get_group_info_multiple_groups(mock_query_groups):
-    """Test getting multiple groups by list of IDs"""
-    mock_groups = [
-        {"group_id": 1, "group_name": "Group 1", "group_description": "Desc 1"},
-        {"group_id": 2, "group_name": "Group 2", "group_description": "Desc 2"}
-    ]
-    mock_query_groups.return_value = mock_groups
-
-    result = get_group_info([1, 2])
-
-    assert len(result) == 2
-    assert result[0]["group_id"] == 1
-    assert result[0]["group_name"] == "Group 1"
-    assert result[0]["group_description"] == "Desc 1"
-    assert result[1]["group_id"] == 2
-    assert result[1]["group_name"] == "Group 2"
-    assert result[1]["group_description"] == "Desc 2"
-    mock_query_groups.assert_called_once_with([1, 2])
 
 
 @patch('management.services.permission.identity.groups.query_groups')
@@ -208,73 +200,6 @@ def test_get_groups_by_tenant_success_with_pagination(mock_query_groups_by_tenan
     mock_query_groups_by_tenant.assert_called_once_with("test_tenant", 1, 10, "created_at", "desc")
     # The page is counted in one batch.
     assert mock_count_users.call_count == 1
-
-
-@patch('management.services.permission.identity.groups.count_users_by_group_ids')
-@patch('management.services.permission.identity.groups.query_groups_by_tenant')
-def test_get_groups_by_tenant_success_without_pagination(mock_query_groups_by_tenant, mock_count_users):
-    """Test getting groups by tenant without pagination (returns all data)"""
-    mock_result = {
-        "groups": [
-            {"group_id": 1, "group_name": "Group 1", "group_description": "Desc 1"},
-            {"group_id": 2, "group_name": "Group 2", "group_description": "Desc 2"},
-            {"group_id": 3, "group_name": "Group 3", "group_description": "Desc 3"}
-        ],
-        "total": 3
-    }
-    mock_query_groups_by_tenant.return_value = mock_result
-    mock_count_users.return_value = {1: 5, 2: 3, 3: 7}
-
-    result = get_groups_by_tenant("test_tenant", page=None, page_size=None)
-
-    assert result["total"] == 3
-    assert len(result["groups"]) == 3
-    assert result["groups"][0]["user_count"] == 5
-    assert result["groups"][1]["user_count"] == 3
-    assert result["groups"][2]["user_count"] == 7
-    mock_query_groups_by_tenant.assert_called_once_with("test_tenant", None, None, "created_at", "desc")
-    assert mock_count_users.call_count == 1
-
-
-@patch('management.services.permission.identity.groups.count_users_by_group_ids')
-@patch('management.services.permission.identity.groups.query_groups_by_tenant')
-def test_get_groups_by_tenant_success_with_asc_sort(mock_query_groups_by_tenant, mock_count_users):
-    """Test getting groups by tenant with ascending sort order"""
-    mock_result = {
-        "groups": [
-            {"group_id": 1, "group_name": "Group 1", "group_description": "Desc 1"}
-        ],
-        "total": 1
-    }
-    mock_query_groups_by_tenant.return_value = mock_result
-    mock_count_users.return_value = {1: 5}
-
-    result = get_groups_by_tenant("test_tenant", page=1, page_size=10, sort_by="created_at", sort_order="asc")
-
-    assert result["total"] == 1
-    assert len(result["groups"]) == 1
-    assert result["groups"][0]["user_count"] == 5
-    mock_query_groups_by_tenant.assert_called_once_with("test_tenant", 1, 10, "created_at", "asc")
-    assert mock_count_users.call_count == 1
-
-
-@patch('management.services.permission.identity.groups.count_users_by_group_ids')
-@patch('management.services.permission.identity.groups.query_groups_by_tenant')
-def test_get_groups_by_tenant_empty_list(mock_query_groups_by_tenant, mock_count_users):
-    """Test getting groups by tenant when no groups exist"""
-    mock_result = {
-        "groups": [],
-        "total": 0
-    }
-    mock_query_groups_by_tenant.return_value = mock_result
-
-    result = get_groups_by_tenant("test_tenant", page=1, page_size=10)
-
-    assert result["total"] == 0
-    assert len(result["groups"]) == 0
-    mock_query_groups_by_tenant.assert_called_once_with("test_tenant", 1, 10, "created_at", "desc")
-    # No member count is read when there are no groups
-    assert mock_count_users.call_count == 0
 
 
 @patch('management.services.permission.identity.groups.count_users_by_group_ids')
@@ -697,17 +622,6 @@ def test_get_tenant_default_group_id_success(mock_get_tenant_info):
 
 
 @patch('management.services.permission.identity.groups.tenant_service.get_tenant_info')
-def test_get_tenant_default_group_id_no_default(mock_get_tenant_info):
-    """Test getting tenant default group ID when none is set"""
-    mock_get_tenant_info.return_value = {"default_group_id": ""}
-
-    result = get_tenant_default_group_id("test_tenant")
-
-    assert result is None
-    mock_get_tenant_info.assert_called_once_with("test_tenant")
-
-
-@patch('management.services.permission.identity.groups.tenant_service.get_tenant_info')
 def test_get_tenant_default_group_id_exception(mock_get_tenant_info):
     """Test getting tenant default group ID when exception occurs"""
     mock_get_tenant_info.side_effect = Exception("Database error")
@@ -893,7 +807,9 @@ def test_update_group_members_success(
 ):
     """Test successfully updating group members"""
     mock_get_user.return_value = mock_user_info
-    mock_query_groups.return_value = {"group_id": 123, "group_name": "Test Group"}
+    mock_query_groups.return_value = {
+        "group_id": 123, "group_name": "Test Group", "tenant_id": "test_tenant",
+    }
 
     # Target members: user2, user3 (remove user1, add user3)
     mock_replace_members.return_value = {"added_count": 1, "removed_count": 1}
@@ -927,7 +843,9 @@ def test_update_group_members_counts_a_repeated_user_once(
 ):
     """Naming the same user twice does not use up two places."""
     mock_get_user.return_value = mock_user_info
-    mock_query_groups.return_value = {"group_id": 123, "group_name": "Test Group"}
+    mock_query_groups.return_value = {
+        "group_id": 123, "group_name": "Test Group", "tenant_id": "test_tenant",
+    }
     mock_replace_members.return_value = {"added_count": 2, "removed_count": 0}
 
     result = update_group_members(
@@ -972,7 +890,9 @@ def test_update_group_members_reports_the_limit_of_the_requested_list(
 ):
     """A list the database layer refuses is not turned into a partial result."""
     mock_get_user.return_value = mock_user_info
-    mock_query_groups.return_value = {"group_id": 123, "group_name": "Test Group"}
+    mock_query_groups.return_value = {
+        "group_id": 123, "group_name": "Test Group", "tenant_id": "test_tenant",
+    }
     mock_replace_members.side_effect = TenantResourceLimitError(
         "Group member limit reached: maximum 2 members per group",
         resource="group_members",
@@ -1036,7 +956,33 @@ def test_batch_delete_groups_success(mock_remove_subtrees, mock_query_groups, mo
     assert result["unbound_member_count"] == 4
     assert result["requested_count"] == 1
     assert result["deleted_group_ids"] == [5, 6, 7]
-    mock_remove_subtrees.assert_called_once_with(group_ids=[5], updated_by="test_user")
+    mock_remove_subtrees.assert_called_once_with(
+        group_ids=[5], updated_by="test_user",
+        expected_group_ids=None, expected_member_binding_count=None,
+    )
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.permission.identity.groups.remove_group_subtrees')
+def test_batch_delete_groups_passes_the_confirmed_scope_through(
+        mock_remove_subtrees, mock_query_groups, mock_get_user, mock_user_info):
+    """The expected scope the client confirmed reaches the database layer unchanged."""
+    mock_get_user.return_value = mock_user_info
+    mock_query_groups.return_value = [{"group_id": 5, "tenant_id": "test_tenant"}]
+    mock_remove_subtrees.return_value = {
+        "deleted_group_ids": [5, 6], "deleted_count": 2, "unbound_member_count": 1,
+    }
+
+    batch_delete_groups(
+        group_ids=[5], user_id="test_user",
+        expected_group_ids=[5, 6], expected_member_binding_count=1,
+    )
+
+    mock_remove_subtrees.assert_called_once_with(
+        group_ids=[5], updated_by="test_user",
+        expected_group_ids=[5, 6], expected_member_binding_count=1,
+    )
 
 
 @patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')

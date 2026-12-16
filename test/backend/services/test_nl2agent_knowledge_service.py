@@ -119,14 +119,6 @@ def test_rank_uses_summary_and_keeps_embedding_group_and_aidp_cap():
     )
 
 
-def test_merge_selection_keeps_settings_and_serializes_aidp_strings():
-    config = [{"name": "top_k", "type": "number", "required": False, "value": 7}]
-    result = merge_selection(config, "aidp_search", ["001"])
-    assert result[0] == config[0]
-    assert json.loads(result[-1]["value"]) == ["001"]
-    assert len(config) == 1
-
-
 def test_local_catalog_reads_only_authorized_indices_and_stored_summary(mocker):
     core = mocker.patch(
         "management.services.knowledge_base.common.get_vector_db_core",

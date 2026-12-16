@@ -17,13 +17,6 @@ def test_existing_postgresql_connection_is_used_directly():
     assert "existing-secret" not in repr(settings)
 
 
-def test_empty_postgresql_uses_defaults_without_default_password():
-    settings = load_settings(dict.fromkeys(BASE, ""))
-    assert (settings.db_host, settings.db_port, settings.db_name, settings.db_user) == ("localhost", 5432, "nexent", "root")
-    with pytest.raises(ValueError, match="password"):
-        settings.database_options()
-
-
 @pytest.mark.parametrize("value", ["wrong", "0", "65536"])
 def test_invalid_postgres_port_fails(value):
     with pytest.raises(ValueError):

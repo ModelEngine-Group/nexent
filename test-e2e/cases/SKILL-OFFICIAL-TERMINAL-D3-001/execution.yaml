@@ -1,0 +1,15 @@
+schema_version: '1.0'
+case_id: SKILL-OFFICIAL-TERMINAL-D3-001
+timeout_seconds: 300
+implementations:
+- framework: pytest
+  file: test_runtime.py
+  selector: test_
+acceptance_bindings:
+  AC-TERMINAL-SSH: [test_official_terminal_uses_selected_ssh_configuration]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The loopback protocol fixtures, case-owned PostgreSQL schema, Redis state, model service and Runtime workers are owned and closed by the case.

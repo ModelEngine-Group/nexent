@@ -61,6 +61,23 @@ def detect_instruction_language(instruction: str) -> str:
     return LANGUAGE["ZH"] if re.search(r"[\u3400-\u9fff]", instruction) else LANGUAGE["EN"]
 
 
+def render_automation_execution_query(instruction: str) -> str:
+    """Frame a saved instruction for this execution of an existing task."""
+    if detect_instruction_language(instruction) == LANGUAGE["ZH"]:
+        guidance = (
+            "当前正在执行一个已创建的定时任务。请立即完成下方指令要求的动作。"
+            "不要创建、修改或重新安排定时任务，也不要调用任务创建工具。"
+            "如果指令要求提醒用户，请直接给出本次提醒内容。历史对话仅供参考。"
+        )
+        return f"{guidance}\n\n任务指令：\n{instruction}"
+    guidance = (
+        "This task is already scheduled and is now executing. Perform the action in the instruction below now. "
+        "Do not create, update, or reschedule a task or call a task creation tool. "
+        "If the instruction asks for a reminder, deliver the reminder now. Use earlier conversation only as context."
+    )
+    return f"{guidance}\n\nTask instruction:\n{instruction}"
+
+
 PROPOSAL_CONFIRMATION_QUESTIONS = {
     "zh": "定时任务草稿已生成。请核对任务和执行时间。要创建这个定时任务吗？可以回复「好」「可以」，或点击「创建任务」。",
     "en": "The scheduled-task draft is ready. Review the task and schedule. Create this task? Reply “yes” or use the Create task button.",

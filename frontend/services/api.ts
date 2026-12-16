@@ -141,6 +141,18 @@ export const API_ENDPOINTS = {
     rename: `${API_BASE_URL}/conversation/rename`,
     branch: `${API_BASE_URL}/conversation/branch`,
     detail: (id: number) => `${API_BASE_URL}/conversation/${id}`,
+    historyPage: (id: number, turnLimit: number, cursor?: string, newerCursor?: string) => {
+      const query = new URLSearchParams({ turn_limit: String(turnLimit) });
+      if (cursor) query.set("cursor", cursor);
+      if (newerCursor) query.set("newer_cursor", newerCursor);
+      return `${API_BASE_URL}/conversation/${id}?${query.toString()}`;
+    },
+    historyWindow: (id: number, messageId: number) =>
+      `${API_BASE_URL}/conversation/${id}?around_message_id=${messageId}`,
+    questions: (id: number, cursor?: string) =>
+      `${API_BASE_URL}/conversation/${id}/questions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+    questionPreview: (id: number, messageId: number) =>
+      `${API_BASE_URL}/conversation/${id}/questions/${messageId}/preview`,
     target: (id: number) => `${API_BASE_URL}/conversation/${id}/target`,
     knowledgeScope: (id: number) =>
       `${API_BASE_URL}/conversation/${id}/knowledge-scope`,
@@ -238,6 +250,8 @@ export const API_ENDPOINTS = {
     run: (taskId: number) => `${API_BASE_URL}/agent/automations/${taskId}/run`,
     runs: (taskId: number) =>
       `${API_BASE_URL}/agent/automations/${taskId}/runs`,
+    runResult: (runId: number) =>
+      `${API_BASE_URL}/agent/automations/runs/${runId}/result`,
     cancelRun: (runId: number) =>
       `${API_BASE_URL}/agent/automations/runs/${runId}/cancel`,
     deleteRun: (runId: number) =>
@@ -254,6 +268,7 @@ export const API_ENDPOINTS = {
     list: `${API_BASE_URL}/tool/list`,
     update: `${API_BASE_URL}/tool/update`,
     search: `${API_BASE_URL}/tool/search`,
+    knowledgeOptions: `${API_BASE_URL}/tool/knowledge-options`,
     updateTool: `${API_BASE_URL}/tool/scan_tool`,
     validate: `${API_BASE_URL}/tool/validate`,
     loadConfig: (toolId: number) =>
@@ -717,6 +732,7 @@ export const API_ENDPOINTS = {
       const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
       return `${API_BASE_URL}/skills/${skillName}/files/${encodedPath}`;
     },
+    instance: `${API_BASE_URL}/skills/instance`,
     instanceList: `${API_BASE_URL}/skills/instance/list`,
     instanceUpdate: `${API_BASE_URL}/skills/instance/update`,
     scan: `${API_BASE_URL}/skills/scan_skill`,
@@ -977,6 +993,7 @@ export const API_ENDPOINTS = {
     delete: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
     move: (groupId: number) => `${API_BASE_URL}/groups/${groupId}/parent`,
     batchDelete: `${API_BASE_URL}/groups/batch/delete`,
+    deleteImpact: `${API_BASE_URL}/groups/delete-impact`,
     batchMove: `${API_BASE_URL}/groups/batch/parent`,
     batchAddMembers: `${API_BASE_URL}/groups/members/batch`,
     // Group members

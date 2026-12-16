@@ -58,9 +58,12 @@ MAX_KNOWLEDGE_FILE_SIZE_BYTES = MAX_KNOWLEDGE_FILE_SIZE_MB * 1024 * 1024
 UPLOAD_FOLDER = os.getenv('UPLOAD_FOLDER', 'uploads')
 PROJECT_CONFIG_DIR = Path(os.getenv('PROJECT_CONFIG_DIR') or Path(UPLOAD_FOLDER) / 'project-config')
 FILE_UPLOAD_SIZE_LIMIT = os.getenv('FILE_UPLOAD_SIZE_LIMIT', '10')
+# Only an explicit "true" (case-insensitive) turns file previews into downloads.
+DISABLE_FILE_PREVIEW = os.getenv('DISABLE_FILE_PREVIEW', 'false').strip().lower() == 'true'
 AGENT_WORKSPACE_ROOT = os.getenv('AGENT_WORKSPACE_ROOT', '/mnt/nexent/workdir')
 NEXENT_SANDBOX_PROVIDER = os.getenv('NEXENT_SANDBOX_PROVIDER', 'docker').strip().lower()
 NEXENT_SANDBOX_ENABLED = os.getenv('NEXENT_SANDBOX_ENABLED', 'true').strip().lower() == 'true'
+NEXENT_SANDBOX_REQUIRE_REMOTE_ISOLATION = os.getenv('NEXENT_SANDBOX_REQUIRE_REMOTE_ISOLATION', 'false').strip().lower() != 'false'
 NEXENT_SANDBOX_WORKSPACE_MODE = os.getenv('NEXENT_SANDBOX_WORKSPACE_MODE', 'legacy')
 NEXENT_SANDBOX_CONTAINER_WORKSPACE_ROOT = os.getenv('NEXENT_SANDBOX_CONTAINER_WORKSPACE_ROOT', '')
 NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE = os.getenv('NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE', '')

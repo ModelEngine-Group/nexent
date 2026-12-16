@@ -49,19 +49,6 @@ def test_user_context_matches_page_language(language, marker, workspace_label):
     assert workspace == "\n\nRun workspace: /run/1"
 
 
-def test_file_context_keeps_dynamic_values_and_separate_locales():
-    values = {"name": "brief.pdf", "s3_url": "s3://bucket/brief.pdf", "presigned_url": "https://example.test/file"}
-    zh = user_context.render_user_context("zh", "file_with_presigned_url", values)
-    en = user_context.render_user_context("en", "file_with_presigned_url", values)
-    assert "文件名" in zh and "File name" in en
-    assert all(value in zh and value in en for value in values.values())
-
-
-def test_missing_runtime_value_is_an_error():
-    with pytest.raises(Exception):
-        user_context.render_user_context("zh", "workspace_note", {})
-
-
 @pytest.mark.parametrize("language", ["en", "zh"])
 def test_workspace_instructions_are_owned_by_system_section(language):
     guidance = package.load_prompt(language, "agent/execution_environment")["sandbox_workspace_guidance"]

@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from sqlalchemy import TIMESTAMP, Column, Integer, Sequence, String, text
+from sqlalchemy import BigInteger, TIMESTAMP, Column, Index, Integer, Sequence, String, cast, func, literal_column, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 from infrastructure.rdb.base import SCHEMA, TableBase
@@ -106,7 +106,10 @@ class ConversationMessageUnit(TableBase):
     Holds the agent's output content in each message
     """
     __tablename__ = "conversation_message_unit_t"
-    __table_args__ = {"schema": SCHEMA}
+    __table_args__ = (
+        Index("idx_message_unit_message_id_unit_id", "message_id", "unit_id"),
+        {"schema": SCHEMA},
+    )
 
     unit_id = Column(Integer, Sequence("conversation_message_unit_t_unit_id_seq",
                      schema=SCHEMA), primary_key=True, nullable=False)
@@ -126,3 +129,23 @@ class ConversationMessageUnit(TableBase):
         String(36), doc="Unique ID of the originating tool invocation. Used to attribute side-channel units to the correct tool call when multiple calls run in parallel.")
     invocation_id = Column(
         String(36), doc="Identifies which sub-agent invocation produced this unit. Used by the frontend history adapter to route deep-thinking / reasoning chunks into the correct nested sub-agent card.")
+
+
+def conversation_history_turn_key():
+    """Group even user and odd assistant positions and preserve unpositioned legacy rows."""
+    return func.coalesce(
+        cast(ConversationMessage.message_index.op(">>")(literal_column("1")), BigInteger),
+        cast(literal_column("2147483648"), BigInteger) + ConversationMessage.message_id,
+    )
+
+
+Index(
+    "idx_conversation_message_history_turn", ConversationMessage.conversation_id,
+    conversation_history_turn_key(), postgresql_where=text("delete_flag = 'N'"),
+)
+
+Index(
+    "idx_conversation_message_question_turn", ConversationMessage.conversation_id,
+    conversation_history_turn_key().desc(), ConversationMessage.message_id,
+    postgresql_where=text("delete_flag = 'N' AND message_role = 'user'"),
+)

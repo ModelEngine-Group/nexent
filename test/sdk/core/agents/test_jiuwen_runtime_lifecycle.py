@@ -6,12 +6,11 @@ import asyncio
 from concurrent.futures import Future
 from contextlib import nullcontext
 from contextvars import ContextVar
-from threading import Event
+from threading import Event, Lock
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
 from nexent.core.concurrency import RunCancellationScope
 
@@ -22,6 +21,9 @@ def adapter():
     info = SimpleNamespace(_runtime_run_lifecycle=lifecycle)
     instance = JiuwenAdapter.__new__(JiuwenAdapter)
     instance.run_info = info
+    instance._closed = False
+    instance._sandbox_lock = Lock()
+    instance._sandbox_session = None
     instance.scope = RunCancellationScope(Event())
     instance.manager = Mock()
     instance._child_context = ContextVar("jiuwen_child_context", default=(None, None))
@@ -99,13 +101,17 @@ async def test_sync_tool_returning_awaitable_keeps_handler_ownership_until_await
     assert [call.args[0] for call in lifecycle.finish.call_args_list] == ["worker", "handler"]
 
 
-def test_jiuwen_explicit_local_fallback_clears_container_mapping(mocker):
-    from nexent.core.agents.sandbox.config import SandboxLevel
+def test_jiuwen_rejects_local_fallback_without_changing_workspace_mapping(mocker):
     from nexent.core.agents.sandbox import execution
+    from nexent.core.agents.sandbox.config import (
+        SandboxConfig,
+        SandboxLevel,
+        SandboxScope,
+    )
 
     instance, _ = adapter()
-    instance.run_info.sandbox_config = SimpleNamespace(
-        level=SandboxLevel.KUBERNETES, scope=SimpleNamespace(value="system"),
+    instance.run_info.sandbox_config = SandboxConfig(
+        level=SandboxLevel.KUBERNETES, scope=SandboxScope.SYSTEM, failure_policy="local",
     )
     tool = SimpleNamespace(workspace_mapping=object())
     instance.business_tools = {"upload_to_s3": tool}
@@ -114,9 +120,12 @@ def test_jiuwen_explicit_local_fallback_clears_container_mapping(mocker):
         agent=SimpleNamespace(python_executor=None),
     )
     local = SimpleNamespace(_nexent_backend="local")
-    mocker.patch.object(execution, "build_python_executor", return_value=local)
-    instance._bind_skill_sandbox()
-    assert instance.resources.workspace_mapping is None
-    assert tool.workspace_mapping is None
-    assert instance.resources.agent.python_executor is local
-    assert instance.resources._sandbox_executors == [local]
+    build = mocker.patch.object(execution, "build_python_executor", return_value=local)
+    release = mocker.patch.object(execution, "release_python_executor")
+    with pytest.raises(execution.SandboxBackendUnavailableError, match="configured isolated backend"):
+        instance._allocate_python_executor(instance.run_info.sandbox_config)
+    assert build.call_args.args[0].failure_policy == "error"
+    assert instance.resources.workspace_mapping is tool.workspace_mapping
+    assert instance.resources.agent.python_executor is None
+    assert not instance.resources._sandbox_executors
+    release.assert_called_once()

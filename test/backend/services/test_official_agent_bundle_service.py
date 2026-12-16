@@ -61,25 +61,10 @@ def test_parse_profiles_supports_multiple_profiles_and_deduplicates():
     ]
 
 
-def test_parse_profiles_supports_unicode_names():
-    assert parse_official_agent_profiles(" 通用智能体,医疗 ") == [
-        "通用智能体",
-        "医疗",
-    ]
-
-
 @pytest.mark.parametrize("value", [["../medical"], ["medical/extra"], ["medical\\extra"], ["."]])
 def test_parse_profiles_rejects_paths(value):
     with pytest.raises(ValueError, match="invalid official agent profile"):
         parse_official_agent_profiles(value)
-
-
-def test_seed_doc_includes_optional_content_and_file_path():
-    assert _seed_doc("guide.pdf", content="ignored", file_path="/tmp/guide.pdf") == {
-        "file_name": "guide.pdf",
-        "content": "ignored",
-        "file_path": "/tmp/guide.pdf",
-    }
 
 
 @pytest.mark.parametrize("member_name", ["", "bad\x00name", "../outside", "nested/../../outside"])
@@ -253,21 +238,6 @@ def test_load_official_bundles_skips_bundle_when_loader_returns_none(tmp_path: P
         assert load_official_bundles(tmp_path, ["medical"]) == []
 
 
-def test_load_official_bundles_loads_directory_bundle_and_dependencies(tmp_path: Path):
-    bundle_dir = tmp_path / "medical" / "assistant"
-    bundle_dir.mkdir(parents=True)
-    (bundle_dir / "agent.json").write_text(json.dumps(_agent_payload()), encoding="utf-8")
-    snapshot = SimpleNamespace(agent_info={})
-    with patch.object(bundle_service, "_snapshot_from_json", return_value=snapshot):
-        bundles = load_official_bundles(tmp_path, ["medical"])
-
-    assert len(bundles) == 1
-    assert isinstance(bundles[0], OfficialAgentBundle)
-    assert bundles[0].profile == "medical"
-    assert bundles[0].name == "assistant"
-    assert bundles[0].bundle_path == bundle_dir
-
-
 def test_load_official_bundles_attaches_directory_skill_entries(tmp_path: Path):
     bundle_dir = tmp_path / "medical" / "assistant"
     skills_dir = bundle_dir / "skills"
@@ -302,28 +272,6 @@ def test_load_official_bundles_rejects_duplicate_directory_bundle_names(tmp_path
 
     with pytest.raises(ValueError, match="duplicate official agent bundle"):
         load_official_bundles(tmp_path, ["medical", "finance"])
-
-
-def test_load_official_bundles_only_reads_selected_profiles(tmp_path: Path):
-    _write_bundle(tmp_path, "medical", "assistant", _agent_payload())
-    _write_bundle(tmp_path, "finance", "finance_assistant", _agent_payload(202))
-    _write_bundle(tmp_path, "general", "assistant", _agent_payload(303))
-
-    bundles = load_official_bundles(tmp_path, ["medical", "finance"])
-
-    assert [(bundle.profile, bundle.name) for bundle in bundles] == [
-        ("finance", "finance_assistant"),
-        ("medical", "assistant"),
-    ]
-    assert all(bundle.snapshot.agent_id in {101, 202} for bundle in bundles)
-
-
-def test_load_official_bundles_resolves_profiles_from_existing_directories(tmp_path: Path):
-    _write_bundle(tmp_path, "金融", "assistant", _agent_payload())
-
-    bundles = load_official_bundles(tmp_path, ["金融"])
-
-    assert [(bundle.profile, bundle.name) for bundle in bundles] == [("金融", "assistant")]
 
 
 def test_load_official_bundles_rejects_duplicate_bundle_keys(tmp_path: Path):

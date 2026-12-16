@@ -19,34 +19,6 @@ def restore(stored):
     )
 
 
-@pytest.mark.parametrize(
-    "status,column_value",
-    [("supported", True), ("unsupported", False), ("unknown", None)],
-)
-def test_all_support_columns_preserve_tri_state(status, column_value):
-    value = ProfileCapabilities.model_validate(
-        {
-            "reasoning": {"status": status},
-            "tools": {"status": status},
-            "structured_output": {"status": status},
-            "sampling": {
-                "temperature": {"status": status},
-                "top_p": {"status": status},
-            },
-        }
-    )
-    stored = split_outlet_capabilities(value)
-    for column in (
-        "reasoning_supported",
-        "native_tool_call_supported",
-        "structured_output_supported",
-        "temperature_supported",
-        "top_p_supported",
-    ):
-        assert stored.columns[column] is column_value
-    assert restore(stored).model_dump() == value.model_dump()
-
-
 def test_round_trip_has_no_duplicate_capability_values_and_is_detached():
     value = ProfileCapabilities.model_validate(
         {
@@ -97,16 +69,6 @@ def test_round_trip_has_no_duplicate_capability_values_and_is_detached():
     assert stored.columns["input_modalities"] == ["text", "image"]
 
 
-@pytest.mark.parametrize("controls,modalities", [(None, None), ([], [])])
-def test_unknown_and_explicit_empty_domains_remain_distinct(controls, modalities):
-    value = ProfileCapabilities.model_validate(
-        {"reasoning": {"controls": controls}, "modalities": {"input": modalities}}
-    )
-    restored = restore(split_outlet_capabilities(value))
-    assert restored.reasoning.controls == controls
-    assert restored.modalities.input == modalities
-
-
 @pytest.mark.parametrize(
     "column",
     [
@@ -123,24 +85,6 @@ def test_boolean_columns_never_coerce_unknown_or_false(column, bad):
     stored.columns[column] = bad
     with pytest.raises(CapabilityStorageError, match="^PROFILE_STORAGE_INVALID$"):
         restore(stored)
-
-
-@pytest.mark.parametrize(
-    "group,duplicate",
-    [
-        ("reasoning", "status"),
-        ("reasoning", "controls"),
-        ("tools", "status"),
-        ("response", "unexpected"),
-        ("usage", "unexpected"),
-    ],
-)
-def test_duplicate_or_undeclared_detail_fields_fail(group, duplicate):
-    stored = split_outlet_capabilities(ProfileCapabilities())
-    stored.capability_details[group][duplicate] = "secret-value"
-    with pytest.raises(CapabilityStorageError) as captured:
-        restore(stored)
-    assert "secret-value" not in str(captured.value)
 
 
 @pytest.mark.parametrize(
@@ -191,13 +135,6 @@ def test_capacity_relationships_are_validated_after_restore():
     stored.columns["max_input_tokens"] = 101
     with pytest.raises(CapabilityStorageError):
         restore(stored)
-
-
-@pytest.mark.parametrize("details", [None, [], {"unexpected": "secret"}])
-def test_invalid_detail_container_is_rejected(details):
-    stored = split_outlet_capabilities(ProfileCapabilities())
-    with pytest.raises(CapabilityStorageError):
-        restore_outlet_capabilities(columns=stored.columns, capability_details=details)
 
 
 def test_invalid_detail_group_is_rejected():

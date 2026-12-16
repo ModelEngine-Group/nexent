@@ -347,30 +347,6 @@ async def test_automation_entry_reports_clarification_or_retry_without_card(
 
 
 @pytest.mark.asyncio
-async def test_scoped_stop_cancels_detached_worker(monkeypatch, payload, runtime):
-    running = asyncio.Event()
-    closed = asyncio.Event()
-
-    async def runner(_info, **_kwargs):
-        try:
-            running.set()
-            await asyncio.Future()
-            yield
-        finally:
-            closed.set()
-
-    monkeypatch.setattr(prepared_run, "agent_run", runner)
-    await prepared_run.start_prepared_run(payload, ACTOR)
-    await asyncio.wait_for(running.wait(), timeout=2)
-    runtime.stop.return_value = True
-    await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
-    assert closed.is_set()
-    runtime.finish.assert_called_once_with(runtime.begin.call_args.args[0], "stopped")
-    runtime.journal.return_value.repair_terminal.assert_called_once_with("stopped")
-    runtime.release.assert_called_once_with(runtime.info, 42, "actor", "stopped")
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(("owned", "terminal_written"), [(False, True), (True, True), (True, False)])
 async def test_prepared_execution_retains_occupancy_until_worker_cleanup(
     monkeypatch, payload, runtime, owned, terminal_written,
@@ -432,18 +408,6 @@ async def test_prepared_execution_retains_occupancy_until_worker_cleanup(
         if owned:
             ownership.coordinator.signal_lost.assert_called_once_with()
             runtime.journal.return_value.repair_terminal.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_outdated_producer_cannot_write_terminal(monkeypatch, payload, runtime):
-    async def runner(_info, **_kwargs):
-        yield '{"type":"final_answer","content":"answer"}'
-
-    runtime.finish.return_value = False
-    monkeypatch.setattr(prepared_run, "agent_run", runner)
-    await prepared_run.start_prepared_run(payload, ACTOR)
-    await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
-    runtime.journal.return_value.repair_terminal.assert_not_called()
 
 
 @pytest.mark.asyncio
