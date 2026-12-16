@@ -44,6 +44,13 @@ def idata_tool(mock_observer: MessageObserver) -> IdataSearchTool:
         return tool
 
 
+def test_disjoint_scope_skips_idata_retrieval(idata_tool):
+    notice = json.loads(idata_tool.forward("query", index_names=["other"]))
+
+    assert "No requested knowledge bases are available" in notice
+    idata_tool._mock_http_client.post.assert_not_called()
+
+
 def _build_search_response(chunks=None, retrieval_data_count=1):
     """Helper function to build mock search response"""
     if chunks is None:

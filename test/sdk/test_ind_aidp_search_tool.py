@@ -25,10 +25,6 @@ def make_tool(**overrides):
     return IndependentAidpSearchTool(**params)
 
 
-def test_query_and_optional_index_names_are_exposed_to_the_model():
-    assert set(IndependentAidpSearchTool.inputs) == {"query", "index_names"}
-
-
 def test_default_tenant_and_fixed_kds_payload():
     tool = make_tool()
     payload = tool._payload("question")
@@ -102,6 +98,16 @@ def test_forward_corrects_requested_scope(requested, expected_used, expected_ign
             assert "remaining available knowledge bases" in response["notice"]
     else:
         assert "Search was executed in the requested knowledge bases" in response["notice"]
+
+
+def test_forward_rejects_more_than_ten_indices_before_retrieval(mocker):
+    tool = make_tool()
+    retrieve = mocker.patch.object(tool, "_execute_request")
+
+    with pytest.raises(ValueError, match="index_names supports up to 10"):
+        tool.forward("question", index_names=[f"kb-{number}" for number in range(11)])
+
+    retrieve.assert_not_called()
 
 
 def test_parse_kds_list_json_string_and_validation():

@@ -37,6 +37,13 @@ def dify_tool(mock_observer: MessageObserver) -> DifySearchTool:
         return tool
 
 
+def test_disjoint_scope_skips_dify_retrieval(dify_tool):
+    notice = json.loads(dify_tool.forward("query", index_names=["other"]))
+
+    assert "No requested knowledge bases are available" in notice
+    dify_tool._mock_http_client.post.assert_not_called()
+
+
 def _build_search_response(records: List[dict] = None, query: str = "test query"):
     if records is None:
         records = [

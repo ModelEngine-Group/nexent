@@ -19,11 +19,16 @@ change:
     decision: strengthen
     test_selectors:
       - test/sdk/core/tools/test_knowledge_search_contract.py
+      - test/sdk/core/tools/test_haotian_search_tool.py
       - test/backend/services/test_knowledge_tool_parameters.py
+      - test/backend/services/test_knowledge_tool_validation.py
+      - test/backend/services/test_official_skill_installation.py
       - frontend/tests/component/toolTestPanel.test.tsx
     behaviors:
       - Canonical and legacy arguments resolve once and conflicting arguments fail before provider I/O.
       - A single call can narrow scope without changing the configured scope of a subsequent or concurrent call.
       - Empty arrays default to the effective scope, while a disjoint explicit selection sends no retrieval request.
       - Catalog projection, tool testing and official skill declarations use the canonical fields.
-    reason: Parameter rules, error cases and projections are isolated in traditional tests. Formal Cases cover the runtime provider boundary and the editor journey.
+      - Tool validation checks accessible native indices before selecting an embedding model.
+      - Official skill refresh migrates saved scope fields and preserves credentials and new defaults.
+    reason: Traditional tests isolate payload, validation, persistence, projection and skill migration behavior. The existing formal Cases cover the runtime provider boundary and the editor journey.

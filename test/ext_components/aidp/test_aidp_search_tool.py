@@ -148,6 +148,13 @@ def aidp_tool(aidp_module, mock_observer):
     return tool
 
 
+def test_forward_rejects_more_than_ten_indices_before_retrieval(aidp_tool):
+    with pytest.raises(ValueError, match="index_names supports up to 10"):
+        aidp_tool.forward("question", index_names=[f"kb-{number}" for number in range(11)])
+
+    aidp_tool._mock_http_client.post.assert_not_called()
+
+
 def _build_aidp_response(records=None):
     if records is None:
         records = [

@@ -182,6 +182,52 @@ def test_official_refresh_restores_existing_files_if_commit_fails(
     create.assert_not_called()
 
 
+@pytest.mark.parametrize("trusted_bundle", [True, False], ids=["bundled", "legacy-replacement"])
+def test_refreshing_knowledge_skill_preserves_saved_scope_and_credentials(
+    official_install, skill_modules, mocker, tmp_path, trusted_bundle,
+):
+    service, transfer = skill_modules
+    _, find, create, update, _, extract, _ = official_install
+    name = "search-dify"
+    archive_path = tmp_path / f"{name}.zip"
+    config_member = f"{name}/config/config.yaml"
+    with ZipFile(archive_path, "w") as archive:
+        archive.writestr(
+            f"{name}/SKILL.md",
+            f"---\nname: {name}\ndescription: Search Dify\nallowed-tools: [dify_search]\n---\nNew guide.\n",
+        )
+        archive.writestr(f"{name}/config/schema.yaml", yaml.safe_dump({
+            "index_names": {"type": "array", "required": False},
+            "api_key": {"type": "string", "required": True},
+            "top_k": {"type": "integer", "required": False},
+        }))
+        archive.writestr(config_member, yaml.safe_dump({"index_names": [], "api_key": "", "top_k": 3}))
+    find.return_value = {
+        "name": name, "source": "official", "config_values": {
+            "dataset_ids": '["saved"]', "api_key": "saved-key", "obsolete_option": True,
+        },
+    }
+    mocker.patch.object(service.skill_db, "find_available_local_tool_ids", return_value=[7])
+
+    if trusted_bundle:
+        assert transfer.install_skills_from_zip_for_tenant([name], TENANT) == [name]
+        assert update.call_args.kwargs["from_bundle"] is True
+        assert (tmp_path / "installed" / name / "SKILL.md").is_file()
+    else:
+        extract.side_effect = None
+        service.SkillService(tenant_id=TENANT).update_skill_from_file(
+            name, archive_path.read_bytes(), "zip", tenant_id=TENANT,
+        )
+        assert yaml.safe_load(extract.call_args.kwargs["file_overrides"][config_member]) == {
+            "index_names": ["saved"], "api_key": "saved-key", "top_k": 3,
+        }
+
+    refreshed = update.call_args.args[1]
+    assert refreshed["config_values"] == {"index_names": ["saved"], "api_key": "saved-key", "top_k": 3}
+    assert {item["name"] for item in refreshed["config_schemas"]} == {"index_names", "api_key", "top_k"}
+    create.assert_not_called()
+
+
 def test_official_status_uses_canonical_name_and_validates_installable_declaration(
     official_install, skill_modules, mocker, tmp_path,
 ):
