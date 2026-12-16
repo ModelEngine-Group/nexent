@@ -2,11 +2,15 @@
 
 "use client";
 
+import { useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Alert, Button, Drawer, Table, Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { QuestionCircleOutlined } from "@ant-design/icons";
+import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
+import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
 import UploadFileIcon from "@/components/upload-center/UploadFileIcon";
 import type { AidpDocumentItem } from "@/ext_components/aidp/shared/types/management";
 import {
@@ -16,6 +20,7 @@ import {
 } from "./utils/aidpKnowledgeDetailUtils";
 import {
   buildTaskProgress,
+  isTaskRunning,
   formatTaskDuration,
   stageNameKey,
   type AidpTaskDetailStage,
@@ -23,7 +28,9 @@ import {
 import styles from "./AidpTaskProgress.module.css";
 
 interface Props {
-  task: AidpDocumentItem | null;
+  knowledgeBaseId: string;
+  task: AidpDocumentItem;
+  onFinished: () => void;
   graphEnabled: boolean;
   canEdit: boolean;
   retrying: boolean;
@@ -82,9 +89,11 @@ function activityText(
 }
 
 function ProgressBar({
+  running = false,
   value,
   label,
 }: {
+  running?: boolean;
   value: number | null;
   label: string;
 }) {
@@ -98,15 +107,19 @@ function ProgressBar({
       className={styles.track}
     >
       <span
-        className={value === null ? styles.indeterminate : undefined}
-        style={value === null ? undefined : { width: value + "%" }}
+        className={running && value === null ? styles.indeterminate : undefined}
+        style={
+          running && value === null ? undefined : { width: (value ?? 0) + "%" }
+        }
       />
     </div>
   );
 }
 
 export default function AidpTaskProgressDrawer({
-  task,
+  knowledgeBaseId,
+  task: initialTask,
+  onFinished,
   graphEnabled,
   canEdit,
   retrying,
@@ -114,9 +127,37 @@ export default function AidpTaskProgressDrawer({
   onRetry,
 }: Props) {
   const { t } = useTranslation();
-  if (!task) return null;
+  const scope = useAidpQueryScope();
+  const { file_uuid: uuid } = initialTask;
+  const { data, isError } = useQuery({
+    queryKey: [...scope.key, "upload-task-progress", knowledgeBaseId, uuid],
+    enabled: scope.enabled && !!uuid,
+    queryFn: ({ signal }) =>
+      aidpKnowledgeService.getUploadTaskProgress(knowledgeBaseId, uuid, signal),
+    refetchInterval: ({ state }) =>
+      isTaskRunning(state.data?.status ?? initialTask.status) ? 5_000 : false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    gcTime: 0,
+    retry: false,
+  });
+  // Progress omits the upload timestamp. Keep it from the History row.
+  const task = data
+    ? {
+        ...initialTask,
+        ...data,
+        created_at: initialTask.created_at ?? data.created_at,
+      }
+    : initialTask;
   const progress = buildTaskProgress(task, graphEnabled);
   const { meta, stages, percent } = progress;
+  const finished =
+    isTaskRunning(initialTask.status) &&
+    (meta.kind === "success" || meta.kind === "failed");
+  useEffect(() => {
+    if (finished) onFinished();
+  }, [finished, onFinished]);
+
   const done = stages.filter((stage) => stage.state === "success").length;
   const failure = parseAidpFailureReason(
     task.extraction_failure_reason || task.reason
@@ -149,7 +190,11 @@ export default function AidpTaskProgressDrawer({
       key: "progress",
       render: (_, stage) => (
         <div className={styles.progressLane} data-state={stage.state}>
-          <ProgressBar value={stage.percent} label={stageName(stage.name, t)} />
+          <ProgressBar
+            running={stage.state === "running"}
+            value={stage.percent}
+            label={stageName(stage.name, t)}
+          />
           <span>{stage.percent === null ? "—" : stage.percent + "%"}</span>
         </div>
       ),
@@ -179,6 +224,13 @@ export default function AidpTaskProgressDrawer({
       onClose={onClose}
       title={t("aidpKnowledge.taskDrawerTitle")}
     >
+      {isError && (
+        <Alert
+          type="warning"
+          showIcon
+          title={t("aidpKnowledge.taskProgressUnavailable")}
+        />
+      )}
       <div className={styles.file}>
         <UploadFileIcon />
         <div>

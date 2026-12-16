@@ -506,6 +506,15 @@ def test_history_separates_ingestion_and_graph_failure_counts(mock_aidp_server):
     assert len(body["value"]) == 1
     assert body["failed_record_count"] == 1
     assert body["graph_failed_record_count"] == 2
+    client = TestClient(server.app)
+    base = "/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/KnowledgeFiles"
+    headers = {"Authorization": "Bearer mock-aidp-key"}
+    assert client.get(f"{base}/2/Progress", headers=headers).json()["status"] == 5
+    assert client.get(f"{base}/missing/Progress", headers=headers).status_code == 404
+    retry = client.post(f"{base}/Retry", headers=headers, json={
+        "retry_file_info": [{"file_uuid": "2", "only_retry_graph": True}]
+    })
+    assert retry.json()["summary"]["success"] == 1
 
 
 def test_history_total_record_count_is_computed_before_status_filter(mock_aidp_server):

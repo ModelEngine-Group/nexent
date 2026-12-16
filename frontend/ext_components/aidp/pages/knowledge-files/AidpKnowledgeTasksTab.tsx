@@ -13,11 +13,13 @@ import {
   SearchOutlined,
 } from "@ant-design/icons";
 
-import type { AidpDocumentItem } from "@/ext_components/aidp/shared/types/management";
+import type {
+  AidpDocumentItem,
+  AidpDocumentOperationItem,
+} from "@/ext_components/aidp/shared/types/management";
 import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
 import { AIDP_UNKNOWN_VALUE } from "@/ext_components/aidp/shared/utils/aidpKnowledgeDisplay";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
-import { ApiError } from "@/services/api";
 import log from "@/lib/logger";
 import { useAidpUploadTasks } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpUploadTasks";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
@@ -25,13 +27,16 @@ import AidpResizableTitle from "@/ext_components/aidp/pages/knowledge-list/AidpR
 import {
   AIDP_DETAIL_PAGE_SIZE,
   TASK_COLUMN_MIN_WIDTHS,
-  TASK_STATUS_FILTERS,
   formatFailureTaskDateTime,
   formatFileSize,
   sumColumnWidths,
   withResizableHeaders,
 } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpKnowledgeDetailUtils";
-import { buildTaskProgress, taskStatusMeta } from "./utils/aidpTaskProgress";
+import {
+  buildTaskProgress,
+  taskStatusMeta,
+  TASK_STATUS_FILTERS,
+} from "./utils/aidpTaskProgress";
 import AidpTaskProgressDrawer from "./AidpTaskProgressDrawer";
 import styles from "./AidpTaskProgress.module.css";
 
@@ -58,7 +63,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
   pollingPaused,
 }) => {
   const { t, i18n } = useTranslation();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [taskKeyword, setTaskKeyword] = useState("");
   const [taskStatus, setTaskStatus] = useState<TaskFilter>(0);
   const [taskParams, setTaskParams] = useState({
@@ -88,8 +93,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
     taskPageSize,
     taskParams.keyword,
     taskStatus,
-    !pollingPaused,
-    detailTask?.file_uuid
+    !pollingPaused
   );
   const tasks = useMemo(() => tasksQuery.data?.value ?? [], [tasksQuery.data]);
   const taskTotal = tasksQuery.data?.total_count ?? tasks.length;
@@ -112,29 +116,14 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
       )
     : undefined;
 
-  // The detail follows the same ``file_uuid`` row that polling refreshes, so a
-  // running task's stage list updates without a second request. A snapshot is
-  // kept only for the case where the row moves off the current page.
-  const liveDetailTask = useMemo(() => {
-    if (!detailTask) return null;
-    if (!detailTask.file_uuid) return detailTask;
-    return (
-      tasks.find((row) => row.file_uuid === detailTask.file_uuid) ?? detailTask
-    );
-  }, [detailTask, tasks]);
   const selectedRetries = useMemo(() => {
-    const selected = new Set(selectedTaskKeys.map(String));
-    return tasks
-      .filter(
-        (task) =>
-          Boolean(task.file_uuid) &&
-          selected.has(task.file_uuid) &&
-          taskStatusMeta(task.status).kind === "failed"
-      )
-      .map((task) => ({
-        file_uuid: task.file_uuid,
-        only_retry_graph: taskStatusMeta(task.status).code === 5,
-      }));
+    const selected = new Set(selectedTaskKeys);
+    return tasks.filter(
+      (task) =>
+        task.file_uuid &&
+        selected.has(task.file_uuid) &&
+        taskStatusMeta(task.status).kind === "failed"
+    );
   }, [selectedTaskKeys, tasks]);
 
   useEffect(() => {
@@ -183,96 +172,87 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
     [refetchTasks]
   );
 
-  const buildRetryFailure = useCallback(
-    (
-      result: Awaited<ReturnType<typeof aidpKnowledgeService.retryUploadTasks>>
-    ) => {
-      const first = result.failed_list[0];
-      const reason =
-        (i18n.language.startsWith("zh")
-          ? first?.reason_zh || first?.reason_en
-          : first?.reason_en || first?.reason_zh) ||
-        first?.message ||
-        first?.reason ||
-        t("aidpKnowledge.retryTaskFailed");
-      const code = first?.error_code ?? first?.code;
-      return code ? new ApiError(code, reason) : new Error(reason);
-    },
-    [i18n.language, t]
-  );
+  const retryFailureMessage = (failure?: AidpDocumentOperationItem) =>
+    (i18n.language.startsWith("zh")
+      ? failure?.reason_zh || failure?.reason_en
+      : failure?.reason_en || failure?.reason_zh) ||
+    failure?.message ||
+    failure?.reason ||
+    t("aidpKnowledge.retryTaskFailed");
 
-  const handleRetry = useCallback(
-    async (task: AidpDocumentItem) => {
-      if (!task.file_uuid) return;
-      setRetryingFileUuid(task.file_uuid);
-      const onlyRetryGraph = taskStatusMeta(task.status).code === 5;
-      try {
-        const result = await aidpKnowledgeService.retryUploadTasks(
+  const handleRetry = async (single?: AidpDocumentItem) => {
+    const files = single ? [single] : selectedRetries;
+    if (!canEdit || !files.length) return;
+    if (single) setRetryingFileUuid(single.file_uuid);
+    else setBatchRetrying(true);
+    try {
+      const { summary, failed_list } =
+        await aidpKnowledgeService.retryUploadTasks(
           knowledgeBaseId,
-          [
-            {
-              file_uuid: task.file_uuid,
-              only_retry_graph: onlyRetryGraph,
-            },
-          ]
+          files.map((task) => ({
+            file_uuid: task.file_uuid,
+            only_retry_graph: taskStatusMeta(task.status).code === 5,
+          }))
         );
-        if (result.summary.failed > 0) throw buildRetryFailure(result);
+      const { success, failed } = summary;
+      if (single) {
+        if (failed) {
+          message.error(retryFailureMessage(failed_list[0]));
+          return;
+        }
         message.success(t("aidpKnowledge.retryTaskSuccess"));
         setDetailState(null);
-        setSelectedTaskKeys((current) =>
-          current.filter((key) => String(key) !== task.file_uuid)
+        setSelectedTaskKeys((keys) =>
+          keys.filter((key) => key !== single.file_uuid)
         );
-        void refreshTasks();
-      } catch (error) {
-        log.error("Failed to retry AIDP upload task:", {
-          id: knowledgeBaseId,
-          fileUuid: task.file_uuid,
-          error,
-        });
-        message.error(
-          getAidpErrorMessage(error, t, t("aidpKnowledge.retryTaskFailed"))
-        );
-      } finally {
-        setRetryingFileUuid(null);
+      } else {
+        setSelectedTaskKeys(failed_list.map((item) => item.file_uuid));
+        if (!failed) {
+          message.success(t("aidpKnowledge.retryBatchSuccess", { success }));
+        } else {
+          const names = new Map(
+            files.map((file) => [
+              file.file_uuid,
+              file.original_file_name || file.file_name,
+            ])
+          );
+          const showResult = success ? modal.warning : modal.error;
+          showResult({
+            title: t(
+              success
+                ? "aidpKnowledge.retryBatchPartial"
+                : "aidpKnowledge.retryBatchFailed",
+              { success, failed }
+            ),
+            content: (
+              <ul className="max-h-72 space-y-2 overflow-y-auto break-words">
+                {failed_list.map((failure) => (
+                  <li key={failure.file_uuid}>
+                    <strong>
+                      {names.get(failure.file_uuid) || failure.file_uuid}
+                    </strong>
+                    <div>{retryFailureMessage(failure)}</div>
+                  </li>
+                ))}
+              </ul>
+            ),
+          });
+        }
       }
-    },
-    [buildRetryFailure, knowledgeBaseId, message, refreshTasks, t]
-  );
-
-  const handleBatchRetry = useCallback(async () => {
-    if (!canEdit || !selectedRetries.length) return;
-    setBatchRetrying(true);
-    try {
-      const result = await aidpKnowledgeService.retryUploadTasks(
-        knowledgeBaseId,
-        selectedRetries
-      );
-      if (result.summary.failed > 0) throw buildRetryFailure(result);
-      message.success(t("aidpKnowledge.retryTaskSuccess"));
-      setSelectedTaskKeys([]);
-      setDetailState(null);
     } catch (error) {
-      log.error("Failed to retry selected AIDP upload tasks:", {
-        id: knowledgeBaseId,
-        fileUuids: selectedRetries.map((task) => task.file_uuid),
+      log.error("Failed to retry AIDP upload tasks", {
+        knowledgeBaseId,
         error,
       });
       message.error(
         getAidpErrorMessage(error, t, t("aidpKnowledge.retryTaskFailed"))
       );
     } finally {
-      void refreshTasks();
+      setRetryingFileUuid(null);
       setBatchRetrying(false);
+      void refreshTasks();
     }
-  }, [
-    buildRetryFailure,
-    canEdit,
-    knowledgeBaseId,
-    message,
-    refreshTasks,
-    selectedRetries,
-    t,
-  ]);
+  };
 
   const taskStatusOptions = [
     { value: 0, label: t("aidpKnowledge.taskAll") },
@@ -464,7 +444,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
                 data-testid="task-batch-retry"
                 disabled={!selectedRetries.length || retryingFileUuid !== null}
                 loading={batchRetrying}
-                onClick={() => void handleBatchRetry()}
+                onClick={() => void handleRetry()}
               >
                 {t("aidpKnowledge.retryTask")}
               </Button>
@@ -540,15 +520,19 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
         </div>
       </section>
 
-      <AidpTaskProgressDrawer
-        key={liveDetailTask?.file_uuid ?? "closed"}
-        task={liveDetailTask}
-        graphEnabled={graphEnabled}
-        canEdit={canEdit}
-        retrying={retryingFileUuid !== null || batchRetrying}
-        onRetry={handleRetry}
-        onClose={() => setDetailState(null)}
-      />
+      {detailTask && (
+        <AidpTaskProgressDrawer
+          key={detailTask.file_uuid}
+          knowledgeBaseId={knowledgeBaseId}
+          task={detailTask}
+          onFinished={refreshTasks}
+          graphEnabled={graphEnabled}
+          canEdit={canEdit}
+          retrying={retryingFileUuid !== null || batchRetrying}
+          onRetry={handleRetry}
+          onClose={() => setDetailState(null)}
+        />
+      )}
     </>
   );
 };

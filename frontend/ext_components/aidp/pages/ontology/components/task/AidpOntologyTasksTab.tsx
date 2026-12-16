@@ -2,11 +2,10 @@
 
 "use client";
 
-import { useAidpPagedSearch } from "@/ext_components/aidp/shared/hooks/useAidpPagedSearch";
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Input, Popover, Table, type TableColumnsType } from "antd";
-import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import { Button, Popover, Table, type TableColumnsType } from "antd";
+import { ReloadOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
@@ -70,6 +69,17 @@ const toTaskRow = (task: AidpOntologyTask): TaskRow => ({
       : undefined,
 });
 
+const TASK_TYPES = [
+  "kg_chunk_orthogonal",
+  "metadata_edit",
+  "metadata_index_create",
+  "metadata_unbind",
+  "ontology_auto_extract",
+  "ontology_batch_import",
+  "ontology_import",
+  "ontology_tag_clear",
+];
+
 const localizedTaskType = (t: (key: string) => string, raw: string): string => {
   const key = `aidpKnowledge.ontologyTaskType.${raw}`;
   const label = t(key);
@@ -88,26 +98,8 @@ const STATUS_COLOR: Record<TaskStatus, string> = {
 const AidpOntologyTasksTab: React.FC = () => {
   const { t, i18n } = useTranslation();
   const scope = useAidpQueryScope();
-  const { searchInput, setSearchInput, search, page, setPage } =
-    useAidpPagedSearch();
-  const matchingTypes = search
-    ? [
-        "kg_chunk_orthogonal",
-        "metadata_edit",
-        "metadata_index_create",
-        "metadata_unbind",
-        "ontology_auto_extract",
-        "ontology_batch_import",
-        "ontology_import",
-        "ontology_tag_clear",
-      ]
-        .filter((type) =>
-          localizedTaskType(t, type)
-            .toLowerCase()
-            .includes(search.toLowerCase())
-        )
-        .join(",")
-    : "";
+  const [page, setPage] = useState(1);
+  const [taskType, setTaskType] = useState<string>();
   const [pageSize, setPageSize] = useState(10);
 
   const tasksQuery = useQuery({
@@ -117,18 +109,10 @@ const AidpOntologyTasksTab: React.FC = () => {
       i18n.language,
       page,
       pageSize,
-      search,
-      matchingTypes,
+      taskType,
     ],
     queryFn: ({ signal }) =>
-      aidpOntologyService.listTasks(
-        page,
-        pageSize,
-        undefined,
-        search,
-        matchingTypes,
-        signal
-      ),
+      aidpOntologyService.listTasks(page, pageSize, taskType, signal),
     enabled: scope.enabled,
     retry: false,
   });
@@ -148,7 +132,13 @@ const AidpOntologyTasksTab: React.FC = () => {
       dataIndex: "name",
       key: "name",
       width: 140,
-      render: (value: string) => taskNameLabel(value),
+      filters: TASK_TYPES.map((value) => ({
+        text: taskNameLabel(value),
+        value,
+      })),
+      filterMultiple: false,
+      filteredValue: taskType ? [taskType] : null,
+      render: taskNameLabel,
     },
     {
       title: t("aidpKnowledge.ontologyTaskColumnId"),
@@ -262,23 +252,13 @@ const AidpOntologyTasksTab: React.FC = () => {
 
   return (
     <div className={tableStyles.tab}>
-      <div className={tableStyles.toolbar}>
-        <Input
-          allowClear
-          className={tableStyles.searchInput}
-          prefix={<SearchOutlined />}
-          placeholder={t("aidpKnowledge.ontologyTaskSearchPlaceholder")}
-          value={searchInput}
-          onChange={(event) => setSearchInput(event.target.value)}
+      <div className={tableStyles.toolbarActions}>
+        <Button
+          type="text"
+          aria-label={t("aidpKnowledge.refresh")}
+          icon={<ReloadOutlined spin={tasksQuery.isFetching} />}
+          onClick={() => void tasksQuery.refetch()}
         />
-        <div className={tableStyles.toolbarActions}>
-          <Button
-            type="text"
-            aria-label={t("aidpKnowledge.refresh")}
-            icon={<ReloadOutlined spin={tasksQuery.isFetching} />}
-            onClick={() => void tasksQuery.refetch()}
-          />
-        </div>
       </div>
       <div className={tableStyles.tableArea} ref={tableContainer}>
         <Table<TaskRow>
@@ -286,6 +266,11 @@ const AidpOntologyTasksTab: React.FC = () => {
           size="middle"
           className={tableStyles.table}
           columns={resizableColumns}
+          onChange={(_, filters) => {
+            const type = filters.name?.[0];
+            setTaskType(typeof type === "string" ? type : undefined);
+            setPage(1);
+          }}
           dataSource={rows}
           loading={tasksQuery.isLoading}
           pagination={false}
@@ -295,7 +280,7 @@ const AidpOntologyTasksTab: React.FC = () => {
           locale={{
             emptyText: tasksQuery.isError
               ? t("aidpKnowledge.ontologyTaskLoadFailed")
-              : search
+              : taskType
                 ? t("aidpKnowledge.ontologyTaskSearchEmpty")
                 : t("aidpKnowledge.ontologyTaskEmpty"),
           }}

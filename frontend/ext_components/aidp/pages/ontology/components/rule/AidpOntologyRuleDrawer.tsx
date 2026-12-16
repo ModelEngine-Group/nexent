@@ -34,6 +34,7 @@ import AidpOntologyFieldLabel from "@/ext_components/aidp/shared/components/Aidp
 import { ruleOperatorLabel } from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
 import { parseAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import {
+  METADATA_FIELD_LIMIT,
   RULE_DESCRIPTION_MAX_BYTES,
   RULE_NAME_MAX_BYTES,
   byteCountText,
@@ -252,19 +253,19 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
       "rule-schema",
     ],
     queryFn: async ({ signal }) => {
-      const types = new Map<string, FieldType>();
-      for (let page = 1; ; page++) {
-        const result = await aidpOntologyService.listMetadataFields(
-          domainId,
-          page,
-          100,
-          undefined,
-          signal
-        );
-        for (const field of result.value)
-          types.set("metadata_json." + field.field_name, field.field_type);
-        if (!result.has_more || !result.value.length) return types;
-      }
+      const { value } = await aidpOntologyService.listMetadataFields(
+        domainId,
+        1,
+        METADATA_FIELD_LIMIT,
+        undefined,
+        signal
+      );
+      return new Map(
+        value.map((field) => [
+          "metadata_json." + field.field_name,
+          field.field_type,
+        ])
+      );
     },
     enabled: scope.enabled && open && !!ruleId,
     retry: false,

@@ -74,13 +74,6 @@ curl -kfSs "$base$prefix/en/agents" | grep -Fq "<base data-nexent-base href=\"$p
 asset_file=$(find /opt/web/assets -maxdepth 1 -type f -name '*.js' | head -n1)
 test -n "$asset_file"
 expect_status 200 "$prefix/assets/${asset_file##*/}"
-pdf_worker=$(find /opt/web/assets -maxdepth 1 -type f -name 'pdf.worker*.js' | head -n1)
-test -n "$pdf_worker"
-worker_type=$(curl -ksSf -o /dev/null -w '%{content_type}' "$base$prefix/assets/${pdf_worker##*/}")
-case "$worker_type" in
-    application/javascript*|text/javascript*) ;;
-    *) echo "Unexpected PDF worker content type: $worker_type" >&2; exit 1 ;;
-esac
 expect_status 404 "$prefix/assets/unavailable.js"
 expect_status 404 "$prefix/missing/no-route"
 if [ -n "$prefix" ]; then

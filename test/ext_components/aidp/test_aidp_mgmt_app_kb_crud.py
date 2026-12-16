@@ -279,9 +279,6 @@ class TestListKnowledgeBases:
             assert result["total_count"] == 1
             assert result["value"][0]["kds_id"] == "101"
             assert load.call_count == 1
-            for query in ("needle", "101", "OTHER"):
-                result = client.get(url, params={"selector_search": True, "keyword": query}, headers=_bearer()).json()
-                assert [item["kds_id"] for item in result["value"]] == ["101"]
 
     def test_list_forwards_trimmed_keyword_to_aidp(self):
         """A keyword is trimmed before it reaches AIDP."""

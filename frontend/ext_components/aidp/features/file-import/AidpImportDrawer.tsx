@@ -16,8 +16,8 @@ import {
   aidpUploadTransport,
   aidpFlatUploadTransport,
 } from "@/ext_components/aidp/shared/services/aidpUploadCenterAdapter";
+import { useAidpFileDrop } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpFileDrop";
 import {
-  collectDroppedFiles,
   filesFromPicker,
   type AidpDroppedFile,
 } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpDropFiles";
@@ -149,6 +149,8 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
     [message, replaceRows, t]
   );
 
+  const handleDrop = useAidpFileDrop(addFiles);
+
   const handleFileInput = (event: React.ChangeEvent<HTMLInputElement>) => {
     addFiles(filesFromPicker(event.target.files ?? []));
     event.target.value = "";
@@ -160,13 +162,6 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
   }, [onClose, replaceRows]);
 
   const handleImport = useCallback(() => {
-    if (
-      !supportsTargetFolder &&
-      rowsRef.current.some((row) => row.relativePath.includes("/"))
-    ) {
-      message.warning(t("aidpKnowledge.folderUploadUnsupported"));
-      return;
-    }
     enqueue({
       files: rowsRef.current.map((row) => ({
         file: row.file,
@@ -194,7 +189,6 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
     onClose();
   }, [
     enqueue,
-    message,
     supportsTargetFolder,
     transport,
     i18n.language,
@@ -274,9 +268,7 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
           onDrop={(event) => {
             event.preventDefault();
             setDragOver(false);
-            void collectDroppedFiles(event.dataTransfer)
-              .then(addFiles)
-              .catch(() => message.error(t("aidpKnowledge.importReadFailed")));
+            void handleDrop(event.dataTransfer);
           }}
         >
           <div className={styles.importIntro}>

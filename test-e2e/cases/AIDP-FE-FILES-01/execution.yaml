@@ -34,5 +34,5 @@ acceptance_bindings:
   AC-09:
   - AIDP-FE-FILES-01 > keeps chunks and download in release mode and loads previews only in POC mode
   AC-10:
-  - AIDP-FE-FILES-01 > tracks graph progress and failure from History in release mode
+  - AIDP-FE-FILES-01 > tracks single file progress to failure after the task leaves History
   - AIDP-FE-FILES-01 > keeps non-graph progress, legacy rows and mixed failure retries separate

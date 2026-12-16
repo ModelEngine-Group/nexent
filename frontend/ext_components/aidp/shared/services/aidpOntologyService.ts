@@ -219,8 +219,6 @@ class AidpOntologyService {
     page = 1,
     pageSize = 20,
     taskType?: string,
-    search?: string,
-    matchingTypes?: string,
     signal?: AbortSignal
   ): Promise<AidpOntologyTaskListResponse> {
     return jsonRequest<AidpOntologyTaskListResponse>(
@@ -228,8 +226,6 @@ class AidpOntologyService {
         page,
         page_size: pageSize,
         task_type: taskType || undefined,
-        search: search || undefined,
-        matching_types: matchingTypes || undefined,
       }),
       { signal }
     );

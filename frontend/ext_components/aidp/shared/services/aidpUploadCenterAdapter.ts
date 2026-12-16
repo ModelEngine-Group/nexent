@@ -132,18 +132,19 @@ const uploadBatch = async (
     /已存在|already exists|启动入库失败|Failed to initiate file ingestion/i.test(
       reason
     );
-  // Each batch contains only one directory. Never ask AIDP to create
-  // an ancestor that an earlier upload has already created.
-  // A missing folder means flat upload. "/" explicitly targets the POC root.
-  const destination = context.targetFolder
-    ? joinFolderPath(context.targetFolder, batch.relativeRoot)
-    : undefined;
-  const suffix = batch.directory
-    .slice(batch.relativeRoot.length)
-    .replace(/^\//, "");
-  const relativePaths = files.map(({ file }) =>
-    suffix ? suffix + "/" + file.name : file.name
-  );
+  // An explicit "/" targets the POC root. Flat uploads omit both directory fields.
+  let folder;
+  if (context.targetFolder) {
+    const suffix = batch.directory
+      .slice(batch.relativeRoot.length)
+      .replace(/^\//, "");
+    folder = {
+      targetFolder: joinFolderPath(context.targetFolder, batch.relativeRoot),
+      relativePaths: files.map(({ file }) =>
+        suffix ? suffix + "/" + file.name : file.name
+      ),
+    };
+  }
   let response;
   try {
     response = await aidpKnowledgeService.uploadDocsWithProgress(
@@ -151,7 +152,7 @@ const uploadBatch = async (
       files.map((file) => file.file),
       onProgress,
       signal,
-      destination ? { targetFolder: destination, relativePaths } : undefined
+      folder
     );
   } catch (error) {
     if (signal.aborted) throw error;

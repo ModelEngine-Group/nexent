@@ -187,6 +187,28 @@ class TestKnowledgeFilesEndpoint:
 class TestUploadTasksEndpoint:
     """GET /knowledge-bases/{kds_id}/upload-tasks - AIDP file history view."""
 
+    def test_file_progress_requires_read_and_does_not_fetch_history(self):
+        from ext_components.aidp.services import aidp_permission_service
+
+        client = _client()
+        from ext_components.aidp.apps import aidp_mgmt_app
+
+        uuid = "e47423ee-9872-4012-b8b9-e35c0b786880"
+        url = f"/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/{uuid}/progress"
+        task = {"file_uuid": uuid, "status": "GRAPHFAILED", "stages": [{"stage_name": "graph"}]}
+        with patch.object(aidp_permission_service, "require_permission") as permission, \
+             patch.object(aidp_mgmt_app, "get_aidp_file_progress_impl", return_value=task) as progress, \
+             patch.object(aidp_mgmt_app, "list_aidp_doc_history_impl") as history:
+            response = client.get(url, headers=_bearer())
+            assert response.status_code == HTTPStatus.OK
+            assert response.json() == task
+            assert permission.call_args.args[0] == "kb-1"
+            assert permission.call_args.kwargs["required"] == "READ"
+            assert progress.call_args.args[-2:] == ("kb-1", uuid)
+            assert client.get(url.replace(uuid, "bad"), headers=_bearer()).status_code == 422
+            assert progress.call_count == 1
+            history.assert_not_called()
+
     def test_upload_task_query_forwards_filters_and_uses_aidp_stats(self):
         from ext_components.aidp.services import aidp_permission_service
         client = _client()

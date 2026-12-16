@@ -3969,6 +3969,19 @@ def knowledge_file_history(
     })
 
 
+@app.get(f"{_KB_PREFIX}/{{kds_id}}/KnowledgeFiles/{{file_uuid}}/Progress")
+def knowledge_file_progress(
+    kds_id: str,
+    file_uuid: str,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    _check_auth(authorization)
+    doc = _find_document(kds_id, file_uuid)
+    if doc is None:
+        return JSONResponse(status_code=404, content={"error": {"code": 1004, "message": "File not found"}})
+    return JSONResponse(content={**doc, "status": _doc_effective_status(doc)})
+
+
 @app.post(f"{_KB_PREFIX}/{{kds_id}}/KnowledgeFiles/Retry")
 def retry_documents(
     kds_id: str,
@@ -3982,7 +3995,7 @@ def retry_documents(
 
     success_list: List[Dict[str, str]] = []
     failed_list: List[Dict[str, str]] = []
-    retryable = {3, 5, "3", "5", STATUS_FAILED, "VECTOR_INGESTION_FAILED", "GRAPH_INGESTION_FAILED"}
+    retryable = {3, 5, "3", "5", STATUS_FAILED, "VECTOR_INGESTION_FAILED", "GRAPH_INGESTION_FAILED", "GRAPHFAILED"}
     file_uuids = [entry.file_uuid for entry in body.retry_file_info]
     for file_uuid in dict.fromkeys(file_uuids):
         doc = _find_document(kds_id, file_uuid)

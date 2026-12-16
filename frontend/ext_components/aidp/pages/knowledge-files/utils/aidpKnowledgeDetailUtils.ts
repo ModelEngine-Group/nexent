@@ -125,56 +125,6 @@ export const statusCode = (
     : null;
 };
 
-/** Rows and filters share the upload history vocabulary. */
-export interface AidpDocumentStatusMeta {
-  code: number;
-  labelKey: string | null;
-  dotClass: string;
-}
-
-const DOCUMENT_STATUS_META: Record<
-  number,
-  { labelKey: string; dotClass: string }
-> = {
-  0: {
-    labelKey: "aidpKnowledge.fileStatusNothingToDo",
-    dotClass: "bg-gray-400",
-  },
-  1: { labelKey: "aidpKnowledge.taskSuccess", dotClass: "bg-green-500" },
-  2: {
-    labelKey: "aidpKnowledge.taskExtracting",
-    dotClass: "bg-blue-500",
-  },
-  3: { labelKey: "aidpKnowledge.taskFailed", dotClass: "bg-red-500" },
-  4: { labelKey: "aidpKnowledge.taskQueued", dotClass: "bg-gray-400" },
-  5: {
-    labelKey: "aidpKnowledge.taskGraphFailed",
-    dotClass: "bg-orange-500",
-  },
-  6: { labelKey: "aidpKnowledge.fileStatusRemoving", dotClass: "bg-gray-400" },
-  7: {
-    labelKey: "aidpKnowledge.fileStatusRemoveFailed",
-    dotClass: "bg-red-500",
-  },
-};
-
-// The history API accepts 1–5 as filters. Zero means all tasks.
-export const TASK_STATUS_FILTERS = ([1, 2, 3, 4, 5] as const).map((value) => ({
-  value,
-  labelKey: DOCUMENT_STATUS_META[value].labelKey,
-}));
-
-export const documentStatusMeta = (
-  status: AidpDocumentItem["status"]
-): AidpDocumentStatusMeta | null => {
-  const code = statusCode(status);
-  if (code === null) return null;
-  const meta = DOCUMENT_STATUS_META[code];
-  return meta
-    ? { code, ...meta }
-    : { code, labelKey: null, dotClass: "bg-gray-400" };
-};
-
 /**
  * Folder/Files status contract (new AIDP API).
  *
@@ -191,7 +141,10 @@ export interface AidpFolderTreeStatusPermissions {
   canRetry: boolean;
 }
 
-export interface AidpFolderTreeStatusMeta extends AidpDocumentStatusMeta {
+export interface AidpFolderTreeStatusMeta {
+  code: number;
+  labelKey: string;
+  dotClass: string;
   permissions: AidpFolderTreeStatusPermissions;
 }
 

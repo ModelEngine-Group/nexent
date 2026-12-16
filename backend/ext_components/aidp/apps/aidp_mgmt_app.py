@@ -90,6 +90,7 @@ from ext_components.aidp.services.aidp_service import (
     _timestamp_to_iso,
     count_aidp_docs_impl,
     create_aidp_kb_impl,
+    get_aidp_file_progress_impl,
     get_aidp_graph_template_impl,
     get_aidp_kb_impl,
     list_aidp_channels_impl,
@@ -740,15 +741,8 @@ async def list_knowledge_bases(
         Query(max_length=200, description="Optional name filter forwarded to AIDP"),
     ] = None,
     unbound_only: bool = False,
-    selector_search: bool = False,
 ) -> JSONResponse:
-    """List accessible KBs with optional pre-pagination filters for pickers.
-
-    Name-only searches are forwarded to AIDP. Selector searches also match
-    the id and description, so they run after intersecting the catalog with
-    the caller's permissions. Resolve missing binding/filter fields before
-    counting and paging and load the remaining details on the visible page.
-    """
+    """Filter accessible knowledge bases by binding before pagination."""
     user_id, tenant_id = await _auth(request)
 
     server_url, api_key = _credentials()
@@ -759,13 +753,12 @@ async def list_knowledge_bases(
         _current_accessible_rows,
         user_id,
         tenant_id,
-        None if selector_search else normalized_keyword,
+        normalized_keyword,
         lane="control-io",
         owner="config",
     )
     access_resolve_ms = (time.perf_counter() - started_at) * 1000
-    total_count = len(rows)
-    if total_count == 0:
+    if not rows:
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content={"value": [], "total_count": 0, "has_more": False, "total_reliable": True},
@@ -799,17 +792,10 @@ async def list_knowledge_bases(
                 return {}, "UNAVAILABLE"
 
     detail_started_at = time.perf_counter()
-    # Only load missing filter fields. Reuse any details on the visible page.
-    selector_keyword = normalized_keyword.casefold() if selector_search and normalized_keyword else ""
     details: dict[str, tuple[dict, str]] = {}
-    if selector_keyword or unbound_only:
-        missing = [
-            row for row in rows
-            if (unbound_only and ("bind_lib_type" not in row or "bind_lib_id" not in row))
-            or (selector_keyword and (
-                "description" not in row or not (row.get("name") or row.get("kds_name"))
-            ))
-        ]
+    if unbound_only:
+        # Reuse binding lookups for cards on the requested page.
+        missing = [row for row in rows if "bind_lib_type" not in row or "bind_lib_id" not in row]
         for offset in range(0, len(missing), 20):
             batch = missing[offset:offset + 20]
             resolved = await asyncio.gather(*(resolve_detail(row) for row in batch))
@@ -818,20 +804,11 @@ async def list_knowledge_bases(
         candidates = []
         for row in rows:
             detail, status = details.get(row["kb_id"], ({}, "ACTIVE"))
-            if unbound_only:
-                bound_type = detail.get("bind_lib_type", row.get("bind_lib_type"))
-                bound_id = detail.get("bind_lib_id", row.get("bind_lib_id"))
-                if (status != "ACTIVE" or bound_type in ("ontology", "jargon")
-                        or str(bound_id or "").strip() not in ("", "0")):
-                    continue
-            if selector_keyword:
-                fields = (
-                    row["kb_id"],
-                    detail.get("kds_name") or detail.get("name") or row.get("kds_name") or row.get("name"),
-                    detail.get("description") or row.get("description"),
-                )
-                if not any(selector_keyword in str(value or "").casefold() for value in fields):
-                    continue
+            bound_type = detail.get("bind_lib_type", row.get("bind_lib_type"))
+            bound_id = detail.get("bind_lib_id", row.get("bind_lib_id"))
+            if (status != "ACTIVE" or bound_type in ("ontology", "jargon")
+                    or str(bound_id or "").strip() not in ("", "0")):
+                continue
             candidates.append(row)
         rows = candidates
 
@@ -1685,6 +1662,28 @@ async def list_upload_tasks(
         "stats": stats,
         "retention_days": 30,
     })
+
+
+@aidp_mgmt_router.get("/knowledge-bases/{kds_id}/upload-tasks/{file_uuid}/progress")
+async def get_upload_task_progress(
+    request: Request,
+    kds_id: Annotated[str, Path(description="Knowledge base ID")],
+    file_uuid: Annotated[str, Path(pattern=AIDP_FILE_UUID_PATTERN, description="AIDP file UUID")],
+) -> JSONResponse:
+    user_id, tenant_id = await _auth(request)
+    perms.require_permission(kds_id, user_id, tenant_id, required="READ")
+    server_url, api_key = _credentials()
+    task = await run_blocking(
+        "aidp-upload-task-progress",
+        get_aidp_file_progress_impl,
+        server_url,
+        api_key,
+        kds_id,
+        file_uuid,
+        lane="control-io",
+        owner="config",
+    )
+    return JSONResponse(content=task)
 
 
 @aidp_mgmt_router.post("/knowledge-bases/{kds_id}/upload-tasks/retry")

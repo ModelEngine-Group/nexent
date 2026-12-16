@@ -29,8 +29,6 @@ async def list_aidp_tasks(
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     task_type: Annotated[str | None, Query(max_length=64)] = None,
-    search: Annotated[str | None, Query(max_length=200)] = None,
-    matching_types: Annotated[str | None, Query(max_length=512)] = None,
 ) -> JSONResponse:
     await _auth(request)
     server_url, api_key = _credentials()
@@ -42,8 +40,6 @@ async def list_aidp_tasks(
         page=page,
         page_size=page_size,
         task_type=task_type,
-        search=search,
-        matching_types=set((matching_types or "").split(",")) - {""},
         lane="control-io",
         owner="config",
     )

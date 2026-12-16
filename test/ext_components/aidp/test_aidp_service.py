@@ -529,6 +529,24 @@ class TestTimestampToIso:
 # ---------------------------------------------------------------------------
 # _normalize_aidp_doc tests
 # ---------------------------------------------------------------------------
+def test_single_file_progress_uses_file_endpoint(aidp_service_module, monkeypatch):
+    module = aidp_service_module
+    uuid = "e47423ee-9872-4012-b8b9-e35c0b786880"
+    item = {"file_uuid": uuid, "status": "graphfailed", "extraction_failure_reason": "failed",
+            "stages": [{"stage_name": "graph", "stage_status": "FAILED"}]}
+    request = MagicMock(return_value=item)
+    monkeypatch.setattr(module, "_request_aidp_json", request)
+    result = module.get_aidp_file_progress_impl("https://aidp.example", "key", "78", uuid)
+    assert request.call_args.args[2] == "GET"
+    assert request.call_args.args[3].endswith(f"/KnowledgeBases/78/KnowledgeFiles/{uuid}/Progress")
+    assert result["status"] == "GRAPHFAILED"
+    assert result["stages"] == item["stages"]
+    assert result["extraction_failure_reason"] == "failed"
+    request.return_value = {}
+    with pytest.raises(AppException):
+        module.get_aidp_file_progress_impl("https://aidp.example", "key", "78", uuid)
+
+
 class TestNormalizeAidpDoc:
     """Tests for _normalize_aidp_doc (AIDP document to frontend shape)."""
 

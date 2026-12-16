@@ -5,29 +5,38 @@ import type {
   AidpUploadTaskStage,
 } from "@/ext_components/aidp/shared/types/management";
 import { AIDP_FILE_EXTENSIONS } from "@/ext_components/aidp/features/file-import/uploadConstants";
-import {
-  documentStatusMeta,
-  splitFileNameExtension,
-} from "./aidpKnowledgeDetailUtils";
+import { splitFileNameExtension, statusCode } from "./aidpKnowledgeDetailUtils";
+
+// History accepts filters 1–5. The rows and filters use the same labels.
+export const TASK_STATUS_FILTERS = [
+  { value: 1, labelKey: "aidpKnowledge.taskSuccess", kind: "success" },
+  { value: 2, labelKey: "aidpKnowledge.taskExtracting", kind: "running" },
+  { value: 3, labelKey: "aidpKnowledge.taskFailed", kind: "failed" },
+  { value: 4, labelKey: "aidpKnowledge.taskQueued", kind: "running" },
+  { value: 5, labelKey: "aidpKnowledge.taskGraphFailed", kind: "failed" },
+] as const;
+
+const otherStatusLabels: Record<number, string> = {
+  0: "aidpKnowledge.fileStatusNothingToDo",
+  6: "aidpKnowledge.fileStatusRemoving",
+  7: "aidpKnowledge.fileStatusRemoveFailed",
+};
 
 export const taskStatusMeta = (status: AidpDocumentItem["status"]) => {
-  const meta = documentStatusMeta(status);
-  const code = meta?.code;
-  const kind =
-    code === 1
-      ? "success"
-      : code === 3 || code === 5
-        ? "failed"
-        : code === 2 || code === 4
-          ? "running"
-          : "unknown";
+  const code = statusCode(status) ?? undefined;
+  const match = TASK_STATUS_FILTERS.find((item) => item.value === code);
+  const kind = match?.kind ?? "unknown";
+  const labelKey =
+    code === undefined
+      ? undefined
+      : (match?.labelKey ?? otherStatusLabels[code]);
   return {
     code,
     kind,
     labelKey:
       status === "VECTOR_INGESTION_FAILED"
         ? "aidpKnowledge.taskVectorFailed"
-        : meta?.labelKey,
+        : labelKey,
     color: code === 4 ? "waiting" : kind,
   } as const;
 };

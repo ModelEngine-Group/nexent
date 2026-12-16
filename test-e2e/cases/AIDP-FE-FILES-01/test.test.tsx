@@ -59,13 +59,14 @@ const rowDelete = () =>
   });
 
 describe("AIDP-FE-FILES-01", () => {
-  it("tracks graph progress and failure from History in release mode", async () => {
+  it("tracks single file progress to failure after the task leaves History", async () => {
     vi.useFakeTimers();
     identity.aidpPocMode = false;
     const history = detailPath + "/upload-tasks";
+    const progress = history + "/file-a/progress";
     let phase = 0;
     server.handler = (request) => {
-      if (request.url.pathname !== history)
+      if (![history, progress].includes(request.url.pathname))
         throw new Error("Unexpected detail request");
       const completed = ["ocr", "chunker", "embedding", "vdb"].map(
         (stage_name) => ({
@@ -89,24 +90,25 @@ describe("AIDP-FE-FILES-01", () => {
         [...completed, graph],
         [...completed, graph],
       ][phase];
+      const task = {
+        file_name: "graph.pdf",
+        file_uuid: "file-a",
+        file_size: "763337",
+        status: failed ? "GRAPHFAILED" : "EXTRACTING",
+        finished_at: 1797317698,
+        extraction_failure_reason: failed
+          ? '{"error_code":60001,"msg":"Extraction failed"}'
+          : undefined,
+
+        stages,
+        stage_progresses: phase === 3 ? '{"graph":80.0}' : "{}",
+        stage_durations: failed ? '{"graph":19817.86}' : "{}",
+        total_duration: failed ? 19835 : null,
+      };
+      if (request.url.pathname === progress) return reply(task);
       return reply({
-        value: [
-          {
-            file_name: "graph.pdf",
-            file_uuid: "file-a",
-            file_size: "763337",
-            status: failed ? "GRAPHFAILED" : "EXTRACTING",
-            finished_at: 1797317698,
-            extraction_failure_reason: failed
-              ? '{"error_code":60001,"msg":"Extraction failed"}'
-              : undefined,
-            created_at: "2026-12-16T01:56:51Z",
-            stages,
-            stage_progresses: phase === 3 ? '{"graph":80.0}' : "{}",
-            stage_durations: failed ? '{"graph":19817.86}' : "{}",
-            total_duration: failed ? 19835 : null,
-          },
-        ],
+        value:
+          phase >= 4 ? [] : [{ ...task, created_at: "2026-12-16T01:56:51Z" }],
         stats: {
           total: 345,
           extracting: failed ? 0 : 266,
@@ -151,10 +153,12 @@ describe("AIDP-FE-FILES-01", () => {
       await advance(5000);
       await advance(5);
       expect(totalBar()).toHaveAttribute("aria-valuenow", String(expected));
-      expect(row.getByRole("progressbar")).toHaveAttribute(
-        "aria-valuenow",
-        String(expected),
-      );
+      if (phase === 2)
+        expect(row.getByRole("progressbar")).toHaveAttribute(
+          "aria-valuenow",
+          "80",
+        );
+      if (phase === 4) expect(screen.getAllByText("graph.pdf")).toHaveLength(1);
     }
     await tick(40);
     expect(
@@ -177,7 +181,12 @@ describe("AIDP-FE-FILES-01", () => {
     expect(details.getByText("5h 30m 18s")).toBeInTheDocument();
     expect(details.getAllByRole("progressbar")).toHaveLength(6);
     expect(details.queryByText(t("aidpKnowledge.retryTask"))).toBeNull();
-    expect(requests.filter((r) => r.url.pathname !== history)).toHaveLength(0);
+    expect(details.getByText(/2026-12-16/)).toBeInTheDocument();
+    expect(matching(progress)).toHaveLength(6);
+    expect(matching(history)).toHaveLength(4);
+    await advance(10_000);
+    expect(matching(progress)).toHaveLength(6);
+    expect(matching(history)).toHaveLength(4);
   });
 
   it("keeps non-graph progress, legacy rows and mixed failure retries separate", async () => {
@@ -188,6 +197,7 @@ describe("AIDP-FE-FILES-01", () => {
       stage_progress_percent: 100,
       stage_status: "COMPLETED",
     }));
+    let retryAttempt = 0;
     server.handler = (request) => {
       if (request.url.pathname === history)
         return reply({
@@ -211,11 +221,19 @@ describe("AIDP-FE-FILES-01", () => {
           total_reliable: true,
           stats: { total: 4, success: 1, extracting: 1, queued: 0, failed: 2 },
         });
-      if (request.url.pathname === history + "/retry")
+      if (request.url.pathname === history + "/retry") {
+        retryAttempt++;
+        if (retryAttempt === 3)
+          return reply({
+            summary: { total: 1, success: 1, failed: 0 },
+            failed_list: [],
+          });
+        const success = retryAttempt === 1 ? 1 : 0;
         return reply({
-          summary: { total: 2, success: 2, failed: 0 },
-          failed_list: [],
+          summary: { total: success + 1, success, failed: 1 },
+          failed_list: [{ file_uuid: "d", reason: "Graph retry rejected" }],
         });
+      }
       throw new Error("Unexpected request");
     };
     mount(
@@ -246,6 +264,36 @@ describe("AIDP-FE-FILES-01", () => {
           { file_uuid: "c", only_retry_graph: false },
           { file_uuid: "d", only_retry_graph: true },
         ],
+      }),
+    );
+    for (const [title, success] of [
+      ["aidpKnowledge.retryBatchPartial", 1],
+      ["aidpKnowledge.retryBatchFailed", 0],
+    ] as const) {
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent(t(title, { success, failed: 1 }));
+      expect(dialog).toHaveTextContent("graph.pdf");
+      expect(dialog).toHaveTextContent("Graph retry rejected");
+      fireEvent.click(within(dialog).getByRole("button"));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(row("failed.txt").getByRole("checkbox")).not.toBeChecked();
+      expect(row("graph.pdf").getByRole("checkbox")).toBeChecked();
+      fireEvent.click(screen.getByTestId("task-batch-retry"));
+    }
+    expect(
+      await screen.findByText(
+        t("aidpKnowledge.retryBatchSuccess", { success: 1 }),
+      ),
+    ).toBeInTheDocument();
+    expect(row("graph.pdf").getByRole("checkbox")).not.toBeChecked();
+    expect(
+      requests
+        .filter((r) => r.url.pathname === history + "/retry")
+        .slice(1)
+        .map((r) => r.body),
+    ).toEqual(
+      Array(2).fill({
+        retry_file_info: [{ file_uuid: "d", only_retry_graph: true }],
       }),
     );
   });
@@ -317,9 +365,31 @@ describe("AIDP-FE-FILES-01", () => {
     );
     await advance(5);
     expect(document.querySelector("#aidp-target-folder")).toBeNull();
-    fireEvent.change(document.querySelector("input[type=file]")!, {
-      target: { files: [new File(["x"], "added.txt")] },
+    const fileInput = document.querySelector("input[type=file]")!;
+    const createReader = vi.fn();
+    const folder = {
+      webkitGetAsEntry: () => ({ isDirectory: true, createReader }),
+    };
+    const looseFile = new File(["x"], "added.txt");
+    fireEvent.drop(fileInput, {
+      dataTransfer: {
+        items: [
+          folder,
+          {
+            webkitGetAsEntry: () => ({
+              name: looseFile.name,
+              isFile: true,
+              file: (done: (file: File) => void) => done(looseFile),
+            }),
+          },
+        ],
+      },
     });
+    await advance(5);
+    expect(createReader).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(t("aidpKnowledge.foldersSkipped", { count: 1 })),
+    ).toBeInTheDocument();
     await advance(5);
     fireEvent.click(
       screen.getByRole("button", { name: t("aidpKnowledge.importAction") }),
