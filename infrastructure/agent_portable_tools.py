@@ -20,6 +20,7 @@ from infrastructure.local_tool_execution import (
 )
 from infrastructure.mcp_execution import MCP_ARGUMENT_OVERRIDES
 from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID, shared_aidp_parameters
+from infrastructure.workbench_skill_execution import validate_workbench_overrides
 
 
 def _normalize_tool_params_request(
@@ -112,6 +113,8 @@ def compile_portable_tool_records(
             )
         seen.add(identifier)
         override = overrides.get(name, overrides.get(class_name))
+        if runtime_knowledge_tools is None or class_name not in MANAGED_KNOWLEDGE_TOOL_CLASSES:
+            validate_workbench_overrides(record, override)
         scoped_knowledge = authorized_knowledge_tools is not None and class_name in MANAGED_KNOWLEDGE_TOOL_CLASSES
         if scoped_knowledge:
             grant = authorized_knowledge_tools.get((agent_id, version_no), {}).get(identifier)

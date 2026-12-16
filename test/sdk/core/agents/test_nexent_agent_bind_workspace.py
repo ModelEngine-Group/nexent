@@ -52,6 +52,94 @@ def test_kernel_bootstrap_uses_container_paths(bind_agent, caplog):
     assert 'Sandbox READY' in caplog.text
 
 
+def test_child_logs_shared_run_without_taking_cleanup_ownership(bind_agent, caplog):
+    bind_agent.workspace_run_id = None
+    with caplog.at_level(logging.INFO):
+        bind_agent._initialize_sandbox_workspaces()
+    assert "Sandbox READY run_id=run " in caplog.text
+    assert "invocation_id=" in caplog.text
+    assert bind_agent.workspace_run_id is None
+
+
+@pytest.mark.parametrize("backend, temp_name", [("docker", ".cache"), ("kubernetes", "tmp")])
+def test_replayed_workspace_uses_the_active_kernel_and_private_temp(bind_agent, monkeypatch, backend, temp_name):
+    import os
+    import sys
+    import tempfile
+
+    bind_agent.workspace_mapping = None
+    root = Path(bind_agent.workspace_path)
+    bind_agent._sandbox_executors[0]._nexent_backend = backend
+    if backend == "kubernetes":
+        (root / "tmp").mkdir()
+        # Runtime owns the run root. The kernel cannot create siblings of tmp.
+        monkeypatch.setattr(os, "makedirs", Mock(side_effect=PermissionError("read-only run root")))
+    bind_agent._initialize_sandbox_workspaces()
+    code = bind_agent._sandbox_executors[0].call_args.args[0]
+    monkeypatch.chdir(bind_agent.workspace_path)
+    for name in ("NEXENT_WORKSPACE", "NEXENT_OUTPUT_DIR", "TMPDIR", "NEXENT_KERNEL_ID"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    for kernel in ("39587944-c7e3-45d4-a0fd-7e0706ebb89f", "1dda171d-dcf0-4177-bcf7-8f77fa5a7425"):
+        monkeypatch.setattr(sys, "argv", ["ipykernel_launcher.py", "-f", f"/run/kernel-{kernel}.json"])
+        exec(code, {})
+        assert os.environ["NEXENT_KERNEL_ID"] == kernel
+        assert Path(tempfile.gettempdir()) == Path(os.environ["TMPDIR"]) == root / temp_name
+        with tempfile.NamedTemporaryFile() as probe:
+            assert Path(probe.name).parent == root / temp_name
+        assert not list(Path.cwd().iterdir())
+
+
+@pytest.mark.parametrize("failure", ["missing", "symlink", "denied"])
+def test_kubernetes_requires_valid_run_tmp_before_ready(bind_agent, monkeypatch, caplog, failure):
+    import os
+    import tempfile
+
+    root = Path(bind_agent.workspace_path)
+    temp = root / "tmp"
+    bind_agent.workspace_mapping = None
+    executor = bind_agent._sandbox_executors[0]
+    executor._nexent_backend = "kubernetes"
+    executor.side_effect = lambda code: exec(code, {})
+    monkeypatch.chdir(root)
+    for name in ("NEXENT_WORKSPACE", "NEXENT_OUTPUT_DIR", "TMPDIR", "NEXENT_KERNEL_ID"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    if failure != "missing":
+        temp.mkdir()
+    if failure == "symlink":
+        monkeypatch.setattr(os.path, "islink", lambda path: Path(path) == temp)
+    if failure == "denied":
+        open_temp = tempfile.TemporaryFile
+
+        def check_access(*, dir):
+            if Path(dir) == temp:
+                raise PermissionError("tmp write denied")
+            return open_temp(dir=dir)
+
+        monkeypatch.setattr(tempfile, "TemporaryFile", check_access)
+    with caplog.at_level(logging.INFO), pytest.raises(RuntimeError, match="initialize sandbox workspace"):
+        bind_agent._initialize_sandbox_workspaces()
+    assert "Sandbox READY" not in caplog.text
+    assert not (root / ".cache").exists()
+    assert os.environ["TMPDIR"] == ""
+
+
+def test_kernel_validates_output_write_before_ready(bind_agent, caplog, monkeypatch):
+    import tempfile
+
+    bind_agent.workspace_mapping = None
+    monkeypatch.chdir(bind_agent.workspace_path)
+    for name in ("NEXENT_WORKSPACE", "NEXENT_OUTPUT_DIR", "TMPDIR"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    monkeypatch.setattr(tempfile, "TemporaryFile", Mock(side_effect=PermissionError("write denied")))
+    bind_agent._sandbox_executors[0].side_effect = lambda code: exec(code, {})
+    with caplog.at_level(logging.INFO), pytest.raises(RuntimeError, match="write denied"):
+        bind_agent._initialize_sandbox_workspaces()
+    assert "Sandbox READY" not in caplog.text
+
+
 def test_cwd_failure_does_not_report_ready(bind_agent, caplog):
     bind_agent._sandbox_executors[0].side_effect = PermissionError('cwd denied')
     with caplog.at_level(logging.INFO), pytest.raises(RuntimeError, match='initialize sandbox workspace'):

@@ -58,4 +58,14 @@ it("retains explicit list errors instead of accepting an empty failed summary", 
   await expect(fetchSkillsList(undefined, "mount")).rejects.toThrow();
 });
 
+it("keeps the trusted shared configuration marker on Agent Skill summaries", async () => {
+  request.mockResolvedValueOnce(new Response(JSON.stringify({ skills: [
+    { skill_id: 7, name: "Official Skill", source: "official", config_source: "tool" },
+    { skill_id: 8, name: "Legacy Skill", source: "official" },
+  ] }), { status: 200 }));
+  const result = await fetchSkills(undefined, "mount");
+  expect(result.success).toBe(true);
+  expect(result.data.map((skill: { config_source?: string }) => skill.config_source)).toEqual(["tool", undefined]);
+});
+
 afterEach(() => vi.unstubAllGlobals());

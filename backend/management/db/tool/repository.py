@@ -49,6 +49,7 @@ def create_or_update_tool_by_tool_info(
     user_id: str,
     version_no: int = 0,
     allow_system: bool = False,
+    *, db_session=None, is_skill_dependency_only: bool | None = None,
 ):
     """
     Create or update a ToolInstance in the database.
@@ -69,12 +70,14 @@ def create_or_update_tool_by_tool_info(
         raise ValueError("System Agent is managed by the platform")
 
     tool_info_dict = tool_info.__dict__ | {"tenant_id": tenant_id, "user_id": user_id, "version_no": version_no}
+    if is_skill_dependency_only is not None:
+        tool_info_dict["is_skill_dependency_only"] = is_skill_dependency_only
 
     # Filter out null values from params to avoid saving nulls to database
     if "params" in tool_info_dict and tool_info_dict["params"] is not None:
         tool_info_dict["params"] = {k: v for k, v in tool_info_dict["params"].items() if v is not None}
 
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         # Query if there is an existing ToolInstance
         # Note: Do not filter by user_id to avoid creating duplicate instances
         # for the same agent_id and tool_id when different users save

@@ -600,6 +600,10 @@ async def controlled_core(request: Request, scenario: str):
             owned, True, security=scenario == 'security', files=scenario == 'files'))
     if scenario == 'core':
         return await execute(probe_core)
+    if scenario == 'jiuwen-lazy':
+        from ksm_jiuwen_fixture import probe_jiuwen
+
+        return await execute(lambda _passed_owner: probe_jiuwen(prepare_run))
     if scenario == 'group2':
         from ksm_group2_fixture import probe_group2
         return await execute(lambda owned: probe_group2(owned, prepare_run))

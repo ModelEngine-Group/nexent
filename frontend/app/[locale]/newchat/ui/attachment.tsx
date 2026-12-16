@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader } from "@/components/ui/dialog";
 import { FilePreviewDrawer } from "@/components/common/filePreviewDrawer";
 import { storageService } from "@/services/storageService";
+import { useFilePreviewDisabled } from "@/hooks/useFilePreviewDisabled";
 import log from "@/lib/logger";
 import { type AttachmentType } from "../utils/attachment-type";
 import { cn } from "@/lib/utils";
@@ -180,6 +181,7 @@ const AttachmentPreview: FC<{
   const { t } = useTranslation();
   const [isLocalPreviewOpen, setIsLocalPreviewOpen] = useState(false);
   const [isRemotePreviewOpen, setIsRemotePreviewOpen] = useState(false);
+  const filePreviewDisabled = useFilePreviewDisabled();
 
   const type: AttachmentType =
     attachment.type === "image" ||
@@ -224,10 +226,21 @@ const AttachmentPreview: FC<{
   const canOpenRemotePreview = Boolean(
     objectName || attachment.preview_url || htmlPreviewUrl
   );
+  // Deployments that cannot render previews turn sent documents into
+  // downloads; images preview without the PDF engine and stay previewable.
+  const downloadsOnClick = !isComposer && filePreviewDisabled && !isImage;
+  const canDownload = Boolean(
+    attachment.download_url || objectName || remoteFileUrl
+  );
+  const isCardActionable = downloadsOnClick ? canDownload : true;
 
   const handleCardClick = () => {
     if (isComposer) {
       if (canOpenLocalPreview) setIsLocalPreviewOpen(true);
+      return;
+    }
+    if (downloadsOnClick) {
+      void handleDownload();
       return;
     }
     if (canOpenRemotePreview) setIsRemotePreviewOpen(true);
@@ -352,12 +365,14 @@ const AttachmentPreview: FC<{
               handleCardClick();
             }
           }}
-          role={isComposer && !isImage ? undefined : "button"}
-          tabIndex={isComposer && !isImage ? undefined : 0}
+          role={isCardActionable ? "button" : undefined}
+          tabIndex={isCardActionable ? 0 : undefined}
           aria-label={
-            isComposer && !isImage
+            !isCardActionable
               ? undefined
-              : t("chat.attachments.preview", { name })
+              : downloadsOnClick
+                ? t("filePreview.download")
+                : t("chat.attachments.preview", { name })
           }
         >
           <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-blue-100 text-blue-600 dark:bg-blue-900 dark:text-blue-300">

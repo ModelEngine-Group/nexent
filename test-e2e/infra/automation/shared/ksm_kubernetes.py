@@ -101,13 +101,19 @@ def _mount_verification_sources(api, namespace, payload):
 
 
 def run_owned_runtime_probe(repo, evidence, *, scenario='core', runtime_overlay=None):
-    if scenario not in {'core', 'w01', 'files', 'security', 'multiruntime', 'group2', 'group2-exit', 'group2-invalid', 'group2-memory'}:
+    if scenario not in {'core', 'w01', 'files', 'security', 'multiruntime', 'group2', 'group2-exit',
+                        'group2-invalid', 'group2-memory', 'jiuwen-lazy'}:
         raise ValueError('Unknown Kubernetes verification scenario')
     runtime_names = ('runtime-a', 'runtime-b') if scenario in {'core', 'files', 'multiruntime'} else ('runtime-a',)
     evidence.mkdir(parents=True, exist_ok=True)
     config.load_kube_config(context=os.environ.get('NEXENT_KSM_KUBE_CONTEXT', 'docker-desktop'))
     fixture = Path(__file__).with_name('ksm_runtime_fixture.py')
     data = {'runtime_fixture.py': fixture.read_text(encoding='utf-8')}
+    if scenario == 'jiuwen-lazy':
+        data['ksm_jiuwen_fixture.py'] = fixture.with_name('ksm_jiuwen_fixture.py').read_text(encoding='utf-8')
+        data['jiuwen_model_profile.py'] = (
+            fixture.parent.parent / 'jiuwen_model_profile.py'
+        ).read_text(encoding='utf-8')
     if scenario.startswith('group2'):
         data['ksm_group2_fixture.py'] = fixture.with_name('ksm_group2_fixture.py').read_text(encoding='utf-8')
     mounts = [{'name': 'probe', 'mountPath': '/probe', 'readOnly': True}]
@@ -141,6 +147,14 @@ def run_owned_runtime_probe(repo, evidence, *, scenario='core', runtime_overlay=
         source_path = evidence / 'sources.json'
         sources = json.loads(source_path.read_text(encoding='utf-8'))
         sources['group2_fixture_sha256'] = hashlib.sha256(data['ksm_group2_fixture.py'].encode()).hexdigest()
+        source_path.write_text(json.dumps(sources, indent=2), encoding='utf-8')
+    if scenario == 'jiuwen-lazy':
+        source_path = evidence / 'sources.json'
+        sources = json.loads(source_path.read_text(encoding='utf-8'))
+        sources['jiuwen_helpers'] = {
+            name: hashlib.sha256(data[name].encode()).hexdigest()
+            for name in ('ksm_jiuwen_fixture.py', 'jiuwen_model_profile.py')
+        }
         source_path.write_text(json.dumps(sources, indent=2), encoding='utf-8')
     receipt = {'proof': 'controlled-model real Runtime/Agent/Kubernetes boundary; no full S1 claim',
                'namespace': namespace, 'image': image, 'runtimes': {}}
@@ -194,7 +208,9 @@ def run_owned_runtime_probe(repo, evidence, *, scenario='core', runtime_overlay=
                     'NEXENT_SANDBOX_WORKSPACE_CLAIM': 'workspace', 'NEXENT_SANDBOX_SINGLE_NODE_DEVELOPMENT': 'true',
                     'NEXENT_SANDBOX_DOCKER_IMAGE': os.environ.get('NEXENT_KSM_SANDBOX_IMAGE', 'nexent/nexent-sandbox-full:latest'),
                     'NEXENT_SANDBOX_NETWORK': 'enabled' if name == 'runtime-b' else 'disabled',
-                    'JWT_SECRET': secrets.token_hex(32), 'ENABLE_TELEMETRY': 'false', 'OPS_MONITORING_ENABLED': 'false',
+                    'JWT_SECRET': secrets.token_hex(32), 'ENABLE_TELEMETRY': 'false',
+                    # The isolated sandbox fixture has no Ops PostgreSQL or Elasticsearch services.
+                    'OPS_MONITORING_ENABLED': 'false',
                     'GATEWAY_AUTH_ENABLED': 'true'}
                 if runtime_overlay is not None:
                     values['PYTHONPATH'] = '/opt/backend'

@@ -30,6 +30,9 @@ def system(monkeypatch, docker_system_inspect):
     run = MagicMock(return_value=container)
     client = SimpleNamespace(
         version=lambda: {"Version": "20.10.24"},
+        networks=SimpleNamespace(get=MagicMock(return_value=MagicMock(
+            attrs={"IPAM": {"Config": [{"Gateway": "172.18.0.1"}]}},
+        ))),
         containers=SimpleNamespace(run=run, list=lambda **kwargs: [container]),
     )
     get = MagicMock(return_value=SimpleNamespace(raise_for_status=lambda: None, json=list))
@@ -65,6 +68,10 @@ def test_native_session_environment_mounts_legacy_host_workspace_without_kernel(
     with system.pool.acquire_environment(config, system.logger) as lease:
         assert lease.connection.container is system.container
         assert lease.generation == ("session-id", "session-generation")
+        if not root.drive:
+            assert system.run.call_args.kwargs["extra_hosts"] == {"host.docker.internal": "172.18.0.1"}
+        else:
+            assert "extra_hosts" not in system.run.call_args.kwargs
         assert root.is_dir()
         assert system.run.call_args.kwargs["volumes"] == {str(root): {"bind": str(root), "mode": "rw"}}
         system.container.remove.assert_not_called()

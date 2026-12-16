@@ -21,6 +21,8 @@ automation_proposal_text: |-
 parallel_executor:
   description: Execute independent authorized resources concurrently. Execute dependent actions separately.
   tasks: Each task is an object with the authorized tool_name, an arguments object, and an optional result_key. Either supply a result key for every task or omit all result keys.
+parallel_skill_kubernetes: |-
+  One {{tool_name}} call may share a response with independent Runtime reads such as Skill metadata and configuration. Keep other scripts and workspace access separate.
 parallel_skill: |-
   Independent {{tool_name}} calls may also share a response. Each script sees the shared run workspace. Give concurrent writers different output paths, and use separate steps for calls that write the same path or depend on a previous output.
 read_only: |-
