@@ -28,8 +28,7 @@ def test_permission_rejects_missing_auth_and_cross_tenant(monkeypatch: pytest.Mo
     from permission.models import CurrentUser
     from permission.tenant_scope import resolve_personal_target_tenant
 
-    monkeypatch.setattr(depends, "IS_SPEED_MODE", False)
-    monkeypatch.setattr(depends_dependencies, "IS_SPEED_MODE", False)
+    monkeypatch.setattr(depends_dependencies, "_gateway_identity", lambda kind="session": None)
     with pytest.raises(HTTPException) as unauthenticated:
         depends_dependencies.authenticate(None, None)
     assert unauthenticated.value.status_code == 401

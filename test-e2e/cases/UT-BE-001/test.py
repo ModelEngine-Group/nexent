@@ -27,11 +27,10 @@ def test_permission_core_flow(monkeypatch: pytest.MonkeyPatch) -> None:
     from permission.models import CurrentUser
     from permission.tenant_scope import resolve_personal_target_tenant
 
-    monkeypatch.setattr(depends, "IS_SPEED_MODE", False)
-    monkeypatch.setattr(depends_dependencies, "IS_SPEED_MODE", False)
+    monkeypatch.setattr(depends_dependencies, "_gateway_identity", lambda kind="session": None)
     monkeypatch.setattr(depends_dependencies, "get_current_user_context", lambda token: ("u1", "t1", "ADMIN"))
     user = depends_dependencies.authenticate("Bearer verified", None)
-    assert user == CurrentUser("u1", "t1", "ADMIN")
+    assert user == CurrentUser("u1", "t1", "ADMIN", roles=("ADMIN",))
 
     monkeypatch.setattr(rbac, "_INITIALIZED", True)
     monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {"ADMIN": {"agent:read"}})

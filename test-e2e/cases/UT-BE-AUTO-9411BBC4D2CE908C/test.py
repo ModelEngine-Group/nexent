@@ -1,16 +1,15 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import logging
 from unittest import mock
 
 import pytest
 
-from management.services.model.run import budget as run_budget
+from infrastructure import agent_run_budget as run_budget
 from management.services.model.run.budget import _resolve_context_budget
 from nexent.core.models.capacity_budget import (
     CapacityReservePolicy,
     ContextBudgetSnapshot,
-    RequestBudgetOverrides,
+    NoSafeInputCapacity,
     UncertaintyReserveBasisUnknown,
 )
 from nexent.core.models.capacity_resolver import ModelCapacitySnapshot
@@ -34,104 +33,38 @@ def _model_capacity_snapshot(**overrides):
     return ModelCapacitySnapshot(**data)
 
 
-def _context_budget_snapshot(**overrides):
-    data = {
-        'w1_fingerprint': 'w1-fingerprint',
-        'provider': 'openai',
-        'model_name': 'gpt-4o',
-        'requested_output_tokens': 4096,
-        'output_reserve_source': 'model_default',
-        'effective_input_limit_tokens': 123904,
-        'uncertainty_reserve_tokens': 12800,
-        'uncertainty_reserve_basis': 'context_window_10pct',
-        'compaction_trigger_ratio': 0.8,
-        'compaction_trigger_ratio_source': 'code_default',
-        'compaction_trigger_threshold_tokens': 99123,
-        'compaction_target_ratio': 0.6,
-        'compaction_target_ratio_source': 'code_default',
-        'compaction_target_tokens': 74342,
-        'fingerprint': 'w2-fingerprint',
-    }
-    data.update(overrides)
-    return ContextBudgetSnapshot(**data)
-
 
 @pytest.mark.case_id('UT-BE-AUTO-9411BBC4D2CE908C')
 @pytest.mark.stage('D1')
-def test_resolve_context_budget_w2_snapshot_and_w1_fallback(caplog):
-    capacity_with_window = _model_capacity_snapshot()
-    reserve_policy = CapacityReservePolicy()
-    calculator = mock.MagicMock()
-
-    with mock.patch.object(
-        run_budget,
-        'ContextBudgetCalculator',
-        return_value=calculator,
-    ), mock.patch.object(
-        run_budget.tenant_config_manager,
-        'get_capacity_reserve_policy',
-        return_value=reserve_policy,
-    ):
-        assert (
-            _resolve_context_budget(
-                capacity_snapshot=None,
-                tenant_id='tenant-1',
-                agent_requested_output_tokens=None,
-                request_requested_output_tokens=None,
-            )
-            is None
-        )
-        calculator.calculate_context_budget.assert_not_called()
-
-        expected = _context_budget_snapshot()
-        calculator.calculate_context_budget.return_value = expected
-        resolved = _resolve_context_budget(
-            capacity_snapshot=capacity_with_window,
+def test_resolve_context_budget_uses_combined_window():
+    def resolve(capacity, agent_limit=None, request_limit=None):
+        return _resolve_context_budget(
+            capacity_snapshot=capacity,
             tenant_id='tenant-1',
-            agent_requested_output_tokens=None,
-            request_requested_output_tokens=None,
+            agent_requested_output_tokens=agent_limit,
+            request_requested_output_tokens=request_limit,
         )
-        assert resolved is expected
-        assert resolved.effective_input_limit_tokens == expected.effective_input_limit_tokens
-        assert (
-            resolved.compaction_trigger_threshold_tokens
-            == expected.compaction_trigger_threshold_tokens
-        )
-        assert resolved.compaction_target_tokens == expected.compaction_target_tokens
-        assert resolved.output_reserve_source == 'model_default'
-        call_kwargs = calculator.calculate_context_budget.call_args.kwargs
-        assert call_kwargs['output_reserve_source'] == 'model_default'
-        assert call_kwargs['requested_output_tokens'] is None
-        assert call_kwargs['request_overrides'] is None
 
-        calculator.reset_mock()
-        calculator.calculate_context_budget.return_value = _context_budget_snapshot(
-            output_reserve_source='agent',
-            requested_output_tokens=8192,
-        )
-        resolved = _resolve_context_budget(
-            capacity_snapshot=capacity_with_window,
-            tenant_id='tenant-1',
-            agent_requested_output_tokens=8192,
-            request_requested_output_tokens=16384,
-        )
-        assert resolved.output_reserve_source == 'agent'
-        call_kwargs = calculator.calculate_context_budget.call_args.kwargs
-        assert call_kwargs['output_reserve_source'] == 'agent'
-        assert call_kwargs['requested_output_tokens'] == 8192
-        assert isinstance(call_kwargs['request_overrides'], RequestBudgetOverrides)
-        assert call_kwargs['request_overrides'].requested_output_tokens == 16384
+    policy = CapacityReservePolicy()
+    with mock.patch.object(run_budget, 'read_tenant_capacity_reserve_policy', return_value=policy) as read_policy:
+        assert resolve(None) is None
+        read_policy.assert_not_called()
 
-        calculator.reset_mock()
-        calculator.calculate_context_budget.side_effect = UncertaintyReserveBasisUnknown(
-            'context_window_tokens missing'
-        )
-        with caplog.at_level(logging.WARNING):
-            resolved = _resolve_context_budget(
-                capacity_snapshot=_model_capacity_snapshot(context_window_tokens=None),
-                tenant_id='tenant-1',
-                agent_requested_output_tokens=None,
-                request_requested_output_tokens=None,
-            )
-        assert resolved is None
-        assert 'falling back to W1 input_budget' in caplog.text
+        capacity = _model_capacity_snapshot()
+        snapshot = resolve(capacity)
+        read_policy.assert_called_once_with('tenant-1')
+        assert isinstance(snapshot, ContextBudgetSnapshot)
+        assert snapshot.effective_input_limit_tokens == capacity.context_window_tokens
+        assert 0 < snapshot.compaction_target_tokens < snapshot.compaction_trigger_threshold_tokens < 128000
+        assert snapshot.requested_output_tokens is None
+        assert snapshot.output_reserve_source == 'model_default'
+        assert resolve(capacity, 8192, 16384) == snapshot
+
+        with pytest.raises(NoSafeInputCapacity):
+            resolve(_model_capacity_snapshot(context_window_tokens=None))
+
+        with mock.patch.object(
+            run_budget.ContextBudgetCalculator, 'calculate_context_budget',
+            side_effect=UncertaintyReserveBasisUnknown('missing context'),
+        ), pytest.raises(UncertaintyReserveBasisUnknown, match='missing context'):
+            resolve(capacity)
