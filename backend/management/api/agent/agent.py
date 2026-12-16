@@ -49,7 +49,7 @@ from management.services.agent.workbench import (
     build_workbench_capability_preview,
     build_workbench_main_profile,
 )
-from contracts.errors.exceptions import ResourceBindingError
+from contracts.errors.exceptions import AgentDraftEditError, ResourceBindingError
 from management.services.agent.versions import (
     publish_version_impl,
     get_version_list_impl,
