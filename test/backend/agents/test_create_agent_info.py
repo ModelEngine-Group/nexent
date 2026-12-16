@@ -898,9 +898,17 @@ class TestCreateToolConfigList:
         ), patch(
             'management.services.agent.resource_resolver.skill_db.get_skill_by_id',
             side_effect=lambda skill_id, tenant_id: skills[skill_id],
-        ):
+        ), patch(
+            'management.services.agent.resource_resolver.query_tools_by_ids',
+            return_value=[{
+                "tool_id": 20, "name": "test_search", "source": "local", "is_available": True,
+                "params": [{"name": "api_key", "default": None}],
+            }],
+        ) as query_tools:
             with pytest.raises(SkillValidationError, match="different values"):
                 _resolve_runtime_tool_records(1, "tenant-1")
+
+        query_tools.assert_called_once_with([20])
 
     @pytest.mark.asyncio
     async def test_create_tool_config_list_basic(self):

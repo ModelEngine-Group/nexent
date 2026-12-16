@@ -26,7 +26,6 @@ from infrastructure.rdb.skill_execution_records import (
     SkillToolRelation,
     bound_skill_predicates,
 )
-from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
 from infrastructure.skill_execution import merge_skill_tool_parameters
 
 _MCP_NAME_DOC = "MCP name"
@@ -171,6 +170,7 @@ def read_skill_derived_tools(
     agent_id: int, version_no: int, tenant_id: str, names: list[str], *, source: Literal["mcp", "local", "langchain"],
 ) -> list[dict]:
     """Read active skill contributions for tools of one catalog source."""
+    from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
     from infrastructure.rdb.client import get_db_session
 
     tool, instance = ToolInfo, ToolInstance
