@@ -15,7 +15,7 @@ from fastapi import APIRouter, Request
 from pydantic import ValidationError
 from starlette.responses import JSONResponse
 
-from infrastructure.web.server.agentos_lifecycle import run_until_disconnect
+from nexent_web.server.agentos_lifecycle import run_until_disconnect
 
 logger = logging.getLogger(__name__)
 

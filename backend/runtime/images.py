@@ -12,7 +12,7 @@ from contracts.constants import environment
 from nexent.core.concurrency import get_current_thread_manager
 from nexent.multi_modal.image_filter import ImageImportanceFilter
 
-from infrastructure.web_images import load_web_image
+from runtime.web_images import load_web_image
 
 logger = logging.getLogger(__name__)
 _NEGATIVE_PROMPT = "logo or banner or background or advertisement or icon or avatar"

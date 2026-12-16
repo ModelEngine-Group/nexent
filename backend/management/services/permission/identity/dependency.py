@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 # The lane policy is shared Web-layer plumbing: the ops ``/nb`` mirror selects
 # the same credential kind without importing this (management-only) module.
 # Re-exported here so existing management call sites keep working.
-from infrastructure.web.server.northbound import (  # noqa: F401 - re-exported
+from nexent_web.server.northbound import (  # noqa: F401 - re-exported
     credential_kind_for_path,
     is_northbound_path,
 )

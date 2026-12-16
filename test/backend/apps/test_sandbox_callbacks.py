@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from infrastructure.web.server.app_factory import create_app
+from nexent_web.server.app_factory import create_app
 from contracts.constants import environment
 from runtime.api import sandbox
 

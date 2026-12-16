@@ -26,7 +26,7 @@ from infrastructure.redis.run_state import runtime_state_service
 from nexent.core.concurrency import ManagedTaskSpec, ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context
 from runtime.adapters.nexent.runner import DeferredAgentRun, agent_run
-from infrastructure.web.server.agentos_lifecycle import run_until_disconnect
+from nexent_web.server.agentos_lifecycle import run_until_disconnect
 from runtime.agentos.capacity import runtime_capacity_response
 from runtime.agentos.debug import debug_owner
 from runtime.agentos.prepared_evaluation import discard_prepared_workspace, load_prepared_run, prepare_run_snapshot

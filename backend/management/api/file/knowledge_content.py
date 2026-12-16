@@ -15,7 +15,7 @@ from management.services.knowledge_base.image_ticket import open_image_ticket
 from management.services.permission.identity.session import get_current_user_id
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 
-from infrastructure.web.server.knowledge_errors import knowledge_error
+from nexent_web.server.knowledge_errors import knowledge_error
 from infrastructure.agentos_identity import ServicePrincipal
 
 router = APIRouter(prefix="/file/knowledge")

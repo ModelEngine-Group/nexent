@@ -11,7 +11,7 @@ from management.api.knowledge_base import vectordatabase as module
 from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 
-from infrastructure.web.server.exception_handlers import register_exception_handlers
+from nexent_web.server.exception_handlers import register_exception_handlers
 
 
 @pytest.fixture

@@ -17,7 +17,7 @@ from pydantic import TypeAdapter, ValidationError
 from runtime.model.service import ModelAccessError, ModelService
 from starlette.responses import JSONResponse
 
-from infrastructure.web.server.knowledge_errors import knowledge_error
+from nexent_web.server.knowledge_errors import knowledge_error
 
 _INVOKE = TypeAdapter(ModelInvocation)
 logger = logging.getLogger(__name__)

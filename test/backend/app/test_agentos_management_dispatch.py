@@ -12,7 +12,7 @@ from contracts.agentos import AgentOperation, AgentRunReference
 from contracts.constants import environment
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from infrastructure.rdb.agent_admission import AdmissionClaim
-from infrastructure.web.server import conversation_submission
+from nexent_web.server import conversation_submission
 from management.services.agent import prepared_turn, runtime_client
 from runtime.agentos import prepared_run
 from runtime.agentos.middleware import AgentOSMiddleware

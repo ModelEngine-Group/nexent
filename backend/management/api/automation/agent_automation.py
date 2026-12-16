@@ -7,7 +7,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 
 from contracts.errors.exceptions import UnauthorizedError
 from contracts.errors.exceptions import AgentAutomationError
-from infrastructure.web.server.automation import automation_http_error as _map_error, public_automation_run as _public_run
+from nexent_web.server.automation import automation_http_error as _map_error, public_automation_run as _public_run
 from management.services.automation.service import agent_automation_facade
 from contracts.automation import AutomationProposalConfirmRequest, AutomationProposalCreateRequest, AutomationProposalPatchRequest, AutomationResponse, AutomationTaskPatchRequest
 from management.services.permission.identity.session import get_current_user_id

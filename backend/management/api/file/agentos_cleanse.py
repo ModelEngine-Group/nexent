@@ -18,7 +18,7 @@ from nexent.storage.errors import DeadlineExceeded
 from nexent.storage.models import OperationContext
 from starlette.responses import JSONResponse
 
-from infrastructure.web.server.knowledge_errors import knowledge_error
+from nexent_web.server.knowledge_errors import knowledge_error
 
 logger = logging.getLogger(__name__)
 _DEADLINE_SECONDS = 10

@@ -59,11 +59,10 @@ _project_package_paths = {
     "nexent": os.path.join(_sdk_dir, "nexent"),
     "backend": _backend_dir,
     "backend.tools": os.path.join(_backend_dir, "tools"),
-    "infrastructure.web": os.path.join(_repo_dir, "infrastructure", "web"),
     "backend.mcp": os.path.join(_backend_dir, "mcp"),
 }
-for _namespace in ("management", "infrastructure", "runtime", "contracts", "data_process", "gateway"):
-    _namespace_path = Path(_repo_dir if _namespace == "infrastructure" else _backend_dir) / _namespace
+for _namespace in ("management", "infrastructure", "nexent_web", "runtime", "contracts", "data_process", "gateway"):
+    _namespace_path = Path(_repo_dir if _namespace in {"infrastructure", "nexent_web"} else _backend_dir) / _namespace
     _project_package_paths[_namespace] = str(_namespace_path)
     for _initializer in _namespace_path.rglob("__init__.py"):
         _relative = _initializer.parent.relative_to(_namespace_path)

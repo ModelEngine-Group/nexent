@@ -20,7 +20,7 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
 )
 from management.services.permission.identity import dependency as dep
-from infrastructure.web.server import northbound as shared_nb
+from nexent_web.server import northbound as shared_nb
 from management.services.permission.identity import northbound as nb
 
 

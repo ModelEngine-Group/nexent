@@ -15,8 +15,8 @@ from http import HTTPStatus
 
 from starlette.requests import Request
 
-from infrastructure.web.server.northbound import is_northbound_path, northbound_envelope
-from infrastructure.web.server.request_context import get_request_id
+from nexent_web.server.northbound import is_northbound_path, northbound_envelope
+from nexent_web.server.request_context import get_request_id
 
 logger = logging.getLogger(__name__)
 

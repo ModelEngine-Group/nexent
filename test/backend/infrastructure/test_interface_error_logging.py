@@ -11,7 +11,7 @@ import httpx
 import pytest
 from redis.exceptions import ResponseError
 
-from infrastructure.web import logging as service_logging
+from nexent_web import logging as service_logging
 from contracts.agentos import (
     AgentOperation,
     RunSpecModel,

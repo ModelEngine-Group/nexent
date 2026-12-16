@@ -39,8 +39,8 @@ COPY backend/ext_components/__init__.py /opt/backend/ext_components/
 COPY backend/ext_components/aidp/__init__.py /opt/backend/ext_components/aidp/
 COPY backend/ext_components/aidp/consts/aidp_exceptions.py /opt/backend/ext_components/aidp/consts/
 COPY backend/gateway/__init__.py /opt/backend/gateway/
-COPY infrastructure/web/logging.py infrastructure/web/rotating_file_handler.py /opt/infrastructure/web/
-COPY infrastructure/web/server/__init__.py infrastructure/web/server/exception_handlers.py infrastructure/web/server/northbound.py infrastructure/web/server/request_context.py /opt/infrastructure/web/server/
+COPY nexent_web/__init__.py nexent_web/logging.py nexent_web/rotating_file_handler.py /opt/nexent_web/
+COPY nexent_web/server/__init__.py nexent_web/server/exception_handlers.py nexent_web/server/northbound.py nexent_web/server/request_context.py /opt/nexent_web/server/
 COPY infrastructure/redis /opt/infrastructure/redis
 COPY backend/management/__init__.py /opt/backend/management/
 COPY backend/management/api/__init__.py /opt/backend/management/api/

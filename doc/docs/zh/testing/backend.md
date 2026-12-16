@@ -8,7 +8,6 @@
 
 ```
 test/backend/
-├── adapters/              # 适配器测试（如 jiuwen_sdk_adapter）
 ├── agents/                # 智能体核心测试
 │   ├── test_agent_run_manager.py
 │   ├── test_create_agent_info.py

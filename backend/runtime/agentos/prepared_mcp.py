@@ -99,7 +99,7 @@ class PreparedMCP:
                 raise ValueError("Ambiguous MCP callable")
             if server_id not in self.hosts:
                 if server_id is None:
-                    from infrastructure.http_client import create_httpx_client
+                    from nexent_web.client import create_httpx_client
 
                     host["httpx_client_factory"] = create_httpx_client
                 else:
@@ -112,7 +112,7 @@ class PreparedMCP:
                         # client. Enabled records keep the SDK default verified
                         # client. The factory is injected after revision validation
                         # so stored binding revisions stay unchanged.
-                        from infrastructure.http_client import create_httpx_client
+                        from nexent_web.client import create_httpx_client
 
                         host["httpx_client_factory"] = create_httpx_client
                 # Carry the server's usage name so the SDK can route each tool

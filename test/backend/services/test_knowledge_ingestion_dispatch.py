@@ -265,7 +265,7 @@ async def test_failed_dispatch_makes_ready_unavailable_but_keeps_liveness(cycle)
     import httpx
     from fastapi import FastAPI
 
-    from infrastructure.web.server.health import install_health_contract
+    from nexent_web.server.health import install_health_contract
 
     app = FastAPI()
     install_health_contract(app)
@@ -286,7 +286,7 @@ async def test_failed_document_cleanup_keeps_management_ready(cycle, monkeypatch
     import httpx
     from fastapi import FastAPI
 
-    from infrastructure.web.server.health import install_health_contract
+    from nexent_web.server.health import install_health_contract
 
     cycle.rows[0]["operation"] = "delete"
     deletion = SimpleNamespace(advance=AsyncMock(side_effect=InvalidInput()))
@@ -315,7 +315,7 @@ async def test_ingestion_denied_after_discovery_leaves_base_cleanup_running(cycl
     import httpx
     from fastapi import FastAPI
 
-    from infrastructure.web.server.health import install_health_contract
+    from nexent_web.server.health import install_health_contract
 
     denied = asyncio.Event()
     cleanup_ran = asyncio.Event()

@@ -29,6 +29,7 @@ on:
     paths:
       - 'backend/**'
       - 'infrastructure/**'
+      - 'nexent_web/**'
       - 'sdk/**'
       - 'deploy/common/**'
       - 'deploy/tests/**'
@@ -42,6 +43,7 @@ on:
     paths:
       - 'backend/**'
       - 'infrastructure/**'
+      - 'nexent_web/**'
       - 'sdk/**'
       - 'deploy/common/**'
       - 'deploy/tests/**'

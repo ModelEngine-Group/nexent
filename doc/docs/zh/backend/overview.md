@@ -24,7 +24,7 @@ backend/
 │   ├── db/
 │   └── services/
 │       ├── agent/          # NL2Agent
-│       ├── evaluation/     # Jiuwen
+│       ├── evaluation/
 │       ├── model/          # configs/model_catalog.json, migrate_model_outlets.py
 │       └── ...
 ├── mcp/
@@ -39,11 +39,15 @@ backend/
 
 infrastructure/
 ├── file_processing/assets/
-├── http_client.py
 ├── model_catalog_loader.py
 ├── voice/assets/
-├── web/server/
 └── ...
+
+nexent_web/
+├── client.py
+├── logging.py
+├── rotating_file_handler.py
+└── server/
 ```
 
 ## 架构职责

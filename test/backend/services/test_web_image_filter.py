@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 from runtime.images import WebImageFilter
 
-from infrastructure.web_images import load_web_image
+from runtime.web_images import load_web_image
 
 
 @pytest.mark.parametrize("url", ["s3://bucket/key", "data:image/png;base64,abc", "/tmp/image.png", "https://test/image.svg"])

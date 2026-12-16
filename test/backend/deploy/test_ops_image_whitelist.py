@@ -34,7 +34,7 @@ import ops.launcher
 
 assert "nexent.core.agents.contracts.config" not in sys.modules, "Ops must not load Agent SDK configuration"
 
-import infrastructure.web.server.northbound
+import nexent_web.server.northbound
 import management.services.permission.identity.northbound
 import ops.api.monitoring
 import ops.api.northbound_envelope

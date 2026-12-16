@@ -1358,7 +1358,7 @@ def test_knowledge_health_hides_unexpected_provider_errors():
     (RuntimeServiceTimeoutError("private runtime endpoint"), "Knowledge health check timed out"),
 ])
 async def test_reported_health_deadline_keeps_application_envelope_without_error_log(caplog, error, message):
-    from infrastructure.web.server.exception_handlers import register_exception_handlers
+    from nexent_web.server.exception_handlers import register_exception_handlers
 
     proof_app = FastAPI()
     proof_app.include_router(router)

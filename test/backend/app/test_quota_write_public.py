@@ -11,7 +11,7 @@ from management.services.knowledge_base.quota_write import (
 )
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 
-from infrastructure.web.server.app_factory import create_app
+from nexent_web.server.app_factory import create_app
 from infrastructure.agentos_identity import ServicePrincipal
 
 CASES = [

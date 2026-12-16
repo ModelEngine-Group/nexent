@@ -25,7 +25,7 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import NotFound, Conflict, DeadlineExceeded, InvalidInput, ScopeDenied
 from nexent.storage.models import FieldPatch, OperationContext, Revision, WriteOutcome
 
-from infrastructure.http_client import create_httpx_client
+from nexent_web.client import create_httpx_client
 from infrastructure.agentos_client import AgentOSClient
 from management.services.model import metadata as model_catalog
 from infrastructure.knowledge_catalog import CATALOG, knowledge_catalog_ports

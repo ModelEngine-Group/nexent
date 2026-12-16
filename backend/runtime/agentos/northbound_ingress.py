@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import Response
 
-from infrastructure.web.server.northbound import check_and_consume_rate_limit
+from nexent_web.server.northbound import check_and_consume_rate_limit
 from contracts.agentos import (
     AgentResume,
     AgentRunReference,

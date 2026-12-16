@@ -11,6 +11,7 @@ on:
     paths:
       - 'backend/**'
       - 'infrastructure/**'
+      - 'nexent_web/**'
       - 'sdk/**'
       - 'deploy/images/dockerfiles/main/**'
       - 'deploy/images/dockerfiles/ops/**'
@@ -26,6 +27,7 @@ on:
     paths:
       - 'backend/**'
       - 'infrastructure/**'
+      - 'nexent_web/**'
       - 'sdk/**'
       - 'deploy/images/dockerfiles/main/**'
       - 'deploy/images/dockerfiles/ops/**'

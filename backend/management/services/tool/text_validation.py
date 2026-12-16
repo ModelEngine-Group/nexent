@@ -10,7 +10,7 @@ from management.services.agent.preparation.analysis import prepare_analysis_tool
 from nexent.core.agents.contracts.config import ToolConfig
 from nexent.core.concurrency import run_blocking
 
-from infrastructure.http_client import create_httpx_client
+from nexent_web.client import create_httpx_client
 from infrastructure.agent_snapshot import export_analysis_binding
 from infrastructure.agentos_client import AgentOSClient
 

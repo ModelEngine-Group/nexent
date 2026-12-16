@@ -32,7 +32,7 @@ from backend.tools.mcp.local_mcp_service import (
     LOCAL_MCP_TOOL_NAME_OVERRIDES,
     local_mcp_service,
 )
-from infrastructure.web.logging import get_uvicorn_logging_config
+from nexent_web.logging import get_uvicorn_logging_config
 
 
 logging.config.dictConfig(get_uvicorn_logging_config(categories=["mcp"]))

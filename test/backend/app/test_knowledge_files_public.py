@@ -10,7 +10,7 @@ from management.api.knowledge_base import vectordatabase as ordinary
 from management.services.knowledge_base import file_listing
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 
-from infrastructure.web.server.exception_handlers import register_exception_handlers
+from nexent_web.server.exception_handlers import register_exception_handlers
 
 
 @pytest.fixture

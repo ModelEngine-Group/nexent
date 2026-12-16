@@ -5,7 +5,7 @@ import logging
 
 import pytest
 
-import infrastructure.web.logging as shared_logging
+import nexent_web.logging as shared_logging
 
 
 @pytest.mark.parametrize(('level', 'debug', 'expected'), [('INFO', False, 'INFO'), ('WARNING', False, 'WARNING'), ('INFO', True, 'DEBUG')])

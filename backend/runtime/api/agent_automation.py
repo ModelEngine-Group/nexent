@@ -30,7 +30,7 @@ from runtime.executions import AgentRunConcurrencyExceededError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import Response
 
-from infrastructure.web.server.automation import automation_http_error, public_automation_run
+from nexent_web.server.automation import automation_http_error, public_automation_run
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.automation_execution import prepare_run_cancellation
 

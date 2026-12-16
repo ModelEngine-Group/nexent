@@ -63,7 +63,7 @@ from fastapi import FastAPI
 from http import HTTPStatus
 
 from management.api.mcp.remote_mcp import router
-from infrastructure.web.server.app_factory import register_exception_handlers
+from nexent_web.server.app_factory import register_exception_handlers
 
 from management.api.mcp import remote_mcp as remote_app
 remote_app.MCPConnectionError = MCPConnectionError

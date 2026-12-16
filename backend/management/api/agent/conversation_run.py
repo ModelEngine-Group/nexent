@@ -8,7 +8,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
-from infrastructure.web.server.request_context import ConversationRunRoute
+from nexent_web.server.request_context import ConversationRunRoute
 
 from contracts.agent import AgentRequest
 from contracts.agentos import (

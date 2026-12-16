@@ -153,6 +153,7 @@ FROM scratch AS backend-common-files
 COPY --from=tiktoken-cache /opt/tiktoken-cache /opt/tiktoken-cache
 COPY --from=litellm-models /litellm_models.json /opt/nexent/litellm_models.json
 COPY infrastructure /opt/infrastructure
+COPY nexent_web /opt/nexent_web
 COPY backend/nexent_agentos /opt/backend/nexent_agentos
 COPY VERSION /opt/nexent/VERSION
 COPY --chmod=0755 deploy/common/run-sql-migrations.sh deploy/common/start-backend.sh /opt/nexent/scripts/

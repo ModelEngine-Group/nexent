@@ -14,7 +14,7 @@ from contracts.errors.exceptions import (
     QuotaExceededError,
     TokenExpiredError,
 )
-from infrastructure.web.server.request_context import get_request_id
+from nexent_web.server.request_context import get_request_id
 
 try:
     from ext_components.aidp.consts.aidp_exceptions import (
@@ -184,7 +184,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         # any service response middleware, so northbound paths must get their
         # published three-field contract body here: the envelope middleware
         # never sees an uncaught exception's response.
-        from infrastructure.web.server.northbound import is_northbound_path
+        from nexent_web.server.northbound import is_northbound_path
 
         if request is not None and is_northbound_path(
                 request.scope.get("path") or str(getattr(request.url, "path", ""))):

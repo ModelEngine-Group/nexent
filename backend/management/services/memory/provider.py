@@ -52,7 +52,7 @@ logger = logging.getLogger("memory_backend_adapter")
 
 
 async def _store_agent_memory(payload: Dict[str, Any], agent_id: int) -> Dict[str, Any]:
-    from infrastructure.http_client import create_httpx_client
+    from nexent_web.client import create_httpx_client
     from contracts.agentos import AgentMemoryStore
     from contracts.constants import environment
     from management.clients.agentos import AgentOSClient

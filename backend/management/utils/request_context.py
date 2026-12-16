@@ -11,7 +11,7 @@ from fastapi import Request
 # resolve audit client addresses, so their definitions live with that layer
 # (the shared layer must not import business source). Re-exported here so the
 # existing management call sites keep working.
-from infrastructure.web.server.request_context import (  # noqa: F401 - re-exported
+from nexent_web.server.request_context import (  # noqa: F401 - re-exported
     REQUEST_ID_HEADER,
     get_client_ip,
     get_request_id,

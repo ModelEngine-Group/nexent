@@ -6,7 +6,7 @@ Every entry owns a stable ``code``, an HTTP ``status`` and a default message, so
 the same failure reads the same way from the internal and the northbound entry.
 
 This table is a contract, not a business service. It lives under
-``contracts.errors`` because the shared Web layer (``infrastructure/web/server``)
+``contracts.errors`` because the shared Web layer (``nexent_web/server``)
 translates domain failures too, and that layer must not import business source.
 Keeping the table here lets both entries read one definition without the shared
 layer depending on ``management`` or ``runtime``.

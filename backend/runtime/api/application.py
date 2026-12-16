@@ -5,8 +5,8 @@ import logging
 import time
 from contextlib import asynccontextmanager
 
-from infrastructure.web.server.app_factory import create_app
-from infrastructure.web.server.thread_capacity import operator_thread_capacity
+from nexent_web.server.app_factory import create_app
+from nexent_web.server.thread_capacity import operator_thread_capacity
 from runtime.agentos.automation_completion import recover_pending_manual_projections
 from runtime.agentos.memory import create_memory_store_router
 from runtime.agentos.middleware import AgentOSMiddleware

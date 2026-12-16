@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from management.api.knowledge_base import vectordatabase as module
 from nexent.storage.errors import ScopeDenied
 
-from infrastructure.web.server.exception_handlers import register_exception_handlers
+from nexent_web.server.exception_handlers import register_exception_handlers
 
 
 @pytest.fixture

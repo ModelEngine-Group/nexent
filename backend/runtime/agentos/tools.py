@@ -32,8 +32,8 @@ from runtime.agentos.prepared_knowledge import materialize_knowledge_search
 from runtime.thread_management import runtime_thread_manager
 from starlette.responses import JSONResponse
 
-from infrastructure.web.server.agentos_lifecycle import run_until_disconnect
-from infrastructure.web.server.knowledge_errors import knowledge_error
+from nexent_web.server.agentos_lifecycle import run_until_disconnect
+from nexent_web.server.knowledge_errors import knowledge_error
 
 logger = logging.getLogger(__name__)
 TOOL_INVOCATION_SECONDS = 600

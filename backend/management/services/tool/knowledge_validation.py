@@ -11,7 +11,7 @@ from management.services.agent.preparation.knowledge_search import (
 )
 from nexent.core.agents.contracts.config import ToolConfig
 
-from infrastructure.http_client import create_httpx_client
+from nexent_web.client import create_httpx_client
 from infrastructure.agentos_client import AgentOSClient
 
 

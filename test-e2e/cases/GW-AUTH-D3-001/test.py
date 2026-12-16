@@ -28,7 +28,7 @@ from gateway.application import create_gateway_app
 from gateway.security.management_client import lookup_identity
 from gateway.configuration import GatewaySettings
 from gateway.identity.downstream import IDENTITY_HEADER, identity_context, sign_identity, sign_lookup
-from infrastructure.web.server.app_factory import create_app
+from nexent_web.server.app_factory import create_app
 from backend.mcp.credential_client import resolve_mcp_identity
 from backend.mcp.identity_router import TenantMCPRouter
 from gateway.identity.protocol import sign_delegation

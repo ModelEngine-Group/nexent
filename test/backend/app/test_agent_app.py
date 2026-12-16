@@ -180,7 +180,7 @@ for _package in ("nexent", "nexent.core", "nexent.core.agents", "nexent.core.mod
 # Now safe to import app modules after all mocks are set up
 from management.api.agent.agent import agent_config_router, get_workbench_bootstrap_api
 from management.api.agent import conversation_run
-from infrastructure.web.server.app_factory import register_exception_handlers
+from nexent_web.server.app_factory import register_exception_handlers
 
 
 

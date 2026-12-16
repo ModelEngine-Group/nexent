@@ -24,7 +24,7 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 from nexent.storage.models import OperationContext
 
-from infrastructure.http_client import create_httpx_client
+from nexent_web.client import create_httpx_client
 from infrastructure.agentos_client import AgentOSClient
 from infrastructure.knowledge_listing_timing import listing_timing
 

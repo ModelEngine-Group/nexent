@@ -11,7 +11,7 @@ from contracts.constants import environment
 from contracts.errors.exceptions import TokenExpiredError
 from gateway.identity import internal_tokens
 from gateway.identity.downstream import IDENTITY_HEADER, identity_context, sign_identity
-from infrastructure.web.server.app_factory import create_app
+from nexent_web.server.app_factory import create_app
 
 
 def is_runtime_service_request(method, path):

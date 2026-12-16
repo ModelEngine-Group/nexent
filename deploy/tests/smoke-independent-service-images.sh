@@ -89,7 +89,7 @@ with build_opener(ProxyHandler({})).open(sys.argv[1], timeout=2) as response:
 check_shared_monitoring() {
   docker exec "$1" sh -ec '
     test -f /opt/infrastructure/monitoring/runtime.py
-    for launcher in /opt/infrastructure/web/*_service.py; do
+    for launcher in /opt/nexent_web/*_service.py; do
       if [ -e "$launcher" ] || [ -L "$launcher" ]; then
         echo "Unexpected HTTP launcher: $launcher" >&2
         exit 1

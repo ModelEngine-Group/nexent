@@ -10,8 +10,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from infrastructure.system_configuration.runtime import SystemConfigurationRuntime
-from infrastructure.web.server.app_factory import create_app
-from infrastructure.web.server.health import install_health_contract
+from nexent_web.server.app_factory import create_app
+from nexent_web.server.health import install_health_contract
 
 from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
 

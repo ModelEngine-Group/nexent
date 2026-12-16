@@ -54,7 +54,7 @@ from runtime.agentos.persisted_agent_preparation import (
 from runtime.agentos.resume import find_active
 from starlette.responses import Response
 
-from infrastructure.web.server.conversation_submission import submit_conversation
+from nexent_web.server.conversation_submission import submit_conversation
 from infrastructure.agent_context_inputs import (
     prepend_current_time,
     strip_current_time_prefix,

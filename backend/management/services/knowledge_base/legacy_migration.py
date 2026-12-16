@@ -46,7 +46,7 @@ from nexent.storage.errors import (
 )
 from pydantic import ValidationError
 
-from infrastructure.http_client import create_httpx_client
+from nexent_web.client import create_httpx_client
 from infrastructure.agentos_client import AgentOSClient
 from infrastructure.knowledge_ingestion import (
     activate_legacy_identity,

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from infrastructure.web.server import app_factory
+from nexent_web.server import app_factory
 from gateway.identity import downstream, internal_tokens, middleware
 
 

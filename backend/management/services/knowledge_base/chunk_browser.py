@@ -26,7 +26,7 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput, NotFound, ScopeDenied
 from nexent.storage.models import OperationContext
 
-from infrastructure.http_client import create_httpx_client
+from nexent_web.client import create_httpx_client
 from infrastructure.agentos_client import AgentOSClient
 
 logger = logging.getLogger(__name__)
