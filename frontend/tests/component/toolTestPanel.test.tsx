@@ -91,8 +91,8 @@ describe("bound knowledge in the shared tool test panel", () => {
           name,
           "local",
           "",
-          { query: "receipts", [selectionParam]: ["policy"] },
-          { top_k: 5, [selectionParam]: ["policy"] },
+          { query: "receipts", index_names: ["policy"] },
+          { top_k: 5, index_names: ["policy", "other"] },
           "zh"
         )
       );
@@ -167,7 +167,7 @@ describe("bound knowledge in the shared tool test panel", () => {
       const editScope = (ids: string[]) =>
         fireEvent.change(screen.getByRole("textbox"), {
           target: {
-            value: JSON.stringify({ query: "travel", [scopeParam]: ids }),
+            value: JSON.stringify({ query: "travel", index_names: ids }),
           },
         });
       const switchToForm = () =>
@@ -196,8 +196,8 @@ describe("bound knowledge in the shared tool test panel", () => {
           name,
           "local",
           "",
-          { query: "travel", [scopeParam]: ["handbook"] },
-          { [scopeParam]: ["handbook"] },
+          { query: "travel", index_names: ["handbook"] },
+          { index_names: boundIds },
           "zh"
         )
       );

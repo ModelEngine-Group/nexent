@@ -12,7 +12,7 @@ from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.skill_execution_records import read_tool_skill_pairs
 from infrastructure.shared_tool_configuration import (
-    _public_values, _specs, choose_tool_values, merge_shared_values,
+    _public_values, _specs, choose_tool_values, merge_shared_values, shared_tool_storage_params,
 )
 from management.db.agent.version import lock_agent_versions
 from management.db.models import AgentInfo, SkillInfo, SkillInstance, ToolInfo
@@ -100,7 +100,7 @@ def _change_draft(session, tenant_id, agent_id, skill_id, declarations, actor, a
     elif rollback:
         return {"status": "already_compatible"}
 
-    legacy_override = _config(instance.config_values)
+    legacy_override = shared_tool_storage_params(tool, _config(instance.config_values))
     skill_values = {key: value for key, value in legacy_override.items() if key not in _specs(tool)}
     if rollback:
         compatible, _ = _public_values(tool, current_params)
@@ -116,7 +116,7 @@ def _change_draft(session, tenant_id, agent_id, skill_id, declarations, actor, a
         contributors = read_tool_skill_pairs(agent_id, 0, tenant_id, db_session=session)
         if sum(tool["tool_id"] in record["tool_ids"] for _, record in contributors) != 1:
             raise ResourceBindingError("ambiguous_implicit_tool_binding")
-    legacy = {**_config(skill.config_values), **legacy_override}
+    legacy = {**shared_tool_storage_params(tool, _config(skill.config_values)), **legacy_override}
     values, conflicts, unresolved = choose_tool_values(tool, current_params if current_enabled else None, legacy)
     if unresolved:
         return {"status": "blocked", "reason": "invalid_or_missing_tool_fields", "fields": unresolved,

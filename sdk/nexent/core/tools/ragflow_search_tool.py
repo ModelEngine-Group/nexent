@@ -1,6 +1,8 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 import logging
-from typing import Any, Dict, List, Union
+from typing import Any, Dict, List, Union, Optional
 
 import httpx
 from pydantic import Field
@@ -8,7 +10,16 @@ from smolagents.tools import Tool
 
 from ..utils.observer import MessageObserver, ProcessType
 from ..utils.pydantic_utils import unwrap_field_info
-from ..utils.tools_common_message import SearchResultTextMessage, ToolCategory, ToolSign
+from ..utils.tools_common_message import (
+    SearchResultTextMessage,
+    ToolCategory,
+    ToolSign,
+    accept_legacy_knowledge_arguments,
+    empty_knowledge_scope_notice,
+    knowledge_search_inputs,
+    resolve_external_knowledge_ids,
+    validate_knowledge_query,
+)
 from ...utils.http_client_manager import http_client_manager
 
 logger = logging.getLogger("ragflow_search_tool")
@@ -31,21 +42,11 @@ class RAGFlowSearchTool(Tool):
     )
 
     inputs = {
-        "query": {
-            "type": "string",
-            "description": "The search query to perform.",
-            "description_zh": "要执行的搜索查询词",
-        },
+        **knowledge_search_inputs(),
         "doc_id": {
             "type": "string",
             "description": "Optional. Restrict search to a specific document ID. Pass a single document ID string, or a JSON array of document IDs. Leave empty to search across all documents in the selected datasets.",
             "description_zh": "可选。限定搜索到特定文档 ID。可传入单个文档 ID 字符串，或 JSON 数组格式的多个文档 ID。留空则在整个选定知识库中搜索。",
-            "nullable": True,
-        },
-        "dataset_ids": {
-            "type": "string",
-            "description": "Optional. JSON string array of RAGFlow dataset IDs to override the configured datasets for this search. When provided, only these datasets are searched instead of the configured ones.",
-            "description_zh": "可选。用于覆盖本次搜索配置的 RAGFlow 知识库 ID 列表（JSON 字符串数组）。传入时，只搜索此处指定的知识库，替换配置中的知识库列表。",
             "nullable": True,
         },
     }
@@ -148,7 +149,7 @@ class RAGFlowSearchTool(Tool):
         self.vector_similarity_weight = max(0.0, min(float(vector_similarity_weight if vector_similarity_weight is not None else 0.3), 1.0))
         self.keyword = keyword
         self.highlight = highlight
-        self.observer = observer
+        self.observer = unwrap_field_info(observer)
 
         self._http_client = http_client_manager.get_sync_client(
             base_url=self.server_url,
@@ -157,30 +158,6 @@ class RAGFlowSearchTool(Tool):
         )
 
         self.record_ops = 1
-
-    def _resolve_effective_dataset_ids(self, dataset_ids: Union[str, List[str]]) -> List[str]:
-        """Resolve effective dataset IDs, preferring runtime override over configured value.
-
-        Accepts both a JSON string array and a native list (e.g. from form-based
-        validation flows that pass KB selections directly as lists).
-        """
-        if not dataset_ids:
-            return self.dataset_ids
-
-        if isinstance(dataset_ids, list):
-            return [str(d) for d in dataset_ids]
-
-        dataset_ids = dataset_ids.strip()
-        try:
-            if dataset_ids.startswith("["):
-                return [str(d) for d in json.loads(dataset_ids)]
-            return [dataset_ids]
-        except (json.JSONDecodeError, TypeError) as e:
-            logger.warning(
-                f"Failed to parse runtime dataset_ids as JSON array: {e}, "
-                f"falling back to configured datasets"
-            )
-            return self.dataset_ids
 
     @staticmethod
     def _parse_doc_ids(doc_id: Union[str, List[str]]) -> List[str]:
@@ -243,23 +220,28 @@ class RAGFlowSearchTool(Tool):
 
         return search_results_json, search_results_return
 
-    def forward(self, query: str, doc_id: Union[str, List[str]] = "", dataset_ids: Union[str, List[str]] = "") -> str:
+    @accept_legacy_knowledge_arguments(scope_alias="dataset_ids", positional_scope=2, single_id=True)
+    def forward(self, query: str, doc_id: Union[str, List[str]] = "", index_names: Optional[List[str]] = None) -> str:
+        validate_knowledge_query(query)
+        knowledge_base_ids = resolve_external_knowledge_ids(self.dataset_ids, index_names)
+        if not knowledge_base_ids:
+            return empty_knowledge_scope_notice(index_names)
+
         if self.observer:
             # Tool running chunk is emitted by the SDK tool-call bridge in
             # core_agent.py. We only emit the search card from inside the tool.
             card_content = [{"icon": "search", "text": query}]
             self.observer.add_message("", ProcessType.CARD, json.dumps(card_content, ensure_ascii=False))
 
-        effective_dataset_ids = self._resolve_effective_dataset_ids(dataset_ids)
         doc_ids_list = self._parse_doc_ids(doc_id)
 
         logger.info(
             f"RAGFlowSearchTool called with query: '{query}', top_k: {self.top_k}, "
-            f"datasets: {effective_dataset_ids}, doc_id: '{doc_id}'"
+            f"datasets: {knowledge_base_ids}, doc_id: '{doc_id}'"
         )
 
         try:
-            search_results_data = self._search_ragflow(query, effective_dataset_ids, doc_ids_list)
+            search_results_data = self._search_ragflow(query, knowledge_base_ids, doc_ids_list)
             chunks = search_results_data.get("chunks", [])
 
             if not chunks:

@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from contracts.constants.constants import TOOL_PARAM_CONSTRAINT_KEYS, TOOL_PARAM_CONSTRAINT_RULES
 from contracts.errors.exceptions import ValidationError
 from contracts.errors.messages import ErrorMessage
+from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
 
 TOOL_PARAM_CONSTRAINT_ERROR_MESSAGES = ErrorMessage.get_param_constraint_messages()
 
@@ -153,8 +154,19 @@ def normalize_tool_value(tool, name, spec, value):
     return value
 
 
+def shared_tool_storage_params(tool, values):
+    """Accept public knowledge scope keys before validating the native Tool schema."""
+    name = knowledge_tool_name(tool.get("name"), tool.get("class_name"))
+    try:
+        return storage_knowledge_params(name, values or {})
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+
+
 def merge_shared_values(tool, previous, changes):
     """Apply submitted fields and validate the resulting constructor options."""
+    previous = shared_tool_storage_params(tool, previous)
+    changes = shared_tool_storage_params(tool, changes)
     specs = _specs(tool)
     if changes.keys() - specs.keys():
         raise ValidationError("Unknown Tool configuration field")
@@ -201,6 +213,8 @@ def _usable_value(tool, name, spec, value):
 
 def choose_tool_values(tool, explicit, legacy):
     """Select legal values and return field-only conflict and error details."""
+    explicit = shared_tool_storage_params(tool, explicit) if explicit is not None else None
+    legacy = shared_tool_storage_params(tool, legacy)
     values, conflicts, unresolved = {}, [], []
     for name, spec in sorted(_specs(tool).items()):
         default = _usable_value(tool, name, spec, spec.get("default"))

@@ -13,6 +13,7 @@ from zipfile import ZipFile
 import pytest
 import yaml
 
+from infrastructure.knowledge_tool_parameters import project_knowledge_tool
 from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES, read_official_declaration
 
 PACKAGE = "search-web-tavily"
@@ -181,6 +182,52 @@ def test_official_refresh_restores_existing_files_if_commit_fails(
     create.assert_not_called()
 
 
+@pytest.mark.parametrize("trusted_bundle", [True, False], ids=["bundled", "legacy-replacement"])
+def test_refreshing_knowledge_skill_preserves_saved_scope_and_credentials(
+    official_install, skill_modules, mocker, tmp_path, trusted_bundle,
+):
+    service, transfer = skill_modules
+    _, find, create, update, _, extract, _ = official_install
+    name = "search-dify"
+    archive_path = tmp_path / f"{name}.zip"
+    config_member = f"{name}/config/config.yaml"
+    with ZipFile(archive_path, "w") as archive:
+        archive.writestr(
+            f"{name}/SKILL.md",
+            f"---\nname: {name}\ndescription: Search Dify\nallowed-tools: [dify_search]\n---\nNew guide.\n",
+        )
+        archive.writestr(f"{name}/config/schema.yaml", yaml.safe_dump({
+            "index_names": {"type": "array", "required": False},
+            "api_key": {"type": "string", "required": True},
+            "top_k": {"type": "integer", "required": False},
+        }))
+        archive.writestr(config_member, yaml.safe_dump({"index_names": [], "api_key": "", "top_k": 3}))
+    find.return_value = {
+        "name": name, "source": "official", "config_values": {
+            "dataset_ids": '["saved"]', "api_key": "saved-key", "obsolete_option": True,
+        },
+    }
+    mocker.patch.object(service.skill_db, "find_available_local_tool_ids", return_value=[7])
+
+    if trusted_bundle:
+        assert transfer.install_skills_from_zip_for_tenant([name], TENANT) == [name]
+        assert update.call_args.kwargs["from_bundle"] is True
+        assert (tmp_path / "installed" / name / "SKILL.md").is_file()
+    else:
+        extract.side_effect = None
+        service.SkillService(tenant_id=TENANT).update_skill_from_file(
+            name, archive_path.read_bytes(), "zip", tenant_id=TENANT,
+        )
+        assert yaml.safe_load(extract.call_args.kwargs["file_overrides"][config_member]) == {
+            "index_names": ["saved"], "api_key": "saved-key", "top_k": 3,
+        }
+
+    refreshed = update.call_args.args[1]
+    assert refreshed["config_values"] == {"index_names": ["saved"], "api_key": "saved-key", "top_k": 3}
+    assert {item["name"] for item in refreshed["config_schemas"]} == {"index_names", "api_key", "top_k"}
+    create.assert_not_called()
+
+
 def test_official_status_uses_canonical_name_and_validates_installable_declaration(
     official_install, skill_modules, mocker, tmp_path,
 ):
@@ -291,7 +338,7 @@ def test_official_bundle_matches_registered_tool_contract(name, bundled_tool_cat
     assert declaration is not None
     tool = bundled_tool_catalog[declaration["declared_tool_name"]]
     inputs = json.loads(tool.inputs)
-    specs = {field["name"]: field for field in tool.params}
+    specs = {field["name"]: field for field in project_knowledge_tool(tool.model_dump(), canonical=True)["params"]}
     with ZipFile(directory / f"{name}.zip") as archive:
         schema = yaml.safe_load(archive.read(f"{name}/config/schema.yaml"))
         config = yaml.safe_load(archive.read(f"{name}/config/config.yaml"))
