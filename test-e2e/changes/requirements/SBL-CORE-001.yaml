@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: SBL-CORE-001
+  change_type: requirement
+  requirement_id: LAZY-R02
+  title: Defer Agent sandboxes to protected calls
+  description: Adapt Agent core execution to the checked sandbox interfaces and reject unverified remote isolation before dispatch.
+  affected_features:
+    existing: [SBE-001, TFP-001, SAI-001, KSM-SYSTEM]
+    added: [SBL-001]
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SBE-ACQUIRE-D3-001, TFP-D3-001, KSM-EXECUTION-D3-001]
+    added: [SBL-CORE-D3-001, SBL-LATENCY-D5-001, SBL-JIUWEN-K8S-D3-001, SBL-REMOTE-D3-001]
+    modified: [SAI-D3-001]
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+      - Jiuwen registers abilities and determines parallel eligibility without allocating a kernel.
+      - Protected Python initializes once at use, refuses local fallback, and cannot publish after cancellation.
+      - A trusted Docker SESSION holder follows the top-level Agent run.
+      - A Skill script without an authorized execution backend fails closed.
+      - A deployment-owned remote isolation requirement prevents unverifiable remote dispatch.
+    reason: Use UT for lifecycle and refusal branches, and D3 for actual Docker and Kubernetes allocation and MCP transport.
+    test_selectors:
+      - test/sdk/core/agents/test_jiuwen_adapter_lifecycle.py
+      - test/sdk/core/agents/test_jiuwen_parallel_sandbox.py
+      - test/sdk/core/agents/test_nexent_agent_tool_fastpath.py
+      - test/sdk/core/agents/test_nexent_agent_tool_fastpath_policy.py
+      - test/sdk/core/agents/test_sandbox_run_scripts.py
+      - test/sdk/core/agents/test_kubernetes_sandbox_runner.py
+      - test/sdk/core/agents/test_sandbox_remote_isolation.py
+      - test/backend/management/test_agent_runtime_boundaries.py::test_factory_uses_deployment_remote_isolation_policy
