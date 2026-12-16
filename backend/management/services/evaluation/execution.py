@@ -2,13 +2,12 @@
 
 from typing import Any
 
-from contracts.agentos import ChatMessage, EvaluationAgentResult, EvaluationAgentRun
+from contracts.agentos import EvaluationAgentResult, EvaluationAgentRun
 from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
 from contracts.evaluation import EvalCaseStatus, EvalPassStatus, EvalRunStatus
 from contracts.errors.exceptions import AppException, RuntimeUpstreamError
 
-import management.services.evaluation.jiuwen_sdk_adapter as adapter
 import asyncio
 import json
 import uuid
@@ -25,9 +24,8 @@ from management.db.evaluation.evaluator import get_evaluator
 from infrastructure.evaluation_scoring import EMPTY_ANSWER_REASON as _EMPTY_ANSWER_REASON
 from management.services.evaluation.common import logger
 from management.services.evaluation.dispatch import EvaluationSubmissionError
-from management.clients.model import invoke_chat_messages, invoke_chat_prompt_in_worker
+from management.clients.model import invoke_chat_prompt_in_worker
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
-from nexent.core.concurrency import run_blocking
 
 # Reason recorded for every evaluator when the agent produced no final answer.
 
@@ -712,41 +710,19 @@ async def _evaluate_query(
         score = {ev["name"]: 0.0 for ev in evaluators.values() if ev.get("name")}
         reason = {ev["name"]: _EMPTY_ANSWER_REASON for ev in evaluators.values() if ev.get("name")}
         return answer_text, events, score, reason
-    if evaluators:
-        score, reason = _score_with_evaluators(
-            evaluators=evaluators,
-            judge_system_prompt=judge_system_prompt,
-            tenant_id=tenant_id,
-            query=query,
-            expected=expected,
-            actual=answer_text,
-            judge_model_id=judge_model_id,
-            runtime_events=runtime_events or events,
-            context_window=context_window,
-            conversation_history=history,
-            user_id=user_id,
-        )
-    else:
-        def invoke_judge(messages):
-            return asyncio.run(invoke_chat_messages(
-                model_id=judge_model_id,
-                messages=[ChatMessage(role=message.role, content=message.content or "") for message in messages],
-                user_id=user_id,
-                tenant_id=tenant_id,
-            ))
-
-        score, reason = await run_blocking(
-            "agent-evaluation-semantic-judge",
-            adapter.evaluate_semantic_consistency,
-            lane="model-tool-io",
-            owner="management",
-            question=query,
-            expected_answer="",
-            model_answer=answer_text,
-            judge_invoker=invoke_judge,
-        )
-        score = {"semantic_consistency": score}
-        reason = {"semantic_consistency": reason}
+    score, reason = _score_with_evaluators(
+        evaluators=evaluators,
+        judge_system_prompt=judge_system_prompt,
+        tenant_id=tenant_id,
+        query=query,
+        expected=expected,
+        actual=answer_text,
+        judge_model_id=judge_model_id,
+        runtime_events=runtime_events or events,
+        context_window=context_window,
+        conversation_history=history,
+        user_id=user_id,
+    )
     return answer_text, events, score, reason
 
 

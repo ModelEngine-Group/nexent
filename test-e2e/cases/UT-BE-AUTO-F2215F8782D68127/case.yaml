@@ -22,7 +22,7 @@ case:
     legacy_asset_declaration: '- 无额外本地资产依赖；测试内构造最小 LanePolicy（含 model-tool-io lane）与简单协程 fixture。'
   steps:
   - order: 1
-    action: 导入 adapters/jiuwen_sdk_adapter 模块，确认其模块级加载不引用已删除的 backend/utils/thread_utils（GlobalThreadPool/submit/pool），且 run_async
+    action: 导入 management/services/evaluation/jiuwen_sdk_adapter 模块，确认其模块级加载不引用已删除的 backend/utils/thread_utils（GlobalThreadPool/submit/pool），且 run_async
       可正常访问。
     expected: 旧 backend/utils/thread_utils（GlobalThreadPool、submit、pool）已删除，模块不可导入且仓库内无残留引用。
   - order: 2
