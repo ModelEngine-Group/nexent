@@ -91,7 +91,6 @@ export function ClarificationMessageCard({
                 : "chat.planReview.directInstruction"
           )
         : "");
-    if (query.length > 8000) throw new Error(t("chat.planReview.invalid"));
     if (creation && selectCreationMode(form, answers)) {
       const messages = thread.getState().messages;
       const sourceIndex = messages.findIndex(
