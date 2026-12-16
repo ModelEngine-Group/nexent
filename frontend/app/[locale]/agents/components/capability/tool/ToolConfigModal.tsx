@@ -654,7 +654,11 @@ export default function ToolConfigModal({
     isSuccess: isKbListLoaded,
     refetch: refetchKnowledgeBases,
     clearKnowledgeBases,
-  } = useKnowledgeBasesForToolConfig(toolKbType, resolveKbConfig());
+  } = useKnowledgeBasesForToolConfig(
+    // Haotian uses its own knowledge sets above.
+    toolKbType === "haotian_search" ? null : toolKbType,
+    resolveKbConfig()
+  );
 
   // Restore testPanelKbIds from selectedKbIds after modal opens and config KBs are loaded.
   // Only runs when: (1) modal is open, (2) NOT from user confirmation, (3) knowledgeBases has been loaded.
