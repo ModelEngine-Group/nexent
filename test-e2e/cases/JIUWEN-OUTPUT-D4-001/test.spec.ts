@@ -125,7 +125,7 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
     }}});
     if(path==="/memory/config/load")return respond({MEMORY_SWITCH:"N"});
     if(path==="/agent/42/published")return respond({...fixture.draft,current_version_no:1});
-    if(path==="/conversation/agent_groups")return respond({code:0,data:[]});
+    if(path==="/conversation/agent_groups")return respond({code:0,data:{items:[],pinned_items:[],included_items:[],next_cursor:null}});
     if(path==="/conversation/workbench_pins")return respond({code:0,data:{items:[],total:0}});
     if(path==="/conversation/generate_title")return respond({code:0,data:"Output contract"});
     if(path==="/conversation/list")return respond({code:0,data:{items:[{conversation_id:101,conversation_title:"Output contract",agent_id:42,create_time:Date.now(),update_time:Date.now()}],metadata:{total:1,today:1,last_7_days:0,older:0}}});
