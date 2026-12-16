@@ -25,7 +25,7 @@ change:
   traditional_ut:
     decision: strengthen
     behaviors:
-    - A delayed actual SSE plan/progress stream survives the same draft receiving its server ID, whether its previous conversation placeholder is empty or equals the local thread ID.
+    - A delayed actual SSE plan/progress stream survives the same draft receiving its server ID, whether its previous conversation placeholder is empty, equals the local thread ID, or uses an existing agent-draft/workbench-draft remote alias.
     - Literal plan action parsing rejects duplicate fields, oversized code or AST data, missing required arguments and non-boolean confirmation; structural status assertions remain validated.
     - True thread/conversation switches still retire stale stream ownership.
     - Disabled planning exports same-named business MCP tools through the persisted MCP path.

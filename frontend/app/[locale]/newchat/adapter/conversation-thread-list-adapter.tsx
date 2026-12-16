@@ -130,7 +130,9 @@ export const restoreHistoricalPlan = (
     localThreadId !== undefined &&
     previous?.localThreadId === localThreadId &&
     (previous.conversationId === undefined ||
-      previous.conversationId === localThreadId) &&
+      previous.conversationId === localThreadId ||
+      previous.conversationId.startsWith("agent-draft:") ||
+      previous.conversationId.startsWith("workbench-draft:")) &&
     conversationId !== undefined;
   if (localThreadId !== undefined)
     historicalPlanBindings.set(store, { localThreadId, conversationId });

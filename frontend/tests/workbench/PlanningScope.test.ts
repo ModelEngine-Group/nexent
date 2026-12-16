@@ -4,7 +4,12 @@ import { expect, it } from "vitest";
 import { createPlanStore, getRuntimePlanStore } from "@/lib/planStore";
 import { restoreHistoricalPlan } from "@/app/newchat/adapter/conversation-thread-list-adapter";
 
-it.each([undefined, "draft-thread"])(
+it.each([
+  undefined,
+  "draft-thread",
+  "agent-draft:7:local",
+  "workbench-draft:local",
+])(
   "preserves a draft thread stream from placeholder %s when its server ID is bound",
   (placeholder) => {
     const store = createPlanStore();

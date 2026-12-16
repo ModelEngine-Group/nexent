@@ -57,7 +57,12 @@ async function consume(input: ChatModelRunOptions) {
     }
 }
 
-it.each([undefined, "draft-thread"])(
+it.each([
+  undefined,
+  "draft-thread",
+  "agent-draft:7:local",
+  "workbench-draft:local",
+])(
   "keeps delayed SSE plan and progress after placeholder %s receives its server ID",
   async (placeholder) => {
     let controller: ReadableStreamDefaultController<Uint8Array>;
