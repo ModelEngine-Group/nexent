@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 import logging
 from typing import List, Optional
@@ -16,6 +18,9 @@ from ..utils.tools_common_message import (
     ToolCategory,
     ToolSign,
     build_knowledge_search_response,
+    knowledge_search_inputs,
+    parse_knowledge_indices,
+    validate_knowledge_query,
     resolve_knowledge_search_scope,
 )
 
@@ -36,19 +41,7 @@ class KnowledgeBaseSearchTool(Tool):
     )
     description_zh = "执行本地知识库检索并返回最相关的结果。"
 
-    inputs = {
-        "query": {
-            "type": "string",
-            "description": "The search query to perform.",
-            "description_zh": "要执行的搜索查询词"
-        },
-        "index_names": {
-            "type": "array",
-            "description": "The list of index names to search",
-            "description_zh": "要索引的知识库",
-            "nullable": True
-        },
-    }
+    inputs = knowledge_search_inputs()
 
     # Internal parameter: restricts search results to specified document paths only.
     # Not exposed to LLM, only settable via tool_params from /chat/run.
@@ -130,14 +123,14 @@ class KnowledgeBaseSearchTool(Tool):
         """
         super().__init__()
         self.top_k = max(1, min(int(unwrap_field_info(top_k) or 3), 100))
-        self.observer = observer
-        self.vdb_core = vdb_core
+        self.observer = unwrap_field_info(observer)
+        self.vdb_core = unwrap_field_info(vdb_core)
         self.index_names = [] if index_names is None else index_names
-        self.search_mode = search_mode
-        self.embedding_model = embedding_model
-        self.rerank = rerank
-        self.rerank_model_name = rerank_model_name
-        self.rerank_model = rerank_model
+        self.search_mode = unwrap_field_info(search_mode)
+        self.embedding_model = unwrap_field_info(embedding_model)
+        self.rerank = unwrap_field_info(rerank)
+        self.rerank_model_name = unwrap_field_info(rerank_model_name)
+        self.rerank_model = unwrap_field_info(rerank_model)
         self.data_process_service = unwrap_field_info(data_process_service)
         self.display_name_to_index_map = display_name_to_index_map
         # `document_paths` is declared with `exclude=True` so smolagents passes the
@@ -249,7 +242,7 @@ class KnowledgeBaseSearchTool(Tool):
         requested_scope = (
             None
             if index_names is None or len(index_names) == 0
-            else self._convert_to_index_names(list(index_names))
+            else self._convert_to_index_names(index_names)
         )
         return resolve_knowledge_search_scope(
             configured_scope=configured_scope,
@@ -289,6 +282,9 @@ class KnowledgeBaseSearchTool(Tool):
         return filtered
 
     def forward(self, query: str, index_names: Optional[List[str]] = None) -> str:
+        validate_knowledge_query(query)
+        if index_names is not None:
+            index_names = parse_knowledge_indices(index_names)
         scope = self._resolve_search_scope(index_names)
         search_index_names = scope.used_scope
 

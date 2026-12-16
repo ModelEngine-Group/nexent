@@ -354,7 +354,8 @@ USER_PROMPT: |-
   ### Knowledge Tool Rules:
   - Describe only when retrieval is needed and how to use retrieval results.
   - Do not include concrete knowledge base names, IDs, index names, or KDS IDs.
-  - Do not fix `index_names` or `kds_list` in few-shot examples; the platform injects the runtime scope.
+  - Do not fix `index_names` in few-shot examples; the platform injects the runtime scope.
+  - Use `query` for every knowledge search. Use an `index_names` array when selecting a subset of the current allowed knowledge bases.
   - Follow the knowledge scope allowed for the current conversation. Never infer scope from history or static prompts.
   {% endif %}
 
