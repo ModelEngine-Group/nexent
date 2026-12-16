@@ -32,6 +32,10 @@ from ..utils.tools_common_message import (
     ToolCategory,
     ToolSign,
     build_knowledge_search_response,
+    accept_legacy_knowledge_arguments,
+    knowledge_search_inputs,
+    parse_knowledge_indices,
+    validate_knowledge_query,
     resolve_knowledge_search_scope,
 )
 from ...utils.http_client_manager import http_client_manager
@@ -93,22 +97,7 @@ class IndependentAidpSearchTool(Tool):
         "按已配置的向量、全文、图谱或组合方式检索独立 AIDP 知识库。工具配置提供默认知识库范围，"
         "每次调用也可以传入不同的 kds_list。相关图片需原样引用结果中的安全图片标记。"
     )
-    inputs = {
-        "query": {
-            "type": "string",
-            "description": "The search query string.",
-            "description_zh": "搜索查询词",
-        },
-        "kds_list": {
-            "type": "array",
-            "description": (
-                "Optional knowledge base IDs for this call. When omitted, the "
-                "knowledge bases configured on the tool are used."
-            ),
-            "description_zh": "本次调用使用的知识库 ID；不传时使用工具配置中的知识库",
-            "nullable": True,
-        },
-    }
+    inputs = knowledge_search_inputs()
     init_param_descriptions = {
         "server_url": {
             "description": "Independent AIDP API base URL",
@@ -329,10 +318,14 @@ class IndependentAidpSearchTool(Tool):
             permission_tracking_enabled=False,
         )
 
-    def forward(self, query: str, kds_list: Optional[List[str]] = None) -> str:
-        if not isinstance(query, str) or not query.strip():
-            raise ValueError("query is required and must be a non-empty string")
-        scope = self._resolve_search_scope(kds_list)
+    @accept_legacy_knowledge_arguments(scope_alias="kds_list", positional_scope=1)
+    def forward(self, query: str, index_names: Optional[List[str]] = None) -> str:
+        validate_knowledge_query(query)
+        if index_names is not None:
+            index_names = parse_knowledge_indices(index_names)
+            if len(index_names) > _MAX_KDS:
+                raise ValueError(f"index_names supports up to {_MAX_KDS} knowledge bases")
+        scope = self._resolve_search_scope(index_names)
         search_kds_list = scope.used_scope
         normalized_query = query.strip()
         if not search_kds_list:

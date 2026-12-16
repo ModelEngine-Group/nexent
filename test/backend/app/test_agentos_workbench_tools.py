@@ -11,7 +11,7 @@ from infrastructure.rdb import workbench_skill_records
 
 @pytest.fixture
 def catalog(monkeypatch):
-    row = {"tool_id": 8, "name": "shared", "source": "local",
+    row = {"tool_id": 8, "name": "shared", "class_name": "SharedTool", "source": "local",
            "params": [{"name": "enabled", "default": False}, {"name": "limit", "default": 10}]}
     session = Mock()
     session.execute.return_value.mappings.return_value.all.return_value = [row]

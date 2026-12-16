@@ -898,9 +898,17 @@ class TestCreateToolConfigList:
         ), patch(
             'management.services.agent.resource_resolver.skill_db.get_skill_by_id',
             side_effect=lambda skill_id, tenant_id: skills[skill_id],
-        ):
+        ), patch(
+            'management.services.agent.resource_resolver.query_tools_by_ids',
+            return_value=[{
+                "tool_id": 20, "name": "test_search", "source": "local", "is_available": True,
+                "params": [{"name": "api_key", "default": None}],
+            }],
+        ) as query_tools:
             with pytest.raises(SkillValidationError, match="different values"):
                 _resolve_runtime_tool_records(1, "tenant-1")
+
+        query_tools.assert_called_once_with([20])
 
     @pytest.mark.asyncio
     async def test_create_tool_config_list_basic(self):
@@ -1497,35 +1505,6 @@ class TestCreateAgentConfig:
         assert call["deadline"] > 0
         mocks["search_tool"].assert_awaited_once()
         mocks["agent_config"].assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_create_agent_config_managed_path_includes_builtin_tools_in_context(self):
-        """Managed path should describe the same builtin tools that AgentConfig exposes."""
-        builtin_tools = [
-            types.SimpleNamespace(name="run_skill_script"),
-            types.SimpleNamespace(name="read_skill_md"),
-            types.SimpleNamespace(name="read_skill_config"),
-            types.SimpleNamespace(name="download_from_s3"),
-            types.SimpleNamespace(name="upload_to_s3"),
-        ]
-        with patch(
-            'management.services.agent.preparation.compiler._get_skill_script_tools',
-            return_value=builtin_tools,
-        ):
-            mocks = await self._run_context_manager_case(
-                enable_context_manager=True,
-                template="legacy {{duty}}",
-                prepared_prompt="",
-            )
-
-        context_tools = mocks["build_components"].call_args.kwargs["tools"]
-        agent_tools = mocks["agent_config"].call_args.kwargs["tools"]
-
-        assert "run_skill_script" in context_tools
-        assert "read_skill_md" in context_tools
-        assert "read_skill_config" in context_tools
-        assert "write_skill_file" not in context_tools
-        assert set(context_tools) == {tool.name for tool in agent_tools}
 
     @pytest.mark.asyncio
     async def test_create_agent_config_managed_path_includes_builtin_tools_in_context(self):
@@ -3570,7 +3549,12 @@ class TestDispatchProfileHitMetric:
 
 
 @pytest.mark.asyncio
-async def test_runtime_knowledge_records_reach_tool_constructor_without_mutation(mocker):
+@pytest.mark.parametrize(("requested", "authorization"), [
+    (["new"], None),
+    (["attempted-widening"], {"index_names": ["new"]}),
+    ([" "], {"index_names": ["new"]}),
+])
+async def test_runtime_knowledge_records_reach_tool_constructor_without_mutation(mocker, requested, authorization):
     from copy import deepcopy
     from types import SimpleNamespace
 
@@ -3587,16 +3571,30 @@ async def test_runtime_knowledge_records_reach_tool_constructor_without_mutation
     mocker.patch(prefix + "get_vector_db_core", return_value=MagicMock())
     mocker.patch(prefix + "get_embedding_model_by_index_name", return_value=(MagicMock(), None, None))
     mocker.patch(prefix + "get_knowledge_name_map_by_index_names", return_value={"new": "Selected"})
-    mocker.patch(prefix + "ElasticSearchService.filter_accessible_indices", return_value=["new"])
+    filter_indices = mocker.patch(prefix + "ElasticSearchService.filter_accessible_indices", return_value=["new"])
     mocker.patch(prefix + "ToolConfig", side_effect=lambda **kwargs: SimpleNamespace(metadata=None, **kwargs))
+    tool_params = {"agents": {"root": {"tools": {"knowledge_base_search": {"index_names": requested}}}}}
+    authorized = {(1, 0): {"knowledge_base_search": authorization}} if authorization is not None else None
+
+    if requested == [" "]:
+        with pytest.raises(tool_preparation.ValidationError, match="index_names must be an array"):
+            await tool_preparation.create_tool_config_list(
+                1, "tenant", "user", runtime_knowledge_tools=runtime, tool_params=tool_params,
+                authorized_knowledge_tools=authorized,
+            )
+        filter_indices.assert_not_called()
+        assert runtime == before
+        return
+
     configs = await tool_preparation.create_tool_config_list(
-        1, "tenant", "user", runtime_knowledge_tools=runtime,
-        tool_params={"agents": {"root": {"tools": {"knowledge_base_search": {"index_names": ["new"]}}}}},
+        1, "tenant", "user", runtime_knowledge_tools=runtime, tool_params=tool_params,
+        authorized_knowledge_tools=authorized,
     )
     assert len(configs) == 1
     assert configs[0].params["top_k"] == 8
     assert configs[0].params["index_names"] == ["new"]
     assert configs[0].metadata["allowed_index_names"] == ["new"]
+    filter_indices.assert_called_once_with(["new"], user_id="user", tenant_id="tenant")
     assert runtime == before
     assert original[0]["class_name"] == "AidpSearchTool"
 

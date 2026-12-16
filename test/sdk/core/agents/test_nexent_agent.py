@@ -13,6 +13,8 @@ from unittest.mock import ANY, MagicMock, call, patch
 
 import pytest
 
+from nexent.core.utils.tools_common_message import KNOWLEDGE_TOOL_SCOPE_FIELDS
+
 TEST_ROOT = Path(__file__).resolve().parents[3]
 PROJECT_ROOT = TEST_ROOT.parent
 for _path in (str(PROJECT_ROOT), str(TEST_ROOT)):
@@ -289,6 +291,7 @@ class _MockSearchResultTextMessage:
         return dict(self.__dict__)
 
 
+mock_tools_common_message_module.KNOWLEDGE_TOOL_SCOPE_FIELDS = KNOWLEDGE_TOOL_SCOPE_FIELDS
 mock_tools_common_message_module.ToolCategory = _MockToolCategory
 mock_tools_common_message_module.ToolSign = _MockToolSign
 mock_tools_common_message_module.SearchResultTextMessage = _MockSearchResultTextMessage
