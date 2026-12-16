@@ -40,9 +40,13 @@ CHUNK = f"event: agentos_observer\ndata: {json.dumps({'type': 'final_answer', 'c
 
 
 @pytest.fixture
-def wire(monkeypatch):
+async def wire(monkeypatch):
     url, _ = deployed_redis_urls()
     monkeypatch.setattr(run_state, "RUNTIME_STATE_REDIS_URL", url)
+    monkeypatch.setattr(agent_events, "RUNTIME_STATE_REDIS_URL", url)
+    # Redis blocking reads must belong to the current test's event loop.
+    follower = agent_events.JournalFollower()
+    monkeypatch.setattr(agent_events, "journal_follower", follower)
     service = run_state.RuntimeStateService()
     client = redis.from_url(url, decode_responses=True, socket_timeout=3, socket_connect_timeout=3)
     service._client = client
@@ -59,6 +63,7 @@ def wire(monkeypatch):
     try:
         yield journal
     finally:
+        await follower.close()
         keys = [key for item in journals.values() for key in (item.key, item.cancel_key)]
         if keys:
             client.delete(*keys)
@@ -271,11 +276,9 @@ async def test_workbench_execution_prepares_owned_scope_and_projects_result(
     from management.services.agent.preparation import evaluation_snapshot, run as compiler
     from management.services.model import run_controls
     from infrastructure import memory_io
-    from infrastructure.rdb.agent_admission import ConversationRunAdmission
 
     config = {"schema_version": 4, "mode": "generic_chat", "skill_mounts": [{"skill_id": 45}]}
     with run_store.sessions() as session:
-        ConversationRunAdmission.__table__.create(session.connection())
         conversation = session.get(ConversationRecord, 1)
         conversation.workbench_config = config
         conversation.workbench_config_version = 3

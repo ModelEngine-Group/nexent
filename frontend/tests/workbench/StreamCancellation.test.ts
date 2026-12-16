@@ -258,6 +258,43 @@ it.each(["before", "after"])(
   }
 );
 
+it.each([
+  { entry: "agent", custom: { agentId: 7, firstSubmission: firstSubmission() } },
+  { entry: "workbench", custom: { workbenchConfig: {}, firstSubmission: firstSubmission() } },
+  { entry: "follow-up", custom: { workbenchConfig: {}, threadId: "12" } },
+])("stops a $entry run while its response headers are still pending", async ({ custom }) => {
+  const controller = new AbortController();
+  const run = "c".repeat(32);
+  let key!: string;
+  let release!: () => void;
+  service.runAgent.mockImplementation(async (...args) => {
+    key = args[7]("{}");
+    await new Promise<void>((resolve) => {
+      release = resolve;
+      args[1].addEventListener("abort", release, { once: true });
+    });
+    throw new DOMException("Connection closed", "AbortError");
+  });
+  service.getFirstSubmission.mockResolvedValue({
+    conversation_id: 12,
+    run_id: run,
+    status: "admitted",
+  });
+  const sending = consume(options(controller, custom));
+  await vi.waitFor(() => expect(key).toBeDefined());
+  controller.abort();
+  try {
+    await vi.waitFor(() => expect(service.stop).toHaveBeenCalledExactlyOnceWith(run));
+    expect(service.getFirstSubmission).toHaveBeenCalledExactlyOnceWith(key, expect.any(AbortSignal));
+    expect(service.runAgent.mock.calls[0][1].aborted).toBe(true);
+  } finally {
+    release();
+    await sending;
+  }
+  expect(service.runAgent).toHaveBeenCalledOnce();
+  expect(service.stop).toHaveBeenCalledOnce();
+});
+
 it("recovers the cancelled first run by receipt if its response was lost", async () => {
   const controller = new AbortController();
   const submission = firstSubmission();
@@ -301,7 +338,7 @@ it.each([
     await consume(
       options(controller, { agentId: 7, firstSubmission: firstSubmission() })
     );
-    expect(service.getFirstSubmission).toHaveBeenCalledOnce();
+    expect(service.getFirstSubmission).toHaveBeenCalledTimes(receipt ? 1 : 4);
     expect(service.stop).not.toHaveBeenCalled();
     expect(service.runAgent).toHaveBeenCalledOnce();
   }

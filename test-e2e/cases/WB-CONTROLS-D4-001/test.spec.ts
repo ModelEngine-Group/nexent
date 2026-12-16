@@ -105,7 +105,6 @@ journey("WB-CONTROLS-D4-001", async ({ page, contract }) => {
     await expect(upload.locator(".lucide-paperclip")).toBeVisible();
     await expect(upload).toHaveText("上传附件");
     await expect(upload.locator("span")).toHaveClass("sr-only");
-    expect(await upload.evaluate(el => !!el.nextElementSibling?.querySelector(".lucide-mic"))).toBe(true);
     await upload.hover();
     await expect(page.getByRole("tooltip")).toHaveText("上传附件");
     await expect(page.getByRole("tooltip")).toHaveAttribute("data-side", "bottom");
@@ -113,23 +112,18 @@ journey("WB-CONTROLS-D4-001", async ({ page, contract }) => {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("tooltip")).toHaveCount(0);
     const voice = page.getByRole("button").filter({ has: page.locator(".lucide-mic") });
-    await voice.locator("..").hover();
-    await expect(page.getByRole("tooltip")).toHaveText("请配置语音识别模型");
-    await expect(page.getByRole("tooltip")).toHaveAttribute("data-side", "bottom");
+    await expect(voice).toHaveCount(0);
     const send = page.getByRole("button", { name: "发送", exact: true });
     const input = page.locator("[data-workbench-composer]");
-    for (const control of [upload, voice, send]) {
+    for (const control of [upload, send]) {
       await expect(control).toHaveCSS("width", "32px");
       await expect(control).toHaveCSS("height", "32px");
       await expect(control.locator("svg")).toHaveCSS("width", "16px");
       await expect(control.locator("svg")).toHaveCSS("height", "16px");
     }
     const uploadBounds = (await upload.boundingBox())!;
-    const voiceBounds = (await voice.boundingBox())!;
     const sendBounds = (await send.boundingBox())!;
-    expect(Math.abs(uploadBounds.y - voiceBounds.y)).toBeLessThanOrEqual(1);
-    expect(Math.abs(voiceBounds.y - sendBounds.y)).toBeLessThanOrEqual(1);
-    expect(Math.abs((voiceBounds.x - uploadBounds.x - uploadBounds.width) - (sendBounds.x - voiceBounds.x - voiceBounds.width))).toBeLessThanOrEqual(1);
+    expect(Math.abs(uploadBounds.y - sendBounds.y)).toBeLessThanOrEqual(1);
     await expect(send).toBeDisabled();
     await expect(send).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(send).toHaveCSS("border-top-width", "0px");

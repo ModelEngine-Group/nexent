@@ -2014,6 +2014,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const admission = workbenchStart || firstSubmission ? new AbortController() : undefined;
     let admissionTimeout: ReturnType<typeof setTimeout> | undefined;
     let responseReceived = false;
+    let admissionRejected = false;
+    let receiptStop: Promise<void> | undefined;
     let releaseStop: (() => void) | undefined;
     const stopBackendRun = async (runId: string | number) => {
       if (backendStopPromise) return;
@@ -2064,7 +2066,12 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       }
       if (admission && backendRunId === null) {
         if (responseReceived) admission.abort();
-        else admissionTimeout = setTimeout(() => admission.abort(), 60_000);
+        else if (submissionId || followupId) {
+          // Let already-arriving headers win, then look up the run without waiting for the POST.
+          admissionTimeout = setTimeout(() => {
+            receiptStop = recoverStop().finally(() => admission.abort());
+          }, 0);
+        } else admissionTimeout = setTimeout(() => admission.abort(), 60_000);
         return;
       }
       if (admission && backendRunId !== null) {
@@ -2119,10 +2126,11 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       if (!key || backendRunId || backendStopPromise) return;
       const signal = AbortSignal.timeout(5_000);
       // Unlike a first turn, a follow-up can only be stopped after admission.
-      for (const delay of followupId ? [0, 250, 750, 2000] : [0]) {
+      for (const delay of [0, 250, 750, 2000]) {
         if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-        if (signal.aborted) break;
+        if (signal.aborted || admissionRejected || backendRunId) return;
         const receipt = await conversationService.getFirstSubmission(key, signal);
+        if (admissionRejected || backendRunId) return;
         if (!receipt) continue;
         const expectedId = followupId ? numericServerThreadId : backendConversationId;
         if (
@@ -2132,6 +2140,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         if (followupId && receipt.status === "queued") continue;
         if (submissionId) bindServerConversation(String(receipt.conversation_id), true);
         if (receipt.status === "queued" || receipt.status === "admitted") {
+          admission?.abort();
           if (followupId && !responseReceived) custom?.onMessageAccepted?.(visibleQuery);
           await stopBackendRun(receipt.run_id);
         }
@@ -2141,7 +2150,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     };
     const finishStop = async () => {
       try {
-        await recoverStop();
+        if (!backendRunId) await (receiptStop ?? recoverStop());
         await backendStopPromise;
       } finally {
         releaseStop?.();
@@ -2294,7 +2303,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         firstSubmission?.rejected(submissionId);
       }
       const conflict = error instanceof Error && error.message === "agent_run_conflict";
-      if (workbenchStart && (definiteRejection || conflict)) {
+      admissionRejected = definiteRejection || conflict;
+      if (workbenchStart && admissionRejected) {
         custom?.onMessageRejected?.(visibleQuery);
       }
       if (

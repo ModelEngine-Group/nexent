@@ -104,7 +104,11 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
       await send(page, state, "Delayed fixture request");
       await expect(trigger(page)).toBeDisabled();
       const release = state.release;
+      const stop = entry === "chat" || entry === "workbench"
+        ? page.waitForRequest(`**/api/agent/stop/${state.delayedRunId}`)
+        : undefined;
       await composer(page).getByRole("button", { name: "停止生成", exact: true }).click();
+      await stop;
       state.delayed = false;
       await expect(trigger(page)).toBeEnabled();
       await chooseModel(page, "Default A"); await send(page, state, "Retry on selected A");
