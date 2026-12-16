@@ -8,6 +8,7 @@ import re
 from httpx import TimeoutException
 
 from nexent.core.agents.resources.tool_errors import resource_details
+from nexent.core.agents.sandbox.execution_policy import RemoteIsolationUnavailableError
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.model_service.contracts import ModelError
 from nexent.core.model_service.errors import model_error_message
@@ -167,6 +168,12 @@ def protocol_error(category, *, request_id, lang, reason=None):
 def failure_error(error, *, request_id, lang="en", source="agent", name=None, phase="execution"):
     """Attribute known boundaries and expose only controlled diagnostic messages."""
     chain = list(_chain(error))
+    if any(isinstance(item, RemoteIsolationUnavailableError) for item in chain):
+        return ModelError(
+            category="remote_isolation_unverified", scope="protocol", retryable=False, request_id=request_id,
+            safe_message=("无法核验远端的执行隔离，调用已拒绝。" if lang.lower().startswith("zh")
+                          else "Remote execution was refused because isolation could not be verified."),
+        )
     controls = (asyncio.CancelledError, RunTerminated, KeyboardInterrupt, SystemExit)
     if isinstance(error, controls):
         return None

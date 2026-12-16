@@ -43,3 +43,30 @@ def test_conflicting_mounted_tool_overlays_fail_closed(catalog):
 def test_mount_without_tool_dependencies_skips_catalog_read(catalog):
     assert not workbench_skill_records.read_workbench_derived_tools(7, 3, "tenant-a", [])
     catalog.execute.assert_not_called()
+
+
+def test_official_mount_merges_explicit_tool_once_and_preserves_stored_options(catalog):
+    row = catalog.execute.return_value.mappings.return_value.all.return_value[0]
+    row.update(is_available=True, tool_instance_id=31, mount_base_params={"enabled": True, "limit": 12})
+    skill = {"skill_id": 5, "name": "official-alias", "tool_ids": [8], "config": {},
+             "shared_tool": {"tool_id": 8, "requires_binding": False, "overrides": {"enabled": False}}}
+    mounted, = workbench_skill_records.read_workbench_derived_tools(7, 3, "tenant-a", [skill])
+    assert mounted["instance_params"] == {"enabled": False, "limit": 12}
+    assert mounted["workbench_skill_ids"] == [5]
+    assert row["mount_base_params"] == {"enabled": True, "limit": 12}
+
+
+@pytest.mark.parametrize(("instances", "overrides", "require_binding", "error"), [
+    (0, {}, True, "enabled shared Tool"),
+    (1, {"observer": "untrusted"}, False, "Unknown Tool configuration"),
+    (2, {}, False, "Ambiguous shared Tool"),
+])
+def test_invalid_official_mount_fails_closed(catalog, instances, overrides, require_binding, error):
+    row = catalog.execute.return_value.mappings.return_value.all.return_value[0]
+    row.update(is_available=True, tool_instance_id=31 if instances else None, mount_base_params={})
+    if instances == 2:
+        catalog.execute.return_value.mappings.return_value.all.return_value.append({**row, "tool_instance_id": 32})
+    skill = {"skill_id": 5, "name": "official-alias", "tool_ids": [8], "config": {},
+             "shared_tool": {"tool_id": 8, "requires_binding": require_binding, "overrides": overrides}}
+    with pytest.raises(ValidationError, match=error):
+        workbench_skill_records.read_workbench_derived_tools(7, 3, "tenant-a", [skill])

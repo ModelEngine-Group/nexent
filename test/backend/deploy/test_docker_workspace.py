@@ -84,6 +84,7 @@ printf '%s\n' "${NEXENT_HTTPS_MODE:-}|${NEXENT_AUTH_COOKIE_SECURE:-}|${NEXENT_WE
     if directory == "conflict":
         assert routes.read_text(encoding="utf-8") == "keep existing file"
         if expected_result is None:
+            assert "mkdir" in result.stderr.lower() and "exists" in result.stderr.lower()
             assert routes.as_posix() in result.stderr
     else:
         assert routes.is_dir()

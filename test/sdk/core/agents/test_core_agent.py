@@ -2176,6 +2176,16 @@ class TestRunStreamRealExecution:
         agent.observer.commit_model_attempt.assert_called_once_with("legacy-attempt", 1)
         assert response.model_attempt_commit_deferred is False
 
+    def test_workspace_preflight_failure_does_not_enter_model_retry(self):
+        from nexent.core.agents.sandbox_contracts import SandboxWorkspaceError
+
+        agent, step, _ = self._create_cmsr_007_step_agent("<code>print(1)</code>")
+        agent.python_executor = MagicMock(side_effect=SandboxWorkspaceError("workspace denied"))
+        with pytest.raises(SandboxWorkspaceError, match="workspace denied"):
+            list(agent._step_stream(step))
+        agent.python_executor.assert_called_once()
+        assert step.execution_failed
+
     def test_cmsr_008_disabled_code_normalization_error_stays_in_legacy_flow(self, monkeypatch):
         """UT-SDK-CMSR-008-003: later parse errors still become ordinary legacy step errors."""
         module = core_agent_module
@@ -2550,7 +2560,6 @@ class TestHandleMaxStepsReached:
             ("<final_answer>Python printed 123.", "Python printed 123."),
             ("<think>private reasoning</think>Python printed 123.", "Python printed 123."),
             ("<completed_action>private record</completed_action>Python printed 123.", "Python printed 123."),
-            ("<code>print(123)</code>", "<code>print(123)</code>"),
         ],
     )
     def test_handle_max_steps_reached_accepts_visible_summary_without_dispatch(self, monkeypatch, content, expected):
@@ -2571,6 +2580,27 @@ class TestHandleMaxStepsReached:
         agent.context_runtime.complete_step.assert_not_called()
         agent.model.assert_called_once()
         assert "tools_to_call_from" not in agent.model.call_args.kwargs
+        assert agent.python_executor.mock_calls == []
+
+    @pytest.mark.parametrize("repeats_action", [False, True])
+    def test_handle_max_steps_reached_retries_an_action_without_executing_it(self, repeats_action):
+        agent, module = self._create_agent_for_handle_max_steps_test()
+        action = "<code>print(knowledge_base_search('more'))</code>"
+        response = action if repeats_action else "<final_answer>Based on completed searches.</final_answer>"
+        agent.model = MagicMock(side_effect=[
+            SimpleNamespace(content=action, token_usage=None), SimpleNamespace(content=response, token_usage=None),
+        ])
+        agent._finalize_step = MagicMock()
+
+        if repeats_action:
+            with pytest.raises(module.ModelInvocationTerminalError):
+                agent._handle_max_steps_reached("original task")
+            assert not agent.memory.steps
+        else:
+            assert agent._handle_max_steps_reached("original task") == "Based on completed searches."
+            assert agent.memory.steps[-1].action_output == "Based on completed searches."
+        assert agent.model.call_count == 2
+        assert all("tools_to_call_from" not in call.kwargs for call in agent.model.call_args_list)
         assert agent.python_executor.mock_calls == []
 
     def test_handle_max_steps_reached_preserves_strict_creator_envelope(self):

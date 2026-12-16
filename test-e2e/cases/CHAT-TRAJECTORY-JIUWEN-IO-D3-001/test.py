@@ -191,37 +191,13 @@ def install_add_tool(monkeypatch, calls, setup_times):
     return ToolConfig(name="add", class_name="TrajectoryAddTool", source="local", params={})
 
 
-@pytest.mark.parametrize("sandbox", [False, True], ids=["local", "docker"])
-def test_jiuwen_root_and_local_tool(archive, monkeypatch, sandbox):
-    calls = []
-    tool_setup = []
-    allocation, workspace_setup, releases = [], [], []
-    workspace = archive.root.parent / "workspaces" / uuid4().hex if sandbox else None
-
-    class Executor:
-        _nexent_backend = "docker"
-
-        def __call__(self, code):
-            assert "NEXENT_WORKSPACE" in code
-            workspace_setup.append(time_ns())
-
-    executor = Executor()
-
-    def acquire(*args, **kwargs):
-        allocation.append(time_ns())
-        return executor
-
-    if sandbox:
-        from nexent.core.agents.sandbox.execution import SandboxPoolManager
-
-        pool = SimpleNamespace(acquire=acquire, release=lambda owned, _: releases.append(owned))
-        monkeypatch.setattr(SandboxPoolManager, "get_instance", lambda: pool)
-
+def test_jiuwen_root_and_local_tool(archive, monkeypatch):
+    calls, tool_setup = [], []
     tool = install_add_tool(monkeypatch, calls, tool_setup)
 
     async def execute():
         async with tool_provider("echo_history", "native") as (base, state):
-            info, events = await run(archive, base, tool=tool, workspace=workspace)
+            info, events = await run(archive, base, tool=tool)
         assert not state["server_errors"]
         assert len(state["requests"]) == 2 and calls == [(2, 3)]
         return final_answer(info, events)
@@ -240,14 +216,13 @@ def test_jiuwen_root_and_local_tool(archive, monkeypatch, sandbox):
         assert tail["parent_id"] == root["id"] and tail["finished_at"] == root["finished_at"]
         assert tail["started_at"] == max(n["finished_at"] for n in nodes if n["kind"] in ("model", "tool"))
         assert tail["duration_ms"] > 0 and tail["usage"] is None
-        initialize, = [node for node in nodes if node["name"] == "agent.sandbox.initialize"]
+        assert not any(n["name"].startswith("agent.sandbox.") for n in nodes)
         before, = [node for node in nodes if node["name"] == "agent.before_first_call"]
         first = min(node["started_at"] for node in nodes if node["kind"] in ("model", "tool"))
         assert before["parent_id"] == root["id"] and before["status"] == "completed"
         assert before["started_at"] == root["started_at"] and before["finished_at"] == first
         assert before["usage"] is None and root["model_call_count"] == 2 and root["tool_call_count"] == 1
-        assert before["kind"] == "phase" and initialize["parent_id"] == before["id"]
-        assert before["started_at"] <= initialize["started_at"] < before["finished_at"]
+        assert before["kind"] == "phase"
         manifest = json.loads(next(archive.root.rglob("meta.json")).read_bytes())
         saved = {span["spanId"]: span for span in assert_ended_spans(archive, manifest["runs"][0]["trajectory_id"])}
         timings = before["attributes"]["nexent.runtime.timings_ms"]
@@ -262,25 +237,86 @@ def test_jiuwen_root_and_local_tool(archive, monkeypatch, sandbox):
         build, = [span for span in saved.values() if span["name"] == "agent.runtime.prepare"]
         created, = tool_setup
         assert int(build["startTimeUnixNano"]) <= created <= int(build["endTimeUnixNano"])
-        assert int(build["endTimeUnixNano"]) <= int(saved[initialize["source"]["span_id"]]["startTimeUnixNano"])
-        siblings = [saved[n["source"]["span_id"]] for n in nodes
-                    if n["parent_id"] == before["id"]]
-        excluded = sum(int(s["endTimeUnixNano"]) - int(s["startTimeUnixNano"]) for s in siblings)
-        assert timings["separate"] == pytest.approx(excluded / 1e6)
-        phases = []
-        if not sandbox:
-            assert not any(node["name"] == "agent.sandbox.workspace" for node in nodes)
-            assert json.loads(body(client, initialize, "output")) == {"backend": "local", "fallback": False}
+        assert int(build["endTimeUnixNano"]) <= first_ns
+        assert not any(s["name"].startswith("agent.sandbox.") for s in saved.values())
+        assert not timings.get("separate")
+
+
+@pytest.mark.parametrize("backend", ["local", "docker"])
+def test_jiuwen_python_allocates_sandbox_on_first_use(archive, monkeypatch, backend):
+    from nexent.core.agents.sandbox.execution import SandboxPoolManager
+
+    allocation, workspace_setup, execution, releases = [], [], [], []
+    workspace = archive.root.parent / "workspaces" / uuid4().hex if backend == "docker" else None
+    source_code = "print(2 + 3)"
+
+    class Executor:
+        _nexent_backend = backend
+
+        def cleanup(self):
+            assert backend == "local"
+            releases.append(self)
+
+        def send_tools(self, tools):
+            assert "nexent_execute_python" not in tools
+
+        def __call__(self, code):
+            if "NEXENT_WORKSPACE" in code:
+                workspace_setup.append(time_ns())
+                return
+            assert code == source_code
+            execution.append(time_ns())
+            return SimpleNamespace(output=None, logs="5", is_final_answer=False)
+
+    executor = Executor()
+
+    def acquire(*args, **kwargs):
+        allocation.append(time_ns())
+        return executor
+
+    def release(owned, _):
+        assert backend == "docker"
+        releases.append(owned)
+
+    pool = SimpleNamespace(acquire=acquire, release=release)
+    monkeypatch.setattr(SandboxPoolManager, "get_instance", lambda: pool)
+
+    async def execute():
+        async with tool_provider("normal", "native", native_tool="nexent_execute_python",
+                                 native_arguments=[json.dumps({"code": source_code})]) as (base, state):
+            info, events = await run(archive, base, workspace=workspace)
+        assert not state["server_errors"] and len(state["requests"]) == 2
+        return final_answer(info, events)
+
+    assert asyncio.run(execute()) == "SPIKE_FINAL_RESULT_5"
+    assert releases == [executor]
+    with snapshot(archive, "completed") as (client, nodes):
+        root, = [n for n in nodes if n["parent_id"] is None]
+        assert root["model_call_count"] == 2 and root["executor_call_count"] == 1
+        assert root["business_tool_call_count"] == 0
+        before, = [n for n in nodes if n["name"] == "agent.before_first_call"]
+        first, second = sorted((n for n in nodes if n["kind"] == "model"), key=lambda n: n["started_at"])
+        call, = [n for n in nodes if n["name"] == "nexent_execute_python"]
+        initialize, = [n for n in nodes if n["name"] == "agent.sandbox.initialize"]
+        code, = [n for n in nodes if n["name"] == "code.execute"]
+        assert before["finished_at"] == first["started_at"]
+        assert first["finished_at"] <= call["started_at"] <= initialize["started_at"]
+        assert initialize["parent_id"] == code["parent_id"] == call["id"]
+        assert initialize["finished_at"] <= code["started_at"] <= code["finished_at"] <= call["finished_at"]
+        assert call["finished_at"] <= second["started_at"]
+        assert json.loads(body(client, initialize, "output")) == {"backend": backend, "fallback": False}
+        assert json.loads(body(client, code, "input")) == {"code": source_code}
+        assert json.loads(body(client, code, "output"))["logs"] == "5"
+        phases = [(initialize, allocation), (code, execution)]
+        if workspace is None:
+            assert not workspace_setup and not any(n["name"] == "agent.sandbox.workspace" for n in nodes)
         else:
-            work, = [node for node in nodes if node["name"] == "agent.sandbox.workspace"]
-            model = next(node for node in nodes if node["kind"] == "model")
-            assert initialize["kind"] == work["kind"] == "phase"
-            assert initialize["parent_id"] == work["parent_id"] == before["id"]
-            assert initialize["started_at"] <= initialize["finished_at"] <= work["started_at"]
-            assert work["started_at"] <= work["finished_at"] <= model["started_at"]
-            assert json.loads(body(client, initialize, "output")) == {"backend": "docker", "fallback": False}
-            phases.extend([(initialize, allocation), (work, workspace_setup)])
-            assert releases == [executor] and not workspace.exists()
+            work, = [n for n in nodes if n["name"] == "agent.sandbox.workspace"]
+            assert work["parent_id"] == call["id"] and not workspace.exists()
+            assert initialize["finished_at"] <= work["started_at"] <= work["finished_at"] <= code["started_at"]
+            phases.append((work, workspace_setup))
+        manifest = json.loads(next(archive.root.rglob("meta.json")).read_bytes())
+        saved = {span["spanId"]: span for span in assert_ended_spans(archive, manifest["runs"][0]["trajectory_id"])}
         for phase, times in phases:
             activity, = times
             source = saved[phase["source"]["span_id"]]

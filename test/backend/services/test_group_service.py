@@ -86,6 +86,19 @@ def _default_member_limit(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _default_tenant_membership(monkeypatch):
+    """Requested members belong to the group's tenant unless a test says otherwise.
+
+    The membership tenant check reads the database; these service tests assert
+    orchestration, so the lookup is answered locally and stays overridable.
+    """
+    monkeypatch.setattr(
+        "management.services.permission.identity.groups.get_user_tenant_in_tenant",
+        lambda user_id, tenant_id: {"user_id": user_id, "tenant_id": tenant_id},
+    )
+
+
 @pytest.fixture
 def fake_sessions():
     """Capture sessions opened by the service and mirror get_db_session semantics.
@@ -794,7 +807,9 @@ def test_update_group_members_success(
 ):
     """Test successfully updating group members"""
     mock_get_user.return_value = mock_user_info
-    mock_query_groups.return_value = {"group_id": 123, "group_name": "Test Group"}
+    mock_query_groups.return_value = {
+        "group_id": 123, "group_name": "Test Group", "tenant_id": "test_tenant",
+    }
 
     # Target members: user2, user3 (remove user1, add user3)
     mock_replace_members.return_value = {"added_count": 1, "removed_count": 1}
@@ -828,7 +843,9 @@ def test_update_group_members_counts_a_repeated_user_once(
 ):
     """Naming the same user twice does not use up two places."""
     mock_get_user.return_value = mock_user_info
-    mock_query_groups.return_value = {"group_id": 123, "group_name": "Test Group"}
+    mock_query_groups.return_value = {
+        "group_id": 123, "group_name": "Test Group", "tenant_id": "test_tenant",
+    }
     mock_replace_members.return_value = {"added_count": 2, "removed_count": 0}
 
     result = update_group_members(
@@ -873,7 +890,9 @@ def test_update_group_members_reports_the_limit_of_the_requested_list(
 ):
     """A list the database layer refuses is not turned into a partial result."""
     mock_get_user.return_value = mock_user_info
-    mock_query_groups.return_value = {"group_id": 123, "group_name": "Test Group"}
+    mock_query_groups.return_value = {
+        "group_id": 123, "group_name": "Test Group", "tenant_id": "test_tenant",
+    }
     mock_replace_members.side_effect = TenantResourceLimitError(
         "Group member limit reached: maximum 2 members per group",
         resource="group_members",
@@ -937,7 +956,33 @@ def test_batch_delete_groups_success(mock_remove_subtrees, mock_query_groups, mo
     assert result["unbound_member_count"] == 4
     assert result["requested_count"] == 1
     assert result["deleted_group_ids"] == [5, 6, 7]
-    mock_remove_subtrees.assert_called_once_with(group_ids=[5], updated_by="test_user")
+    mock_remove_subtrees.assert_called_once_with(
+        group_ids=[5], updated_by="test_user",
+        expected_group_ids=None, expected_member_binding_count=None,
+    )
+
+
+@patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')
+@patch('management.services.permission.identity.groups.query_groups')
+@patch('management.services.permission.identity.groups.remove_group_subtrees')
+def test_batch_delete_groups_passes_the_confirmed_scope_through(
+        mock_remove_subtrees, mock_query_groups, mock_get_user, mock_user_info):
+    """The expected scope the client confirmed reaches the database layer unchanged."""
+    mock_get_user.return_value = mock_user_info
+    mock_query_groups.return_value = [{"group_id": 5, "tenant_id": "test_tenant"}]
+    mock_remove_subtrees.return_value = {
+        "deleted_group_ids": [5, 6], "deleted_count": 2, "unbound_member_count": 1,
+    }
+
+    batch_delete_groups(
+        group_ids=[5], user_id="test_user",
+        expected_group_ids=[5, 6], expected_member_binding_count=1,
+    )
+
+    mock_remove_subtrees.assert_called_once_with(
+        group_ids=[5], updated_by="test_user",
+        expected_group_ids=[5, 6], expected_member_binding_count=1,
+    )
 
 
 @patch('management.services.permission.identity.groups.get_user_tenant_by_user_id')

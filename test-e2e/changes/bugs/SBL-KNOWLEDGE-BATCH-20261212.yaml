@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: SBL-KNOWLEDGE-BATCH-20261212
+  change_type: bugfix
+  bug_id: SBL-KNOWLEDGE-BATCH-20261212
+  title: Keep approved knowledge search batches cold and summarize at the step limit
+  description: Preserve answers and lazy Docker allocation when the model uses a fixed batch of trusted knowledge searches.
+  observed_behavior: A fixed query loop promoted the executor. When the action budget ran out another code block appeared as the final answer.
+  expected_behavior: Admit bounded literal batches of trusted knowledge search and recover a prose summary without executing further actions at the step limit.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Existing regressions covered simple calls and valid summaries but did not cover a literal knowledge search batch or a summary attempting another action.
+  feature_contract_changed: true
+  affected_features:
+    existing: [SBL-001]
+    added: []
+    modified: [TFP-001, FAF-001]
+    retired: []
+  affected_cases:
+    existing: [FAF-D1-001]
+    added: []
+    modified: [SBL-CORE-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Only a bounded fixed sequence of calls to the trusted knowledge search remains cold.
+    - Oversized batches, foreign calls and unsupported Python still use ordinary sandbox execution.
+    - An attempted action in the synthesis response is discarded and retried once without dispatch.
+    reason: Validate syntax, exact tool identity, promoted state and the read-only summary boundary with deterministic inputs.
+    test_selectors:
+    - test/sdk/core/agents/test_tool_fastpath_grammar.py
+    - test/sdk/core/agents/test_tool_fastpath_executor.py
+    - test/sdk/core/agents/test_core_agent.py
+  notes: Reuses the on-demand sandbox development plan and established TFP and FAF specs. SBL-CORE-D3-001 owns the Docker boundary. The acceptance deployment also repeats the reported question using a real model and the private sample corpus.

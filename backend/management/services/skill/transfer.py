@@ -8,8 +8,10 @@ import os
 from typing import Any, Dict, List, Optional, Tuple
 
 import aiofiles
+from contracts.errors.codes import ErrorCode
 from contracts.constants.environment import OFFICIAL_SKILLS_ZIP_PATH
 from contracts.errors.exceptions import AppException
+from infrastructure.official_skill_packages import OFFICIAL_TOOL_PACKAGES, read_official_declaration
 from management.db.skill import repository as skill_db
 from management.services.skill.files import (
     _local_skill_schema_yaml_path,
@@ -66,7 +68,7 @@ async def update_skill_list(tenant_id: str, user_id: str):
     skills_to_upsert = []
     for skill_info in scanned_skills:
         skill_name = skill_info.get("name")
-        if not skill_name:
+        if not skill_name or skill_name in OFFICIAL_TOOL_PACKAGES:
             continue
 
         skill_data = {
@@ -281,6 +283,11 @@ def install_skills_from_zip_for_tenant(
             )
             continue
         official_name, zip_path = zip_resource
+        validation = (
+            {"bundle_name": official_name}
+            if official_name in OFFICIAL_TOOL_PACKAGES
+            else {}
+        )
 
         try:
             existing = skill_db.get_skill_by_name(official_name, tenant_id)
@@ -294,12 +301,18 @@ def install_skills_from_zip_for_tenant(
                     file_type="zip",
                     tenant_id=tenant_id,
                     user_id=None,
+                    **validation,
                 )
                 logger.info(
                     f"Refreshed official skill '{official_name}' for tenant {tenant_id}"
                 )
                 installed.append(official_name)
                 continue
+            if existing and validation:
+                raise AppException(
+                    ErrorCode.COMMON_VALIDATION_ERROR,
+                    f"A custom Skill named '{official_name}' already exists. Rename it before installing the official Skill.",
+                )
             if existing:
                 logger.info(
                     f"Skill '{official_name}' already exists for tenant {tenant_id} "
@@ -314,10 +327,7 @@ def install_skills_from_zip_for_tenant(
                         candidate,
                         tenant_id,
                     )
-                    if (
-                        not candidate_existing
-                        or candidate_existing.get("source") == "official"
-                    ):
+                    if not candidate_existing or candidate_existing.get("source") == "official":
                         alias_name = candidate
                         alias_existing = candidate_existing
                         break
@@ -336,6 +346,7 @@ def install_skills_from_zip_for_tenant(
                         tenant_id=tenant_id,
                         user_id=None,
                         rewrite_name=True,
+                        **validation,
                     )
                 else:
                     service.create_skill_from_zip_bytes(
@@ -344,6 +355,7 @@ def install_skills_from_zip_for_tenant(
                         source="official",
                         user_id=user_id,
                         tenant_id=tenant_id,
+                        **validation,
                     )
                 installed.append(alias_name)
                 continue
@@ -357,6 +369,7 @@ def install_skills_from_zip_for_tenant(
                 source="official",
                 tenant_id=tenant_id,
                 user_id=user_id,
+                **validation,
             )
             installed_name = result.get("name", official_name)
             installed.append(installed_name)
@@ -366,16 +379,17 @@ def install_skills_from_zip_for_tenant(
             )
         except AppException:
             raise
-        except Exception as e:
-            logger.error(
-                f"Failed to install skill '{skill_name}' from ZIP for tenant {tenant_id}: {e}"
-            )
+        except Exception as exc:
+            logger.error("Failed to install Skill %s for tenant %s (%s)", skill_name, tenant_id, type(exc).__name__)
+            if validation:
+                raise
 
     return installed
 
 
 def get_official_skills_with_status(
     tenant_id: Optional[str] = None,
+    *, include_dependency: bool = False,
 ) -> List[Dict[str, Any]]:
     """Return all official skills with their installation status for a tenant.
 
@@ -417,7 +431,11 @@ def get_official_skills_with_status(
 
         if tenant_id:
             existing = skill_db_module.get_skill_by_name(skill_name, tenant_id)
-            if existing:
+            if (existing and skill_name in OFFICIAL_TOOL_PACKAGES and existing.get("source") != "official"
+                    and include_dependency):
+                # The installer will reject this name. Keep its Local Tool available in NL2Agent.
+                continue
+            if existing and (skill_name not in OFFICIAL_TOOL_PACKAGES or existing.get("source") == "official"):
                 skill_id = existing.get("skill_id")
                 is_installed = True
                 skill_manager = get_skill_manager()
@@ -452,6 +470,13 @@ def get_official_skills_with_status(
             if db_global:
                 description = db_global.get("description", "")
 
+        dependency = {}
+        if include_dependency and skill_name in OFFICIAL_TOOL_PACKAGES and status == "installable":
+            declaration = read_official_declaration(zip_dir, skill_name)
+            if declaration is None:
+                continue
+            description = declaration["description"] or description
+            dependency = {key: value for key, value in declaration.items() if key != "description"}
         result.append(
             {
                 "skill_id": skill_id if skill_id is not None else 0,
@@ -459,6 +484,7 @@ def get_official_skills_with_status(
                 "description": description,
                 "source": "official",
                 "status": status,
+                **dependency,
             }
         )
 

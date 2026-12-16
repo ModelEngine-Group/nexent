@@ -4,6 +4,7 @@
 
 import hashlib
 import logging
+import secrets
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -64,26 +65,35 @@ class _ProcessOutput:
 
 
 class KubernetesSkillScriptRunner(SandboxSkillScriptRunner):
-    def __init__(self, executor, *, workspace_access, **kwargs):
+    def __init__(self, executor, *, workspace_access, environment_lease=None, run_lifecycle=None, **kwargs):
         super().__init__(executor, **kwargs)
         self._access = workspace_access
         self._host_workspace = kwargs['workspace_path']
-        connection = executor._container_executor
+        if environment_lease is None:
+            connection = executor._container_executor
+            check_cancelled = executor._check_execution_cancelled
+            run_lifecycle = getattr(executor, '_runtime_lifecycle', None)
+            self._invocation = hashlib.sha256(executor.kernel_id.encode()).hexdigest()[:24]
+        else:
+            connection = environment_lease.connection
+
+            def check_cancelled():
+                environment_lease.connection
+
+            self._invocation = secrets.token_hex(12)
         self._process = KubernetesProcessAdapter(
             connection.backend, connection.owner, connection.profile, connection.generation,
-            check_cancelled=executor._check_execution_cancelled,
-            run_lifecycle=getattr(executor, '_runtime_lifecycle', None),
+            check_cancelled=check_cancelled, run_lifecycle=run_lifecycle,
         )
         # Owned housekeeping is bounded and cannot execute business work.
         self._cleanup_process = KubernetesProcessAdapter(
             connection.backend, connection.owner, connection.profile, connection.generation,
         )
-        self._invocation = hashlib.sha256(executor.kernel_id.encode()).hexdigest()[:24]
         self._root = f'{self._workspace_path}/skills/{self._invocation}'
 
     @property
     def available(self):
-        return getattr(self._executor, '_nexent_backend', None) == 'kubernetes'
+        return self._process is not None
 
     def _execute_process(self, command, **kwargs):
         if kwargs.get('user', 'sandbox') not in ('sandbox', '1000'):

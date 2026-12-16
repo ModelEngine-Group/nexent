@@ -8,6 +8,7 @@ import type { Nl2aUnifiedResourcesPayload } from "@/app/newchat/adapter/remote-c
 
 const mocks = vi.hoisted(() => ({
   append: vi.fn(),
+  skillConfig: vi.fn(),
   update: vi.fn(async (id: number) => {
     mocks.boundIds.add(id);
     return { success: true };
@@ -82,6 +83,7 @@ vi.mock("@/stores/agentStore", () => ({
 }));
 vi.mock("@/services/agentConfigService", () => ({
   updateToolConfig: mocks.update,
+  fetchSkillInstanceConfig: mocks.skillConfig,
   searchAgentInfo: async () => ({
     success: true,
     data: {
@@ -451,4 +453,31 @@ it("keeps saved Skills with missing required values bound but not ready", async 
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled()
   );
+});
+
+it("reads saved email operations before accepting an ID-only Agent snapshot", async () => {
+  const card = skillPayload();
+  card.resources[0].candidate.email_operations = ["send_email"];
+  card.resources[0].has_config = true;
+  card.resources[0].readiness = "not_ready";
+  const saved = { ...savedSkill, config_schemas: undefined };
+  mocks.savedAgent = { tools: [], skills: [saved] };
+  const mail = (send: boolean) => ({
+    config_schemas: [
+      { name: "email_receive_enabled", type: "boolean", value: true },
+      { name: "email_send_enabled", type: "boolean", value: send },
+    ],
+  });
+  mocks.skillConfig.mockResolvedValueOnce(mail(false));
+  const view = render(<InstalledResourceBindingCard payload={card} unifiedPayload={card} />);
+  await waitFor(() => expect(mocks.skillConfig).toHaveBeenCalledWith(7, 42));
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+  expect(screen.getAllByRole("checkbox", { name: "Canvas" })[0]).toBeEnabled();
+  for (const button of screen.getAllByRole("button", { name: /Configure Canvas/ })) {
+    expect(button).toBeEnabled();
+  }
+  mocks.savedAgent = { tools: [], skills: [saved] };
+  mocks.skillConfig.mockResolvedValueOnce(mail(true));
+  view.rerender(<InstalledResourceBindingCard payload={card} unifiedPayload={card} />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
 });
