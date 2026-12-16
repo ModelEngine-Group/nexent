@@ -14,6 +14,13 @@ BACKEND_ROOT = PROJECT_ROOT / "backend"
 MANAGEMENT_SERVICES = BACKEND_ROOT / "management" / "services"
 
 MIGRATED_MODULES = {
+    'agent/nl2agent_configuration.py',
+    'agent/nl2agent_knowledge_recommendations.py',
+    'agent/nl2agent_prompt_service.py',
+    'agent/nl2agent_resource_flow.py',
+    'agent/nl2agent_state_service.py',
+    'evaluation/jiuwen_sdk_adapter.py',
+    'model/migrate_model_outlets.py',
     'agent/nl2agent_receipts.py',
     'agent/a2a/adapter.py',
     'agent/a2a/catalog.py',

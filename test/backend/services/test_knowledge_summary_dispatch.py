@@ -14,7 +14,7 @@ from management.services.knowledge_base import summary_dispatch as module
 from nexent.storage.errors import Conflict, InvalidInput, ScopeDenied, Unavailable
 from nexent.storage.models import Page
 
-from backend.http.server.health import install_health_contract
+from infrastructure.web.server.health import install_health_contract
 
 
 @pytest.fixture

@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from services import nl2agent_prompt_service as prompts
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from management.services.agent import nl2agent_prompt_service as prompts
+from management.services.agent.nl2agent_state_service import ResourceScope, ResourceStateError
 
 
 @pytest.fixture

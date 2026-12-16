@@ -16,8 +16,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from infrastructure.monitoring.contracts import McpServerType
 from pydantic import BaseModel, Field
 
-from backend.http.server.northbound import is_northbound_path
-from backend.http.server.request_context import get_request_id
+from infrastructure.web.server.northbound import is_northbound_path
+from infrastructure.web.server.request_context import get_request_id
 from contracts.authentication import AuthenticatedIdentity, CredentialKind
 from contracts.constants.environment import JWT_SECRET
 from contracts.errors.exceptions import UnauthorizedError
@@ -121,7 +121,7 @@ def _submit_api_key_usage(principal: AuthenticatedIdentity, request: Request) ->
     """
     from nexent.core.concurrency import ManagedTaskSpec
 
-    from backend.http.server.northbound import record_api_key_usage
+    from infrastructure.web.server.northbound import record_api_key_usage
 
     manager = getattr(request.app.state, "thread_manager", None)
     if manager is None:
@@ -190,7 +190,7 @@ async def nb_action_guard(request: Request,
                           principal: Annotated[OpsPrincipal, Depends(ops_principal)]) -> None:
     """Per-tenant rate limit for northbound action routes; query routes stay unthrottled."""
     if principal.kind == "api_key":
-        from backend.http.server.northbound import check_and_consume_rate_limit
+        from infrastructure.web.server.northbound import check_and_consume_rate_limit
 
         await check_and_consume_rate_limit(principal.identity.tenant_id)
 

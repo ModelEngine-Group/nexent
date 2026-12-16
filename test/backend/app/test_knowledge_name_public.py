@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from management.api.knowledge_base import vectordatabase as module
 from nexent.storage.errors import DeadlineExceeded
 
-from backend.http.server.exception_handlers import register_exception_handlers
+from infrastructure.web.server.exception_handlers import register_exception_handlers
 
 
 @pytest.fixture

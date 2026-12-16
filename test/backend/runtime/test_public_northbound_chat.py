@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse, StreamingResponse
 
-from backend.http.server.exception_handlers import register_exception_handlers
+from infrastructure.web.server.exception_handlers import register_exception_handlers
 from contracts.agentos import (
     AgentActiveRun,
     AgentResume,

@@ -473,7 +473,7 @@ async def _load_verified_nl2agent_state(
     )
     facts = verified_binding_facts(catalog, tools, skills, config_ready=_bound_config_ready)
     if include_binding_revision:
-        from services.nl2agent_prompt_service import binding_revision
+        from management.services.agent.nl2agent_prompt_service import binding_revision
 
         return draft, facts, binding_revision(facts, tools, skills)
     return draft, facts

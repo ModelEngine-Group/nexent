@@ -10,7 +10,7 @@ from contracts.errors.exceptions import ModelOutletValidationError
 
 def create_legacy_llm_outlet(model_data, user_id, tenant_id):
     """Save an old create request as a complete outlet; never insert a legacy row."""
-    from configs.model_catalog_loader import resolve_reasoning_capability
+    from infrastructure.model_catalog_loader import resolve_reasoning_capability
     from management.db.model.outlets import create_resolved_model_record
     from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
     from nexent.core.model_service.registry import model_service_references
@@ -102,7 +102,7 @@ def update_legacy_llm_outlet(record, changes, user_id, tenant_id):
 
 
 def _repair_legacy_outlet(record, changes, user_id, tenant_id):
-    from configs.model_catalog_loader import resolve_reasoning_capability
+    from infrastructure.model_catalog_loader import resolve_reasoning_capability
     from management.db.model.outlets import repair_legacy_model_record
     from nexent.core.model_service.registry import model_service_references
     from management.services.model.outlet_migration import build_legacy_outlet_snapshot

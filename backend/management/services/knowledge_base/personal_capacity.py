@@ -22,7 +22,7 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded
 from nexent.storage.models import OperationContext
 
-from backend.http.client import create_httpx_client
+from infrastructure.http_client import create_httpx_client
 from infrastructure.agentos_client import AgentOSClient
 
 logger = logging.getLogger(__name__)

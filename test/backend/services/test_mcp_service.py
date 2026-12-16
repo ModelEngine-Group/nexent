@@ -112,8 +112,8 @@ stub_uvicorn = types.ModuleType("uvicorn")
 stub_uvicorn.run = MagicMock()
 sys.modules['uvicorn'] = stub_uvicorn
 
-# Stub tool_collection.mcp.local_mcp_service
-stub_local_mcp = types.ModuleType("tool_collection.mcp.local_mcp_service")
+# Stub backend.tools.mcp.local_mcp_service
+stub_local_mcp = types.ModuleType("backend.tools.mcp.local_mcp_service")
 mock_local_service = MagicMock()
 mock_local_service.name = "local_mcp"
 stub_local_mcp.local_mcp_service = mock_local_service
@@ -121,9 +121,9 @@ stub_local_mcp.LOCAL_MCP_TOOL_NAME_OVERRIDES = {
     "nl2a_search_installed_mcp_tools": "nl2a_search_installed_mcp_tools",
     "nl2a_wrapper": "nl2a_wrapper",
 }
-sys.modules['tool_collection'] = types.ModuleType("tool_collection")
-sys.modules['tool_collection.mcp'] = types.ModuleType("tool_collection.mcp")
-sys.modules['tool_collection.mcp.local_mcp_service'] = stub_local_mcp
+sys.modules['backend.tools'] = types.ModuleType("backend.tools")
+sys.modules['backend.tools.mcp'] = types.ModuleType("backend.tools.mcp")
+sys.modules['backend.tools.mcp.local_mcp_service'] = stub_local_mcp
 
 # Stub logging.config for launcher initialization
 #   logging.config.dictConfig(get_uvicorn_logging_config(...))
@@ -140,14 +140,14 @@ logging.config = logging_config_mod  # patch the actual logging module too
 # Stub utils
 stub_utils = types.ModuleType("utils")
 stub_utils.__path__ = [os.path.abspath(os.path.join(current_dir, "../../../backend/utils"))]
-stub_utils.logging_utils = types.ModuleType("backend.http.logging")
+stub_utils.logging_utils = types.ModuleType("infrastructure.web.logging")
 stub_utils.logging_utils.configure_logging = MagicMock()
 stub_utils.logging_utils.configure_elasticsearch_logging = MagicMock()
 stub_utils.logging_utils.get_uvicorn_logging_config = MagicMock(
     return_value={"version": 1, "disable_existing_loggers": False, "formatters": {}, "handlers": {}, "root": {"level": "INFO", "handlers": []}}
 )
 sys.modules['utils'] = stub_utils
-sys.modules['backend.http.logging'] = stub_utils.logging_utils
+sys.modules['infrastructure.web.logging'] = stub_utils.logging_utils
 
 # Stub database
 stub_database = types.ModuleType("database")

@@ -16,7 +16,7 @@ from contracts.nl2agent_resources import (
 )
 from management.services.agent import nl2agent as legacy
 from infrastructure import nl2agent_resource_flow as flow
-from services.nl2agent_state_service import (
+from management.services.agent.nl2agent_state_service import (
     ResourceScope,
     ResourceState,
     ResourceStateError,
@@ -74,7 +74,7 @@ async def _visible_repository_mcps(scope: ResourceScope, refs: set[str]) -> dict
 
     records, _ = await run_blocking(
         "nl2agent-visible-mcps", list_visible_mcp_records, scope.tenant_id, scope.user_id,
-        lane="control-io", owner="services.nl2agent_resource_flow",
+        lane="control-io", owner="management.services.agent.nl2agent_resource_flow",
     )
     matched = {}
     for record in records:
@@ -201,7 +201,7 @@ async def installation_attempt(scope: ResourceScope, request: ResourceInstallati
         target_name = request.target_name or f"nl2a-{suffix}"
     result = await run_blocking(
         "nl2agent-installation-lookup", _lookup_installation, scope, candidate, target_name,
-        lane="control-io", owner="services.nl2agent_resource_flow",
+        lane="control-io", owner="management.services.agent.nl2agent_resource_flow",
     )
     if result:
         if previous is None and candidate["source"] != "NEXENT_OFFICIAL_SKILL" and request.target_name:
@@ -257,7 +257,7 @@ async def link_installed_resource(scope: ResourceScope, request: ResourceLinkReq
             raise ResourceStateError("invalid_resource_link")
         actual = await run_blocking(
             "nl2agent-linked-installation", _lookup_installation, scope, candidate, target_name,
-            lane="control-io", owner="services.nl2agent_resource_flow",
+            lane="control-io", owner="management.services.agent.nl2agent_resource_flow",
         )
         if actual is None:
             raise ResourceStateError("installed_resource_not_visible", retryable=True)
@@ -269,7 +269,7 @@ async def link_installed_resource(scope: ResourceScope, request: ResourceLinkReq
 
         mcp = await run_blocking(
             "nl2agent-linked-mcp", get_mcp_record_by_id_and_tenant, request.resource_id, scope.tenant_id,
-            lane="control-io", owner="services.nl2agent_resource_flow",
+            lane="control-io", owner="management.services.agent.nl2agent_resource_flow",
         )
         service_name = mcp.get("mcp_name") if (
             mcp and mcp.get("created_by") == scope.user_id
@@ -285,7 +285,7 @@ async def link_installed_resource(scope: ResourceScope, request: ResourceLinkReq
 
             services = await run_blocking(
                 "nl2agent-openapi-services", query_available_openapi_services, scope.tenant_id,
-                lane="control-io", owner="services.nl2agent_resource_flow",
+                lane="control-io", owner="management.services.agent.nl2agent_resource_flow",
             )
             namespace = f"{service_name}_"
             other_namespaces = tuple(f"{row['mcp_service_name']}_" for row in services

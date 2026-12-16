@@ -29,7 +29,7 @@ from management.services.agent.runtime_client import forward_creator_run
 from management.services.conversation.creation_mode import has_agent_creation_confirmation
 from management.services.model.creator_snapshot import prepare_creator_model
 from nexent.core.concurrency import run_blocking
-from services.nl2agent_prompt_service import build_verified_bound_resources_context
+from management.services.agent.nl2agent_prompt_service import build_verified_bound_resources_context
 
 logger = logging.getLogger(__name__)
 
@@ -73,8 +73,8 @@ async def prepare_nl2agent_snapshot(
 
 async def _apply_card_action(payload, actor, request, *, validate_only=False, apply_prompt=None):
     from management.services.agent.authorization import require_agent_draft_edit
-    from services.nl2agent_prompt_service import apply_action
-    from services.nl2agent_resource_flow import apply_card_action
+    from management.services.agent.nl2agent_prompt_service import apply_action
+    from management.services.agent.nl2agent_resource_flow import apply_card_action
 
     async def authorize(scope):
         require_agent_draft_edit(agent_id=scope.agent_id, tenant_id=scope.tenant_id, user_id=scope.user_id)

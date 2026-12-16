@@ -8,8 +8,8 @@ import pytest
 
 from contracts.nl2agent_resources import ResourceCardAction, RequirementEdit
 from infrastructure import nl2agent_resource_flow as shared_flow
-from services import nl2agent_resource_flow as flow
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from management.services.agent import nl2agent_resource_flow as flow
+from management.services.agent.nl2agent_state_service import ResourceScope, ResourceStateError
 
 
 @pytest.fixture

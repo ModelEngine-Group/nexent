@@ -11,7 +11,7 @@ from ..configuration import _build_otlp_headers, _require_choice, _require_posit
 # developer .env file. This is required for tmux/K8s-local verification and
 # avoids silently replacing operator-provided service addresses.
 _ENVIRONMENT_LOADED = load_dotenv(override=False)
-_CONFIG_DIRECTORY = Path(__file__).resolve().parents[2] / 'configs'
+_CONFIG_DIRECTORY = Path(__file__).resolve().parents[2] / 'management' / 'services' / 'model' / 'configs'
 
 # One deployment owns the execution Core; persisted Agent fields are legacy metadata.
 NEXENT_AGENT_CORE = parse_agent_core(os.getenv('NEXENT_AGENT_CORE', 'smolagents'))

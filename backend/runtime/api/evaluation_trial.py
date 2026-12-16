@@ -20,7 +20,7 @@ from runtime.agentos.evaluation_trial_scoring import (
 from runtime.agentos.prepared_evaluation import execute_prepared_evaluation
 from starlette.responses import JSONResponse
 
-from backend.http.server.agentos_lifecycle import run_until_disconnect
+from infrastructure.web.server.agentos_lifecycle import run_until_disconnect
 from infrastructure.agentos_identity import ServicePrincipal
 
 router = APIRouter(prefix="/agent-evaluations")

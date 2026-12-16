@@ -329,7 +329,7 @@ sys.modules['management.services.knowledge_base.service'].ElasticSearchService.f
 sys.modules['services.tenant_config_service'] = MagicMock()
 sys.modules['management.services.agent.prompt'] = MagicMock()
 sys.modules['management.services.configuration.tenant.settings'] = MagicMock()
-sys.modules['backend.http.client'] = MagicMock()
+sys.modules['infrastructure.http_client'] = MagicMock()
 sys.modules['management.services.tool.langchain'] = MagicMock()
 sys.modules['management.services.model.names'] = MagicMock()
 sys.modules['langchain_core.tools'] = MagicMock()
@@ -4172,14 +4172,12 @@ class TestCreateModelConfigList:
     def test_reasoning_capability_resolver_delegates_to_catalog(self):
         module = model_bindings
         capability = {"status": "supported", "levels": ["low"], "default": "low"}
-        loader = types.ModuleType("configs.model_catalog_loader")
+        loader = types.ModuleType("infrastructure.model_catalog_loader")
         resolver = MagicMock(return_value=capability)
         loader.resolve_reasoning_capability = resolver
-        configs = types.ModuleType("configs")
-        configs.__path__ = []
         with patch.dict(
             sys.modules,
-            {"configs": configs, "configs.model_catalog_loader": loader},
+            {"infrastructure.model_catalog_loader": loader},
         ):
             assert module._resolve_reasoning_capability(
                 "openai/o3", "https://api.openai.com/v1", "openai"

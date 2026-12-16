@@ -27,7 +27,7 @@ PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4
 
 @contextmanager
 def running_web(monkeypatch, tmp_path):
-    from backend.http.server.app_factory import create_app
+    from infrastructure.web.server.app_factory import create_app
     from contracts.constants import environment
     from gateway.application import create_gateway_app
     from gateway.configuration import GatewaySettings

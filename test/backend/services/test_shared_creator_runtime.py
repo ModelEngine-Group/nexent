@@ -22,8 +22,8 @@ from management.services.conversation import creator_execution
 from nexent.core.agents.context import ContextItemInput, ContextItemType
 from runtime.agentos import creator_definition, prepared_agent_creator
 from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
-from services import nl2agent_prompt_service, nl2agent_resource_flow
-from services.nl2agent_state_service import ResourceScope
+from management.services.agent import nl2agent_prompt_service, nl2agent_resource_flow
+from management.services.agent.nl2agent_state_service import ResourceScope
 from test.common.creator_runtime_boundary import isolate_creator_runtime
 from ..app.test_agentos_prepared_evaluation import model_record
 

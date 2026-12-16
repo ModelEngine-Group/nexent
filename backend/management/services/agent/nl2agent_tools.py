@@ -676,8 +676,8 @@ async def save_agent_draft_fields(
             )
         if "prompt" in payload.fields.model_fields_set:
             from fastmcp.tools.tool import ToolResult
-            from services.nl2agent_prompt_service import propose
-            from services.nl2agent_state_service import ResourceScope, ResourceStateError
+            from management.services.agent.nl2agent_prompt_service import propose
+            from management.services.agent.nl2agent_state_service import ResourceScope, ResourceStateError
 
             if payload.fields.model_fields_set != {"prompt"}:
                 return json.dumps({"status": "error", "code": "save_prompt_separately", "retryable": False})
@@ -745,8 +745,8 @@ async def save_agent_draft_fields(
 async def _pending_prompt_error(headers, agent_id, user_id, tenant_id):
     if not headers.get(NL2AGENT_RUN_ID_HEADER) or not headers.get(NL2AGENT_CONVERSATION_ID_HEADER):
         return None
-    from services.nl2agent_prompt_service import require_no_pending
-    from services.nl2agent_state_service import ResourceScope, ResourceStateError
+    from management.services.agent.nl2agent_prompt_service import require_no_pending
+    from management.services.agent.nl2agent_state_service import ResourceScope, ResourceStateError
     try:
         await require_no_pending(ResourceScope(
             tenant_id, user_id, agent_id, headers[NL2AGENT_CONVERSATION_ID_HEADER], headers[NL2AGENT_RUN_ID_HEADER],

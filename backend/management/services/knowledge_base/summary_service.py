@@ -34,7 +34,7 @@ from nexent.storage.errors import (
 )
 from nexent.storage.models import Comparison, OperationContext, PageRequest, RecordQuery
 
-from backend.http.client import create_httpx_client
+from infrastructure.http_client import create_httpx_client
 from infrastructure.agentos_client import AgentOSClient
 from infrastructure.knowledge_cleanse import knowledge_resource_ports
 

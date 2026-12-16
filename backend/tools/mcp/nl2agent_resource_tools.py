@@ -23,9 +23,9 @@ from contracts.nl2agent_resources import (
 )
 from management.services.permission.identity.session import get_current_user_id
 from management.services.agent.authorization import require_agent_draft_edit
-from services import nl2agent_resource_flow as flow
+from management.services.agent import nl2agent_resource_flow as flow
 from management.services.agent.nl2agent import Nl2AgentResourceError, read_generation_state
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from management.services.agent.nl2agent_state_service import ResourceScope, ResourceStateError
 from management.services.agent.nl2agent_tools import (
     tool_headers, _tool_scope, _tool_actor,
     NL2AGENT_AGENT_ID_HEADER,
@@ -139,7 +139,7 @@ async def _read_generation_context(scope: ResourceScope, goal: str = "prompt") -
         agent_id=scope.agent_id, tenant_id=scope.tenant_id, user_id=scope.user_id,
         include_binding_revision=True,
     )
-    from services.nl2agent_prompt_service import read_pending, refresh_basis
+    from management.services.agent.nl2agent_prompt_service import read_pending, refresh_basis
     await refresh_basis(scope, state, complete_generation=goal == "complete")
     state.pop("binding_revision")
     pending = await read_pending(scope)

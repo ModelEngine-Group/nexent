@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from contracts.errors.exceptions import AgentDraftEditError, UnauthorizedError
-from tool_collection.mcp import nl2agent_configuration_tools as tools
+from backend.tools.mcp import nl2agent_configuration_tools as tools
 
 
 @pytest.fixture

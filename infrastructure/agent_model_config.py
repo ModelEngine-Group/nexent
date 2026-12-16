@@ -103,7 +103,7 @@ def _resolve_reasoning_capability(
 ) -> dict[str, Any] | None:
     """Resolve catalog reasoning metadata without coupling import-time setup."""
     try:
-        from configs.model_catalog_loader import resolve_reasoning_capability
+        from infrastructure.model_catalog_loader import resolve_reasoning_capability
     except ImportError:
         return None
     return resolve_reasoning_capability(

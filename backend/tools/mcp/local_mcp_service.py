@@ -2,7 +2,7 @@
 
 from fastmcp import FastMCP
 
-from tool_collection.mcp.nl2agent_mcp_service import nl2agent_mcp_service
+from backend.tools.mcp.nl2agent_mcp_service import nl2agent_mcp_service
 from infrastructure.nl2agent_tool_config import NL2A_MCP_TOOL_NAMES
 
 LOCAL_MCP_TOOL_NAME_OVERRIDES = {

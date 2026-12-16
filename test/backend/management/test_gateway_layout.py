@@ -53,9 +53,9 @@ def test_gateway_authentication_and_management_route_ownership():
     assert assembly.count("northbound_app.include_router(") == 2
 
 
-def test_audio_constants_still_point_to_backend_assets():
-    assert Path(TEST_VOICE_PATH).resolve() == BACKEND / "assets/test.wav"
-    assert Path(TEST_PCM_PATH).resolve() == BACKEND / "assets/test_voice.pcm"
+def test_audio_constants_point_to_voice_assets():
+    assert Path(TEST_VOICE_PATH).resolve() == BACKEND.parent / "infrastructure/voice/assets/test.wav"
+    assert Path(TEST_PCM_PATH).resolve() == BACKEND.parent / "infrastructure/voice/assets/test_voice.pcm"
 
 
 def test_oauth_provider_enablement_still_reads_current_environment(monkeypatch):

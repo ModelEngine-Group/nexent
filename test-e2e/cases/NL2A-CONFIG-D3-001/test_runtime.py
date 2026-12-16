@@ -151,7 +151,7 @@ def test_update_configuration_sections_and_reject_forbidden_patch(monkeypatch):
             )} == {11, 12}
         catalogs.assert_not_awaited()
 
-        from services import nl2agent_configuration
+        from management.services.agent import nl2agent_configuration
 
         with runtime.storage["sessions"]() as session:
             previous_relations = {item.selected_agent_id for item in session.scalars(

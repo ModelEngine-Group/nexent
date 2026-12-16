@@ -31,8 +31,8 @@ from management.services.tool import configuration as tools, discovery as tool_d
 from model_controls.database import database_fixture
 from model_controls.runtime import serve_fixture
 from nexent.skills.skill_manager import SkillManager
-from services import nl2agent_resource_flow as flow
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from management.services.agent import nl2agent_resource_flow as flow
+from management.services.agent.nl2agent_state_service import ResourceScope, ResourceStateError
 from shared.factories.redis_target import deployed_redis_urls
 from shared.postgres import postgres_url
 

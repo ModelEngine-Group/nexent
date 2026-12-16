@@ -143,7 +143,7 @@ python -m ops.launcher
 
 ```mermaid
 flowchart LR
-    subgraph S["后端服务（backend/http/）"]
+    subgraph S["后端服务（backend/）"]
         GW["gateway_service"]
         CFG["config_service"]
         RT["runtime_service"]

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """AIDP_Memorybank external memory provider plugin.
 
 Implements SearchableMemoryProvider and IngestibleMemoryProvider protocols

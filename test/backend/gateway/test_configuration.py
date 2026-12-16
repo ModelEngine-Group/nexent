@@ -115,7 +115,7 @@ def test_pure_protocol_has_no_implicit_key_and_derived_key_matches_backend(monke
 
 def test_gateway_imports_only_its_package_and_declared_runtime_libraries():
     allowed = set(sys.stdlib_module_names) | {
-        "gateway", "fastapi", "starlette", "httpx", "jwt", "uvicorn", "websockets", "infrastructure",
+        "gateway", "fastapi", "starlette", "httpx", "jwt", "uvicorn", "websockets",
     }
     downstream_modules = {"downstream", "internal_tokens", "middleware"}
     for path in (BACKEND / "gateway").rglob("*.py"):
@@ -127,10 +127,9 @@ def test_gateway_imports_only_its_package_and_declared_runtime_libraries():
             for module in modules:
                 assert module and (
                     module.split(".")[0] in allowed
-                    or module == "backend.http.rotating_file_handler" and path == BACKEND / "gateway/launcher.py"
+                    or module == "infrastructure.rdb.identity"
+                    or module == "infrastructure.web.rotating_file_handler" and path == BACKEND / "gateway/launcher.py"
                 ), (path, module)
-                if module.startswith("infrastructure"):
-                    assert module == "infrastructure.rdb.identity", (path, module)
                 assert module not in {f"gateway.identity.{name}" for name in downstream_modules}, (path, module)
             if isinstance(node, ast.ImportFrom) and node.module == "gateway.identity":
                 assert not downstream_modules.intersection(item.name for item in node.names), path

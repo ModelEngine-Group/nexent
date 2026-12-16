@@ -11,7 +11,7 @@ from contracts.agentos import CompatibilityConversationRun
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, ValidationError
 from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionScopeError
 from management.db.conversation.prepared_turn import PreparedTurnConflict, SavedUserTurn
-from backend.http.server import conversation_submission
+from infrastructure.web.server import conversation_submission
 from management.services.agent import prepared_turn, runtime_client
 
 

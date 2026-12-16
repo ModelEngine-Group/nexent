@@ -35,7 +35,7 @@ def _resolve_model_reasoning_capability(model_info: Optional[dict]) -> Optional[
     if isinstance(capability, dict):
         return capability
     try:
-        from configs.model_catalog_loader import resolve_reasoning_capability
+        from infrastructure.model_catalog_loader import resolve_reasoning_capability
     except ImportError:
         return None
     return resolve_reasoning_capability(

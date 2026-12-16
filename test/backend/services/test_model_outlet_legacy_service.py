@@ -28,10 +28,10 @@ def saved_row():
 def test_create_saves_complete_outlet_without_migration_badge(monkeypatch):
     database = ModuleType("management.db.model.outlets")
     database.create_resolved_model_record = Mock(return_value=43)
-    catalog = ModuleType("configs.model_catalog_loader")
+    catalog = ModuleType("infrastructure.model_catalog_loader")
     catalog.resolve_reasoning_capability = Mock(return_value=None)
     monkeypatch.setitem(__import__("sys").modules, "management.db.model.outlets", database)
-    monkeypatch.setitem(__import__("sys").modules, "configs.model_catalog_loader", catalog)
+    monkeypatch.setitem(__import__("sys").modules, "infrastructure.model_catalog_loader", catalog)
     assert service.create_legacy_llm_outlet(legacy_row(api_key="controlled-key"), "user", "tenant") == 43
     profile = database.create_resolved_model_record.call_args.args[0]
     assert profile.outlet_id is None and profile.connection.credential_ref.model_id is None
@@ -98,7 +98,7 @@ def test_repair_keeps_record_identity_and_filters_foreign_tenant_fields(monkeypa
         return construct(deepcopy(original))
 
     database.repair_legacy_model_record = Mock(side_effect=repair)
-    catalog = ModuleType('configs.model_catalog_loader')
+    catalog = ModuleType('infrastructure.model_catalog_loader')
     catalog.resolve_reasoning_capability = Mock(return_value=None)
     monkeypatch.setitem(sys.modules, database.__name__, database)
     monkeypatch.setitem(sys.modules, catalog.__name__, catalog)

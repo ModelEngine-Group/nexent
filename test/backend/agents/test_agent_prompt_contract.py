@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from management.services.agent import nl2agent_tools as tools
 from contracts.agent_prompt import normalize_imported_agent_prompt
-from services.nl2agent_prompt_service import build_verified_bound_resources_context
+from management.services.agent.nl2agent_prompt_service import build_verified_bound_resources_context
 
 
 @pytest.mark.parametrize("fields", [

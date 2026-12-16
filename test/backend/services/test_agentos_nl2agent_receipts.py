@@ -188,7 +188,7 @@ async def test_signed_resource_tool_uses_persisted_conversation_scope(mocker):
     from fastmcp.tools.tool import ToolResult
     from management.services.agent import nl2agent_callback as callback
     from management.services.agent import nl2agent_tools as tools
-    from tool_collection.mcp import nl2agent_resource_tools as resources
+    from backend.tools.mcp import nl2agent_resource_tools as resources
 
     scope = tools.NL2AgentToolScope(7, "owner", "tenant", False, "a" * 32, "9")
     mocker.patch.object(callback, "_load_grant", return_value=scope)

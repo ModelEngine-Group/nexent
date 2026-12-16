@@ -362,7 +362,7 @@ async def verify_model_config_connectivity(model_config: dict):
     if model_config.get("model_type") in {"llm", "chat"}:
         from datetime import datetime, timezone
 
-        from configs.model_catalog_loader import resolve_reasoning_capability
+        from infrastructure.model_catalog_loader import resolve_reasoning_capability
         from nexent.core.model_service.compatibility.legacy_outlet import build_legacy_outlet_snapshot
         from management.services.model.profile_probe import probe_model_profile
 

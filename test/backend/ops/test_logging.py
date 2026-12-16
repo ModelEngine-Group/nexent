@@ -5,7 +5,7 @@ import logging
 
 import pytest
 
-import backend.http.logging as shared_logging
+import infrastructure.web.logging as shared_logging
 
 
 @pytest.mark.parametrize(('level', 'debug', 'expected'), [('INFO', False, 'INFO'), ('WARNING', False, 'WARNING'), ('INFO', True, 'DEBUG')])

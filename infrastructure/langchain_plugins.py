@@ -14,7 +14,7 @@ from infrastructure.rdb.local_tool_records import read_bound_catalog_tools
 from infrastructure.rdb.mcp_execution_records import read_skill_derived_tools
 from nexent.core.agents.contracts.config import ToolConfig
 
-LANGCHAIN_PLUGIN_DIRECTORY = Path(__file__).resolve().parents[1] / "backend/tool_collection/langchain"
+LANGCHAIN_PLUGIN_DIRECTORY = Path(__file__).resolve().parents[1] / "backend/tools/langchain"
 
 logger = logging.getLogger(__name__)
 

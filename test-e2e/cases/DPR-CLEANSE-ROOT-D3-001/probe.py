@@ -12,7 +12,7 @@ from contracts.constants import environment
 from fastapi import FastAPI
 from management.services.file.cleanse_lifespan import cleanse_lifespan
 
-from backend.http.server.health import install_health_contract
+from infrastructure.web.server.health import install_health_contract
 from infrastructure.file_processing.root_process import CleanseProcess
 from infrastructure.rdb.cleanse_jobs import cleanse_jobs
 

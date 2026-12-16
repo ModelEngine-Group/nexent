@@ -23,7 +23,7 @@ from contracts.constants.environment import (
     NORTHBOUND_RATE_LIMIT_PER_MINUTE,
 )
 from contracts.errors.exceptions import LimitExceededError
-from backend.http.server.request_context import get_request_id
+from infrastructure.web.server.request_context import get_request_id
 from infrastructure.rdb.token_usage import log_token_usage
 
 logger = logging.getLogger(__name__)

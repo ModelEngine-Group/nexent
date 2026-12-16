@@ -3,7 +3,7 @@ import logging
 import logging.config
 from pathlib import Path
 
-from backend.http.rotating_file_handler import HybridRotatingFileHandler
+from infrastructure.web.rotating_file_handler import HybridRotatingFileHandler
 from contracts.constants.environment import IS_DEBUG, LOG_BACKUP_COUNT, LOG_DIR, LOG_LEVEL, LOG_MAX_BYTES, LOG_ROTATION_INTERVAL
 
 

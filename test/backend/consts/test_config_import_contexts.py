@@ -62,5 +62,5 @@ def test_environment_catalog_defaults_need_no_legacy_const_directory(tmp_path, v
     if filename is None:
         assert result.stdout.strip() == "__REMOVED__"
     else:
-        assert Path(result.stdout.strip()) == backend / "configs" / filename
+        assert Path(result.stdout.strip()) == backend / "management/services/model/configs" / filename
     assert not (backend / "consts").exists()

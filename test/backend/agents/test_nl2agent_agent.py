@@ -39,7 +39,7 @@ from runtime.agentos.agent_creator_config import (
     create_nl2agent_agent_config,
 )
 from runtime.agentos.prepared_agent_creator import _callback_tools
-from tool_collection.mcp.local_mcp_service import local_mcp_service
+from backend.tools.mcp.local_mcp_service import local_mcp_service
 
 
 @pytest.mark.parametrize(

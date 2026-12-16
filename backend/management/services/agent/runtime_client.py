@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
-from backend.http.client import create_httpx_client
+from infrastructure.http_client import create_httpx_client
 from contracts.agent import AgentRequest
 from contracts.agentos import (
     AgentLegacyResume,
@@ -96,7 +96,7 @@ async def apply_creator_prompt_in_runtime(scope, action, data, *, resume_confirm
         except ValueError as decode_error:
             raise RuntimeCoordinationUnavailableError("Creator prompt confirmation is unavailable") from decode_error
         if exc.status_code == 404 and body == {"code": "AGENTOS_OPERATION_NOT_FOUND"}:
-            from services.nl2agent_prompt_service import apply_action
+            from management.services.agent.nl2agent_prompt_service import apply_action
 
             return await apply_action(scope, action, data, resume_confirmation=resume_confirmation)
         detail = body.get("detail") if isinstance(body, dict) else None

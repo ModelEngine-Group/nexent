@@ -2598,7 +2598,7 @@ async def _assert_public_prepared_turn_over_signed_http(
     from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionScopeError
     from infrastructure.redis.agent_events import START
     from management.api.agent import conversation_run
-    from backend.http.server import conversation_submission
+    from infrastructure.web.server import conversation_submission
     from management.services.agent import prepared_projection, prepared_turn, runtime_client
     from runtime.agentos import prepared_run, resume
 
@@ -2833,7 +2833,7 @@ async def _assert_public_prepared_turn_over_signed_http(
     runtime.include_router(prepared_run.create_prepared_run_router())
     runtime.include_router(resume.create_run_lifecycle_router())
     if raw_new:
-        from backend.http.server.app_factory import create_app
+        from infrastructure.web.server.app_factory import create_app
 
         management = create_app(enable_monitoring=False)
     else:
@@ -3867,7 +3867,7 @@ async def test_saved_user_compatibility_over_signed_http(monkeypatch, fallback):
 @pytest.mark.asyncio
 async def test_background_management_handoff_over_signed_http(monkeypatch, mode):
     from fastapi import HTTPException
-    from backend.http.server.app_factory import create_app
+    from infrastructure.web.server.app_factory import create_app
     from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, ManagementOperation
     from management.db.conversation.prepared_turn import SavedUserTurn
     from management.services.agent import background, runtime_client
@@ -4088,7 +4088,7 @@ async def test_raw_scoped_preparation_over_signed_http(monkeypatch, workbench):
 async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypatch, tmp_path, sampling, child_level):
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
-    from backend.http.server.app_factory import create_app
+    from infrastructure.web.server.app_factory import create_app
     from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, PreparedEphemeralRun
     from infrastructure import agent_model_config
     from infrastructure.agent_model_config import create_model_config_from_record
@@ -4224,7 +4224,7 @@ async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypat
 @pytest.mark.asyncio
 async def test_background_without_automation_record_over_signed_agentos(monkeypatch, disconnect, source_record):
     from fastapi import HTTPException
-    from backend.http.server.app_factory import create_app
+    from infrastructure.web.server.app_factory import create_app
     from contracts.agentos import BODY_KEY, PRINCIPAL_KEY
     from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionRequestConflict
     from management.services.agent import background, background_compatibility as compatible, prepared_projection, runtime_client

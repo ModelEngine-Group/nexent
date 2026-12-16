@@ -28,11 +28,11 @@ from backend.mcp.identity_router import TenantMCPRouter as _TenantMCPRouter
 from backend.mcp.thread_management import mcp_thread_manager
 from gateway.identity.downstream import enabled as gateway_identity_enabled, signing_key as gateway_signing_key
 from infrastructure.system_configuration.runtime import start_system_configuration, stop_system_configuration
-from tool_collection.mcp.local_mcp_service import (
+from backend.tools.mcp.local_mcp_service import (
     LOCAL_MCP_TOOL_NAME_OVERRIDES,
     local_mcp_service,
 )
-from backend.http.logging import get_uvicorn_logging_config
+from infrastructure.web.logging import get_uvicorn_logging_config
 
 
 logging.config.dictConfig(get_uvicorn_logging_config(categories=["mcp"]))

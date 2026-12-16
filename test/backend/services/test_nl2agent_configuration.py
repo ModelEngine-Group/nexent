@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from contracts.errors.exceptions import AgentRelationConflict
 from contracts.tag import AuthenticatedCaller
-from services import nl2agent_configuration as service
+from management.services.agent import nl2agent_configuration as service
 
 
 @pytest.fixture

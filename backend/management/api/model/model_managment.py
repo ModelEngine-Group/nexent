@@ -106,7 +106,7 @@ from permissions.models import CurrentUser
 from nexent.core.concurrency import run_blocking
 from management.db.model.repository import get_model_by_model_id
 from management.services.monitor.audit import record_security_event
-from backend.http.server.app_factory import ModelCredentialRoute
+from infrastructure.web.server.app_factory import ModelCredentialRoute
 from permissions.resource_access import INVENTORY_READ, require_inventory_scope
 from permissions.tenant_scope import resolve_tenant_scope
 
@@ -118,12 +118,12 @@ from permissions.tenant_scope import resolve_tenant_scope
 
 # Model Catalog loader (with graceful fallback)
 try:
-    from configs.model_catalog_loader import (
+    from infrastructure.model_catalog_loader import (
         dump_full_catalog,
         list_catalog_providers,
         list_models_by_provider,
     )
-    from configs.model_catalog_loader import (
+    from infrastructure.model_catalog_loader import (
         get_model_profile as _catalog_get_model_profile,
     )
 

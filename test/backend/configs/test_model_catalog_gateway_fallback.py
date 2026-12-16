@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from configs import model_catalog_loader as loader
+from infrastructure import model_catalog_loader as loader
 
 GATEWAY = "https://gateway.example.invalid/v1"
 OFFICIAL = "https://dashscope.aliyuncs.com/compatible-mode/v1"

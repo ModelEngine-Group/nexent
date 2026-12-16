@@ -45,7 +45,7 @@ from management.services.model.provider import (
 
 # Apply defaults from the preset model catalog.
 try:
-    from configs.model_catalog_loader import (
+    from infrastructure.model_catalog_loader import (
         apply_catalog_defaults,
     )
 except Exception as _exc:  # noqa: BLE001

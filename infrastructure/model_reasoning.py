@@ -111,7 +111,7 @@ def reasoning_controls(capability: Optional[dict]) -> list[dict]:
 
 
 try:
-    from configs.model_catalog_loader import (
+    from infrastructure.model_catalog_loader import (
         resolve_reasoning_capability,
     )
 except Exception as _exc:  # noqa: BLE001

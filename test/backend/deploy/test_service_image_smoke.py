@@ -28,8 +28,8 @@ def smoke(tmp_path):
                               encoding="utf-8", newline="\n")
             target.chmod(0o755)
     for relative in (
-        "backend/configs/model_catalog.json", "backend/configs/models_dev_catalog.json",
-        "nexent/litellm_models.json", "backend/tool_collection/langchain/compute_tool.py",
+        "backend/management/services/model/configs/model_catalog.json", "backend/management/services/model/configs/models_dev_catalog.json",
+        "nexent/litellm_models.json", "backend/tools/langchain/compute_tool.py",
     ):
         target = images / "mcp/opt" / relative
         target.parent.mkdir(parents=True, exist_ok=True)

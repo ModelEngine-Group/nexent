@@ -5,7 +5,7 @@
 import pytest
 from fastapi import HTTPException
 
-from backend.http.server.thread_capacity import operator_thread_capacity
+from infrastructure.web.server.thread_capacity import operator_thread_capacity
 from gateway.identity.context import identity_context
 
 

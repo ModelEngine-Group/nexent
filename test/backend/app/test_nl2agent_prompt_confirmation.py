@@ -13,7 +13,7 @@ from contracts.agentos import PreparedAgentCreatorRun
 from infrastructure.agentos_identity import ServicePrincipal
 from management.api.agent import creator
 from management.services.agent import creator_run
-from services.nl2agent_state_service import ResourceStateError
+from management.services.agent.nl2agent_state_service import ResourceStateError
 
 
 @pytest.fixture

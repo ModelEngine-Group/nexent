@@ -16,9 +16,9 @@ from management.db.mcp import remote
 from management.db.tool import outer_api
 from management.services.mcp import service as mcp_service
 from infrastructure import nl2agent_resource_flow as shared_flow
-from services import nl2agent_resource_flow as flow
+from management.services.agent import nl2agent_resource_flow as flow
 from infrastructure.nl2agent_resource_flow import apply_requirement_edits, validate_checks
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from management.services.agent.nl2agent_state_service import ResourceScope, ResourceStateError
 
 
 @pytest.mark.asyncio

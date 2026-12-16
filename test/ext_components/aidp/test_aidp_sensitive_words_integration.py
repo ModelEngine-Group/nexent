@@ -53,7 +53,7 @@ def _fresh_aidp_modules():
             name.startswith(prefix + ".") for prefix in _STALE_MODULE_PREFIXES
         ):
             sys.modules.pop(name, None)
-    from backend.http.server.app_factory import register_exception_handlers
+    from infrastructure.web.server.app_factory import register_exception_handlers
     from ext_components.aidp.apps import aidp_mgmt_app, aidp_mgmt_common
 
     return aidp_mgmt_app, aidp_mgmt_common, register_exception_handlers

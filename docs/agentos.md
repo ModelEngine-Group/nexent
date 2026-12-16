@@ -106,7 +106,7 @@ Runtime 为待保存的 AgentOS 会话保留从起始标记开始的完整日志
 新功能通常复用 Management 的 `preparation/evaluation_snapshot.py` 和资源编译器，不要自行拼接不完整的快照。Runtime 从 `prepared_run.py`、`ephemeral.py` 和 `prepared_evaluation.py` 进入 SDK。
 
 ```python
-from backend.http.client import create_httpx_client
+from infrastructure.http_client import create_httpx_client
 from contracts.agentos import AgentResume, AgentStop
 from contracts.constants.environment import RUNTIME_SERVICE_URL
 from management.clients.agentos import AgentOSClient

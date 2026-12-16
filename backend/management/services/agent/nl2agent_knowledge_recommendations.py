@@ -9,7 +9,7 @@ from management.services.knowledge_base.recommendation import load_visible_knowl
 from management.services.model.resolver import resolve_model_record
 from nexent.core.concurrency import run_blocking
 from infrastructure import nl2agent_semantic_retrieval as semantic
-from services.nl2agent_state_service import ResourceStateError, read_resource_state, require_current_card
+from management.services.agent.nl2agent_state_service import ResourceStateError, read_resource_state, require_current_card
 
 
 def _models(tenant_id):
@@ -91,7 +91,7 @@ def _revision(row):
 
 
 async def recommend(scope, request: KnowledgeRecommendationsRequest):
-    from services.nl2agent_resource_flow import coverage_rows
+    from management.services.agent.nl2agent_resource_flow import coverage_rows
 
     state = require_current_card(await read_resource_state(scope), scope, "requirement_resources", request)
     rows = coverage_rows(state)

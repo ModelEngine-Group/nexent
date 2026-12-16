@@ -4,7 +4,7 @@
 import uvicorn
 
 from contracts.constants.environment import OPS_PORT
-from backend.http.logging import get_uvicorn_logging_config
+from infrastructure.web.logging import get_uvicorn_logging_config
 from ops.api.application import app
 
 

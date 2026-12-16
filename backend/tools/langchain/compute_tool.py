@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 # from langchain_core.tools import tool, StructuredTool
 # from typing import Annotated
 # from pydantic import BaseModel, Field

@@ -38,7 +38,7 @@ from model_controls.provider import Provider
 from runtime.thread_management import runtime_thread_manager
 from nexent.core.concurrency.helpers import shutdown_fallback_thread_manager
 from nexent.core.concurrency import ThreadManager
-from tool_collection.mcp.local_mcp_service import local_mcp_service
+from backend.tools.mcp.local_mcp_service import local_mcp_service
 
 
 @contextmanager
@@ -166,13 +166,13 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
             if not creator_only:
                 monkeypatch.setattr(prepared_run, "runtime_thread_manager", manager)
             for name, module in list(sys.modules.items()):
-                if name.startswith(("services.", "management.", "tool_collection.")) and getattr(module, "runtime_thread_manager", None) is runtime_thread_manager:
+                if name.startswith(("services.", "management.", "backend.tools.")) and getattr(module, "runtime_thread_manager", None) is runtime_thread_manager:
                     monkeypatch.setattr(module, "runtime_thread_manager", manager)
             owner, tenant = storage["owner"], storage["tenant"]
             # Authentication is an external issuer boundary. RBAC, DAC, storage,
             # model resolution, capacity policy, services and SDK remain real.
             for name, module in list(sys.modules.items()):
-                if name.startswith(("gateway.", "services.", "management.", "runtime.", "permissions.", "tool_collection.")):
+                if name.startswith(("gateway.", "services.", "management.", "runtime.", "permissions.", "backend.tools.")):
                     if hasattr(module, "get_current_user_id"):
                         monkeypatch.setattr(module, "get_current_user_id", lambda *a, **k: (owner, tenant))
                     if hasattr(module, "get_current_user_info"):

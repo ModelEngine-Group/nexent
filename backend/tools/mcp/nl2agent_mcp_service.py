@@ -49,13 +49,13 @@ from management.services.agent.nl2agent_tools import (
     search_uninstalled_resources as _search_uninstalled_resources,
     validate_agent_generation_complete as _validate_agent_generation_complete,
 )
-from tool_collection.mcp.nl2agent_resource_tools import (
+from backend.tools.mcp.nl2agent_resource_tools import (
     discover_requirements,
     read_generation_context,
     show_resource_card,
     verify_requirements,
 )
-from tool_collection.mcp.nl2agent_configuration_tools import read_agent_configuration, save_agent_configuration
+from backend.tools.mcp.nl2agent_configuration_tools import read_agent_configuration, save_agent_configuration
 
 
 from management.services.agent.nl2agent_receipts import attach_receipt

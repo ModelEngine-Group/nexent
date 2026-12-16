@@ -18,7 +18,7 @@ from management.clients.agentos import AgentOSClient
 from management.services.model.text import remove_think_blocks
 from nexent.core.concurrency.cancellation import RunTerminated
 
-from backend.http.client import create_httpx_client
+from infrastructure.http_client import create_httpx_client
 
 _worker_cancellation = ContextVar('management_model_worker_cancellation', default=None)
 

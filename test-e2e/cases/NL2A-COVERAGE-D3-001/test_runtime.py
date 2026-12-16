@@ -23,8 +23,8 @@ from model_controls.nl2agent_services import nl2agent_test_redis
 from model_controls.runtime import runtime_fixture
 from management.services.agent import nl2agent as nl2agent_service
 from infrastructure.redis import nl2agent_state as nl2agent_state_service
-from services.nl2agent_prompt_service import PromptScope
-from services.nl2agent_state_service import ResourceScope
+from management.services.agent.nl2agent_prompt_service import PromptScope
+from management.services.agent.nl2agent_state_service import ResourceScope
 from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
 from infrastructure import nl2agent_resource_index as storage
 from management.services.agent.nl2agent_tools import ResourceInstallationOption
@@ -53,7 +53,7 @@ def test_tool_denylist_filters_catalog_and_rejects_stale_card(monkeypatch):
     from management.db.tool.repository import create_or_update_tool_by_tool_info
     from management.services.configuration import resource_denylist as denylist
     from management.services.skill.service import SkillService
-    from services import nl2agent_resource_flow as flow
+    from management.services.agent import nl2agent_resource_flow as flow
 
     monkeypatch.setattr(SkillService, "list_visible_skills", lambda *args, **kwargs: [])
     monkeypatch.setattr(nl2agent_service, "_load_internal_uninstalled_resource_catalog", AsyncMock(return_value=[]))
@@ -264,7 +264,7 @@ def test_mcp_and_skill_denylist_persistence_and_binding(monkeypatch):
 
 
 def test_search_alternatives_runtime(monkeypatch):
-    from services import nl2agent_resource_flow as flow
+    from management.services.agent import nl2agent_resource_flow as flow
 
     catalog = [{
         "candidate_ref": f"tool:{index}", "resource_type": "tool", "source": "LOCAL_TOOL",
@@ -945,7 +945,7 @@ def test_knowledge_priority_runtime(monkeypatch, aidp, owned_resource_es):
 
 def test_knowledge_recommendation_runtime(monkeypatch, owned_resource_es):
     """Real authorized route/state/ES with controlled metadata and embedding HTTP."""
-    from services import nl2agent_knowledge_recommendations as knowledge
+    from management.services.agent import nl2agent_knowledge_recommendations as knowledge
     from infrastructure import nl2agent_semantic_retrieval as semantic
     from management.services.model.resolver import create_embedding_model
 
@@ -1102,7 +1102,7 @@ def test_semantic_recall_runtime(monkeypatch, owned_resource_es):
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, _slot: config)
         monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
         monkeypatch.setattr(progress, "get_redis_client", lambda: redis)
-        from services.nl2agent_state_service import ResourceScope
+        from management.services.agent.nl2agent_state_service import ResourceScope
         scope = ResourceScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "", "")
         before = runtime.draft()
         def verify():

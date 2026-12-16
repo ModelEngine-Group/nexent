@@ -9,7 +9,7 @@ from pathlib import Path
 import uvicorn
 from uvicorn.config import LOGGING_CONFIG
 
-from backend.http.rotating_file_handler import SequencedHybridRotatingFileHandler
+from infrastructure.web.rotating_file_handler import SequencedHybridRotatingFileHandler
 from gateway.application import create_gateway_app
 from gateway.configuration import GatewaySettings, load_settings
 

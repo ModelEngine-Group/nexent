@@ -17,7 +17,7 @@ from management.services.repository.agent.listing import _extract_root_agent_fro
 from nexent.core.utils.observer import MessageObserver
 from management.services.agent import nl2agent as service
 from management.services.agent import nl2agent_tools as tools
-from services.nl2agent_prompt_service import build_verified_bound_resources_context
+from management.services.agent.nl2agent_prompt_service import build_verified_bound_resources_context
 
 
 def test_request_and_tool_accept_only_canonical_prompt():
@@ -83,7 +83,7 @@ def test_orm_serialization_and_filtering_use_canonical_column():
 
 @pytest.mark.asyncio
 async def test_partial_prompt_save_proposes_confirmation_without_overwriting_fields(mocker):
-    from services import nl2agent_prompt_service
+    from management.services.agent import nl2agent_prompt_service
 
     original = "# Role\nResearch\n# Constraints\nUse sources"
     merged = original.replace("Use sources", "Use verified sources")

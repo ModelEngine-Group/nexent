@@ -19,7 +19,7 @@ from management.services.knowledge_base.usage_cache import (
 from management.services.knowledge_base.usage_projection import project_usage
 from nexent.core.concurrency import run_blocking
 
-from backend.http.client import create_httpx_client
+from infrastructure.http_client import create_httpx_client
 from infrastructure.agentos_client import AgentOSClient
 
 logger = logging.getLogger(__name__)

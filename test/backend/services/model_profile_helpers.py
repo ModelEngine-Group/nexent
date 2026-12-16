@@ -2,7 +2,7 @@
 
 """Synthetic standard model rows shared by focused model-storage regressions."""
 
-from configs.model_catalog_loader import resolve_reasoning_capability
+from infrastructure.model_catalog_loader import resolve_reasoning_capability
 from management.services.model.outlet_migration import build_legacy_outlet_snapshot
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
 from nexent.core.model_service.registry import model_service_references

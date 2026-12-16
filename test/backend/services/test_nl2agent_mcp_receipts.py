@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastmcp.tools.tool import ToolResult
 
-from tool_collection.mcp import nl2agent_mcp_service as service
+from backend.tools.mcp import nl2agent_mcp_service as service
 
 
 @pytest.mark.asyncio

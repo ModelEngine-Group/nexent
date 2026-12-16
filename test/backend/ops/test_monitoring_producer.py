@@ -25,7 +25,7 @@ class RejectServices(importlib.abc.MetaPathFinder):
         if fullname.split('.')[0] in {'ops', 'management', 'runtime'}:
             raise AssertionError('Shared code imported ' + fullname)
 sys.meta_path.insert(0, RejectServices())
-from backend.http.server.app_factory import create_app
+from infrastructure.web.server.app_factory import create_app
 from infrastructure.monitoring.runtime import Producer
 assert create_app()
 assert Producer.__module__ == 'infrastructure.monitoring.runtime'

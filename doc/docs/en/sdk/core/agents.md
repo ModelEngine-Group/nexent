@@ -114,7 +114,7 @@ sequenceDiagram
 Nexent implements tool systems based on [Model Context Protocol (MCP)](https://github.com/modelcontextprotocol/python-sdk).
 
 #### Developing New Tools:
-1. Implement logic in `backend/tool_collection/mcp/local_mcp_service.py`
+1. Implement logic in `backend/tools/mcp/local_mcp_service.py`
 2. Register it on the `local_mcp_service` FastMCP instance with the `@local_mcp_service.tool(...)` decorator
 3. Restart MCP service
 

@@ -38,7 +38,7 @@ def lifecycle(monkeypatch):
         runtime_state_service=state, creator_runtime_state_service=creator_state,
     ))
     monkeypatch.setitem(sys.modules, "management.api.northbound", SimpleNamespace(router=APIRouter(), a2a_router=APIRouter()))
-    monkeypatch.setitem(sys.modules, "backend.http.server.app_factory", SimpleNamespace(create_app=lambda **kw: FastAPI()))
+    monkeypatch.setitem(sys.modules, "infrastructure.web.server.app_factory", SimpleNamespace(create_app=lambda **kw: FastAPI()))
     monkeypatch.setitem(sys.modules, "management.recovery", recovery)
     monkeypatch.setitem(sys.modules, "management.services.file.source_recovery", recovery)
     config = SimpleNamespace(start_system_configuration=AsyncMock(),

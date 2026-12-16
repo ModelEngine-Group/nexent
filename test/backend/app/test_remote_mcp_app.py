@@ -29,13 +29,11 @@ sys.modules['elasticsearch'] = elasticsearch_module
 
 # Patch storage factory and MinIO config validation to avoid errors during initialization
 # These patches must be started before any imports that use MinioClient
-import services as _services_mod
 import types as _types
 _mcp_container_svc_stub = _types.ModuleType('management.services.mcp.containers')
 _mcp_container_svc_stub.create_container_client_from_config = MagicMock()
 _mcp_container_svc_stub.DockerContainerConfig = MagicMock()
 _mcp_container_svc_stub.MCPContainerManager = MagicMock()
-_services_mod.mcp_container_service = _mcp_container_svc_stub
 sys.modules['management.services.mcp.containers'] = _mcp_container_svc_stub
 
 # Pre-register stubs for service modules that remote_mcp_app.py imports at module
@@ -65,7 +63,7 @@ from fastapi import FastAPI
 from http import HTTPStatus
 
 from management.api.mcp.remote_mcp import router
-from backend.http.server.app_factory import register_exception_handlers
+from infrastructure.web.server.app_factory import register_exception_handlers
 
 from management.api.mcp import remote_mcp as remote_app
 remote_app.MCPConnectionError = MCPConnectionError

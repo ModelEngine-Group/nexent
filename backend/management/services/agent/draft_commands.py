@@ -191,7 +191,7 @@ async def _configuration_tool(scope, call):
 
 
 async def propose_creator_prompt(scope, prompt):
-    from services.nl2agent_prompt_service import propose
+    from management.services.agent.nl2agent_prompt_service import propose
     return await propose(scope, prompt)
 
 
@@ -216,7 +216,7 @@ async def execute_draft_command(call: CreatorDraftCommand, actor: ServicePrincip
 
 async def apply_owned_prompt(scope, action, data, *, resume_confirmation=False):
     from infrastructure.rdb.nl2agent_drafts import authorize_creator_draft
-    from services.nl2agent_prompt_service import apply_action
+    from management.services.agent.nl2agent_prompt_service import apply_action
 
     await run_blocking(
         "creator-prompt-authorization", authorize_creator_draft, scope.agent_id, scope.tenant_id,

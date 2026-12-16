@@ -15,7 +15,7 @@ BACKEND = Path(__file__).resolve().parents[3] / "backend"
 
 @pytest.mark.parametrize("file", ["app_factory.py", "health.py"])
 def test_shared_web_has_no_business_service_imports(file):
-    tree = ast.parse((BACKEND / "http/server" / file).read_text(encoding="utf-8"))
+    tree = ast.parse((BACKEND.parent / "infrastructure/web/server" / file).read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         names = ([node.module] if isinstance(node, ast.ImportFrom)
                  else [alias.name for alias in node.names] if isinstance(node, ast.Import) else [])
@@ -28,14 +28,15 @@ def test_backend_assemblies_use_the_canonical_shared_factory(path):
     tree = ast.parse((BACKEND / path).read_text(encoding="utf-8"))
     imports = [node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
                and any(alias.name == "create_app" for alias in node.names)]
-    assert imports == ["backend.http.server.app_factory"]
+    assert imports == ["infrastructure.web.server.app_factory"]
 
 
 def test_source_only_shared_web_serves_without_business_services(tmp_path):
-    for package in ("backend", "contracts"):
+    for package in ("infrastructure", "contracts", "nexent_agentos"):
         (tmp_path / package).mkdir()
         (tmp_path / package / "__init__.py").write_text("", encoding="utf-8")
-    shutil.copytree(BACKEND / "http/server", tmp_path / "backend/http/server",
+    shutil.copy2(BACKEND / "nexent_agentos/errors.py", tmp_path / "nexent_agentos/errors.py")
+    shutil.copytree(BACKEND.parent / "infrastructure/web/server", tmp_path / "infrastructure/web/server",
                     ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(BACKEND / "contracts/errors", tmp_path / "contracts/errors",
                     ignore=shutil.ignore_patterns("__pycache__"))
@@ -46,7 +47,7 @@ class RejectBusiness(importlib.abc.MetaPathFinder):
         if fullname.split('.')[0] in {'management','runtime','nexent'}:
             raise AssertionError('Unexpected business/SDK import '+fullname)
 sys.meta_path.insert(0,RejectBusiness())
-from backend.http.server.app_factory import create_app
+from infrastructure.web.server.app_factory import create_app
 from fastapi.testclient import TestClient
 app=create_app(enable_monitoring=False)
 with TestClient(app) as client:

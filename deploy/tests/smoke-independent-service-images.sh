@@ -89,7 +89,7 @@ with build_opener(ProxyHandler({})).open(sys.argv[1], timeout=2) as response:
 check_shared_monitoring() {
   docker exec "$1" sh -ec '
     test -f /opt/infrastructure/monitoring/runtime.py
-    for launcher in /opt/backend/http/*_service.py; do
+    for launcher in /opt/infrastructure/web/*_service.py; do
       if [ -e "$launcher" ] || [ -L "$launcher" ]; then
         echo "Unexpected HTTP launcher: $launcher" >&2
         exit 1
@@ -119,10 +119,10 @@ docker exec "$prefix-management" sh -ec '
   test ! -d /opt/backend/data_process
 '
 docker exec "$prefix-management" python -c '
-import services.nl2agent_knowledge_recommendations
-import services.nl2agent_resource_flow
-import tool_collection.mcp.nl2agent_configuration_tools
-import tool_collection.mcp.nl2agent_resource_tools
+import management.services.agent.nl2agent_knowledge_recommendations
+import management.services.agent.nl2agent_resource_flow
+import backend.tools.mcp.nl2agent_configuration_tools
+import backend.tools.mcp.nl2agent_resource_tools
 '
 
 docker run -d --name "$prefix-runtime" --network "$prefix" --network-alias runtime \
@@ -297,10 +297,10 @@ PY
 fi
 
 docker exec "$prefix-mcp" sh -ec '
-  test -s /opt/backend/configs/model_catalog.json
-  test -s /opt/backend/configs/models_dev_catalog.json
+  test -s /opt/backend/management/services/model/configs/model_catalog.json
+  test -s /opt/backend/management/services/model/configs/models_dev_catalog.json
   test -s /opt/nexent/litellm_models.json
-  test -f /opt/backend/tool_collection/langchain/compute_tool.py
+  test -f /opt/backend/tools/langchain/compute_tool.py
   python -c "from nexent.core.model_service.profiles.resolver import load_profile_catalog; load_profile_catalog()"
 '
 docker exec -i "$prefix-mcp" python - <<'PY'

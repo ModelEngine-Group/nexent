@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from contracts.authentication import AuthenticatedIdentity, CredentialKind
 from contracts.errors.exceptions import AutomationNotFoundError, ForbiddenError
-from backend.http.server.app_factory import create_app
+from infrastructure.web.server.app_factory import create_app
 
 IDENTITY = AuthenticatedIdentity("user-1", "tenant-1", kind=CredentialKind.API_KEY, token_id=42)
 

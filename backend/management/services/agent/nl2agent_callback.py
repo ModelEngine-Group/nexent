@@ -65,8 +65,8 @@ async def execute_nl2agent_tool(call: NL2AgentToolCall, actor: ServicePrincipal)
     if scope is None:
         return None
     from fastmcp.tools.tool import ToolResult
-    from tool_collection.mcp import nl2agent_resource_tools as resources
-    from tool_collection.mcp import nl2agent_configuration_tools as configuration
+    from backend.tools.mcp import nl2agent_resource_tools as resources
+    from backend.tools.mcp import nl2agent_configuration_tools as configuration
     from management.services.agent.nl2agent_receipts import attach_receipt as _attach_receipt
 
     no_agent_tools = {

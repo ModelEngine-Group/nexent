@@ -11,7 +11,7 @@ import dotenv
 import pytest
 import uvicorn
 
-from backend.http import logging as service_logging
+from infrastructure.web import logging as service_logging
 
 
 @pytest.fixture

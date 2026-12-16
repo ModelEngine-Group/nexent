@@ -54,7 +54,7 @@ from management.services.agent.nl2agent_tools import (
     SAVE_AGENT_DRAFT_FIELDS_NAME,
 )
 from runtime.agentos.prepared_agent_creator import _Nl2AgentBoundaryObserver
-from services.nl2agent_prompt_service import build_verified_bound_resources_context
+from management.services.agent.nl2agent_prompt_service import build_verified_bound_resources_context
 
 
 

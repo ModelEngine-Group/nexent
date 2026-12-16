@@ -152,10 +152,10 @@ def get_user_and_tenant_by_access_key(access_key: str) -> Dict[str, str]:
 
 
 # The accounting orchestration lives in the shared Web layer
-# (backend/http/server/northbound.py) because the ops /nb mirror accounts into
+# (infrastructure/web/server/northbound.py) because the ops /nb mirror accounts into
 # the same ledger; re-exported here so existing management call sites keep
 # working.
-from backend.http.server.northbound import record_api_key_usage as record_api_key_usage
+from infrastructure.web.server.northbound import record_api_key_usage as record_api_key_usage
 
 
 def submit_api_key_usage(principal: AuthenticatedIdentity, request=None) -> None:

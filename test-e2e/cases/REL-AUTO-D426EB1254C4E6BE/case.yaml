@@ -17,7 +17,7 @@ case:
   - MCP 后端源码：backend/mcp/launcher.py、backend/management/services/mcp/containers.py；托管线程管理器：nexent.core.concurrency（ManagedThreadSpec/ManagedTaskSpec）与
     services/thread_lifecycle_service（线程管理器）；本地 Docker 或 Kubernetes 容器运行环境（用于容器日志流跟随拉取）；无外部模型依赖。
   test_data:
-    legacy_asset_declaration: MCP 后端源码：backend/http/mcp_service.py、backend/management/services/mcp/containers.py；托管线程管理器：nexent.core.concurrency（ManagedThreadSpec/ManagedTaskSpec）与
+    legacy_asset_declaration: MCP 后端源码：backend/mcp/launcher.py、backend/management/services/mcp/containers.py；托管线程管理器：nexent.core.concurrency（ManagedThreadSpec/ManagedTaskSpec）与
       services/thread_lifecycle_service（线程管理器）；本地 Docker 或 Kubernetes 容器运行环境（用于容器日志流跟随拉取）；无外部模型依赖。
   steps:
   - order: 1

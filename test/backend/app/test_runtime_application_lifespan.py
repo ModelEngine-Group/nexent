@@ -165,8 +165,8 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     )
     monkeypatch.setitem(
         sys.modules,
-        "backend.http.server.app_factory",
-        _module("backend.http.server.app_factory", create_app=lambda **kwargs: RecordingApp(kwargs["lifespan"])),
+        "infrastructure.web.server.app_factory",
+        _module("infrastructure.web.server.app_factory", create_app=lambda **kwargs: RecordingApp(kwargs["lifespan"])),
     )
     monkeypatch.setitem(
         sys.modules,

@@ -9,7 +9,7 @@ from management.api.knowledge_base import vectordatabase as local_app
 import ext_components.aidp.apps.aidp_mgmt_app as aidp_app
 import ext_components.aidp.apps.aidp_mgmt_common as aidp_common
 import pytest
-from backend.http.server.app_factory import register_exception_handlers
+from infrastructure.web.server.app_factory import register_exception_handlers
 from contracts.errors.exceptions import TokenExpiredError
 from ext_components.aidp.consts.aidp_exceptions import (
     AidpKbNotFoundError,

@@ -12,7 +12,7 @@ import sys
 from urllib.parse import urlsplit
 from uuid import UUID, uuid5
 
-from backend.http.logging import HybridRotatingFileHandler
+from infrastructure.web.logging import HybridRotatingFileHandler
 from contracts.constants.environment import (
     AGENT_WORKSPACE_ROOT,
     CONTAINER_SKILLS_PATH,

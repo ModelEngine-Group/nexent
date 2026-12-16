@@ -11,8 +11,8 @@ from contracts.constants.environment import (
 
 from management.api.northbound_application import northbound_lifespan
 from management.api.identity.gateway_identity import router as gateway_identity_router
-from backend.http.server.app_factory import create_app
-from backend.http.server.thread_capacity import operator_thread_capacity
+from infrastructure.web.server.app_factory import create_app
+from infrastructure.web.server.thread_capacity import operator_thread_capacity
 from management.api.agent.agent import agent_config_router as agent_router
 from management.api.agent.conversation_run import router as conversation_run_router
 from management.api.agent.conversation_ingress import router as conversation_ingress_router

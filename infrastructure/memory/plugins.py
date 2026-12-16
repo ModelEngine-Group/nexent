@@ -49,7 +49,7 @@ _PROTOCOL_METHOD_MAP = {
 }
 
 BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR = (
-    Path(__file__).resolve().parents[2] / "backend" / "memory_provider_plugins"
+    Path(__file__).resolve().parents[2] / "backend" / "plugins/memory"
 )
 
 

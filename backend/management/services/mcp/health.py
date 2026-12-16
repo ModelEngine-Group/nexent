@@ -8,7 +8,7 @@ from contracts.errors.exceptions import MCPConnectionError, McpNotFoundError, Mc
 from management.db.mcp.remote import get_mcp_authorization_token_by_name_and_url, get_mcp_custom_headers_by_name_and_url, get_mcp_record_by_id_and_tenant, get_mcp_ssl_verify_by_name_and_url, update_mcp_record_status_by_id, update_mcp_status_by_name_and_url
 from fastmcp import Client
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
-from backend.http.client import create_httpx_client, create_verified_httpx_client
+from infrastructure.http_client import create_httpx_client, create_verified_httpx_client
 from management.services.mcp.common import (
     logger,
 )

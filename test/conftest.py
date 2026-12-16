@@ -55,12 +55,11 @@ del _finder
 _project_package_paths = {
     "agents": os.path.join(_backend_dir, "agents"),
     "consts": os.path.join(_backend_dir, "consts"),
-    "services": os.path.join(_backend_dir, "services"),
     "utils": os.path.join(_backend_dir, "utils"),
     "nexent": os.path.join(_sdk_dir, "nexent"),
     "backend": _backend_dir,
-    "backend.http": os.path.join(_backend_dir, "http"),
-    "backend.http.server": os.path.join(_backend_dir, "http", "server"),
+    "backend.tools": os.path.join(_backend_dir, "tools"),
+    "infrastructure.web": os.path.join(_repo_dir, "infrastructure", "web"),
     "backend.mcp": os.path.join(_backend_dir, "mcp"),
 }
 for _namespace in ("management", "infrastructure", "runtime", "contracts", "data_process", "gateway"):

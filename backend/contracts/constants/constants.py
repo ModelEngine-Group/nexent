@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import os
 from datetime import timedelta
+from pathlib import Path
 
 # Worker lanes for document and knowledge processing.
 DATA_PROCESS_CONCURRENCY = 4
@@ -371,6 +371,7 @@ BUILTIN_LABEL_MAP: dict[str, list[str]] = {**_category_database, **_category_fil
 
 # Voice
 # Test voice file path (WAV format for volcengine STT)
-TEST_VOICE_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'assets', 'test.wav')
+_VOICE_ASSETS = Path(__file__).resolve().parents[3] / 'infrastructure/voice/assets'
+TEST_VOICE_PATH = str(_VOICE_ASSETS / 'test.wav')
 # Test PCM file path (raw PCM format for Ali STT)
-TEST_PCM_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'assets', 'test_voice.pcm')
+TEST_PCM_PATH = str(_VOICE_ASSETS / 'test_voice.pcm')

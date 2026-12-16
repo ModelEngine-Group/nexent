@@ -22,7 +22,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.conversation_state import conversation_belongs_to
 from management.services.agent.creator_run import _apply_card_action, create_nl2agent_stream, prepare_nl2agent_snapshot
 from management.services.agent.nl2agent import Nl2AgentDraftSaveError, Nl2AgentResourceError
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from management.services.agent.nl2agent_state_service import ResourceScope, ResourceStateError
 from contracts.nl2agent_resources import ResourceInstallationRequest, ResourceInstallationAttemptRequest, ResourceLinkRequest
 from contracts.nl2agent_resources import KnowledgeRecommendationsRequest
 from management.services.conversation.creation_history import persist_creation_stream, prepare_creation_history
@@ -195,7 +195,7 @@ async def nl2agent_resource_installation_details(
     data: ResourceInstallationRequest, http_request: Request, authorization: Optional[str] = Header(None),
     _current_user: CurrentUser = Depends(require_agent_create_permission),
 ):
-    from services.nl2agent_resource_flow import installation_details
+    from management.services.agent.nl2agent_resource_flow import installation_details
     return await _run_resource_operation(installation_details, data, http_request, authorization)
 
 
@@ -204,7 +204,7 @@ async def nl2agent_resource_installation_attempt(
     data: ResourceInstallationAttemptRequest, http_request: Request, authorization: Optional[str] = Header(None),
     _current_user: CurrentUser = Depends(require_agent_create_permission),
 ):
-    from services.nl2agent_resource_flow import installation_attempt
+    from management.services.agent.nl2agent_resource_flow import installation_attempt
     return await _run_resource_operation(installation_attempt, data, http_request, authorization)
 
 
@@ -213,7 +213,7 @@ async def nl2agent_resource_link(
     data: ResourceLinkRequest, http_request: Request, authorization: Optional[str] = Header(None),
     _current_user: CurrentUser = Depends(require_agent_create_permission),
 ):
-    from services.nl2agent_resource_flow import link_installed_resource
+    from management.services.agent.nl2agent_resource_flow import link_installed_resource
     await _run_resource_operation(link_installed_resource, data, http_request, authorization)
     return {"status": "success"}
 
@@ -223,5 +223,5 @@ async def nl2agent_knowledge_recommendations(
     data: KnowledgeRecommendationsRequest, http_request: Request, authorization: Optional[str] = Header(None),
     _current_user: CurrentUser = Depends(require_agent_create_permission),
 ):
-    from services.nl2agent_knowledge_recommendations import recommend
+    from management.services.agent.nl2agent_knowledge_recommendations import recommend
     return await _run_resource_operation(recommend, data, http_request, authorization)

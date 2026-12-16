@@ -16,81 +16,34 @@ Nexent 的后端采用 FastAPI 和 Python 构建，为 AI 智能体服务提供�
 
 ```
 backend/
-├── apps/                         # API 应用层（精选）
-│   ├── app_factory.py           # FastAPI 应用工厂（统一创建 app、异常处理）
-│   ├── agent_app.py             # 智能体管理 API
-│   ├── runtime_app.py           # 运行态智能体执行 API（/agent/run SSE）
-│   ├── conversation_management_app.py  # 对话管理 API
-│   ├── conversation_share_app.py       # 会话分享 API
-│   ├── vectordatabase_app.py    # 知识库检索 API
-│   ├── model_managment_app.py   # 模型管理 API（含容量建议/并发治理）
-│   ├── voice_app.py             # 语音 API（STT/TTS WebSocket）
-│   ├── file_management_app.py   # 文件管理 API（上传/预览/签名URL）
-│   ├── remote_mcp_app.py        # MCP 服务与 API→MCP 转换 API（/mcp）
-│   ├── mcp_management_app.py    # MCP 工具管理 API（/mcp-tools）
-│   ├── a2a_client_app.py        # A2A 客户端 API（外部 Agent 发现/管理）
-│   ├── a2a_server_app.py        # A2A 服务端 API（本地 Agent 发布为 A2A）
-│   ├── northbound_app.py / northbound_base_app.py / northbound_knowledge_app.py  # 北向开放 API（/nb/v1、/nb/a2a）
-│   ├── skill_app.py             # 技能管理与 NL2Skill API
-│   ├── agent_repository_app.py / skill_repository_app.py  # Agent/技能市场仓库 API
-│   ├── agent_evaluation_app.py / evaluation_set_app.py / evaluator_app.py  # 评测 API
-│   ├── agent_automation_app.py  # 智能体自动化定时任务 API
-│   ├── memory_record_app.py / memory_config_app.py / memory_dreaming_app.py / memory_long_term_app.py  # 记忆管理 API
-│   ├── api_key_app.py           # API Key 管理 API
-│   ├── notification_app.py      # 站内通知 API
-│   ├── cas_app.py / oauth_app.py  # SSO 登录 API
-│   └── ...                      # 其余模块（用户/租户/分组/配额/监控/外部检索源等）
-├── services/                     # 业务服务层
-│   ├── agent_automation/        # 智能体自动化（意图分析/调度引擎/工具适配）
-│   ├── providers/               # 模型提供商适配（dashscope/modelengine/silicon/tokenpony）
-│   ├── agent_service.py         # 智能体业务逻辑
-│   ├── memory_context_service.py  # 记忆上下文构建（归一化/分数融合/时间衰减/MMR）
-│   ├── memory_index_service.py  # 记忆向量索引（Elasticsearch per-tenant 索引）
-│   ├── a2a_client_service.py / a2a_server_service.py  # A2A 发现与发布
-│   ├── northbound_service.py    # 北向 API 业务逻辑
-│   ├── nl2skill_service.py      # NL2Skill 流式生成
-│   ├── vectordatabase_service.py  # 搜索引擎服务
-│   ├── model_health_service.py  # 模型健康检查
-│   ├── prompt_service.py        # 提示词服务
-│   └── tenant_service.py        # 租户服务（及模型/记忆/评测/技能等 50+ 服务）
-├── database/                     # 数据访问层
-│   ├── client.py / db_models.py # 数据库连接与 ORM 模型
-│   ├── agent_db.py / agent_version_db.py  # 智能体与版本数据
-│   ├── conversation_db.py       # 对话数据操作
-│   ├── a2a_agent_db.py          # A2A Agent 注册数据
-│   ├── memory_record_db.py 等记忆相关  # 记忆数据操作
-│   └── ...
-├── agents/                       # 智能体核心逻辑
-│   ├── agent_run_manager.py     # 智能体运行管理器
-│   ├── create_agent_info.py     # 智能体信息创建（含记忆/工具挂载）
-│   ├── nl2agent_agent.py        # NL2Agent 临时 Agent
-│   ├── nl2skill_agent.py        # NL2Skill 临时 Agent
-│   ├── preprocess_manager.py    # 预处理管理器
-│   └── default_agents/          # 默认智能体配置
-├── data_process/                 # 数据处理模块（Ray/Celery，app.py / ray_config.py / tasks.py / worker.py / utils.py）
-├── permissions/                  # 权限（RBAC/DAC/租户隔离）
-├── middleware/                   # 中间件（exception_handler.py）
-├── tool_collection/              # 工具集（langchain 计算工具 / MCP 本地与 NL2Agent 工具）
-├── adapters/                     # 外部 SDK 适配（九问 SDK 等）
-├── ext_components/               # 外部集成组件（AIDP 知识库等）
-├── assets/                       # 静态资源（停用词、测试音频等）
-├── utils/                        # 工具类
-│   ├── auth_utils.py / config_utils.py / monitoring.py
-│   ├── nacos_client.py          # Nacos A2A 查询
-│   ├── a2a_http_client.py       # A2A HTTP 客户端
-│   └── ...
-├── consts/                       # 常量定义（const.py 环境变量唯一来源 / model.py）
-├── prompts/                      # 提示词模板
-├── management/launcher.py
-├── runtime/launcher.py
-├── gateway/launcher.py
-├── ops/launcher.py
-├── mcp/launcher.py
-├── http/
-│   ├── client.py
-│   ├── logging.py
-│   └── server/
-└── pyproject.toml                # Python 依赖（uv 管理，uv sync 安装）
+├── contracts/
+├── ext_components/
+├── gateway/
+├── management/
+│   ├── api/
+│   ├── db/
+│   └── services/
+│       ├── agent/          # NL2Agent
+│       ├── evaluation/     # Jiuwen
+│       ├── model/          # configs/model_catalog.json, migrate_model_outlets.py
+│       └── ...
+├── mcp/
+├── nexent_agentos/
+├── ops/
+├── permissions/
+├── plugins/memory/
+├── runtime/
+└── tools/
+    ├── langchain/
+    └── mcp/
+
+infrastructure/
+├── file_processing/assets/
+├── http_client.py
+├── model_catalog_loader.py
+├── voice/assets/
+├── web/server/
+└── ...
 ```
 
 ## 架构职责

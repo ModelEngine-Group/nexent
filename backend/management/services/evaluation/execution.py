@@ -8,7 +8,7 @@ from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
 from contracts.evaluation import EvalCaseStatus, EvalPassStatus, EvalRunStatus
 from contracts.errors.exceptions import AppException, RuntimeUpstreamError
 
-import adapters.jiuwen_sdk_adapter as adapter
+import management.services.evaluation.jiuwen_sdk_adapter as adapter
 import asyncio
 import json
 import uuid

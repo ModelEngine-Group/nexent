@@ -25,9 +25,12 @@ def test_backend_images_package_shared_file_rotation(image):
             target = dockerfile.split(f" AS {service}\n", 1)[1].split("\nFROM ", 1)[0]
             assert "COPY --link --from=backend-common-files /opt/ /opt/" in target.splitlines()
         dockerfile = dockerfile.split("FROM scratch AS backend-common-files\n", 1)[1].split("\nFROM ", 1)[0]
-    rotate_source = "backend/http/rotating_file_handler.py"
+        assert "COPY infrastructure /opt/infrastructure" in dockerfile.splitlines()
+        assert (ROOT / "infrastructure/web/rotating_file_handler.py").is_file()
+        return
+    rotate_source = "infrastructure/web/rotating_file_handler.py"
     assert any(
-        rotate_source in line.split()[1:-1] and line.split()[-1] == "/opt/backend/http/"
+        rotate_source in line.split()[1:-1] and line.split()[-1] == "/opt/infrastructure/web/"
         for line in dockerfile.replace("\\\n", " ").splitlines()
         if line.startswith("COPY ")
     )
@@ -63,11 +66,11 @@ def test_independent_target_installs_deployment_plugins_without_peer_sources(ser
     dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
     section = dockerfile.split(f" AS {service}\n", 1)[1].split("\nFROM ", 1)[0]
     copies = [line.split() for line in section.splitlines() if line.startswith("COPY ")]
-    assert any(parts[1:] == ["backend/tool_collection/langchain", "/opt/backend/tool_collection/langchain"]
+    assert any(parts[1:] == ["backend/tools/langchain", "/opt/backend/tools/langchain"]
                for parts in copies)
     assert any(parts[1] == "backend/" + service for parts in copies)
     assert all(parts[1] not in {"backend", "backend/" + peer} for parts in copies)
-    assert (ROOT / "backend/tool_collection/langchain").is_dir()
+    assert (ROOT / "backend/tools/langchain").is_dir()
 
 
 def test_independent_images_do_not_package_other_service_implementations():
@@ -90,34 +93,29 @@ def test_independent_images_do_not_package_other_service_implementations():
 def test_model_images_package_stt_connectivity_sample(role):
     dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
     runtime = dockerfile.split(f" AS {role}\n", 1)[1].split("\nFROM ", 1)[0]
-    sample = "backend/assets/test_voice.pcm"
-    assert (ROOT / sample).stat().st_size > 0
-    assert any(
-        parts[0] == "COPY" and sample in parts[1:-1] and parts[-1] == "/opt/backend/assets/"
-        for line in runtime.replace("\\\n", " ").splitlines()
-        if (parts := line.split())
-    )
+    assert "COPY --link --from=backend-common-files /opt/ /opt/" in runtime.splitlines()
+    common = dockerfile.split("FROM scratch AS backend-common-files\n", 1)[1].split("\nFROM ", 1)[0]
+    assert "COPY infrastructure /opt/infrastructure" in common.splitlines()
+    for sample in ("test_voice.pcm", "test.wav"):
+        assert (ROOT / "infrastructure/voice/assets" / sample).stat().st_size > 0
 
 
 def test_management_packages_creator_imports_without_sharing_them_with_runtime():
     dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
-    nl2agent_sources = {"backend/services/__init__.py"} | {
-        path.relative_to(ROOT).as_posix() for path in (ROOT / "backend/services").glob("nl2agent_*.py")
-    }
-    assert "backend/services/nl2agent_state_service.py" in nl2agent_sources
-
-    for target in ("management", "runtime", "backend-common", "management-base"):
+    management = dockerfile.split(" AS management\n", 1)[1].split("\nFROM ", 1)[0]
+    assert "COPY backend/management /opt/backend/management" in management.splitlines()
+    assert (ROOT / "backend/management/services/agent/nl2agent_state_service.py").is_file()
+    catalog = "backend/management/services/model/configs/model_catalog.json"
+    assert (ROOT / catalog).is_file()
+    for target in ("runtime", "backend-common-files", "backend-common"):
         section = dockerfile.split(f" AS {target}\n", 1)[1].split("\nFROM ", 1)[0]
         sources = {
             source
             for line in section.replace("\\\n", " ").splitlines() if line.startswith("COPY ")
             for source in line.split()[1:-1]
+            if source.startswith("backend/management")
         }
-        service_sources = {
-            source for source in sources
-            if source.startswith("backend/services")
-        }
-        assert service_sources == (nl2agent_sources if target == "management" else set())
+        assert sources == ({catalog} if target == "runtime" else set())
 
 
 def test_only_ops_image_packages_ops_initializer_and_sql():
@@ -371,8 +369,8 @@ def test_ops_dockerfile_includes_dependencies_without_other_launchers():
     # exception_handlers imports get_request_id from the shared request_context
     # module; the ops image copies handlers file-by-file, so it must carry that
     # dependency too or the service fails at import (ModuleNotFoundError).
-    assert "backend/http/server/exception_handlers.py" in files
-    assert "backend/http/server/request_context.py" in files
+    assert "infrastructure/web/server/exception_handlers.py" in files
+    assert "infrastructure/web/server/request_context.py" in files
     assert "backend/management/db/identity/local_session.py" in files
 
 
@@ -382,7 +380,7 @@ def test_management_image_packages_mcp_sources_without_runtime():
         "FROM backend-common AS runtime\n", 1,
     )
     runtime = runtime.split("\nFROM ", 1)[0]
-    for path in ("backend/mcp", "backend/tool_collection/mcp"):
+    for path in ("backend/mcp", "backend/tools/mcp"):
         assert path in management
         assert path not in runtime
 

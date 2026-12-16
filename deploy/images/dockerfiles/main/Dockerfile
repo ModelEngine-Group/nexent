@@ -152,10 +152,8 @@ RUN --mount=type=cache,id=nexent-main-apt-cache-${TARGETARCH},target=/var/cache/
 FROM scratch AS backend-common-files
 COPY --from=tiktoken-cache /opt/tiktoken-cache /opt/tiktoken-cache
 COPY --from=litellm-models /litellm_models.json /opt/nexent/litellm_models.json
-COPY --from=litellm-models /models_dev_catalog.json /opt/backend/configs/models_dev_catalog.json
 COPY infrastructure /opt/infrastructure
 COPY backend/nexent_agentos /opt/backend/nexent_agentos
-COPY backend/http/rotating_file_handler.py /opt/backend/http/
 COPY VERSION /opt/nexent/VERSION
 COPY --chmod=0755 deploy/common/run-sql-migrations.sh deploy/common/start-backend.sh /opt/nexent/scripts/
 
@@ -187,24 +185,14 @@ COPY deploy/sql/migrations/v2.9.0_merged_migrations.sql /opt/deploy/sql/migratio
 
 COPY backend/__init__.py /opt/backend/
 COPY backend/management /opt/backend/management
+COPY --from=litellm-models /models_dev_catalog.json /opt/backend/management/services/model/configs/models_dev_catalog.json
 COPY backend/contracts /opt/backend/contracts
-COPY backend/configs /opt/backend/configs
 COPY backend/permissions /opt/backend/permissions
 COPY backend/ext_components /opt/backend/ext_components
-COPY backend/adapters /opt/backend/adapters
-COPY backend/assets/baidu_stopwords.txt backend/assets/test_voice.pcm /opt/backend/assets/
-COPY backend/memory_provider_plugins /opt/backend/memory_provider_plugins
-COPY backend/tool_collection/langchain /opt/backend/tool_collection/langchain
-COPY backend/services/__init__.py \
-    backend/services/nl2agent_configuration.py \
-    backend/services/nl2agent_knowledge_recommendations.py \
-    backend/services/nl2agent_prompt_service.py \
-    backend/services/nl2agent_resource_flow.py \
-    backend/services/nl2agent_state_service.py /opt/backend/services/
-COPY backend/tool_collection/mcp /opt/backend/tool_collection/mcp
+COPY backend/plugins/memory /opt/backend/plugins/memory
+COPY backend/tools/langchain /opt/backend/tools/langchain
+COPY backend/tools/mcp /opt/backend/tools/mcp
 COPY backend/mcp /opt/backend/mcp
-COPY backend/http/client.py backend/http/logging.py /opt/backend/http/
-COPY backend/http/server /opt/backend/http/server
 COPY backend/gateway/__init__.py /opt/backend/gateway/
 COPY backend/gateway/identity /opt/backend/gateway/identity
 
@@ -228,11 +216,14 @@ ENV NEXENT_SQL_STARTUP_MODE=off
 
 COPY backend/__init__.py /opt/backend/
 COPY backend/runtime /opt/backend/runtime
-COPY backend/memory_provider_plugins /opt/backend/memory_provider_plugins
-COPY backend/tool_collection/langchain /opt/backend/tool_collection/langchain
+# Runtime consumes catalog data without importing Management source.
+COPY backend/management/services/model/configs/model_catalog.json /opt/nexent/model_catalog.json
+COPY --from=litellm-models /models_dev_catalog.json /opt/nexent/models_dev_catalog.json
+ENV MODEL_CATALOG_JSON_PATH=/opt/nexent/model_catalog.json \
+    MODELS_DEV_CATALOG_JSON_PATH=/opt/nexent/models_dev_catalog.json
+COPY backend/plugins/memory /opt/backend/plugins/memory
+COPY backend/tools/langchain /opt/backend/tools/langchain
 COPY backend/contracts /opt/backend/contracts
-COPY backend/configs /opt/backend/configs
-COPY backend/assets/baidu_stopwords.txt backend/assets/test_voice.pcm /opt/backend/assets/
 COPY backend/permissions/__init__.py backend/permissions/dac.py backend/permissions/models.py /opt/backend/permissions/
 COPY backend/ext_components/__init__.py /opt/backend/ext_components/
 COPY backend/ext_components/aidp/__init__.py /opt/backend/ext_components/aidp/
@@ -243,7 +234,5 @@ COPY backend/ext_components/aidp/services/__init__.py \
     backend/ext_components/aidp/services/aidp_client.py \
     backend/ext_components/aidp/services/aidp_permission_service.py \
     backend/ext_components/aidp/services/aidp_service.py /opt/backend/ext_components/aidp/services/
-COPY backend/http/client.py backend/http/logging.py /opt/backend/http/
-COPY backend/http/server /opt/backend/http/server
 COPY backend/gateway/__init__.py /opt/backend/gateway/
 COPY backend/gateway/identity /opt/backend/gateway/identity
