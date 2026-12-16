@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, JsonValue, PositiveInt, TypeAdapter, model_validator
 
-from nexent_agentos.protocol import NL2AgentToolCall, RUN_ID_PATTERN, PreparedAgentCreatorRun, PreparedSkillCreatorRun, RunSpecModel
+from agentos.protocol import NL2AgentToolCall, RUN_ID_PATTERN, PreparedAgentCreatorRun, PreparedSkillCreatorRun, RunSpecModel
 
 PreparedCreator = Annotated[PreparedAgentCreatorRun | PreparedSkillCreatorRun, Field(discriminator="mode")]
 PREPARED_CREATOR = TypeAdapter(PreparedCreator)

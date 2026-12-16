@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Body-free physical source summaries for Management file projections."""
 
-from nexent_agentos.knowledge import Contract, KnowledgeChunksAuthorization
+from agentos.knowledge import Contract, KnowledgeChunksAuthorization
 from pydantic import Field, JsonValue, model_serializer, model_validator
 
 

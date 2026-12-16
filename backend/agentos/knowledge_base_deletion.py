@@ -5,7 +5,7 @@ import json
 from typing import Literal
 from uuid import NAMESPACE_URL, uuid5
 
-from nexent_agentos.knowledge import Contract
+from agentos.knowledge import Contract
 from pydantic import Field, model_validator
 
 BASE_DELETION_DATASET = 'runtime_knowledge_base_deletions'

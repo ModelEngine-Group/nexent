@@ -30,7 +30,7 @@ from infrastructure import (
     agent_snapshot_models, workbench_plan,
 )
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
-from nexent_agentos import identity as agentos_identity
+from agentos import identity as agentos_identity
 from management.clients.agentos import AgentOSClient
 from runtime.agentos import prepared_evaluation
 from runtime.agentos.evaluation import create_evaluation_router
@@ -1156,9 +1156,9 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         return [row for row in (knowledge_row, blocked_knowledge) if row["index_name"] in names]
 
     from fastapi import HTTPException
-    from nexent_agentos.callbacks import read_agentos_callback
-    from nexent_agentos.protocol import ManagementOperation, ModelMetadata
-    from nexent_agentos.knowledge import (
+    from agentos.callbacks import read_agentos_callback
+    from agentos.protocol import ManagementOperation, ModelMetadata
+    from agentos.knowledge import (
         KnowledgeFileReference, KnowledgeSearchAuthorization, KnowledgeSearchGrant, KnowledgeSearchHit,
     )
     from infrastructure.agent_model_config import model_record_revision
@@ -2598,7 +2598,7 @@ async def _assert_public_prepared_turn_over_signed_http(
     from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionScopeError
     from infrastructure.redis.agent_events import START
     from management.api.agent import conversation_run
-    from nexent_web.server import conversation_submission
+    from web.server import conversation_submission
     from management.services.agent import prepared_projection, prepared_turn, runtime_client
     from runtime.agentos import prepared_run, resume
 
@@ -2833,7 +2833,7 @@ async def _assert_public_prepared_turn_over_signed_http(
     runtime.include_router(prepared_run.create_prepared_run_router())
     runtime.include_router(resume.create_run_lifecycle_router())
     if raw_new:
-        from nexent_web.server.app_factory import create_app
+        from web.server.app_factory import create_app
 
         management = create_app(enable_monitoring=False)
     else:
@@ -3867,7 +3867,7 @@ async def test_saved_user_compatibility_over_signed_http(monkeypatch, fallback):
 @pytest.mark.asyncio
 async def test_background_management_handoff_over_signed_http(monkeypatch, mode):
     from fastapi import HTTPException
-    from nexent_web.server.app_factory import create_app
+    from web.server.app_factory import create_app
     from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, ManagementOperation
     from management.db.conversation.prepared_turn import SavedUserTurn
     from management.services.agent import background, runtime_client
@@ -4088,7 +4088,7 @@ async def test_raw_scoped_preparation_over_signed_http(monkeypatch, workbench):
 async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypatch, tmp_path, sampling, child_level):
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
-    from nexent_web.server.app_factory import create_app
+    from web.server.app_factory import create_app
     from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, PreparedEphemeralRun
     from infrastructure import agent_model_config
     from infrastructure.agent_model_config import create_model_config_from_record
@@ -4224,7 +4224,7 @@ async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypat
 @pytest.mark.asyncio
 async def test_background_without_automation_record_over_signed_agentos(monkeypatch, disconnect, source_record):
     from fastapi import HTTPException
-    from nexent_web.server.app_factory import create_app
+    from web.server.app_factory import create_app
     from contracts.agentos import BODY_KEY, PRINCIPAL_KEY
     from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionRequestConflict
     from management.services.agent import background, background_compatibility as compatible, prepared_projection, runtime_client
@@ -4437,9 +4437,9 @@ def test_independent_package_calls_both_hosts(tmp_path, monkeypatch):
     import subprocess
     from pathlib import Path
 
-    import nexent_agentos
+    import agentos
     from management.api.agentos_request import read_agentos_callback
-    from nexent_agentos.protocol import BODY_KEY, PRINCIPAL_KEY, CreatorRunStop, ManagementOperation
+    from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, CreatorRunStop, ManagementOperation
 
     secret = "standalone-synthetic-only-agentos-test-key"
     monkeypatch.setattr(environment, "JWT_SECRET", secret)
@@ -4461,15 +4461,15 @@ def test_independent_package_calls_both_hosts(tmp_path, monkeypatch):
         calls.append(("stop", actor, data.conversation_id))
         return {"cancellation_requested": True}
 
-    shutil.copytree(Path(nexent_agentos.__file__).parent, tmp_path / "nexent_agentos",
+    shutil.copytree(Path(agentos.__file__).parent, tmp_path / "agentos",
                     ignore=shutil.ignore_patterns("__pycache__", "build", "*.egg-info"))
     program = """
 import asyncio
 import sys
 sys.path.insert(0, sys.argv[1])
 import httpx
-from nexent_agentos.client import AgentOSClient
-from nexent_agentos.protocol import CreatorRunStop
+from agentos.client import AgentOSClient
+from agentos.protocol import CreatorRunStop
 
 async def exercise():
     def local(**kwargs):

@@ -28,7 +28,7 @@ backend/
 │       ├── model/          # configs/model_catalog.json, migrate_model_outlets.py
 │       └── ...
 ├── mcp/
-├── nexent_agentos/
+├── agentos/
 ├── ops/
 ├── permissions/
 ├── plugins/memory/
@@ -43,7 +43,7 @@ infrastructure/
 ├── voice/assets/
 └── ...
 
-nexent_web/
+web/
 ├── client.py
 ├── logging.py
 ├── rotating_file_handler.py

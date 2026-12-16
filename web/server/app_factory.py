@@ -12,8 +12,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
-from nexent_web.server.exception_handlers import register_exception_handlers
-from nexent_web.server.health import install_health_contract
+from web.server.exception_handlers import register_exception_handlers
+from web.server.health import install_health_contract
 
 try:
     from infrastructure.trace.bootstrap import monitoring_manager

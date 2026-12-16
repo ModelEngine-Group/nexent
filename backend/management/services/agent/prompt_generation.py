@@ -6,7 +6,7 @@ from typing import Optional
 
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 
-from nexent_web.client import create_httpx_client
+from web.client import create_httpx_client
 from contracts.agentos import ChatInvocation, ChatMessage
 from contracts.constants.constants import LANGUAGE
 from contracts.constants.environment import RUNTIME_SERVICE_URL

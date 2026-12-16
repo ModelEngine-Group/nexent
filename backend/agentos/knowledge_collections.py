@@ -3,7 +3,7 @@
 
 from typing import Annotated, Literal
 
-from nexent_agentos.knowledge import (
+from agentos.knowledge import (
     Contract,
     KnowledgeSearchAuthorization,
     ModelVersion,

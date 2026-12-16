@@ -6,9 +6,9 @@ import binascii
 from enum import Enum
 from typing import Annotated, Literal
 
-from nexent_agentos.knowledge import KnowledgeFileReference, KnowledgeOperation
-from nexent_agentos.settings import WorkbenchGenerationConfig
-from nexent_agentos.runtime_metadata import validate_runtime_metadata
+from agentos.knowledge import KnowledgeFileReference, KnowledgeOperation
+from agentos.settings import WorkbenchGenerationConfig
+from agentos.runtime_metadata import validate_runtime_metadata
 from pydantic import (
     AwareDatetime,
     BaseModel,

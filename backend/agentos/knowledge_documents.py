@@ -1,8 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Synchronous append batches preserve document source IDs independently of storage keys."""
 
-from nexent_agentos.protocol import ModelReference
-from nexent_agentos.knowledge import Contract, ModelVersion, ObjectReference
+from agentos.protocol import ModelReference
+from agentos.knowledge import Contract, ModelVersion, ObjectReference
 from pydantic import Field, JsonValue, model_serializer, model_validator
 
 

@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Compatibility exports for the AgentOS v1 package."""
 
-from nexent_agentos.knowledge_base_deletion import (
+from agentos.knowledge_base_deletion import (
     BASE_DELETION_DATASET as BASE_DELETION_DATASET,
     Contract as Contract,
     KnowledgeBaseDelete as KnowledgeBaseDelete,

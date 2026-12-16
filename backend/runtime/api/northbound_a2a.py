@@ -19,7 +19,7 @@ from runtime.api.northbound_chat import _identity
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
-from nexent_web.server.agentos_lifecycle import run_until_disconnect
+from web.server.agentos_lifecycle import run_until_disconnect
 from infrastructure.agent_output.stream import ClosingStreamingResponse
 
 router = APIRouter(prefix="/nb/a2a")

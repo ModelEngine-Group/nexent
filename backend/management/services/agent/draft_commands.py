@@ -5,7 +5,7 @@ import json
 import logging
 from uuid import uuid4
 
-from nexent_agentos.creator_ingress import CreatorDraftCommand
+from agentos.creator_ingress import CreatorDraftCommand
 from contracts.errors.exceptions import (
     AgentDraftEditError,
     TagManagementConflictError,

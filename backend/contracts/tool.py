@@ -3,7 +3,7 @@
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional
 
-from nexent_agentos.settings import (
+from agentos.settings import (
     AgentToolParamsRequest as AgentToolParamsRequest,
     ToolParamsRequest as ToolParamsRequest,
 )

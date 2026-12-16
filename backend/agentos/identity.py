@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import jwt
 
-from nexent_agentos.protocol import AgentOSOperation, ManagementOperation
+from agentos.protocol import AgentOSOperation, ManagementOperation
 
 _TTL_SECONDS = 30
 

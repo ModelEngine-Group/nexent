@@ -5,8 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, JsonValue
 
-from nexent_agentos.protocol import PreparedConversationIngress, RunSpecModel
-from nexent_agentos.settings import ToolParamsRequest
+from agentos.protocol import PreparedConversationIngress, RunSpecModel
+from agentos.settings import ToolParamsRequest
 
 
 class NorthboundChatRequest(BaseModel):

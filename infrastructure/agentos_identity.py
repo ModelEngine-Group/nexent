@@ -2,8 +2,8 @@
 """Bind AgentOS signing to the platform configuration."""
 
 from contracts.constants import environment
-from nexent_agentos import identity
-from nexent_agentos.identity import (
+from agentos import identity
+from agentos.identity import (
     AgentOSIdentityError as AgentOSIdentityError,
     ServicePrincipal as ServicePrincipal,
     read_bearer_token as read_bearer_token,

@@ -18,7 +18,7 @@ Repository paths below are relative to the root; reference links resolve from th
 
    **AgentOS** is the versioned internal capability contract between independently deployable Management and Runtime processes. Its types live in `backend/contracts/`, its signed transport adapters in `infrastructure/`, and its endpoints in the owning services.
 
-   **Infrastructure** provides technical adapters for storage, service transport, and observability. Services retain ownership of authorization, business workflows, and data lifecycle decisions. Shared HTTP assembly lives in `nexent_web/server/`; the SDK supplies execution mechanisms through explicit inputs and dependencies.
+   **Infrastructure** provides technical adapters for storage, service transport, and observability. Services retain ownership of authorization, business workflows, and data lifecycle decisions. Shared HTTP assembly lives in `web/server/`; the SDK supplies execution mechanisms through explicit inputs and dependencies.
 
    Treat Data Process as transitional. The migration SPEC assigns file cleansing to Management and model-dependent knowledge-base execution to Runtime.
 2. Read only the references matching the work. For end-to-end changes, read each affected layer before editing.

@@ -128,7 +128,7 @@ def test_gateway_imports_only_its_package_and_declared_runtime_libraries():
                 assert module and (
                     module.split(".")[0] in allowed
                     or module == "infrastructure.rdb.identity"
-                    or module == "nexent_web.rotating_file_handler" and path == BACKEND / "gateway/launcher.py"
+                    or module == "web.rotating_file_handler" and path == BACKEND / "gateway/launcher.py"
                 ), (path, module)
                 assert module not in {f"gateway.identity.{name}" for name in downstream_modules}, (path, module)
             if isinstance(node, ast.ImportFrom) and node.module == "gateway.identity":

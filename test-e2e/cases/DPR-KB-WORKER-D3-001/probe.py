@@ -73,7 +73,7 @@ from runtime.model.service import ModelService
 from search_probe import prove_deleted_search, prove_search
 from stores import Stores
 
-from nexent_web.server.health import install_health_contract
+from web.server.health import install_health_contract
 from infrastructure.agentos_client import AgentOSClient
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.file_processing.objects import bind_cleanse_objects

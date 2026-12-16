@@ -28,7 +28,7 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput
 from nexent.storage.models import OperationContext
 
-from nexent_web.client import create_httpx_client
+from web.client import create_httpx_client
 from infrastructure.agentos_client import AgentOSClient
 from management.services.model import metadata as model_catalog
 from infrastructure.agentos_identity import ServicePrincipal

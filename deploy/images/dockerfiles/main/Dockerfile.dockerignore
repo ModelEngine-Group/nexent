@@ -4,7 +4,7 @@
 !backend/**
 !sdk/**
 !infrastructure/**
-!nexent_web/**
+!web/**
 !frontend/public/modelengine-logo.png
 !frontend/public/modelengine-logo2.png
 !frontend/public/locales/zh/custom.json

@@ -8,15 +8,15 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
-PACKAGE = ROOT / "backend/nexent_agentos"
+PACKAGE = ROOT / "backend/agentos"
 
 
 def test_protocol_has_no_host_or_storage_dependency():
-    from nexent_agentos import client, server, protocol, identity
+    from agentos import client, server, protocol, identity
 
     assert client.AgentOSClient and server.AgentOSMiddleware and identity.ServicePrincipal
     assert set(protocol.OPERATIONS_BY_PATH).isdisjoint(protocol.MANAGEMENT_OPERATION_PATHS)
-    allowed = sys.stdlib_module_names | {"pydantic", "fastapi", "starlette", "httpx", "jwt", "nexent_agentos"}
+    allowed = sys.stdlib_module_names | {"pydantic", "fastapi", "starlette", "httpx", "jwt", "agentos"}
     for path in PACKAGE.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Import):
@@ -29,7 +29,7 @@ def test_legacy_imports_share_wire_types():
     from contracts.agentos import PreparedAgentRun
     from contracts.agentos_knowledge import KnowledgeOperation
     from contracts.errors.exceptions import RuntimeUpstreamError
-    from nexent_agentos import protocol, errors, knowledge
+    from agentos import protocol, errors, knowledge
 
     assert PreparedAgentRun is protocol.PreparedAgentRun
     assert KnowledgeOperation is knowledge.KnowledgeOperation
@@ -51,15 +51,15 @@ def test_service_implementations_never_import_the_peer():
 def test_all_contract_consumers_ship_protocol_package():
     for image in ("main", "ops"):
         dockerfile = ROOT / "deploy/images/dockerfiles" / image / "Dockerfile"
-        assert "COPY backend/nexent_agentos /opt/backend/nexent_agentos" in dockerfile.read_text(encoding="utf-8")
+        assert "COPY backend/agentos /opt/backend/agentos" in dockerfile.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("method,path", [("GET", None), ("POST", "/api/unrelated")])
 async def test_signed_callback_is_bound_to_post_and_its_declared_path(method, path):
     from fastapi import HTTPException, Request
-    from nexent_agentos.callbacks import read_agentos_callback
-    from nexent_agentos.identity import ServicePrincipal, sign_call
-    from nexent_agentos.protocol import CreatorRunStop, ManagementOperation
+    from agentos.callbacks import read_agentos_callback
+    from agentos.identity import ServicePrincipal, sign_call
+    from agentos.protocol import CreatorRunStop, ManagementOperation
 
     secret = "agentos-package-test-key-not-for-production"
     operation = ManagementOperation.CREATOR_RUN_STOP

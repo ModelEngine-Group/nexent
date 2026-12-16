@@ -3,7 +3,7 @@
 
 from contracts.constants import environment
 from nexent.monitor import get_monitoring_manager
-from nexent_agentos.client import AgentOSClient as ProtocolClient, log_agentos_response as log_agentos_response
+from agentos.client import AgentOSClient as ProtocolClient, log_agentos_response as log_agentos_response
 
 
 class AgentOSClient(ProtocolClient):

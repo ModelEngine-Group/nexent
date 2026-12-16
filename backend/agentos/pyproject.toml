@@ -9,5 +9,5 @@ requires-python = ">=3.11"
 dependencies = ["pydantic>=2.11,<3", "PyJWT>=2.8,<3", "httpx>=0.27,<1", "fastapi>=0.115,<1", "starlette>=0.40,<2"]
 
 [tool.setuptools]
-packages = ["nexent_agentos"]
-package-dir = {nexent_agentos = "."}
+packages = ["agentos"]
+package-dir = {agentos = "."}

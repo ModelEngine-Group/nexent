@@ -16,14 +16,14 @@ def package_metadata(pytestconfig, monkeypatch):
 
 def test_restores_missing_package_chain_and_keeps_unrelated_modules(package_metadata):
     restore, modules = package_metadata
-    root = ModuleType("nexent_web")
-    handler = ModuleType("nexent_web.server.handler")
+    root = ModuleType("web")
+    handler = ModuleType("web.server.handler")
     external = ModuleType("backend_external")
     modules.update(
         {
-            "nexent_web": root,
-            "nexent_web.server": None,
-            "nexent_web.server.handler": handler,
+            "web": root,
+            "web.server": None,
+            "web.server.handler": handler,
             "backend.mcp": None,
             "backend_external": external,
             "backend_external.http.server": ModuleType("backend_external.http.server"),
@@ -32,12 +32,12 @@ def test_restores_missing_package_chain_and_keeps_unrelated_modules(package_meta
 
     restore()
 
-    server = modules["nexent_web.server"]
+    server = modules["web.server"]
     assert root.server is server
     assert server.handler is handler
-    assert server.__package__ == "nexent_web.server"
+    assert server.__package__ == "web.server"
     assert server.__spec__.submodule_search_locations == server.__path__
-    assert Path(server.__path__[0]).parts[-2:] == ("nexent_web", "server")
+    assert Path(server.__path__[0]).parts[-2:] == ("web", "server")
     assert modules["backend.mcp"] is None
     assert not hasattr(root, "mcp")
     assert "backend_external.http" not in modules

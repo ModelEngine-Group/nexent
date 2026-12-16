@@ -29,7 +29,7 @@ from management.services.knowledge_base.personal_capacity_access import (
     PersonalQuotaDenied,
 )
 
-from nexent_web.server.app_factory import create_app
+from web.server.app_factory import create_app
 from infrastructure.agentos_identity import ServicePrincipal
 
 GB = 1024 * 1024 * 1024

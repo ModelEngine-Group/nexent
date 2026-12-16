@@ -11,7 +11,7 @@ import dotenv
 import pytest
 import uvicorn
 
-from nexent_web import logging as service_logging
+from web import logging as service_logging
 
 
 @pytest.fixture

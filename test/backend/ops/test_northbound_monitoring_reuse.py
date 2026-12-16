@@ -223,7 +223,7 @@ def test_nb_refresh_actions_are_rate_limited_per_tenant(nb_client, monkeypatch):
     async def exhausted(_tenant_id):
         raise LimitExceededError("Query rate exceeded limit. Please try again later")
 
-    monkeypatch.setattr("nexent_web.server.northbound.check_and_consume_rate_limit", exhausted)
+    monkeypatch.setattr("web.server.northbound.check_and_consume_rate_limit", exhausted)
     # The domain 429 travels the shared catch-all exception handler, which the
     # TestClient would re-raise by default; the probe only inspects the
     # delivered response, as the real client receives it.
@@ -297,7 +297,7 @@ def test_session_mount_keeps_the_internal_contract(nb_client, monkeypatch):
 
 def test_accounting_shims_keep_one_definition():
     """Management re-exports point at the shared implementations, not copies."""
-    from nexent_web.server.northbound import record_api_key_usage as shared_record
+    from web.server.northbound import record_api_key_usage as shared_record
     from infrastructure.rdb import token_usage as shared_module
     from management.db.identity import models as management_models
     from management.db.identity import token as management_token
@@ -312,7 +312,7 @@ def test_accounting_shims_keep_one_definition():
 
 def test_record_api_key_usage_writes_the_same_ledger_fields(monkeypatch):
     """The moved accounting keeps the exact ledger call, route template and fail-open."""
-    from nexent_web.server import northbound as shared
+    from web.server import northbound as shared
 
     captured = {}
 
@@ -355,7 +355,7 @@ def test_record_api_key_usage_writes_the_same_ledger_fields(monkeypatch):
 
 
 def test_record_api_key_usage_skips_legacy_self_accounting_routes(monkeypatch):
-    from nexent_web.server import northbound as shared
+    from web.server import northbound as shared
 
     calls = []
     monkeypatch.setattr(shared, "log_token_usage", lambda **kwargs: calls.append(kwargs))
@@ -394,7 +394,7 @@ def test_nb_lane_accounts_usage_through_the_ops_lane(nb_client, monkeypatch):
     assert len(submitted) == 1
     lane, fn, args = submitted[0]
     assert lane == "control-io"
-    from nexent_web.server.northbound import record_api_key_usage
+    from web.server.northbound import record_api_key_usage
     assert fn is record_api_key_usage
     principal, request = args
     assert (principal.user_id, principal.tenant_id, principal.token_id) == ("partner-user", "tenantA", 7)
@@ -527,7 +527,7 @@ async def test_envelope_middleware_reassembles_chunked_bodies_and_forwards_other
 
 
 def test_audit_helpers_cover_the_fail_open_paths():
-    from nexent_web.server import security_audit
+    from web.server import security_audit
 
     assert security_audit._compact(None) == ""
     entry = security_audit.format_audit_entry(
@@ -546,7 +546,7 @@ def test_audit_helpers_cover_the_fail_open_paths():
 async def test_rate_limit_degrades_to_process_memory_without_the_redis_adapter(monkeypatch):
     import sys as sys_module
 
-    from nexent_web.server import northbound as shared
+    from web.server import northbound as shared
 
     # A None entry makes the lazy import raise ImportError: the adapter is
     # treated as unavailable and the in-process bucket keeps protecting.
@@ -556,7 +556,7 @@ async def test_rate_limit_degrades_to_process_memory_without_the_redis_adapter(m
 
 
 def test_record_usage_skips_legacy_self_accounting_paths(monkeypatch):
-    from nexent_web.server import northbound as shared
+    from web.server import northbound as shared
 
     calls = []
     monkeypatch.setattr(shared, "log_token_usage", lambda **kw: calls.append(kw))
@@ -646,7 +646,7 @@ def test_error_body_preserves_top_level_code_and_extras():
 
 
 def test_audit_record_survives_a_broken_logger(monkeypatch):
-    from nexent_web.server import security_audit
+    from web.server import security_audit
 
     class BrokenLogger:
         def error(self, *_args, **_kwargs):
@@ -670,7 +670,7 @@ def test_record_api_key_usage_records_gate_templates_verbatim(monkeypatch):
     gone (gates own their /nb/v1 prefix), so verbatim recording is both the
     real behavior and the published contract.
     """
-    from nexent_web.server import northbound as shared
+    from web.server import northbound as shared
 
     captured = {}
     monkeypatch.setattr(shared, "log_token_usage",
@@ -723,7 +723,7 @@ async def test_action_guard_throttles_only_api_key_principals(monkeypatch):
     async def fake_limit(tenant_id):
         calls.append(tenant_id)
 
-    monkeypatch.setattr("nexent_web.server.northbound.check_and_consume_rate_limit", fake_limit)
+    monkeypatch.setattr("web.server.northbound.check_and_consume_rate_limit", fake_limit)
     session_principal = OpsPrincipal(kind="session", user=monitoring.CurrentUser("op", "t", "OPS"))
     await monitoring.nb_action_guard(None, session_principal)
     assert calls == []  # session lane never throttled
@@ -775,7 +775,7 @@ def test_uncaught_500_on_nb_paths_returns_the_contract_body(nb_client, monkeypat
 
 def test_ledger_request_id_matches_the_envelope_request_id(nb_client, monkeypatch):
     """Without an X-Request-Id header the usage row carries the envelope's id."""
-    from nexent_web.server import northbound as shared
+    from web.server import northbound as shared
 
     client, _, _ = nb_client
     client.app.dependency_overrides.pop(ops_principal, None)

@@ -5,7 +5,7 @@ import asyncio
 import logging
 
 import httpx
-from nexent_agentos.protocol import (
+from agentos.protocol import (
     MAX_REQUEST_BYTES,
     RECOVERY_STATUS_ACTOR,
     AgentActiveRun,
@@ -47,19 +47,19 @@ from nexent_agentos.protocol import (
     RuntimeRecoveryStatus,
     WorkbenchDebugSkillLookup,
 )
-from nexent_agentos.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundPreparedChat
-from nexent_agentos.northbound_a2a import NorthboundA2AResult, NorthboundA2ATask
-from nexent_agentos.creator_ingress import (
+from agentos.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundPreparedChat
+from agentos.northbound_a2a import NorthboundA2AResult, NorthboundA2ATask
+from agentos.creator_ingress import (
     CreatorDraftCommand, CreatorDraftResult, CreatorPromptAction, CreatorPromptActionResult,
 )
-from nexent_agentos.automation_ingress import (
+from agentos.automation_ingress import (
     AutomationCancellationResult,
     AutomationManualAdmission,
     AutomationManualCompletion,
     AutomationManualPreparation,
     AutomationRunCancellation,
 )
-from nexent_agentos.knowledge import (
+from agentos.knowledge import (
     FileCleanseReleased,
     FileCleanseState,
     KnowledgeBaseState,
@@ -74,21 +74,21 @@ from nexent_agentos.knowledge import (
     KnowledgeSearchGrant,
     KnowledgeSearchResult,
 )
-from nexent_agentos.errors import (
+from agentos.errors import (
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
 )
-from nexent_agentos.knowledge_base_deletion import (
+from agentos.knowledge_base_deletion import (
     KnowledgeBaseDeleteGrant,
     KnowledgeBaseDeleteState,
 )
-from nexent_agentos.knowledge_chunk_mutation import (
+from agentos.knowledge_chunk_mutation import (
     ChunkMutationGrant,
     ChunkMutationState,
     ChunkMutationTarget,
 )
-from nexent_agentos.knowledge_collections import (
+from agentos.knowledge_collections import (
     KnowledgeCollectionEnsured,
     KnowledgeCollectionGrant,
     KnowledgeCollectionsDescribed,
@@ -97,13 +97,13 @@ from nexent_agentos.knowledge_collections import (
     KnowledgeCollectionsUsageResult,
     KnowledgeUntrackedSourceDeleted,
 )
-from nexent_agentos.knowledge_documents import KnowledgeDocumentsAppended
-from nexent_agentos.knowledge_sources import KnowledgeSourcesResult
+from agentos.knowledge_documents import KnowledgeDocumentsAppended
+from agentos.knowledge_sources import KnowledgeSourcesResult
 from pydantic import ValidationError
 from starlette.background import BackgroundTask
 from starlette.responses import Response, StreamingResponse
 
-from nexent_agentos.identity import (
+from agentos.identity import (
     AgentOSIdentityError,
     ServicePrincipal,
     sign_call,

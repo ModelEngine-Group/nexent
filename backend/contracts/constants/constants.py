@@ -303,7 +303,7 @@ TENANT_ADMIN_ROLES = frozenset({'ADMIN'})
 TENANT_USER_ROLES = frozenset({'USER'})
 
 # Runtime
-from nexent_agentos.runtime_metadata import (
+from agentos.runtime_metadata import (
     MAX_RUNTIME_METADATA_BYTES as MAX_RUNTIME_METADATA_BYTES,
     MAX_RUNTIME_METADATA_DEPTH as MAX_RUNTIME_METADATA_DEPTH,
     MAX_RUNTIME_METADATA_KEYS as MAX_RUNTIME_METADATA_KEYS,

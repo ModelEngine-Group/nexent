@@ -25,7 +25,7 @@ from management.services.tool.common import (
 from management.services.tool.langchain import discover_langchain_modules
 from pydantic_core import PydanticUndefined
 
-from nexent_web.client import create_httpx_client, create_verified_httpx_client
+from web.client import create_httpx_client, create_verified_httpx_client
 
 
 def _get_user_selectability(

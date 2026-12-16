@@ -23,7 +23,7 @@ The exception handler automatically maps legacy exception class names to ErrorCo
 
 from typing import Dict, List, Optional
 
-from nexent_agentos.errors import (
+from agentos.errors import (
     RuntimeMetadataValidationError as RuntimeMetadataValidationError,
     RuntimeServiceUnavailableError as RuntimeServiceUnavailableError,
     RuntimeServiceTimeoutError as RuntimeServiceTimeoutError,

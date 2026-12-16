@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Compatibility exports for the AgentOS v1 package."""
 
-from nexent_agentos.protocol import (
+from agentos.protocol import (
     AGENTOS_PREPARATION_STOP as AGENTOS_PREPARATION_STOP,
     ANALYSIS_TOOL_BINDING_PREFIX as ANALYSIS_TOOL_BINDING_PREFIX,
     AgentActiveRun as AgentActiveRun,

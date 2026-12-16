@@ -3,7 +3,7 @@
 
 from pydantic import JsonValue
 
-from nexent_agentos.protocol import PreparedEphemeralRun, RunSpecModel
+from agentos.protocol import PreparedEphemeralRun, RunSpecModel
 
 
 class NorthboundA2APrepare(RunSpecModel):

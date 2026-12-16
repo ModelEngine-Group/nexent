@@ -49,7 +49,7 @@ def test_no_unscoped_execution_model_reads(tenant):
 ])
 def test_creator_commands_reject_undeclared_arguments_and_operations(tool, arguments):
     from pydantic import ValidationError
-    from nexent_agentos.creator_ingress import CreatorDraftCommand
+    from agentos.creator_ingress import CreatorDraftCommand
 
     with pytest.raises(ValidationError, match="Invalid draft command"):
         CreatorDraftCommand(run_id="d" * 32, agent_id=7, tool=tool, arguments=arguments)

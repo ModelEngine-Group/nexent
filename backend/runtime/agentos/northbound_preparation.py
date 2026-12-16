@@ -28,7 +28,7 @@ from nexent.core.concurrency import run_blocking
 from runtime.agentos.conversation_preparation import stage_local_conversation
 from starlette.responses import Response
 
-from nexent_web.server.northbound import check_and_consume_rate_limit
+from web.server.northbound import check_and_consume_rate_limit
 from infrastructure.agent_attachments import validate_attachment_references
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.northbound_attachments import normalize_northbound_attachments

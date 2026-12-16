@@ -16,7 +16,7 @@ def app(mocker):
     mocker.patch.object(conversation_run, "get_current_user_id", return_value=("actor", "tenant"))
     application = FastAPI()
     application.include_router(conversation_run.router)
-    from nexent_web.server.exception_handlers import register_exception_handlers
+    from web.server.exception_handlers import register_exception_handlers
 
     register_exception_handlers(application)
     return application

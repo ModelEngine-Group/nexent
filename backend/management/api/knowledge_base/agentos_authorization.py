@@ -51,7 +51,7 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded
 from nexent.storage.models import OperationContext
 
-from nexent_web.server.knowledge_errors import knowledge_error
+from web.server.knowledge_errors import knowledge_error
 
 logger = logging.getLogger(__name__)
 

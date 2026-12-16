@@ -481,7 +481,7 @@ def test_run_chat_maps_runtime_transport_errors(error, expected_status):
 
 
 def test_run_chat_preserves_metadata_version_conflict():
-    from nexent_web.server.app_factory import register_exception_handlers
+    from web.server.app_factory import register_exception_handlers
     from contracts.errors.codes import ErrorCode
     from contracts.errors.exceptions import AppException
 

@@ -7,7 +7,7 @@ import logging
 
 from contracts.agentos import NL2AgentToolCall
 from infrastructure.agentos_client import management_client
-from nexent_agentos.creator_ingress import CreatorDraftCommand, DRAFT_ARGUMENTS
+from agentos.creator_ingress import CreatorDraftCommand, DRAFT_ARGUMENTS
 from contracts.errors.exceptions import (
     AgentDraftEditError,
     UnauthorizedError,

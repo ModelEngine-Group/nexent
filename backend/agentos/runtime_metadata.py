@@ -8,8 +8,8 @@ import json
 import math
 from typing import Any, Dict, Mapping
 
-from nexent_agentos.errors import RuntimeMetadataValidationError
-from nexent_agentos.errors import RuntimeMetadataValidationCode
+from agentos.errors import RuntimeMetadataValidationError
+from agentos.errors import RuntimeMetadataValidationCode
 
 MAX_RUNTIME_METADATA_BYTES = 64 * 1024
 MAX_RUNTIME_METADATA_DEPTH = 10

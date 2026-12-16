@@ -25,12 +25,12 @@ def test_backend_images_package_shared_file_rotation(image):
             target = dockerfile.split(f" AS {service}\n", 1)[1].split("\nFROM ", 1)[0]
             assert "COPY --link --from=backend-common-files /opt/ /opt/" in target.splitlines()
         dockerfile = dockerfile.split("FROM scratch AS backend-common-files\n", 1)[1].split("\nFROM ", 1)[0]
-        assert "COPY nexent_web /opt/nexent_web" in dockerfile.splitlines()
-        assert (ROOT / "nexent_web/rotating_file_handler.py").is_file()
+        assert "COPY web /opt/web" in dockerfile.splitlines()
+        assert (ROOT / "web/rotating_file_handler.py").is_file()
         return
-    rotate_source = "nexent_web/rotating_file_handler.py"
+    rotate_source = "web/rotating_file_handler.py"
     assert any(
-        rotate_source in line.split()[1:-1] and line.split()[-1] == "/opt/nexent_web/"
+        rotate_source in line.split()[1:-1] and line.split()[-1] == "/opt/web/"
         for line in dockerfile.replace("\\\n", " ").splitlines()
         if line.startswith("COPY ")
     )
@@ -369,8 +369,8 @@ def test_ops_dockerfile_includes_dependencies_without_other_launchers():
     # exception_handlers imports get_request_id from the shared request_context
     # module; the ops image copies handlers file-by-file, so it must carry that
     # dependency too or the service fails at import (ModuleNotFoundError).
-    assert "nexent_web/server/exception_handlers.py" in files
-    assert "nexent_web/server/request_context.py" in files
+    assert "web/server/exception_handlers.py" in files
+    assert "web/server/request_context.py" in files
     assert "backend/management/db/identity/local_session.py" in files
 
 

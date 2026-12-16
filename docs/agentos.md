@@ -1,6 +1,6 @@
 # AgentOS 接口与开发用法
 
-本分支使用独立 Python 包 `nexent-agentos`。包名为 `nexent_agentos`，源码位于 [backend/nexent_agentos](../backend/nexent_agentos)。Management 与 Runtime 分别部署，在自己的进程内托管服务端。跨进程只通过签名 HTTP POST、JSON 和 SSE 传输。
+本分支使用独立 Python 包 `nexent-agentos`。包名为 `agentos`，源码位于 [backend/agentos](../backend/agentos)。Management 与 Runtime 分别部署，在自己的进程内托管服务端。跨进程只通过签名 HTTP POST、JSON 和 SSE 传输。
 
 ## 独立包与宿主接入
 
@@ -17,12 +17,12 @@
 
 ### 构建与独立调用
 
-仓库根目录执行 `python -m pip wheel --no-deps ./backend/nexent_agentos -w dist`，将生成的 wheel 安装到调用方。仓库内两个主服务镜像从相同源码复制此包，Ops 只复用契约。包版本与 HTTP 主版本分别维护，兼容改动沿用 v1 路径。
+仓库根目录执行 `python -m pip wheel --no-deps ./backend/agentos -w dist`，将生成的 wheel 安装到调用方。仓库内两个主服务镜像从相同源码复制此包，Ops 只复用契约。包版本与 HTTP 主版本分别维护，兼容改动沿用 v1 路径。
 
 下例查询会话当前运行。宿主传入 Runtime 基址、已认证身份和服务签名密钥。客户端补齐 `/api` 前缀。密钥只在服务端注入。
 
 ```python
-from nexent_agentos.client import AgentOSClient
+from agentos.client import AgentOSClient
 
 
 async def active_run(runtime_url, secret, conversation_id, actor):
@@ -85,7 +85,7 @@ AgentOS 1.1.0 延续 v1 路径。Management 维护定义，Runtime 持有执行�
 
 `run_id` 是 32 位小写十六进制值，同一次提交与重试必须使用相同 ID。持久会话的 `conversation_id` 必须为正整数。入口负责轮次幂等，Runtime 负责运行状态。HTTP 接纳后，调用方继续查询终态或消费事件。
 
-`AgentRunState` 包含状态、最新事件游标、资源版本和停止标记。当前状态值以 `nexent_agentos/protocol.py` 为准。Runtime 重启后的终态修复由运行持久化与恢复逻辑负责，投影方按同一 run_id 处理消息。
+`AgentRunState` 包含状态、最新事件游标、资源版本和停止标记。当前状态值以 `agentos/protocol.py` 为准。Runtime 重启后的终态修复由运行持久化与恢复逻辑负责，投影方按同一 run_id 处理消息。
 
 `AgentResume.after_event_id` 使用 `<run_id>:<sequence>` 格式。订阅方应保留 Last-Event-ID 对应关系和已投影位置。SSE 断开后运行可以继续，重连只订阅已有运行。HITL 当前会结束原运行，用户补充内容后创建下一次 run，不能把 SSE resume 当作 HITL 继续执行。
 
@@ -106,7 +106,7 @@ Runtime 为待保存的 AgentOS 会话保留从起始标记开始的完整日志
 新功能通常复用 Management 的 `preparation/evaluation_snapshot.py` 和资源编译器，不要自行拼接不完整的快照。Runtime 从 `prepared_run.py`、`ephemeral.py` 和 `prepared_evaluation.py` 进入 SDK。
 
 ```python
-from nexent_web.client import create_httpx_client
+from web.client import create_httpx_client
 from contracts.agentos import AgentResume, AgentStop
 from contracts.constants.environment import RUNTIME_SERVICE_URL
 from management.clients.agentos import AgentOSClient
@@ -223,7 +223,7 @@ KB 的 PICTURE_WEB 返回 images_url 空数组及 images_ref 列表，每项保�
 
 `/memory/store` 使用 `store_agent_memory`，接收 `AgentMemoryStore` 并返回 `AgentMemoryReceipt`。当前 Memory.search 由运行资源绑定中的 Runtime 工具执行，尚未暴露独立 HTTP search 操作。
 
-Runtime 调用 Management 时使用 `ManagementOperation`，包括自动化提案、Memory 写入通知、Workbench Skill 挂载查询。NL2Agent 草稿命令使用 `nexent_agentos/creator_ingress.py` 中的专用契约。Management 必须校验运行、租户、用户和被授权资源，不能因调用带有效服务签名就省略资源权限校验。
+Runtime 调用 Management 时使用 `ManagementOperation`，包括自动化提案、Memory 写入通知、Workbench Skill 挂载查询。NL2Agent 草稿命令使用 `agentos/creator_ingress.py` 中的专用契约。Management 必须校验运行、租户、用户和被授权资源，不能因调用带有效服务签名就省略资源权限校验。
 
 ## 鉴权、错误与超时
 

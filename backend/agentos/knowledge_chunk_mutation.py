@@ -5,14 +5,14 @@ import hashlib
 import json
 from typing import Literal
 
-from nexent_agentos.protocol import EmbeddingInvocation, ModelReference
-from nexent_agentos.knowledge import (
+from agentos.protocol import EmbeddingInvocation, ModelReference
+from agentos.knowledge import (
     Contract,
     KnowledgeChunk,
     KnowledgeFileReference,
     ModelVersion,
 )
-from nexent_agentos.knowledge_chunk_projection import public_id_matches
+from agentos.knowledge_chunk_projection import public_id_matches
 from pydantic import Field, JsonValue, model_serializer, model_validator
 
 CHANGES = "runtime_knowledge_chunk_changes"

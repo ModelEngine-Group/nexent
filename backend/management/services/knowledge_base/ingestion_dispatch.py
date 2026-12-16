@@ -39,7 +39,7 @@ def default_coordinator():
         IngestionCoordinator,
     )
 
-    from nexent_web.client import create_httpx_client
+    from web.client import create_httpx_client
     from infrastructure.agentos_client import AgentOSClient
 
     return IngestionCoordinator(

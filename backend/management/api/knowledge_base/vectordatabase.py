@@ -98,7 +98,7 @@ from nexent.storage.errors import (
 from nexent.storage.models import OperationContext
 from nexent.vector_database.base import VectorDatabaseCore
 
-from nexent_web.server.knowledge_errors import knowledge_error
+from web.server.knowledge_errors import knowledge_error
 from infrastructure.agentos_identity import ServicePrincipal
 
 router = APIRouter(prefix="/indices")

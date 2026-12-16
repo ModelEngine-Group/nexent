@@ -9,7 +9,7 @@ from contracts.agentos_knowledge import KnowledgeFileDelete
 from contracts.errors.exceptions import RuntimeServiceTimeoutError
 from runtime.knowledge_base.jobs import KnowledgeJobs
 
-from nexent_agentos import client as agentos_client
+from agentos import client as agentos_client
 from infrastructure.rdb.knowledge_jobs import files
 
 

@@ -4,7 +4,7 @@
 import uvicorn
 
 from contracts.constants.environment import OPS_PORT
-from nexent_web.logging import get_uvicorn_logging_config
+from web.logging import get_uvicorn_logging_config
 from ops.api.application import app
 
 

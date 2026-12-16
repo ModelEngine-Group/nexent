@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Compatibility exports for the AgentOS v1 package."""
 
-from nexent_agentos.runtime_metadata import (
+from agentos.runtime_metadata import (
     ALLOWED_MCP_HEADER_KEYS as ALLOWED_MCP_HEADER_KEYS,
     FORBIDDEN_HOP_BY_HOP_KEYS as FORBIDDEN_HOP_BY_HOP_KEYS,
     MAX_MCP_HEADERS_TOTAL_BYTES as MAX_MCP_HEADERS_TOTAL_BYTES,

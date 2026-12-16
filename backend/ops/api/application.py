@@ -4,7 +4,7 @@
 from fastapi import FastAPI
 
 from contracts.constants.environment import APP_VERSION, OPS_MONITORING_ENABLED
-from nexent_web.server.exception_handlers import register_exception_handlers
+from web.server.exception_handlers import register_exception_handlers
 from gateway.identity.middleware import GatewayIdentityMiddleware
 from management.api.permission.ops_access import router as access_router
 from ops.api.health import router as health_router

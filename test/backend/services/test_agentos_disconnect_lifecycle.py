@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from nexent_web.server.agentos_lifecycle import run_until_disconnect
+from web.server.agentos_lifecycle import run_until_disconnect
 
 
 async def test_execution_completion_closes_the_disconnect_waiter():

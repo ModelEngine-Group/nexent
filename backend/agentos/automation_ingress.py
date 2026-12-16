@@ -3,7 +3,7 @@
 
 from typing import Literal
 
-from nexent_agentos.protocol import (
+from agentos.protocol import (
     AgentRunReference,
     AgentStop,
     PreparedAgentRun,

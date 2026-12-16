@@ -3,7 +3,7 @@
 
 from contracts.constants import environment
 from gateway.identity.context import identity_context
-from nexent_agentos.server import AgentOSMiddleware as ProtocolMiddleware
+from agentos.server import AgentOSMiddleware as ProtocolMiddleware
 
 
 class AgentOSMiddleware(ProtocolMiddleware):

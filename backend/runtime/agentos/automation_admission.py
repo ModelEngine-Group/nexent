@@ -37,7 +37,7 @@ from runtime.agentos.memory_preparation import prepare_snapshot_memory
 from runtime.agentos.resume import find_active
 from sqlalchemy.exc import SQLAlchemyError
 
-from nexent_web.server.automation import public_automation_run
+from web.server.automation import public_automation_run
 from infrastructure.agent_model_config import validate_selected_record
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.automation_capabilities import check_capability_bindings

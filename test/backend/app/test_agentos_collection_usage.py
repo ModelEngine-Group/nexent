@@ -149,7 +149,7 @@ async def test_usage_client_total_deadline_closes_unresponsive_transport_once(
 
     from contracts.errors.exceptions import RuntimeServiceTimeoutError
 
-    from nexent_agentos import client as transport
+    from agentos import client as transport
 
     mocker.patch.object(environment, "JWT_SECRET", "owned-usage-timeout")
     mocker.patch.object(transport, "_COLLECTION_USAGE_DEADLINE_SECONDS", 0.03)

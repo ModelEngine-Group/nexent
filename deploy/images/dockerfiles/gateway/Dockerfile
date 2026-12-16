@@ -27,7 +27,7 @@ COPY backend/gateway /opt/backend/gateway
 COPY infrastructure/__init__.py /opt/infrastructure/__init__.py
 COPY infrastructure/rdb/__init__.py infrastructure/rdb/identity.py /opt/infrastructure/rdb/
 COPY backend/__init__.py /opt/backend/__init__.py
-COPY nexent_web/__init__.py nexent_web/rotating_file_handler.py /opt/nexent_web/
+COPY web/__init__.py web/rotating_file_handler.py /opt/web/
 ENV PYTHONPATH=/opt:/opt/backend
 EXPOSE 5013
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD python -m gateway.healthcheck

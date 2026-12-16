@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
-from nexent_web.client import create_httpx_client
+from web.client import create_httpx_client
 from contracts.agent import AgentRequest
 from contracts.agentos import (
     AgentLegacyResume,

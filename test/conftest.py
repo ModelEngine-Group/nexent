@@ -61,8 +61,8 @@ _project_package_paths = {
     "backend.tools": os.path.join(_backend_dir, "tools"),
     "backend.mcp": os.path.join(_backend_dir, "mcp"),
 }
-for _namespace in ("management", "infrastructure", "nexent_web", "runtime", "contracts", "data_process", "gateway"):
-    _namespace_path = Path(_repo_dir if _namespace in {"infrastructure", "nexent_web"} else _backend_dir) / _namespace
+for _namespace in ("management", "infrastructure", "web", "runtime", "contracts", "data_process", "gateway"):
+    _namespace_path = Path(_repo_dir if _namespace in {"infrastructure", "web"} else _backend_dir) / _namespace
     _project_package_paths[_namespace] = str(_namespace_path)
     for _initializer in _namespace_path.rglob("__init__.py"):
         _relative = _initializer.parent.relative_to(_namespace_path)

@@ -7,7 +7,7 @@ cross-service coupling. This test freezes that surface to the develop
 baseline so a new import fails here instead of silently deepening the
 coupling (or crashing the container, which the image whitelist test covers).
 Additions require a decoupling review: put the primitive in the shared Web
-layer (nexent_web/server) or the shared storage adapters (infrastructure)
+layer (web/server) or the shared storage adapters (infrastructure)
 instead.
 """
 

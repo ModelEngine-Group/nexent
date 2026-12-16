@@ -6,8 +6,8 @@ from typing import TypeVar
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, ValidationError
 
-from nexent_agentos.protocol import ManagementOperation
-from nexent_agentos.identity import AgentOSIdentityError, ServicePrincipal, read_bearer_token, verify_call
+from agentos.protocol import ManagementOperation
+from agentos.identity import AgentOSIdentityError, ServicePrincipal, read_bearer_token, verify_call
 
 Payload = TypeVar("Payload", bound=BaseModel)
 

@@ -162,7 +162,7 @@ def test_operations_import_does_not_initialize_business_monitoring():
     result = subprocess.run(
         [sys.executable, "-c", "import sys; import ops.api.application; "
          "assert 'infrastructure.trace.bootstrap' not in sys.modules; "
-         "assert 'nexent_web.server.app_factory' not in sys.modules"],
+         "assert 'web.server.app_factory' not in sys.modules"],
         cwd=BACKEND, capture_output=True, text=True, timeout=30,
         env={**os.environ, "PYTHONPATH": os.pathsep.join([
             str(BACKEND.parent), os.environ.get("PYTHONPATH", ""),

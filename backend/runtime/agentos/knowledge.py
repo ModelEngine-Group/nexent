@@ -35,7 +35,7 @@ from runtime.knowledge_base.composition import default_service
 from runtime.knowledge_base.jobs import KnowledgeJobNotFound
 from starlette.responses import JSONResponse
 
-from nexent_web.server.knowledge_errors import knowledge_error
+from web.server.knowledge_errors import knowledge_error
 
 
 def create_knowledge_router(service=None):

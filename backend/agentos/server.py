@@ -3,9 +3,9 @@
 
 from starlette.responses import JSONResponse
 
-from nexent_agentos.protocol import BODY_KEY, MAX_REQUEST_BYTES, NAMESPACE, OPERATIONS_BY_PATH, PRINCIPAL_KEY
+from agentos.protocol import BODY_KEY, MAX_REQUEST_BYTES, NAMESPACE, OPERATIONS_BY_PATH, PRINCIPAL_KEY
 from contextvars import ContextVar
-from nexent_agentos.identity import AgentOSIdentityError, read_bearer_token, verify_call
+from agentos.identity import AgentOSIdentityError, read_bearer_token, verify_call
 
 
 class AgentOSMiddleware:

@@ -25,7 +25,7 @@ import json
 import logging
 from typing import Any
 
-from nexent_web.server.request_context import get_client_ip
+from web.server.request_context import get_client_ip
 from fastapi import Request
 
 logger = logging.getLogger("audit.security")

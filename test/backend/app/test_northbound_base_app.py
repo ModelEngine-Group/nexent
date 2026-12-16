@@ -287,12 +287,12 @@ file_management_app_module.build_content_disposition_header = MagicMock(
 )
 sys.modules["management.api.file.file_management"] = file_management_app_module
 
-# Mock nexent_web.server.app_factory (imported by northbound_base_app)
-app_factory_module = types.ModuleType("nexent_web.server.app_factory")
+# Mock web.server.app_factory (imported by northbound_base_app)
+app_factory_module = types.ModuleType("web.server.app_factory")
 
 # Import real register_exception_handlers to apply to the app
 try:
-    from nexent_web.server.app_factory import (
+    from web.server.app_factory import (
         register_exception_handlers as _real_register_exception_handlers,
     )
 except Exception:
@@ -317,7 +317,7 @@ def register_exception_handlers(app):
 
 app_factory_module.register_exception_handlers = register_exception_handlers
 app_factory_module.create_app = None  # placeholder
-sys.modules['nexent_web.server.app_factory'] = app_factory_module
+sys.modules['web.server.app_factory'] = app_factory_module
 
 # Provide a real create_app function that returns a FastAPI app
 def _create_app_impl(title, description="", version="1.0.0", root_path="/api",

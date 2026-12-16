@@ -5,7 +5,7 @@
 import pytest
 from fastapi import HTTPException
 
-from nexent_web.server.thread_capacity import operator_thread_capacity
+from web.server.thread_capacity import operator_thread_capacity
 from gateway.identity.context import identity_context
 
 

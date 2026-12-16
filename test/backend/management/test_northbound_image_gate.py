@@ -14,7 +14,7 @@ from ext_components.aidp.consts.aidp_exceptions import (
 )
 from fastapi.testclient import TestClient
 
-from nexent_web.server.app_factory import create_app
+from web.server.app_factory import create_app
 from management.api.northbound_gates import knowledge as gate
 from management.services.permission.identity import dependency as dep
 

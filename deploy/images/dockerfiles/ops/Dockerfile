@@ -28,7 +28,7 @@ RUN --mount=type=cache,id=nexent-ops-apt-cache-${TARGETARCH},target=/var/cache/a
         postgresql-client procps redis-tools unzip
 
 COPY backend/contracts /opt/backend/contracts
-COPY backend/nexent_agentos /opt/backend/nexent_agentos
+COPY backend/agentos /opt/backend/agentos
 COPY backend/gateway/identity /opt/backend/gateway/identity
 COPY backend/ops /opt/backend/ops
 COPY backend/permissions /opt/backend/permissions
@@ -39,8 +39,8 @@ COPY backend/ext_components/__init__.py /opt/backend/ext_components/
 COPY backend/ext_components/aidp/__init__.py /opt/backend/ext_components/aidp/
 COPY backend/ext_components/aidp/consts/aidp_exceptions.py /opt/backend/ext_components/aidp/consts/
 COPY backend/gateway/__init__.py /opt/backend/gateway/
-COPY nexent_web/__init__.py nexent_web/logging.py nexent_web/rotating_file_handler.py /opt/nexent_web/
-COPY nexent_web/server/__init__.py nexent_web/server/exception_handlers.py nexent_web/server/northbound.py nexent_web/server/request_context.py /opt/nexent_web/server/
+COPY web/__init__.py web/logging.py web/rotating_file_handler.py /opt/web/
+COPY web/server/__init__.py web/server/exception_handlers.py web/server/northbound.py web/server/request_context.py /opt/web/server/
 COPY infrastructure/redis /opt/infrastructure/redis
 COPY backend/management/__init__.py /opt/backend/management/
 COPY backend/management/api/__init__.py /opt/backend/management/api/

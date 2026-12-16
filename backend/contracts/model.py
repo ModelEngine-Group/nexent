@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from nexent_agentos.settings import (
+from agentos.settings import (
     WorkbenchGenerationConfig as WorkbenchGenerationConfig,
 )
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator

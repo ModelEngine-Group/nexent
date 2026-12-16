@@ -138,7 +138,7 @@ def isolated_runtime():
         from management.api.model import model_managment
         from management.services.permission.identity import session as helpers
         from management.api.permission import ops_access as access
-        from nexent_web.server.app_factory import create_app
+        from web.server.app_factory import create_app
 
         patch.setattr(auth, "init_tool_list_for_tenant", AsyncMock())
         patch.setattr(auth, "init_skill_list_for_tenant", AsyncMock())

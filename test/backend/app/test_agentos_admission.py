@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 from starlette.responses import Response
 
-from nexent_web.server import conversation_submission as submission
+from web.server import conversation_submission as submission
 from contracts.agentos import CompatibilityConversationRun
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionRequestConflict

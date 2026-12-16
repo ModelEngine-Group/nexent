@@ -23,7 +23,7 @@ def request():
 
 async def test_deadline_cancels_transport_and_closes_client_once(monkeypatch, caplog):
     monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-kb-client-key")
-    monkeypatch.setattr("nexent_agentos.client._KNOWLEDGE_DEADLINE_SECONDS", 0.05)
+    monkeypatch.setattr("agentos.client._KNOWLEDGE_DEADLINE_SECONDS", 0.05)
     calls, cancelled, closed, clients = [], [], [], []
 
     async def hanging(message):
@@ -77,7 +77,7 @@ async def test_search_total_deadline_closes_the_only_client(monkeypatch):
     from contracts.agentos_knowledge import KnowledgeSearch
 
     monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-search-client-key")
-    monkeypatch.setattr("nexent_agentos.client._KNOWLEDGE_SEARCH_DEADLINE_SECONDS", 0.05)
+    monkeypatch.setattr("agentos.client._KNOWLEDGE_SEARCH_DEADLINE_SECONDS", 0.05)
     clients, requests = [], []
 
     async def wait(message):
@@ -101,7 +101,7 @@ async def test_knowledge_total_deadline_cancels_and_closes_without_retry(monkeyp
     from contracts.knowledge_chunk_mutation import ChunkMutationIntent
 
     monkeypatch.setattr(environment, 'JWT_SECRET', 'synthetic-sample-client-key')
-    monkeypatch.setattr('nexent_agentos.client._KNOWLEDGE_SEARCH_DEADLINE_SECONDS', 0.1)
+    monkeypatch.setattr('agentos.client._KNOWLEDGE_SEARCH_DEADLINE_SECONDS', 0.1)
     clients, calls, cancelled = [], [], []
     operation = KnowledgeOperation.MUTATE_CHUNK if mutation else KnowledgeOperation.SAMPLE
     async def blocked(message):
@@ -148,7 +148,7 @@ async def test_chunk_target_metadata_budget_closes_only_client_without_retry(mon
     from contracts.knowledge_chunk_mutation import ChunkMutationLookup
 
     monkeypatch.setattr(environment,'JWT_SECRET','synthetic-target-client-key')
-    monkeypatch.setattr('nexent_agentos.client._KNOWLEDGE_DEADLINE_SECONDS',.05)
+    monkeypatch.setattr('agentos.client._KNOWLEDGE_DEADLINE_SECONDS',.05)
     clients,calls = [],[]
     async def blocked(message):
         calls.append(True)

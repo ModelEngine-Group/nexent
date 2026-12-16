@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Claim a conversation submission through the shared admission workflow."""
 
-from nexent_web.server.conversation_submission import (
+from web.server.conversation_submission import (
     submit_conversation as _submit_conversation,
 )
 

@@ -27,7 +27,7 @@ def _request_headers():
 def manager(monkeypatch):
     instance = monitoring.get_monitoring_manager()
     monkeypatch.setattr(instance, '_config', monitoring.MonitoringConfig(enable_telemetry=True))
-    monkeypatch.setattr('nexent_agentos.client.sign_call', lambda *_, **kwargs: 'internal-only-jwt')
+    monkeypatch.setattr('agentos.client.sign_call', lambda *_, **kwargs: 'internal-only-jwt')
     return instance
 
 

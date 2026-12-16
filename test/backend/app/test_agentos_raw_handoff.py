@@ -5,7 +5,7 @@ import httpx
 import pytest
 from starlette.responses import StreamingResponse
 
-from nexent_web.server.app_factory import create_app
+from web.server.app_factory import create_app
 from contracts.errors.exceptions import (
     AgentNotFoundError, ForbiddenError, RunModelControlsError, SnapshotCompilationError, UnauthorizedError,
     UnknownMCPArgumentOverrideError, ValidationError,

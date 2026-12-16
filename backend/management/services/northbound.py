@@ -288,7 +288,7 @@ def _normalize_northbound_attachments(attachments, user_id, tenant_id):
 # In-memory idempotency placeholders
 # -----------------------------
 # The per-tenant rate limiter moved to the shared Web layer
-# (``nexent_web/server/northbound.py``) so the ops ``/nb`` mirror consumes
+# (``web/server/northbound.py``) so the ops ``/nb`` mirror consumes
 # the same budget; re-exported below for the existing call sites.
 _IDEMPOTENCY_RUNNING: Dict[str, float] = {}
 _IDEMPOTENCY_LOCK = asyncio.Lock()
@@ -338,19 +338,19 @@ async def _release_idempotency_after_delay(key: str, seconds: int = 3) -> None:
     await idempotency_end(key)
 
 
-# The rate limiter core lives in the shared Web layer (nexent_web/server/
+# The rate limiter core lives in the shared Web layer (web/server/
 # northbound.py); the ops /nb mirror calls it with the shared defaults. This
 # module keeps a thin call that feeds the core with its own long-standing
 # patchable state — the module-level runtime_state_service and rate
 # constants — so this service's callers and tests keep the exact surface
 # they had before the core moved. The in-memory state objects are the shared
 # singletons: clearing them here resets the shared core too.
-from nexent_web.server.northbound import (  # noqa: F401 - shared singletons
+from web.server.northbound import (  # noqa: F401 - shared singletons
     _RATE_LOCK,
     _RATE_STATE,
     _minute_bucket,
 )
-from nexent_web.server.northbound import (
+from web.server.northbound import (
     check_and_consume_rate_limit as _shared_check_and_consume_rate_limit,
 )
 

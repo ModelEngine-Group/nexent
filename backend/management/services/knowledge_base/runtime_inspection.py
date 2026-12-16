@@ -20,7 +20,7 @@ from management.services.model import metadata as model_catalog
 from nexent.storage.errors import NotFound, Conflict, DeadlineExceeded, InvalidInput, ScopeDenied
 from nexent.storage.models import PageRequest
 
-from nexent_web.client import create_httpx_client
+from web.client import create_httpx_client
 from infrastructure.agentos_client import AgentOSClient
 from infrastructure.knowledge_cleanse import knowledge_resource_ports
 

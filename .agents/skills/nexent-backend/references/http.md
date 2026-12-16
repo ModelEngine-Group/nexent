@@ -1,6 +1,6 @@
 # HTTP layer
 
-Start with the owning API under `backend/management/api/`, `backend/runtime/api/`, or `backend/ops/api/`. Runtime also registers internal routes from `backend/runtime/agentos/`. Shared FastAPI assembly lives in `nexent_web/server/`.
+Start with the owning API under `backend/management/api/`, `backend/runtime/api/`, or `backend/ops/api/`. Runtime also registers internal routes from `backend/runtime/agentos/`. Shared FastAPI assembly lives in `web/server/`.
 
 ## Boundary and compatibility
 

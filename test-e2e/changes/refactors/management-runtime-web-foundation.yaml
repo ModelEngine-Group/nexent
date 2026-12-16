@@ -3,7 +3,7 @@ change:
   change_id: MR-WEB-FOUNDATION-20261102
   change_type: refactor
   title: Verify shared Web assembly before independent Management and Runtime images
-  description: Validate the shared Web assembly in nexent_web/server after the
+  description: Validate the shared Web assembly in web/server after the
     infrastructure split. Preserve HTTP and signed identity coverage.
   affected_features:
     existing:
