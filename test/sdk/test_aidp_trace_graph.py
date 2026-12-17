@@ -119,12 +119,16 @@ def test_only_exact_builtin_relations_get_definitions():
         {
             "edges": [
                 {"source": "entity:a", "target": "entity:b", "relation": key}
-                for key in names + ["chunk_hop", "对比"]
+                for key in names + ["chunk_hop", "is_a", "is-a", "对比"]
             ]
         }
     )
     assert set(trace["relation_definitions"]) == set(names)
     assert all(text.isascii() for text in trace["relation_definitions"].values())
+    assert "target document explicitly cites the source" in trace["relation_definitions"]["cite"]
+    assert "standard term" in trace["relation_definitions"]["CHUNK_HOP"]
+    assert "possible citation" in trace["relation_definitions"]["implicit_cite"]
+    assert [edge[1] for edge in trace["edges"][-3:]] == ["is_a", "is-a", "对比"]
     assert trace["edges"][-1] == ["E1", "对比", "E2", None]
 
 

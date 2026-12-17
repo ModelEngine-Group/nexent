@@ -22,7 +22,9 @@ change:
     - 普通页支持按完整关系名查询且不允许转入映射分支。术语过滤排除别名并保留自定义关系。
     - 映射页按头节点别名和尾节点标准名称过滤，尊重上游计数和未确认值，冲突时禁止误写。
     - 校验 Excel 表头、类型、公式与行号错误，覆盖别名方向、编码和分组原值、分页中断及权限。
+    - 用完整示例说明术语关系与别名怎么分列。仅对九种内置关系提供释义，保留自定义关系原文，明确被引用文档指向引用文档。
     test_selectors:
+    - test/sdk/test_aidp_trace_graph.py::test_only_exact_builtin_relations_get_definitions
     - test/ext_components/aidp/test_aidp_triple_spreadsheet.py
     - test/ext_components/aidp/test_aidp_mgmt_app.py
     - test/ext_components/aidp/test_aidp_graph_service.py::TestTripleQueryAdapter

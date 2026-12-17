@@ -9,7 +9,6 @@ export function useGraphRelationNames() {
   const { t } = useTranslation();
   return useMemo(() => {
     const names = new Map<string, string>([
-      ["is_a", t("aidpKnowledge.graphRelationIsA")],
       ["text_conclude", t("aidpKnowledge.graphRelationTextConclude")],
       ["node_2_event", t("aidpKnowledge.graphRelationNodeToEvent")],
       ["event_2_chunk", t("aidpKnowledge.graphRelationEventToChunk")],

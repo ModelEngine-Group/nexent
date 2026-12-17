@@ -36,42 +36,51 @@ class Column:
 
 
 _GROUP = Column(
-    "group_id", "分组编号", "Group ID", "同组关系填写相同编号，可留空。", "Use the same ID for related rows."
+    "group_id",
+    "分组编号",
+    "Group ID",
+    "需要分组时，同一组的行填相同编号。无需分组就留空。",
+    "Use the same ID for rows in one group. Leave blank if you do not group rows.",
 )
 _COLUMNS = {
     "terminology": (
         Column(
-            "source.term", "起始术语", "Source term", "关系的起点，例如霍乱。", "Starting term, e.g. Cholera.", True
+            "source.term",
+            "起始术语",
+            "Source term",
+            "先写要描述的名称，例如“不间断电源”。",
+            "Enter the item you are describing, e.g. “Uninterruptible power supply”.",
+            True,
         ),
         Column(
             "relation",
             "关系",
             "Relation",
-            "填写原始关系名，例如 is_a 表示属于。",
-            "Use the original relation, e.g. is_a.",
+            "这两个名称有什么关系？例如“包含”。按实际情况填写。",
+            "How are the two terms related? Use your own wording, e.g. “contains”.",
             True,
         ),
         Column(
             "target.term",
             "目标术语",
             "Target term",
-            "关系的终点，不能与起始术语相同。",
-            "Must differ from the source term.",
+            "写另一个名称，例如“蓄电池组”。连起来读就是“不间断电源包含蓄电池组”。",
+            "Enter the other item, e.g. “Battery pack”. Read the first three cells as a sentence.",
             True,
         ),
         Column(
             "source.term_code",
             "起始术语编码",
             "Source term code",
-            "例如 A00，按文本填写。",
-            "Enter as text, e.g. A00.",
+            "第一个术语已有编码就照填，例如“0012”。没有就留空。",
+            "Enter the first term’s code, e.g. “0012”, if it has one.",
         ),
         Column(
             "target.term_code",
             "目标术语编码",
             "Target term code",
-            "例如 A00-A09，按文本填写。",
-            "Enter as text, e.g. A00-A09.",
+            "第二个术语已有编码就照填，例如“0035”。没有就留空。",
+            "Enter the second term’s code, e.g. “0035”, if it has one.",
         ),
         _GROUP,
     ),
@@ -80,24 +89,24 @@ _COLUMNS = {
             "source.term",
             "标准名称（术语）",
             "Standard term",
-            "填写库中已有的标准名称，例如不间断电源。",
-            "Use an existing standard term.",
+            "填知识库里已有的正式名称，例如“不间断电源”。",
+            "Use the name already in your knowledge base, e.g. “Uninterruptible power supply”.",
             True,
         ),
         Column(
             "target.alias",
             "别名",
             "Alias",
-            "每行一个别名，例如 UPS。导入后按人工确认处理。",
-            "One alias per row. Imported aliases are confirmed manually.",
+            "填它的另一种叫法，例如“UPS”。有多个别名就分行写，每行重复填写标准名称。",
+            "Enter another name, e.g. “UPS”. For each extra alias, repeat the standard term on a new row.",
             True,
         ),
         Column(
             "source.term_code",
             "标准术语编码",
             "Standard term code",
-            "按文本填写，保留前导零。",
-            "Enter as text to keep leading zeros.",
+            "填标准名称的编码，例如“0012”。没有就留空。",
+            "Enter the standard term’s code, e.g. “0012”, if it has one.",
         ),
         _GROUP,
     ),
@@ -165,19 +174,19 @@ def build_workbook(group: str, language: str, items: Iterable[dict]) -> bytes:
     book = Workbook(write_only=True)
     sheet = book.create_sheet(group)
     sheet.freeze_panes = "A3"
-    sheet.row_dimensions[1].height = 60
+    sheet.row_dimensions[1].height = 90
     sheet.row_dimensions[2].height = 24
     instructions, headers = [], []
     for index, column in enumerate(columns, 1):
         dim = sheet.column_dimensions[get_column_letter(index)]
-        dim.width = 32 if column.required else 25
+        dim.width = 36 if column.required else 30
         dim.number_format = "@"
         if language == "zh":
             label, hint, kind = column.zh, column.hint_zh, "必填" if column.required else "选填"
         else:
             label, hint, kind = column.en, column.hint_en, "Required" if column.required else "Optional"
         note = WriteOnlyCell(sheet, value=f"{kind}\n{hint}")
-        note.font = Font(italic=True, color="666666")
+        note.font = Font(size=11, color="444444")
         note.alignment = Alignment(wrap_text=True, vertical="top")
         instructions.append(note)
         header = WriteOnlyCell(sheet, value=label)

@@ -63,6 +63,26 @@ def test_export_reimports_writable_values_only(monkeypatch, language, group):
     assert request.call_args.args[-1]["items"] == [expected]
 
 
+@pytest.mark.parametrize("language", ["zh", "en"])
+def test_template_examples_show_one_business_relation_and_one_alias(language):
+    terms = load_workbook(BytesIO(excel.build_workbook("terminology", language, []))).active
+    aliases = load_workbook(BytesIO(excel.build_workbook("mappings", language, []))).active
+    example = (
+        ("不间断电源", "包含", "蓄电池组")
+        if language == "zh"
+        else ("Uninterruptible power supply", "contains", "Battery pack")
+    )
+    assert all(word in cell.value for word, cell in zip(example, terms[1]))
+    assert example[0] in aliases["A1"].value and "UPS" in aliases["B1"].value
+    assert all("is_a" not in cell.value and "is-a" not in cell.value for cell in terms[1])
+    terms.append(example)
+    out = BytesIO()
+    terms.parent.save(out)
+    assert excel.preview_workbook("terminology", out.getvalue())["items"] == [
+        {"source": {"term": example[0]}, "relation": example[1], "target": {"term": example[2]}}
+    ]
+
+
 def test_blank_template_and_reordered_columns():
     blank = excel.build_workbook("terminology", "zh", [])
     assert load_workbook(BytesIO(blank)).active.max_row == 2
