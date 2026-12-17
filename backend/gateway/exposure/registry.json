@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-775-rows",
+  "revision": "generated-776-rows",
   "routes": [
     {
       "method": "GET",
@@ -1835,6 +1835,17 @@
       "target": "management",
       "source": "backend/management/api/identity/api_key.py",
       "route_id": "route-a8f491acb531cab2",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/attribution/analyze",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/evolution/attribution.py",
+      "route_id": "route-dfcddfcbc2c39a6d",
       "credential_kinds": [
         "session"
       ]

@@ -67,6 +67,7 @@ from management.api.monitoring.monitoring import router as monitoring_router
 from management.api.a2a.a2a_server import router as a2a_server_router
 from management.api.knowledge_base.haotian import router as haotian_router
 from management.api.knowledge_base.ind_aidp import router as ind_aidp_router
+from management.api.evolution.attribution import router as attribution_router
 from management.api.evolution.tasks import router as evolution_router
 from management.api.conversation.online_evolution import router as online_evolution_router
 from management.api.evaluation.evaluation_set import router as evaluation_set_router
@@ -293,6 +294,7 @@ app.include_router(a2a_server_router)
 app.include_router(haotian_router)
 app.include_router(ind_aidp_router)
 app.include_router(evolution_router)
+app.include_router(attribution_router)
 app.include_router(online_evolution_router)
 app.include_router(evaluation_set_router)
 app.include_router(agent_evaluation_router)

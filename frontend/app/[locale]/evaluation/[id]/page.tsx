@@ -2,6 +2,7 @@
 
 "use client";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useDiagnosis } from "@/hooks/evolution/diagnosis";
 import { StartTask } from "@/components/evolution/StartTask";
 import {
   useCandidate,
@@ -11,6 +12,7 @@ import { compareReportCase, reportSeed } from "@/lib/evolution";
 import { useParams, useRouter } from "next/navigation";
 import {
   Alert,
+  Checkbox,
   Card,
   Typography,
   Table,
@@ -143,6 +145,8 @@ export default function EvaluationDetailPage() {
   const [run, setRun] = useState<any>(null);
   const access = useEvolutionAccess();
   const [launch, setLaunch] = useState(false);
+  const diagnosis = useDiagnosis();
+  const [investigate, setInvestigate] = useState<number[]>([]);
   const [priority, setPriority] = useState<
     { agent_evaluation_case_id: number; evaluation_set_case_id: number }[]
   >([]);
@@ -160,6 +164,7 @@ export default function EvaluationDetailPage() {
   const [reportId, setReportId] = useState(run?.agent_evaluation_id);
   if (reportId !== run?.agent_evaluation_id) {
     setReportId(run?.agent_evaluation_id);
+    setInvestigate([]);
     setPriority([]);
     setLaunch(false);
   }
@@ -1943,6 +1948,25 @@ export default function EvaluationDetailPage() {
             </Flex>
           )}
         </Flex>
+        <Flex align="center" gap="small" className="mb-2">
+          <Button
+            onClick={() => {
+              diagnosis.select(
+                investigate.map((agent_evaluation_case_id) => ({
+                  agent_evaluation_id: Number(id),
+                  agent_evaluation_case_id,
+                }))
+              );
+              router.push(`/${params.locale}/evaluation?tab=diagnosis`);
+            }}
+            disabled={!investigate.length}
+          >
+            {t("evolution.diagnosis.inspectCases", {
+              count: investigate.length,
+            })}
+          </Button>
+          <Text type="secondary">{t("evolution.diagnosis.independent")}</Text>
+        </Flex>
         {!!priority.length && (
           <Space>
             <Text>{t("evolution.priority", { count: priority.length })}</Text>
@@ -1976,7 +2000,28 @@ export default function EvaluationDetailPage() {
                 }
               : undefined
           }
-          columns={caseCols}
+          columns={[
+            {
+              title: t("evolution.diagnosis.title"),
+              width: 100,
+              render: (_, row) => (
+                <Checkbox
+                  aria-label={t("evolution.diagnosis.case", {
+                    id: row.agent_evaluation_case_id,
+                  })}
+                  checked={investigate.includes(row.agent_evaluation_case_id)}
+                  onChange={(e) =>
+                    setInvestigate((ids) =>
+                      e.target.checked
+                        ? [...ids, row.agent_evaluation_case_id]
+                        : ids.filter((i) => i !== row.agent_evaluation_case_id)
+                    )
+                  }
+                />
+              ),
+            },
+            ...caseCols,
+          ]}
           dataSource={cases}
           rowKey="agent_evaluation_case_id"
           size="small"

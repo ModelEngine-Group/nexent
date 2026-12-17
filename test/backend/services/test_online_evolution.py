@@ -18,9 +18,9 @@ def _reply(**fields):
         "source": {"conversation_id": 61, "assistant_message_id": 833, "reply_revision": 1, "feedback_revision": 1},
         "question": "Sum payments", "answer": "320", "comment": "Subtotal per currency", "opinion_flag": "N",
         "nodes": [
-            {"name": "read_skill_md", "kind": "tool", "status": "success", "skill_id": 9, "skill_name": "refund",
+            {"name": "read_skill_md", "kind": "tool", "dispatched": True, "status": "success", "skill_id": 9, "skill_name": "refund",
              "span_id": "s1", "trajectory_id": "first", "output": "Total the payments."},
-            {"name": "ledger", "kind": "tool", "status": "success", "span_id": "s2", "trajectory_id": "second",
+            {"name": "ledger", "kind": "tool", "dispatched": True, "status": "success", "span_id": "s2", "trajectory_id": "second",
              "input": {"month": "May"}, "output": "USD 120 and CNY 200"},
         ], "business_status": "completed", "workbench_version": 3,
     }

@@ -1,0 +1,22 @@
+schema_version: '1.0'
+case_id: AGENT-EVOLUTION-D3-006
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_diagnosis_archive
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained temporary OTLP export, shared parser and controlled model. Close files and remove the test directory
+  on exit.
+acceptance_bindings:
+  AC-026:
+  - test_diagnosis_archive
+  AC-027:
+  - test_diagnosis_archive
+  AC-028:
+  - test_diagnosis_archive
+  AC-039:
+  - test_diagnosis_archive

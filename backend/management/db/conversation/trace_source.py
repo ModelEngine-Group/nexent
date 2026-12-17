@@ -132,3 +132,21 @@ def resolve_source(session, source, user_id, tenant_id, roles, *, lock=False) ->
         "executions": [str(s.trajectory_id) for s in segments], "started_at": first.started_at,
         "workbench_config_version": wb_version, "workbench_config": wb_config,
     }
+
+
+def resolve_execution(session, source, tenant_id):
+    """Load exactly the indexed capture, including runs without a reply."""
+    e, c = TrajectoryExecution, ConversationRecord
+    row = session.scalar(select(e).join(c, c.conversation_id == e.conversation_id).join(
+        UserTenant, UserTenant.user_id == c.created_by,
+    ).join(UserAccount, UserAccount.user_id == c.created_by).where(
+        e.trajectory_id == source["trajectory_id"], e.conversation_id == source["conversation_id"],
+        e.delete_flag == "N", e.created_by == c.created_by, c.delete_flag == "N",
+        UserTenant.tenant_id == tenant_id, UserTenant.delete_flag == "N", UserAccount.delete_flag == "N",
+    ))
+    if not row or row.status in {"expired", "not_captured"}:
+        raise _missing()
+    return {
+        "source": source, "tenant_id": tenant_id, "user_id": row.created_by, "agent_id": row.agent_id,
+        "agent_version_no": row.agent_version_no, "executions": [str(row.trajectory_id)],
+    }

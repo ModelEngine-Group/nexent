@@ -35,7 +35,7 @@ def attribution(reply, bindings):
 
 
 def _failures(reply):
-    return [n for n in reply["nodes"] if n["kind"] == "tool" and n["status"] == "error"]
+    return [n for n in reply["nodes"] if n["dispatched"] and n["status"] == "error"]
 
 
 def purpose_for(reply):
@@ -70,7 +70,7 @@ def _bound_skill(reply):
 
 def _tools(reply):
     return [{key: n.get(key) for key in ("name", "status", "skill_name", "input", "output")}
-            for n in reply["nodes"] if n["kind"] == "tool"]
+            for n in reply["nodes"] if n["dispatched"]]
 
 
 def _model(tenant):

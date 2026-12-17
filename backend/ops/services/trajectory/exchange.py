@@ -20,6 +20,7 @@ from infrastructure.trace.trajectory_io import (
     TrajectoryConflict,
     TrajectoryCorrupt,
 )
+from infrastructure.trace.trajectory_nodes import attributes
 from infrastructure.trace.trajectory_reader import (
     JSONReader,
     Text,
@@ -33,7 +34,7 @@ from infrastructure.trace.trajectory_store import (
 from nexent.monitor.agent_core import recorded_core
 
 from .archive import storage_error
-from .nodes import attributes, build_nodes
+from .nodes import build_nodes
 from .primitives import Budget, QueryError
 from .service import TrajectoryService
 

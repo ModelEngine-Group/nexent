@@ -11,6 +11,8 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { vi, expect, it, beforeEach } from "vitest";
+import { Diagnosis } from "@/components/evolution/Diagnosis";
+import { DiagnosisProvider, useDiagnosis } from "@/hooks/evolution/diagnosis";
 import EvolutionPage from "@/app/evolution/page";
 import { TraceActions } from "@/app/observability/components/ReplySelection";
 import { ScopePicker, StartTask } from "@/components/evolution/StartTask";
@@ -47,6 +49,7 @@ vi.mock("@assistant-ui/react", async (importOriginal) => ({
 }));
 
 const api = vi.hoisted(() => ({
+  analyze: vi.fn(),
   tracePreview: vi.fn(),
   traceImport: vi.fn(),
   push: vi.fn(),
@@ -1527,4 +1530,57 @@ it("switches the optimization focus without losing the other evaluator", async (
     primary_evaluator_id: 2,
     required_evaluator_ids: [1],
   });
+});
+
+function Investigation() {
+  const { select } = useDiagnosis();
+  return (
+    <>
+      <button
+        onClick={() =>
+          select([{ agent_evaluation_id: 2, agent_evaluation_case_id: 5 }])
+        }
+      >
+        passed case
+      </button>
+      <Diagnosis />
+    </>
+  );
+}
+
+it("keeps diagnosis separate from task creation and clears private results on identity change", async () => {
+  api.canAccessRoute.mockReturnValue(false);
+  api.analyze.mockResolvedValue({
+    items: [
+      {
+        status: "insufficient_evidence",
+        source: { agent_evaluation_id: 2, agent_evaluation_case_id: 5 },
+        findings: [],
+        missing: ["evaluation_material"],
+      },
+    ],
+    groups: [],
+    counts: { cases: 1, failed: 0, insufficient_evidence: 1 },
+  });
+  function Session() {
+    const [scope, setScope] = useState("owner");
+    return (
+      <DiagnosisProvider scope={scope}>
+        <button onClick={() => setScope("new")}>switch tenant</button>
+        <Investigation />
+      </DiagnosisProvider>
+    );
+  }
+  mount(<Session />);
+  fireEvent.click(screen.getByText("passed case"));
+  expect(api.analyze).not.toHaveBeenCalled();
+  fireEvent.click(button("diagnosis.start"));
+  expect(
+    await screen.findByText("diagnosis.evaluation_material")
+  ).toBeVisible();
+  expect(api.analyze).toHaveBeenCalledTimes(1);
+  expect(api.start).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("switch tenant"));
+  expect(screen.queryByText("diagnosis.evaluation_material")).toBeNull();
+  expect(button("diagnosis.start")).toBeDisabled();
 });

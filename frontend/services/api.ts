@@ -51,6 +51,7 @@ export const API_ENDPOINTS = {
     tenant: `${API_BASE_URL}/tenant_config/resource_denylist`,
   },
   evolution: {
+    analyze: API_BASE_URL + "/attribution/analyze",
     tasks: (params?: object) => {
       const query = new URLSearchParams();
       Object.entries(params || {}).forEach(([key, value]) => {

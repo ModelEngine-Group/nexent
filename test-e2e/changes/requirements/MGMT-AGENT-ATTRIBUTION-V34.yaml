@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: MGMT-AGENT-ATTRIBUTION-V34
+  requirement_id: MGMT-AGENT-ATTRIBUTION-V34
+  change_type: requirement
+  title: 执行证据和只读诊断归因
+  description: TASK-013、14、16 第一阶段。统一两端执行事实，授权调查后按实际版本展示问题。
+  feature_contract_changed: true
+  affected_features:
+    existing:
+    - CHAT-TRAJECTORY
+    modified:
+    - MGMT-AGENT-EVOLUTION
+    added: []
+    retired: []
+  affected_cases:
+    existing:
+    - CHAT-TRAJECTORY-QUERY-D2-001
+    - AGENT-EVOLUTION-D2-002
+    added:
+    - AGENT-EVOLUTION-D2-003
+    - AGENT-EVOLUTION-D3-006
+    - AGENT-EVOLUTION-D4-003
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    reason: 原测试覆盖节点树、工具外层状态和入集，缺少两端比对、单项失败、引用和调用次数。
+    behaviors:
+    - 核对拒绝、恢复、未知总数、目标隔离、授权、模型补查、跨版本统计与临时界面状态。
+    test_selectors:
+    - test/backend/services/test_reply_trace.py
+    - test/backend/api/test_evolution.py
+    - test/backend/services/test_attribution.py
+    - frontend/tests/component/evolutionInteractions.test.tsx
+  notes: 沿用 evaluation 责任域。纯规则由 UT 验证，原有用例不覆盖手动调查。双内核留出集按 TASK-021 验收。

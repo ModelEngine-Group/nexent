@@ -1,0 +1,20 @@
+schema_version: '1.0'
+case_id: AGENT-EVOLUTION-D4-003
+implementations:
+- framework: playwright
+  file: test.spec.ts
+  selector: AGENT-EVOLUTION-D4-003
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: One Playwright context owns mock HTTP responses and browser state. No deployed writes. Release routes and cookies at
+  cleanup.
+acceptance_bindings:
+  AC-031:
+  - AGENT-EVOLUTION-D4-003
+  AC-053:
+  - AGENT-EVOLUTION-D4-003
+  AC-054:
+  - AGENT-EVOLUTION-D4-003

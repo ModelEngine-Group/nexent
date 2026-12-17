@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from contracts.errors.trajectory import QueryError
+from infrastructure.trace.trajectory_nodes import finite_number as finite_number
 
 from .cache import ByteCache
 
@@ -71,20 +72,6 @@ class ReferenceStore:
         if entry["kind"] != kind or any(data.get(key) != value for key, value in bindings.items()):
             raise QueryError("invalid_reference")
         return data
-
-
-def finite_number(value, *, integer=False):
-    if isinstance(value, bool) or value is None:
-        return None
-    try:
-        if integer and isinstance(value, (int, str)) and re.fullmatch(r"[0-9]+", str(value)):
-            return int(value)
-        result = float(value)
-        if not math.isfinite(result) or result < 0 or (integer and not result.is_integer()):
-            return None
-        return int(result) if integer else result
-    except (ValueError, TypeError, OverflowError):
-        return None
 
 
 def percentiles(values):

@@ -4,6 +4,8 @@ import { API_ENDPOINTS, fetchWithErrorHandling } from "@/services/api";
 import { getAuthHeaders } from "@/lib/auth";
 import type {
   CandidateInput,
+  DiagnosisRequest,
+  DiagnosisReport,
   EvolutionCandidate,
   EvolutionTask,
   Preview,
@@ -12,7 +14,11 @@ import type {
   TaskFilters,
   TaskList,
 } from "@/types/evolution";
-import type { EvaluationSetCase, EvaluationSet } from "@/types/agentEvaluation";
+import type {
+  AgentEvaluationCase,
+  EvaluationSetCase,
+  EvaluationSet,
+} from "@/types/agentEvaluation";
 
 const routes = API_ENDPOINTS.evolution;
 async function request<T>(
@@ -36,6 +42,24 @@ async function items<T>(url: string) {
 }
 
 export const evolutionService = {
+  async diagnosisCase(run: number, id: number, signal: AbortSignal) {
+    const url = API_ENDPOINTS.agentEvaluations.cases(run);
+    let offset = 0;
+    while (!signal.aborted) {
+      const { data } = await request<{
+        data: { items: AgentEvaluationCase[]; total: number };
+      }>(url + "?limit=200&offset=" + offset, undefined, signal);
+      const row = data.items.find(
+        (item) => item.agent_evaluation_case_id === id
+      );
+      if (row) return row;
+      offset += data.items.length;
+      if (!data.items.length || offset >= data.total) break;
+    }
+    throw new Error("case_unavailable");
+  },
+  analyze: (params: DiagnosisRequest, signal?: AbortSignal) =>
+    request<DiagnosisReport>(routes.analyze, params, signal),
   tasks: (params: TaskFilters) => request<TaskList>(routes.tasks(params)),
   task: (id: number) => request<EvolutionTask>(routes.task(id)),
   preview: (params: StartValues, signal?: AbortSignal) =>

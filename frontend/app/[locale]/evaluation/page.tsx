@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 import processEvaluator from "@/const/process_evaluator.py?raw";
+import { Diagnosis } from "@/components/evolution/Diagnosis";
 import { StartTask } from "@/components/evolution/StartTask";
 import { useEvolutionAccess, useReviewOrigin } from "@/hooks/evolution/useEvolution";
 import { hasRole } from "@/lib/roles";
@@ -3505,6 +3506,11 @@ export default function EvaluationPage() {
             key: "runs",
             label: t("agentEvaluation.tabRuns"),
             children: <RunsTab />,
+          },
+          {
+            key: "diagnosis",
+            label: t("evolution.diagnosis.title"),
+            children: <Diagnosis />,
           },
           {
             key: "evaluators",

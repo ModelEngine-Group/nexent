@@ -1,0 +1,82 @@
+schema_version: '1.0'
+stage: D3
+module: AGENT-EVOLUTION
+case:
+  case_id: AGENT-EVOLUTION-D3-006
+  feature_id: MGMT-AGENT-EVOLUTION
+  requirement_ids:
+  - MGMT-AGENT-ATTRIBUTION-V34
+  business_rule_ids:
+  - EV-R11
+  - EV-R12
+  title: 同一归档经两端解析并只读补查
+  type: AGENT-IT
+  priority: P0
+  status: active
+  automation: automated
+  source:
+    spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
+    acceptance_criteria:
+    - AC-026
+    - AC-027
+    - AC-028
+    - AC-039
+  execution:
+    profiles:
+    - name: mock
+      required_services:
+      - model-provider
+  objective: 两次真实执行，业务失败关联重试。补查只读同源节点且总计两次模型请求
+  preconditions:
+  - 临时 OTLP 归档包含重复导出、业务失败和重试，受控创作模型
+  test_data:
+    profile: mock
+    fixtures:
+    - 临时 OTLP 归档包含重复导出、业务失败和重试，受控创作模型
+  steps:
+  - order: 1
+    action: 用 Ops 和 Management 读取相同字节，经标准分析请求补查，比较原始引用、计数和恢复
+    expected: 两次真实执行，业务失败关联重试。补查只读同源节点且总计两次模型请求
+  expected_results:
+  - 两次真实执行，业务失败关联重试。补查只读同源节点且总计两次模型请求
+  forbidden_side_effects:
+  - 不得执行工具、泄漏敏感正文或改写归档
+  cleanup:
+  - 释放归档描述符并移除临时目录
+  integration_boundary:
+  - OTLP JSONL → 公共解析 → Ops 与 Management → Trace Agent
+  observations:
+  - 两次真实执行，业务失败关联重试。补查只读同源节点且总计两次模型请求
+  acceptance:
+  - id: AC-026
+    description: 两次真实执行，业务失败关联重试。补查只读同源节点且总计两次模型请求
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  - id: AC-027
+    description: 两次真实执行，业务失败关联重试。补查只读同源节点且总计两次模型请求
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  - id: AC-028
+    description: 两次真实执行，业务失败关联重试。补查只读同源节点且总计两次模型请求
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  - id: AC-039
+    description: 两次真实执行，业务失败关联重试。补查只读同源节点且总计两次模型请求
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1

@@ -1,0 +1,65 @@
+schema_version: '1.0'
+stage: D2
+module: AGENT-EVOLUTION
+case:
+  case_id: AGENT-EVOLUTION-D2-003
+  feature_id: MGMT-AGENT-EVOLUTION
+  requirement_ids:
+  - MGMT-AGENT-ATTRIBUTION-V34
+  business_rule_ids:
+  - EV-R12
+  title: 诊断接口验证来源权限与修订
+  type: API-IT
+  priority: P0
+  status: active
+  automation: automated
+  source:
+    spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
+    acceptance_criteria:
+    - AC-027
+    - AC-053
+  execution:
+    profiles:
+    - name: mock
+      required_services:
+      - model-provider
+  objective: 授权计数成功，越权、修订冲突及跨执行深查分别拒绝，回复和任务数量不变
+  preconditions:
+  - 独立 PostgreSQL 的会话、消息与执行索引，OPS 与无权用户
+  test_data:
+    profile: mock
+    fixtures:
+    - 独立 PostgreSQL 的会话、消息与执行索引，OPS 与无权用户
+  steps:
+  - order: 1
+    action: 提交授权回复、独立执行、错误修订、越权与非法深查请求，比较调用和库记录
+    expected: 授权计数成功，越权、修订冲突及跨执行深查分别拒绝，回复和任务数量不变
+  expected_results:
+  - 授权计数成功，越权、修订冲突及跨执行深查分别拒绝，回复和任务数量不变
+  forbidden_side_effects:
+  - 拒绝时不得调用模型或返回来源内容
+  cleanup:
+  - 销毁私有数据库容器与会话
+  contract:
+    protocol: HTTP JSON
+    request_expectations:
+    - POST /api/attribution/analyze，携带来源和模式
+    response_expectations:
+    - 授权计数成功，越权、修订冲突及跨执行深查分别拒绝，回复和任务数量不变
+  acceptance:
+  - id: AC-027
+    description: 授权计数成功，越权、修订冲突及跨执行深查分别拒绝，回复和任务数量不变
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  - id: AC-053
+    description: 拒绝时不得调用模型或返回来源内容
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1

@@ -28,6 +28,12 @@ feature:
     description: 默认智能选择，从可用业务 Prompt、技能摘要、技能正文、工具说明、模型可见入参说明中自动规划。自定义按六个对象独立选择，两种模式的可调配置均需明确授权。统一评估器选择重点与必过条件，按任务权限进入整版审核并另行发布。Nexent 保留完整诊断，把允许且有证据支持的字段交给 Jiuwen 规划，每次只改一处。control 问题可通过提示词或技能修正，必须硬控制等无可行改法时只保留诊断及原因。
   - rule_id: EV-R10
     description: 仅改目标智能体的指定工具绑定，每次修改工具说明、一个模型可见入参的说明或一个明确开放的已有业务预设。配置默认关闭，须单独勾选。核对模型所见文本或工具实取值及执行结果，按版本发布和恢复。正式版本可查看绑定生效值与来源，并按权限回链实际发布候选。Schema 结构、共享定义与其他绑定不变。
+  - rule_id: EV-R11
+    description: 两端按相同原始节点去重，区分执行器、拒绝、业务失败与恢复。缺失材料不得推断总数。
+  - rule_id: EV-R12
+    description: 仅调查当前授权来源。统计无需模型，语义调查至多集中补读一次，结论仅引用本次真实证据。
+  - rule_id: EV-R14
+    description: 仅用户启动只读分析，跨版本分组并保留单项失败。临时报告独立于历史摘要、评测集与演进任务。
   required_test_stages:
   - D2
   - D3
@@ -36,5 +42,6 @@ feature:
   source:
     requirement_ids:
     - MGMT-AGENT-EVOLUTION-V29
+    - MGMT-AGENT-ATTRIBUTION-V34
     spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
     notes: 新增能力。传统单元测试验证独立规则，跨接口、真实执行、浏览器和隔离边界由 D2 至 D5 分别举证。

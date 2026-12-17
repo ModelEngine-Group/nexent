@@ -326,3 +326,69 @@ export interface EvolutionSource {
   task_id: number;
   candidate_id: number;
 }
+
+export type DiagnosisSource =
+  | Source
+  | { conversation_id: number; trajectory_id: string }
+  | { agent_evaluation_id: number; agent_evaluation_case_id: number };
+export interface DiagnosisRequest {
+  sources: DiagnosisSource[];
+  mode: "auto" | "deep";
+  objective: string;
+}
+export interface StepReference {
+  agent_id?: number | string | null;
+  agent_version_no?: number | null;
+  agent_evaluation_id?: number;
+  agent_evaluation_case_id?: number;
+  conversation_id?: number;
+  trajectory_id?: string;
+  node_id?: string;
+  span_id?: string;
+  trace_id?: string;
+  name?: string;
+  business_status?: string;
+  recovered_by?: string;
+}
+export interface DiagnosisFinding {
+  id: string;
+  phenomenon: string;
+  impact: string;
+  cause: string;
+  alternative: string;
+  expected: string;
+  verification: string;
+  suggestion?: string;
+  owner?: string;
+  missing: string[];
+  evidence: StepReference[];
+  counterevidence: StepReference[];
+}
+export interface DiagnosisReport {
+  method: "trace_agent" | "jiuwen_rsi";
+  counts: Record<string, number>;
+  model_calls?: number;
+  groups: {
+    agent_id?: string | number | null;
+    agent_version_no?: number | null;
+    cause: string;
+    affected: number;
+    failed?: number;
+    insufficient_evidence?: number;
+    finding_ids: string[];
+  }[];
+  items: {
+    source: DiagnosisSource;
+    status: "findings" | "no_findings" | "insufficient_evidence" | "failed";
+    model_calls?: number;
+    statistics?: Record<string, number | null>;
+    findings: DiagnosisFinding[];
+    missing: string[];
+    segments: {
+      trajectory_id: string;
+      agent_id?: string;
+      agent_version_no?: number;
+      complete: boolean;
+    }[];
+  }[];
+}

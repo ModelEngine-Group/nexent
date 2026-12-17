@@ -70,3 +70,63 @@ def test_trace_import_contract():
             TraceImport(cases=[{**case, **change}], evaluation_set_id=23)
     with pytest.raises(ValidationError):
         TraceImport(cases=[case], new_set_name="Monthly", evaluation_set_id=1)
+
+
+def test_shared_execution_facts_before_display_folding():
+    from management.services.conversation import reply_trace
+    from ops.services.trajectory.nodes import build_nodes
+    from test.backend.services.trajectory.test_argument_rejections import model, rejection
+    from test.backend.services.trajectory.test_nodes import request, span
+
+    root = span("root", **{"nexent.trajectory.root": True})
+    wrapper = span("python_interpreter", "root", "TOOL")
+    first = span("a", "python_interpreter", "TOOL", **{
+        "tool.name": "lookup", "input.value": '{"query":"q"}', "output.value": "denied",
+        "nexent.model.request_id": "r2", "nexent.tool.local_call_id": "a", "nexent.tool.result.is_error": True,
+    })
+    second = span("b", "root", "TOOL", **{
+        "tool.name": "lookup", "input.value": '{"query":"q","limit":3}', "output.value": "ok",
+        "nexent.model.request_id": "r2", "nexent.tool.local_call_id": "b",
+    })
+    data = request(root, model("m", "r1"), rejection("bad", "r1"), wrapper, first, first, second)
+    for item in data[0]["resourceSpans"][0]["scopeSpans"][0]["spans"]:
+        item["attributes"].append({"key": "nexent.trajectory_id", "value": {"stringValue": "t"}})
+    display, _, _ = build_nodes(data, conversation_id="1")
+    assert display[0]["business_tool_call_count"] == 2
+    assert display[-2]["status"] == "completed"
+    assert display[-2]["_facts"]["business_status"] == "failed"
+    nodes, complete = reply_trace.project_execution(data, "t", complete=True)
+    assert complete
+    assert [n["node_id"] for n in nodes if n["dispatched"]] == ["a", "b"]
+    assert [n["node_id"] for n in nodes if n["rejection"]] == ["bad"]
+    assert [n["recovered_by"] for n in nodes if n.get("recovered_by")] == ["b", "b"]
+    assert nodes[-1]["parameters_changed"] and nodes[-1]["call_id"] == "b"
+    assert nodes[-2]["status"] == "error"
+    from infrastructure.trace.trajectory_nodes import parse_nodes
+
+    original, *_ = parse_nodes(data, conversation_id="1")
+    assert len(original) == len(nodes)
+    for node in original.values():
+        projected = next(n for n in nodes if n["node_id"] == node["id"])
+        assert node["_facts"].items() <= projected.items()
+    assert not reply_trace.project_execution(data, "t", complete=False)[1]
+
+
+@pytest.mark.parametrize("next_input", [
+    '{"query":"other"}', '{"query":"q","page":2}', '{"kwargs":{"query":"other"}}',
+    '{"kwargs":{"query":"q","batch_id":2}}',
+])
+def test_different_target_or_page_does_not_recover_failure(next_input):
+    from infrastructure.trace.trajectory_nodes import parse_nodes
+    from test.backend.services.trajectory.test_nodes import request, span
+
+    data = request(
+        span("root", **{"nexent.trajectory.root": True}),
+        span("a", "root", "TOOL", **{"tool.name": "lookup", "input.value": '{"kwargs":{"query":"q"}}',
+                                     "nexent.tool.result.is_error": True, "output.value": "same",
+                                     "output.truncated": True}),
+        span("b", "root", "TOOL", **{"tool.name": "lookup", "input.value": next_input, "output.value": "same"}),
+    )
+    nodes, *_ = parse_nodes(data, conversation_id="1")
+    assert "recovered_by" not in nodes["a"]["_facts"]
+    assert nodes["b"]["_facts"]["result_changed"] is None

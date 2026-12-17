@@ -1,0 +1,84 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import {
+  createContext,
+  useContext,
+  useState,
+  useRef,
+  useEffect,
+  type ReactNode,
+} from "react";
+import type { DiagnosisSource, DiagnosisReport } from "@/types/evolution";
+import { evolutionService } from "@/services/evolutionService";
+
+function initial(scope: string) {
+  return {
+    scope,
+    sources: [] as DiagnosisSource[],
+    objective: "",
+    deep: false,
+    selected: [] as string[],
+    report: null as DiagnosisReport | null,
+    loading: false,
+    error: false,
+  };
+}
+
+function useInvestigation(scope: string) {
+  const [state, set] = useState(() => initial(scope));
+  const pending = useRef<AbortController | null>(null);
+  if (state.scope !== scope) set(initial(scope));
+  useEffect(() => () => pending.current?.abort(), [scope]);
+  function select(sources: DiagnosisSource[]) {
+    pending.current?.abort();
+    set({ ...initial(scope), sources });
+  }
+  function edit(patch: Partial<typeof state>) {
+    set((previous) =>
+      previous.scope === scope ? { ...previous, ...patch } : previous
+    );
+  }
+  async function start() {
+    pending.current?.abort();
+    const request = new AbortController();
+    pending.current = request;
+    edit({ loading: true, error: false, report: null, selected: [] });
+    try {
+      const report = await evolutionService.analyze(
+        {
+          sources: state.sources,
+          objective: state.objective,
+          mode: state.deep ? "deep" : "auto",
+        },
+        request.signal
+      );
+      if (!request.signal.aborted) edit({ report, loading: false });
+    } catch {
+      if (!request.signal.aborted) edit({ error: true, loading: false });
+    }
+  }
+  return { ...state, select, edit, start };
+}
+
+const Investigation = createContext<ReturnType<typeof useInvestigation> | null>(
+  null
+);
+
+export function DiagnosisProvider({
+  scope,
+  children,
+}: {
+  scope: string;
+  children: ReactNode;
+}) {
+  const value = useInvestigation(scope);
+  return (
+    <Investigation.Provider value={value}>{children}</Investigation.Provider>
+  );
+}
+
+export function useDiagnosis() {
+  const value = useContext(Investigation);
+  if (!value) throw new Error("DiagnosisProvider is required");
+  return value;
+}

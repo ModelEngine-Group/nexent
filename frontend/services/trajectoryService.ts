@@ -186,7 +186,8 @@ export const trajectoryService = {
       signal
     ),
   snapshot: (
-    row: TrajectoryRecord,
+    row: Pick<TrajectoryRecord, "conversation_id" | "trajectory_id"> &
+      Partial<Pick<TrajectoryRecord, "tenant_id" | "user_id">>,
     params: { snapshot_id?: string; cursor?: string; node_id?: string },
     signal?: AbortSignal
   ) =>

@@ -1,0 +1,85 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from jiuwen_context_runtime import context_database
+from sqlalchemy import select
+
+from backend.http.server.exception_handlers import register_exception_handlers
+from contracts.constants import environment
+from infrastructure.rdb.account_record import UserAccount, UserTenant
+from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
+from infrastructure.rdb.trajectory.models import TrajectoryExecution
+from management.api.evolution import attribution, tasks
+from management.db.evolution.models import EvolutionTask
+from management.services.conversation import reply_trace
+from management.services.evolution import trace_agent
+
+pytestmark = [pytest.mark.case_id("AGENT-EVOLUTION-D2-003"), pytest.mark.stage("D2")]
+
+
+def test_diagnosis_access(monkeypatch):
+    tenant = "spike-tenant"
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(attribution.router, prefix="/api")
+    monkeypatch.setattr(environment, "TRAJECTORY_READ_ENABLED", True)
+    monkeypatch.setattr(tasks, "get_current_user_info", lambda name, req: (name, tenant, "en"))
+    reads = []
+    calls = []
+
+    def archive(record, *, include_nodes):
+        assert include_nodes
+        reads.append(record["executions"])
+        record["segments"] = [dict(complete=True, trajectory_id=t) for t in record["executions"]]
+        return [dict(root=True, kind="agent", name="root", dispatched=False, executor=False, rejection=None,
+                     duration_ms=13, input="private question", output="private answer", business_status="completed")]
+
+    monkeypatch.setattr(reply_trace, "read_segments", archive)
+    monkeypatch.setattr(trace_agent, "_ask", lambda *args: calls.append(args))
+    with context_database(monkeypatch) as engine, TestClient(app) as client:
+        EvolutionTask.__table__.create(engine)
+        run, tid = uuid4().hex, str(uuid4())
+        with get_db_session() as session:
+            session.add(UserAccount(user_id="owner", user_email="owner@example.test", user_roles=["USER"]))
+            session.add(UserAccount(user_id="ops", user_email="ops@example.test", user_roles=["OPS"]))
+            session.add(UserTenant(user_id="ops", tenant_id=tenant))
+            session.add(ConversationRecord(conversation_id=61, created_by="owner", agent_id=42))
+            session.add(ConversationMessage(message_id=1, conversation_id=61, message_role="user",
+                                            message_content="private question", message_index=1, created_by="owner"))
+            session.add(ConversationMessage(message_id=2, conversation_id=61, message_role="assistant",
+                                            message_content="private answer", source_user_message_id=1,
+                                            source_run_id=run, message_index=2, created_by="owner"))
+            session.add(TrajectoryExecution(trajectory_id=tid, conversation_id=61, source_run_id=run, turn_no=1,
+                                            status="success", agent_id=42, agent_version_no=1, created_by="owner"))
+
+        def post(*sources, who="ops", mode="auto"):
+            return client.post("/api/attribution/analyze", headers={"Authorization": who}, json={
+                "sources": list(sources), "objective": "Count tool calls", "mode": mode,
+            })
+
+        reply = dict(conversation_id=61, assistant_message_id=2, reply_revision=1, feedback_revision=0)
+        execution = dict(conversation_id=61, trajectory_id=tid)
+        assert post(reply, who="owner").status_code == 403
+        assert post(execution, who="owner").status_code == 403
+        assert post(dict(reply, feedback_revision=3)).status_code == 409
+        assert post(dict(execution, conversation_id=62)).status_code == 404
+        assert post(reply, execution, mode="deep").status_code == 422
+        assert not reads
+        answer = post(reply, execution)
+        assert answer.status_code == 200, answer.text
+        assert "private" not in answer.text
+        assert [i["statistics"]["duration_ms"] for i in answer.json()["items"]] == [13, 13]
+        assert reads == [[tid], [tid]] and not calls
+        assert answer.json()["model_calls"] == 0
+        mixed = post(execution, dict(execution, conversation_id=62)).json()
+        assert mixed["counts"]["failed"] == 1 and mixed["items"][0]["statistics"]["duration_ms"] == 13
+        assert "private" not in str(mixed) and not calls
+        with get_db_session() as session:
+            assert session.scalar(select(EvolutionTask)) is None
+            assert session.get(ConversationMessage, 2).message_content == "private answer"
+            assert session.query(ConversationMessage).count() == 2

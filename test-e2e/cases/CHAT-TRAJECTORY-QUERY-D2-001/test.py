@@ -1313,6 +1313,9 @@ def test_trj_query_pg_list_reads_each_page_without_opening_archives(harness, mon
     catalog.facets.return_value = [{"id": "m", "name": "model", "tenant_id": "t1"}]
     harness.service.execution_catalog = catalog
 
+    # These private archives have no chat message rows in the controlled catalog.
+    monkeypatch.setattr("ops.db.trajectory.replies.execution_sources", lambda *_: {})
+
     def forbidden(*args, **kwargs):
         raise AssertionError("List attempted a filesystem read")
 
@@ -1390,7 +1393,7 @@ def test_trj_query_pg_list_reads_each_page_without_opening_archives(harness, mon
     assert snapshot(harness)["nodes"]
 
 
-def test_trj_query_pg_detail_opens_current_manifest_and_keeps_its_own_snapshot(harness):
+def test_trj_query_pg_detail_opens_current_manifest_and_keeps_its_own_snapshot(harness, monkeypatch):
     from unittest.mock import Mock
 
     from ops.db.trajectory.queries import ExecutionCatalog
@@ -1401,6 +1404,9 @@ def test_trj_query_pg_detail_opens_current_manifest_and_keeps_its_own_snapshot(h
     catalog = Mock()
     catalog.statistics.return_value = {}
     harness.service.execution_catalog = catalog
+
+    # These private archives have no chat message rows in the controlled catalog.
+    monkeypatch.setattr("ops.db.trajectory.replies.execution_sources", lambda *_: {})
 
     def list_summary(run_id, status):
         return ExecutionCatalog._dto(

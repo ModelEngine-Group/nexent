@@ -9,6 +9,7 @@ import antdZhCn from "antd/locale/zh_CN";
 import "dayjs/locale/zh-cn";
 import { useTranslation } from "react-i18next";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { DiagnosisProvider } from "@/hooks/evolution/diagnosis";
 import { queryClient } from "@/lib/queryClient";
 import { NotFoundRouteContext } from "@/lib/notFoundRoute";
 
@@ -62,7 +63,13 @@ function AppReadyWrapper({ children }: { children?: ReactNode }) {
 
   // Only show FullScreenLoading during initial load, not during user operations
   if (isNotFound || isAppReady || isUserOperating) {
-    return <>{children}</>;
+    return (
+      <DiagnosisProvider
+        scope={JSON.stringify([authz.user?.tenantId, authz.user?.id])}
+      >
+        {children}
+      </DiagnosisProvider>
+    );
   }
 
   return <FullScreenLoading />;

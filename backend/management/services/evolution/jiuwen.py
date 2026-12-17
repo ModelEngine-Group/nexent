@@ -635,7 +635,7 @@ async def optimize(
     return (*result, action.get("rationale") or action["description"], "member_optimizer")
 
 
-async def diagnose(root, snapshot, batch, changes, model_ref):
+async def diagnose(root, snapshot, batch, changes, model_ref, *, analysis_only=False):
     from openjiuwen.rsi.harness_rsi.config.config import EvaluationResultAnalyzerConfig
     from openjiuwen.rsi.harness_rsi.schema import EvaluationResultAnalysisInvocation
     from openjiuwen.rsi.harness_rsi.evaluation_result_analyzer.analyzer import EvaluationResultAnalyzer
@@ -662,6 +662,8 @@ async def diagnose(root, snapshot, batch, changes, model_ref):
     data = load_analysis_ref(analysis)
     data.require_usable()
     issues = resolve_team_issues(data)
+    if analysis_only:
+        return issues
     if not issues:
         return invocation, analysis, data.issues, None, []
     path = compile_optimization_hypotheses(

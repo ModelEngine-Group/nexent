@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: AGENT-EVOLUTION-D2-003
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_diagnosis_access
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Disposable PostgreSQL and FastAPI app. Uses context_database for accounts and an execution index. Controlled archive
+  boundary. The context removes its container on exit.
+acceptance_bindings:
+  AC-027:
+  - test_diagnosis_access
+  AC-053:
+  - test_diagnosis_access
