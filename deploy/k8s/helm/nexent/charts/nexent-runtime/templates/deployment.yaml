@@ -183,8 +183,7 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 10
           readinessProbe:
-            httpGet:
-              path: /health/ready
+            tcpSocket:
               port: 5014
             initialDelaySeconds: 5
             periodSeconds: 5

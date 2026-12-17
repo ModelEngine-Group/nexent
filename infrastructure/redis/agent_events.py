@@ -1,8 +1,10 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Run-scoped output retention for the AgentOS compatibility producer."""
 
+import asyncio
 import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import redis
@@ -15,6 +17,8 @@ from contracts.constants.environment import (
 from infrastructure.redis.run_state import runtime_state_service
 
 START = "0-1"
+JOURNAL_BATCH_SIZE = 32
+JOURNAL_BATCH_BYTES = 256 * 1024
 
 # Avoid repeated package metadata reads on the event loop when new sockets are opened.
 _JOURNAL_DRIVER_OPTIONS = {"driver_info": redis.DriverInfo()} if hasattr(redis, "DriverInfo") else {}
@@ -167,9 +171,12 @@ class JournalScope:
             fields["retention"] = "projection"
         return fields
 
-    def queue_append(self, pipe, redis_id, fields, ttl):
+    def queue_event(self, pipe, redis_id, fields, *, require_existing=False):
         maxlen = None if self.retain_for_projection else max(1, RUNTIME_STREAM_MAX_LEN)
-        pipe.xadd(self.key, fields, id=redis_id, maxlen=maxlen, approximate=False)
+        pipe.xadd(self.key, fields, id=redis_id, maxlen=maxlen, approximate=False, nomkstream=require_existing)
+
+    def queue_append(self, pipe, redis_id, fields, ttl):
+        self.queue_event(pipe, redis_id, fields)
         pipe.expire(self.key, max(1, ttl))
 
     def queue_replay(self, pipe, after_id):
@@ -243,7 +250,65 @@ class AsyncRunJournal(JournalScope):
         await self._append(START, self.start_fields(), RUNTIME_STREAM_TTL_SECONDS)
 
     async def append(self, index: int, chunk: str):
-        await self._append(f"{index}-0", {"kind": "chunk", "data": chunk}, RUNTIME_STREAM_TTL_SECONDS)
+        await self.append_batch(index, [chunk])
+
+    async def append_batch(self, first_index: int, chunks: Sequence[str]) -> None:
+        """Commit ready frames in order without waiting for another observer message."""
+        if isinstance(chunks, (str, bytes)):
+            raise TypeError("Expected a sequence of frames")
+        if first_index < 1:
+            raise ValueError("Journal event indices start at one")
+        start = size = 0
+        for offset, chunk in enumerate(chunks):
+            length = len(chunk.encode("utf-8"))
+            if offset > start and (offset - start >= JOURNAL_BATCH_SIZE or size + length > JOURNAL_BATCH_BYTES):
+                await self._commit_batch(first_index + start, chunks[start:offset])
+                start, size = offset, 0
+            size += length
+        if start < len(chunks):
+            await self._commit_batch(first_index + start, chunks[start:])
+
+    async def _commit_batch(self, first_index: int, chunks: Sequence[str]) -> None:
+        # A stopped producer must not publish its terminal ahead of an in-flight EXEC.
+        commit = asyncio.create_task(self._execute_batch(first_index, chunks))
+        cancelled = False
+        while not commit.done():
+            try:
+                await asyncio.shield(commit)
+            except asyncio.CancelledError:
+                cancelled = True
+        commit.result()
+        if cancelled:
+            raise asyncio.CancelledError
+
+    async def _execute_batch(self, first_index: int, chunks: Sequence[str]) -> None:
+        commands = journal_follower.commands
+        key = self.key
+        try:
+            async with commands.pipeline(transaction=True) as pipe:
+                if len(chunks) > 1:
+                    # MULTI does not roll back later XADDs if the first ID collides
+                    # with a terminal written by recovery. Fence the whole batch.
+                    await pipe.watch(key)
+                    tail = await pipe.xrevrange(key, count=1)
+                    previous = START if first_index == 1 else f"{first_index - 1}-0"
+                    if not tail or tail[0][0] != previous or tail[0][1]["kind"] == "terminal":
+                        raise redis.ResponseError("Unexpected journal tail before batch")
+                    pipe.multi()
+                for index, chunk in enumerate(chunks, first_index):
+                    self.queue_event(pipe, f"{index}-0", {"kind": "chunk", "data": chunk}, require_existing=True)
+                pipe.expire(key, max(1, RUNTIME_STREAM_TTL_SECONDS))
+                results = await pipe.execute()
+                if not all(results):
+                    raise redis.ResponseError("Journal expired before append")
+        except (redis.ConnectionError, redis.TimeoutError, redis.WatchError, redis.ResponseError):
+            # EXEC may have succeeded before the connection dropped. Never resend
+            # an uncertain suffix or accept a conflicting terminal as a chunk.
+            tail = await commands.xrevrange(key, count=len(chunks))
+            expected = [(f"{i}-0", {"kind": "chunk", "data": data})
+                        for i, data in enumerate(chunks, first_index)]
+            if tail[::-1] != expected:
+                raise
 
     async def repair_terminal(self, status: str, *, error_code: str = ""):
         await journal_follower.commands.eval(*self.repair_command(status, error_code))

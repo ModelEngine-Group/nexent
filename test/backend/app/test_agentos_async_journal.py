@@ -129,3 +129,159 @@ async def test_journal_connections_share_driver_metadata_without_version_lookups
         assert all(connection.driver_info is info for connection in connections)
     finally:
         await clients.close()
+
+
+@pytest.mark.parametrize("size,expected", [(0, []), (1, [1]), (31, [31]), (32, [32]), (33, [32, 1])])
+async def test_batch_preserves_individual_cursors_and_one_expiry_per_commit(clients, mocker, size, expected):
+    commands, _, _ = clients
+    writer = agent_events.AsyncRunJournal("tenant", "user", 7, "b" * 32, retain_for_projection=True)
+    await writer.start()
+    batches = []
+    pipeline = commands.pipeline
+
+    def record_pipeline(*args, **kwargs):
+        pipe = pipeline(*args, **kwargs)
+        execute = pipe.execute
+
+        async def record(*args, **kwargs):
+            assert pipe.is_transaction
+            names = [args[0] for args, _ in pipe.command_stack]
+            assert names == ["XADD"] * (len(names) - 1) + ["EXPIRE"]
+            batches.append(len(names) - 1)
+            return await execute(*args, **kwargs)
+
+        mocker.patch.object(pipe, "execute", record)
+        return pipe
+
+    chunks = [f"片段 {i}" for i in range(size)]
+    mocker.patch.object(commands, "pipeline", side_effect=record_pipeline)
+    await writer.append_batch(1, chunks)
+    assert batches == expected
+    assert await commands.xrange(writer.key, min="1-0") == [
+        (f"{i}-0", {"kind": "chunk", "data": chunk}) for i, chunk in enumerate(chunks, 1)
+    ]
+
+
+async def test_batch_splits_by_utf8_size_and_keeps_oversized_frames_intact(clients, mocker):
+    writer = agent_events.AsyncRunJournal("tenant", "user", 7, "b" * 32, retain_for_projection=True)
+    await writer.start()
+    commit = mocker.patch.object(agent_events.AsyncRunJournal, "_commit_batch", wraps=writer._commit_batch)
+    limit = 256 * 1024
+    full = "中" * (limit // 3)
+    oversized = "x" * (limit + 1)
+    frames = [full, "a", "b", oversized, "c"]
+    await writer.append_batch(1, frames)
+    assert [call.args for call in commit.await_args_list] == [
+        (1, [full, "a"]), (3, ["b"]), (4, [oversized]), (5, ["c"]),
+    ]
+    await writer.repair_terminal("completed")
+    _, replayed, tail = await writer.replay("2-0")
+    assert [v["data"] for _, v in replayed[:-1]] == frames[2:]
+    assert tail == [("6-0", {"kind": "terminal", "status": "completed"})]
+
+
+@pytest.mark.parametrize("retain", [True, False])
+async def test_batch_retention_and_cursor_replay_across_boundaries(clients, mocker, retain):
+    commands, _, _ = clients
+    mocker.patch.object(agent_events, "RUNTIME_STREAM_MAX_LEN", 4)
+    writer = agent_events.AsyncRunJournal("tenant", "user", 7, "c" * 32, retain_for_projection=retain)
+    await writer.start()
+    with pytest.raises(ValueError, match="indices"):
+        await writer.append_batch(0, ["bad"])
+    await writer.append_batch(1, [str(i) for i in range(33)])
+    assert await commands.xlen(writer.key) == (34 if retain else 4)
+    anchor, replayed, _ = await writer.replay("31-0")
+    assert anchor[0][0] == "31-0"
+    assert [v["data"] for _, v in replayed] == ["31", "32"]
+    await writer.repair_terminal("completed")
+    await writer.repair_terminal("failed")
+    assert await writer.run_state() == ("34-0", "completed", False)
+
+
+@pytest.mark.parametrize("committed", [False, True])
+async def test_uncertain_batch_checks_exact_contents_without_resending(clients, mocker, committed):
+    commands, _, _ = clients
+    writer = agent_events.AsyncRunJournal("tenant", "user", 7, "d" * 32, retain_for_projection=True)
+    await writer.start()
+    pipeline = type(commands.pipeline())
+    execute = pipeline.execute
+
+    async def lost_ack(pipe):
+        if committed:
+            await execute(pipe)
+        raise redis.TimeoutError("reply lost")
+
+    attempt = mocker.patch.object(pipeline, "execute", autospec=True, side_effect=lost_ack)
+    if committed:
+        await writer.append_batch(1, ["first", "second"])
+    else:
+        with pytest.raises(redis.TimeoutError):
+            await writer.append_batch(1, ["first", "second"])
+    assert attempt.await_count == 1
+    assert await commands.xlen(writer.key) == (3 if committed else 1)
+
+
+async def test_cancel_waits_for_inflight_commit_before_terminal_and_skips_next_batch(clients, mocker):
+    commands, _, _ = clients
+    writer = agent_events.AsyncRunJournal("tenant", "user", 7, "e" * 32, retain_for_projection=True)
+    await writer.start()
+    entered, release = asyncio.Event(), asyncio.Event()
+    pipeline = type(commands.pipeline())
+    execute = pipeline.execute
+
+    async def delay(pipe):
+        entered.set()
+        await release.wait()
+        return await execute(pipe)
+
+    mocker.patch.object(pipeline, "execute", autospec=True, side_effect=delay)
+    task = asyncio.create_task(writer.append_batch(1, ["event"] * 33))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        for _ in range(2):
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=2)
+    await writer.repair_terminal("stopped")
+    assert await writer.run_state() == ("33-0", "stopped", False)
+
+
+async def test_batch_does_not_append_past_a_recovered_terminal(clients, mocker):
+    commands, _, _ = clients
+    writer = agent_events.AsyncRunJournal("tenant", "user", 7, "f" * 32, retain_for_projection=True)
+    await writer.start()
+    pipeline = type(commands.pipeline())
+    execute = pipeline.execute
+
+    async def finish_concurrently(pipe):
+        await writer.repair_terminal("stopped")
+        return await execute(pipe)
+
+    mocker.patch.object(pipeline, "execute", autospec=True, side_effect=finish_concurrently)
+    with pytest.raises(redis.WatchError):
+        await writer.append_batch(1, ["late", "must not follow the terminal"])
+    assert await writer.run_state() == ("1-0", "stopped", False)
+    assert await commands.xlen(writer.key) == 2
+
+
+async def test_batch_rejects_conflicting_prefix_and_expired_journal(clients):
+    commands, _, _ = clients
+    writer = agent_events.AsyncRunJournal("tenant", "user", 7, "f" * 32, retain_for_projection=True)
+    await writer.start()
+    await writer.append(1, "committed")
+    with pytest.raises(redis.ResponseError):
+        await writer.append_batch(1, ["conflict", "suffix"])
+    assert await commands.xlen(writer.key) == 2
+    await commands.delete(writer.key)
+    with pytest.raises(redis.ResponseError):
+        await writer.append_batch(2, ["a", "b"])
+    assert not await commands.exists(writer.key)
+    with pytest.raises(redis.ResponseError):
+        await writer.append(3, "orphan")
+    assert not await commands.exists(writer.key)
+    with pytest.raises(TypeError, match="sequence"):
+        await writer.append_batch(1, "not a list")

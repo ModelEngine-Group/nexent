@@ -26,7 +26,7 @@ from infrastructure.rdb.agent_execution import (
     untrack_execution,
 )
 from infrastructure.rdb.conversation_state import load_execution_result_record
-from infrastructure.redis.agent_events import AsyncRunJournal
+from infrastructure.redis.agent_events import JOURNAL_BATCH_SIZE, AsyncRunJournal
 from infrastructure.redis.run_state import runtime_state_service
 from nexent.core.concurrency import ManagedTaskSpec, ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
 from nexent.core.agents.context.execution_history import ExecutionHistory
@@ -97,7 +97,8 @@ async def _snapshot_chunks(info, slot=None):
     options = {} if slot is None or slot.execution is None else {
         "execution": slot.execution, "deferred_run": slot.deferred,
     }
-    async with aclosing(agent_run(info, thread_manager=runtime_thread_manager, **options)) as chunks:
+    stream = agent_run(info, thread_manager=runtime_thread_manager, batch_size=JOURNAL_BATCH_SIZE, **options)
+    async with aclosing(stream) as chunks:
         async for chunk in chunks:
             yield chunk
 
@@ -162,9 +163,82 @@ def _execution_record(history, event):
     return (key, record) if record is not None and record.reference is None else (None, None)
 
 
-async def _append_event(journal, sequence, kind, payload):
+def _event_frame(kind, payload):
+    # Re-encode JSON to keep each payload within one SSE data line.
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    await journal.append(sequence, f"event: {kind}\ndata: {data}\n\n")
+    return f"event: {kind}\ndata: {data}\n\n"
+
+
+class _RunEventWriter:
+    """Keep cursor allocation and dependent execution facts behind the same commit boundary."""
+
+    def __init__(self, journal, run_id):
+        self.journal = journal
+        self.run_id = run_id
+        self.index = 0
+        self.facts = {}
+        self.write_failed = False
+
+    async def write(self, frames):
+        if not frames:
+            return
+        self.write_failed = True
+        if len(frames) == 1:
+            await self.journal.append(self.index + 1, frames[0])
+        else:
+            await self.journal.append_batch(self.index + 1, frames)
+        self.index += len(frames)
+        self.write_failed = False
+
+    async def append(self, kind, payload):
+        await self.write([_event_frame(kind, payload)])
+
+    async def write_snapshot(self, chunks, history):
+        frames = []
+        for chunk in chunks:
+            try:
+                event = json.loads(chunk)
+                if not isinstance(event, dict):
+                    raise ValueError("Expected a prepared observer event")
+                if event.get("type") == "skill_artifact":
+                    raise ValueError("Prepared runs cannot journal local skill artifact paths")
+            except (ValueError, TypeError):
+                # Preserve the valid prefix just as the individual writer did.
+                await self.write(frames)
+                raise
+            if event.get("type") != "execution_result":
+                frames.append(_event_frame("agentos_observer", event))
+                continue
+
+            await self.write(frames)
+            frames = []
+            key, record = _execution_record(history, event)
+            if record is None:
+                continue
+            fact = record.payload()
+            for field in ("invocation_id", "tool_call_id", "step_id"):
+                if isinstance(event.get(field), str):
+                    fact[field] = event[field]
+            await self.append("agentos_execution_fact", fact)
+            history.bind_run(key, self.run_id, self.index)
+            self.facts[self.index] = (record, fact.get("summary"), fact.get("model_view"))
+        await self.write(frames)
+
+    async def finish(self, metrics):
+        # An unconfirmed write may have committed only a prefix. Terminal repair
+        # uses the actual Redis tail, so do not append metrics at a guessed ID.
+        if self.write_failed:
+            return
+        if metrics is not None:
+            await self.append("agentos_observer", {"type": "turn_metrics_pending", "content": metrics.finish()})
+        for fact_index, (record, original_summary, original_view) in self.facts.items():
+            update = {}
+            if record.summary and record.summary != original_summary:
+                update["summary"] = record.summary
+            if record.model_view is not None and record.model_view != original_view:
+                update["model_view"] = record.model_view
+            if update:
+                await self.append("agentos_execution_summary", {"fact_sequence": fact_index, **update})
 
 
 async def _run_snapshot(payload, actor, identity, journal, slot=None):
@@ -181,8 +255,7 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
         raise
 
     status = "failed"
-    facts = {}
-    index = 0
+    writer = _RunEventWriter(journal, identity.run_id)
     try:
         versions = {
             "agent_id": payload.resource.agent_id,
@@ -219,8 +292,7 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
         info.observer.execution_history = history
         if (checkpoint is not None and payload.historical_context.display_previous_summary is True
                 and not payload.automation_proposal_only):
-            index += 1
-            await _append_event(journal, index, "agentos_observer", {
+            await writer.append("agentos_observer", {
                 "type": "history_summary",
                 "content": json.dumps({
                     "status": "accepted", "summary": checkpoint.summary,
@@ -235,26 +307,8 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
                 if payload.automation_proposal_only else _snapshot_chunks(info, slot)
             )
             async with aclosing(stream) as chunks:
-                async for chunk in chunks:
-                    # Re-encode JSON to keep each payload within one SSE data line.
-                    observer_event = json.loads(chunk)
-                    if observer_event.get("type") == "skill_artifact":
-                        raise ValueError("Prepared runs cannot journal local skill artifact paths")
-                    if observer_event.get("type") == "execution_result":
-                        key, record = _execution_record(history, observer_event)
-                        if record is None:
-                            continue
-                        index += 1
-                        fact = record.payload()
-                        for field in ("invocation_id", "tool_call_id", "step_id"):
-                            if isinstance(observer_event.get(field), str):
-                                fact[field] = observer_event[field]
-                        await _append_event(journal, index, "agentos_execution_fact", fact)
-                        history.bind_run(key, identity.run_id, index)
-                        facts[index] = (record, fact.get("summary"), fact.get("model_view"))
-                        continue
-                    index += 1
-                    await _append_event(journal, index, "agentos_observer", observer_event)
+                async for snapshot in chunks:
+                    await writer.write_snapshot([snapshot] if isinstance(snapshot, str) else snapshot, history)
         status = info.attempt_outcome or "completed"
         return status
     except asyncio.CancelledError:
@@ -262,22 +316,7 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
         raise
     finally:
         try:
-            if metrics is not None:
-                index += 1
-                await _append_event(journal, index, "agentos_observer", {
-                    "type": "turn_metrics_pending", "content": metrics.finish(),
-                })
-            for fact_index, (record, original_summary, original_view) in facts.items():
-                update = {}
-                if record.summary and record.summary != original_summary:
-                    update["summary"] = record.summary
-                if record.model_view is not None and record.model_view != original_view:
-                    update["model_view"] = record.model_view
-                if update:
-                    index += 1
-                    await _append_event(journal, index, "agentos_execution_summary", {
-                        "fact_sequence": fact_index, **update,
-                    })
+            await writer.finish(metrics)
         finally:
             if slot is None:
                 release_prepared_run(info, identity.conversation_id, identity.user_id, status)

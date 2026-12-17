@@ -60,6 +60,7 @@ def create_gateway_app(*, settings=None, transport=None, upstreams=None, authent
             async with httpx.AsyncClient(
                 transport=transport, trust_env=False, follow_redirects=False,
                 cookies=CookieJar(policy=_NoCookies()),
+                limits=httpx.Limits(max_connections=200, max_keepalive_connections=20),
                 timeout=httpx.Timeout(connect=10, read=None, write=30, pool=10),
             ) as client:
                 app.state.client = client
