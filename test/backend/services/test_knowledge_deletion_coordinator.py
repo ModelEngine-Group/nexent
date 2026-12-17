@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 import sqlalchemy as sa
-from contracts.agentos_knowledge import KnowledgeJobState
+from agentos.knowledge import KnowledgeJobState
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from management.services.knowledge_base.deletion.coordinator import DeletionCoordinator, DeletionReconciliationRequired
 from nexent.core.concurrency import (
@@ -292,7 +292,7 @@ async def test_default_source_path_finishes_real_journal_and_ledger_after_both_d
 
 async def test_parent_deadline_closes_signed_agentos_http_client_and_next_call_only_inspects(setup, monkeypatch):
     import httpx
-    from contracts.agentos_knowledge import KnowledgeOperation
+    from agentos.knowledge import KnowledgeOperation
     from contracts.constants import environment
 
     from infrastructure.agentos_client import AgentOSClient

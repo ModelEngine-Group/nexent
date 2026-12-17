@@ -7,10 +7,10 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos_knowledge import KnowledgeChunks, KnowledgeChunksResult, KnowledgeLegacyImageLocator
+from agentos.knowledge import KnowledgeChunks, KnowledgeChunksResult, KnowledgeLegacyImageLocator
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceTimeoutError
-from contracts.knowledge_chunk_projection import (
+from agentos.knowledge_chunk_projection import (
     PUBLIC_CHUNK_FIELDS,
     PUBLIC_CHUNK_SOURCE_KEY,
     public_chunk_source,

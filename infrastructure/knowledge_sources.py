@@ -3,7 +3,7 @@
 
 from contextlib import contextmanager
 
-from contracts.agentos_knowledge import KnowledgeChunksGrant
+from agentos.knowledge import KnowledgeChunksGrant
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from nexent.storage.errors import ScopeDenied
 

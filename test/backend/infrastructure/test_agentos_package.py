@@ -25,14 +25,13 @@ def test_protocol_has_no_host_or_storage_dependency():
                 assert node.module.split(".")[0] in allowed, (path, node.module)
 
 
-def test_legacy_imports_share_wire_types():
-    from contracts.agentos import PreparedAgentRun
-    from contracts.agentos_knowledge import KnowledgeOperation
+def test_agentos_operations_are_registered_from_the_owning_modules():
+    from agentos import errors, knowledge, protocol
     from contracts.errors.exceptions import RuntimeUpstreamError
-    from agentos import protocol, errors, knowledge
 
-    assert PreparedAgentRun is protocol.PreparedAgentRun
-    assert KnowledgeOperation is knowledge.KnowledgeOperation
+    for enum in (protocol.AgentOperation, protocol.ModelOperation, protocol.MemoryOperation, knowledge.KnowledgeOperation):
+        for operation in enum:
+            assert protocol.OPERATIONS_BY_PATH[operation.value] is operation
     assert RuntimeUpstreamError is errors.RuntimeUpstreamError
 
 

@@ -6,7 +6,7 @@ Two gates share the one service the internal route uses; both are audit
 capabilities, so every attempt — including denied ones — leaves a trail.
 
 Failures are translated by the shared domain-error registry
-(``management.utils.domain_errors``): a registered domain exception maps to
+(``contracts.errors.domain``): a registered domain exception maps to
 its contract status and code, anything else surfaces as a generic 500
 without leaking internals. The registry is also wired into the app-level
 generic exception handler, so gates that let an exception propagate get the
@@ -32,7 +32,7 @@ from management.services.conversation.service import (
     delete_conversation_service,
     delete_conversations_batch_service,
 )
-from management.utils.domain_errors import domain_error_body
+from contracts.errors.domain import domain_error_body
 from management.utils.request_context import get_request_id
 
 nb_conversation_router = APIRouter(prefix="/nb/v1/conversations", tags=["northbound-gates"])

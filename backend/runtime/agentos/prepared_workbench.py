@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import WorkbenchDebugSkillLookup, WorkbenchSkillLookup
+from agentos.protocol import WorkbenchDebugSkillLookup, WorkbenchSkillLookup
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.workbench_mounts import read_workbench_skill_mounts
 from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavailable, read_workbench_debug_grant

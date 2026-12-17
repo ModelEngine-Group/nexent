@@ -183,7 +183,7 @@ async def test_native_scope_exports_only_authorized_child_aidp_and_runtime_reche
     from pydantic import ValidationError as PayloadValidationError
 
     from contracts.agent import AgentRequest
-    from contracts.agentos import PreparedConversationScope, PreparedEphemeralRun
+    from agentos.protocol import PreparedConversationScope, PreparedEphemeralRun
     from contracts.errors.exceptions import ValidationError
     from ext_components.aidp.services import aidp_access_service
     from infrastructure.agent_model_config import create_model_config_from_record
@@ -421,7 +421,7 @@ def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform
 def test_scoped_shared_aidp_rejects_invalid_retrieval_options(invalid):
     from pydantic import ValidationError
 
-    from contracts.agentos import ScopedSharedAidpOptions
+    from agentos.protocol import ScopedSharedAidpOptions
 
     with pytest.raises(ValidationError):
         ScopedSharedAidpOptions.model_validate({"kds_list": [], **invalid})

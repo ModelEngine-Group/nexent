@@ -3,9 +3,9 @@
 
 import re
 
-from contracts.agentos_knowledge import KnowledgeFileReference
-from contracts.knowledge_base_deletion import BASE_DELETION_DATASET as BASE
-from contracts.knowledge_chunk_mutation import (
+from agentos.knowledge import KnowledgeFileReference
+from agentos.knowledge_base_deletion import BASE_DELETION_DATASET as BASE
+from agentos.knowledge_chunk_mutation import (
     ACTIVE_STATUSES,
     CHANGES,
     STATES,

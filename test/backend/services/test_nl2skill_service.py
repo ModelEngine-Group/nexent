@@ -11,7 +11,7 @@ import pytest
 from contracts.agent import NL2SkillRunRequest
 from management.services.skill import creation as skill_service
 from management.services.model import creator_snapshot
-from management.services.skill.nl2skill import (
+from infrastructure.agent_output.skill_creation import (
     _assemble_draft_content,
     _decorate_event,
     _extract_target_files,
@@ -19,7 +19,7 @@ from management.services.skill.nl2skill import (
     _normalize_relative_path,
     project_creation_events,
 )
-from contracts.agentos import PreparedSkillCreatorRun
+from agentos.protocol import PreparedSkillCreatorRun
 from infrastructure.agentos_identity import ServicePrincipal
 from runtime.agentos import prepared_skill_creator as runtime
 from runtime.agentos.prepared_skill_creator import NL2SKILL_NAME, create_nl2skill_agent_config

@@ -28,7 +28,7 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
     import httpx
     import sqlalchemy as sa
     import uvicorn
-    from contracts.agentos_knowledge import (
+    from agentos.knowledge import (
         KnowledgeFileDelete,
         KnowledgeFileUpload,
         KnowledgeJobLookup,

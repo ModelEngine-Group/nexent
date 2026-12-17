@@ -27,7 +27,8 @@ from contracts.a2a import A2AAgentCard, A2AAgentCapabilities, A2AAgentProvider
 from contracts.constants.environment import CONFIGURED_NORTHBOUND_EXTERNAL_URL
 from contracts.errors.exceptions import RuntimeUpstreamError
 from contracts.agent import AgentRequest
-from management.services.a2a.adapter import A2AAgentAdapter, A2AExecutionContext
+from infrastructure.agent_output.a2a import A2AAgentAdapter
+from contracts.a2a import A2AExecutionContext
 from management.services.a2a.validation import validate_a2a_agent_name
 from management.services.agent.runtime.client import forward_a2a_run
 

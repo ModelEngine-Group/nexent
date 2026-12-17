@@ -3,7 +3,7 @@
 
 import asyncio
 
-from contracts.agentos import AgentRunReference
+from agentos.protocol import AgentRunReference
 from nexent.core.concurrency import ManagedTaskSpec
 from runtime.agentos.automation_capabilities import resolve_agent_capabilities
 from runtime.agentos.automation_proposals import execute_automation_proposal

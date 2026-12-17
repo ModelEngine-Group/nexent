@@ -4,7 +4,7 @@
 import pytest
 from sqlalchemy import delete, select
 
-from contracts.agentos import AgentRunReference
+from agentos.protocol import AgentRunReference
 from infrastructure.rdb.agent_execution import AgentExecution
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from management.db.conversation import prepared_turn as store

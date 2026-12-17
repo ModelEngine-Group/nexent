@@ -25,7 +25,7 @@ from contracts.errors.exceptions import AgentNotFoundError, AgentRelationConflic
 from management.utils.managed_read import managed_read, run_management_read
 from contracts.errors.exceptions import ManagementReadBusyError
 from management.services.permission.asset_owner import apply_agent_detail_prompt_visibility
-from management.services.monitoring.audit import AUDIT_DETAIL_LIST_LIMIT, record_security_event
+from web.server.security_audit import AUDIT_DETAIL_LIST_LIMIT, record_security_event
 
 from management.services.agent.service import (
     get_agent_info_impl,

@@ -4,7 +4,7 @@
 import hashlib
 
 import pytest
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     CleanseArtifact,
     CleanseBlock,
     KnowledgeFileUpload,
@@ -21,14 +21,14 @@ def reference():
 
 @pytest.mark.parametrize('change', [{'page_size': 0}, {'page_size': 1001}, {'expected_revision': 'unknown'}, {'cursor': ''}])
 def test_manifest_request_rejects_unbounded_or_unpinned_reads(change):
-    from contracts.agentos_knowledge import KnowledgeBaseInspect
+    from agentos.knowledge import KnowledgeBaseInspect
     with pytest.raises(ValidationError):
         KnowledgeBaseInspect.model_validate({'knowledge_id': 1, 'expected_revision': 'a'*64, **change})
 
 
 @pytest.mark.parametrize("revisions", [{1: "a" * 64}, {1: "b" * 64, 2: "c" * 64}, {1: "unsafe"}])
 def test_search_resource_revisions_are_complete_and_json_round_trippable(revisions):
-    from contracts.agentos_knowledge import KnowledgeSearch, ModelVersion
+    from agentos.knowledge import KnowledgeSearch, ModelVersion
 
     values = {"knowledge_ids": [1], "query": "query", "embedding_model": ModelVersion(model_id=2, revision="v1"),
               "expected_revisions": revisions}
@@ -42,7 +42,7 @@ def test_search_resource_revisions_are_complete_and_json_round_trippable(revisio
 
 @pytest.mark.parametrize("versions", [{"a" * 32: 0}, {"a" * 32: -1}, {"b" * 32: 0}])
 def test_file_versions_match_the_selected_file_ids(versions):
-    from contracts.agentos_knowledge import KnowledgeSearch, ModelVersion
+    from agentos.knowledge import KnowledgeSearch, ModelVersion
 
     values = {"knowledge_ids": [1], "query": "query", "embedding_model": ModelVersion(model_id=2, revision="v1"),
               "file_ids": ["a" * 32], "file_versions": versions}
@@ -108,8 +108,8 @@ def test_upload_requires_versioned_models_and_rejects_credentials():
 def test_operations_use_existing_direction_and_body_bound_signature(
     monkeypatch, reverse
 ):
-    from contracts.agentos import OPERATIONS_BY_PATH, ManagementOperation
-    from contracts.agentos_knowledge import KnowledgeOperation
+    from agentos.protocol import OPERATIONS_BY_PATH, ManagementOperation
+    from agentos.knowledge import KnowledgeOperation
     from contracts.constants import environment
 
     from infrastructure.agentos_identity import (

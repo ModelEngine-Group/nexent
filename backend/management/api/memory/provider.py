@@ -32,8 +32,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from contracts.constants.environment import MEMORY_PROVIDER_PLUGINS_DIR
-from management.db.memory.provider import repository as memory_provider_config_db
-from management.db.memory.provider import param as memory_provider_config_param_db
+from infrastructure.rdb import memory_provider_config as memory_provider_config_db
+from infrastructure.rdb import memory_provider_config_param as memory_provider_config_param_db
 from nexent.memory.models import (
     MemoryIngestRequest,
     MemoryIngestUnit,
@@ -47,7 +47,7 @@ from nexent.memory.providers.retry import (
 )
 from management.services.memory.providers.service import MemoryExternalProviderService
 from management.services.memory.providers.configuration import MemoryProviderConfigService
-from management.services.memory.providers.plugins import PluginLoader
+from infrastructure.memory.plugins import PluginLoader
 from management.services.identity.session import get_current_user_id
 
 

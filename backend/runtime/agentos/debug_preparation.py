@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from anyio import CancelScope
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.agentos import (
+from agentos.protocol import (
     MAX_REQUEST_BYTES,
     AgentRunSpec,
     CompatibilityConversationRun,

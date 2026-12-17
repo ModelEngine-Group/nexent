@@ -5,7 +5,7 @@ import json
 from contextlib import nullcontext
 
 import pytest
-from contracts.agentos import PreparedAgentRun
+from agentos.protocol import PreparedAgentRun
 from infrastructure.rdb import conversation_projection as projection_store
 from infrastructure.rdb import conversation_turn_metrics as metrics_store
 from management.db.conversation import repository
@@ -192,7 +192,7 @@ async def test_runtime_commits_terminal_output_once_and_reuses_receipt(history_d
 
     from starlette.responses import StreamingResponse
 
-    from contracts.agentos import AgentRunReference
+    from agentos.protocol import AgentRunReference
     from infrastructure.agentos_identity import ServicePrincipal
     from infrastructure.rdb.conversation_admission_state import PreparedTurn
     from runtime.agentos import conversation_projection

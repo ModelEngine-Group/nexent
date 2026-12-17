@@ -4,7 +4,7 @@
 from unittest.mock import Mock
 
 import pytest
-from contracts.knowledge_chunk_mutation import CHANGES, STATES
+from agentos.knowledge_chunk_mutation import CHANGES, STATES
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import Page, StorageScope
 from runtime.knowledge_base.data_revision import knowledge_data_revision

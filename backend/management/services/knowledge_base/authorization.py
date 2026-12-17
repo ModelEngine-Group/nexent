@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Management attests file scope and confirmed cleansing outputs to Runtime."""
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeAuthorizationRequest,
     KnowledgeFileGrant,
     KnowledgeFileSourceDisplay,

@@ -270,7 +270,7 @@ class TestConfigAppRouterConfiguration:
             return operation(*args, **kwargs)
 
         concurrency_module.run_blocking = AsyncMock(side_effect=invoke_blocking)
-        repository = types.ModuleType("management.db.model.repository")
+        repository = types.ModuleType("infrastructure.rdb.model_records")
         repository.fail_detecting_models_on_startup = MagicMock()
         monkeypatch.setitem(sys.modules, repository.__name__, repository)
         migration = types.ModuleType("management.services.model.outlet.migration")

@@ -10,8 +10,8 @@ from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from contracts.constants.environment import POSTGRES_HOST
 from infrastructure.rdb.client import get_db_session
 from management.db.agent.models import AgentInfo
-from management.db.configuration.models import TenantConfig
-from management.db.model.models import ModelRecord
+from infrastructure.rdb.tenant_config_record import TenantConfig
+from infrastructure.rdb.model_record import ModelRecord
 from management.services.model.outlet.migration import build_legacy_outlet_snapshot
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
 from nexent.core.model_service.registry import model_service_references

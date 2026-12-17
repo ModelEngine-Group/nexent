@@ -7,7 +7,8 @@ import pytest
 from contracts import agent as model
 from infrastructure import agent_prompt_catalog
 from management.db.models import AgentInfo, TableBase
-from management.services.agent import naming, prompt
+from management.services.agent import naming
+from infrastructure import agent_prompt_catalog as prompt
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])

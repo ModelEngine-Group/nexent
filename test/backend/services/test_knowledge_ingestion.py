@@ -12,8 +12,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.agentos import ModelMetadata, ModelResult
-from contracts.agentos_knowledge import KnowledgeFileSourceDisplay, KnowledgeFileUpload
+from agentos.protocol import ModelMetadata, ModelResult
+from agentos.knowledge import KnowledgeFileSourceDisplay, KnowledgeFileUpload
 from nexent.storage.errors import (
     CapabilityUnsupported,
     Conflict,
@@ -199,7 +199,7 @@ async def test_invalid_artifact_never_invokes_model(setup, change):
                 update={"version": "different"}
             )
         else:
-            from contracts.agentos_knowledge import CleanseArtifact, CleanseBlock
+            from agentos.knowledge import CleanseArtifact, CleanseBlock
 
             s.models.get.return_value = s.models.get.return_value.model_copy(update={"model_type": "multi_embedding"})
 

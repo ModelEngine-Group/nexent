@@ -13,7 +13,7 @@ from nexent.core.model_service.profiles.resolved_profile import ResolvedModelPro
 from nexent.core.model_service.registry import model_service_references
 from pydantic import ValidationError
 from management.services.model.profiles import build_outlet_draft
-from management.services.model.names import add_repo_to_name
+from contracts.model_names import add_repo_to_name
 
 MIGRATION_VERSION = "legacy_llm_outlet_v2"
 
@@ -42,7 +42,7 @@ def migrate_legacy_outlets(*, dry_run=False, batch_size=100):
     from datetime import datetime, timezone
 
     from infrastructure.model_catalog_loader import resolve_reasoning_capability
-    from management.db.model.outlets import migrate_legacy_model_records
+    from infrastructure.rdb.outlets import migrate_legacy_model_records
 
     migrated_at = datetime.now(timezone.utc).isoformat()
 

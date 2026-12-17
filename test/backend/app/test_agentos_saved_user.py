@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import CompatibilityConversationRun
+from agentos.protocol import CompatibilityConversationRun
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, ValidationError
 from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionScopeError
 from management.db.conversation.prepared_turn import PreparedTurnConflict, SavedUserTurn

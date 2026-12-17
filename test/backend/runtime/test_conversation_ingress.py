@@ -13,7 +13,7 @@ from starlette.background import BackgroundTask
 from starlette.responses import JSONResponse, StreamingResponse
 
 from contracts.agent import AgentRequest
-from contracts.agentos import (
+from agentos.protocol import (
     REPLAY_COUNT_HEADER,
     AgentLegacyResume,
     AgentResume,

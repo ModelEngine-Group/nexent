@@ -5,7 +5,7 @@ from contextlib import closing, contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 
-from contracts.knowledge_base_deletion import (
+from agentos.knowledge_base_deletion import (
     BASE_DELETION_DATASET,
     RUNTIME_FILES,
     RUNTIME_JOBS,

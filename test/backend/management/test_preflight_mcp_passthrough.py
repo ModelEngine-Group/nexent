@@ -7,7 +7,7 @@ from copy import deepcopy
 import pytest
 
 from contracts.agent import AgentRequest
-from contracts.agentos import AgentRunReference, PreparedAgentRun
+from agentos.protocol import AgentRunReference, PreparedAgentRun
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from infrastructure.agentos_identity import ServicePrincipal
@@ -123,7 +123,7 @@ async def test_prepared_snapshot_attaches_tenant_monitoring_catalog(preparation,
     catalog = [{"url": BOUND, "mcp_server_id": 29, "mcp_server_name": "bound", "mcp_server_type": "remote"}]
     mocker.patch("contracts.constants.environment.OPS_MONITORING_ENABLED", True)
     mocker.patch("contracts.constants.environment.LOCAL_MCP_SERVER", "http://local.invalid/mcp")
-    mocker.patch("management.services.mcp.addressing.get_tenant_local_mcp_server",
+    mocker.patch("infrastructure.mcp_execution.get_tenant_local_mcp_server",
                  side_effect=lambda tenant_id: f"http://local.invalid/mcp/{tenant_id}/sse")
     attach = mocker.patch("management.services.agent.monitoring_catalog.prepare_tenant_monitoring_catalog",
                           return_value=catalog)

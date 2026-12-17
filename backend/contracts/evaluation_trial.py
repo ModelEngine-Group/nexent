@@ -3,7 +3,7 @@
 
 from pydantic import StrictBool
 
-from contracts.agentos import EvaluationAgentResult, PreparedEvaluationRun, RunSpecModel
+from agentos.protocol import EvaluationAgentResult, PreparedEvaluationRun, RunSpecModel
 from contracts.evaluation import AgentEvaluationTrialRunRequest
 
 

@@ -32,7 +32,7 @@ from model_controls.database import database_fixture
 from model_controls.runtime import serve_fixture
 from nexent.skills.skill_manager import SkillManager
 from management.services.agent.nl2agent import resource_flow as flow
-from management.services.agent.nl2agent.state_service import ResourceScope, ResourceStateError
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 from shared.factories.redis_target import deployed_redis_urls
 from shared.postgres import postgres_url
 

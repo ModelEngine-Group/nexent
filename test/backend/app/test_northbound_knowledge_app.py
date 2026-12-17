@@ -227,7 +227,7 @@ sys.modules["management.api.file.http"] = file_management_app_module
 # Other business handlers share the router but are outside this test boundary.
 sys.modules["management.db.identity.user_tenant"] = MagicMock()
 sys.modules["management.services.permission.api_keys"] = MagicMock()
-sys.modules["management.services.monitoring.audit"] = MagicMock()
+sys.modules["web.server.security_audit"] = MagicMock()
 sys.modules["management.services.a2a.service"] = MagicMock()
 sys.modules["management.db.a2a.repository"] = MagicMock()
 

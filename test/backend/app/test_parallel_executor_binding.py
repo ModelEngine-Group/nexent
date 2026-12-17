@@ -4,7 +4,7 @@
 import pytest
 from pydantic import ValidationError
 
-from contracts.agentos import ParallelExecutorBinding, ToolBinding
+from agentos.protocol import ParallelExecutorBinding, ToolBinding
 from infrastructure.agent_snapshot import _export_parallel_executor_binding
 from infrastructure.agent_tool_config import build_parallel_executor_tool_config
 from infrastructure.system_configuration.env_import import _parse_environment_value

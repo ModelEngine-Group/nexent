@@ -220,7 +220,7 @@ def test_history_returns_resolved_boundary_and_excludes_current_and_future_rows(
 
 
 def test_native_history_facts_survive_authorized_database_and_prepared_roundtrip(history_db):
-    from contracts.agentos import PreparedHistoryTurn
+    from agentos.protocol import PreparedHistoryTurn
     from nexent.core.agents.context import ContextItem, ContextItemInput, ContextManager
 
     module, message, unit = history_db
@@ -251,7 +251,7 @@ def test_native_history_facts_survive_authorized_database_and_prepared_roundtrip
 
 
 def test_fix01_closed_action_preserves_raw_storage_and_authorized_roundtrip(history_db):
-    from contracts.agentos import PreparedHistoryTurn
+    from agentos.protocol import PreparedHistoryTurn
     from nexent.core.agents.context import ContextItem, ContextItemInput, ContextManager
 
     module, message, unit = history_db
@@ -284,7 +284,7 @@ def test_fix01_closed_action_preserves_raw_storage_and_authorized_roundtrip(hist
     "Retired <OUTPUT_REF>message:41/user-message</OUTPUT_REF> structured source sha256:old /rows",
 ])
 def test_legacy_checkpoint_extras_are_ignored_without_rewriting_rows_or_granting_sources(history_db, body):
-    from contracts.agentos import PreparedHistoryCheckpoint
+    from agentos.protocol import PreparedHistoryCheckpoint
     from nexent.core.agents.context import ContextItemInput, ContextManager
     from nexent.core.agents.context.action_history import register_historical_results
     from nexent.core.agents.context.execution_history import ExecutionHistory

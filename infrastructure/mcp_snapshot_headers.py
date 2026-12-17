@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Validate Northbound transport-only headers against the compiled MCP tree."""
 
-from contracts.agentos import MCPExecutionBinding, SkillDerivedMCPBinding
+from agentos.protocol import MCPExecutionBinding, SkillDerivedMCPBinding
 
 from infrastructure.mcp_execution import LOCAL_MCP_NAME, select_mcp_server
 from infrastructure.mcp_header_passthrough import (

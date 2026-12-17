@@ -8,7 +8,7 @@ from redis.exceptions import RedisError
 from starlette.responses import JSONResponse
 
 from contracts.agent import AgentRequest
-from contracts.agentos import (
+from agentos.protocol import (
     MAX_REQUEST_BYTES,
     AgentLegacyResume,
     AgentResume,

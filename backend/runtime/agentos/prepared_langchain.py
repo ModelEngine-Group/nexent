@@ -5,7 +5,7 @@ from hmac import compare_digest
 
 from fastapi import HTTPException
 
-from contracts.agentos import AgentResource, LangChainToolBinding
+from agentos.protocol import AgentResource, LangChainToolBinding
 from contracts.errors.exceptions import ValidationError
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.langchain_plugins import (

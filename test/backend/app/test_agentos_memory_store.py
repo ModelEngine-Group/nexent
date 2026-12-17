@@ -8,7 +8,7 @@ from unittest.mock import ANY, AsyncMock, Mock
 import pytest
 from pydantic import ValidationError
 
-from contracts.agentos import (
+from agentos.protocol import (
     AgentMemoryReceipt, AgentMemoryStore, AgentMemoryStored, AgentResource, PreparedMemorySearch, ToolBinding,
 )
 from infrastructure.agentos_identity import ServicePrincipal
@@ -217,7 +217,7 @@ def test_long_term_memory_survives_presearch_failure_in_a_persistent_snapshot():
 
 
 def test_short_term_memory_still_requires_search_binding():
-    from contracts.agentos import EvaluationAgentOptions
+    from agentos.protocol import EvaluationAgentOptions
 
     resource = AgentResource(
         agent_id=8, version_no=1, name="child", description="", prompt_templates={},

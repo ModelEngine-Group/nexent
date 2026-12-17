@@ -2,7 +2,7 @@
 """KB-FENCE-01: only authorized cleanup can continue under a KB deletion intent."""
 
 import pytest
-from contracts.agentos_knowledge import KnowledgeAuthorizationRequest
+from agentos.knowledge import KnowledgeAuthorizationRequest
 from contracts.knowledge_deletion import KnowledgeDeletionIntent
 from nexent.storage.errors import ScopeDenied
 

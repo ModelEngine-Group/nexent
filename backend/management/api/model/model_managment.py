@@ -73,7 +73,7 @@ from management.services.identity.session import authenticate, get_current_user_
 from management.utils.managed_read import managed_read
 from management.utils.model_credentials import sanitize_model_credentials as _sanitize_model_credentials
 from contracts.errors.exceptions import ManagementReadBusyError
-from management.db.model.repository import get_model_by_model_id
+from infrastructure.rdb.model_records import get_model_by_model_id
 from management.services.model.capacity import (
     _record_capacity_suggestion_accept,
     get_capacity_coverage,
@@ -97,15 +97,14 @@ from management.services.model.profiles import (
     update_model_outlet,
     validate_model_outlet,
 )
-from management.services.model.reasoning import (
+from infrastructure.model_reasoning import (
     get_model_reasoning_capability,
 )
 from management.services.identity.session import authenticate, get_current_user_id
 from permission.depends import require
 from permission.models import CurrentUser
 from nexent.core.concurrency import run_blocking
-from management.db.model.repository import get_model_by_model_id
-from management.services.monitoring.audit import record_security_event
+from web.server.security_audit import record_security_event
 from web.server.app_factory import ModelCredentialRoute
 from permission.resource_access import INVENTORY_READ, require_inventory_scope
 from permission.tenant_scope import resolve_tenant_scope

@@ -240,12 +240,6 @@ mock_sdk_nexent_core_utils_module.__path__ = [
     str(SDK_SOURCE_ROOT / "nexent" / "core" / "utils")]
 mock_sdk_nexent_core_utils_observer_module.__path__ = []
 
-mock_prompt_template_utils_module = types.ModuleType(
-    "nexent.core.management.services.agent.prompt"
-)
-mock_prompt_template_utils_module.get_prompt_template = MagicMock(
-    return_value="")
-
 mock_tools_common_message_module = types.ModuleType(
     "nexent.core.utils.tools_common_message"
 )
@@ -295,7 +289,6 @@ mock_tools_common_message_module.build_knowledge_search_response = MagicMock()
 mock_tools_common_message_module.resolve_knowledge_search_scope = MagicMock()
 
 mock_nexent_core_utils_module.observer = mock_nexent_core_utils_observer_module
-mock_nexent_core_utils_module.prompt_template_utils = mock_prompt_template_utils_module
 mock_nexent_core_utils_module.tools_common_message = mock_tools_common_message_module
 
 mock_nexent_core_models_module = types.ModuleType("nexent.core.models")
@@ -372,7 +365,6 @@ module_mocks = {
     "nexent.core.utils.observer": mock_sdk_nexent_core_utils_observer_module,
     "nexent.monitor": mock_sdk_nexent_monitor_module,
     "nexent.monitor.monitoring": mock_sdk_nexent_monitor_monitoring_module,
-    "nexent.core.management.services.agent.prompt": mock_prompt_template_utils_module,
     "nexent.core.utils.tools_common_message": mock_tools_common_message_module,
     "nexent.core.models": mock_nexent_core_models_module,
     "sdk.nexent.core.models": mock_nexent_core_models_module,

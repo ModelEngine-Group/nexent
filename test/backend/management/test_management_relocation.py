@@ -13,12 +13,12 @@ CREATOR_MODULES = {
     "nl2agent/knowledge_recommendations",
     "nl2agent/prompt_service",
     "nl2agent/resource_flow",
-    "nl2agent/state_service",
 }
 
 
 def test_creator_services_are_owned_by_agent_management():
     services_dir = BACKEND / "management/services/agent"
+    assert (ROOT / "infrastructure/redis/nl2agent_state.py").is_file()
     for module in CREATOR_MODULES:
         assert (services_dir / f"{module}.py").is_file()
     for retired in (
@@ -77,7 +77,7 @@ def test_relocated_service_implementations_stay_below_1500_lines():
 
 def test_plugin_root_still_resolves_to_backend_resources():
     from infrastructure.memory import plugins
-    from management.services.memory.providers import plugins as management_plugins
+    from infrastructure.memory import plugins as management_plugins
 
     assert management_plugins.BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR == plugins.BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR
     assert plugins.BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR == BACKEND / "plugins/memory"

@@ -3,7 +3,7 @@
 
 import hashlib
 
-from contracts.agentos_knowledge import CleanseArtifact
+from agentos.knowledge import CleanseArtifact
 from nexent.core.utils.document_structure import STRUCTURE_METADATA_FIELDS
 
 

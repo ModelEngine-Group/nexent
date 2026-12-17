@@ -5,7 +5,7 @@ import asyncio
 from unittest.mock import Mock
 
 import pytest
-from contracts.agentos_knowledge import ModelVersion
+from agentos.knowledge import ModelVersion
 from runtime.model import service as module
 
 from infrastructure.agentos_identity import ServicePrincipal

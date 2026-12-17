@@ -5,7 +5,7 @@ import json
 import re
 from uuid import NAMESPACE_URL, uuid5
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     CleanseResult,
     FileCleanseLookup,
     FileCleanseRequest,

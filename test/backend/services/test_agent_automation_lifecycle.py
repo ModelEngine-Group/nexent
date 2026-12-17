@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../backend"))
 
-from contracts.agentos import TrackedBackgroundResult
+from agentos.protocol import TrackedBackgroundResult
 from management.services.automation import conversation as adapter_module
 from management.services.automation import service as facade_module
 # Exercise the real automation runner with Agent execution isolated.

@@ -4,7 +4,7 @@
 import pytest
 from sqlalchemy import select
 
-from contracts.agentos import AgentRunReference
+from agentos.protocol import AgentRunReference
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.rdb.conversation_record import ConversationMessage
 from management.db.conversation import prepared_turn as store

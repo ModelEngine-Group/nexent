@@ -6,7 +6,7 @@ import io
 import re
 from datetime import datetime, timezone
 
-from contracts.agentos_knowledge import ObjectReference
+from agentos.knowledge import ObjectReference
 from nexent.storage.errors import (
     Conflict,
     InvalidInput,

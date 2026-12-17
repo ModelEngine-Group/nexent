@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse, StreamingResponse
 
 from web.server.exception_handlers import register_exception_handlers
-from contracts.agentos import (
+from agentos.protocol import (
     AgentActiveRun,
     AgentResume,
     AgentRunReference,
@@ -22,7 +22,7 @@ from contracts.constants import environment
 from contracts.errors.exceptions import (
     LimitExceededError, NorthboundStopInProgressError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
 )
-from contracts.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundChatRequest
+from agentos.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundChatRequest
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agentos_identity import ServicePrincipal

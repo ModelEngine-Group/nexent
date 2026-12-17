@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from redis.exceptions import RedisError, TimeoutError as RedisTimeout
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import (
+from agentos.protocol import (
     AgentActiveRun,
     AgentStop,
     CompatibilityStop,
@@ -157,7 +157,7 @@ def test_pending_first_turn_stops_without_opening_a_journal(client, monkeypatch)
 @pytest.mark.parametrize("owner", ["runtime", "management", "stale", "missing"])
 async def test_durable_stop_is_pinned_and_only_reaches_the_owner(monkeypatch, owner):
     from unittest.mock import Mock
-    from contracts.agentos import CreatorRunStop, CreatorRunStopResult
+    from agentos.protocol import CreatorRunStop, CreatorRunStopResult
 
     monkeypatch.setattr(agent_stop.environment, "NEXENT_RECOVERY_MODE", "fixed_replicas")
     target = None if owner == "missing" else ("runtime" if owner == "runtime" else "management", RUN_ID)

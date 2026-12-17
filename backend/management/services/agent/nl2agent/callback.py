@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Own and enforce the scope of NL2Agent tool calls from Runtime."""
 
-from contracts.agentos import NL2AgentToolCall
+from agentos.protocol import NL2AgentToolCall
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.nl2agent_tool_scope import (
     NL2AgentToolScopeUnavailable as NL2AgentToolScopeUnavailable,

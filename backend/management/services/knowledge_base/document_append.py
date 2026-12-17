@@ -7,10 +7,10 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos_knowledge import ModelVersion
+from agentos.knowledge import ModelVersion
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceTimeoutError
-from contracts.knowledge_documents import (
+from agentos.knowledge_documents import (
     KnowledgeDocumentsAppend,
     KnowledgeDocumentsAppended,
 )

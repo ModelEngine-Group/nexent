@@ -224,7 +224,7 @@ MEMORY_SEARCH_FAIL_MSG = '<MEM_FAILED>'
 # suffix AND `CATALOG_REVISION` in one PR. Numerical values must be re-verified
 # against provider documentation at PR merge time.
 CATALOG_REVISION = '2026-06-27.1'
-# Capability profile data used by management.services.model.catalog to build the typed catalog.
+# Capability profile data used by infrastructure.model_capacity_catalog to build the typed catalog.
 # Sources cross-checked 2026-06-23:
 # https://help.aliyun.com/zh/model-studio/models (Bailian model catalog)
 # https://llm-stats.com/models/qwen3.7-max (1.0M input, 65.5K output)
@@ -303,13 +303,11 @@ TENANT_ADMIN_ROLES = frozenset({'ADMIN'})
 TENANT_USER_ROLES = frozenset({'USER'})
 
 # Runtime
-from agentos.runtime_metadata import (
-    MAX_RUNTIME_METADATA_BYTES as MAX_RUNTIME_METADATA_BYTES,
-    MAX_RUNTIME_METADATA_DEPTH as MAX_RUNTIME_METADATA_DEPTH,
-    MAX_RUNTIME_METADATA_KEYS as MAX_RUNTIME_METADATA_KEYS,
-    MAX_RUNTIME_METADATA_ARRAY_ITEMS as MAX_RUNTIME_METADATA_ARRAY_ITEMS,
-    MAX_RUNTIME_METADATA_KEY_LENGTH as MAX_RUNTIME_METADATA_KEY_LENGTH,
-)
+from agentos.runtime_metadata import MAX_RUNTIME_METADATA_BYTES as MAX_RUNTIME_METADATA_BYTES
+from agentos.runtime_metadata import MAX_RUNTIME_METADATA_DEPTH as MAX_RUNTIME_METADATA_DEPTH
+from agentos.runtime_metadata import MAX_RUNTIME_METADATA_KEYS as MAX_RUNTIME_METADATA_KEYS
+from agentos.runtime_metadata import MAX_RUNTIME_METADATA_ARRAY_ITEMS as MAX_RUNTIME_METADATA_ARRAY_ITEMS
+from agentos.runtime_metadata import MAX_RUNTIME_METADATA_KEY_LENGTH as MAX_RUNTIME_METADATA_KEY_LENGTH
 # Stable service identifiers used by startup task recovery.
 CONFIG_SERVICE_NAME = 'nexent-config'
 NORTHBOUND_SERVICE_NAME = 'nexent-northbound'

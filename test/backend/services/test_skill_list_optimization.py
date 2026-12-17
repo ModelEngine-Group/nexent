@@ -9,7 +9,7 @@ import pytest
 from contracts.errors.exceptions import ForbiddenError, SkillException
 from management.services.skill import files, local_config, permission
 from management.services.skill import service as module
-from management.services.skill.yaml_cache import SkillYamlCache
+from infrastructure.skill_yaml_cache import SkillYamlCache
 
 
 @pytest.fixture

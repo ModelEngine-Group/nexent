@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 from fastapi import HTTPException
 
-from contracts.agentos import AgentResource, RunModelBinding
+from agentos.protocol import AgentResource, RunModelBinding
 from infrastructure.agent_model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure import agent_snapshot_models as model_bindings

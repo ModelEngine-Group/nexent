@@ -69,7 +69,7 @@ async def read_generation_context(scope, goal):
 
 async def apply_creator_prompt_action(scope, action, data, *, resume_confirmation=False):
     """Submit confirmation to the owner of the draft."""
-    from contracts.creator_ingress import CreatorPromptAction
+    from agentos.creator_ingress import CreatorPromptAction
     from contracts.errors.exceptions import (
         AgentDraftEditError, RuntimeCoordinationUnavailableError,
         RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError,

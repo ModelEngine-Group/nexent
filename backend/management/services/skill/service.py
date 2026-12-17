@@ -17,7 +17,7 @@ from contracts.errors.exceptions import AppException, ForbiddenError, SkillExcep
 from management.db.identity.group import query_group_ids_by_user
 from management.db.skill import repository as skill_db
 from management.services.skill.local_config import SkillConfigPaths
-from management.services.skill.yaml_cache import skill_yaml_cache
+from infrastructure.skill_yaml_cache import skill_yaml_cache
 from nexent.skills import SkillManager
 from nexent.skills.skill_loader import SkillLoader
 from nexent.skills.text_codec import DecodedSkillFile, decode_skill_text
@@ -737,7 +737,7 @@ class SkillService(SkillArchiveOperations):
             raise
         if source_repository_id is not None:
             from sqlalchemy import select
-            from management.db.skill.models import SkillRepository
+            from infrastructure.rdb.skill_execution_records import SkillRepository
             from management.db.skill.catalog import increment_skill_repository_downloads
 
             try:

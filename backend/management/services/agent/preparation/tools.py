@@ -12,7 +12,7 @@ from contracts.constants.environment import (
     AIDP_SERVER_URL,
     AIDP_TENANT_ID,
 )
-from contracts.agentos import EvaluationAnalysisTool
+from agentos.protocol import EvaluationAnalysisTool
 from contracts.errors.exceptions import ValidationError
 from contracts.tool import ToolParamsRequest
 from infrastructure.agent_preparation_skill_tools import build_fixed_skill_tools
@@ -304,7 +304,7 @@ async def create_tool_config_list(
 
         analysis_kind = EvaluationAnalysisTool.for_class_name(tool_config.class_name)
         if analysis_kind is EvaluationAnalysisTool.TEXT:
-            from management.services.agent.preparation.analysis import (
+            from infrastructure.agent_preparation_analysis import (
                 prepare_analysis_tool,
             )
 

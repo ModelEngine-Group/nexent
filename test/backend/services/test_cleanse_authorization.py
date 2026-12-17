@@ -215,7 +215,7 @@ def test_execution_preserves_original_request_identity(resources, field, value):
 
 
 def test_source_only_deletion_fence_stops_execution_while_preserving_history_read(resources):
-    from contracts.agentos_knowledge import KnowledgeFileReference
+    from agentos.knowledge import KnowledgeFileReference
 
     authorize, update, _, _ = resources
     update("cleanse_files", status="COMPLETED", deletion_request={"scope": "source_only"})

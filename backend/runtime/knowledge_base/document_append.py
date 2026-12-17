@@ -7,11 +7,11 @@ import logging
 import time
 from uuid import uuid4
 
-from contracts.agentos import EmbeddingInvocation, ModelMetadata
-from contracts.agentos_knowledge import ModelVersion
-from contracts.knowledge_chunk_mutation import ChunkMutationIntent
-from contracts.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
-from contracts.knowledge_documents import (
+from agentos.protocol import EmbeddingInvocation, ModelMetadata
+from agentos.knowledge import ModelVersion
+from agentos.knowledge_chunk_mutation import ChunkMutationIntent
+from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+from agentos.knowledge_documents import (
     KnowledgeDocumentsAppend,
     KnowledgeDocumentsAppended,
 )

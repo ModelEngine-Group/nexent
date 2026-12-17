@@ -77,12 +77,12 @@ sys.modules["management.services.identity.session"] = auth_utils_module
 # its file: without it collection fails, and the audit assertions further down would
 # observe a mock instead of real audit lines.
 _audit_spec = importlib.util.spec_from_file_location(
-    "management.services.monitoring.audit",
-    os.path.join(os.path.dirname(__file__), "../../../backend/management/services/monitoring/audit.py"),
+    "web.server.security_audit",
+    os.path.join(os.path.dirname(__file__), "../../../web/server/security_audit.py"),
 )
 _audit_service = importlib.util.module_from_spec(_audit_spec)
 _audit_spec.loader.exec_module(_audit_service)
-sys.modules["management.services.monitoring.audit"] = _audit_service
+sys.modules["web.server.security_audit"] = _audit_service
 
 from management.api.identity.tenant import router
 

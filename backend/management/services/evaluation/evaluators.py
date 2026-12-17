@@ -14,7 +14,7 @@ from management.services.agent.profile import (
     fetch_agent_profile,
     format_agent_profile_context,
 )
-from contracts.agentos import ChatOptions
+from agentos.protocol import ChatOptions
 from management.services.model.runtime_api import invoke_chat_prompt
 from nexent.core.agents.prompt.evaluation import compose_evaluator_generation
 

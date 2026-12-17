@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import AgentRunReference
+from agentos.protocol import AgentRunReference
 from contracts.conversation import MessageSource
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.conversation_turn_metrics import confirm_turn_metrics

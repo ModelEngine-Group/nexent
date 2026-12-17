@@ -65,7 +65,7 @@ def _make_context_budget_snapshot(**overrides):
 @pytest.mark.case_id("AGT-AUTO-01804EF17A1DF51B")
 @pytest.mark.stage("D3")
 async def test_nl2agent_context_budget_resolution_and_fallback(monkeypatch):
-    from contracts.agentos import PreparedAgentCreatorRun
+    from agentos.protocol import PreparedAgentCreatorRun
     from infrastructure.agentos_identity import ServicePrincipal
     from nexent.core.agents.contracts.config import ModelConfig
     from runtime.agentos import prepared_agent_creator as runtime

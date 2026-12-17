@@ -3,7 +3,7 @@
 
 import pytest
 
-from contracts.agentos import PreparedEvaluationRun
+from agentos.protocol import PreparedEvaluationRun
 from infrastructure.agent_model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent.preparation import evaluation_snapshot

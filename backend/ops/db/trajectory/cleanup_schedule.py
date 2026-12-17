@@ -8,7 +8,7 @@ from sqlalchemy import func, select, text
 # isort: split
 from contracts.trajectory import CleanupPolicy
 from infrastructure.rdb.client import get_db_session
-from management.db.configuration.models import TenantConfig
+from infrastructure.rdb.tenant_config_record import TenantConfig
 
 SCHEDULE_KEY = "trajectory.cleanup_schedule"
 

@@ -28,7 +28,7 @@ from dotenv import load_dotenv  # noqa: E402
 # injects them into sys.path automatically - no manual path manipulation needed.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths  # noqa: E402, F401 - side-effect: adds sdk/, backend/ to sys.path
-from management.services.agent.prompt import (
+from infrastructure.agent_prompt_catalog import (
     load_agent_prompt_bundle,
 )
 from management.services.agent.context import (

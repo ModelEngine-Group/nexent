@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, call
 
 import pytest
-from contracts.agentos import AgentRunReference
+from agentos.protocol import AgentRunReference
 from contracts.automation import CapabilityResolution
 from runtime.agentos import automation_proposals
 

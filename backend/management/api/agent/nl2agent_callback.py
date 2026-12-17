@@ -4,7 +4,7 @@
 from fastapi import APIRouter, HTTPException, Request
 from redis.exceptions import RedisError
 
-from contracts.agentos import MAX_REQUEST_BYTES, ManagementOperation, NL2AgentToolCall
+from agentos.protocol import MAX_REQUEST_BYTES, ManagementOperation, NL2AgentToolCall
 from management.api.system.agentos_request import read_agentos_callback
 from management.services.agent.draft_commands import apply_owned_prompt, execute_draft_command
 from agentos.creator_ingress import CreatorDraftCommand, CreatorDraftResult, CreatorPromptAction, CreatorPromptActionResult

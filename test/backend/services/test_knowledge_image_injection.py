@@ -5,7 +5,7 @@ import json
 from unittest.mock import Mock
 
 import pytest
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeContentRequest,
     KnowledgeLegacyImageRequest,
     ObjectReference,

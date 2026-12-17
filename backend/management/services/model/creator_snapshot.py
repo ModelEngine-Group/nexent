@@ -2,10 +2,10 @@
 """Compile the selected model and capacity policy for creator modes."""
 
 from contracts.agent import NL2ModelControlsRequest
-from contracts.agentos import RunModelBinding
+from agentos.protocol import RunModelBinding
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from infrastructure.agent_model_config import model_record_revision
-from management.db.model.repository import get_model_by_model_id, get_model_records
+from infrastructure.rdb.model_records import get_model_by_model_id, get_model_records
 from management.services.configuration.tenant.settings import tenant_config_manager
 from infrastructure.agent_run_budget import _resolve_context_budget, _resolve_input_budget
 from management.services.model.run.controls import preflight_turn_controls, validate_selected_record

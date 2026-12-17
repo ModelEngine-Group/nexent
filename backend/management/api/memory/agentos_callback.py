@@ -3,7 +3,7 @@
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
-from contracts.agentos import AgentMemoryStored, ManagementOperation
+from agentos.protocol import AgentMemoryStored, ManagementOperation
 from management.api.system.agentos_request import read_agentos_callback
 from management.services.memory.agentos_callback import ingest_stored_agent_memory
 

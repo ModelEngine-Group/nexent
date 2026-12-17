@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import AgentResume
+from agentos.protocol import AgentResume
 from management.services.agent import agentos_events as public
 
 RUN = "a" * 32

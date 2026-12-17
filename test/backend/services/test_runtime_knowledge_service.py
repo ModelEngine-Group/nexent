@@ -8,8 +8,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.agentos import ModelMetadata
-from contracts.agentos_knowledge import (
+from agentos.protocol import ModelMetadata
+from agentos.knowledge import (
     KnowledgeFileGrant,
     KnowledgeFileUpload,
     KnowledgeJobLookup,

@@ -7,7 +7,7 @@ from management.services.agent import draft_commands as commands
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agentos import NL2AgentToolCall
+from agentos.protocol import NL2AgentToolCall
 from contracts.errors.exceptions import AgentDraftEditError
 from contracts.nl2agent_resources import MAX_REQUIREMENTS
 from runtime.agentos import nl2agent_draft_tools as tools

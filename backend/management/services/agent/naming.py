@@ -6,11 +6,11 @@ import logging
 
 from nexent.core.agent_names import AGENT_NAME_MAX_LENGTH, validate_agent_name
 
-from contracts.agentos import ChatOptions
+from agentos.protocol import ChatOptions
 from contracts.constants.constants import LANGUAGE
 from management.services.model.runtime_api import invoke_chat_prompt
 from management.db.agent.repository import query_all_agent_info_by_tenant_id
-from management.services.agent.prompt import (
+from infrastructure.agent_prompt_catalog import (
     load_default_generation_prompt,
 )
 from nexent.core.agents.prompt.meta import (

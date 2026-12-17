@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from fastapi import HTTPException
 
-from contracts.agentos import RunInput
+from agentos.protocol import RunInput
 from contracts.object_tickets import InvalidObjectTicket, open_object_ticket
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent.preparation.evaluation_snapshot import build_evaluation_input
@@ -123,7 +123,7 @@ def test_runtime_only_requests_links_when_needed(storage_boundary, presign):
 
 @pytest.mark.asyncio
 async def test_evaluation_compiler_exports_history_refs_without_pre_rendering_links(mocker, storage_boundary):
-    from contracts.agentos import EvaluationAgentRun
+    from agentos.protocol import EvaluationAgentRun
     from infrastructure.agent_model_config import create_model_config_from_record
     from management.services.agent.preparation import evaluation_snapshot, run
     from nexent.core.agents.contracts.config import AgentConfig

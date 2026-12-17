@@ -4,7 +4,7 @@
 from copy import deepcopy
 from typing import Any, Dict, Optional
 
-from contracts.agentos import EvaluationAnalysisTool
+from agentos.protocol import EvaluationAnalysisTool
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
 from contracts.errors.exceptions import ValidationError
 from contracts.tool import ToolParamsRequest

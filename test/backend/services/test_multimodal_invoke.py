@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.agentos import EmbeddingInvocation
+from agentos.protocol import EmbeddingInvocation
 from pydantic import ValidationError
 from runtime.model import service as module
 

@@ -130,10 +130,10 @@ def read_settings(roots, token):
 
 
 def verify_management_settings(token):
-    from management.services.memory.providers.plugins import PluginLoader
+    from infrastructure.memory.plugins import PluginLoader
     from management.services.skill.local_config import SkillConfigPaths
     from management.services.skill.params import _parse_skill_params_from_config_bytes
-    from management.services.skill.yaml_cache import skill_yaml_cache
+    from infrastructure.skill_yaml_cache import skill_yaml_cache
 
     roots = {"skills": Path(CONTAINER_SKILLS_PATH), "plugins": Path(MEMORY_PROVIDER_PLUGINS_DIR)}
     receipt = read_settings(roots, token)

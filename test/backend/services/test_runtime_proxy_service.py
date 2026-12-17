@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from contracts.agentos import AgentOperation, EvaluationAgentRun, PreparedEvaluationRun
+from agentos.protocol import AgentOperation, EvaluationAgentRun, PreparedEvaluationRun
 from contracts.constants import environment
 from contracts.errors.exceptions import (
     RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError, ValidationError,

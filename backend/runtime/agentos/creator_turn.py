@@ -12,7 +12,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import AgentVersionReference
+from agentos.protocol import AgentVersionReference
 from contracts.constants import environment
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError, AgentRunConcurrencyExceededError, RuntimeCapacityExceededError,

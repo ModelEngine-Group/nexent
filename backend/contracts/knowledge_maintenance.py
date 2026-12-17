@@ -3,7 +3,7 @@
 
 from typing import Annotated, Literal
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     Contract,
     KnowledgeBaseState,
     ModelVersion,

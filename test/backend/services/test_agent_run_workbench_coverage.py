@@ -13,7 +13,7 @@ from starlette.responses import StreamingResponse
 
 from infrastructure.agentos_identity import ServicePrincipal
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.agentos import CompatibilityConversationRun
+from agentos.protocol import CompatibilityConversationRun
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.knowledge import ResolvedKnowledgeScope

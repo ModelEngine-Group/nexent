@@ -3,7 +3,7 @@
 
 
 from contracts.agent import WorkbenchSessionConfig
-from contracts.agentos import AgentRunReference, WorkbenchSkillLookup
+from agentos.protocol import AgentRunReference, WorkbenchSkillLookup
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.errors.exceptions import WorkbenchError
 from management.db.conversation.repository import (

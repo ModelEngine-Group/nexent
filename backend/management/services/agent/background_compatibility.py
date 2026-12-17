@@ -2,9 +2,9 @@
 """Own standard execution for old background callers without an automation source."""
 
 from contracts.agent import AgentRequest
-from contracts.agentos import AgentRunReference, TrackedBackgroundResult
+from agentos.protocol import AgentRunReference, TrackedBackgroundResult
 from contracts.conversation import MessageSource
-from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
+from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from contracts.errors.exceptions import (
     AgentBackgroundError, RuntimeMetadataVersionConflict, RuntimeServiceUnavailableError, RuntimeUpstreamError,
     WorkbenchConfigVersionConflict, WorkbenchError,

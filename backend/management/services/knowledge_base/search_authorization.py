@@ -3,7 +3,7 @@
 
 from collections import defaultdict
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeBaseGrant,
     KnowledgeLegacySearchFile,
     KnowledgeSearchAuthorization,

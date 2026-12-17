@@ -443,7 +443,7 @@ _utils_pkg.agent_profile_utils = _agent_profile_stub
 
 _utils_prompt_template_module = MagicMock()
 _utils_prompt_template_module.get_prompt_template = MagicMock()
-sys.modules["management.services.agent.prompt"] = _utils_prompt_template_module
+sys.modules["infrastructure.agent_prompt_catalog"] = _utils_prompt_template_module
 _utils_pkg.prompt_template_utils = _utils_prompt_template_module
 
 _nexent_core_models_module = types.ModuleType("nexent.core.models")

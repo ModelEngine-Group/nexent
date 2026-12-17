@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import ManagementOperation, WorkbenchDebugSkillLookup, WorkbenchSkillLookup, WorkbenchSkillMounts
+from agentos.protocol import ManagementOperation, WorkbenchDebugSkillLookup, WorkbenchSkillLookup, WorkbenchSkillMounts
 from contracts.constants import environment
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from infrastructure.rdb import workbench_mounts

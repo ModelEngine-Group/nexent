@@ -4,7 +4,7 @@
 import mimetypes
 from typing import Annotated
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeContentRequest,
     KnowledgeLegacyImageRequest,
 )

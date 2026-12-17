@@ -9,7 +9,7 @@ from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from starlette.responses import Response
 
 from contracts.agent import AgentRequest
-from contracts.agentos import (
+from agentos.protocol import (
     EVENT_ID_PATTERN,
     IDEMPOTENCY_KEY_PATTERN,
     RUN_ID_PATTERN,

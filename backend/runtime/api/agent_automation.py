@@ -5,9 +5,9 @@ import asyncio
 import logging
 
 from anyio import CancelScope
-from contracts.agentos import AgentRunReference, AgentStop
+from agentos.protocol import AgentRunReference, AgentStop
 from contracts.automation import AutomationResponse
-from contracts.automation_ingress import AutomationManualCompletion
+from agentos.automation_ingress import AutomationManualCompletion
 from contracts.errors.exceptions import (
     AgentAutomationError,
     RuntimeServiceTimeoutError,

@@ -137,9 +137,9 @@ oauth_service_mock.get_oauth_config = MagicMock(
 sys.modules["services"] = MagicMock()
 auth_utils_mock.parse_state = oauth_service_mock.parse_state
 sys.modules["management.services.identity.oauth"] = oauth_service_mock
-# management.api.identity.oauth imports management.services.monitoring.audit; the blanket `services` MagicMock
+# management.api.identity.oauth imports web.server.security_audit; the blanket `services` MagicMock
 # above is not a package, so the audit submodule must be pre-registered.
-sys.modules["management.services.monitoring.audit"] = MagicMock()
+sys.modules["web.server.security_audit"] = MagicMock()
 
 nexent_mock = MagicMock()
 sys.modules["nexent"] = nexent_mock

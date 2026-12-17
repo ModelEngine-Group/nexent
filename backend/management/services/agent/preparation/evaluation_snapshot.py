@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from contracts.conversation import format_annotations_for_llm
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.agentos import (
+from agentos.protocol import (
     AgentRunReference, EvaluationAgentRun, PreparedAgentRun, PreparedConversationHistory, PreparedConversationScope, PreparedEphemeralRun,
 )
 from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
@@ -17,7 +17,7 @@ from contracts.errors.exceptions import (
     AppException, ForbiddenError, RuntimeMetadataValidationError, RuntimeMetadataVersionConflict, SnapshotCompilationError, ValidationError,
 )
 from contracts.knowledge import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
-from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields, validate_runtime_metadata
+from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields, validate_runtime_metadata
 from infrastructure.agent_attachments import validate_attachment_references
 from infrastructure.agent_snapshot import compile_snapshot as compile_snapshot
 from infrastructure.agent_snapshot_input import build_evaluation_input as build_evaluation_input
@@ -441,7 +441,7 @@ async def prepare_conversation_snapshot(
             snapshot = snapshot.model_copy(update={"mcp_header_metadata": transport})
     if snapshot is not None:
         from contracts.constants.environment import LOCAL_MCP_SERVER, OPS_MONITORING_ENABLED
-        from management.services.mcp.addressing import get_tenant_local_mcp_server
+        from infrastructure.mcp_execution import get_tenant_local_mcp_server
         from management.services.agent.monitoring_catalog import prepare_tenant_monitoring_catalog
 
         if OPS_MONITORING_ENABLED:

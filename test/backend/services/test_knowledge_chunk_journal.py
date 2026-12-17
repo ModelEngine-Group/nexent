@@ -5,8 +5,8 @@ from time import monotonic
 
 import pytest
 import sqlalchemy as sa
-from contracts.agentos_knowledge import KnowledgeFileReference
-from contracts.knowledge_chunk_mutation import ChunkMutationIntent
+from agentos.knowledge import KnowledgeFileReference
+from agentos.knowledge_chunk_mutation import ChunkMutationIntent
 from nexent.storage.errors import Conflict, InvalidInput, ScopeDenied
 from nexent.storage.models import OperationContext, WriteOutcome
 from runtime.knowledge_base.chunk_journal import ChunkMutationJournal
@@ -260,7 +260,7 @@ def test_contract_rejects_partial_or_foreign_file_binding(values):
 
 
 def test_two_row_completion_rolls_back_on_marker_conflict(journal, monkeypatch):
-    from contracts.knowledge_chunk_mutation import STATES
+    from agentos.knowledge_chunk_mutation import STATES
 
     manager, *_ = journal
     row = reserve(intent(), manager)
@@ -424,7 +424,7 @@ def test_read_only_binding_cannot_mutate(journal):
     ],
 )
 def test_database_constraints_reject_partial_effects(journal, target, values):
-    from contracts.knowledge_chunk_mutation import CHANGES, STATES
+    from agentos.knowledge_chunk_mutation import CHANGES, STATES
     from nexent.storage.models import FieldPatch, Revision
 
     manager, records, _ = journal

@@ -170,10 +170,10 @@ install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 from test.common.database_stubs import install_serialization_stub
 install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 
-# Stub management.services.agent.prompt to avoid requiring PyYAML
-prompt_mod = types.ModuleType("management.services.agent.prompt")
+# Stub infrastructure.agent_prompt_catalog to avoid requiring PyYAML
+prompt_mod = types.ModuleType("infrastructure.agent_prompt_catalog")
 prompt_mod.load_prompt = lambda language="zh": {"USER_PROMPT":"{{question}}", "SYSTEM_PROMPT":"SYS"}
-sys.modules["management.services.agent.prompt"] = prompt_mod
+sys.modules["infrastructure.agent_prompt_catalog"] = prompt_mod
 
 # Stub storage components
 storage_factory_mod = types.ModuleType("nexent.storage.storage_client_factory")

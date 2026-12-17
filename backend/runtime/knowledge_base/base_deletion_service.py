@@ -8,7 +8,7 @@ from time import monotonic
 from uuid import uuid4
 
 from contracts.errors.exceptions import RuntimeServiceTimeoutError
-from contracts.knowledge_base_deletion import (
+from agentos.knowledge_base_deletion import (
     KnowledgeBaseDelete,
     KnowledgeBaseDeleteAuthorization,
     KnowledgeBaseDeleteLookup,

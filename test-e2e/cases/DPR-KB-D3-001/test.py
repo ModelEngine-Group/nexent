@@ -21,7 +21,7 @@ def test_durable_knowledge_visibility(record_property, monkeypatch):
     root = Path(__file__).resolve().parents[3]
     sys.path[:0] = [str(root), str(root / "backend"), str(root / "sdk")]
     import sqlalchemy as sa
-    from contracts.agentos_knowledge import (
+    from agentos.knowledge import (
         KnowledgeFileDelete,
         KnowledgeFileUpload,
         KnowledgeJobLookup,

@@ -117,7 +117,7 @@ def test_cancel_before_model_starts_never_opens_transport(transport):
 
 
 def test_scope_reset_does_not_leak_cancel_to_unrelated_worker(monkeypatch):
-    from contracts.agentos import ModelResult
+    from agentos.protocol import ModelResult
     client = Mock(invoke_model=AsyncMock(return_value=ModelResult(revision='v1', output={'content': 'answer'})))
     monkeypatch.setattr(model, '_model_client', lambda: client)
     scope = RunCancellationScope()

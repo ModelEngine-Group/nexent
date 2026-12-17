@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.agentos import AgentStop
+from agentos.protocol import AgentStop
 from infrastructure.agentos_identity import ServicePrincipal
 from runtime.agentos import resume
 

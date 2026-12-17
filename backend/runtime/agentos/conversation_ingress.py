@@ -11,7 +11,7 @@ from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse, Response
 
-from contracts.agentos import (
+from agentos.protocol import (
     REPLAY_COUNT_HEADER,
     AgentLegacyResume,
     AgentResume,

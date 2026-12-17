@@ -8,7 +8,7 @@ import pytest
 from starlette.responses import StreamingResponse
 
 from contracts.agent import NL2AgentRunRequest
-from contracts.agentos import PreparedAgentCreatorRun
+from agentos.protocol import PreparedAgentCreatorRun
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent import creator_run
 from management.services.agent.nl2agent.service import Nl2AgentDraftSaveError

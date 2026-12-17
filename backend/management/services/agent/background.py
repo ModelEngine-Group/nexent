@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from contracts.agent import AgentRequest
-from contracts.agentos import AgentRunReference, AgentStop, BackgroundRun, TrackedBackgroundResult
+from agentos.protocol import AgentRunReference, AgentStop, BackgroundRun, TrackedBackgroundResult
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError

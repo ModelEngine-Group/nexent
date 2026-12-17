@@ -6,7 +6,7 @@ import hmac
 import json
 from urllib.parse import urlencode
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeContentRequest,
     KnowledgeLegacyImageRequest,
 )

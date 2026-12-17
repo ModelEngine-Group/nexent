@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from infrastructure.rdb import automation_execution
 from management.db.automation import repository
-from management.db.automation.models import AgentAutomationRun, AgentAutomationTask
+from infrastructure.rdb.automation_ownership import AgentAutomationRun, AgentAutomationTask
 
 NOW = datetime(2026, 11, 19, 1)
 RUN_ID = "a" * 32

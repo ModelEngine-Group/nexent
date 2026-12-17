@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 import sqlalchemy as sa
-from contracts.agentos_knowledge import KnowledgeJobState
+from agentos.knowledge import KnowledgeJobState
 from contracts.knowledge_deletion import DELETION_DATASET
 from contracts.knowledge_ingestion import INGESTION_DATASET
 from management.services.knowledge_base.deletion.journal import DeletionJournal

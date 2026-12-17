@@ -10,7 +10,7 @@ from sqlalchemy import JSON, DefaultClause, MetaData, create_engine, select, tex
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
-from contracts.agentos import AgentRunReference
+from agentos.protocol import AgentRunReference
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from infrastructure.rdb.agent_execution import AgentExecution

@@ -4,7 +4,7 @@
 import logging
 from contextlib import contextmanager
 
-from contracts.knowledge_collections import KnowledgeCollectionMetrics, KnowledgeVectorMedia
+from agentos.knowledge_collections import KnowledgeCollectionMetrics, KnowledgeVectorMedia
 from nexent.storage.errors import (
     Conflict,
     InvalidInput,

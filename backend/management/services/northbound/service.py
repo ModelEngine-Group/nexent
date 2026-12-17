@@ -40,7 +40,7 @@ from management.db.conversation.repository import (
     get_conversation_messages,
 )
 from management.db.identity.token import log_token_usage
-from contracts.agentos import AgentResume
+from agentos.protocol import AgentResume
 from management.db.knowledge_base.repository import get_knowledge_info_by_tenant_id
 from management.services.agent.management import get_agent_by_name_impl
 from management.services.agent.runtime.client import forward_agent_stop, forward_conversation_resume, forward_northbound_run
@@ -68,7 +68,7 @@ from management.services.knowledge_base.scope import (
 from management.services.knowledge_base.service import ElasticSearchService
 from management.services.model.management import list_models_for_tenant
 from management.utils.model_credentials import sanitize_model_credentials
-from contracts.runtime_metadata import (
+from agentos.runtime_metadata import (
     runtime_metadata_hash,
     validate_runtime_metadata,
 )

@@ -3,7 +3,7 @@
 
 import logging
 
-from contracts.agentos import PreparedEvaluationRun
+from agentos.protocol import PreparedEvaluationRun
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, SnapshotCompilationError
 from contracts.evaluation import AgentEvaluationTrialRunRequest

@@ -20,7 +20,7 @@ from management.services.identity.cas import (
     renew_with_ticket,
     revoke_from_logout_request,
 )
-from management.services.monitoring.audit import record_security_event
+from web.server.security_audit import record_security_event
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/user/cas", tags=["cas"])

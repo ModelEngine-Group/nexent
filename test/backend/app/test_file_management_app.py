@@ -43,11 +43,11 @@ sys.modules.setdefault("services", services_pkg)
 import importlib.util
 
 _audit_spec = importlib.util.spec_from_file_location(
-    "management.services.monitoring.audit",
-    os.path.join(BACKEND_ROOT, "management", "services", "monitoring", "audit.py"),
+    "web.server.security_audit",
+    os.path.join(BACKEND_ROOT, "..", "web", "server", "security_audit.py"),
 )
 _audit_module = importlib.util.module_from_spec(_audit_spec)
-sys.modules["management.services.monitoring.audit"] = _audit_module
+sys.modules["web.server.security_audit"] = _audit_module
 _audit_spec.loader.exec_module(_audit_module)
 
 sfms_stub = types.ModuleType("management.services.file.service")

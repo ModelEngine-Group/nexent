@@ -52,8 +52,8 @@ def test_trusted_outlet_postgres_lifecycle(monkeypatch):
         from infrastructure.rdb import client
         from infrastructure.rdb.client import get_db_session
         from management.db.models import ModelRecord
-        from management.db.model.repository import create_model_record, get_model_by_model_id
-        from management.db.model.outlets import create_resolved_model_record, update_resolved_model_record
+        from infrastructure.rdb.model_records import create_model_record, get_model_by_model_id
+        from infrastructure.rdb.outlets import create_resolved_model_record, update_resolved_model_record
         from management.services.model.adapter import restore_model_snapshot
         from management.services.model.outlet.legacy import create_legacy_llm_outlet, update_legacy_llm_outlet
         from management.services.model.outlet.migration import migrate_legacy_outlets, build_legacy_outlet_snapshot

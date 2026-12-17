@@ -4,7 +4,7 @@
 import asyncio
 import logging
 
-from contracts.agentos import (
+from agentos.protocol import (
     AgentRunReference,
 )
 from contracts.conversation import MessageSource

@@ -4,8 +4,8 @@
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agentos import ModelMetadata, ModelResult
-from contracts.knowledge_chunk_mutation import mutation_id
+from agentos.protocol import ModelMetadata, ModelResult
+from agentos.knowledge_chunk_mutation import mutation_id
 from nexent.storage.errors import InvalidInput
 
 from test.backend.services.test_knowledge_chunk_creation import context

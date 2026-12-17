@@ -6,7 +6,7 @@ import asyncio
 import pytest
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import PreparedAgentCreatorRun
+from agentos.protocol import PreparedAgentCreatorRun
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent import creator_run
 

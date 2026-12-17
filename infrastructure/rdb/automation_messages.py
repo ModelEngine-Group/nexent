@@ -5,7 +5,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from contracts.automation_ingress import AutomationPreparedSource
+from agentos.automation_ingress import AutomationPreparedSource
 from contracts.conversation import MessageSource
 from contracts.errors.exceptions import (
     AutomationCapabilityBindingInvalidError,

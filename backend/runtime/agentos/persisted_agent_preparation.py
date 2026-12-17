@@ -6,7 +6,7 @@ from functools import cache, partial
 from uuid import uuid4
 
 from contracts.agent import ToolParamsRequest, WorkbenchSessionConfig
-from contracts.agentos import (
+from agentos.protocol import (
     PreparedAgentRun,
     PreparedConversationScope,
     PreparedEvaluationRun,

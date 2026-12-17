@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.agentos import EvaluationSkillTool
+from agentos.protocol import EvaluationSkillTool
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import WorkbenchError
 from infrastructure.agentos_identity import ServicePrincipal

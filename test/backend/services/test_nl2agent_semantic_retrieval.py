@@ -9,7 +9,7 @@ import pytest
 
 from infrastructure import nl2agent_resource_flow as shared_flow
 from infrastructure import nl2agent_semantic_retrieval as retrieval
-from management.services.agent.nl2agent.state_service import ResourceScope
+from infrastructure.redis.nl2agent_state import ResourceScope
 
 
 def resource(index, name=None):
@@ -471,7 +471,7 @@ async def test_removed_resource_is_not_reintroduced_by_cache(environment):
 
 async def test_candidate_revoked_during_es_search_is_not_disclosed(workflow, mocker):
     from contracts.nl2agent_resources import RequirementDiscoveryInput
-    from management.services.agent.nl2agent.state_service import ResourceStateError
+    from infrastructure.redis.nl2agent_state import ResourceStateError
     flow, state, scope = workflow
     initial = [resource(1)]
     mocker.patch.object(flow.legacy, "_load_installed_resource_catalog", side_effect=[initial, []])

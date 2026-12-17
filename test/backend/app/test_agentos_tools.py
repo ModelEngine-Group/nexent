@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
-from contracts.agentos import AgentToolInvocation, AgentToolResult, ToolBinding
+from agentos.protocol import AgentToolInvocation, AgentToolResult, ToolBinding
 from contracts.constants import environment
 from fastapi import FastAPI
 from runtime.agentos import tools

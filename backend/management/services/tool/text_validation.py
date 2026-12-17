@@ -3,10 +3,10 @@
 
 from uuid import uuid4
 
-from contracts.agentos import AgentToolInvocation
+from agentos.protocol import AgentToolInvocation
 from contracts.constants import environment
 from contracts.errors.exceptions import ToolExecutionException
-from management.services.agent.preparation.analysis import prepare_analysis_tool
+from infrastructure.agent_preparation_analysis import prepare_analysis_tool
 from nexent.core.agents.contracts.config import ToolConfig
 from nexent.core.concurrency import run_blocking
 

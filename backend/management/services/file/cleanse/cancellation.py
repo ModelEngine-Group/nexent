@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Cancel a fenced knowledge resource without impersonating individual job owners."""
 
-from contracts.agentos_knowledge import KnowledgeFileReference
+from agentos.knowledge import KnowledgeFileReference
 from contracts.knowledge_deletion import KnowledgeDeletionIntent
 from management.services.file.cleanse.jobs import DATASET
 from management.services.knowledge_base.file.authorization import (

@@ -241,7 +241,7 @@ sys.modules["management.db.mcp.remote"] = MagicMock()
 sys.modules["management.db.agent.version"] = MagicMock()
 sys.modules["management.db.identity.group"] = MagicMock()
 sys.modules["management.db.identity.user_tenant"] = MagicMock()
-sys.modules["management.db.model.repository"] = MagicMock()
+sys.modules["infrastructure.rdb.model_records"] = MagicMock()
 
 # Mock a2a_agent_db (referenced by agent_service.py)
 sys.modules["management.db.a2a.repository"] = MagicMock()
@@ -518,7 +518,7 @@ tenant_settings_mock = MagicMock()
 tenant_settings_mock.tenant_config_manager = MagicMock()
 tenant_settings_mock.tenant_config_manager.get_model_config = MagicMock()
 sys.modules["management.services.configuration.tenant.settings"] = tenant_settings_mock
-sys.modules["management.services.agent.prompt"] = MagicMock()
+sys.modules["infrastructure.agent_prompt_catalog"] = MagicMock()
 sys.modules["management.services.model.invocation"] = MagicMock()
 sys.modules["infrastructure.trace.bootstrap"] = MagicMock()
 
@@ -665,7 +665,7 @@ from management.services.conversation.service import (
 from management.services.agent.context import (
     prepend_current_time,
 )
-from management.services.agent.stream import (
+from infrastructure.agent_output.stream import (
     AssistantMessageProjection,
 )
 from management.services.agent.read import (
@@ -10973,7 +10973,7 @@ def test_extract_skill_file_upload_payloads_multiple_objects():
 
 def test_safe_agent_stream_error_chunk_contains_type():
     """_safe_agent_stream_error_chunk should return error chunk with type."""
-    from management.services.agent.stream import (
+    from infrastructure.agent_output.stream import (
         safe_agent_stream_error_chunk as _safe_agent_stream_error_chunk,
     )
 
@@ -11084,7 +11084,7 @@ def test_check_agent_value_duplicate_mismatched_case():
 # Tests for _safe_agent_stream_error_chunk with multiple calls
 def test_safe_agent_stream_error_chunk_consistent():
     """_safe_agent_stream_error_chunk should return consistent output."""
-    from management.services.agent.stream import (
+    from infrastructure.agent_output.stream import (
         safe_agent_stream_error_chunk as _safe_agent_stream_error_chunk,
     )
 
@@ -12108,7 +12108,7 @@ class TestSafeAgentStreamErrorChunk:
 
     def test_safe_agent_stream_error_chunk_format(self):
         """Test _safe_agent_stream_error_chunk returns properly formatted SSE chunk."""
-        from management.services.agent.stream import (
+        from infrastructure.agent_output.stream import (
             safe_agent_stream_error_chunk as _safe_agent_stream_error_chunk,
         )
 
@@ -12120,7 +12120,7 @@ class TestSafeAgentStreamErrorChunk:
 
     def test_safe_agent_stream_error_chunk_contains_safe_message(self):
         """Test _safe_agent_stream_error_chunk contains safe error message."""
-        from management.services.agent.stream import (
+        from infrastructure.agent_output.stream import (
             safe_agent_stream_error_chunk as _safe_agent_stream_error_chunk,
         )
 

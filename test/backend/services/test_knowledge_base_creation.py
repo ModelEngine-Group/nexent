@@ -8,8 +8,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
-from contracts.agentos import ModelMetadata
-from contracts.knowledge_collections import KnowledgeCollectionEnsured
+from agentos.protocol import ModelMetadata
+from agentos.knowledge_collections import KnowledgeCollectionEnsured
 from management.services.knowledge_base import creation as module
 from nexent.storage.errors import (
     Conflict,

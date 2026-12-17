@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
-from contracts.knowledge_collections import KnowledgeCollectionsUsageResult
+from agentos.knowledge_collections import KnowledgeCollectionsUsageResult
 from management.services.knowledge_base.usage import cache as usage_cache
 from nexent.storage.errors import Conflict, ScopeDenied
 

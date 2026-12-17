@@ -22,7 +22,7 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
 from infrastructure.redis.run_state import runtime_state_service
 from management.db.agent.models import AgentInfo
-from management.db.automation.models import AgentAutomationRun, AgentAutomationTask
+from infrastructure.rdb.automation_ownership import AgentAutomationRun, AgentAutomationTask
 from management.db.automation.repository import (
     claim_due_tasks, create_run, create_task, get_task, list_runs, release_task_lock, renew_task_lock,
     update_task_if_lock_owner,

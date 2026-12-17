@@ -3,7 +3,7 @@
 
 import logging
 
-from contracts.agentos import (
+from agentos.protocol import (
     BODY_KEY,
     PRINCIPAL_KEY,
     ModelInvocation,

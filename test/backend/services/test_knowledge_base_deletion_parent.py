@@ -13,7 +13,7 @@ from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstr
 from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
 from contracts.knowledge_admission import UPLOAD_ADMISSION_DATASET as FILES
 from contracts.knowledge_admission import KnowledgeBaseDeletionIntent
-from contracts.knowledge_base_deletion import (
+from agentos.knowledge_base_deletion import (
     KnowledgeBaseDeleteState,
     knowledge_base_deletion_id,
 )

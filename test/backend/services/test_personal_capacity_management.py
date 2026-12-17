@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.knowledge_collections import KnowledgeCollectionsUsageResult
+from agentos.knowledge_collections import KnowledgeCollectionsUsageResult
 from nexent.storage.errors import ScopeDenied
 
 from infrastructure.agentos_identity import ServicePrincipal

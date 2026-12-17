@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import StreamingResponse
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.agentos import AgentResume, CompatibilityConversationRun
+from agentos.protocol import AgentResume, CompatibilityConversationRun
 from contracts.constants.constants import DEFAULT_EN_TITLE
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionRequestConflict, AdmissionScopeError

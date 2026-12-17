@@ -32,7 +32,7 @@ from runtime.agentos.middleware import AgentOSMiddleware
 from infrastructure import mcp_execution
 from infrastructure.system_configuration import runtime as system_configuration
 from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
-from management.services.mcp import addressing as mcp_addressing
+from infrastructure import mcp_execution as mcp_addressing
 from model_controls.api import install_fixture_gateway_session
 from model_controls.database import database_fixture
 from model_controls.provider import Provider
@@ -114,7 +114,7 @@ class RuntimeFixture:
                     "business_logic_model_id": row.business_logic_model_id}
 
     def set_outlet_defaults(self, label, values):
-        from management.db.model.models import ModelRecord
+        from infrastructure.rdb.model_record import ModelRecord
         from management.services.model.adapter import restore_model_snapshot
         from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
         from nexent.core.model_service.registry import model_service_references

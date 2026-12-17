@@ -6,7 +6,7 @@ import logging
 import math
 from functools import cache, partial
 
-from contracts.agentos import (
+from agentos.protocol import (
     BODY_KEY,
     PRINCIPAL_KEY,
     AgentMemoryReceipt,

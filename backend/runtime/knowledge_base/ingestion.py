@@ -10,13 +10,13 @@ from threading import Lock
 from httpx import ConnectError
 from requests.exceptions import ConnectionError as RequestsConnectionError
 
-from contracts.agentos import EmbeddingInvocation
-from contracts.agentos_knowledge import (
+from agentos.protocol import EmbeddingInvocation
+from agentos.knowledge import (
     CleanseArtifact,
     KnowledgeFileSourceDisplay,
     KnowledgeFileUpload,
 )
-from contracts.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import (
     CapabilityUnsupported,

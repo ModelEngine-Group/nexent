@@ -61,7 +61,7 @@ def test_embedding_threshold_configuration(mocker, value, expected):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("empty", [False, True])
 async def test_hybrid_unique_verification_then_uncovered_without_recall(mocker, empty):
-    from management.services.agent.nl2agent.state_service import ResourceScope
+    from infrastructure.redis.nl2agent_state import ResourceScope
 
     scope = ResourceScope("tenant", "user", 1, "2", "run")
     saved = {}

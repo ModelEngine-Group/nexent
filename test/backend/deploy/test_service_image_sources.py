@@ -106,7 +106,7 @@ def test_management_packages_creator_imports_without_sharing_them_with_runtime()
     dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
     management = dockerfile.split(" AS management\n", 1)[1].split("\nFROM ", 1)[0]
     assert "COPY backend/management /opt/backend/management" in management.splitlines()
-    assert (ROOT / "backend/management/services/agent/nl2agent/state_service.py").is_file()
+    assert (ROOT / "infrastructure/redis/nl2agent_state.py").is_file()
     catalog = "backend/management/services/model/configs/model_catalog.json"
     assert (ROOT / catalog).is_file()
     for target in ("runtime", "backend-common-files", "backend-common"):
@@ -358,7 +358,7 @@ def test_ops_dockerfile_includes_dependencies_without_other_launchers():
     assert "infrastructure/rdb/client.py" in files
     assert "infrastructure/rdb/agent_monitoring.py" in files
     assert "infrastructure/rdb/knowledge_search_records.py" in files
-    assert "backend/management/db/knowledge_base/models.py" not in files
+    assert not any(path.startswith("backend/management/db/knowledge_base/") for path in files)
     assert "infrastructure/rdb/knowledge_file_record.py" not in files
     assert "backend/management/launcher.py" not in files
     assert "backend/runtime/launcher.py" not in files

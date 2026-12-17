@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from contracts.agentos import ChatOptions
+from agentos.protocol import ChatOptions
 from contracts.constants.environment import AGENT_AUTOMATION_MIN_INTERVAL_SECONDS
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 

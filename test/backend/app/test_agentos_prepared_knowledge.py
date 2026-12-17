@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import pytest
-from contracts.agentos import PreparedEvaluationRun
+from agentos.protocol import PreparedEvaluationRun
 from fastapi import HTTPException
 from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
@@ -22,7 +22,7 @@ def metadata_client(mocker):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    from contracts.agentos import ModelMetadata
+    from agentos.protocol import ModelMetadata
     from management.services.agent.preparation import knowledge_search
 
     client = SimpleNamespace(get_model=AsyncMock(return_value=ModelMetadata(
@@ -38,7 +38,7 @@ def metadata_client(mocker):
 
 @pytest.fixture
 def knowledge_tool(mocker):
-    from contracts.agentos_knowledge import KnowledgeFileReference
+    from agentos.knowledge import KnowledgeFileReference
     mocker.patch("management.services.agent.preparation.knowledge_search.prepare_tool_files", return_value=[
         KnowledgeFileReference(knowledge_id=7, file_id="a" * 32, file_version=0)])
     return ToolConfig(
@@ -51,8 +51,8 @@ def knowledge_tool(mocker):
 def test_materialized_tool_keeps_live_resource_namespace(mocker, shared):
     from types import SimpleNamespace
 
-    from contracts.agentos import KnowledgeSearchBinding
-    from contracts.agentos_knowledge import KnowledgeBaseGrant, KnowledgeSearchGrant
+    from agentos.protocol import KnowledgeSearchBinding
+    from agentos.knowledge import KnowledgeBaseGrant, KnowledgeSearchGrant
     from contracts.constants.constants import ASSET_OWNER_TENANT_ID
     from runtime.agentos import prepared_knowledge
 
@@ -126,7 +126,7 @@ async def test_prepared_knowledge_search_preserves_scope_and_model_revision(mock
         model_lookup.assert_called_once_with(12, "user-a", "tenant-a")
 
     runtime_records = [] if change == "foreign" else [dict(index, embedding_model_id=13) if change == "stale" else index]
-    from contracts.agentos_knowledge import KnowledgeBaseGrant, KnowledgeSearchGrant
+    from agentos.knowledge import KnowledgeBaseGrant, KnowledgeSearchGrant
     from contracts.errors.exceptions import RuntimeUpstreamError
 
     from infrastructure.knowledge_search import knowledge_search_revision
@@ -183,7 +183,7 @@ async def test_prepared_knowledge_search_preserves_scope_and_model_revision(mock
 @pytest.mark.parametrize("named_available", [True, False])
 @pytest.mark.asyncio
 async def test_prepared_knowledge_reranking_keeps_named_then_tenant_default(mocker, knowledge_tool, named_available, metadata_client):
-    from contracts.agentos import ToolBinding
+    from agentos.protocol import ToolBinding
     from management.services.agent.preparation import knowledge_search
     from runtime.agentos import prepared_knowledge
 
@@ -199,7 +199,7 @@ async def test_prepared_knowledge_reranking_keeps_named_then_tenant_default(mock
 
     mocker.patch.object(knowledge_search, "read_knowledge_search_records", return_value=[index])
     mocker.patch.object(knowledge_search, "resolve_knowledge_base_permissions", return_value={"kb-authorized": "EDIT"})
-    from contracts.agentos import ModelCatalogEntry, ModelCatalogPage, ModelMetadata
+    from agentos.protocol import ModelCatalogEntry, ModelCatalogPage, ModelMetadata
     def metadata(record):
         return ModelMetadata(model_id=record["model_id"], model_type=record["model_type"],
                              display_name=record["display_name"], revision="revision-1")
@@ -212,7 +212,7 @@ async def test_prepared_knowledge_reranking_keeps_named_then_tenant_default(mock
     assert "private-named-reranker" not in binding.model_dump_json()
     assert "private-default-reranker" not in binding.model_dump_json()
 
-    from contracts.agentos_knowledge import KnowledgeBaseGrant, KnowledgeSearchGrant
+    from agentos.knowledge import KnowledgeBaseGrant, KnowledgeSearchGrant
 
     from infrastructure.knowledge_search import knowledge_search_revision
     mocker.patch.object(prepared_knowledge, "_current_grant", return_value=KnowledgeSearchGrant(knowledge_bases=[
@@ -342,8 +342,8 @@ async def test_portable_tool_compiler_resolves_knowledge_without_building_legacy
 
 
 def test_runtime_compiler_binds_each_authorized_collection_and_file(mocker, knowledge_tool):
-    from contracts.agentos import KnowledgeSearchBinding
-    from contracts.agentos_knowledge import KnowledgeFileReference
+    from agentos.protocol import KnowledgeSearchBinding
+    from agentos.knowledge import KnowledgeFileReference
     from infrastructure import agent_preparation_knowledge as native_compiler
     from infrastructure import knowledge_tool_files
 
@@ -404,7 +404,7 @@ def test_prepared_model_revision_matches_database_list_and_id_formats(mocker):
 
 @pytest.mark.parametrize("binding_ids", [["sdk_knowledge:"], ["sdk_knowledge:tenant", "sdk_knowledge:tenant"]])
 def test_knowledge_alias_shape_is_rejected_before_storage_access(mocker, binding_ids):
-    from contracts.agentos import ToolBinding
+    from agentos.protocol import ToolBinding
     from runtime.agentos import prepared_knowledge
 
     lookup = mocker.patch.object(prepared_knowledge, "_current_grant")
@@ -423,7 +423,7 @@ def test_knowledge_alias_shape_is_rejected_before_storage_access(mocker, binding
 def test_distinct_knowledge_catalog_aliases_keep_independent_sdk_configuration(mocker):
     from types import SimpleNamespace
 
-    from contracts.agentos import ToolBinding
+    from agentos.protocol import ToolBinding
     from runtime.agentos import prepared_knowledge
 
     storage = mocker.patch.object(prepared_knowledge, "_current_grant")

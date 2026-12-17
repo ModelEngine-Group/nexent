@@ -67,7 +67,7 @@ from management.db.mcp.remote import (
     delete_mcp_record_by_name_and_url,
     get_mcp_records_by_tenant,
 )
-from management.db.model.repository import delete_model_record, get_model_records
+from infrastructure.rdb.model_records import delete_model_record, get_model_records
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import delete_tools_by_agent_id
 from management.services.identity import users as user_service

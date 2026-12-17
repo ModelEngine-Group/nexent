@@ -25,7 +25,7 @@ from infrastructure.redis.nl2agent_prompt_state import (
     prompt_key as _key,
     require_no_pending as _require_no_pending,
 )
-from management.services.agent.nl2agent.state_service import (
+from infrastructure.redis.nl2agent_state import (
     ResourceScope, read_resource_state, update_resource_state,
 )
 

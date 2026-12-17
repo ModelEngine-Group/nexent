@@ -58,7 +58,7 @@ from management.db.agent.version import (
     query_current_version_no,
 )
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.db.model.repository import get_model_by_model_id
+from infrastructure.rdb.model_records import get_model_by_model_id
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import (
     create_or_update_tool_by_tool_info,
@@ -119,7 +119,7 @@ from management.services.agent.policy import (
     build_sandbox_policy,
     get_sandbox_minio_client,
 )
-from management.services.agent.stream import (
+from infrastructure.agent_output.stream import (
     finalize_buffered_unit_fragments as _finalize_buffered_unit_fragments,
 )
 from management.services.agent.transfer import (

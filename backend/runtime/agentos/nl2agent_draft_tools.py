@@ -5,7 +5,7 @@ import asyncio
 import json
 import logging
 
-from contracts.agentos import NL2AgentToolCall
+from agentos.protocol import NL2AgentToolCall
 from infrastructure.agentos_client import management_client
 from agentos.creator_ingress import CreatorDraftCommand, DRAFT_ARGUMENTS
 from contracts.errors.exceptions import (

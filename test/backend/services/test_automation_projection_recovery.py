@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.agentos import AgentRunReference, AgentRunState, AgentStop
+from agentos.protocol import AgentRunReference, AgentRunState, AgentStop
 from contracts.conversation import MessageSource
 from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from management.services.automation import runner

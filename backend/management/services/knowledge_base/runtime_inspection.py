@@ -3,14 +3,14 @@
 
 import asyncio
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeBaseInspect,
     KnowledgeSearchAuthorization,
     ModelVersion,
 )
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceTimeoutError
-from contracts.knowledge_collections import KnowledgeCollectionsDescribe
+from agentos.knowledge_collections import KnowledgeCollectionsDescribe
 from contracts.knowledge_maintenance import RuntimeInspectionPage
 from management.services.knowledge_base.search_authorization import (
     KnowledgeSearchAuthorizationPolicy,

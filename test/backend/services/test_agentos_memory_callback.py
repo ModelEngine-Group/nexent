@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from contracts.agentos import AgentMemoryReceipt, AgentMemoryStored, AgentResource, ToolBinding
+from agentos.protocol import AgentMemoryReceipt, AgentMemoryStored, AgentResource, ToolBinding
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.memory import agentos_callback
 from runtime.agentos import memory_delivery, prepared_memory

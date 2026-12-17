@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from contracts.agentos import AgentRunReference, PreparedEvaluationRun
+from agentos.protocol import AgentRunReference, PreparedEvaluationRun
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import SnapshotCompilationError
 from infrastructure.agent_model_config import create_model_config_from_record
@@ -337,7 +337,7 @@ def test_prepared_skill_tools_only_enable_artifact_publication_for_conversations
 
     monkeypatch.setattr(prepared_evaluation, "materialize_skill_tools", materialize_skills)
     actor = ServicePrincipal("actor", "tenant")
-    from contracts.agentos import AgentResource
+    from agentos.protocol import AgentResource
     from runtime.agentos.prepared_mcp import PreparedMCP
 
     resource = AgentResource(agent_id=1, version_no=1, name="agent", description="", prompt_templates={})

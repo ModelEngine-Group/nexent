@@ -4,7 +4,7 @@ import logging
 from threading import Lock
 from typing import List, Optional
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeContentRequest,
     KnowledgeLegacyImageRequest,
 )

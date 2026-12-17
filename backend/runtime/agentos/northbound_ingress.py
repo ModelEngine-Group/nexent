@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import Response
 
 from web.server.northbound import check_and_consume_rate_limit
-from contracts.agentos import (
+from agentos.protocol import (
     AgentResume,
     AgentRunReference,
     AgentStop,
@@ -22,7 +22,7 @@ from contracts.errors.exceptions import (
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
 )
-from contracts.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation
+from agentos.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation
 from infrastructure.agent_output.agentos_events import active_run_error_response
 from infrastructure.agent_output.northbound import announce_chat_creation, finish_chat_response
 from infrastructure.agentos_identity import ServicePrincipal

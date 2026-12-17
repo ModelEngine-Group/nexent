@@ -16,7 +16,7 @@ import uvicorn
 from fastapi import FastAPI, Request, Response
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import (
+from agentos.protocol import (
     TurnModelGeneration, AgentOperation, AgentResume, AgentRunReference, AgentStop, BackgroundRun,
     CompatibilityStop, EvaluationAgentResult, EvaluationAgentRun, PreparedAgentRun, PreparedEvaluationRun,
     TrackedBackgroundResult,
@@ -105,7 +105,7 @@ def serve(app):
 @pytest.mark.case_id("AOS-TRANSPORT-D3-001")
 @pytest.mark.asyncio
 async def test_signed_agentos_transport(monkeypatch, tmp_path):
-    from contracts.agentos import ModelOperation, ModelReference, PRINCIPAL_KEY
+    from agentos.protocol import ModelOperation, ModelReference, PRINCIPAL_KEY
     monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-current-transport-key")
     actor = ServicePrincipal("user-a", "tenant-a")
     runtime = FastAPI(root_path="/api")
@@ -215,7 +215,7 @@ async def memory_worker(monkeypatch, lane):
 async def _assert_memory_store_over_signed_http(monkeypatch):
     from unittest.mock import AsyncMock, Mock
 
-    from contracts.agentos import MemoryOperation
+    from agentos.protocol import MemoryOperation
     from management.services.memory import provider
     from nexent.memory.embedding_model import EmbeddingModelInfo
     from runtime.agentos import memory
@@ -294,7 +294,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
     from infrastructure.agent_model_config import create_model_config_from_record
     from infrastructure.local_tool_execution import build_local_tool
     from infrastructure.rdb import account_access, client as rdb_client
-    from contracts.agentos import PreparedConversationScope
+    from agentos.protocol import PreparedConversationScope
     from contracts.model import WorkbenchGenerationConfig
     from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID
     from management.services.agent.preparation import evaluation_snapshot
@@ -976,7 +976,8 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
     from infrastructure.local_tool_execution import build_local_tool
     from management.services.knowledge_base.providers import aidp as independent_aidp_proxy
     from management.services.agent.runtime import client as runtime_client
-    from management.services.agent.preparation import analysis, evaluation_snapshot, knowledge_search, tools
+    from infrastructure import agent_preparation_analysis as analysis
+    from management.services.agent.preparation import evaluation_snapshot, knowledge_search, tools
     from management.services.knowledge_base import permission as knowledge_permission
     from infrastructure.a2a_execution import build_external_agent_config
     from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
@@ -1746,7 +1747,7 @@ async def test_runtime_public_stop_receives_gateway_identity(monkeypatch):
 
 async def _assert_runtime_legacy_ingress_and_lifecycle(monkeypatch):
     from unittest.mock import patch
-    from contracts.agentos import OPERATIONS_BY_PATH
+    from agentos.protocol import OPERATIONS_BY_PATH
     # These assertions probe the real router. The case does not own a trajectory archive.
     with patch("nexent.core.nlp.stopwords.load_stopwords"), \
             patch("runtime.trajectory.configure_runtime_trajectory", return_value=None):
@@ -1774,7 +1775,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     from unittest.mock import AsyncMock, Mock
 
     from contracts.agent import AgentRequest
-    from contracts.agentos import AgentMemoryReceipt, AgentMemoryStored, ManagementOperation, PreparedMemorySearch
+    from agentos.protocol import AgentMemoryReceipt, AgentMemoryStored, ManagementOperation, PreparedMemorySearch
     from contracts.conversation import MessageSource
     from contracts.errors.exceptions import RuntimeServiceUnavailableError
     from infrastructure.agent_model_config import create_model_config_from_record
@@ -1921,7 +1922,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
         lambda model_id, tenant_id: model_record if (model_id, tenant_id) == (11, actor.tenant_id) else None,
     )
     monkeypatch.setattr(
-        "management.db.model.outlets.get_resolved_model_record",
+        "infrastructure.rdb.outlets.get_resolved_model_record",
         lambda model_id, tenant_id, **_: create_model_config_from_record(model_record).resolved_profile
         if (model_id, tenant_id) == (11, actor.tenant_id) else None,
     )
@@ -2347,7 +2348,7 @@ def _serve_workbench_aidp_images():
 
 
 async def _assert_workbench_root_skills_over_signed_http(monkeypatch, tmp_path, provider_url, provider_calls):
-    from contracts.agentos import EvaluationSkillTool, ManagementOperation, WorkbenchSkillLookup, WorkbenchSkillMounts
+    from agentos.protocol import EvaluationSkillTool, ManagementOperation, WorkbenchSkillLookup, WorkbenchSkillMounts
     from permission.identity.downstream import IDENTITY_HEADER, sign_identity
     from infrastructure import ind_aidp_images, langchain_plugins
     from infrastructure.agent_model_config import model_record_revision
@@ -2596,7 +2597,7 @@ async def _assert_public_prepared_turn_over_signed_http(
     use_knowledge_scope=False, clarification=False, use_memory=False, use_root_skill=False,
     check_cursorless_resume=False, raw_prior_users=None, requested_model_id=None,
 ):
-    from contracts.agentos import CompatibilityConversationRun
+    from agentos.protocol import CompatibilityConversationRun
     from contracts.agent import WorkbenchSessionConfig
     from contracts.clarification import ClarificationResponse
     from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
@@ -3116,7 +3117,7 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
     from unittest.mock import AsyncMock, Mock
 
     from contracts.agent import AgentRequest
-    from contracts.agentos import PreparedEphemeralRun
+    from agentos.protocol import PreparedEphemeralRun
     from contracts.knowledge import ResolvedKnowledgeScope
     from contracts.tool import ToolParamsRequest
     from management.api.agent import conversation_run
@@ -3304,7 +3305,7 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
         assert (options["user_id"], options["tenant_id"], options["language"]) == (actor.user_id, actor.tenant_id, "en")
         assert options["is_debug"] and options["override_version_no"] == 0 and options["enable_planning"]
         assert "wait" in options["query"] and "conversation_id" not in options
-        from contracts.agentos import ToolBinding
+        from agentos.protocol import ToolBinding
 
         resource = template.resource.model_copy(update={
             "version_no": 0,
@@ -3441,7 +3442,7 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
 async def _assert_automation_proposal_callback(monkeypatch):
     from unittest.mock import AsyncMock, Mock
 
-    from contracts.agentos import AgentResource, ManagementOperation, ToolBinding
+    from agentos.protocol import AgentResource, ManagementOperation, ToolBinding
     from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
     from management.api.automation import agentos_callback as callback_api
     from management.services.automation import agentos_callback, proposal
@@ -3707,7 +3708,7 @@ async def test_nl2skill_creation_over_signed_agentos(monkeypatch):
 async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
     from contextlib import nullcontext
 
-    from contracts.agentos import ManagementOperation, NL2AgentToolCall
+    from agentos.protocol import ManagementOperation, NL2AgentToolCall
     from infrastructure.nl2agent_tool_config import NL2A_WRAPPER_NAME, SAVE_AGENT_DRAFT_FIELDS_NAME
     from management.api.agent.creator import routes as creator
     from management.api.agent import nl2agent_callback as callback_api
@@ -3884,7 +3885,7 @@ async def test_saved_user_compatibility_over_signed_http(monkeypatch, fallback):
 async def test_background_management_handoff_over_signed_http(monkeypatch, mode):
     from fastapi import HTTPException
     from web.server.app_factory import create_app
-    from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, ManagementOperation
+    from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, ManagementOperation
     from management.db.conversation.prepared_turn import SavedUserTurn
     from management.services.agent import background
     from management.services.agent.runtime import client as runtime_client
@@ -4106,7 +4107,7 @@ async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypat
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
     from web.server.app_factory import create_app
-    from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, PreparedEphemeralRun
+    from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, PreparedEphemeralRun
     from infrastructure import agent_model_config
     from infrastructure.agent_model_config import create_model_config_from_record
     from management.services.agent.preparation import run as preparation
@@ -4240,7 +4241,7 @@ async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypat
 async def test_background_without_automation_record_over_signed_agentos(monkeypatch, disconnect, source_record):
     from fastapi import HTTPException
     from web.server.app_factory import create_app
-    from contracts.agentos import BODY_KEY, PRINCIPAL_KEY
+    from agentos.protocol import BODY_KEY, PRINCIPAL_KEY
     from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionRequestConflict
     from management.services.agent import background
     from management.services.agent import background_compatibility as compatible
@@ -4542,7 +4543,7 @@ async def test_durable_creator_stop_crosses_the_owner_boundary(monkeypatch):
 async def test_draft_and_prompt_use_signed_owner_commands(monkeypatch):
     from unittest.mock import AsyncMock, Mock
 
-    from contracts.agentos import NL2AgentToolCall
+    from agentos.protocol import NL2AgentToolCall
     from contracts.errors.exceptions import RuntimeUpstreamError
     from infrastructure.nl2agent_tool_scope import NL2AgentToolScope
     from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError

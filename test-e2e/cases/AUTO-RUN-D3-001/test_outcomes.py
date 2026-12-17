@@ -16,7 +16,7 @@ from starlette.responses import StreamingResponse
 from shared.automation_run_fixture import run_store
 from shared.factories.redis_target import deployed_redis_urls
 
-from contracts.agentos import AgentRunReference, WorkbenchSkillLookup
+from agentos.protocol import AgentRunReference, WorkbenchSkillLookup
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.redis import agent_events, run_state
 from infrastructure.rdb import model_records

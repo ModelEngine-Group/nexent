@@ -147,10 +147,7 @@ def test_explicit_version_and_negative_size_cannot_create_charge(upload_records)
         records.create(LEDGER, {**values, "raw_bytes": -1}, context=context())
 
 
-def test_management_exports_the_infrastructure_owned_model():
-    from management.db.knowledge_base.models import KnowledgeStorageObject as exported
-
-    assert exported is KnowledgeStorageObject
+def test_infrastructure_owns_the_storage_model():
     assert (
         KnowledgeStorageObject.__module__
         == "infrastructure.rdb.knowledge_storage_record"

@@ -4,7 +4,7 @@
 import asyncio
 import logging
 
-from contracts.agentos import ChatOptions
+from agentos.protocol import ChatOptions
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.model_text import remove_think_blocks

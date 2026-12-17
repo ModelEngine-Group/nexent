@@ -13,7 +13,7 @@ from pydantic import Field, TypeAdapter, ValidationError
 from redis.exceptions import RedisError
 from starlette.responses import JSONResponse, StreamingResponse
 
-from contracts.agentos import (
+from agentos.protocol import (
     BODY_KEY, PRINCIPAL_KEY, AgentOperation, PreparedAgentCreatorRun, PreparedCreatorRun,
     PreparedEphemeralRun, PreparedSkillCreatorRun,
 )
@@ -25,7 +25,7 @@ from contracts.errors.exceptions import sampling_configuration_error_payload
 from infrastructure.redis.run_state import runtime_state_service
 from nexent.core.concurrency import ManagedTaskSpec, ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context
-from runtime.adapters.nexent.runner import DeferredAgentRun, agent_run
+from nexent.core.agents.orchestration.entry import DeferredAgentRun, agent_run
 from web.server.agentos_lifecycle import run_until_disconnect
 from runtime.agentos.capacity import runtime_capacity_response
 from runtime.agentos.debug import debug_owner

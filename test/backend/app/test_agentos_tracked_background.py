@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from contracts.agentos import AgentOperation, NAMESPACE
+from agentos.protocol import AgentOperation, NAMESPACE
 from contracts.constants import environment
 from infrastructure.agentos_identity import sign_call
 from runtime.agentos import prepared_run

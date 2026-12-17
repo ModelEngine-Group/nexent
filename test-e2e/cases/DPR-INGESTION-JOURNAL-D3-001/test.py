@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from contracts.agentos_knowledge import KnowledgeJobState, knowledge_job_id
+from agentos.knowledge import KnowledgeJobState, knowledge_job_id
 from contracts.knowledge_cleanse import KnowledgeCleanseState, cleanse_job_id
 from contracts.knowledge_ingestion import INGESTION_DATASET, KnowledgeIngestionIntent
 from management.services.knowledge_base.ingestion.journal import IngestionJournal

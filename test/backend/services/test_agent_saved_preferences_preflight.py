@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from contracts.agent import AgentRequest
-from contracts.agentos import AgentRunReference, CompatibilityConversationRun
+from agentos.protocol import AgentRunReference, CompatibilityConversationRun
 from contracts.errors.exceptions import RunModelControlsError
 from management.services.agent.runtime import client as runtime_client
 from management.services.agent.preparation import evaluation_snapshot, run

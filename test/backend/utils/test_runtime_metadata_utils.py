@@ -6,7 +6,7 @@ import pytest
 from contracts.errors.exceptions import RuntimeMetadataValidationError
 from contracts.errors.codes import RuntimeMetadataValidationCode
 
-from contracts.runtime_metadata import (
+from agentos.runtime_metadata import (
     MAX_MCP_HEADERS_TOTAL_BYTES,
     MAX_MCP_HEADER_VALUE_BYTES,
     MAX_RUNTIME_METADATA_ARRAY_ITEMS,
@@ -208,7 +208,7 @@ def test_validate_runtime_metadata_wraps_serialization_failures(monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_strip_reserved_fields_removes_underscore_prefixed_top_level_keys():
-    from contracts.runtime_metadata import (
+    from agentos.runtime_metadata import (
         strip_reserved_runtime_metadata_fields,
     )
 
@@ -238,7 +238,7 @@ def test_strip_reserved_fields_removes_underscore_prefixed_top_level_keys():
 
 @pytest.mark.parametrize("metadata", [None, {}, ["a", "b"], "text", 123])
 def test_strip_reserved_fields_is_defensive_on_non_dict_input(metadata):
-    from contracts.runtime_metadata import (
+    from agentos.runtime_metadata import (
         strip_reserved_runtime_metadata_fields,
     )
 
@@ -249,7 +249,7 @@ def test_strip_reserved_fields_keeps_underscore_nested_values():
     """Only TOP-LEVEL keys are transport-reserved.  Nested dicts may legally
     carry underscore-prefixed keys — those belong to the caller's domain and
     must not be touched."""
-    from contracts.runtime_metadata import (
+    from agentos.runtime_metadata import (
         strip_reserved_runtime_metadata_fields,
     )
 

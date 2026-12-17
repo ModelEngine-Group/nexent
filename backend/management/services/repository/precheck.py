@@ -13,7 +13,7 @@ from contracts.tool import ToolSourceEnum
 from management.services.model.resolver import is_model_available
 from management.db.skill import repository as skill_db
 from management.db.knowledge_base.repository import get_knowledge_name_map_by_index_names, get_knowledge_record
-from management.db.model.repository import get_model_by_model_id, get_model_id_by_display_name
+from infrastructure.rdb.model_records import get_model_by_model_id, get_model_id_by_display_name
 from management.db.mcp.remote import get_mcp_server_by_name_and_tenant
 from management.db.tool.repository import query_all_tools
 from management.services.repository.knowledge_naming import plan_official_knowledge_base_names

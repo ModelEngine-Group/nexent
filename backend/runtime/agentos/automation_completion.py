@@ -8,8 +8,8 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import AgentRunLookup, AgentRunReference, AgentStop
-from contracts.automation_ingress import AutomationManualCompletion
+from agentos.protocol import AgentRunLookup, AgentRunReference, AgentStop
+from agentos.automation_ingress import AutomationManualCompletion
 from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.conversation import MessageSource
 from contracts.errors.exceptions import AutomationNotFoundError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError

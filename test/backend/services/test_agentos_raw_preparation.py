@@ -8,7 +8,7 @@ import pytest
 from fastapi.responses import StreamingResponse
 
 from contracts.agent import AgentRequest
-from contracts.agentos import CompatibilityConversationRun, PreparedEvaluationRun
+from agentos.protocol import CompatibilityConversationRun, PreparedEvaluationRun
 from contracts.errors.exceptions import ValidationError
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent import authorization

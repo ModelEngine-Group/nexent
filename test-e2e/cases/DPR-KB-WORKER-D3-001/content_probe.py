@@ -4,7 +4,7 @@
 from io import BytesIO
 from types import SimpleNamespace
 
-from contracts.agentos_knowledge import CleanseArtifact, KnowledgeContentRequest
+from agentos.knowledge import CleanseArtifact, KnowledgeContentRequest
 from contracts.errors.exceptions import RuntimeUpstreamError
 from contracts.knowledge_cleanse import KnowledgeCleanseRequest
 from management.services.file.cleanse.projection import cleanse_object
@@ -76,7 +76,7 @@ def prepare_content(engine, source, policy, actor, context):
     assert policy.transition(
         handle, status="completed", artifact=artifact, context=context()
     )
-    from contracts.agentos_knowledge import KnowledgeFileGrant, KnowledgeFileSourceDisplay
+    from agentos.knowledge import KnowledgeFileGrant, KnowledgeFileSourceDisplay
 
     grant = KnowledgeFileGrant(
         knowledge_id=1,

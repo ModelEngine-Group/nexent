@@ -14,7 +14,7 @@ from contracts.errors.exceptions import ReviewConflictError, UnauthorizedError
 from contracts.review import ReviewDecisionRequest, ReviewListQuery
 from management.db.agent.models import AgentRepository
 from management.db.mcp.models import McpMarketRecord
-from management.db.skill.models import SkillRepository
+from infrastructure.rdb.skill_execution_records import SkillRepository
 from management.db.repository.reviews import scope_conditions
 from management.services.repository import reviews
 

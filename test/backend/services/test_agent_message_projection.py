@@ -3,7 +3,7 @@
 
 import json
 
-from management.services.agent.stream import AssistantMessageProjection, finalize_buffered_unit_fragments
+from infrastructure.agent_output.stream import AssistantMessageProjection, finalize_buffered_unit_fragments
 
 
 def test_projection_retains_legacy_indices_and_only_committed_model_fragments():

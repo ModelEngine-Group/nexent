@@ -22,7 +22,7 @@ from contracts.tool import (
 from fastapi import APIRouter, Body, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from management.db.identity.user_tenant import get_user_email_map
-from management.services.monitoring.audit import record_security_event
+from web.server.security_audit import record_security_event
 from management.services.identity.session import get_current_user_id
 from management.services.tool.configuration import (
     _refresh_openapi_services_in_mcp,

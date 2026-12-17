@@ -299,9 +299,9 @@ utils_config_utils_mock.get_model_name_from_config = MagicMock(return_value="gpt
 # Set management.services.configuration.tenant.settings as attribute for attribute-based imports
 setattr(utils_mock, 'config_utils', utils_config_utils_mock)
 
-# Mock management.services.agent.prompt
-utils_prompt_template_utils_mock = types.ModuleType('management.services.agent.prompt')
-sys.modules['management.services.agent.prompt'] = utils_prompt_template_utils_mock
+# Mock infrastructure.agent_prompt_catalog
+utils_prompt_template_utils_mock = types.ModuleType('infrastructure.agent_prompt_catalog')
+sys.modules['infrastructure.agent_prompt_catalog'] = utils_prompt_template_utils_mock
 utils_prompt_template_utils_mock.get_nl2skill_prompt_template = MagicMock(return_value={
     "system_prompt": "You are a skill creator",
     "user_prompt": "Create a skill"

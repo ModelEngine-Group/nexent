@@ -7,7 +7,7 @@ from time import monotonic
 from uuid import uuid4
 
 from contracts.errors.exceptions import RuntimeServiceTimeoutError
-from contracts.knowledge_collections import (
+from agentos.knowledge_collections import (
     KnowledgeCollectionDescription,
     KnowledgeCollectionMetrics,
     KnowledgeCollectionsAuthorization,

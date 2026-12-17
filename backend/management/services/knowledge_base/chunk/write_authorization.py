@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Attest current KB edit rights for one signed normalized chunk operation."""
 
-from contracts.knowledge_chunk_mutation import (
+from agentos.knowledge_chunk_mutation import (
     ChunkMutationAuthorization,
     ChunkMutationGrant,
 )

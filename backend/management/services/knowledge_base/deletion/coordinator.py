@@ -10,7 +10,7 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos_knowledge import KNOWLEDGE_JOB_NOT_FOUND
+from agentos.knowledge import KNOWLEDGE_JOB_NOT_FOUND
 from contracts.errors.exceptions import (
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,

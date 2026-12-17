@@ -9,7 +9,7 @@ from time import monotonic
 
 from anyio import CancelScope
 from contracts.agent import AgentRequest
-from contracts.agentos import MAX_REQUEST_BYTES, CompatibilityConversationRun
+from agentos.protocol import MAX_REQUEST_BYTES, CompatibilityConversationRun
 from contracts.constants.environment import (
     NORTHBOUND_EXTERNAL_URL,
     NORTHBOUND_IDEMPOTENCY_TTL_SECONDS,
@@ -21,8 +21,8 @@ from contracts.errors.exceptions import (
     LimitExceededError,
     RuntimeMetadataValidationError,
 )
-from contracts.northbound_chat import NorthboundChatPreparation, NorthboundPreparedChat
-from contracts.runtime_metadata import runtime_metadata_hash, validate_runtime_metadata
+from agentos.northbound_chat import NorthboundChatPreparation, NorthboundPreparedChat
+from agentos.runtime_metadata import runtime_metadata_hash, validate_runtime_metadata
 from fastapi import HTTPException
 from nexent.core.concurrency import run_blocking
 from runtime.agentos.conversation_preparation import stage_local_conversation

@@ -9,12 +9,12 @@ from fastapi.testclient import TestClient
 from starlette.responses import JSONResponse
 
 from contracts.agent import AgentRequest
-from contracts.agentos import (
+from agentos.protocol import (
     AgentRunReference, CompatibilityStop, ManagementOperation, PreparedAgentRun, PreparedConversationIngress, RunSpecModel,
 )
 from contracts.constants import environment
 from contracts.errors.exceptions import LimitExceededError
-from contracts.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundChatRequest, NorthboundPreparedChat
+from agentos.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundChatRequest, NorthboundPreparedChat
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from management.api.agent import northbound_ingress
 

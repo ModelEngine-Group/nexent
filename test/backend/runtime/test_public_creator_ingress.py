@@ -9,9 +9,9 @@ from fastapi.testclient import TestClient
 from starlette.responses import JSONResponse, StreamingResponse
 
 from contracts.agent import NL2AgentRunRequest
-from contracts.agentos import ManagementOperation, PreparedAgentCreatorRun, PreparedSkillCreatorRun
+from agentos.protocol import ManagementOperation, PreparedAgentCreatorRun, PreparedSkillCreatorRun
 from contracts.constants import environment
-from contracts.creator_ingress import CreatorIngressRequest
+from agentos.creator_ingress import CreatorIngressRequest
 from contracts.errors.exceptions import RuntimeCapacityExceededError, RuntimeQueueTimeoutError
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware

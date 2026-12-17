@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Ingest a Runtime Memory record with Management-owned provider settings."""
 
-from contracts.agentos import AgentMemoryStored
+from agentos.protocol import AgentMemoryStored
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.conversation_state import conversation_belongs_to
 from management.db.memory.record import get_memory_record

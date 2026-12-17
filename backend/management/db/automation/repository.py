@@ -33,7 +33,7 @@ from infrastructure.rdb.workbench_mounts import (
     workbench_execution_config as workbench_execution_config,
 )
 from management.db.models import AgentAutomationProposal, AgentAutomationRun, AgentAutomationTask
-from management.utils.audit_fields import add_creation_tracking, add_update_tracking
+from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking
 
 
 def _utcnow() -> datetime:

@@ -2,7 +2,7 @@
 """Chunk browsing authorizes resources without borrowing owners or requiring models."""
 
 import pytest
-from contracts.agentos_knowledge import KnowledgeChunksAuthorization
+from agentos.knowledge import KnowledgeChunksAuthorization
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.services.knowledge_base.chunks_authorization import (
     authorize_chunks_resource,

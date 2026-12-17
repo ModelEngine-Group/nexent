@@ -4,7 +4,7 @@
 import logging
 from functools import cache
 
-from contracts.agentos import AgentMemoryStored
+from agentos.protocol import AgentMemoryStored
 from contracts.constants.environment import MEMORY_PROVIDER_PLUGINS_DIR
 from nexent.core.concurrency import run_blocking
 from nexent.memory.models import MemoryIngestUnit

@@ -5,8 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.agentos import ModelMetadata
-from contracts.agentos_knowledge import KnowledgeBaseState, KnowledgeJobState
+from agentos.protocol import ModelMetadata
+from agentos.knowledge import KnowledgeBaseState, KnowledgeJobState
 from contracts.knowledge_ingestion import (
     INGESTION_DATASET,
     LEGACY_FILE_ID_OCCUPANCY,

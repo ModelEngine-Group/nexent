@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import AgentOperation, AgentRunReference
+from agentos.protocol import AgentOperation, AgentRunReference
 from contracts.constants import environment
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from infrastructure.rdb.agent_admission import AdmissionClaim

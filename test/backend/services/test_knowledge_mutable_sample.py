@@ -4,7 +4,7 @@
 from dataclasses import replace
 
 import pytest
-from contracts.agentos_knowledge import ModelVersion
+from agentos.knowledge import ModelVersion
 from nexent.storage.errors import Conflict
 from nexent.storage.models import Page, Revision, VectorKey, VectorRecord
 from runtime.knowledge_base.sample import _sample_documents
@@ -215,7 +215,7 @@ def test_sample_refuses_a_completed_mutation_during_scan(sample_view):
     ],
 )
 def test_sample_document_requires_exactly_one_real_source(source):
-    from contracts.agentos_knowledge import KnowledgeSampleDocument
+    from agentos.knowledge import KnowledgeSampleDocument
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError):

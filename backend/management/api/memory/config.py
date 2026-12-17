@@ -48,7 +48,7 @@ from management.db.memory import dreaming as memory_dreaming_db
 from management.services.memory.records import (
     get_tenant_embedding_status,
 )
-from management.services.monitoring.audit import record_security_event
+from web.server.security_audit import record_security_event
 from management.services.identity.session import get_current_user_context, get_current_user_id
 
 logger = logging.getLogger("memory_config_app")

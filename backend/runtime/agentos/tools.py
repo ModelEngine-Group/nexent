@@ -5,7 +5,7 @@ import asyncio
 import logging
 from time import monotonic
 
-from contracts.agentos import (
+from agentos.protocol import (
     BODY_KEY,
     KNOWLEDGE_TOOL_BINDING_PREFIX,
     PRINCIPAL_KEY,

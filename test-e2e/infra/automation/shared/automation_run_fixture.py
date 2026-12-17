@@ -15,7 +15,8 @@ from shared.postgres import apply_product_postgres_env
 
 apply_product_postgres_env()
 
-from management.db.automation import messages, repository as runs
+from infrastructure.rdb import automation_messages as messages
+from management.db.automation import repository as runs
 from infrastructure.rdb import agent_execution, conversation_state, model_records
 from infrastructure.rdb.client import db_client
 from infrastructure.rdb.model_record import ModelRecord

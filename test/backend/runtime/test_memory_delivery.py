@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import AgentMemoryStored
+from agentos.protocol import AgentMemoryStored
 from infrastructure.agentos_identity import ServicePrincipal
 from runtime.agentos import memory_delivery
 

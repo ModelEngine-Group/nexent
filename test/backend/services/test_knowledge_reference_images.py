@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 import pytest_asyncio
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeContentGrant,
     KnowledgeContentRequest,
     ObjectReference,

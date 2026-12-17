@@ -4,8 +4,8 @@
 import asyncio
 import logging
 
-from contracts.agentos import KNOWLEDGE_TOOL_BINDING_PREFIX, KnowledgeSearchBinding
-from contracts.agentos_knowledge import (
+from agentos.protocol import KNOWLEDGE_TOOL_BINDING_PREFIX, KnowledgeSearchBinding
+from agentos.knowledge import (
     KnowledgeSearchAuthorization,
     ModelVersion,
 )

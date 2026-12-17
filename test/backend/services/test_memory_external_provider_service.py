@@ -9,11 +9,11 @@ import pytest
 sys.path.insert(0, __import__("os").path.join(__import__("os").path.dirname(__file__), "../../.."))
 
 database_pkg = types.ModuleType("database")
-config_db_mod = types.ModuleType("management.db.memory.provider.repository")
+config_db_mod = types.ModuleType("infrastructure.rdb.memory_provider_config")
 config_db_mod.disable_provider_config = MagicMock(name="disable_provider_config")
 database_pkg.memory_provider_config_db = config_db_mod
 sys.modules["database"] = database_pkg
-sys.modules["management.db.memory.provider.repository"] = config_db_mod
+sys.modules["infrastructure.rdb.memory_provider_config"] = config_db_mod
 
 consts_pkg = types.ModuleType("consts")
 consts_mod = types.ModuleType("contracts.constants.environment")
@@ -153,12 +153,12 @@ sys.modules["nexent.memory"] = memory_pkg
 
 services_pkg = types.ModuleType("services")
 config_service_mod = types.ModuleType("management.services.memory.providers.configuration")
-plugin_loader_mod = types.ModuleType("management.services.memory.providers.plugins")
+plugin_loader_mod = types.ModuleType("infrastructure.memory.plugins")
 config_service_mod.MemoryProviderConfigService = MagicMock
 plugin_loader_mod.PluginLoader = MagicMock
 sys.modules["services"] = services_pkg
 sys.modules["management.services.memory.providers.configuration"] = config_service_mod
-sys.modules["management.services.memory.providers.plugins"] = plugin_loader_mod
+sys.modules["infrastructure.memory.plugins"] = plugin_loader_mod
 
 from management.services.memory.providers import service as service_module  # noqa: E402
 from management.services.memory.providers.service import MemoryExternalProviderService  # noqa: E402

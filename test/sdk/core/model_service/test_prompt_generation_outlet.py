@@ -20,7 +20,7 @@ def prompt(monkeypatch):
     modules = {
         "consts.const": {"MESSAGE_ROLE": {"SYSTEM": "system", "USER": "user"},
                          "THINK_END_PATTERN": "</think>", "THINK_START_PATTERN": "<think>"},
-        "management.db.model.repository": {"get_model_by_model_id": Mock()},
+        "infrastructure.rdb.model_records": {"get_model_by_model_id": Mock()},
         "management.services.model.adapter": {"get_llm_adapter_from_config": Mock()},
     }
     for name, values in modules.items():

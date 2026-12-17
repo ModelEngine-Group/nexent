@@ -6,10 +6,10 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
-from contracts.agentos_knowledge import KnowledgeOperation
+from agentos.knowledge import KnowledgeOperation
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeUpstreamError
-from contracts.knowledge_collections import (
+from agentos.knowledge_collections import (
     KnowledgeCollectionGrant,
     KnowledgeCollectionsGrant,
     KnowledgeCollectionsUsage,

@@ -41,7 +41,7 @@ async def test_omitted_user_cannot_be_requested_for_an_existing_conversation(flo
 @pytest.mark.parametrize("supported", [True, False])
 async def test_new_dispatch_uses_claimed_agentos_turn_or_rejects_unprepared_resources(mocker, supported):
     from starlette.responses import StreamingResponse
-    from contracts.agentos import CompatibilityConversationRun
+    from agentos.protocol import CompatibilityConversationRun
     from contracts.errors.exceptions import ValidationError
     from management.services.agent import conversation_submission
 

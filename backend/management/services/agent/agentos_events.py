@@ -5,7 +5,7 @@ from collections.abc import Sequence
 
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import AgentResume
+from agentos.protocol import AgentResume
 from contracts.constants.environment import NEXENT_AGENT_CORE
 from infrastructure.agent_output import agentos_events
 from infrastructure.agent_output.agentos_events import (

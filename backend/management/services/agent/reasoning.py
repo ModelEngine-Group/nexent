@@ -5,9 +5,9 @@
 from copy import deepcopy
 from typing import Optional
 
-from management.db.model.repository import get_model_by_model_id
-from management.services.model.names import add_repo_to_name
-from management.services.model.reasoning import normalize_reasoning_params
+from infrastructure.rdb.model_records import get_model_by_model_id
+from contracts.model_names import add_repo_to_name
+from infrastructure.model_reasoning import normalize_reasoning_params
 
 
 REASONING_EFFORT_VALUES = {

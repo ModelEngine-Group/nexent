@@ -5,8 +5,8 @@ import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agentos import ModelMetadata
-from contracts.knowledge_chunk_mutation import ChunkCreateData
+from agentos.protocol import ModelMetadata
+from agentos.knowledge_chunk_mutation import ChunkCreateData
 from pydantic import ValidationError
 
 from test.backend.services.test_knowledge_chunk_creation import context

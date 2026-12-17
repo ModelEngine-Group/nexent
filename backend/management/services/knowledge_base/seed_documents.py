@@ -3,8 +3,8 @@
 
 import time
 
-from contracts.agentos import ModelMetadata
-from contracts.knowledge_documents import KnowledgeDocument
+from agentos.protocol import ModelMetadata
+from agentos.knowledge_documents import KnowledgeDocument
 from management.services.knowledge_base.document_append import append_documents
 from management.services.model import metadata as model_catalog
 from nexent.storage.errors import InvalidInput

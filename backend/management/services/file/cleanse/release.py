@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Validate a reserved completed run's immutable manifest before any cleanup writes."""
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     CleanseArtifact,
     ObjectReference,
     cleanse_output_prefix,

@@ -16,7 +16,7 @@ from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse
 
-from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, AgentOperation, AgentRunReference, PreparedAgentRun
+from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, AgentOperation, AgentRunReference, PreparedAgentRun
 from contracts.constants.environment import (
     NEXENT_RECOVERY_MODE, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS, RUNTIME_CANCEL_POLL_INTERVAL_SECONDS,
 )
@@ -32,7 +32,7 @@ from nexent.core.concurrency import ManagedTaskSpec, ThreadCapacityExceeded, Thr
 from nexent.core.agents.context.execution_history import ExecutionHistory
 from nexent.core.agents.context.native_history import decode_history_event
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context
-from runtime.adapters.nexent.runner import DeferredAgentRun, agent_run
+from nexent.core.agents.orchestration.entry import DeferredAgentRun, agent_run
 from runtime.agentos.capacity import THREAD_CAPACITY_ERRORS, runtime_capacity_code, runtime_capacity_response
 from runtime.agentos.prepared_automation import request_automation_proposal
 from runtime.agentos.prepared_evaluation import (

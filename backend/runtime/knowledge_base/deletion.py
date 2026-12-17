@@ -6,7 +6,7 @@ import logging
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos_knowledge import KnowledgeAuthorizationRequest
+from agentos.knowledge import KnowledgeAuthorizationRequest
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import (
     Conflict,

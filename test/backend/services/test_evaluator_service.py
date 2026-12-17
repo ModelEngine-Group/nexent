@@ -81,7 +81,7 @@ def _install_stubs():
         "management.services.model.runtime_api", invoke_chat_prompt=AsyncMock(name="invoke_chat_prompt")
     )
     _mk_mod(
-        "management.services.agent.prompt", get_prompt_template=MagicMock(name="get_prompt_template")
+        "infrastructure.agent_prompt_catalog", get_prompt_template=MagicMock(name="get_prompt_template")
     )
     sdk_root = _REPO_ROOT / "sdk/nexent"
     for package_name, package_path in (
@@ -126,7 +126,7 @@ def bundle():
     sys.modules["management.services.agent.profile"].fetch_agent_profile = profile
     sys.modules["management.services.agent.profile"].format_agent_profile_context = fmt_profile
     sys.modules["management.services.model.runtime_api"].invoke_chat_prompt = llm
-    sys.modules["management.services.agent.prompt"].get_prompt_template = tmpl
+    sys.modules["infrastructure.agent_prompt_catalog"].get_prompt_template = tmpl
 
     if MODULE_UNDER_TEST in sys.modules:
         del sys.modules[MODULE_UNDER_TEST]

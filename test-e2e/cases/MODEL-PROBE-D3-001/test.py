@@ -20,7 +20,7 @@ pytestmark = [pytest.mark.case_id("MODEL-PROBE-D3-001"), pytest.mark.stage("D3")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("abandonment", ["disconnect", "checker_error", "caller_cancel"])
 async def test_abandoned_probe(monkeypatch, abandonment):
-    from management.db.model import outlets
+    from infrastructure.rdb import outlets
 
     received, release = Event(), Event()
 

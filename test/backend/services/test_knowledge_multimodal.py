@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from contracts.agentos_knowledge import CleanseBlock, KnowledgeFileGrant
+from agentos.knowledge import CleanseBlock, KnowledgeFileGrant
 from nexent.storage.errors import InvalidInput, ScopeDenied
 from nexent.storage.models import (
     ObjectMetadata,

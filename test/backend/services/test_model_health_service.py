@@ -24,12 +24,12 @@ class MockModule(mock.MagicMock):
 _MOCKED_MODULE_NAMES = (
     "database",
     "infrastructure.rdb.client",
-    "management.db.model.repository",
+    "infrastructure.rdb.model_records",
     "utils",
     "management.services.identity.session",
     "management.services.configuration.tenant.settings",
     "utils.memory_utils",
-    "management.services.model.names",
+    "contracts.model_names",
     "consts",
     "contracts.constants.environment",
     "contracts.agent",
@@ -62,12 +62,12 @@ from test.common.database_stubs import install_serialization_stub
 install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 from test.common.database_stubs import install_serialization_stub
 install_serialization_stub(sys.modules["infrastructure.rdb.client"])
-sys.modules['management.db.model.repository'] = MockModule()
+sys.modules['infrastructure.rdb.model_records'] = MockModule()
 sys.modules['utils'] = MockModule()
 sys.modules['management.services.identity.session'] = MockModule()
 sys.modules['management.services.configuration.tenant.settings'] = MockModule()
 sys.modules['utils.memory_utils'] = MockModule()
-sys.modules['management.services.model.names'] = MockModule()
+sys.modules['contracts.model_names'] = MockModule()
 sys.modules['consts'] = MockModule()
 consts_const_module = MockModule()
 consts_const_module.LOCALHOST_IP = "127.0.0.1"

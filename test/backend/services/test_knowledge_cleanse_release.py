@@ -7,7 +7,7 @@ from time import monotonic
 from types import SimpleNamespace
 
 import pytest
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     CleanseArtifact,
     CleanseBlock,
     ObjectReference,

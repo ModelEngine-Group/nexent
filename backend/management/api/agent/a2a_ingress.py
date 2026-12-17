@@ -5,8 +5,8 @@ import logging
 
 from fastapi import APIRouter, HTTPException, Request
 
-from contracts.agentos import MAX_REQUEST_BYTES, ManagementOperation
-from contracts.northbound_a2a import (
+from agentos.protocol import MAX_REQUEST_BYTES, ManagementOperation
+from agentos.northbound_a2a import (
     NorthboundA2APrepare,
     NorthboundA2APrepared,
     NorthboundA2AResult,

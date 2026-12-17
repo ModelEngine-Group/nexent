@@ -30,7 +30,7 @@ from management.services.identity.dependency import unified_identity
 from management.services.identity.gate_policies import (
     northbound_envelope_factory,
 )
-from management.utils.domain_errors import domain_error_body
+from contracts.errors.domain import domain_error_body
 from management.utils.request_context import get_request_id
 
 nb_file_router = APIRouter(prefix="/nb/v1/file", tags=["northbound-gates"])

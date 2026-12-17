@@ -38,7 +38,7 @@ with (
         ConversationSourceSearch, ConversationSourceImage,
     )
     from management.db.tool.models import ToolInstance, ToolInfo
-    from management.db.skill.models import SkillInstance, SkillInfo, SkillToolRelation
+    from infrastructure.rdb.skill_execution_records import SkillInstance, SkillInfo, SkillToolRelation
     from management.services.agent.system import service as provider_module
     from management.services.agent.system import release as release_module
     from management.services.agent.system import initialize as initialize_module

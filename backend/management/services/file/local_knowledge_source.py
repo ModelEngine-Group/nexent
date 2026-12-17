@@ -6,7 +6,7 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos_knowledge import KnowledgeFileReference
+from agentos.knowledge import KnowledgeFileReference
 from contracts.file import UploadFilesResult
 from contracts.knowledge_ingestion import INGESTION_DATASET
 from management.services.knowledge_base.file.authorization import (

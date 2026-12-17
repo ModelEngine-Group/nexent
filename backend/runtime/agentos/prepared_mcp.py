@@ -6,7 +6,7 @@ from hmac import compare_digest
 
 from fastapi import HTTPException
 
-from contracts.agentos import MCPExecutionBinding, SkillDerivedMCPBinding
+from agentos.protocol import MCPExecutionBinding, SkillDerivedMCPBinding
 from contracts.errors.exceptions import ValidationError
 from infrastructure.mcp_execution import (
     apply_mcp_argument_overrides, build_mcp_tool, mcp_binding_identity, mcp_execution_revision, select_mcp_server,

@@ -430,7 +430,7 @@
       }
     },
     "model_catalog": {
-      "management.services.model.catalog": {
+      "infrastructure.model_capacity_catalog": {
         "CATALOG": "CATALOG"
       }
     },

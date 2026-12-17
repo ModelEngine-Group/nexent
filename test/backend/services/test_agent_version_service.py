@@ -139,14 +139,14 @@ agent_version_db_mock.STATUS_ARCHIVED = "ARCHIVED"
 sys.modules['management.db.agent.version'] = agent_version_db_mock
 sys.modules['management.db.agent.version'] = agent_version_db_mock
 
-# Mock management.db.model.repository
+# Mock infrastructure.rdb.model_records
 model_management_db_mock = MagicMock()
 # Default pass-through behavior for get_valid_model_ids
 model_management_db_mock.get_valid_model_ids = MagicMock(
     side_effect=lambda model_ids, tenant_id: model_ids
 )
-sys.modules['management.db.model.repository'] = model_management_db_mock
-sys.modules['management.db.model.repository'] = model_management_db_mock
+sys.modules['infrastructure.rdb.model_records'] = model_management_db_mock
+sys.modules['infrastructure.rdb.model_records'] = model_management_db_mock
 
 # Mock management.db.agent.repository (for list_published_agents_impl)
 agent_db_mock = MagicMock()

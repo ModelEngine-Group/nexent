@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Resolve a signed Runtime proposal callback against its authorized public turn."""
 
-from contracts.agentos import AgentRunLookup, AgentRunReference
+from agentos.protocol import AgentRunLookup, AgentRunReference
 from contracts.errors.exceptions import AppException, RuntimeUpstreamError
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.automation_proposal_tool import read_proposal_context

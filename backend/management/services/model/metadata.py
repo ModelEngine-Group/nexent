@@ -6,7 +6,7 @@ from datetime import datetime
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos import ModelCatalogEntry, ModelCatalogPage, ModelListQuery, ModelReference
+from agentos.protocol import ModelCatalogEntry, ModelCatalogPage, ModelListQuery, ModelReference
 from contracts.errors.exceptions import RuntimeServiceTimeoutError
 from contracts.model_names import get_model_name_from_config
 from infrastructure.agentos_identity import ServicePrincipal

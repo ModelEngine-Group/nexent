@@ -63,7 +63,7 @@ async def test_document_deletion_redis_cleanup_sink(monkeypatch):
         lambda *args, **kwargs: None,
     )
     # Isolate the audit trail at its actual lookup site (vectordatabase_app
-    # imports record_security_event from management.services.monitoring.audit) so the
+    # imports record_security_event from web.server.security_audit) so the
     # direct-call test never touches a real audit sink, and so the security
     # events themselves stay observable.
     audit = MagicMock()

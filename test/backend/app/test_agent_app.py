@@ -335,7 +335,7 @@ async def test_nl2agent_run_api_streams_for_existing_draft(
     async def mock_stream():
         yield 'data: {"type":"final_answer","content":"done"}\n\n'
 
-    from contracts.agentos import AgentVersionReference
+    from agentos.protocol import AgentVersionReference
 
     prepared = Mock()
     compile_run = mocker.patch("management.api.agent.creator.routes.prepare_nl2agent_snapshot", return_value=prepared)
@@ -509,7 +509,7 @@ def test_conversation_dispatch_preserves_identity_and_request_context(mocker, mo
 @pytest.mark.asyncio
 @pytest.mark.parametrize("run_found", [False, True])
 async def test_cursorless_resume_uses_existing_projection_before_legacy_runtime(mocker, run_found):
-    from contracts.agentos import AgentLegacyResume, CompatibilityConversationRun
+    from agentos.protocol import AgentLegacyResume, CompatibilityConversationRun
     from management.services.agent.prepared import turn as prepared_turn
     from management.services.agent.runtime import client as forwarder
 
@@ -532,7 +532,7 @@ async def test_cursorless_resume_uses_existing_projection_before_legacy_runtime(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("conversation_id,is_debug", [(None, False), (0, False), (-1, False), (42, True)])
 async def test_invalid_resume_never_reaches_runtime(mocker, conversation_id, is_debug):
-    from contracts.agentos import CompatibilityConversationRun
+    from agentos.protocol import CompatibilityConversationRun
     from management.services.agent.runtime import client as forwarder
 
     client = mocker.patch.object(forwarder, "_agentos_client")
@@ -548,7 +548,7 @@ async def test_invalid_resume_never_reaches_runtime(mocker, conversation_id, is_
 
 @pytest.mark.asyncio
 async def test_background_dispatch_checks_owner_before_opening_runtime(mocker):
-    from contracts.agentos import BackgroundRun
+    from agentos.protocol import BackgroundRun
     from management.services.agent import background
     from management.services.agent.runtime import client as forwarder
 
@@ -756,7 +756,7 @@ def test_agent_run_maps_scope_errors(mocker, mock_auth_header, error, status):
 
 @pytest.mark.parametrize("cancelled", [True, False])
 def test_agent_stop_looks_up_and_stops_only_the_scoped_run(mocker, mock_auth_header, cancelled):
-    from contracts.agentos import AgentRunState, AgentStop
+    from agentos.protocol import AgentRunState, AgentStop
     from management.services.conversation.creator import runtime as creator_runtime
 
     run_id = "a" * 32

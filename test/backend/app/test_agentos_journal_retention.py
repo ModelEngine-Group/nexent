@@ -8,7 +8,7 @@ import pytest
 from fastapi import HTTPException
 from redis.exceptions import RedisError
 
-from contracts.agentos import AgentRunReference
+from agentos.protocol import AgentRunReference
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.redis import agent_events
 from runtime.agentos import resume

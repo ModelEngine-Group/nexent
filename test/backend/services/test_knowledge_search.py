@@ -8,8 +8,8 @@ from time import monotonic
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.agentos import ModelResult
-from contracts.agentos_knowledge import (
+from agentos.protocol import ModelResult
+from agentos.knowledge import (
     KnowledgeFileDelete,
     KnowledgeFileReference,
     KnowledgeJobLookup,
@@ -261,7 +261,7 @@ async def test_file_filter_is_applied_in_storage_before_visibility(search):
 
 
 async def test_file_version_filter_precedes_top_k_and_refuses_new_generation(search):
-    from contracts.agentos_knowledge import KnowledgeSearch
+    from agentos.knowledge import KnowledgeSearch
 
     s, request, _, hit, service = search
     payload = request.model_dump() | {"file_ids": [s.request.file_id], "file_versions": {s.request.file_id: 0}}

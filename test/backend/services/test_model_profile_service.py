@@ -171,15 +171,15 @@ def outlet_database(monkeypatch):
     import management.services.model.profiles as service
 
     monkeypatch.setattr(service, "_backfill_new_outlet", Mock(return_value=[]))
-    database = ModuleType("management.db.model.outlets")
+    database = ModuleType("infrastructure.rdb.outlets")
     database.create_resolved_model_record = Mock(return_value=42)
     database.get_resolved_model_record = Mock()
     database.has_model_outlet_credential = Mock(return_value=True)
-    legacy = ModuleType("management.db.model.repository")
+    legacy = ModuleType("infrastructure.rdb.model_records")
     legacy.get_models_by_display_name = Mock(return_value=[])
     legacy.get_model_by_model_id = Mock(return_value={"http_headers": {}})
-    monkeypatch.setitem(sys.modules, "management.db.model.outlets", database)
-    monkeypatch.setitem(sys.modules, "management.db.model.repository", legacy)
+    monkeypatch.setitem(sys.modules, "infrastructure.rdb.outlets", database)
+    monkeypatch.setitem(sys.modules, "infrastructure.rdb.model_records", legacy)
     return database, legacy
 
 

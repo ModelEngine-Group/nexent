@@ -4,10 +4,10 @@
 import hashlib
 import re
 
-from contracts.agentos import MAX_REQUEST_BYTES
+from agentos.protocol import MAX_REQUEST_BYTES
 from contracts.constants import environment
-from contracts.knowledge_chunk_mutation import ChunkMutationIntent, ChunkMutationLookup
-from contracts.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+from agentos.knowledge_chunk_mutation import ChunkMutationIntent, ChunkMutationLookup
+from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
 from contracts.knowledge_maintenance import LEGACY_DOCUMENTS, LEGACY_VECTOR_METADATA
 from management.services.knowledge_base.file.authorization import KnowledgeFileAuthorization
 from management.services.knowledge_base.legacy.vectors import _scope, standalone_candidate

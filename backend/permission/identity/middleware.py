@@ -5,7 +5,7 @@ import os
 
 from starlette.responses import JSONResponse
 
-from contracts.agentos import MANAGEMENT_OPERATION_PATHS, PRINCIPAL_KEY
+from agentos.protocol import MANAGEMENT_OPERATION_PATHS, PRINCIPAL_KEY
 from permission.identity.policy import canonical_path, is_agent_card_request
 from permission.identity.downstream import (
     IDENTITY_HEADER, LOOKUP_PATH, IdentityError, enabled, identity_context, signing_key,

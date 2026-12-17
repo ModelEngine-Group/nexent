@@ -8,7 +8,7 @@ from datetime import datetime
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos import (
+from agentos.protocol import (
     ChatInvocation,
     EmbeddingInvocation,
     ModelCatalogEntry,

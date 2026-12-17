@@ -6,7 +6,7 @@ import math
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from contracts.agentos import (
+from agentos.protocol import (
     ChatInvocation,
     ChatMessage,
     ChatOptions,
@@ -15,7 +15,7 @@ from contracts.agentos import (
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceUnavailableError
 from infrastructure.agentos_client import AgentOSClient
-from management.services.model.text import remove_think_blocks
+from infrastructure.model_text import remove_think_blocks
 from nexent.core.concurrency.cancellation import RunTerminated
 
 from web.client import create_httpx_client

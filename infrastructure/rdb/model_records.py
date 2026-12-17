@@ -12,7 +12,7 @@ from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.model_record import ModelRecord
 from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking
 
-logger = logging.getLogger("management.db.model.repository")
+logger = logging.getLogger("infrastructure.rdb.model_records")
 
 
 def create_resolved_model_record(*args, **kwargs):

@@ -8,7 +8,7 @@ import json
 from typing import Any, Callable, Dict
 from urllib.parse import unquote, urlparse
 
-from contracts.agentos import WorkbenchDebugSkillLookup, WorkbenchSkillLookup
+from agentos.protocol import WorkbenchDebugSkillLookup, WorkbenchSkillLookup
 from contracts.constants import environment
 from contracts.constants.environment import IND_AIDP_IMAGE_SIGNING_KEY
 

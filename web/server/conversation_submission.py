@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from functools import partial
 
 from contracts.agent import AgentRequest
-from contracts.agentos import CompatibilityConversationRun
+from agentos.protocol import CompatibilityConversationRun
 from fastapi import HTTPException
 from nexent.core.concurrency import run_blocking
 from sqlalchemy.exc import SQLAlchemyError

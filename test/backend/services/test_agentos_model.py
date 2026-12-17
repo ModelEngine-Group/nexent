@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.agentos import (
+from agentos.protocol import (
     ChatInvocation,
     ChatMessage,
     ChatOptions,

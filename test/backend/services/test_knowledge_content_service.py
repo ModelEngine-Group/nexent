@@ -6,7 +6,7 @@ from time import monotonic
 from unittest.mock import Mock
 
 import pytest
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeContentGrant,
     KnowledgeContentRequest,
     ObjectReference,
@@ -64,7 +64,7 @@ async def test_management_queue_wait_is_included_in_deadline(mocker, caplog):
 def test_legacy_attachment_pins_and_rechecks_exact_image(fault, monkeypatch, mocker):
     from time import monotonic
 
-    from contracts.agentos_knowledge import KnowledgeLegacyImageLocator, ObjectReference
+    from agentos.knowledge import KnowledgeLegacyImageLocator, ObjectReference
     from contracts.constants import environment
     from management.services.knowledge_base.legacy import image as legacy_image
     from nexent.storage.errors import Conflict, ScopeDenied

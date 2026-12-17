@@ -34,7 +34,7 @@ from management.db.repository.reviews import REVIEW_MODELS
 from management.services.identity.gateway_lookup import resolve_gateway_identity
 
 
-from management.db.repository.review_model import ResourceReview
+from infrastructure.rdb.resource_review_model import ResourceReview
 
 
 class Fixture:

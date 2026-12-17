@@ -2,7 +2,7 @@
 """Attest list metadata without extending body, write or execution permissions."""
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.knowledge_collections import (
+from agentos.knowledge_collections import (
     KnowledgeCollectionGrant,
     KnowledgeCollectionsAuthorization,
     KnowledgeCollectionsGrant,

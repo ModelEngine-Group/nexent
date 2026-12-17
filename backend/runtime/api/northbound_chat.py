@@ -15,7 +15,7 @@ from contracts.errors.exceptions import (
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
 )
-from contracts.northbound_chat import NorthboundChatPreparation, NorthboundChatRequest
+from agentos.northbound_chat import NorthboundChatPreparation, NorthboundChatRequest
 from permission.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut

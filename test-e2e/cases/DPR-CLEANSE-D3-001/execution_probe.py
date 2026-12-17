@@ -5,7 +5,7 @@ import hashlib
 from datetime import datetime, timedelta, timezone
 from threading import Event
 
-from contracts.agentos_knowledge import CleanseArtifact, ObjectReference
+from agentos.knowledge import CleanseArtifact, ObjectReference
 from contracts.knowledge_cleanse import KnowledgeCleanseLookup, KnowledgeCleanseRequest
 from management.services.file.cleanse.execution import consume_cleanse_once
 from management.services.file.cleanse.executor import CleanseExecutor

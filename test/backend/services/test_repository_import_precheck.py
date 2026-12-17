@@ -28,7 +28,7 @@ sys.modules.setdefault("infrastructure.rdb.model_bindings", MagicMock())
 
 sys.modules.setdefault("management.db.skill.repository", MagicMock())
 sys.modules.setdefault("management.db.knowledge_base.repository", MagicMock())
-sys.modules.setdefault("management.db.model.repository", MagicMock())
+sys.modules.setdefault("infrastructure.rdb.model_records", MagicMock())
 sys.modules.setdefault("management.db.mcp.remote", MagicMock())
 sys.modules.setdefault("management.db.tool.repository", MagicMock())
 sys.modules.setdefault("management.db.identity.group", MagicMock())

@@ -3,7 +3,7 @@
 
 from fastapi import APIRouter, Request
 
-from contracts.agentos import MAX_REQUEST_BYTES, EvaluationAgentRun, ManagementOperation
+from agentos.protocol import MAX_REQUEST_BYTES, EvaluationAgentRun, ManagementOperation
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.evaluation_trial import EvaluationTrialPreparation, EvaluationTrialScore, PreparedEvaluationTrial

@@ -12,11 +12,11 @@ from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse
 
-from contracts.agentos import REPLAY_COUNT_HEADER, AgentMessageRunLookup, AgentResume, AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
+from agentos.protocol import REPLAY_COUNT_HEADER, AgentMessageRunLookup, AgentResume, AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
 from contracts.conversation import MessageSource
 from contracts.knowledge import ResolvedKnowledgeScope
-from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
+from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AppException, ForbiddenError, RunModelControlsError, RuntimeMetadataVersionConflict,

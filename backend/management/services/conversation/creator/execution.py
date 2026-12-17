@@ -41,7 +41,7 @@ from management.services.conversation.creator.runtime import (
     wait_creator_step,
 )
 from management.services.conversation.creator.targets import authorize_target
-from management.services.conversation.nexent_output import adapt_nexent_stream
+from infrastructure.agent_output.nexent_output import adapt_nexent_stream
 from management.services.conversation.service import get_conversation_service, save_message, update_message_status
 from nexent.core.concurrency import run_blocking
 from nexent.core.concurrency.errors import ThreadManagerDraining, ThreadManagerNotRunning

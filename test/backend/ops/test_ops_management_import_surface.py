@@ -24,12 +24,10 @@ _IMPORT = re.compile(r"^\s*(?:from|import)\s+(management(?:\.\w+)+)")
 DEVELOP_BASELINE = {
     "management.api.permission.ops_access",
     "management.db.agent.models",
-    "management.db.configuration.models",
     "management.db.conversation.classification",
     "management.db.conversation.models",
     "management.db.identity.conversation_agent_history_db",
     "management.db.identity.models",
-    "management.db.model.models",
     "management.services.configuration.resource_denylist",
     "management.services.identity.session",
     "management.utils.serialization",

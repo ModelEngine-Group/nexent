@@ -5,9 +5,9 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from contracts.agentos import ModelMetadata
-from contracts.agentos_knowledge import KnowledgeSearch, KnowledgeSearchResult
-from contracts.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+from agentos.protocol import ModelMetadata
+from agentos.knowledge import KnowledgeSearch, KnowledgeSearchResult
+from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
 from nexent.storage.errors import Conflict
 from nexent.storage.models import (
     Comparison,

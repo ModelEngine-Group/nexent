@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from contracts.agentos import AgentRunReference
+from agentos.protocol import AgentRunReference
 from contracts.conversation import MessageSource
 from contracts.turn_metrics import PENDING_TURN_METRICS
 from management.services.agent.prepared import projection as prepared_projection

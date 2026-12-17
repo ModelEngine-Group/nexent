@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from redis.exceptions import ConnectionError, ResponseError, TimeoutError as RedisTimeoutError
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import AgentResume, AgentRunLookup, AgentRunReference, AgentStop, CompatibilityStop
+from agentos.protocol import AgentResume, AgentRunLookup, AgentRunReference, AgentStop, CompatibilityStop
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.redis import agent_events
 from infrastructure.redis.agent_events import RunJournal
@@ -56,7 +56,7 @@ async def test_legacy_resume_has_a_signed_lifecycle_route_without_startup(mocker
     from fastapi import FastAPI
     from starlette.responses import JSONResponse
 
-    from contracts.agentos import AgentLegacyResume, AgentOperation
+    from agentos.protocol import AgentLegacyResume, AgentOperation
     from contracts.constants import environment
     from contracts.errors.exceptions import ForbiddenError
     from infrastructure.agentos_client import AgentOSClient
@@ -95,7 +95,7 @@ async def test_signed_inspect_supports_owned_terminal_message_reference(mocker):
     import httpx
     from fastapi import FastAPI
 
-    from contracts.agentos import AgentMessageRunLookup, AgentOperation
+    from agentos.protocol import AgentMessageRunLookup, AgentOperation
     from contracts.constants import environment
     from contracts.errors.exceptions import RuntimeUpstreamError
     from infrastructure.agentos_client import AgentOSClient
@@ -140,7 +140,7 @@ async def test_scheduler_reads_recovery_cutoff_through_the_signed_route(mocker):
     import httpx
     from fastapi import FastAPI
 
-    from contracts.agentos import AgentOperation
+    from agentos.protocol import AgentOperation
     from contracts.constants import environment
     from contracts.errors.exceptions import RuntimeUpstreamError
     from infrastructure.agentos_identity import sign_call
@@ -179,7 +179,7 @@ async def test_standard_stop_dispatches_signed_debug_id_without_conversation_sco
     import httpx
     from fastapi import FastAPI
 
-    from contracts.agentos import AgentOperation
+    from agentos.protocol import AgentOperation
     from contracts.constants import environment
     from infrastructure.agentos_identity import sign_call
     from infrastructure.agentos_client import AgentOSClient
@@ -507,7 +507,7 @@ async def test_stop_denial_has_no_conversation_wide_fallback(journal, owned, ena
 
 @pytest.mark.asyncio
 async def test_durable_status_returns_resolved_versions_without_redis(journal):
-    from contracts.agentos import AgentRunLookup
+    from agentos.protocol import AgentRunLookup
 
     resume.runtime_state_service.enabled = False
     resume.read_execution.return_value = {

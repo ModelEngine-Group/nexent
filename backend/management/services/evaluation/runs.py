@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from contracts.agentos import EvaluationAgentResult
+from agentos.protocol import EvaluationAgentResult
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
 from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD

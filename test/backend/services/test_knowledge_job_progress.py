@@ -2,7 +2,7 @@
 """Confirmed ingestion progress is owner-fenced, monotonic and exposed through AgentOS."""
 
 import pytest
-from contracts.agentos_knowledge import KnowledgeFileDelete, KnowledgeJobInspection, KnowledgeJobState
+from agentos.knowledge import KnowledgeFileDelete, KnowledgeJobInspection, KnowledgeJobState
 from nexent.storage.errors import Conflict, InvalidInput, NotFound
 from nexent.storage.models import StorageScope
 from pydantic import ValidationError

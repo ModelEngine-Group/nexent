@@ -24,9 +24,9 @@ from management.db.repository.transactions import (
     lock_repository_source,
     repository_unit_of_work,
 )
-from management.db.repository.review_model import ResourceReview
+from infrastructure.rdb.resource_review_model import ResourceReview
 from management.db.skill.catalog import retire_inactive_skill_listings
-from management.db.skill.models import SkillInfo
+from infrastructure.rdb.skill_execution_records import SkillInfo
 from management.services.repository.review_notifications import (
     create_repository_pending_review_notification,
     create_repository_review_notification,

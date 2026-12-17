@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agentos import KnowledgeSearchBinding, ModelMetadata
+from agentos.protocol import KnowledgeSearchBinding, ModelMetadata
 from contracts.errors.exceptions import ValidationError
 from management.services.agent.preparation import knowledge_search as service
 from nexent.core.agents.contracts.config import ToolConfig

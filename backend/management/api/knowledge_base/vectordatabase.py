@@ -27,7 +27,7 @@ from contracts.knowledge import (
     IndexingResponse,
     VectorDatabaseType,
 )
-from contracts.knowledge_collections import KnowledgeListStatisticsRequest
+from agentos.knowledge_collections import KnowledgeListStatisticsRequest
 from contracts.roles import has_any_role
 from fastapi import (
     APIRouter,
@@ -43,7 +43,7 @@ from fastapi.responses import JSONResponse
 from management.db.knowledge_base.repository import (
     get_knowledge_record,
 )
-from management.db.model.repository import get_model_by_model_id
+from infrastructure.rdb.model_records import get_model_by_model_id
 from management.services.file.service import check_file_access
 from management.services.knowledge_base.chunk.browser import KnowledgeChunkBrowser
 from management.services.knowledge_base.chunk.creation import create_manual_chunk
@@ -77,7 +77,7 @@ from management.services.knowledge_base.service import (
 from management.services.knowledge_base.summary.settings import (
     configure_summary_schedule,
 )
-from management.services.monitoring.audit import record_security_event
+from web.server.security_audit import record_security_event
 from management.services.identity.session import (
     get_current_user_context,
     get_current_user_id,

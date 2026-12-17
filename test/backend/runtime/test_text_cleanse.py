@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     CleanseArtifact,
     CleanseBlock,
     FileCleanseReleased,
@@ -241,7 +241,7 @@ def test_cancel_immediately_after_admission_still_cancels_known_job(setup_cleane
 def test_artifact_binding_rejects_foreign_paths_before_opening_a_client(
     setup_cleaner, mocker, change
 ):
-    from contracts.agentos_knowledge import FileCleanseLookup
+    from agentos.knowledge import FileCleanseLookup
     from nexent.storage.errors import ScopeDenied
 
     from infrastructure.file_processing import text_objects

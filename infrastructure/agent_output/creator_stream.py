@@ -9,7 +9,7 @@ from anyio import CancelScope
 from nexent.core.concurrency import run_blocking
 from nexent.monitor import agent_monitoring_context, get_agent_monitoring_context
 
-from contracts.agentos import CreatorTrajectoryScope, PreparedAgentCreatorRun, PreparedCreatorRun, PreparedSkillCreatorRun
+from agentos.protocol import CreatorTrajectoryScope, PreparedAgentCreatorRun, PreparedCreatorRun, PreparedSkillCreatorRun
 
 
 async def with_creator_progress(frames, scope, *, owner):

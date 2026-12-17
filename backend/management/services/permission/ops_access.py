@@ -8,7 +8,7 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.knowledge_search_records import KnowledgeRecord
 from management.db.agent.models import AgentInfo
 from management.db.mcp.models import McpRecord
-from management.db.model.models import ModelRecord
+from infrastructure.rdb.model_record import ModelRecord
 from management.utils.serialization import convert_string_to_list
 from permission.resource_access import require_inventory_scope
 

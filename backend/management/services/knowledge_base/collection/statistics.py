@@ -4,7 +4,7 @@
 import logging
 
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
-from contracts.knowledge_collections import (
+from agentos.knowledge_collections import (
     KnowledgeCollectionsUsage,
     KnowledgeCollectionsUsageResult,
 )

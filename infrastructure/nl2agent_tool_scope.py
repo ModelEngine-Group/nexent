@@ -4,7 +4,7 @@
 import json
 from dataclasses import asdict, dataclass
 
-from contracts.agentos import NL2AgentToolCall
+from agentos.protocol import NL2AgentToolCall
 
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.client import get_db_session

@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
-from contracts.agentos import ManagementOperation
-from contracts.agentos_knowledge import (
+from agentos.protocol import ManagementOperation
+from agentos.knowledge import (
     FileCleanseLookup,
     FileCleanseReleased,
     FileCleanseState,

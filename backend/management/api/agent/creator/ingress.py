@@ -9,8 +9,8 @@ from pydantic import ValidationError
 from starlette.responses import StreamingResponse
 
 from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest
-from contracts.agentos import MAX_REQUEST_BYTES, ManagementOperation
-from contracts.creator_ingress import CreatorIngressRequest
+from agentos.protocol import MAX_REQUEST_BYTES, ManagementOperation
+from agentos.creator_ingress import CreatorIngressRequest
 from contracts.roles import roles_from_record
 from infrastructure.redis.creator_ingress import creator_stream_bus
 from management.api.agent.creator.routes import open_nl2agent_response

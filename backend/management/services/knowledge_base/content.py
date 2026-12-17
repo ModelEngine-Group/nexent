@@ -6,7 +6,7 @@ import logging
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos_knowledge import KnowledgeLegacyImageRequest
+from agentos.knowledge import KnowledgeLegacyImageRequest
 from management.services.knowledge_base.content_authorization import (
     authorize_knowledge_content,
 )

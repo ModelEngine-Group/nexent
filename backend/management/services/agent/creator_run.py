@@ -11,7 +11,7 @@ from anyio import CancelScope
 from redis.exceptions import RedisError
 
 from contracts.agent import NL2AgentRunRequest
-from contracts.agentos import PreparedAgentCreatorRun
+from agentos.protocol import PreparedAgentCreatorRun
 from infrastructure.agent_output.creator_stream import with_creator_progress
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.nl2agent_creator_card import apply_creator_card

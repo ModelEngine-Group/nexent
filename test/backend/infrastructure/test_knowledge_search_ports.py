@@ -5,7 +5,7 @@ from time import monotonic
 from unittest.mock import Mock
 
 import pytest
-from contracts.agentos_knowledge import KnowledgeBaseGrant, KnowledgeSearchGrant
+from agentos.knowledge import KnowledgeBaseGrant, KnowledgeSearchGrant
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import (
     OperationContext,

@@ -5,7 +5,7 @@ import logging
 from datetime import datetime, timezone
 from functools import partial
 
-from contracts.agentos import AgentRunReference
+from agentos.protocol import AgentRunReference
 from contracts.errors.exceptions import (
     AutomationCapabilityBindingInvalidError,
     AutomationCapabilityNotReadyError,

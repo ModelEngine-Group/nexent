@@ -6,7 +6,7 @@ import logging
 
 from dataclasses import dataclass
 
-from contracts.agentos import AgentMemoryStore, AgentMemoryStored, ChatInvocation, ChatMessage, ChatOptions
+from agentos.protocol import AgentMemoryStore, AgentMemoryStored, ChatInvocation, ChatMessage, ChatOptions
 from contracts.constants.environment import MEMORY_WRITE_TIMEOUT_SECONDS
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.memory.extraction import FaMemoryExtractor

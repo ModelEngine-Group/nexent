@@ -12,7 +12,7 @@ from infrastructure.automation_intent import (
     RuleBasedAutomationIntentStrategy as RuleBasedAutomationIntentStrategy,
 )
 from management.services.model.runtime_api import invoke_chat_prompt
-from management.db.model.repository import get_model_by_model_id
+from infrastructure.rdb.model_records import get_model_by_model_id
 
 logger = logging.getLogger("agent_automation.intent_analyzer")
 

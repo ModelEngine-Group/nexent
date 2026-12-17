@@ -2,7 +2,7 @@
 """Chunk writes require live EDIT rights and never borrow a KB creator's identity."""
 
 import pytest
-from contracts.knowledge_chunk_mutation import ChunkMutationAuthorization
+from agentos.knowledge_chunk_mutation import ChunkMutationAuthorization
 from management.services.knowledge_base.chunk.write_authorization import (
     authorize_chunk_mutation,
 )

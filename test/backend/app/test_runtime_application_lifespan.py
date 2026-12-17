@@ -244,8 +244,8 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     cleanup = MagicMock()
     monkeypatch.setitem(
         sys.modules,
-        "runtime.workspace_cleanup",
-        _module("runtime.workspace_cleanup", cleanup_orphaned_agent_workspaces=cleanup),
+        "infrastructure.workspace_cleanup",
+        _module("infrastructure.workspace_cleanup", cleanup_orphaned_agent_workspaces=cleanup),
     )
     monkeypatch.setitem(
         sys.modules,

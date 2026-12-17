@@ -9,9 +9,9 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from management.services.knowledge_base.legacy.vectors import LegacyVectorInspector
 from management.services.knowledge_base.legacy.chunk_migration import LegacyChunkMigration
-from contracts.agentos_knowledge import KnowledgeChunk
-from contracts.knowledge_chunk_mutation import ChunkMutationState, ChunkMutationTarget
-from contracts.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+from agentos.knowledge import KnowledgeChunk
+from agentos.knowledge_chunk_mutation import ChunkMutationState, ChunkMutationTarget
+from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
 from contracts.knowledge_maintenance import LEGACY_VECTOR_METADATA
 from nexent.storage.errors import Conflict, ScopeDenied, Unavailable
 from nexent.storage.models import Page, StorageScope

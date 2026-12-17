@@ -383,7 +383,7 @@ async def _async_iter(items):
 # Other business handlers share the router but are outside this test boundary.
 sys.modules["management.db.identity.user_tenant"] = MagicMock()
 sys.modules["management.services.permission.api_keys"] = MagicMock()
-sys.modules["management.services.monitoring.audit"] = MagicMock()
+sys.modules["web.server.security_audit"] = MagicMock()
 auth_utils_module.get_user_language = lambda request: "en"
 sys.modules["infrastructure.redis.legacy_task_state"] = MagicMock()
 

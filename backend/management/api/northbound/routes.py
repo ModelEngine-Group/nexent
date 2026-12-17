@@ -63,7 +63,7 @@ from management.services.file.service import (
 from management.services.knowledge_base.service import (
     KnowledgeBaseNeedsModelConfigError,
 )
-from management.services.monitoring.audit import record_security_event
+from web.server.security_audit import record_security_event
 from management.services.permission.api_keys import (
     create_api_users_batch,
     refresh_user_api_key,

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
-from contracts.agentos import AgentRunReference, AgentStop, BackgroundRun, TrackedBackgroundResult
+from agentos.protocol import AgentRunReference, AgentStop, BackgroundRun, TrackedBackgroundResult
 from infrastructure.agentos_identity import ServicePrincipal
 from management.db.conversation.prepared_turn import SavedUserTurn
 from management.services.agent import background

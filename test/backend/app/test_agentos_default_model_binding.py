@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from contracts.agentos import RunModelBinding, TurnModelGeneration
+from agentos.protocol import RunModelBinding, TurnModelGeneration
 from contracts.model import WorkbenchGenerationConfig
 from infrastructure import agent_snapshot_models
 from infrastructure.agent_model_config import create_model_config_from_record, create_tenant_default_model_config

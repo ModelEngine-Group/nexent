@@ -208,7 +208,7 @@ async def config_lifespan(_app):
         lease_watcher = None
         try:
             if NEXENT_RECOVERY_MODE == "startup":
-                from management.db.model.repository import fail_detecting_models_on_startup
+                from infrastructure.rdb.model_records import fail_detecting_models_on_startup
 
                 await run_blocking("recover-model-connectivity", fail_detecting_models_on_startup,
                                    lane="control-io", owner="management.model")

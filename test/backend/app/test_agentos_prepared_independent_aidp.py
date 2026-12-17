@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from contracts.agentos import WorkbenchDebugSkillLookup, WorkbenchSkillLookup, WorkbenchSkillMounts
+from agentos.protocol import WorkbenchDebugSkillLookup, WorkbenchSkillLookup, WorkbenchSkillMounts
 from contracts.constants import environment
 from infrastructure.agentos_identity import ServicePrincipal
 from test.common.local_agent_tools import create_local_tool

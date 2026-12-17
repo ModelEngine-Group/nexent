@@ -8,7 +8,7 @@ from http import HTTPStatus
 from fastapi import APIRouter, HTTPException, Request
 from starlette.responses import JSONResponse
 
-from contracts.agentos import (
+from agentos.protocol import (
     MAX_REQUEST_BYTES,
     AgentActiveRun,
     AgentRunReference,
@@ -20,7 +20,7 @@ from contracts.agentos import (
 )
 from contracts.authentication import NorthboundContext
 from contracts.errors.exceptions import LimitExceededError
-from contracts.northbound_chat import (
+from agentos.northbound_chat import (
     NorthboundChatAudit,
     NorthboundChatPreparation,
     NorthboundPreparedChat,

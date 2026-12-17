@@ -4,7 +4,7 @@
 from unittest.mock import Mock
 
 import pytest
-from contracts.knowledge_collections import (
+from agentos.knowledge_collections import (
     KnowledgeCollectionsDescribe,
     KnowledgeCollectionsUsage,
 )

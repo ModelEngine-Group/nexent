@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.knowledge_base_deletion import KnowledgeBaseDeleteLookup
+from agentos.knowledge_base_deletion import KnowledgeBaseDeleteLookup
 from nexent.core.concurrency import (
     LanePolicy,
     ThreadManager,

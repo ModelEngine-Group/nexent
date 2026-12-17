@@ -6,8 +6,8 @@ import logging
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos import ManagementOperation
-from contracts.agentos_knowledge import FileCleanseLookup, FileCleanseRequest
+from agentos.protocol import ManagementOperation
+from agentos.knowledge import FileCleanseLookup, FileCleanseRequest
 from contracts.constants import environment
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.encoders import jsonable_encoder

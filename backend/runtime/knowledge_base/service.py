@@ -6,7 +6,7 @@ import logging
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeAuthorizationRequest,
     KnowledgeFileDelete,
     KnowledgeFileUpload,

@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Run-file cleansing admission; no parser, broker, model or Runtime table access."""
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     FileCleanseLookup,
     FileCleanseReleased,
     FileCleanseRequest,

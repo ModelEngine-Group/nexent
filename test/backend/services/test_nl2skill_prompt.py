@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from contracts.agentos import PreparedSkillCreatorRun
+from agentos.protocol import PreparedSkillCreatorRun
 from infrastructure.agentos_identity import ServicePrincipal
 from nexent.core.agents.contracts.config import ModelConfig
 from nexent.core.agents.contracts.run import AgentRunInfo

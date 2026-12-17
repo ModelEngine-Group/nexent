@@ -7,7 +7,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from contracts.agentos import AgentOperation
+from agentos.protocol import AgentOperation
 from contracts.constants import environment
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut

@@ -4,7 +4,7 @@
 import asyncio
 import logging
 
-from contracts.agentos import AgentMemoryStore, AgentMemoryStored, memory_context_requires_search
+from agentos.protocol import AgentMemoryStore, AgentMemoryStored, memory_context_requires_search
 from infrastructure.agent_tool_config import STORE_MEMORY_TOOL, build_store_memory_tool
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.memory_io import memory_write_deadline, remaining_time

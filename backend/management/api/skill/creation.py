@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from starlette.responses import JSONResponse, StreamingResponse
 
 from contracts.agent import NL2SkillRunRequest
-from contracts.agentos import AgentVersionReference
+from agentos.protocol import AgentVersionReference
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError, ForbiddenError, RunModelControlsError, RuntimeCapacityExceededError,

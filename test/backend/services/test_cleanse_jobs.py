@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 import sqlalchemy as sa
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     FileCleanseLookup,
     FileCleanseRequest,
     ObjectReference,

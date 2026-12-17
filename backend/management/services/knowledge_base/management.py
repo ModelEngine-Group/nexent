@@ -24,7 +24,7 @@ from management.db.knowledge_base.repository import (
     update_embedding_model_by_index_name,
     update_knowledge_record,
 )
-from management.db.model.repository import get_model_by_model_id
+from infrastructure.rdb.model_records import get_model_by_model_id
 from management.services.knowledge_base.common import (
     _QUOTA_LIMIT_UNSET,
     logger,

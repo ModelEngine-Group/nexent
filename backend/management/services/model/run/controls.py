@@ -10,7 +10,7 @@ from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 from contracts.errors.exceptions import RunModelControlsError
 from infrastructure.agent_model_config import validate_selected_record as validate_selected_record
 from infrastructure.agent_model_overrides import overlay_root_model
-from management.db.model.repository import get_model_by_model_id
+from infrastructure.rdb.model_records import get_model_by_model_id
 
 
 def _agent_record_for_run(request, tenant_id: str, lookup: Callable[..., dict]) -> dict:

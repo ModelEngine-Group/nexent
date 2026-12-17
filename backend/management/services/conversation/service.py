@@ -5,7 +5,7 @@ import json
 import logging
 
 from contracts.conversation import MessageSource
-from contracts.agentos_knowledge import validate_knowledge_source_reference
+from agentos.knowledge import validate_knowledge_source_reference
 
 from management.services.agent.context import (
     strip_current_time_prefix,
@@ -34,15 +34,15 @@ from management.db.conversation.repository import (  # noqa: F401
     get_last_unit_for_message,
     get_latest_assistant_message,
 )
-from management.db.model.repository import get_model_by_model_id
-from contracts.agentos import ChatOptions
+from infrastructure.rdb.model_records import get_model_by_model_id
+from agentos.protocol import ChatOptions
 from management.services.model.runtime_api import invoke_chat_prompt
 from management.db.conversation.repository import append_conversation_user_message, resolve_conversation_retry_user
 from management.services.configuration.tenant.settings import tenant_config_manager
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
-from management.services.model.text import remove_think_blocks
-from management.services.conversation.runtime_output import is_runtime_event, project_runtime_history
-from management.services.conversation.nexent_output import normalize_nexent_history
+from infrastructure.model_text import remove_think_blocks
+from infrastructure.agent_output.runtime_output import is_runtime_event, project_runtime_history
+from infrastructure.agent_output.nexent_output import normalize_nexent_history
 
 logger = logging.getLogger("conversation_management_service")
 monitoring_manager = get_monitoring_manager()
@@ -962,7 +962,7 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                 config = history_data.get("workbench_config")
                 if (history_data.get("agent_system_key") == "nl2skill_main"
                         or isinstance(config, dict) and config.get("mode") == "skill_create"):
-                    from management.services.skill.stream_parser import project_skill_history_units
+                    from infrastructure.agent_output.skill_stream_parser import project_skill_history_units
 
                     message_units = project_skill_history_units(message_units)
                 message_content, message_units, invalid_runtime_answer = project_runtime_history(

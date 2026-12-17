@@ -4,7 +4,7 @@
 from datetime import datetime
 from typing import Literal
 
-from contracts.agentos_knowledge import Contract
+from agentos.knowledge import Contract
 from pydantic import Field, field_validator, model_validator
 
 SUMMARY_DATASET = 'management_knowledge_summary'

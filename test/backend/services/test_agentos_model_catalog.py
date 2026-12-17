@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from contracts.agentos import ModelListQuery
+from agentos.protocol import ModelListQuery
 from runtime.model.service import ModelService
 
 from infrastructure.agentos_identity import ServicePrincipal
@@ -101,7 +101,7 @@ async def test_signed_catalog_http_round_trip_and_invalid_page(mocker):
     from unittest.mock import AsyncMock
 
     import httpx
-    from contracts.agentos import ModelCatalogEntry, ModelCatalogPage
+    from agentos.protocol import ModelCatalogEntry, ModelCatalogPage
     from contracts.constants import environment
     from contracts.errors.exceptions import RuntimeUpstreamError
     from fastapi import FastAPI

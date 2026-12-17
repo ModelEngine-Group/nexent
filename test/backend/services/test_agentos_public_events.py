@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import AgentResume, CompatibilityConversationRun
+from agentos.protocol import AgentResume, CompatibilityConversationRun
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from management.services.agent import agentos_events as public_events
 from management.services.agent.prepared import turn as prepared_turn
@@ -370,7 +370,7 @@ async def test_a2a_surfaces_preparation_and_transport_failures(mocker, mode):
 async def test_public_debug_prepares_before_dispatching_agentos(mocker, mode):
     from fastapi import HTTPException
 
-    from contracts.agentos import CompatibilityConversationRun
+    from agentos.protocol import CompatibilityConversationRun
     from contracts.errors.exceptions import RuntimeServiceUnavailableError, ValidationError
     from management.services.agent.preparation import evaluation_snapshot
 
@@ -523,7 +523,7 @@ async def test_invalid_cursorless_resume_is_rejected_before_runtime(mocker, conv
 @pytest.mark.parametrize("result", ["completed", "running", "missing", "wrong_run", "wrong_conversation", "no_message"])
 async def test_background_recovers_only_matching_completed_run_after_lost_response(mocker, result):
     from contracts.agent import AgentRequest
-    from contracts.agentos import AgentRunLookup
+    from agentos.protocol import AgentRunLookup
     from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
     from management.db.automation import repository as runs
     from management.services.agent import background

@@ -3,10 +3,10 @@
 
 from dataclasses import dataclass
 
-from contracts.agentos_knowledge import KnowledgeChunk, ModelVersion
+from agentos.knowledge import KnowledgeChunk, ModelVersion
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.knowledge_chunk_mutation import CHANGES
-from contracts.knowledge_chunk_projection import public_chunk_value
+from agentos.knowledge_chunk_mutation import CHANGES
+from agentos.knowledge_chunk_projection import public_chunk_value
 from nexent.storage.errors import Conflict, InvalidInput, ScopeDenied
 from nexent.storage.models import Comparison, Junction, PageRequest, RecordQuery, Sort
 from runtime.knowledge_base.chunk_journal import ChunkMutationJournal

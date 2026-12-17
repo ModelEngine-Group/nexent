@@ -12,12 +12,12 @@ ROOT = Path(__file__).parents[3]
 
 def test_ut_be_fps_005_backend_has_no_generic_template_type_adapter():
     """UT-BE-FPS-005: Backend call sites name actual SDK resources."""
-    source = (ROOT / "backend/management/services/agent/prompt.py").read_text(encoding="utf-8")
+    source = (ROOT / "infrastructure/agent_prompt_catalog.py").read_text(encoding="utf-8")
     assert "def get_prompt_template(" not in source
     assert "load_prompt_template" not in source
 
     for file in iter_project_python_files(ROOT / "backend"):
-        if file == ROOT / "backend/management/services/agent/prompt.py":
+        if file == ROOT / "infrastructure/agent_prompt_catalog.py":
             continue
         text = file.read_text(encoding="utf-8")
         assert "get_prompt_template(" not in text, file

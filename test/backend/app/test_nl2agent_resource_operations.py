@@ -17,7 +17,7 @@ from management.services.agent import authorization
 from management.api.agent.creator import routes as execution
 from management.services.agent.nl2agent import resource_flow as flow
 from management.services.agent.nl2agent.service import Nl2AgentResourceError
-from management.services.agent.nl2agent.state_service import ResourceScope, ResourceStateError
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 
 @pytest.fixture

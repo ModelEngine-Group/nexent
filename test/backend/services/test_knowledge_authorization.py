@@ -5,8 +5,8 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
-from contracts.agentos_knowledge import KnowledgeAuthorizationRequest, ObjectReference
-from contracts.knowledge_collections import KnowledgeCollectionAuthorization
+from agentos.knowledge import KnowledgeAuthorizationRequest, ObjectReference
+from agentos.knowledge_collections import KnowledgeCollectionAuthorization
 from contracts.knowledge_deletion import KnowledgeDeletionIntent
 from management.services.file.cleanse.jobs import CleanseJobs
 from management.services.knowledge_base.collection import authorization as collection_authorization

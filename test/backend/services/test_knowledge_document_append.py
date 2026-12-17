@@ -6,10 +6,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agentos import ModelMetadata, ModelResult
-from contracts.knowledge_chunk_mutation import ChunkMutationGrant
-from contracts.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
-from contracts.knowledge_documents import KnowledgeDocument, KnowledgeDocumentsAppend
+from agentos.protocol import ModelMetadata, ModelResult
+from agentos.knowledge_chunk_mutation import ChunkMutationGrant
+from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+from agentos.knowledge_documents import KnowledgeDocument, KnowledgeDocumentsAppend
 from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput, ScopeDenied
 from nexent.storage.models import WriteReceipt
 from runtime.knowledge_base import document_append as module
@@ -101,7 +101,7 @@ async def test_native_append_uses_authorized_collection_and_preserves_journal(ap
 
 
 async def test_pinned_model_changed_after_management_preparation_never_starts_inference(append):
-    from contracts.agentos_knowledge import ModelVersion
+    from agentos.knowledge import ModelVersion
 
     a = append
     request = a.request.model_copy(update={"embedding_model": ModelVersion(model_id=2, revision="prepared-older")})

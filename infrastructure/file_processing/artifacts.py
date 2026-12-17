@@ -3,7 +3,7 @@
 
 import re
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     FileCleanseLookup,
     KnowledgeCleanseLookup,
     cleanse_output_prefix,

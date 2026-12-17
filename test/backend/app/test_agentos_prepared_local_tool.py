@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from contracts.agentos import ToolBinding
+from agentos.protocol import ToolBinding
 from contracts.constants import environment
 from infrastructure.agentos_identity import ServicePrincipal
 from nexent.core.agents.contracts.config import ToolConfig
@@ -142,7 +142,7 @@ def test_local_tool_rejects_unsupported_signed_search_overrides(mocker, stored_t
     ("ind_aidp_search", {"top_k": 7}, False),
 ])
 def test_search_override_rules_follow_the_tool(name, values, accepted):
-    from contracts.agentos import LocalSearchOverrides
+    from agentos.protocol import LocalSearchOverrides
     from infrastructure.local_tool_execution import LOCAL_SDK_TOOL_CLASSES, apply_local_search_overrides
 
     tool = ToolConfig(name=name, class_name=LOCAL_SDK_TOOL_CLASSES[name], params={"api_key": "stored"})
@@ -221,7 +221,7 @@ async def test_request_connection_overrides_use_an_encrypted_scoped_reference(mo
 
 
 def test_nested_agent_snapshot_retains_request_parameter_owner(mocker, stored_tool, openai_profile):  # noqa: F811
-    from contracts.agentos import PreparedEvaluationRun
+    from agentos.protocol import PreparedEvaluationRun
     from infrastructure import agent_snapshot_local_tool as local_tool
     from management.services.agent.preparation import evaluation_snapshot
     from nexent.core.agents.contracts.config import AgentConfig

@@ -5,7 +5,7 @@ from functools import cache
 
 from pydantic_core import PydanticSerializationError
 
-from contracts.agentos import (
+from agentos.protocol import (
     ANALYSIS_TOOL_BINDING_PREFIX, KNOWLEDGE_TOOL_BINDING_PREFIX, AgentResource, AnalysisToolBinding,
     EvaluationAgentOptions, EvaluationAnalysisTool, EvaluationFileTool, EvaluationSkillTool,
     ExternalA2AExecutionBinding, FileToolDescription, KnowledgeSearchBinding, MCPExecutionBinding,

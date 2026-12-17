@@ -6,8 +6,8 @@ import logging
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos import RerankInvocation
-from contracts.agentos_knowledge import (
+from agentos.protocol import RerankInvocation
+from agentos.knowledge import (
     KnowledgeFileReference,
     KnowledgeLegacyImageLocator,
     KnowledgeLegacyImageRequest,

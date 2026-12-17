@@ -122,8 +122,8 @@ def _backfill_new_outlet(model_id, user_id, tenant_id):
 
 def create_model_outlet(request, user_id, tenant_id):
     """Persist the server-composed snapshot and keep credentials out of the response."""
-    from management.db.model.repository import get_models_by_display_name
-    from management.db.model.outlets import create_resolved_model_record
+    from infrastructure.rdb.model_records import get_models_by_display_name
+    from infrastructure.rdb.outlets import create_resolved_model_record
     from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
 
     profile, _ = build_outlet_draft(request, tenant_id, require_revision=True)
@@ -144,7 +144,7 @@ def create_model_outlet(request, user_id, tenant_id):
 
 def get_model_outlet(model_id, tenant_id):
     """Read the saved snapshot without consulting the current TOML catalog."""
-    from management.db.model.outlets import get_resolved_model_record, has_model_outlet_credential
+    from infrastructure.rdb.outlets import get_resolved_model_record, has_model_outlet_credential
 
     profile = get_resolved_model_record(model_id, tenant_id, registered_references=model_service_references())
     if profile is None:
@@ -154,7 +154,7 @@ def get_model_outlet(model_id, tenant_id):
     from nexent.core.model_service.profiles.outlet_controls import ensure_outlet_parameter_rules
 
     profile = ensure_outlet_parameter_rules(profile)
-    from management.db.model.repository import get_model_by_model_id
+    from infrastructure.rdb.model_records import get_model_by_model_id
 
     row = get_model_by_model_id(model_id, tenant_id) or {}
     return {"model_id": model_id, "config_revision": profile.config_revision,
@@ -192,8 +192,8 @@ def apply_outlet_patch(profile, request):
 
 def update_model_outlet(model_id, request, user_id, tenant_id):
     """Update a frozen outlet with CAS; preserve omitted credentials and fields."""
-    from management.db.model.repository import get_models_by_display_name, get_model_by_model_id
-    from management.db.model.outlets import get_resolved_model_record, update_resolved_model_record, has_model_outlet_credential
+    from infrastructure.rdb.model_records import get_models_by_display_name, get_model_by_model_id
+    from infrastructure.rdb.outlets import get_resolved_model_record, update_resolved_model_record, has_model_outlet_credential
 
     refs = model_service_references()
     current = get_resolved_model_record(model_id, tenant_id, registered_references=refs)
@@ -226,7 +226,7 @@ def update_model_outlet(model_id, request, user_id, tenant_id):
 
 
 def _load_validation_outlet(model_id, tenant_id):
-    from management.db.model.repository import get_model_by_model_id
+    from infrastructure.rdb.model_records import get_model_by_model_id
     from nexent.core.model_service.profiles.outlet_storage import decode_resolved_model_profile, ProfileStorageError
 
     row = get_model_by_model_id(model_id, tenant_id=tenant_id)
@@ -271,7 +271,7 @@ async def validate_model_outlet(request, tenant_id, *, is_disconnected=None, per
         raise asyncio.CancelledError()
     ok, error = result["ok"], result["error"]
     if persist_status and request.outlet_id is not None and request.patch is None:
-        from management.db.model.outlets import update_model_outlet_connectivity
+        from infrastructure.rdb.outlets import update_model_outlet_connectivity
 
         await run_blocking("outlet-validation-status", update_model_outlet_connectivity,
             request.outlet_id, tenant_id, profile.config_revision, "available" if ok else "unavailable")
@@ -326,7 +326,7 @@ from nexent.core.model_service.profiles.probe_diagnostics import _probe_diagnost
 
 def confirm_outlet_migration(model_id, request, user_id, tenant_id):
     """Confirm saved migration metadata under the authenticated tenant."""
-    from management.db.model.outlets import confirm_model_outlet_migration
+    from infrastructure.rdb.outlets import confirm_model_outlet_migration
 
     return confirm_model_outlet_migration(model_id, tenant_id, user_id, request.expected_revision,
         registered_references=model_service_references())

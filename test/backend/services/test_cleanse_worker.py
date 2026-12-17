@@ -7,7 +7,7 @@ from time import monotonic
 from unittest.mock import Mock
 
 import pytest
-from contracts.agentos_knowledge import FileCleanseLookup
+from agentos.knowledge import FileCleanseLookup
 from management.services.file.cleanse.worker import (
     HANDLER,
     CleanseHandler,

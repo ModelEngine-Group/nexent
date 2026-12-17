@@ -119,7 +119,7 @@ def api_fixture(monkeypatch):
     profiles = {row["model_id"]: frozen_fixture_profile(row, BUDGET if label == "budget" else
         {"status": "unsupported"} if label == "plain" else CAPABILITY)
         for label, row in records.items() if label != "embedding"}
-    from management.db.model import outlets as model_outlet_db
+    from infrastructure.rdb import outlets as model_outlet_db
     monkeypatch.setattr(model_outlet_db, "get_resolved_model_record", lambda identifier, *args, **kwargs: profiles.get(identifier))
 
     async def stream(request, ordinary=False):

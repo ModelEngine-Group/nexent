@@ -152,8 +152,8 @@ async def check_management_coordinator(
     assert task.done() and app.state.required_background_tasks == ()
     assert transport.uploads == 1
     assert transport.inspect_ids == [reserved["forward_task_id"]] * 2
-    from contracts.agentos import ModelOperation
-    from contracts.agentos_knowledge import KnowledgeOperation
+    from agentos.protocol import ModelOperation
+    from agentos.knowledge import KnowledgeOperation
     from contracts.constants import environment
 
     process_env = {

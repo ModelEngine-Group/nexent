@@ -2,7 +2,7 @@
 """Runtime-only scalar mutation receipts and per-KB conditional revision markers."""
 
 import sqlalchemy as sa
-from contracts.knowledge_chunk_mutation import CHANGES, STATES
+from agentos.knowledge_chunk_mutation import CHANGES, STATES
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import StorageScope
 from sqlalchemy.dialects.postgresql import JSONB

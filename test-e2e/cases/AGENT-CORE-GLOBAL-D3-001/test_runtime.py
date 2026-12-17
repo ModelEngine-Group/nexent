@@ -62,7 +62,7 @@ def test_global_core_real_protocol(monkeypatch, protocol, mode):
         assert all(not request.get("tools") for request in state["requests"])
         result = next(item["content"] for item in output if item.get("type") == "final_answer")
         assert "<code>print(1)</code>" in result and '<file path="scripts/example.py">\nprint(1)\n</file>' in result
-        from management.services.skill.stream_parser import SkillStreamParser
+        from infrastructure.agent_output.skill_stream_parser import SkillStreamParser
         parser = SkillStreamParser()
         events = [event for chunk in output for event in parser.process(chunk)] + parser.flush()
         assert "<code>print(1)</code>" in "".join(event.get("content", "") for event in events if event["type"] == "skill_body")
@@ -77,7 +77,7 @@ def _assert_creator_history(monkeypatch, output):
     from sqlalchemy import update
     from starlette.responses import StreamingResponse
     from jiuwen_output_runtime import context_database
-    from contracts.agentos import PreparedSkillCreatorRun
+    from agentos.protocol import PreparedSkillCreatorRun
     from infrastructure.rdb.client import get_db_session
     from management.db.models import ConversationMessageUnit
     from management.db.conversation.repository import create_conversation, get_conversation_history
@@ -159,7 +159,7 @@ def test_global_creator_native_mcp_card_and_history(monkeypatch, protocol):
     from langchain_core.tools import StructuredTool
     from starlette.responses import StreamingResponse
 
-    from contracts.agentos import PreparedAgentCreatorRun
+    from agentos.protocol import PreparedAgentCreatorRun
     from contracts.constants import environment
     from contracts.conversation import MessageRequest
     from infrastructure.agentos_identity import ServicePrincipal

@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from contracts.knowledge_admission import KNOWLEDGE_ADMISSION_DATASET as KB
 from contracts.knowledge_admission import UPLOAD_ADMISSION_DATASET as FILES
-from contracts.knowledge_base_deletion import KnowledgeBaseDeleteAuthorization
+from agentos.knowledge_base_deletion import KnowledgeBaseDeleteAuthorization
 from contracts.knowledge_base_metadata import (
     KNOWLEDGE_CONVERSATIONS as CONVERSATIONS,
 )

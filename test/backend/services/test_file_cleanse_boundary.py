@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from contracts.agentos_knowledge import CleanseArtifact, ObjectReference
+from agentos.knowledge import CleanseArtifact, ObjectReference
 from contracts.knowledge_cleanse import KnowledgeCleanseRequest
 from management.services.file.cleanse.projection import prepare_artifact
 from management.services.file.cleanse.executor import CleanseExecutor

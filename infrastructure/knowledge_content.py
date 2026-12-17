@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Read-only, revision-pinned KB content ports for explicitly authorized objects."""
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     CleanseArtifact,
     KnowledgeContentGrant,
     KnowledgeLegacyImageRequest,

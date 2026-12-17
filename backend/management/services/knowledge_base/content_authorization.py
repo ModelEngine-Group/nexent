@@ -3,7 +3,7 @@
 
 import re
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeContentGrant,
     KnowledgeContentRequest,
     ObjectReference,

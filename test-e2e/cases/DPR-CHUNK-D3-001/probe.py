@@ -32,7 +32,7 @@ def runtime_only():
                 raise ImportError("Forbidden Runtime chunk dependency: " + fullname)
 
     sys.meta_path.insert(0, ForbiddenImports())
-    from contracts.agentos_knowledge import CleanseArtifact
+    from agentos.knowledge import CleanseArtifact
     from runtime.knowledge_base.chunking import chunk_text
 
     cases = json.load(sys.stdin)
@@ -67,7 +67,7 @@ def runtime_only():
 
 
 def reference():
-    from contracts.agentos_knowledge import ObjectReference
+    from agentos.knowledge import ObjectReference
     from docx import Document
     from management.services.file.cleanse.projection import prepare_artifact
     from nexent.data_process import DataProcessCore

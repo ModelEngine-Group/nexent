@@ -2,7 +2,7 @@
 """Each prepared collection must retain its own versioned embedding model."""
 
 import pytest
-from contracts.agentos import KnowledgeSearchBinding, ToolBinding
+from agentos.protocol import KnowledgeSearchBinding, ToolBinding
 from management.services.agent.preparation import knowledge_search
 from nexent.core.agents.contracts.config import ToolConfig
 from runtime.agentos import prepared_knowledge
@@ -51,7 +51,7 @@ async def test_snapshot_exports_every_model_and_runtime_never_builds_an_es_clien
     mocker.patch.object(knowledge_search, "resolve_knowledge_base_permissions", return_value={"kb-1": "EDIT", "kb-2": "EDIT"})
     from unittest.mock import AsyncMock
 
-    from contracts.agentos import ModelMetadata
+    from agentos.protocol import ModelMetadata
     lookup = AsyncMock(side_effect=lambda i, user, tenant: ModelMetadata(
         model_id=i, model_type="embedding", display_name="Embedding", revision="v1"))
     mocker.patch.object(knowledge_search.model_catalog, "get_model", new=lookup)
@@ -66,7 +66,7 @@ async def test_snapshot_exports_every_model_and_runtime_never_builds_an_es_clien
     binding = KnowledgeSearchBinding.model_validate(tool.metadata["prepared_knowledge_search"])
     assert {name: ref.model_id for name, ref in binding.embedding_models.items()} == {"kb-1": 11, "kb-2": 12}
     assert lookup.call_count == 2 and "private-model-secret" not in binding.model_dump_json()
-    from contracts.agentos_knowledge import KnowledgeBaseGrant, KnowledgeSearchGrant
+    from agentos.knowledge import KnowledgeBaseGrant, KnowledgeSearchGrant
 
     from infrastructure.knowledge_search import knowledge_search_revision
     mocker.patch.object(prepared_knowledge, "_current_grant", return_value=KnowledgeSearchGrant(knowledge_bases=[

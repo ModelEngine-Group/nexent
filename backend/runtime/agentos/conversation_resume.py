@@ -4,7 +4,7 @@
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import (
+from agentos.protocol import (
     AgentMessageRunLookup,
     AgentResume,
     AgentRunLookup,

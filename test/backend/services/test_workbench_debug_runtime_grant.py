@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from redis.exceptions import ConnectionError
 
 from contracts.agent import WorkbenchSessionConfig
-from contracts.agentos import ToolBinding, WorkbenchDebugSkillLookup, WorkbenchSkillMounts
+from agentos.protocol import ToolBinding, WorkbenchDebugSkillLookup, WorkbenchSkillMounts
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.redis import workbench_debug_grant
 from management.services.agent.runtime import client as runtime_client

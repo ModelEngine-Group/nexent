@@ -1,9 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Fence one collection setup against existing file/chunk writers and deletion."""
 
-from contracts.knowledge_base_deletion import RUNTIME_JOBS as JOBS
-from contracts.knowledge_chunk_mutation import STATES
-from contracts.knowledge_collections import CollectionSetup
+from agentos.knowledge_base_deletion import RUNTIME_JOBS as JOBS
+from agentos.knowledge_chunk_mutation import STATES
+from agentos.knowledge_collections import CollectionSetup
 from nexent.storage.errors import Conflict, InvalidInput, ScopeDenied
 from nexent.storage.models import (
     Comparison,

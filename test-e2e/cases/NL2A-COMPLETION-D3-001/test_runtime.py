@@ -39,7 +39,7 @@ def owned_runtime(monkeypatch, *, native=False):
         monkeypatch.setattr(nl2agent_retrieval_progress, "get_redis_client", lambda: redis)
         try:
             with runtime_fixture(monkeypatch, creator_only=True) as runtime:
-                from management.db.model.models import ModelRecord
+                from infrastructure.rdb.model_record import ModelRecord
 
                 if native:
                     from runtime.agentos import agent_creator_config

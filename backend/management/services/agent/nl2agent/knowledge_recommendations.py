@@ -9,7 +9,7 @@ from management.services.knowledge_base.recommendation import load_visible_knowl
 from management.services.model.resolver import resolve_model_record
 from nexent.core.concurrency import run_blocking
 from infrastructure import nl2agent_semantic_retrieval as semantic
-from management.services.agent.nl2agent.state_service import ResourceStateError, read_resource_state, require_current_card
+from infrastructure.redis.nl2agent_state import ResourceStateError, read_resource_state, require_current_card
 
 
 def _models(tenant_id):

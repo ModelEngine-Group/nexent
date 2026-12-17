@@ -5,7 +5,7 @@
 from fastapi import HTTPException
 from starlette.responses import JSONResponse
 
-from contracts.agentos import AgentLegacyResume
+from agentos.protocol import AgentLegacyResume
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.errors.exceptions import ForbiddenError, WorkbenchError
 from infrastructure.agent_stream_channels import streaming_channel_manager

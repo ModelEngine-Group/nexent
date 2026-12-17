@@ -6,9 +6,9 @@ from uuid import uuid4
 
 from contracts.a2a import A2AExecutionContext
 from contracts.agent import AgentRequest
-from contracts.agentos import PreparedEphemeralRun
-from contracts.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared
-from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
+from agentos.protocol import PreparedEphemeralRun
+from agentos.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared
+from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from fastapi import HTTPException
 from nexent.core.concurrency import run_blocking
 from runtime.agentos.persisted_agent_preparation import compile_persisted_snapshot

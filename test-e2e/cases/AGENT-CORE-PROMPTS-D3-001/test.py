@@ -21,7 +21,7 @@ from jiuwen_context_runtime import context_database
 from management.db.agent.models import AgentInfo
 from management.db.agent.repository import search_agent_info_by_agent_id
 from management.services.agent.context import build_context_inputs
-from management.services.agent.prompt import load_agent_prompt_bundle
+from infrastructure.agent_prompt_catalog import load_agent_prompt_bundle
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.smolagents import agent as smolagents_runtime

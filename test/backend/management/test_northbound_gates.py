@@ -95,7 +95,7 @@ def gate_client(monkeypatch):
     )
 
     audit_calls = []
-    from management.services.monitoring import audit as audit_mod
+    from web.server import security_audit as audit_mod
     from management.services.identity import northbound as nb_ident
 
     monkeypatch.setattr(

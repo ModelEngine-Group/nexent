@@ -136,8 +136,8 @@ mock_database_module.client = mock_database_client_module
 mock_database_module.model_management_db = mock.MagicMock()
 sys.modules["database"] = mock_database_module
 
-sys.modules["management.db.model.repository"] = mock.MagicMock()
-sys.modules["management.db.model.repository"].get_models_by_tenant_factory_type = mock.MagicMock()
+sys.modules["infrastructure.rdb.model_records"] = mock.MagicMock()
+sys.modules["infrastructure.rdb.model_records"].get_models_by_tenant_factory_type = mock.MagicMock()
 
 # Mock other project dependencies (ONLY the modules that need mocking for import safety)
 # NOTE: Do NOT mock services module or its submodules - they are tested directly
@@ -148,13 +148,13 @@ for module_path in [
     "contracts.constants.environment",
     "contracts.errors.exceptions",
     "utils",
-    "management.services.model.names",
+    "contracts.model_names",
     "management.services.model.probe",
 ]:
     sys.modules.setdefault(module_path, mock.MagicMock())
 
 
-# Provide real implementations for the management.services.model.names helpers used by
+# Provide real implementations for the contracts.model_names helpers used by
 # the module under test. Without these, attribute access on the MagicMock
 # yields a callable that returns yet another MagicMock, which silently breaks
 # every dict-key lookup downstream (`existing_model_map[<MagicMock>]` never
@@ -176,8 +176,8 @@ def _real_split_repo_name(full_name):
     return ("", full_name)
 
 
-sys.modules["management.services.model.names"].add_repo_to_name = _real_add_repo_to_name
-sys.modules["management.services.model.names"].split_repo_name = _real_split_repo_name
+sys.modules["contracts.model_names"].add_repo_to_name = _real_add_repo_to_name
+sys.modules["contracts.model_names"].split_repo_name = _real_split_repo_name
 
 # management.services.model.providers.base should NOT be mocked as it contains _classify_provider_error used in tests
 

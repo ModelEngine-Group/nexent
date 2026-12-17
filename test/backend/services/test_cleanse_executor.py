@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from contracts.agentos_knowledge import CleanseArtifact
+from agentos.knowledge import CleanseArtifact
 from management.services.file.cleanse.executor import CleanseExecutor
 from nexent.storage.errors import DeadlineExceeded
 from nexent.storage.models import OperationContext

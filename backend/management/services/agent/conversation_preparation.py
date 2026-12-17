@@ -23,7 +23,7 @@ from contracts.knowledge import (
     ConversationKnowledgeScopeRequest,
     ResolvedKnowledgeScope,
 )
-from contracts.runtime_metadata import validate_runtime_metadata
+from agentos.runtime_metadata import validate_runtime_metadata
 from management.db.agent.repository import search_agent_info_by_agent_id
 from management.db.conversation.repository import resolve_conversation_runtime_metadata
 from management.services.agent.agentos_events import knowledge_scope_event_content

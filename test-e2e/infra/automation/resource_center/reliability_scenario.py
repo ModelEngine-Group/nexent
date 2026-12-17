@@ -14,7 +14,7 @@ from sqlalchemy import event, func, select
 from contracts.errors.exceptions import ReviewConflictError
 from management.db.models import AgentRepository, McpRecord, Notification
 from management.db.repository.reviews import REVIEW_MODELS
-from management.db.repository.review_model import ResourceReview
+from infrastructure.rdb.resource_review_model import ResourceReview
 from management.services.repository import reviews, review_notifications
 from management.db.repository import transactions as repository_transactions
 

@@ -6,10 +6,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agentos import PreparedEphemeralRun, PreparedEvaluationRun
+from agentos.protocol import PreparedEphemeralRun, PreparedEvaluationRun
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceUnavailableError
-from contracts.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared
+from agentos.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity

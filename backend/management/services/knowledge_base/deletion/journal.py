@@ -4,7 +4,7 @@
 import re
 from datetime import UTC, datetime
 
-from contracts.agentos_knowledge import KnowledgeJobState, ObjectReference
+from agentos.knowledge import KnowledgeJobState, ObjectReference
 from contracts.knowledge_deletion import (
     DELETION_DATASET,
     NULL_SOURCE_VERSION,

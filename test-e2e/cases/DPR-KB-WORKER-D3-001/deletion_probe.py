@@ -4,7 +4,7 @@
 import asyncio
 from time import monotonic
 
-from contracts.agentos_knowledge import KnowledgeJobLookup
+from agentos.knowledge import KnowledgeJobLookup
 from contracts.knowledge_deletion import runtime_file_delete_request
 from nexent.storage.models import (
     Comparison,

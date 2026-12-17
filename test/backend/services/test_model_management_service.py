@@ -301,8 +301,8 @@ utils_memory_mod = types.ModuleType("utils.memory_utils")
 utils_memory_mod.build_memory_config = lambda *args, **kwargs: {}
 sys.modules["utils.memory_utils"] = utils_memory_mod
 
-# Stub management.services.model.names used by service
-utils_name_mod = types.ModuleType("management.services.model.names")
+# Stub contracts.model_names used by service
+utils_name_mod = types.ModuleType("contracts.model_names")
 utils_name_mod.get_model_name_from_config = lambda cfg: (
     f"{cfg['model_repo']}/{cfg['model_name']}" if cfg.get("model_repo")
     else cfg.get("model_name", cfg.get("modelName", ""))
@@ -333,7 +333,7 @@ utils_name_mod.add_repo_to_name = _add_repo_to_name
 utils_name_mod.split_display_name = _split_display_name
 utils_name_mod.split_repo_name = _split_repo_name
 utils_name_mod.sort_models_by_id = _sort_models_by_id
-sys.modules["management.services.model.names"] = utils_name_mod
+sys.modules["contracts.model_names"] = utils_name_mod
 
 # Stub management.services.file.upload.utils so file_management_service can be imported
 # by other tests in the same pytest process without pulling auth/database deps.
@@ -347,10 +347,10 @@ async def _save_upload_file(*args, **kwargs):
 utils_file_mgmt_mod.save_upload_file = _save_upload_file
 sys.modules["management.services.file.upload.utils"] = utils_file_mgmt_mod
 
-# Stub management.db.model.repository to avoid importing heavy DB client
+# Stub infrastructure.rdb.model_records to avoid importing heavy DB client
 database_mod = types.ModuleType("database")
 database_mod.__path__ = []
-db_mm_mod = types.ModuleType("management.db.model.repository")
+db_mm_mod = types.ModuleType("infrastructure.rdb.model_records")
 db_attachment_mod = types.ModuleType("management.db.file.attachment")
 
 
@@ -395,7 +395,7 @@ db_mm_mod.get_models_by_tenant_factory_type = _get_models_by_tenant_factory_type
 
 
 def _get_model_by_model_id(model_id: int, tenant_id: str):
-    # Minimal model config stub for management.services.model.names.get_model_name_from_config usage
+    # Minimal model config stub for contracts.model_names.get_model_name_from_config usage
     return {
         "model_id": model_id,
         "model_repo": "openai",
@@ -412,7 +412,7 @@ db_mm_mod.get_created_model_ids = lambda *args: set()
 db_mm_mod.deactivate_tenant_models = _noop
 sys.modules["infrastructure.rdb.model_records"] = db_mm_mod
 sys.modules["database"] = database_mod
-sys.modules["management.db.model.repository"] = db_mm_mod
+sys.modules["infrastructure.rdb.model_records"] = db_mm_mod
 for _attachment_func in [
     "copy_file",
     "delete_file",
@@ -527,7 +527,7 @@ def import_svc(module="management", *, isolate_storage=True):
     """Import service under MinioClient patch to avoid real initialization."""
     minio_client_mock = mock.MagicMock()
     sys.modules["database"] = database_mod
-    sys.modules["management.db.model.repository"] = db_mm_mod
+    sys.modules["infrastructure.rdb.model_records"] = db_mm_mod
     setattr(database_mod, "model_management_db", db_mm_mod)
     sys.modules.pop("management.services.model.management", None)
     sys.modules.pop("management.services.model.registry", None)
@@ -1843,7 +1843,7 @@ async def test_list_models_for_admin_with_pagination():
     ]
 
     with mock.patch.object(svc, "get_model_records", return_value=records), \
-            mock.patch("management.services.model.names.add_repo_to_name", side_effect=_add_repo_to_name), \
+            mock.patch("contracts.model_names.add_repo_to_name", side_effect=_add_repo_to_name), \
             mock.patch.object(svc.ModelConnectStatusEnum, "get_value", side_effect=lambda s: s or "not_detected"):
         # Page 1, page_size 10
         out = await svc.list_models_for_admin("t1", page=1, page_size=10)
@@ -1876,7 +1876,7 @@ async def test_list_models_for_admin_with_model_type_filter():
     ]
 
     with mock.patch.object(svc, "get_model_records", return_value=records) as mock_get_records, \
-            mock.patch("management.services.model.names.add_repo_to_name", side_effect=lambda model_repo, model_name: f"{model_repo}/{model_name}" if model_repo else model_name), \
+            mock.patch("contracts.model_names.add_repo_to_name", side_effect=lambda model_repo, model_name: f"{model_repo}/{model_name}" if model_repo else model_name), \
             mock.patch.object(svc.ModelConnectStatusEnum, "get_value", side_effect=lambda s: s or "not_detected"):
         # Filter by llm
         out = await svc.list_models_for_admin("t1", model_type="llm")

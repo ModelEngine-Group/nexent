@@ -3,7 +3,7 @@
 
 from fastapi import APIRouter, HTTPException, Request
 
-from contracts.agentos import CreatorRunStop, CreatorRunStopResult, ManagementOperation
+from agentos.protocol import CreatorRunStop, CreatorRunStopResult, ManagementOperation
 from contracts.constants import environment
 from infrastructure.rdb.agent_execution import active_creator_owner
 from infrastructure.rdb.conversation_state import conversation_belongs_to

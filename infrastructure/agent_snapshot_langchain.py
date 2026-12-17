@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Export a LangChain tool reference without serializing its Python object."""
 
-from contracts.agentos import LangChainToolBinding, ToolBinding
+from agentos.protocol import LangChainToolBinding, ToolBinding
 from infrastructure.langchain_plugins import build_langchain_tool, langchain_binding_revision
 from nexent.core.agents.contracts.config import ToolConfig
 

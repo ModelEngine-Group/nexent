@@ -16,7 +16,7 @@ import logging
 from types import SimpleNamespace
 
 import pytest
-from contracts.agentos import MCPExecutionBinding, SkillDerivedMCPBinding, ToolBinding
+from agentos.protocol import MCPExecutionBinding, SkillDerivedMCPBinding, ToolBinding
 from fastapi import HTTPException
 from nexent.core.agents.contracts.config import ToolConfig
 

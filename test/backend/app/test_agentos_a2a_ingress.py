@@ -7,9 +7,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from contracts.agentos import ManagementOperation
+from agentos.protocol import ManagementOperation
 from contracts.constants import environment
-from contracts.northbound_a2a import NorthboundA2APrepare, NorthboundA2AResult, NorthboundA2ATask
+from agentos.northbound_a2a import NorthboundA2APrepare, NorthboundA2AResult, NorthboundA2ATask
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from management.api.agent import a2a_ingress
 

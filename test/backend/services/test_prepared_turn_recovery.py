@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.agentos import AgentRunReference, AgentRunState, AgentStop
+from agentos.protocol import AgentRunReference, AgentRunState, AgentStop
 from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from management.services.agent.prepared import turn as service

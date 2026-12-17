@@ -4,8 +4,8 @@
 from dataclasses import replace
 
 import pytest
-from contracts.agentos_knowledge import KnowledgeChunks
-from contracts.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+from agentos.knowledge import KnowledgeChunks
+from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
 from runtime.knowledge_base.chunks import _window
 
 from test.backend.services.test_knowledge_chunk_view import context

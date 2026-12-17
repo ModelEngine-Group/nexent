@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from redis.exceptions import RedisError
 from starlette.responses import JSONResponse
 
-from contracts.agentos import (
+from agentos.protocol import (
     AgentLegacyResume,
     AgentResume,
     AgentRunReference,

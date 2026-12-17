@@ -2,7 +2,7 @@
 """UT-BE-DPR-DELETE-INTENT-01: immutable scope and standard AgentOS identity."""
 
 import pytest
-from contracts.agentos_knowledge import knowledge_job_id
+from agentos.knowledge import knowledge_job_id
 from contracts.knowledge_deletion import KnowledgeDeletionIntent
 from pydantic import ValidationError
 

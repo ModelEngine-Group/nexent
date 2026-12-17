@@ -8,7 +8,7 @@ import pytest
 
 from nexent.core.utils.observer import MessageObserver
 
-from management.services.skill.nl2skill import project_creation_events
+from infrastructure.agent_output.skill_creation import project_creation_events
 
 
 METADATA = {"name": "demo", "description": "Demo skill", "tags": ["demo"]}

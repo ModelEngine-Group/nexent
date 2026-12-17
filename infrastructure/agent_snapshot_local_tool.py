@@ -3,7 +3,7 @@
 
 import logging
 
-from contracts.agentos import (
+from agentos.protocol import (
     LocalSearchOverrides, RevisionedModelBinding, ScopedSharedAidpBinding, ScopedSharedAidpOptions,
     SkillDerivedLocalToolBinding,
     StoredLocalToolBinding, ToolBinding,

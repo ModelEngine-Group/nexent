@@ -216,17 +216,17 @@ db_models_mod.UserTenant = MagicMock(name="UserTenant")
 
 for model_module in (
     "management.db.agent.models",
-    "management.db.automation.models",
+    "infrastructure.rdb.automation_proposal",
     "management.db.conversation.models",
     "management.db.identity.models",
-    "management.db.knowledge_base.models",
+    "infrastructure.rdb.knowledge_search_records",
     "management.db.models",
 ):
     sys.modules[model_module] = db_models_mod
 
 
-# Stub management.utils.audit_fields with the tracking helpers used by conversation_db
-utils_mod = types.ModuleType("management.utils.audit_fields")
+# Stub infrastructure.rdb.audit_fields with the tracking helpers used by conversation_db
+utils_mod = types.ModuleType("infrastructure.rdb.audit_fields")
 
 
 def _add_creation_tracking(data, user_id):
@@ -244,8 +244,8 @@ def _add_update_tracking(data, user_id):
 
 utils_mod.add_creation_tracking = _add_creation_tracking
 utils_mod.add_update_tracking = _add_update_tracking
-sys.modules["management.utils.audit_fields"] = utils_mod
-sys.modules["management.utils.audit_fields"] = utils_mod
+sys.modules["infrastructure.rdb.audit_fields"] = utils_mod
+sys.modules["infrastructure.rdb.audit_fields"] = utils_mod
 
 
 # Isolate the explicit membership lookup from unrelated account persistence.

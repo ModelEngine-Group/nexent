@@ -3,7 +3,7 @@
 
 from typing import Literal
 
-from contracts.agentos_knowledge import Contract
+from agentos.knowledge import Contract
 from pydantic import Field, model_validator
 
 KNOWLEDGE_ADMISSION_DATASET = 'management_knowledge_admission'

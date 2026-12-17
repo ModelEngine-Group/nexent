@@ -3,7 +3,7 @@
 
 import json
 
-from contracts.agentos import (
+from agentos.protocol import (
     PreparedConversationHistory,
     PreparedHistoryCheckpoint,
     RunAttachment,

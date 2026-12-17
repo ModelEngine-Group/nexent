@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 from typing import Any, Dict, List
 
-from management.services.automation.agent_identity import resolve_agent_identities
+from infrastructure.rdb.automation_agent_identity import resolve_agent_identities
 from contracts.automation import CapabilityResolution
 from infrastructure.automation_capabilities import assess_capabilities, check_capability_bindings
 

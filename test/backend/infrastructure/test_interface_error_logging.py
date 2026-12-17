@@ -12,7 +12,7 @@ import pytest
 from redis.exceptions import ResponseError
 
 from web import logging as service_logging
-from contracts.agentos import (
+from agentos.protocol import (
     AgentOperation,
     RunSpecModel,
 )

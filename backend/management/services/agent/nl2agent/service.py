@@ -56,7 +56,7 @@ from management.db.tool.repository import (
     query_all_tools,
 )
 from management.services.agent.authorization import require_agent_draft_edit
-from management.services.agent.runtime.inputs import runtime_input_contract as _runtime_input_contract
+from infrastructure.nl2agent_binding_facts import runtime_input_contract as _runtime_input_contract
 from management.services.agent.nl2agent.tools import (
     AgentDraftFields,
     INSTALLED_RESOURCE_SOURCES,

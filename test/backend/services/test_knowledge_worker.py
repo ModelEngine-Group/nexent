@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 import sqlalchemy as sa
-from contracts.agentos import ModelResult
-from contracts.agentos_knowledge import (
+from agentos.protocol import ModelResult
+from agentos.knowledge import (
     CleanseArtifact,
     CleanseBlock,
     KnowledgeFileDelete,

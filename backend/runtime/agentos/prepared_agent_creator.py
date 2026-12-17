@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from langchain_core.tools import StructuredTool
 from pydantic import ConfigDict, Field, WithJsonSchema, create_model
 
-from contracts.agentos import MAX_REQUEST_BYTES, NL2AgentToolCall, PreparedAgentCreatorRun
+from agentos.protocol import MAX_REQUEST_BYTES, NL2AgentToolCall, PreparedAgentCreatorRun
 from infrastructure.agentos_identity import ServicePrincipal
 from runtime.agentos.agent_creator_config import create_nl2agent_agent_config
 from infrastructure.nl2agent_tool_config import (

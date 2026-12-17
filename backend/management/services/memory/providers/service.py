@@ -4,9 +4,9 @@
 
 from contracts.constants import environment as consts
 from infrastructure.memory.provider import MemoryExternalProviderService as SharedProviderService
-from management.db.memory.provider import repository as memory_provider_config_db
+from infrastructure.rdb import memory_provider_config as memory_provider_config_db
 from management.services.memory.providers.configuration import MemoryProviderConfigService
-from management.services.memory.providers.plugins import PluginLoader
+from infrastructure.memory.plugins import PluginLoader
 
 _provider_service: "MemoryExternalProviderService | None" = None
 

@@ -4,8 +4,8 @@
 import asyncio
 
 from anyio import CancelScope
-from contracts.agentos import CompatibilityStop
-from contracts.automation_ingress import (
+from agentos.protocol import CompatibilityStop
+from agentos.automation_ingress import (
     AutomationManualAdmission,
     AutomationPreparedSource,
 )

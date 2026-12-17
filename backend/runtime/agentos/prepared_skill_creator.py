@@ -5,7 +5,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from contracts.agentos import PreparedSkillCreatorRun
+from agentos.protocol import PreparedSkillCreatorRun
 from contracts.constants.environment import NEXENT_AGENT_CORE
 from infrastructure.agent_core_policy import apply_agent_core_policy
 from infrastructure.agentos_identity import ServicePrincipal

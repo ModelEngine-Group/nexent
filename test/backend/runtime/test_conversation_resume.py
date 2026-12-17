@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import AgentActiveRun, AgentRunReference, AgentRunState
+from agentos.protocol import AgentActiveRun, AgentRunReference, AgentRunState
 from contracts.errors.exceptions import RuntimeServiceUnavailableError
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError

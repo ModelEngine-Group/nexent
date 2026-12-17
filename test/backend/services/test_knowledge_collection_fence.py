@@ -2,8 +2,8 @@
 """UT-BE-DPR-COLLECTION-FENCE-01/02/03 share real lifecycle locks, not fake files."""
 
 import pytest
-from contracts.knowledge_base_deletion import KnowledgeBaseDelete
-from contracts.knowledge_collections import CollectionSetup
+from agentos.knowledge_base_deletion import KnowledgeBaseDelete
+from agentos.knowledge_collections import CollectionSetup
 from nexent.storage.errors import Conflict, ScopeDenied
 from runtime.knowledge_base.collection_journal import KnowledgeCollectionJournal
 
@@ -74,7 +74,7 @@ def test_unknown_result_keeps_persistent_fence_and_cannot_be_released(collection
 
 @pytest.mark.parametrize('state', ['file_writer', 'chunk_writer', 'deleted_base'])
 def test_existing_writers_or_deletion_prevent_collection_admission(collection, state):
-    from contracts.knowledge_base_deletion import KnowledgeBaseDelete
+    from agentos.knowledge_base_deletion import KnowledgeBaseDelete
 
     s, journal, setup = collection
     if state == 'file_writer':
@@ -101,7 +101,7 @@ def test_wrong_operation_or_actor_cannot_mutate_reserved_snapshot(collection):
 
 
 def test_corrupt_snapshot_blocks_inspection_read_and_deletion(collection):
-    from contracts.knowledge_chunk_mutation import STATES
+    from agentos.knowledge_chunk_mutation import STATES
 
     s, journal, _ = collection
     with s.mutation_records.transaction(context=context()) as tx:
@@ -115,7 +115,7 @@ def test_corrupt_snapshot_blocks_inspection_read_and_deletion(collection):
 
 
 def test_another_editor_cannot_take_over_owner_transition_or_audit(collection):
-    from contracts.knowledge_chunk_mutation import CHANGES, STATES
+    from agentos.knowledge_chunk_mutation import CHANGES, STATES
     from nexent.storage.models import StorageScope
 
     from infrastructure.rdb.knowledge_lifecycle import bind_knowledge_lifecycle

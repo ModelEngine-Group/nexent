@@ -79,7 +79,7 @@ from test.common.database_stubs import install_serialization_stub
 install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 sys.modules['management.db.models'] = database_models_mock
 sys.modules['management.db.configuration.tenant'] = tenant_config_db_mock
-sys.modules['management.db.model.repository'] = model_management_db_mock
+sys.modules['infrastructure.rdb.model_records'] = model_management_db_mock
 sys.modules['nexent.vector_database.datamate_core'] = datamate_core_mock
 sys.modules['nexent.core.concurrency'] = concurrency_mock
 sys.modules['contracts.constants.environment'] = consts_mock

@@ -33,13 +33,13 @@ from management.db.file.attachment import (
     get_file_url,
     upload_fileobj,
 )
-from management.db.model.repository import get_model_by_model_id
+from infrastructure.rdb.model_records import get_model_by_model_id
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.file.source.upload import upload_knowledge_source
 from management.services.file.upload.admission import admit_knowledge_uploads, update_upload_record
 from management.services.file.upload.context import resolve_upload_context
 from management.services.knowledge_base.usage.cache import invalidate_usage_cache
-from management.services.model.names import get_model_name_from_config
+from contracts.model_names import get_model_name_from_config
 from nexent import MessageObserver
 from nexent.core.concurrency import run_blocking
 from nexent.core.models import OpenAILongContextModel

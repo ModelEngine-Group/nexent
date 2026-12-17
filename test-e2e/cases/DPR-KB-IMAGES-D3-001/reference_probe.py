@@ -21,7 +21,7 @@ import boto3
 import httpx
 import uvicorn
 from botocore.config import Config
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeContentGrant,
     KnowledgeContentRequest,
     ObjectReference,

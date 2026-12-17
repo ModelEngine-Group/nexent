@@ -4,7 +4,7 @@
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import AgentRunReference, AgentStop
+from agentos.protocol import AgentRunReference, AgentStop
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AppException,

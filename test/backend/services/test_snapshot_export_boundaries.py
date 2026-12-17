@@ -10,7 +10,7 @@ import pytest
 from fastapi import HTTPException
 
 from contracts.agent import AgentRequest
-from contracts.agentos import EvaluationAnalysisTool, EvaluationFileTool, EvaluationSkillTool, PreparedMemorySearch
+from agentos.protocol import EvaluationAnalysisTool, EvaluationFileTool, EvaluationSkillTool, PreparedMemorySearch
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ValidationError
 from contracts.knowledge import ResolvedKnowledgeScope

@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import AgentResume
+from agentos.protocol import AgentResume
 from infrastructure.agent_output.agentos_events import _present_observer
 from management.services.agent import agentos_events as events
 

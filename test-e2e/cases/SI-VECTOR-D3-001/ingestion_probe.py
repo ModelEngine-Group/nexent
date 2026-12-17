@@ -6,7 +6,7 @@ import hashlib
 import io
 from contextlib import contextmanager
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     CleanseArtifact,
     CleanseBlock,
     KnowledgeFileUpload,

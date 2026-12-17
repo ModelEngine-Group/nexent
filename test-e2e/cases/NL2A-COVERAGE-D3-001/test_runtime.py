@@ -24,7 +24,7 @@ from model_controls.runtime import runtime_fixture
 from management.services.agent.nl2agent import service as nl2agent_service
 from infrastructure.redis import nl2agent_state as nl2agent_state_service
 from management.services.agent.nl2agent.prompt_service import PromptScope
-from management.services.agent.nl2agent.state_service import ResourceScope
+from infrastructure.redis.nl2agent_state import ResourceScope
 from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
 from infrastructure import nl2agent_resource_index as storage
 from management.services.agent.nl2agent.tools import ResourceInstallationOption
@@ -496,7 +496,7 @@ def owned_runtime(monkeypatch):
             with runtime_fixture(monkeypatch, creator_only=True) as runtime:
                 with runtime.storage["sessions"]() as session:
                     # This journey tests resource flow, not constrained-context compaction.
-                    from management.db.model.models import ModelRecord
+                    from infrastructure.rdb.model_record import ModelRecord
                     for model in session.scalars(select(ModelRecord).where(ModelRecord.model_type == "llm")):
                         model.context_window_tokens = 128000
                         model.max_input_tokens = 120000
@@ -1102,7 +1102,7 @@ def test_semantic_recall_runtime(monkeypatch, owned_resource_es):
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, _slot: config)
         monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
         monkeypatch.setattr(progress, "get_redis_client", lambda: redis)
-        from management.services.agent.nl2agent.state_service import ResourceScope
+        from infrastructure.redis.nl2agent_state import ResourceScope
         scope = ResourceScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "", "")
         before = runtime.draft()
         def verify():

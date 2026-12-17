@@ -25,7 +25,7 @@ from management.services.identity.session import get_current_user_id
 from management.services.agent.authorization import require_agent_draft_edit
 from management.services.agent.nl2agent import resource_flow as flow
 from management.services.agent.nl2agent.service import Nl2AgentResourceError, read_generation_state
-from management.services.agent.nl2agent.state_service import ResourceScope, ResourceStateError
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 from management.services.agent.nl2agent.tools import (
     tool_headers, _tool_scope, _tool_actor,
     NL2AGENT_AGENT_ID_HEADER,

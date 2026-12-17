@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from contracts.agentos_knowledge import KnowledgeChunksGrant, KnowledgeChunksResult, KnowledgeContentRequest
+from agentos.knowledge import KnowledgeChunksGrant, KnowledgeChunksResult, KnowledgeContentRequest
 from contracts.constants import environment
 from management.services.knowledge_base.chunk.browser import KnowledgeChunkBrowser
 from management.services.knowledge_base.image_ticket import open_image_ticket
@@ -81,7 +81,7 @@ async def test_standalone_public_chunk_keeps_null_filename_and_original_path(bro
 
 
 async def test_file_source_override_can_match_outside_default_file_path(browser):
-    from contracts.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+    from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
     s = browser
     result = s.page(0, 1, 1, None)
     result.chunks[0].location = {PUBLIC_CHUNK_SOURCE_KEY: {'id': 'alias', 'path_or_url': ['manual/source']}}

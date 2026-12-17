@@ -6,17 +6,17 @@ import logging
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos import ManagementOperation
-from contracts.agentos_knowledge import (
+from agentos.protocol import ManagementOperation
+from agentos.knowledge import (
     KnowledgeAuthorizationRequest,
     KnowledgeChunksAuthorization,
     KnowledgeContentRequest,
     KnowledgeLegacyImageAuthorization,
     KnowledgeSearchAuthorization,
 )
-from contracts.knowledge_base_deletion import KnowledgeBaseDeleteAuthorization
-from contracts.knowledge_chunk_mutation import ChunkMutationAuthorization
-from contracts.knowledge_collections import (
+from agentos.knowledge_base_deletion import KnowledgeBaseDeleteAuthorization
+from agentos.knowledge_chunk_mutation import ChunkMutationAuthorization
+from agentos.knowledge_collections import (
     KnowledgeCollectionAuthorization,
     KnowledgeCollectionsAuthorization,
 )

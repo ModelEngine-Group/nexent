@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.agentos import (
+from agentos.protocol import (
     MAX_REQUEST_BYTES,
     AgentRunReference,
     CompatibilityStop,
@@ -33,7 +33,7 @@ from contracts.knowledge import (
     ConversationKnowledgeScopeRequest,
     ResolvedKnowledgeScope,
 )
-from contracts.runtime_metadata import (
+from agentos.runtime_metadata import (
     strip_reserved_runtime_metadata_fields,
     validate_runtime_metadata,
 )

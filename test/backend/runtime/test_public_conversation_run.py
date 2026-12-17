@@ -9,7 +9,7 @@ from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTi
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from starlette.responses import JSONResponse
 
-from contracts.agentos import AgentLegacyResume, AgentResume
+from agentos.protocol import AgentLegacyResume, AgentResume
 from contracts.constants import environment
 from contracts.errors.exceptions import (
     AgentNotFoundError, ForbiddenError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError,

@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import NAMESPACE_URL, uuid5
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     Contract,
     KnowledgeFileReference,
     KnowledgeFileUpload,

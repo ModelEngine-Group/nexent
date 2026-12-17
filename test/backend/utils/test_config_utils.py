@@ -15,7 +15,7 @@ from nexent.core.models.capacity_budget import InvalidReservePolicy
 # Patch storage factory before importing
 with patch_minio_client_initialization():
     from management.services.configuration.tenant.settings import CONTEXT_COMPACTION_TRIGGER_RATIO_KEY, LEGACY_CONTEXT_SOFT_LIMIT_RATIO_KEY, CONTEXT_POLICY_KEY, safe_value, safe_list, get_env_key, TenantConfigManager
-    from management.services.model.names import get_model_name_from_config
+    from contracts.model_names import get_model_name_from_config
 
 
 class TestSafeValue:

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KNOWLEDGE_JOB_NOT_FOUND,
     KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE,
     KnowledgeChunks,

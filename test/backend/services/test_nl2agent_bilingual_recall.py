@@ -11,7 +11,7 @@ from contracts.nl2agent_resources import RequirementDiscoveryInput, RequirementE
 from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
 from infrastructure import nl2agent_resource_flow as shared_flow
 from management.services.agent.nl2agent import resource_flow as flow
-from management.services.agent.nl2agent.state_service import ResourceScope, ResourceStateError
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 from backend.tools.mcp import nl2agent_resource_tools as tools
 
 

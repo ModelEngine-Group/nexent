@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from starlette.responses import StreamingResponse
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.agentos import CompatibilityConversationRun, AgentRunReference, EvaluationAgentRun, PreparedAgentRun, PreparedEphemeralRun, PreparedEvaluationRun
+from agentos.protocol import CompatibilityConversationRun, AgentRunReference, EvaluationAgentRun, PreparedAgentRun, PreparedEphemeralRun, PreparedEvaluationRun
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, WorkbenchError
 from contracts.model import WorkbenchGenerationConfig
@@ -193,7 +193,7 @@ async def test_workbench_debug_runs_through_agentos(mocker, mode, child_ids, sco
     mocker.patch.object(runtime_client, "ENABLE_AGENT_WORKBENCH", True)
     row = model_record()
     stub_resolved_model_catalog(mocker, row)
-    mocker.patch("management.db.model.outlets.get_resolved_model_record",
+    mocker.patch("infrastructure.rdb.outlets.get_resolved_model_record",
                  return_value=create_model_config_from_record(row).resolved_profile)
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=row)
     mocker.patch("contracts.constants.environment.NEXENT_SANDBOX_DEFAULT_LEVEL", "local")
@@ -337,7 +337,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     get_redis = mocker.patch.object(prepared_evaluation, "get_redis_client", return_value=redis)
     record = model_record(model_id=11, connect_status="available")
     model = create_model_config_from_record(record)
-    mocker.patch("management.db.model.outlets.get_resolved_model_record", return_value=model.resolved_profile)
+    mocker.patch("infrastructure.rdb.outlets.get_resolved_model_record", return_value=model.resolved_profile)
     if legacy_default:
         model = create_tenant_default_model_config(record, "main_model", include_logprobs=True)
         mocker.patch("infrastructure.agent_snapshot_models.get_bound_model", return_value=record)
@@ -759,7 +759,7 @@ async def test_prepared_conversation_cannot_export_unowned_message_boundary(mock
     ],
 ])
 def test_prepared_conversation_preserves_authorized_execution_history(records):
-    from contracts.agentos import PreparedConversationHistory
+    from agentos.protocol import PreparedConversationHistory
 
     turn = {"user_message": "request", "assistant_final_answer": "answer",
             "user_message_id": 21, "assistant_message_id": 22}
@@ -794,7 +794,7 @@ def test_prepared_conversation_keeps_authorized_tool_records_across_runtime_boun
 
 
 def test_prepared_conversation_rejects_foreign_history_attachment():
-    from contracts.agentos import PreparedConversationHistory
+    from agentos.protocol import PreparedConversationHistory
     from contracts.constants.environment import MINIO_DEFAULT_BUCKET
 
     turn = {"user_message": "request", "assistant_final_answer": "answer",
@@ -818,8 +818,8 @@ def test_prepared_conversation_keeps_persisted_execution_records():
     reference data. A contract without that field rejected the whole snapshot and turned
     every follow-up message into a 500.
     """
-    from contracts.agentos import PreparedConversationHistory
-    from contracts.agentos import PreparedHistoryExecutionRecord
+    from agentos.protocol import PreparedConversationHistory
+    from agentos.protocol import PreparedHistoryExecutionRecord
 
     turn = {
         "user_message": "previous request", "assistant_final_answer": "previous answer",
@@ -955,7 +955,7 @@ async def test_debug_snapshot_uses_the_tenant_group_and_version_before_compilati
 
 @pytest.mark.asyncio
 async def test_explicit_turn_controls_reject_missing_root_binding_without_legacy_retry(mocker):
-    from contracts.agentos import TurnModelGeneration
+    from agentos.protocol import TurnModelGeneration
     from contracts.errors.exceptions import RunModelControlsError
     from nexent.core.agents.contracts.config import AgentConfig
 

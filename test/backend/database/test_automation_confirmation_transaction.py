@@ -9,7 +9,7 @@ from sqlalchemy.dialects import postgresql
 from contracts.errors.exceptions import AutomationNotFoundError
 from infrastructure.rdb import automation_proposal_store
 from management.db.automation import repository
-from management.db.automation.models import AgentAutomationProposal
+from infrastructure.rdb.automation_proposal import AgentAutomationProposal
 
 
 @pytest.fixture

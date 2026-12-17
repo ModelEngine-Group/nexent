@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from contracts.agent import WorkbenchSessionConfig
-from contracts.agentos import AgentRunReference, BackgroundRun
+from agentos.protocol import AgentRunReference, BackgroundRun
 from contracts.errors.exceptions import AgentBackgroundError, RuntimeServiceUnavailableError
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionClaim
@@ -168,7 +168,7 @@ async def test_preparation_retains_request_settings_and_original_history_boundar
 
 @pytest.mark.asyncio
 async def test_confirmation_conflict_stops_only_the_unbound_run(flow, mocker):
-    from contracts.agentos import AgentStop
+    from agentos.protocol import AgentStop
     from management.services.agent.prepared import turn as prepared_turn
 
     mocker.patch.object(prepared_turn, "_io", side_effect=flow.inline)

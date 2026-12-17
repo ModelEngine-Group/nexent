@@ -7,16 +7,16 @@ from unittest.mock import Mock
 
 import pytest
 import sqlalchemy as sa
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeFileDelete,
     KnowledgeFileUpload,
     KnowledgeJobLookup,
 )
-from contracts.knowledge_base_deletion import (
+from agentos.knowledge_base_deletion import (
     KnowledgeBaseDelete,
     KnowledgeBaseDeleteGrant,
 )
-from contracts.knowledge_chunk_mutation import CHANGES, STATES, ChunkMutationIntent
+from agentos.knowledge_chunk_mutation import CHANGES, STATES, ChunkMutationIntent
 from nexent.storage.errors import Conflict, InvalidInput, NotFound, ScopeDenied
 from nexent.storage.models import (
     OperationContext,

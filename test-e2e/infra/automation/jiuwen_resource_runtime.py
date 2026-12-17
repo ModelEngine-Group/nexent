@@ -16,7 +16,7 @@ from unittest.mock import Mock
 
 import httpx
 
-from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
+from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from infrastructure.mcp_header_passthrough import apply_bound_mcp_headers
 
 if sys.platform == "win32":

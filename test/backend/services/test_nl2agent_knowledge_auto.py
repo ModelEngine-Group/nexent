@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from management.services.agent.nl2agent.state_service import ResourceScope, ResourceStateError
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 
 @pytest.fixture

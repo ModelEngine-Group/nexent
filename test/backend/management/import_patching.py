@@ -21,7 +21,7 @@ SPLIT_MODULES = (
         "permission.identity.internal_tokens", "management.services.identity.signatures",
         "permission.identity.token_codec", "permission.identity.service_tokens",
     ),
-    ("management.services.monitoring.audit", "management.utils.request_context"),
+    ("web.server.security_audit", "management.utils.request_context"),
     ("management.services.notification.service", "management.services.repository.review_notifications"),
     tuple("management.services.evaluation." + name for name in (
         "runs", "execution", "scoring", "case_generation", "analysis", "queries", "common")) + ("infrastructure.evaluation_scoring",),

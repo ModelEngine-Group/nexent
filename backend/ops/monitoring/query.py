@@ -16,7 +16,7 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.mcp_execution_records import McpRecord, ToolInfo
 from infrastructure.rdb.skill_execution_records import SkillInfo
 from management.db.agent.models import AgentInfo
-from management.db.model.models import ModelRecord
+from infrastructure.rdb.model_record import ModelRecord
 from management.utils.serialization import convert_string_to_list
 from ops.monitoring.agent import summarize_agent
 from ops.monitoring.mcp_tool import summarize as summarize_mcp_tool

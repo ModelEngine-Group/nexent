@@ -24,7 +24,7 @@ class ForbiddenImports:
 
 sys.meta_path.insert(0, ForbiddenImports())
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     CleanseArtifact,
     FileCleanseRequest,
     ObjectReference,

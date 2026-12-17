@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Read-only Runtime scheduling metadata, excluding all previously begun attempts."""
 
-from contracts.knowledge_chunk_mutation import ACTIVE_STATUSES
+from agentos.knowledge_chunk_mutation import ACTIVE_STATUSES
 from nexent.storage.models import StorageScope
 from sqlalchemy import and_, exists, or_, select
 

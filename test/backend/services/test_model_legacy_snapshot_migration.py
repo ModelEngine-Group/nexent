@@ -99,7 +99,7 @@ def test_standard_runtime_rejects_other_tenant_and_ignores_transitional_data():
 
 def test_removed_schema_and_runtime_dependencies():
     from pathlib import Path
-    from management.db.model.models import ModelRecord
+    from infrastructure.rdb.model_record import ModelRecord
     root = Path(__file__).resolve().parents[3]
     assert "runtime_outlet_snapshot" not in ModelRecord.__table__.columns
     assert not (root / "deploy/sql/migrations/v2.7.2_1015_runtime_outlet_snapshot.sql").exists()

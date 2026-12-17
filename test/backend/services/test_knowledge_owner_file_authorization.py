@@ -4,7 +4,7 @@
 from unittest.mock import Mock
 
 import pytest
-from contracts.agentos_knowledge import KnowledgeAuthorizationRequest, ObjectReference
+from agentos.knowledge import KnowledgeAuthorizationRequest, ObjectReference
 from contracts.knowledge_admission import (
     KnowledgeBaseDeletionIntent,
     KnowledgeOwnerCleanup,

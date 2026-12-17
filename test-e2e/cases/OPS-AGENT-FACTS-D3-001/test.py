@@ -168,7 +168,7 @@ def isolated_monitoring(monkeypatch):
     catalog_tables = []
     from infrastructure.rdb import agent_monitoring
     from management.db.agent.models import AgentInfo
-    from management.db.model.models import ModelRecord
+    from infrastructure.rdb.model_record import ModelRecord
     from ops.monitoring import query
 
     try:
@@ -397,7 +397,7 @@ def model_peer(request):
 
 
 def _resume_app(info, tenant, channel, threads, monkeypatch):
-    from contracts.agentos import BODY_KEY, PRINCIPAL_KEY
+    from agentos.protocol import BODY_KEY, PRINCIPAL_KEY
     from nexent.core.concurrency import ManagedTaskSpec
     from runtime.agentos import legacy_resume, resume
 
@@ -581,7 +581,7 @@ async def _verify_agent_views(client, service, selection, tenant, other, previou
 async def test_real_root_agent_capture_survives_sse_reconnect(
     isolated_monitoring, model_peer, monkeypatch, record_property, first_answer_clock,
 ):
-    from contracts.agentos import AgentOperation
+    from agentos.protocol import AgentOperation
     from infrastructure.agent_stream_channels import StreamingChannel, runtime_state_service
 
     service, tenant = isolated_monitoring

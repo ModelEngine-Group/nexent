@@ -9,7 +9,7 @@ from typing import Dict, Optional
 from contracts.agent import AgentUnavailableReason
 from contracts.agent import AgentModelProjection
 from management.db.agent.repository import search_agent_info_by_agent_id
-from management.db.model.repository import get_model_by_model_id_ignore_delete, get_model_records_by_ids, get_valid_model_ids
+from infrastructure.rdb.model_records import get_model_by_model_id_ignore_delete, get_model_records_by_ids, get_valid_model_ids
 from management.db.tool.repository import check_tool_is_available, query_agent_tools_for_list, search_tools_for_sub_agent
 from management.services.model.resolver import is_model_configured, resolve_model_record
 

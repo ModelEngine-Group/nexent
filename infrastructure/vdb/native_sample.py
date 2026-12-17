@@ -7,7 +7,7 @@ import random
 from contextlib import contextmanager
 from time import monotonic
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeFileReference,
     KnowledgeSampleChunk,
     KnowledgeSampleDocument,

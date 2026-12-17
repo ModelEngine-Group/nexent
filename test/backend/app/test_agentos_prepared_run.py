@@ -11,7 +11,7 @@ import pytest
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
-from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, AgentRunReference, PreparedAgentRun
+from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, AgentRunReference, PreparedAgentRun
 from contracts.errors.exceptions import AgentRunConcurrencyExceededError
 from contracts.constants.constants import MAX_RUNTIME_METADATA_BYTES
 from infrastructure.agentos_identity import ServicePrincipal

@@ -9,7 +9,8 @@ import pytest
 from sqlalchemy import event
 
 from shared.automation_run_fixture import run_store
-from management.db.automation import messages, repository as runs
+from infrastructure.rdb import automation_messages as messages
+from management.db.automation import repository as runs
 from management.db.conversation import repository as conversations
 from management.services.automation.runner import AgentAutomationRunner, _parse_dt
 from management.db.models import AgentAutomationRun, ConversationMessage, ConversationMessageUnit, ConversationRecord

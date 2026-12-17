@@ -3,7 +3,7 @@
 
 from typing import Literal
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeFileDelete,
     KnowledgeFileReference,
     KnowledgeJobLookup,

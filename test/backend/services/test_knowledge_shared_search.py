@@ -7,15 +7,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.agentos import ModelMetadata
-from contracts.agentos_knowledge import (
+from agentos.protocol import ModelMetadata
+from agentos.knowledge import (
     KnowledgeBaseGrant,
     KnowledgeSample,
     KnowledgeSearch,
     KnowledgeSearchGrant,
 )
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.knowledge_chunk_mutation import ChunkMutationIntent
+from agentos.knowledge_chunk_mutation import ChunkMutationIntent
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import (
     Page,

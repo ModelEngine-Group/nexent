@@ -70,8 +70,8 @@ def database(monkeypatch):
     apply_product_postgres_env()
     from contracts.errors.exceptions import ModelOutletConflictError, ModelOutletDatabaseError
     from infrastructure.rdb import client
-    from management.db.model import outlets as model_outlet_db
-    from management.db.model.models import ModelRecord
+    from infrastructure.rdb import outlets as model_outlet_db
+    from infrastructure.rdb.model_record import ModelRecord
 
     with isolated_product_database():
         yield client, model_outlet_db, ModelRecord, ModelOutletConflictError, ModelOutletDatabaseError

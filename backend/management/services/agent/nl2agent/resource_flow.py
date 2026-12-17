@@ -16,7 +16,7 @@ from contracts.nl2agent_resources import (
 )
 from management.services.agent.nl2agent import service as legacy
 from infrastructure import nl2agent_resource_flow as flow
-from management.services.agent.nl2agent.state_service import (
+from infrastructure.redis.nl2agent_state import (
     ResourceScope,
     ResourceState,
     ResourceStateError,

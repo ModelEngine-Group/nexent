@@ -15,7 +15,7 @@ from management.services.conversation.service import (
     create_new_conversation,
     update_conversation_agent_id_service,
 )
-from management.services.automation import agent_identity as agent_identity_adapter
+from infrastructure.rdb import automation_agent_identity as agent_identity_adapter
 from management.services.automation.capabilities import resolve_agent_capabilities, validate_bindings_available
 from management.services.automation.conversation import automation_conversation_adapter
 from contracts.errors.exceptions import AutomationCapabilityBindingInvalidError, AutomationCapabilityNotReadyError, AutomationConversationAlreadyBoundError, AutomationNotFoundError, AutomationScheduleInvalidError

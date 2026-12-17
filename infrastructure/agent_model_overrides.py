@@ -8,7 +8,7 @@ from typing import Any
 
 from nexent.core.agents.contracts.config import ModelConfig
 
-from contracts.agentos import TurnModelGeneration
+from agentos.protocol import TurnModelGeneration
 from contracts.constants import environment
 from contracts.errors.exceptions import RunModelControlsError
 from contracts.model import WorkbenchGenerationConfig

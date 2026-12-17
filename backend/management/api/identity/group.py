@@ -14,7 +14,7 @@ from contracts.identity import GroupCreateRequest, GroupUpdateRequest, GroupUser
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
 from management.services.identity.session import authenticate, get_current_user_id
 from management.utils.managed_read import managed_read
-from management.services.monitoring.audit import record_security_event
+from web.server.security_audit import record_security_event
 from management.services.identity.groups import (
     create_group, get_group_info, update_group, delete_group, move_group,
     add_user_to_single_group, remove_user_from_single_group, get_group_users,

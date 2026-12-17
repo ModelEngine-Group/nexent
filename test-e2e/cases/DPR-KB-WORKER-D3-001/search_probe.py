@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Signed search HTTP, live Management grants and actual visible ES records."""
 
-from contracts.agentos_knowledge import KnowledgeOperation, KnowledgeSearch
+from agentos.knowledge import KnowledgeOperation, KnowledgeSearch
 from contracts.errors.exceptions import RuntimeUpstreamError
 
 from infrastructure.agentos_identity import ServicePrincipal, sign_call

@@ -85,7 +85,7 @@ async def _warm_agent_core(core: str) -> None:
 
 
 async def recover_runtime_state():
-    from runtime.workspace_cleanup import cleanup_orphaned_agent_workspaces
+    from infrastructure.workspace_cleanup import cleanup_orphaned_agent_workspaces
 
     await runtime_thread_manager.run(
         "control-io",

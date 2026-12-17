@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 from contracts.agent import NL2AgentRunRequest, SystemAgentRef
-from contracts.agentos import AgentVersionReference
+from agentos.protocol import AgentVersionReference
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from infrastructure.agent_output import creator_stream
 from infrastructure.agentos_identity import ServicePrincipal
@@ -25,7 +25,7 @@ from runtime.agentos import creator_definition, prepared_agent_creator
 from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
 from management.services.agent.nl2agent import prompt_service as nl2agent_prompt_service
 from management.services.agent.nl2agent import resource_flow as nl2agent_resource_flow
-from management.services.agent.nl2agent.state_service import ResourceScope
+from infrastructure.redis.nl2agent_state import ResourceScope
 from test.common.creator_runtime_boundary import isolate_creator_runtime
 from ..app.test_agentos_prepared_evaluation import model_record
 

@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Compile analysis tool model selections without constructing adapters."""
 
-from contracts.agentos import AnalysisToolBinding, EvaluationAnalysisTool, FileToolDescription, RevisionedModelBinding
+from agentos.protocol import AnalysisToolBinding, EvaluationAnalysisTool, FileToolDescription, RevisionedModelBinding
 from contracts.errors.exceptions import RunModelControlsError
 from infrastructure.agent_model_config import model_record_revision
 from infrastructure.rdb.model_bindings import get_bound_model

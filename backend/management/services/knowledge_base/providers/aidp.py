@@ -11,7 +11,7 @@ from pydantic import ValidationError as PayloadValidationError
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import WorkbenchDebugSkillLookup, WorkbenchSkillLookup
+from agentos.protocol import WorkbenchDebugSkillLookup, WorkbenchSkillLookup
 
 from contracts.errors.exceptions import ValidationError
 from infrastructure.agentos_identity import ServicePrincipal

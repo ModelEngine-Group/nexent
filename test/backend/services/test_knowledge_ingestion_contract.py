@@ -2,7 +2,7 @@
 """Frozen Management intent and shared child identities survive process boundaries."""
 
 import pytest
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     FileCleanseRequest,
     KnowledgeFileDelete,
     knowledge_job_id,

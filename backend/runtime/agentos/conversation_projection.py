@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import AgentRunLookup, AgentRunReference, AgentStop
+from agentos.protocol import AgentRunLookup, AgentRunReference, AgentStop
 from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.agent_output.prepared_projection import read_assistant_projection
 from infrastructure.agentos_identity import ServicePrincipal

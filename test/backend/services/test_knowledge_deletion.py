@@ -7,7 +7,7 @@ from threading import Event
 from time import monotonic
 
 import pytest
-from contracts.agentos_knowledge import KnowledgeFileDelete, KnowledgeJobLookup
+from agentos.knowledge import KnowledgeFileDelete, KnowledgeJobLookup
 from nexent.storage.errors import (
     Conflict,
     DeadlineExceeded,

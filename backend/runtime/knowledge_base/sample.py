@@ -9,7 +9,7 @@ import random
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeFileReference,
     KnowledgeSample,
     KnowledgeSampleChunk,
@@ -19,7 +19,7 @@ from contracts.agentos_knowledge import (
     ModelVersion,
 )
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.knowledge_chunk_projection import public_chunk_value
+from agentos.knowledge_chunk_projection import public_chunk_value
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput, ScopeDenied
 from nexent.storage.models import OperationContext

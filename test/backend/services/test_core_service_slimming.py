@@ -87,7 +87,7 @@ def naming(monkeypatch):
     dependency(monkeypatch, "management.db.agent.repository", query_all_agent_info_by_tenant_id=lambda tenant: [])
     dependency(monkeypatch, "management.services.model.runtime_api", invoke_chat_prompt=lambda **kw: "fresh")
     dependency(
-        monkeypatch, "management.services.agent.prompt",
+        monkeypatch, "infrastructure.agent_prompt_catalog",
         load_default_generation_prompt=lambda language: {},
     )
     return load_source(monkeypatch, "backend/management/services/agent/naming.py", "slimming_naming")
@@ -229,7 +229,7 @@ def test_ac008_shared_run_preparation(monkeypatch, debug):
 @pytest.fixture
 def model_resolver(monkeypatch):
     dependency(
-        monkeypatch, "management.db.model.repository",
+        monkeypatch, "infrastructure.rdb.model_records",
         get_model_by_model_id=lambda *args: None, get_model_records=lambda *args: [],
         get_model_records_by_ids=lambda ids: {},
         get_model_by_model_id_ignore_delete=lambda *args: None,

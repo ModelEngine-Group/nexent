@@ -11,11 +11,11 @@ from contracts.errors.exceptions import ModelOutletValidationError
 def create_legacy_llm_outlet(model_data, user_id, tenant_id):
     """Save an old create request as a complete outlet; never insert a legacy row."""
     from infrastructure.model_catalog_loader import resolve_reasoning_capability
-    from management.db.model.outlets import create_resolved_model_record
+    from infrastructure.rdb.outlets import create_resolved_model_record
     from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
     from nexent.core.model_service.registry import model_service_references
     from management.services.model.outlet.migration import build_legacy_outlet_snapshot
-    from management.services.model.names import add_repo_to_name
+    from contracts.model_names import add_repo_to_name
 
     row = {**deepcopy(model_data), "model_id": 1, "tenant_id": tenant_id}
     name = add_repo_to_name(row.get("model_repo") or "", row["model_name"])
@@ -42,7 +42,7 @@ def update_legacy_llm_outlet(record, changes, user_id, tenant_id):
     from nexent.core.model_service.registry import model_service_references
     from management.services.model.outlet.migration import _leaves
     from management.services.model.profiles import update_model_outlet
-    from management.services.model.names import add_repo_to_name
+    from contracts.model_names import add_repo_to_name
 
     if not record.get("profile_schema_version"):
         return _repair_legacy_outlet(record, changes, user_id, tenant_id)
@@ -103,10 +103,10 @@ def update_legacy_llm_outlet(record, changes, user_id, tenant_id):
 
 def _repair_legacy_outlet(record, changes, user_id, tenant_id):
     from infrastructure.model_catalog_loader import resolve_reasoning_capability
-    from management.db.model.outlets import repair_legacy_model_record
+    from infrastructure.rdb.outlets import repair_legacy_model_record
     from nexent.core.model_service.registry import model_service_references
     from management.services.model.outlet.migration import build_legacy_outlet_snapshot
-    from management.services.model.names import add_repo_to_name
+    from contracts.model_names import add_repo_to_name
 
     allowed = {"display_name", "model_name", "model_repo", "model_factory", "base_url", "api_key", "ssl_verify",
         "timeout_seconds", "concurrency_limit", "temperature", "top_p", "extra_params", "max_tokens",

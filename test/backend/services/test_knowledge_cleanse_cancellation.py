@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
-from contracts.agentos_knowledge import KnowledgeFileReference
+from agentos.knowledge import KnowledgeFileReference
 from contracts.knowledge_deletion import KnowledgeDeletionIntent
 from management.services.file.cleanse.cancellation import cancel_knowledge_executions
 from management.services.file.knowledge.cleanse_service import KnowledgeCleanseService

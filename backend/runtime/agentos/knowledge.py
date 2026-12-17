@@ -1,8 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """AgentOS KB admission and inspection over Runtime-owned durable jobs."""
 
-from contracts.agentos import BODY_KEY, PRINCIPAL_KEY
-from contracts.agentos_knowledge import (
+from agentos.protocol import BODY_KEY, PRINCIPAL_KEY
+from agentos.knowledge import (
     KNOWLEDGE_JOB_NOT_FOUND,
     KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE,
     KnowledgeBaseInspect,
@@ -14,20 +14,20 @@ from contracts.agentos_knowledge import (
     KnowledgeSample,
     KnowledgeSearch,
 )
-from contracts.knowledge_base_deletion import (
+from agentos.knowledge_base_deletion import (
     KnowledgeBaseDelete,
     KnowledgeBaseDeleteLookup,
 )
-from contracts.knowledge_chunk_mutation import ChunkMutationIntent, ChunkMutationLookup
-from contracts.knowledge_collections import (
+from agentos.knowledge_chunk_mutation import ChunkMutationIntent, ChunkMutationLookup
+from agentos.knowledge_collections import (
     KnowledgeCollectionEnsure,
     KnowledgeCollectionLookup,
     KnowledgeCollectionsDescribe,
     KnowledgeCollectionsUsage,
     KnowledgeUntrackedSourceDelete,
 )
-from contracts.knowledge_documents import KnowledgeDocumentsAppend
-from contracts.knowledge_sources import KnowledgeSources
+from agentos.knowledge_documents import KnowledgeDocumentsAppend
+from agentos.knowledge_sources import KnowledgeSources
 from fastapi import APIRouter, Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError

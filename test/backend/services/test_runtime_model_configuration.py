@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from contracts.errors.exceptions import ModelOutletValidationError
-from management.db.model import repository as model_records, outlets
+from infrastructure.rdb import model_records as model_records, outlets
 from nexent.core.model_service.compatibility.legacy_outlet import build_legacy_outlet_snapshot
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
 from nexent.core.model_service.registry import model_service_references

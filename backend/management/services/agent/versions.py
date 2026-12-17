@@ -55,7 +55,7 @@ from management.db.agent.version import (
 from management.db.identity.conversation_agent_history_db import list_recent_conversation_agent_ids
 from management.db.identity.group import query_group_ids_by_user
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.db.model.repository import get_model_by_model_id, get_valid_model_ids
+from infrastructure.rdb.model_records import get_model_by_model_id, get_valid_model_ids
 from management.db.skill import repository as skill_db_module
 from management.services.a2a.validation import validate_a2a_agent_name
 from management.services.agent.read import (

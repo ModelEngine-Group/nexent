@@ -6,10 +6,10 @@ import logging
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos import ModelMetadata
+from agentos.protocol import ModelMetadata
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import RuntimeServiceTimeoutError
-from contracts.knowledge_collections import (
+from agentos.knowledge_collections import (
     CollectionSetup,
     KnowledgeCollectionAuthorization,
     KnowledgeCollectionEnsure,

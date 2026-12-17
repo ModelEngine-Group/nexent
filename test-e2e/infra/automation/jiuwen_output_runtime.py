@@ -13,7 +13,7 @@ from jiuwen_context_runtime import context_database as context_database
 
 
 async def persist_output(monkeypatch, info, output, *, metrics_run_id=None):
-    from contracts.agentos import AgentResume, AgentRunReference
+    from agentos.protocol import AgentResume, AgentRunReference
     from contracts.conversation import MessageSource
     from management.db.conversation.repository import (
         create_conversation, create_conversation_message, get_conversation_history,

@@ -29,7 +29,7 @@ from sqlalchemy import text
 from contracts.constants import environment as product_config
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware
-from management.db.configuration.models import TenantConfig
+from infrastructure.rdb.tenant_config_record import TenantConfig
 from management.db.conversation.models import (
     ConversationSourceImage,
     ConversationSourceSearch,

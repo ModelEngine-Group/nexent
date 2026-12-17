@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     FileCleanseLookup,
     FileCleanseRequest,
     ObjectReference,

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from infrastructure.rdb import automation_execution
 from management.db.automation import repository
-from management.db.automation.models import AgentAutomationRun
+from infrastructure.rdb.automation_ownership import AgentAutomationRun
 
 
 @pytest.fixture

@@ -3,7 +3,7 @@
 
 from uuid import uuid4
 
-from contracts.agentos import AgentToolInvocation, ToolBinding
+from agentos.protocol import AgentToolInvocation, ToolBinding
 from contracts.constants import environment
 from contracts.errors.exceptions import ToolExecutionException
 from management.services.agent.preparation.knowledge_search import (

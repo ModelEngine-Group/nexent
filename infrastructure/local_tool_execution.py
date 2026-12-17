@@ -4,7 +4,7 @@
 import hmac
 import json
 
-from contracts.agentos import LocalSearchOverrides
+from agentos.protocol import LocalSearchOverrides
 from contracts.constants import environment
 from infrastructure.shared_aidp_tool import shared_aidp_parameters
 from nexent.core.agents.contracts.config import ToolConfig

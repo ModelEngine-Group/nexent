@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
-from contracts.agentos import ModelMetadata
-from contracts.agentos_knowledge import KnowledgeBaseState
-from contracts.knowledge_collections import KnowledgeCollectionsDescribed
+from agentos.protocol import ModelMetadata
+from agentos.knowledge import KnowledgeBaseState
+from agentos.knowledge_collections import KnowledgeCollectionsDescribed
 from management.services.knowledge_base.runtime_inspection import (
     RuntimeKnowledgeInspector,
 )

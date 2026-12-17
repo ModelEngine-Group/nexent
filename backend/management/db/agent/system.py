@@ -6,7 +6,7 @@ from sqlalchemy import delete, func, insert, select, text, update
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.db.agent.models import AgentInfo, AgentRelation, AgentVersion
-from management.db.skill.models import SkillInstance
+from infrastructure.rdb.skill_execution_records import SkillInstance
 from management.db.tool.models import ToolInstance
 
 

@@ -9,11 +9,11 @@ import pytest
 from fastapi import HTTPException
 
 from contracts.agent import NL2AgentRunRequest
-from contracts.agentos import PreparedAgentCreatorRun
+from agentos.protocol import PreparedAgentCreatorRun
 from infrastructure.agentos_identity import ServicePrincipal
 from management.api.agent.creator import routes as creator
 from management.services.agent import creator_run
-from management.services.agent.nl2agent.state_service import ResourceStateError
+from infrastructure.redis.nl2agent_state import ResourceStateError
 
 
 @pytest.fixture

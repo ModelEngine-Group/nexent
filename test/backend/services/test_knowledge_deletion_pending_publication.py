@@ -4,7 +4,7 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from contracts.agentos_knowledge import KnowledgeJobState, ObjectReference
+from agentos.knowledge import KnowledgeJobState, ObjectReference
 from contracts.knowledge import STORAGE_LEDGER_DATASET as LEDGER
 from contracts.knowledge import STORAGE_LEDGER_HISTORY_DATASET as HISTORY
 from contracts.knowledge_deletion import (

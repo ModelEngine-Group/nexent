@@ -110,7 +110,7 @@ nexent_core_pkg = types.ModuleType("nexent.core")
 nexent_core_pkg.__path__ = [os.path.join(_sdk_nexent_path, "core")]
 sys.modules["nexent.core"] = nexent_core_pkg
 # Stub nexent.core.agents.contracts.config: backend/contracts/agent.py (reached via
-# management.db.model.repository) imports AgentVerificationConfig/ToolConfig from
+# infrastructure.rdb.model_records) imports AgentVerificationConfig/ToolConfig from
 # it at module level, and the empty __path__ above blocks the real SDK package.
 agents_pkg = types.ModuleType("nexent.core.agents")
 agents_pkg.__path__ = []

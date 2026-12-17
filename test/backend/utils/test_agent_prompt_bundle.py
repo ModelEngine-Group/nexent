@@ -10,7 +10,7 @@ from nexent.core.agents.prompt.policies import common_behavior_guidance
 from nexent.core.agents.prompt import AgentPromptComposer
 from nexent.core.prompts import load_prompt
 
-from management.services.agent.prompt import (
+from infrastructure.agent_prompt_catalog import (
     load_agent_prompt_bundle,
 )
 from management.services.agent.context import (
@@ -365,7 +365,7 @@ def test_ut_be_dpr_009_context_adapter_requires_an_explicit_bundle():
         Path(__file__).parents[3] / "infrastructure" / "agent_context_inputs.py"
     ).read_text(encoding="utf-8")
 
-    assert "management.services.agent.prompt" not in context_source
+    assert "infrastructure.agent_prompt_catalog" not in context_source
     with pytest.raises(TypeError, match="prompt_bundle"):
         build_context_inputs()
 

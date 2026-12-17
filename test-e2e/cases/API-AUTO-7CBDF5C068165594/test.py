@@ -11,7 +11,7 @@ import pytest
 from fastapi import FastAPI
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from contracts.agentos import AgentOperation
+from agentos.protocol import AgentOperation
 from contracts.authentication import NorthboundContext
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeQueueTimeoutError, RuntimeUpstreamError

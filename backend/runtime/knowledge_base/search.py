@@ -8,8 +8,8 @@ from dataclasses import replace
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos import EmbeddingInvocation, RerankInvocation
-from contracts.agentos_knowledge import (
+from agentos.protocol import EmbeddingInvocation, RerankInvocation
+from agentos.knowledge import (
     KnowledgeFileReference,
     KnowledgeSearch,
     KnowledgeSearchAuthorization,
@@ -18,7 +18,7 @@ from contracts.agentos_knowledge import (
     KnowledgeSearchResult,
 )
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.knowledge_chunk_projection import public_chunk_source, public_chunk_value
+from agentos.knowledge_chunk_projection import public_chunk_source, public_chunk_value
 from nexent.core.concurrency import run_blocking
 from nexent.core.utils.constants import RERANK_OVERSEARCH_MULTIPLIER
 from nexent.storage.errors import (

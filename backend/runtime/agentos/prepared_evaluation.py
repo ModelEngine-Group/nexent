@@ -12,7 +12,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from contracts.agentos import (
+from agentos.protocol import (
     ANALYSIS_TOOL_BINDING_PREFIX,
     KNOWLEDGE_TOOL_BINDING_PREFIX,
     AgentRunReference, EvaluationAgentResult, EvaluationAnalysisTool, EvaluationFileTool, FileToolDescription,
@@ -58,7 +58,7 @@ from nexent.core.agents.prompt.composer import EXECUTOR_CONTEXT_IDS
 from nexent.core.agents.sandbox.config import SandboxLevel
 from nexent.core.concurrency import run_blocking
 from runtime.adapters.nexent.factory import materialize_run
-from runtime.adapters.nexent.runner import agent_run
+from nexent.core.agents.orchestration.entry import agent_run
 from runtime.adapters.nexent.sandbox import resolve_deployed_sandbox
 from runtime.agentos.evaluation import collect_observer_output
 from runtime.agentos.prepared_analysis import materialize_analysis_tools
@@ -69,7 +69,7 @@ from runtime.agentos.prepared_langchain import materialize_langchain_tools
 from runtime.agentos.prepared_local_tool import materialize_local_tools
 from runtime.agentos.prepared_mcp import PreparedMCP
 from infrastructure.mcp_header_passthrough import apply_bound_mcp_headers
-from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
+from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from runtime.agentos.prepared_memory import materialize_memory
 from runtime.agentos.prepared_skills import materialize_skill_tools, skill_stage_path
 from runtime.identity import uses_distributed_runtime

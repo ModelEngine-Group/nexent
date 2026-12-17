@@ -8,7 +8,7 @@ from contracts.knowledge_admission import (
     KnowledgeBaseDeletionIntent,
     KnowledgeOwnerCleanup,
 )
-from contracts.knowledge_base_deletion import (
+from agentos.knowledge_base_deletion import (
     KnowledgeBaseDeleteAuthorization,
     KnowledgeBaseDeleteLookup,
     KnowledgeBaseDeleteState,

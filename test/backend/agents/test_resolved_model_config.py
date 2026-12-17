@@ -10,7 +10,7 @@ import pytest
 from infrastructure import agent_model_config, model_adapter
 from management.services.agent.preparation import run as run_preparation
 from management.services.conversation import model_preferences
-from management.services.model.run import budget as model_budget
+from infrastructure import agent_run_budget as model_budget
 
 
 @pytest.mark.parametrize("reserve,requested", [(None, 4096), (1024, 4096),

@@ -127,7 +127,7 @@ else:
     assert not Path("/opt/models/yolox").exists()
     assert not Path("/opt/models/table-transformer-structure-recognition").exists()
     assert importlib.util.find_spec("unstructured_inference") is None
-    from contracts.agentos_knowledge import (
+    from agentos.knowledge import (
         CleanseArtifact,
         CleanseBlock,
         ObjectReference,
@@ -222,12 +222,12 @@ if role == "management":
                     "management.services.knowledge_base.ingestion.journal", "management.services.knowledge_base.ingestion.coordinator", "infrastructure.rdb.knowledge_ingestion",
                     "infrastructure.knowledge_ingestion", "management.services.knowledge_base.ingestion.dispatch",
                     "infrastructure.rdb.knowledge_ingestion_dispatch", "management.services.knowledge_base.ingestion.admission",
-                    "management.services.knowledge_base.ingestion.selection", "management.services.knowledge_base.file.selection",
+                    "management.services.knowledge_base.ingestion.selection", "infrastructure.knowledge_file_selection",
                     "management.services.file.local_knowledge_source", "infrastructure.file_processing.local_source",
                     "management.services.file.local_source_staging", "infrastructure.local_source_staging",
                     "infrastructure.rdb.local_source_staging"])
 
-modules.extend(["nexent.multi_modal.image_codec", "contracts.agentos", "contracts.agentos_knowledge", "contracts.knowledge_tool",
+modules.extend(["nexent.multi_modal.image_codec", "agentos.protocol", "agentos.knowledge", "contracts.knowledge_tool",
                 "infrastructure.knowledge_content", "contracts.knowledge_cleanse", "contracts.knowledge_ingestion",
                 "infrastructure.rdb.knowledge_file_record", "contracts.constants.environment"])
 

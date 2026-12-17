@@ -8,13 +8,13 @@ import pytest
 from sqlalchemy import JSON, MetaData, delete
 from sqlalchemy.dialects.postgresql import JSONB
 
-from contracts.agentos import AgentRunReference, WorkbenchSkillLookup
+from agentos.protocol import AgentRunReference, WorkbenchSkillLookup
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, RuntimeMetadataVersionConflict, WorkbenchConfigVersionConflict
 from infrastructure.rdb import conversation_admission_state as runtime_admission
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
-from management.db.automation.models import AgentAutomationProposal
+from infrastructure.rdb.automation_proposal import AgentAutomationProposal
 from management.db.conversation import prepared_turn as store
 from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from test.backend.database.test_prepared_saved_user import database as database, saved, stage

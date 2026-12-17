@@ -4,8 +4,8 @@
 import json
 
 import pytest
-from contracts.agentos_knowledge import KnowledgeSourceReference
-from management.services.agent.stream import AssistantMessageProjection
+from agentos.knowledge import KnowledgeSourceReference
+from infrastructure.agent_output.stream import AssistantMessageProjection
 from pydantic import ValidationError
 
 

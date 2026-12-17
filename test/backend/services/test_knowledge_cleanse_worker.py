@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
-from contracts.agentos_knowledge import FileCleanseLookup
+from agentos.knowledge import FileCleanseLookup
 from contracts.knowledge_cleanse import KnowledgeCleanseLookup
 from management.services.file.cleanse import execution as worker
 from management.services.file.cleanse.lease import CleanseLeaseGuard

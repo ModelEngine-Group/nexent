@@ -5,7 +5,7 @@ import logging
 import re
 from datetime import datetime, timezone
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE,
     KnowledgeJobState,
     knowledge_job_id,

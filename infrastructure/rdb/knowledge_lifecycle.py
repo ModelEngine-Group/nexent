@@ -4,8 +4,8 @@
 from dataclasses import replace
 
 import sqlalchemy as sa
-from contracts.knowledge_base_deletion import BASE_DELETION_DATASET as BASE
-from contracts.knowledge_chunk_mutation import CHANGES, STATES
+from agentos.knowledge_base_deletion import BASE_DELETION_DATASET as BASE
+from agentos.knowledge_chunk_mutation import CHANGES, STATES
 from nexent.storage.errors import InvalidInput, ScopeDenied
 
 from infrastructure.rdb.knowledge_base_deletions import deletions

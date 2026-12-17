@@ -37,7 +37,7 @@ from management.services.identity.session import (
     get_current_user_id,
 )
 from management.services.identity.session import parse_state, parse_pending_oauth_token
-from management.services.monitoring.audit import record_security_event
+from web.server.security_audit import record_security_event
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/user/oauth", tags=["oauth"])

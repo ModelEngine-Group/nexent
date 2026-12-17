@@ -6,7 +6,7 @@ from sqlalchemy import and_, or_, select
 
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.group import query_group_ids_by_user
-from management.db.skill.models import SkillInfo, SkillInstance
+from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance
 from contracts.errors.exceptions import ForbiddenError
 from management.services.skill.permission import _can_edit_skill
 from management.services.skill.permission import can_view_skill, resolve_skill_permission

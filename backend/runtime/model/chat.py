@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Tenant-scoped chat invocations within Runtime."""
 
-from contracts.agentos import ChatInvocation, ChatMessage, ChatOptions
+from agentos.protocol import ChatInvocation, ChatMessage, ChatOptions
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.model_adapter import get_adapter_from_config
 from infrastructure.rdb.model_invocation import read_invocation_model

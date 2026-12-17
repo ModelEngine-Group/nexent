@@ -9,7 +9,7 @@ from nexent.core.agents.context import ContextItemRenderer, ContextItemType
 from nexent.core.agents.context import ContextManager as RealContextManager
 from nexent.core.agents.context.models import normalize_context_inputs
 
-from management.services.agent.prompt import (
+from infrastructure.agent_prompt_catalog import (
     load_agent_prompt_bundle,
 )
 from management.services.agent.context import (

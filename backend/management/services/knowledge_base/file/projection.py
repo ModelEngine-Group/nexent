@@ -4,7 +4,7 @@
 import time
 from datetime import datetime
 
-from contracts.agentos_knowledge import KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE
+from agentos.knowledge import KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE
 
 
 def public_file_state(row):

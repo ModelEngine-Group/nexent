@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from contracts.agentos_knowledge import KnowledgeFileGrant
+from agentos.knowledge import KnowledgeFileGrant
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import ObjectRef, OperationContext, Revision
 

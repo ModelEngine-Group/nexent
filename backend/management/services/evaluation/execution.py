@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from contracts.agentos import EvaluationAgentResult, EvaluationAgentRun
+from agentos.protocol import EvaluationAgentResult, EvaluationAgentRun
 from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
 from contracts.evaluation import EvalCaseStatus, EvalPassStatus, EvalRunStatus

@@ -4,7 +4,7 @@
 import asyncio
 from functools import partial
 
-from contracts.agentos import ChatOptions, EvaluationAgentResult
+from agentos.protocol import ChatOptions, EvaluationAgentResult
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.evaluation import AgentEvaluationTrialRunRequest

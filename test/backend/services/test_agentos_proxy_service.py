@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from contracts.agentos import AgentOperation, PreparedAgentCreatorRun, PreparedEphemeralRun, PreparedSkillCreatorRun
+from agentos.protocol import AgentOperation, PreparedAgentCreatorRun, PreparedEphemeralRun, PreparedSkillCreatorRun
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.agentos_identity import ServicePrincipal, verify_call
@@ -273,7 +273,7 @@ async def test_forward_agent_run_closes_upstream_when_consumer_stops(monkeypatch
 
 @pytest.mark.asyncio
 async def test_agentos_stream_can_be_closed_before_reading(monkeypatch):
-    from contracts.agentos import AgentResume
+    from agentos.protocol import AgentResume
 
     stream = TrackingStream([b"data: one\n\n"])
 

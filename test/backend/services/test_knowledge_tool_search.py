@@ -6,8 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agentos import ModelResult
-from contracts.agentos_knowledge import (
+from agentos.protocol import ModelResult
+from agentos.knowledge import (
     KnowledgeBaseGrant,
     KnowledgeFileReference,
     KnowledgeSearchGrant,

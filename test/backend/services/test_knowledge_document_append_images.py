@@ -5,9 +5,9 @@ import base64
 import hashlib
 
 import pytest
-from contracts.agentos import ModelMetadata, ModelResult
-from contracts.agentos_knowledge import ObjectReference
-from contracts.knowledge_documents import KnowledgeDocument
+from agentos.protocol import ModelMetadata, ModelResult
+from agentos.knowledge import ObjectReference
+from agentos.knowledge_documents import KnowledgeDocument
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, ScopeDenied
 from runtime.knowledge_base import document_append as module
 

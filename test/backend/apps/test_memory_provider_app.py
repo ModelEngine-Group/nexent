@@ -18,13 +18,13 @@ install_business_constant_stubs(consts_const)
 sys.modules["consts"] = types.ModuleType("consts")
 
 database_pkg = types.ModuleType("database")
-config_db_mod = types.ModuleType("management.db.memory.provider.repository")
-param_db_mod = types.ModuleType("management.db.memory.provider.param")
+config_db_mod = types.ModuleType("infrastructure.rdb.memory_provider_config")
+param_db_mod = types.ModuleType("infrastructure.rdb.memory_provider_config_param")
 database_pkg.memory_provider_config_db = config_db_mod
 database_pkg.memory_provider_config_param_db = param_db_mod
 sys.modules["database"] = database_pkg
-sys.modules["management.db.memory.provider.repository"] = config_db_mod
-sys.modules["management.db.memory.provider.param"] = param_db_mod
+sys.modules["infrastructure.rdb.memory_provider_config"] = config_db_mod
+sys.modules["infrastructure.rdb.memory_provider_config_param"] = param_db_mod
 
 nexent_pkg = types.ModuleType("nexent")
 memory_pkg = types.ModuleType("nexent.memory")
@@ -121,14 +121,14 @@ sys.modules["nexent.memory.providers.retry"] = retry_mod
 services_pkg = types.ModuleType("services")
 ext_provider_svc_mod = types.ModuleType("management.services.memory.providers.service")
 config_svc_mod = types.ModuleType("management.services.memory.providers.configuration")
-plugin_loader_mod = types.ModuleType("management.services.memory.providers.plugins")
+plugin_loader_mod = types.ModuleType("infrastructure.memory.plugins")
 ext_provider_svc_mod.MemoryExternalProviderService = MagicMock
 config_svc_mod.MemoryProviderConfigService = MagicMock
 plugin_loader_mod.PluginLoader = MagicMock
 sys.modules["services"] = services_pkg
 sys.modules["management.services.memory.providers.service"] = ext_provider_svc_mod
 sys.modules["management.services.memory.providers.configuration"] = config_svc_mod
-sys.modules["management.services.memory.providers.plugins"] = plugin_loader_mod
+sys.modules["infrastructure.memory.plugins"] = plugin_loader_mod
 
 auth_utils_mod = types.ModuleType("management.services.identity.session")
 auth_utils_mod.get_current_user_id = MagicMock(return_value=("u1", "t1"))

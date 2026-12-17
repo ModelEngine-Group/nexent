@@ -18,7 +18,7 @@ import pytest
 backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../backend"))
 sys.path.insert(0, backend_dir)
 
-_STUBBED_MODULES = ["management.services.monitoring.audit", "management.services.identity.oauth",
+_STUBBED_MODULES = ["web.server.security_audit", "management.services.identity.oauth",
                     "management.db.identity.oauth_account", "management.api.identity.oauth"]
 _ORIGINAL_MODULES = {name: sys.modules.get(name) for name in _STUBBED_MODULES}
 
@@ -26,11 +26,11 @@ _ORIGINAL_MODULES = {name: sys.modules.get(name) for name in _STUBBED_MODULES}
 # MagicMock, which would shadow the audit service; loading it from its file keeps
 # the audit lines real.
 _audit_spec = importlib.util.spec_from_file_location(
-    "management.services.monitoring.audit", os.path.join(backend_dir, "management", "services", "monitoring", "audit.py")
+    "web.server.security_audit", os.path.join(backend_dir, "..", "web", "server", "security_audit.py")
 )
 _audit_service = importlib.util.module_from_spec(_audit_spec)
 _audit_spec.loader.exec_module(_audit_service)
-sys.modules["management.services.monitoring.audit"] = _audit_service
+sys.modules["web.server.security_audit"] = _audit_service
 
 # Import-time isolation: the provider client and the account store reach
 # external services that these audit assertions do not exercise.

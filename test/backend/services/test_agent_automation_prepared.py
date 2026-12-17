@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from contracts.agentos import AgentRunLookup, AgentRunReference, AgentStop
-from contracts.agentos import TrackedBackgroundResult
-from contracts.automation_ingress import AutomationManualCompletion
+from agentos.protocol import AgentRunLookup, AgentRunReference, AgentStop
+from agentos.protocol import TrackedBackgroundResult
+from agentos.automation_ingress import AutomationManualCompletion
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError, AutomationNotFoundError, RunModelControlsError,
     RuntimeServiceUnavailableError, RuntimeUpstreamError,

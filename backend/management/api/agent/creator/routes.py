@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from starlette.responses import JSONResponse, StreamingResponse
 
 from contracts.agent import NL2AgentRunRequest
-from contracts.agentos import AgentVersionReference
+from agentos.protocol import AgentVersionReference
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError, ForbiddenError, RuntimeCapacityExceededError,
     RuntimeCoordinationUnavailableError, RuntimeQueueTimeoutError, WorkbenchError,
@@ -22,7 +22,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.conversation_state import conversation_belongs_to
 from management.services.agent.creator_run import _apply_card_action, create_nl2agent_stream, prepare_nl2agent_snapshot
 from management.services.agent.nl2agent.service import Nl2AgentDraftSaveError, Nl2AgentResourceError
-from management.services.agent.nl2agent.state_service import ResourceScope, ResourceStateError
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 from contracts.nl2agent_resources import ResourceInstallationRequest, ResourceInstallationAttemptRequest, ResourceLinkRequest
 from contracts.nl2agent_resources import KnowledgeRecommendationsRequest
 from management.services.conversation.creation_history import persist_creation_stream, prepare_creation_history

@@ -5,8 +5,8 @@
 from contracts.roles import has_any_role
 from management.db.agent.models import AgentRepository
 from management.db.mcp.models import McpMarketRecord
-from management.db.repository.review_model import ResourceReview
-from management.db.skill.models import SkillRepository
+from infrastructure.rdb.resource_review_model import ResourceReview
+from infrastructure.rdb.skill_execution_records import SkillRepository
 from sqlalchemy import and_, func, or_, select
 
 REVIEW_MODELS = {

@@ -7,9 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.agentos import ModelMetadata
-from contracts.agentos_knowledge import ObjectReference
-from contracts.knowledge_collections import KnowledgeCollectionEnsured
+from agentos.protocol import ModelMetadata
+from agentos.knowledge import ObjectReference
+from agentos.knowledge_collections import KnowledgeCollectionEnsured
 from management.services.knowledge_base import documents as module
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, ScopeDenied
 

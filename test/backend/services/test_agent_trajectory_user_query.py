@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from contracts.agent import AgentRequest
-from contracts.agentos import AgentRunReference, PreparedAgentRun, PreparedEphemeralRun
+from agentos.protocol import AgentRunReference, PreparedAgentRun, PreparedEphemeralRun
 from infrastructure.agent_model_config import create_model_config_from_record
 from management.services.agent import authorization
 from management.services.agent.preparation import evaluation_snapshot, run

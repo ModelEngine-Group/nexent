@@ -15,7 +15,7 @@ from fastapi import Depends, Request
 
 from contracts.authentication import AuthenticatedIdentity
 from management.services.identity.dependency import unified_identity
-from management.utils.envelope import northbound_envelope
+from web.server.northbound import northbound_envelope
 from management.utils.request_context import get_request_id
 
 logger = logging.getLogger(__name__)
@@ -45,7 +45,7 @@ def audit_hook(capability_id: str):
         request: Request,
         ctx: AuthenticatedIdentity = Depends(unified_identity),
     ) -> Callable[[str, Dict[str, Any]], None]:
-        from management.services.monitoring.audit import record_security_event
+        from web.server.security_audit import record_security_event
 
         def record(outcome: str, target: Dict[str, Any] | None = None) -> None:
             try:

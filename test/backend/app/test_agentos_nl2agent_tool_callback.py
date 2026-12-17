@@ -7,7 +7,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from contracts.agentos import ManagementOperation, NL2AgentToolCall
+from agentos.protocol import ManagementOperation, NL2AgentToolCall
 from contracts.constants import environment
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from management.api.agent import nl2agent_callback as api

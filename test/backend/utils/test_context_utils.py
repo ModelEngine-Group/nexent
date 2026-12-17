@@ -16,7 +16,7 @@ from nexent.core.agents.context import (
 from nexent.core.agents.context.models import normalize_context_inputs
 from nexent.core.agents.prompt import AgentPromptComposer
 
-from management.services.agent.prompt import (
+from infrastructure.agent_prompt_catalog import (
     load_agent_prompt_bundle,
 )
 from management.services.agent.context import (

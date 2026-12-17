@@ -5,8 +5,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError
 
 from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest
-from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, AgentOperation
-from contracts.creator_ingress import CreatorPromptAction
+from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, AgentOperation
+from agentos.creator_ingress import CreatorPromptAction
 from contracts.errors.exceptions import AgentDraftEditError
 from permission.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal

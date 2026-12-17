@@ -10,7 +10,7 @@ from sqlalchemy import and_, asc, desc, func, insert, or_, select, update
 from sqlalchemy.orm import Session
 
 from infrastructure.system_configuration.runtime import get_config_snapshot
-from contracts.agentos_knowledge import validate_knowledge_source_reference
+from agentos.knowledge import validate_knowledge_source_reference
 from contracts.constants.constants import (
     ASSET_OWNER_ROLE,
     ASSET_OWNER_TENANT_ID,
@@ -25,7 +25,7 @@ from contracts.conversation import (
     encode_activity_cursor,
 )
 from contracts.errors.codes import ErrorCode
-from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
+from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 
 from contracts.errors.exceptions import (
     AppException,
@@ -69,8 +69,8 @@ from management.db.conversation.models import (
     ConversationSourceImage,
     ConversationSourceSearch,
 )
-from management.db.knowledge_base.models import KnowledgeRecord
-from management.utils.audit_fields import add_creation_tracking, add_update_tracking
+from infrastructure.rdb.knowledge_search_records import KnowledgeRecord
+from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking
 from infrastructure.rdb.creator_history import (
     delete_owned_conversations, lock_creator_history, retain_owned_creator_histories,
 )

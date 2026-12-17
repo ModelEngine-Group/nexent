@@ -16,8 +16,8 @@ sys.path[:0] = [str(root), str(root / "backend"), str(root / "sdk")]
 import httpx
 import sqlalchemy as sa
 import uvicorn
-from contracts.agentos import ManagementOperation
-from contracts.agentos_knowledge import (
+from agentos.protocol import ManagementOperation
+from agentos.knowledge import (
     FileCleanseLookup,
     FileCleanseRequest,
     ObjectReference,

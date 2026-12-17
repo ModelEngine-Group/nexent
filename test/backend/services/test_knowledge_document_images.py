@@ -5,7 +5,7 @@ from time import monotonic
 from types import SimpleNamespace
 
 import pytest
-from contracts.agentos_knowledge import ObjectReference
+from agentos.knowledge import ObjectReference
 from management.services.knowledge_base import document_images
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, NotFound
 from nexent.storage.models import OperationContext

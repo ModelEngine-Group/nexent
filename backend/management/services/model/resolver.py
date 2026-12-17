@@ -8,7 +8,7 @@ from contracts.model import ModelConnectStatusEnum
 from contracts.model import ModelDescriptor
 from infrastructure.knowledge_search import embedding_adapter_spec
 from infrastructure.rdb.model_bindings import find_named_rerank_record as _find_named_rerank_record
-from management.db.model.repository import get_model_by_model_id, get_model_records
+from infrastructure.rdb.model_records import get_model_by_model_id, get_model_records
 from management.services.model.adapter import build_adapter_fresh
 from management.services.configuration.tenant.settings import tenant_config_manager
 
@@ -118,7 +118,6 @@ def get_rerank_model(tenant_id: str, model_name: Optional[str] = None):
         return None
 
 from typing import Optional
-from management.db.model.repository import get_model_by_model_id
 from management.services.configuration.tenant.settings import tenant_config_manager
 
 
@@ -133,5 +132,4 @@ from management.services.configuration.tenant.settings import tenant_config_mana
 
 
 from typing import Optional
-from management.db.model.repository import get_model_by_model_id
 from management.services.configuration.tenant.settings import tenant_config_manager

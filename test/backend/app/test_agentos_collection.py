@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
-from contracts.agentos import ManagementOperation
-from contracts.agentos_knowledge import KnowledgeOperation
+from agentos.protocol import ManagementOperation
+from agentos.knowledge import KnowledgeOperation
 from contracts.constants import environment
-from contracts.knowledge_collections import (
+from agentos.knowledge_collections import (
     KnowledgeCollectionAuthorization,
     KnowledgeCollectionEnsure,
     KnowledgeCollectionEnsured,

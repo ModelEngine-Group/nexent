@@ -8,7 +8,7 @@ import pytest
 
 from infrastructure.agentos_identity import ServicePrincipal
 from contracts.agent import AgentRequest
-from contracts.agentos import AgentStop
+from agentos.protocol import AgentStop
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, RuntimeMetadataVersionConflict, ValidationError
 from management.services.agent.prepared import turn as prepared_turn

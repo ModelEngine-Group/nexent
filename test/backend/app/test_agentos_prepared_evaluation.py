@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from contracts.agentos import PreparedEvaluationRun
+from agentos.protocol import PreparedEvaluationRun
 from infrastructure.agentos_identity import ServicePrincipal
 from runtime.agentos.prepared_evaluation import prepare_evaluation_run
 from test.backend.services.model_profile_helpers import canonical_record, legacy_record
@@ -60,7 +60,7 @@ def model_record(**changes):
 
 @pytest.mark.parametrize("target", ["evaluation", "subagent", "workbench"])
 def test_runtime_rejects_native_generation_outside_a_native_root(mocker, target):
-    from contracts.agentos import PreparedAgentRun
+    from agentos.protocol import PreparedAgentRun
     from runtime.agentos.prepared_evaluation import prepare_run_snapshot
 
     raw = evaluation_payload()
@@ -608,7 +608,7 @@ def test_invalid_runtime_sandbox_settings_fail_before_execution(mocker):
 
 @pytest.mark.asyncio
 async def test_management_prepares_evaluation_with_nonlocal_deployment_setting(mocker):
-    from contracts.agentos import EvaluationAgentRun
+    from agentos.protocol import EvaluationAgentRun
     from contracts.constants import environment
     from management.services.agent.preparation import evaluation_snapshot
 
@@ -627,7 +627,7 @@ async def test_management_prepares_evaluation_with_nonlocal_deployment_setting(m
 def test_runtime_rejects_invalid_prepared_planning_before_model_lookup(mocker, scope):
     from fastapi import HTTPException
 
-    from contracts.agentos import PreparedAgentRun, PreparedEphemeralRun
+    from agentos.protocol import PreparedAgentRun, PreparedEphemeralRun
     from runtime.agentos import prepared_evaluation
 
     payload = evaluation_payload()

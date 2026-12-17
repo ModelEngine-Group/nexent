@@ -11,7 +11,7 @@ from pydantic import ValidationError as RequestValidationError
 from starlette.responses import Response
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.agentos import AgentStop, ToolBinding
+from agentos.protocol import AgentStop, ToolBinding
 from contracts.conversation import MessageSource
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (

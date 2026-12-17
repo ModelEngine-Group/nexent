@@ -8,7 +8,7 @@ from contextlib import aclosing, nullcontext
 
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import EVENT_ID_PATTERN, REPLAY_COUNT_HEADER, AgentResume
+from agentos.protocol import EVENT_ID_PATTERN, REPLAY_COUNT_HEADER, AgentResume
 from contracts.constants.constants import (
     AGENTOS_REDIS_ASYNC_CONNECTION_MESSAGE,
     AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE,

@@ -4,7 +4,7 @@
 from unittest.mock import Mock
 
 import pytest
-from contracts.agentos_knowledge import ModelVersion
+from agentos.knowledge import ModelVersion
 from runtime.model.service import ModelAccessError, ModelService
 
 from infrastructure.agentos_identity import ServicePrincipal

@@ -67,7 +67,7 @@ def _merge_conversation_preferences(profile, entry, values):
 
 def patch_model_preferences(conversation_id, outlet_id, request, user_id, tenant_id):
     from management.db.conversation.model_preferences import model_preferences
-    from management.db.model.outlets import get_resolved_model_record
+    from infrastructure.rdb.outlets import get_resolved_model_record
     from nexent.core.model_service.registry import model_service_references
 
     # Check conversation access before reading an outlet or validating its fields.
@@ -98,7 +98,7 @@ def patch_model_preferences(conversation_id, outlet_id, request, user_id, tenant
 
 
 def read_model_preference_view(conversation_id, outlet_id, user_id, tenant_id):
-    from management.db.model.outlets import get_resolved_model_record
+    from infrastructure.rdb.outlets import get_resolved_model_record
     from nexent.core.model_service.registry import model_service_references
 
     saved = read_model_preferences(conversation_id, user_id)
@@ -130,7 +130,7 @@ def read_model_preference_view(conversation_id, outlet_id, user_id, tenant_id):
 def validate_model_preferences(preferences, tenant_id, *, allowed_model_ids=None, agent_overrides=None):
     """Validate first-turn drafts with the same frozen rules as preference PATCH."""
     from contracts.errors.exceptions import ForbiddenError
-    from management.db.model.outlets import get_resolved_model_record
+    from infrastructure.rdb.outlets import get_resolved_model_record
     from management.services.model.run.controls import validate_selected_model
     from nexent.core.model_service.registry import model_service_references
 

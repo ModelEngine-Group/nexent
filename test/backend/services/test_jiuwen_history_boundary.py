@@ -5,7 +5,7 @@
 import pytest
 
 from contracts.agent import AgentRequest
-from contracts.agentos import AgentRunReference
+from agentos.protocol import AgentRunReference
 from contracts.errors.exceptions import ForbiddenError
 from management.services.agent.preparation import evaluation_snapshot, run
 
@@ -36,7 +36,7 @@ async def test_unavailable_history_boundary_rejects_before_prepared_compilation(
 
 
 def test_prepared_history_preserves_read_only_execution_records():
-    from contracts.agentos import PreparedConversationHistory
+    from agentos.protocol import PreparedConversationHistory
     from infrastructure.agentos_identity import ServicePrincipal
     from runtime.agentos.prepared_evaluation import _restore_conversation_history
 

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agentos import ModelMetadata
+from agentos.protocol import ModelMetadata
 from management.services.northbound import service as northbound
 from management.services.knowledge_base import creation, seed_documents
 from nexent.storage.errors import InvalidInput

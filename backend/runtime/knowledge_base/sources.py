@@ -6,14 +6,14 @@ import logging
 from time import monotonic
 from uuid import uuid4
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeChunksAuthorization,
     KnowledgeChunksGrant,
 )
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import RuntimeServiceTimeoutError
-from contracts.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
-from contracts.knowledge_sources import (
+from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
+from agentos.knowledge_sources import (
     KnowledgeSources,
     KnowledgeSourcesResult,
     KnowledgeSourceSummary,

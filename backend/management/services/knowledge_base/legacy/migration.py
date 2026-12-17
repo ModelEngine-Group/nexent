@@ -4,7 +4,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeBaseInspect,
     KnowledgeJobInspection,
     KnowledgeSearchAuthorization,

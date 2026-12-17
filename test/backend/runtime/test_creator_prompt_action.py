@@ -3,9 +3,9 @@
 
 import httpx
 import pytest
-from contracts.agentos import AgentOperation
+from agentos.protocol import AgentOperation
 from contracts.constants import environment
-from contracts.creator_ingress import CreatorPromptAction
+from agentos.creator_ingress import CreatorPromptAction
 from contracts.errors.exceptions import (
     RuntimeCoordinationUnavailableError,
     RuntimeServiceTimeoutError,

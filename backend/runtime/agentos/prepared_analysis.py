@@ -3,7 +3,7 @@
 
 from functools import partial
 
-from contracts.agentos import AnalysisToolBinding, EvaluationAnalysisTool, ToolBinding
+from agentos.protocol import AnalysisToolBinding, EvaluationAnalysisTool, ToolBinding
 from contracts.constants import environment
 from fastapi import HTTPException
 from nexent.core.agents.contracts.config import ToolConfig

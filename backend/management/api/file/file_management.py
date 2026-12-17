@@ -29,7 +29,7 @@ from management.services.file.service import (
 )
 from management.services.file.object_deletion import delete_file_impl
 from management.services.file.preview import resolve_preview_file
-from management.services.monitoring.audit import AUDIT_DETAIL_LIST_LIMIT, record_security_event
+from web.server.security_audit import AUDIT_DETAIL_LIST_LIMIT, record_security_event
 from management.services.identity.session import get_current_user_id
 from management.services.knowledge_base.ingestion.admission import submit_knowledge_files
 

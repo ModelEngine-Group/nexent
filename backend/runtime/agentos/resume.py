@@ -9,7 +9,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError, RedisError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse, StreamingResponse
 
-from contracts.agentos import (
+from agentos.protocol import (
     BODY_KEY, PRINCIPAL_KEY, REPLAY_COUNT_HEADER, AgentActiveRun, AgentLegacyResume, AgentMessageRunLookup, AgentOperation, AgentResume, AgentRunLookup,
     AgentRunReference, AgentRunState, AgentStop, CompatibilityStop, DebugRunReference,
     RECOVERY_STATUS_ACTOR, RunSpecModel, RuntimeRecoveryStatus,

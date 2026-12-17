@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from contracts.agentos import ToolBinding
+from agentos.protocol import ToolBinding
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.object_storage.analysis_files import AnalysisFileStorage
 from management.services.agent.preparation import evaluation_snapshot

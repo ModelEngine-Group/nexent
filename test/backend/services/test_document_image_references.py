@@ -7,7 +7,7 @@ from time import monotonic
 from unittest.mock import Mock
 
 import pytest
-from contracts.agentos_knowledge import ObjectReference
+from agentos.knowledge import ObjectReference
 from management.services.knowledge_base import document_images
 from nexent.storage.errors import InvalidInput, NotFound
 from nexent.storage.models import ObjectMetadata, ObjectRef, OperationContext, Revision

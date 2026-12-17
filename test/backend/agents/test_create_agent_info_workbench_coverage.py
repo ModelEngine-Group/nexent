@@ -10,7 +10,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 from contracts.agent import AgentRequest
-from contracts.agentos import AgentResource, EvaluationSkillTool
+from agentos.protocol import AgentResource, EvaluationSkillTool
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure import skill_execution
 from infrastructure.skill_execution import capture_skill_files, skill_execution_revision

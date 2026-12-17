@@ -6,7 +6,7 @@ from hmac import compare_digest
 
 from fastapi import HTTPException
 
-from contracts.agentos import (
+from agentos.protocol import (
     AgentResource, ScopedSharedAidpBinding, SkillDerivedLocalToolBinding, StoredLocalToolBinding,
     WorkbenchDebugSkillLookup, WorkbenchSkillLookup,
 )

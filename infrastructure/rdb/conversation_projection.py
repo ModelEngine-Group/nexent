@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import desc, func, insert, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import RUN_ID_PATTERN
+from agentos.protocol import RUN_ID_PATTERN
 from contracts.constants.constants import HISTORY_SUMMARY_UNIT_TYPE
 from contracts.conversation import MessageSource
 from contracts.errors.exceptions import HistorySummaryPersistenceError
@@ -20,7 +20,7 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_message_write import touch_conversation_activity
 from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
-from contracts.agentos_knowledge import validate_knowledge_source_reference
+from agentos.knowledge import validate_knowledge_source_reference
 from infrastructure.rdb.conversation_source import ConversationSourceImage, ConversationSourceSearch
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 
@@ -214,7 +214,7 @@ def _validate_projection_history_boundary(session, parent, tail_message_id, prev
 
 def _completed_turn_checkpoint(session, parent, checkpoint):
     """Resolve a Runtime proposal inside its authorized completed projection transaction."""
-    from contracts.agentos import CompletedTurnHistoryCheckpointCandidate
+    from agentos.protocol import CompletedTurnHistoryCheckpointCandidate
 
     candidate = CompletedTurnHistoryCheckpointCandidate.model_validate(checkpoint)
     _validate_projection_history_boundary(session, parent, candidate.history_tail_message_id,

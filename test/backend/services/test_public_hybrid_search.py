@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from contracts.agentos import ModelMetadata
-from contracts.agentos_knowledge import (
+from agentos.protocol import ModelMetadata
+from agentos.knowledge import (
     KnowledgeLegacyImageRequest,
     KnowledgeSearchHit,
     KnowledgeSearchResult,

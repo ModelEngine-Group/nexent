@@ -14,7 +14,7 @@ from starlette.responses import JSONResponse
 from contracts.roles import has_any_role
 from contracts.constants.constants import SU_ROLES
 from contracts.identity import PaginationRequest, TenantCreateRequest, TenantUpdateRequest
-from management.services.monitoring.audit import record_security_event
+from web.server.security_audit import record_security_event
 from management.services.identity.tenants import (
     create_tenant,
     get_tenant_info_for_user,

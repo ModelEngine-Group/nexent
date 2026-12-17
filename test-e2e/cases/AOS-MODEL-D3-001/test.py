@@ -17,7 +17,7 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
 
-from contracts.agentos import ChatInvocation, ChatMessage, ChatOptions, EmbeddingInvocation
+from agentos.protocol import ChatInvocation, ChatMessage, ChatOptions, EmbeddingInvocation
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from permission.identity.middleware import GatewayIdentityMiddleware
@@ -162,7 +162,7 @@ async def test_agentos_model_over_http(monkeypatch, managed_provider_threads):
             return {"ok": True, "error": None}
 
         monkeypatch.setattr(commands, "retire_models", retire_tenant)
-        monkeypatch.setattr("management.db.model.outlets.create_resolved_model_record", insert)
+        monkeypatch.setattr("infrastructure.rdb.outlets.create_resolved_model_record", insert)
         monkeypatch.setattr("infrastructure.rdb.outlets.update_model_outlet_connectivity", lambda *args: None)
         monkeypatch.setattr(registry, "get_created_model_ids", created_ids)
         monkeypatch.setattr(registry, "get_models_by_display_name", lambda *args: [])

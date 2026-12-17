@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import Response
 
 from contracts.agent import AgentRequest
-from contracts.agentos import AgentRunLookup, CompatibilityConversationRun
+from agentos.protocol import AgentRunLookup, CompatibilityConversationRun
 from contracts.errors.exceptions import RuntimeUpstreamError
 from management.db.automation import repository as runs
 from management.db.conversation import repository as conversations

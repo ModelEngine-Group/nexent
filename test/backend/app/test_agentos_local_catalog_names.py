@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from contracts.agentos import PreparedEvaluationRun
+from agentos.protocol import PreparedEvaluationRun
 from infrastructure.agent_model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.local_tool_execution import catalog_tool_parameters
@@ -73,7 +73,7 @@ def test_noncanonical_local_binding_still_pins_catalog_revision_and_scope(mocker
 
 
 def test_catalog_alias_retains_deepseek_language_and_override_limits(stored_tool):
-    from contracts.agentos import LocalSearchOverrides
+    from agentos.protocol import LocalSearchOverrides
     from infrastructure.local_tool_execution import (
         apply_local_parameter_overrides, apply_local_search_overrides, build_local_tool,
     )
@@ -94,7 +94,7 @@ def test_catalog_alias_retains_deepseek_language_and_override_limits(stored_tool
 
 
 def test_empty_catalog_binding_is_rejected_before_repository_access(mocker):
-    from contracts.agentos import ToolBinding
+    from agentos.protocol import ToolBinding
 
     lookup = mocker.patch.object(prepared_local_tool, "read_bound_local_tools")
     with pytest.raises(ValueError, match="catalog name"):

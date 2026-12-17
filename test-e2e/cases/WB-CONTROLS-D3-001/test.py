@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import MetaData, create_engine, insert, select, text, update
 from sqlalchemy.orm import Session
 
-from contracts.agentos import AgentRunReference, EvaluationSkillTool
+from agentos.protocol import AgentRunReference, EvaluationSkillTool
 from contracts.constants import environment
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from infrastructure.agentos_identity import ServicePrincipal

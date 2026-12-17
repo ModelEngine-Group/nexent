@@ -21,7 +21,7 @@ import httpx
 import sqlalchemy as sa
 import uvicorn
 from botocore.config import Config
-from contracts.agentos import AgentToolInvocation, ToolBinding
+from agentos.protocol import AgentToolInvocation, ToolBinding
 from contracts.constants import environment
 from contracts.knowledge_cleanse import parse_cleanse_request
 from fastapi import FastAPI, Response

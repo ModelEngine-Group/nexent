@@ -9,7 +9,7 @@ from nexent.core.model_service.profiles.protocol_parameters import OUTLET_TOKEN_
 from nexent.core.model_service.profiles.runtime_parameters import merge_conversation_parameters
 from nexent.core.model_service.registry import model_service_references
 
-from contracts.agentos import PreparedAgentCreatorRun, PreparedSkillCreatorRun, RunModelBinding
+from agentos.protocol import PreparedAgentCreatorRun, PreparedSkillCreatorRun, RunModelBinding
 from contracts.errors.exceptions import ModelOutletValidationError, RunModelControlsError
 from infrastructure.agent_model_config import model_record_revision, validate_selected_record
 from infrastructure.agent_output.skill_creation import _extract_target_files, _normalize_draft_snapshot

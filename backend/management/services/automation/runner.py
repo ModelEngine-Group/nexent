@@ -10,9 +10,9 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.agentos import AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
+from agentos.protocol import AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
 from contracts.automation import AutomationRunStatus
-from contracts.automation_ingress import AutomationPreparedSource
+from agentos.automation_ingress import AutomationPreparedSource
 from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.conversation import MessageSource
 from contracts.errors.exceptions import (

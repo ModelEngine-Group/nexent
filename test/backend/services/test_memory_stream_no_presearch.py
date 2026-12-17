@@ -22,7 +22,7 @@ from infrastructure import memory_embedding_health as embedding_health, memory_i
 from nexent.core.concurrency import LanePolicy, ThreadManager
 from nexent.memory.embedding_model import EmbeddingModelInfo
 from nexent.memory.models import MemoryLayer, MemorySearchContext, MemorySearchResult
-from contracts.agentos import AgentResource, PreparedMemorySearch, ToolBinding
+from agentos.protocol import AgentResource, PreparedMemorySearch, ToolBinding
 from infrastructure.agentos_identity import ServicePrincipal
 from runtime.agentos import prepared_memory, prepared_run
 from .test_agent_run_final_answers import stream_capture

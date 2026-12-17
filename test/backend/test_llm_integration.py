@@ -42,11 +42,11 @@ if "database" not in sys.modules:
     database_mod.__path__ = []  # Make it a package
     sys.modules["database"] = database_mod
 
-# Mock management.db.model.repository module to avoid MinIO initialization
-if "management.db.model.repository" not in sys.modules:
-    model_mgmt_db_mod = types.ModuleType("management.db.model.repository")
+# Mock infrastructure.rdb.model_records module to avoid MinIO initialization
+if "infrastructure.rdb.model_records" not in sys.modules:
+    model_mgmt_db_mod = types.ModuleType("infrastructure.rdb.model_records")
     model_mgmt_db_mod.get_model_by_model_id = MagicMock(return_value=None)
-    sys.modules["management.db.model.repository"] = model_mgmt_db_mod
+    sys.modules["infrastructure.rdb.model_records"] = model_mgmt_db_mod
     setattr(sys.modules["database"], "model_management_db", model_mgmt_db_mod)
 
 # Mock management.db.configuration.tenant to avoid import errors
@@ -87,7 +87,7 @@ class TestLLMIntegration:
         
         # Mock get_model_by_model_id to return None (no config found)
         # Use the already mocked module and just ensure it returns None
-        from management.db.model import repository as model_mgmt_db
+        from infrastructure.rdb import model_records as model_mgmt_db
         model_mgmt_db.get_model_by_model_id = MagicMock(return_value=None)
         
         # Test with model_id and tenant_id but no actual LLM call (will fallback due to missing config)
@@ -125,7 +125,7 @@ class TestLLMIntegration:
         
         # Mock get_model_by_model_id to return None (no config found)
         # Use the already mocked module and just ensure it returns None
-        from management.db.model import repository as model_mgmt_db
+        from infrastructure.rdb import model_records as model_mgmt_db
         model_mgmt_db.get_model_by_model_id = MagicMock(return_value=None)
         
         result = summarize_cluster(

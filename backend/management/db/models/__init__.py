@@ -25,13 +25,16 @@ from management.db.conversation.models import (
     ConversationShare,
     ConversationShareAsset,
 )
-from management.db.automation.models import AgentAutomationTask, AgentAutomationRun, AgentAutomationProposal
-from management.db.model.models import ModelRecord
-from management.db.monitoring.models import ModelMonitoringRecord
+from infrastructure.rdb.automation_ownership import AgentAutomationTask, AgentAutomationRun
+from infrastructure.rdb.automation_proposal import AgentAutomationProposal
+from infrastructure.rdb.model_record import ModelRecord
+from infrastructure.rdb.model_monitoring import ModelMonitoringRecord
 from management.db.tool.models import ToolInfo, ToolInstance, OuterApiService, OuterApiTool
 from management.db.agent.models import AgentInfo, AgentRelation, AgentVersion, AgentRepository
-from management.db.knowledge_base.models import KnowledgeRecord, KnowledgeStorageObject, KnowledgeFileLifecycle
-from management.db.configuration.models import TenantConfig
+from infrastructure.rdb.knowledge_search_records import KnowledgeRecord
+from infrastructure.rdb.knowledge_storage_record import KnowledgeStorageObject
+from infrastructure.rdb.knowledge_file_record import KnowledgeFileLifecycle
+from infrastructure.rdb.tenant_config_record import TenantConfig
 from management.db.memory.models import (
     MemoryUserConfig,
     MemoryRecord,
@@ -58,7 +61,7 @@ from management.db.identity.models import (
     UserOAuthAccount,
     UserCasSession,
 )
-from management.db.skill.models import SkillRepository, SkillInfo, SkillToolRelation, SkillInstance
+from infrastructure.rdb.skill_execution_records import SkillRepository, SkillInfo, SkillToolRelation, SkillInstance
 from management.db.a2a.models import (
     A2ANacosConfig,
     A2AExternalAgent,
@@ -87,7 +90,7 @@ from management.db.tag.models import (
 
 from management.db.evaluation.models import AgentEvaluation, AgentEvaluationCase
 
-from management.db.repository.review_model import ResourceReview
+from infrastructure.rdb.resource_review_model import ResourceReview
 from management.db.identity.models import UserAccount
 
 from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics

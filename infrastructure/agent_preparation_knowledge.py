@@ -3,7 +3,7 @@
 
 import logging
 
-from contracts.agentos import FileToolDescription, KnowledgeSearchBinding, KnowledgeSearchIndexBinding, RevisionedModelBinding
+from agentos.protocol import FileToolDescription, KnowledgeSearchBinding, KnowledgeSearchIndexBinding, RevisionedModelBinding
 from contracts.constants import environment
 from contracts.errors.exceptions import ValidationError
 from infrastructure.agent_model_config import model_record_revision

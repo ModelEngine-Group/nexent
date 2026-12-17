@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import func, or_, select, update
 
-from contracts.agentos import AgentRunReference
+from agentos.protocol import AgentRunReference
 from contracts.automation import AutomationProposalStatus
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.conversation import MessageSource
@@ -17,7 +17,7 @@ from contracts.errors.exceptions import (
     AppException, AutomationNotFoundError, ConversationNotFoundError, RuntimeMetadataVersionConflict,
     WorkbenchConfigVersionConflict, WorkbenchError,
 )
-from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
+from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
 from infrastructure.rdb.automation_proposal import AgentAutomationProposal
 from infrastructure.rdb.client import get_db_session

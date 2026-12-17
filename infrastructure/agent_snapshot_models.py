@@ -5,7 +5,7 @@ from collections.abc import Callable
 
 from fastapi import HTTPException
 
-from contracts.agentos import RunModelBinding, RunModelOverrides, model_binding_owner
+from agentos.protocol import RunModelBinding, RunModelOverrides, model_binding_owner
 from infrastructure.agent_model_config import (
     create_model_config_from_record, create_tenant_default_model_config, model_record_revision, normalize_model_revision,
 )

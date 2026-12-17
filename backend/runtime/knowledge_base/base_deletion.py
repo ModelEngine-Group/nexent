@@ -1,16 +1,16 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Fence a single collection removal after all Runtime file writers have ended."""
 
-from contracts.knowledge_base_deletion import (
+from agentos.knowledge_base_deletion import (
     BASE_DELETION_DATASET as BASE,
 )
-from contracts.knowledge_base_deletion import (
+from agentos.knowledge_base_deletion import (
     RUNTIME_FILES as FILES,
 )
-from contracts.knowledge_base_deletion import (
+from agentos.knowledge_base_deletion import (
     RUNTIME_JOBS as JOBS,
 )
-from contracts.knowledge_base_deletion import (
+from agentos.knowledge_base_deletion import (
     KnowledgeBaseDeleteLookup,
     KnowledgeBaseDeleteState,
     knowledge_base_deletion_id,

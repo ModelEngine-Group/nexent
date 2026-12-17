@@ -29,7 +29,7 @@ from management.services.a2a.service import a2a_server_service
 from management.db.a2a import repository as a2a_agent_db
 from management.services.agent.authorization import require_external_relation_edit
 from management.services.identity.session import get_current_user_info
-from contracts.runtime_metadata import (
+from agentos.runtime_metadata import (
     validate_runtime_metadata,
 )
 

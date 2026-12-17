@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agentos_knowledge import (
+from agentos.knowledge import (
     KnowledgeFileDelete,
     KnowledgeLegacyImageLocator,
     KnowledgeLegacyImageRequest,

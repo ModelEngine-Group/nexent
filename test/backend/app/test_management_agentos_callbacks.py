@@ -9,7 +9,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from contracts.agentos import AgentMemoryStored, AgentRunReference, ManagementOperation
+from agentos.protocol import AgentMemoryStored, AgentRunReference, ManagementOperation
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeUpstreamError
 from infrastructure.agentos_identity import ServicePrincipal, sign_call

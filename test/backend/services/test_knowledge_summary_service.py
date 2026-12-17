@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 
 import numpy as np
 import pytest
-from contracts.agentos_knowledge import KnowledgeSampleResult
+from agentos.knowledge import KnowledgeSampleResult
 from management.services.knowledge_base.summary.service import KnowledgeSummaryService
 from nexent.core.concurrency import (
     LanePolicy,

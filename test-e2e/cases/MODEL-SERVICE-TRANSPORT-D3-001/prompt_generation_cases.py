@@ -40,7 +40,7 @@ def test_auxiliary_prompt_uses_saved_outlet_http_without_outer_retry(peer, reque
     for name, values in {
         "consts.const": {"MESSAGE_ROLE": {"SYSTEM": "system", "USER": "user"},
                          "THINK_START_PATTERN": "<think>", "THINK_END_PATTERN": "</think>"},
-        "management.db.model.repository": {"get_model_by_model_id": read},
+        "infrastructure.rdb.model_records": {"get_model_by_model_id": read},
         "management.services.model.adapter": {"get_llm_adapter_from_config": resolve},
     }.items():
         module = ModuleType(name)

@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
 from contracts.agent import AgentRequest
-from contracts.agentos import CompatibilityConversationRun, PreparedEphemeralRun
+from agentos.protocol import CompatibilityConversationRun, PreparedEphemeralRun
 from contracts.knowledge import ResolvedKnowledgeScope
 from contracts.tool import ToolParamsRequest
 from infrastructure.agentos_identity import ServicePrincipal

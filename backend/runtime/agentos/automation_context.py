@@ -3,7 +3,7 @@
 
 from fastapi import HTTPException
 
-from contracts.agentos import AgentRunLookup, AgentRunReference
+from agentos.protocol import AgentRunLookup, AgentRunReference
 from contracts.errors.exceptions import AppException
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.automation_proposal_tool import AutomationToolRuntimeContext, read_proposal_context

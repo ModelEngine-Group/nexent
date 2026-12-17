@@ -30,7 +30,7 @@ database_pkg.model_management_db = MagicMock(name="model_management_db")
 sys.modules["database"] = database_pkg
 sys.modules["backend.database"] = database_pkg
 sys.modules["management.db.memory.record"] = database_pkg.memory_record_db
-sys.modules["management.db.model.repository"] = database_pkg.model_management_db
+sys.modules["infrastructure.rdb.model_records"] = database_pkg.model_management_db
 
 
 # ---------------------------------------------------------------------------

@@ -7,7 +7,7 @@ from uuid import UUID
 
 import pytest
 from contracts.agent import WorkbenchSessionConfig
-from contracts.agentos import (
+from agentos.protocol import (
     EvaluationAgentResult,
     ManagementOperation,
     PreparedConversationScope,

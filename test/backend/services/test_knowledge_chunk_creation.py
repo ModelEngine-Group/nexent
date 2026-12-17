@@ -6,9 +6,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.agentos import ModelResult
-from contracts.agentos_knowledge import KnowledgeFileDelete
-from contracts.knowledge_chunk_mutation import ChunkMutationIntent
+from agentos.protocol import ModelResult
+from agentos.knowledge import KnowledgeFileDelete
+from agentos.knowledge_chunk_mutation import ChunkMutationIntent
 from nexent.core.concurrency import (
     LanePolicy,
     ThreadManager,

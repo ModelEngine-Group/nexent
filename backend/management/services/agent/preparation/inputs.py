@@ -5,7 +5,7 @@
 import logging
 from typing import Any, Dict, List, Optional
 
-from management.services.agent.prompt import load_agent_prompt_bundle
+from infrastructure.agent_prompt_catalog import load_agent_prompt_bundle
 from management.services.file.service import validate_urls_access
 from nexent.core.agents.prompt import AgentPromptComposer
 from infrastructure.agent_attachments import (

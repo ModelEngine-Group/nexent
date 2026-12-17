@@ -21,7 +21,7 @@ from nexent.core.model_service.registry import model_service_references
 @pytest.fixture
 def bridge(monkeypatch):
     collaborators = {
-        "management.db.model.repository": {"get_model_by_model_id": MagicMock()},
+        "infrastructure.rdb.model_records": {"get_model_by_model_id": MagicMock()},
         "management.services.configuration.tenant.settings": {"get_model_name_from_config": lambda cfg: cfg.get("model_name"),
                                "tenant_config_manager": MagicMock()},
         "consts.const": {"MODEL_CONFIG_MAPPING": {"llm": "llm"}},

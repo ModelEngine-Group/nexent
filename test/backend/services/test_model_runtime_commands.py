@@ -120,7 +120,7 @@ def test_worker_model_calls_preserve_scope_and_filter_hidden_reasoning(mocker):
 
 
 def test_management_owns_commands_and_agentos_exposes_only_execution():
-    from contracts.agentos import OPERATIONS_BY_PATH
+    from agentos.protocol import OPERATIONS_BY_PATH
     from infrastructure.agentos_client import AgentOSClient
 
     assert not hasattr(AgentOSClient, "model_command")
@@ -147,7 +147,7 @@ def test_model_services_do_not_import_the_other_process():
 
 @pytest.mark.parametrize("variant", ["ok", "missing", "other", "deleted", "mismatch"])
 async def test_management_catalog_reads_only_authorized_metadata(mocker, variant):
-    from contracts.agentos import ModelListQuery
+    from agentos.protocol import ModelListQuery
     from management.services.model import metadata
     from nexent.storage.errors import NotFound, ScopeDenied
 

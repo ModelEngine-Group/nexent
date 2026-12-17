@@ -45,7 +45,7 @@ def dark_client(monkeypatch):
     monkeypatch.setattr(auto_gates, "agent_automation_facade", facade)
 
     audit_calls = []
-    from management.services.monitoring import audit as audit_mod
+    from web.server import security_audit as audit_mod
     from management.services.identity import northbound as nb_ident
 
     monkeypatch.setattr(

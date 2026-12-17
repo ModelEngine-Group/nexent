@@ -62,10 +62,10 @@ def persistence(monkeypatch, profile):
     store = ModuleType("management.db.conversation.model_preferences")
     store.model_preferences = Mock(return_value={"version": 4,
         "model_parameter_preferences": {"42": {"temperature": 0.2}, "43": {"max_output_tokens": 10}}})
-    outlet = ModuleType("management.db.model.outlets")
+    outlet = ModuleType("infrastructure.rdb.outlets")
     outlet.get_resolved_model_record = Mock(return_value=profile)
     monkeypatch.setitem(sys.modules, "management.db.conversation.model_preferences", store)
-    monkeypatch.setitem(sys.modules, "management.db.model.outlets", outlet)
+    monkeypatch.setitem(sys.modules, "infrastructure.rdb.outlets", outlet)
     return store.model_preferences, outlet.get_resolved_model_record
 
 

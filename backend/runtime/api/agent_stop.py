@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from redis.exceptions import RedisError, TimeoutError as RedisTimeout
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import RUN_ID_PATTERN, AgentStop, CompatibilityStop, CreatorRunStop, DebugRunReference
+from agentos.protocol import RUN_ID_PATTERN, AgentStop, CompatibilityStop, CreatorRunStop, DebugRunReference
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from permission.identity.context import trusted_identity

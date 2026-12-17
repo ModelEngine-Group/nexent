@@ -13,7 +13,7 @@
 |`callbacks.py`|在 Management 回调中校验路径、请求方法、大小、签名和对应 DTO|
 |`errors.py`、`runtime_metadata.py`、`settings.py`|共享异常、元数据校验和可序列化配置|
 
-包内禁止导入 Management、Runtime、Gateway、存储、平台配置和 SDK。宿主通过 `infrastructure/agentos_client.py` 注入密钥、追踪头和开流超时，通过 `runtime/agentos/middleware.py` 注入请求身份上下文，通过 `management/api/system/agentos_request.py` 接入回调。业务权限、资源检查和执行处理器归各自宿主。旧 `contracts.agentos` 等模块转出包内同一类型，新增协议统一在独立包中维护。
+包内禁止导入 Management、Runtime、Gateway、存储、平台配置和 SDK。宿主通过 `infrastructure/agentos_client.py` 注入密钥、追踪头和开流超时，通过 `runtime/agentos/middleware.py` 注入请求身份上下文，通过 `management/api/system/agentos_request.py` 接入回调。业务权限、资源检查和执行处理器归各自宿主。各服务直接从 `agentos` 包导入协议类型和操作枚举。
 
 ### 构建与独立调用
 
@@ -107,7 +107,7 @@ Runtime 为待保存的 AgentOS 会话保留从起始标记开始的完整日志
 
 ```python
 from web.client import create_httpx_client
-from contracts.agentos import AgentResume, AgentStop
+from agentos.protocol import AgentResume, AgentStop
 from contracts.constants.environment import RUNTIME_SERVICE_URL
 from infrastructure.agentos_client import AgentOSClient
 
@@ -141,7 +141,7 @@ state = await client.stop_run(
 输入包含 model_id，可提供 expected_revision。Management 维护模型记录、Profile 和凭据。Runtime 按租户读取执行配置，检查模态和预期版本，再调用供应方。结果为 `ModelResult(revision, output)`，output 的结构随 operation 变化，调用方应按具体类型解释。
 
 ```python
-from contracts.agentos import ChatInvocation, ChatMessage, EmbeddingInvocation
+from agentos.protocol import ChatInvocation, ChatMessage, EmbeddingInvocation
 
 from management.services.model.metadata import get_model
 
@@ -184,7 +184,7 @@ Management 的工具试跑先编译已有 `ToolBinding`，再调用 `/internal/a
 
 ```python
 from uuid import uuid4
-from contracts.agentos import AgentToolInvocation
+from agentos.protocol import AgentToolInvocation
 
 result = await client.invoke_tool(
     AgentToolInvocation(

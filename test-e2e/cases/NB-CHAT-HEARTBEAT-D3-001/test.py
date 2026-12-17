@@ -13,9 +13,9 @@ import uvicorn
 from fastapi import FastAPI
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import AgentResume, AgentRunReference, PreparedAgentRun, PreparedConversationIngress
+from agentos.protocol import AgentResume, AgentRunReference, PreparedAgentRun, PreparedConversationIngress
 from contracts.constants import environment
-from contracts.northbound_chat import NorthboundPreparedChat
+from agentos.northbound_chat import NorthboundPreparedChat
 from gateway.application import create_gateway_app
 from gateway.utils.configuration import GatewaySettings
 from permission.identity.middleware import GatewayIdentityMiddleware

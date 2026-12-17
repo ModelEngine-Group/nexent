@@ -69,7 +69,7 @@ def finish_staged_binding(stage, actor, context):
                 or row["local_source_path"] not in (None, stage["local_source_path"])
             ):
                 raise Conflict()
-            from contracts.agentos_knowledge import KnowledgeFileReference
+            from agentos.knowledge import KnowledgeFileReference
 
             KnowledgeFileAuthorization(resources, user_id=actor.user_id).resolve(
                 KnowledgeFileReference(

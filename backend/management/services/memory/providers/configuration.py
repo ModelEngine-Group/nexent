@@ -11,9 +11,9 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from management.db.memory.provider import repository as memory_provider_config_db
-from management.db.memory.provider import param as memory_provider_config_param_db
-from management.services.memory.providers.plugins import PluginLoader
+from infrastructure.rdb import memory_provider_config as memory_provider_config_db
+from infrastructure.rdb import memory_provider_config_param as memory_provider_config_param_db
+from infrastructure.memory.plugins import PluginLoader
 
 logger = logging.getLogger("memory_provider_config_service")
 

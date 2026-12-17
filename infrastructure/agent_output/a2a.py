@@ -10,7 +10,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 from uuid import uuid4
 
 from contracts.a2a import A2AExecutionContext
-from contracts.runtime_metadata import validate_runtime_metadata
+from agentos.runtime_metadata import validate_runtime_metadata
 
 logger = logging.getLogger(__name__)
 

@@ -5,10 +5,10 @@ from typing import Optional, Any
 from contracts.constants.constants import AVATAR_URI, CUSTOM_ICON_URL, DATAMATE_URL, DEFAULT_GROUP_ID, ICON_TYPE, ICON_KEY, TENANT_NAME
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from contracts.constants.environment import MODEL_ENGINE_ENABLED
-from management.db.model.repository import get_model_id_by_display_name, get_model_records
+from infrastructure.rdb.model_records import get_model_id_by_display_name, get_model_records
 from management.services.configuration.tenant.settings import get_env_key, safe_value, tenant_config_manager
 from management.services.configuration.tenant.public_models import build_public_model_config
-from management.services.model.names import get_model_name_from_config
+from contracts.model_names import get_model_name_from_config
 
 logger = logging.getLogger("config_sync_service")
 

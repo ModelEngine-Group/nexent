@@ -9,7 +9,7 @@ import pytest
 from starlette.responses import StreamingResponse
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.agentos import (
+from agentos.protocol import (
     AgentLegacyResume, AgentRunLookup, AgentRunReference, AgentStop, CompatibilityConversationRun,
     ModelBindings, RunModelBinding,
 )
@@ -329,7 +329,7 @@ async def test_cursorless_resume_confirms_legacy_receipt_with_agentos(flow, mock
 @pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["completed", "failed", "stopped", "other-message", "other-conversation", "unconfirmed", 404, 422, 503])
 async def test_cursorless_resume_inspects_old_terminal_message_without_receipt(flow, mocker, outcome):
-    from contracts.agentos import AgentMessageRunLookup
+    from agentos.protocol import AgentMessageRunLookup
 
     _, _, client, _ = flow
     status = outcome if outcome in {"completed", "failed", "stopped"} else "failed"
@@ -364,7 +364,7 @@ async def test_cursorless_resume_inspects_old_terminal_message_without_receipt(f
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["available", "missing", "expired", "old_runtime", "missing_message", "broken"])
 async def test_cursorless_resume_adapts_retained_legacy_journal(flow, mocker, mode):
-    from contracts.agentos import AgentResume
+    from agentos.protocol import AgentResume
 
     _, _, client, _ = flow
     fallback = StreamingResponse(iter(()))

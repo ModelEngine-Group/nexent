@@ -5,7 +5,7 @@
 import json
 import logging
 
-from contracts.agentos_knowledge import validate_knowledge_source_reference
+from agentos.knowledge import validate_knowledge_source_reference
 from bisect import insort
 from typing import Any, Dict, Optional
 
