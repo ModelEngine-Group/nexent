@@ -17,7 +17,18 @@ import type { AidpKnowledgeBaseListResponse } from "@/ext_components/aidp/shared
 import { getAuthHeaders } from "@/lib/auth";
 import log from "@/lib/logger";
 import { parseAidpGraphTemplate } from "../utils/parseAidpGraphTemplate";
-import type { AidpGraphTemplate } from "@/ext_components/aidp/shared/types/graph";
+import type {
+  AidpGraphStatistics,
+  AidpGraphTemplate,
+  AidpGraphAliasQuery,
+  AidpGraphAliasQueryResult,
+  AidpGraphTripleQueryResult,
+  AidpGraphTriplePage,
+  AidpGraphAliasChange,
+  AidpGraphTripleItem,
+  AidpGraphTripleMutationResult,
+  AidpGraphTripleType,
+} from "@/ext_components/aidp/shared/types/graph";
 import { handleSessionExpired } from "@/lib/session";
 import { ErrorCode, isSessionExpired } from "@/const/errorCode";
 import { parseAidpUploadError } from "@/ext_components/aidp/shared/services/aidpUploadUtils";
@@ -299,6 +310,115 @@ class AidpKnowledgeService {
       { method: "GET", headers: getAuthHeaders() }
     );
     return parseAidpGraphTemplate(await response.json());
+  }
+
+  private async postGraph<T>(url: string, body: unknown): Promise<T> {
+    const response = await fetchWithErrorHandling(url, {
+      method: "POST",
+      headers: {
+        ...getAuthHeaders(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    return (await response.json()) as T;
+  }
+
+  /**
+   * Read whole-graph counts. The type/relation maps are top-k only.
+   */
+  async getGraphStatistics(
+    id: string,
+    nodeStatisticsTopk = 3,
+    edgeStatisticsTopk = 20
+  ): Promise<AidpGraphStatistics> {
+    return this.postGraph<AidpGraphStatistics>(
+      API_ENDPOINTS.aidpMgmt.kbGraphStatistics(id),
+      {
+        node_statistics_topk: nodeStatisticsTopk,
+        edge_statistics_topk: edgeStatisticsTopk,
+      }
+    );
+  }
+
+  async queryGraphTriples(
+    id: string,
+    { lookup, ...request }: AidpGraphTriplePage
+  ): Promise<AidpGraphTripleQueryResult> {
+    if (lookup && request.group === "mappings") {
+      const result = await this.queryGraphAliasMappings(id, {
+        ...lookup,
+        limit_offset: (request.page - 1) * request.page_size,
+        limit_count: request.page_size,
+      });
+      return {
+        terminology: [],
+        ordinary: [],
+        ...result,
+        has_more: result.mappings.length === request.page_size,
+        source: "mappings",
+      };
+    }
+    return this.postGraph<AidpGraphTripleQueryResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphTriplesQuery(id),
+      request
+    );
+  }
+
+  /**
+   * Add terminology or alias triples in one atomic batch. The JSON import is
+   * parsed by this frontend and submitted through the same operation.
+   */
+  async addGraphTriples(
+    id: string,
+    type: AidpGraphTripleType,
+    items: AidpGraphTripleItem[]
+  ): Promise<AidpGraphTripleMutationResult> {
+    return this.postGraph<AidpGraphTripleMutationResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphTriples(id),
+      { type, items }
+    );
+  }
+
+  /**
+   * Delete terminology triples by exact source term + relation + target term.
+   * Alias mappings are rejected through `updateGraphAliasMapping` instead.
+   */
+  async deleteGraphTriples(
+    id: string,
+    items: {
+      source: { term: string };
+      relation: string;
+      target: { term: string };
+    }[]
+  ): Promise<AidpGraphTripleMutationResult> {
+    return this.postGraph<AidpGraphTripleMutationResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphTriplesDelete(id),
+      { type: "terminology", items }
+    );
+  }
+
+  async queryGraphAliasMappings(
+    id: string,
+    payload: AidpGraphAliasQuery
+  ): Promise<AidpGraphAliasQueryResult> {
+    return this.postGraph<AidpGraphAliasQueryResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphAliasMappingQuery(id),
+      payload
+    );
+  }
+
+  /**
+   * Map a user action to a single upstream batch.
+   */
+  async updateGraphAliasMapping(
+    id: string,
+    payload: AidpGraphAliasChange
+  ): Promise<AidpGraphTripleMutationResult> {
+    return this.postGraph<AidpGraphTripleMutationResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphAliasMapping(id),
+      payload
+    );
   }
 
   /**

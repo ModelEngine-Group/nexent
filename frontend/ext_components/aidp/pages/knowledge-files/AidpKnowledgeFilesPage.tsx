@@ -36,6 +36,7 @@ import AidpGroupNamesDisplay from "@/ext_components/aidp/shared/components/AidpG
 import { AidpDetailField } from "@/ext_components/aidp/pages/knowledge-files/AidpKnowledgeDetailInformation";
 import AidpKnowledgeTasksTab from "@/ext_components/aidp/pages/knowledge-files/AidpKnowledgeTasksTab";
 import AidpKnowledgeInformationTab from "@/ext_components/aidp/pages/knowledge-files/AidpKnowledgeInformationTab";
+import AidpGraphManagementTab from "@/ext_components/aidp/pages/knowledge-graph/AidpGraphManagementTab";
 import AidpKnowledgeOntologyTab from "./components/AidpKnowledgeOntologyTab";
 import AidpSensitiveWordsPage from "@/ext_components/aidp/pages/sensitive-words/AidpSensitiveWordsPage";
 import AidpKnowledgeFilesPanel from "@/ext_components/aidp/pages/knowledge-files/components/AidpKnowledgeFilesPanel";
@@ -57,7 +58,12 @@ interface AidpKnowledgeFilesPageProps {
 }
 
 type DetailTab =
-  "files" | "tasks" | "information" | "ontology" | "sensitive-words";
+  | "files"
+  | "tasks"
+  | "triples"
+  | "information"
+  | "ontology"
+  | "sensitive-words";
 
 const UNKNOWN = AIDP_UNKNOWN_VALUE;
 
@@ -248,6 +254,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
         items={[
           { key: "files", label: t("aidpKnowledge.detailTabFiles") },
           { key: "tasks", label: t("aidpKnowledge.detailTabTasks") },
+          { key: "triples", label: t("aidpKnowledge.detailTabTriples") },
           {
             key: "information",
             label: t("aidpKnowledge.detailTabInformation"),
@@ -285,6 +292,22 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
           pollingPaused={pollingPaused || editingKbMode !== null}
         />
       )}
+
+      {activeTab === "triples" &&
+        (detail.is_exist_graph ? (
+          <AidpGraphManagementTab
+            key={knowledgeBase.kds_id}
+            knowledgeBaseId={knowledgeBase.kds_id}
+            canEdit={canEdit}
+          />
+        ) : (
+          <Alert
+            type="info"
+            showIcon
+            title={t("aidpKnowledge.graphDisabledTitle")}
+            description={t("aidpKnowledge.graphDisabledDescription")}
+          />
+        ))}
 
       {activeTab === "information" && (
         <AidpKnowledgeInformationTab

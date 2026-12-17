@@ -20,7 +20,7 @@ import json
 import logging
 import time
 from http import HTTPStatus
-from typing import Annotated, Any, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 from urllib.parse import quote
 
 import httpx
@@ -79,6 +79,15 @@ from ext_components.aidp.services.aidp_access_service import (
     invalidate_aidp_doc_count_cache,
     invalidate_aidp_kb_detail_cache,
     resolve_current_aidp_access,
+)
+from ext_components.aidp.services.aidp_graph_service import (
+    GraphValidationError,
+    add_graph_triples_impl,
+    delete_graph_triples_impl,
+    get_graph_statistics_impl,
+    query_graph_alias_mappings_impl,
+    query_graph_triples_impl,
+    update_graph_alias_mapping_impl,
 )
 from ext_components.aidp.services.aidp_kb_update_service import save_kb_settings
 from ext_components.aidp.services.aidp_permission_service import (
@@ -414,6 +423,69 @@ class DownloadAidpDocumentRequest(BaseModel):
     file_uuid: AidpFileUuid = Field(..., description="AIDP file UUID")
 
 
+class GraphStatisticsRequest(BaseModel):
+    """Whole-graph statistics request; type details are top-k only."""
+
+    node_statistics_topk: int = Field(3, ge=1, le=10)
+    edge_statistics_topk: int = Field(20, ge=1, le=100)
+
+
+class GraphTripleQueryRequest(BaseModel):
+    """Select a single edge page. Omitted group keeps legacy mixed-page reads."""
+
+    group: Optional[Literal["ordinary", "terminology", "mappings"]] = None
+    relation: str | Annotated[List[str], Field(min_length=1, max_length=100)] | None = None
+
+    page: int = Field(1, ge=1)
+    page_size: int = Field(20, ge=1, le=200)
+
+
+class GraphAddTriplesRequest(BaseModel):
+    """One atomic terminology/alias triple batch."""
+
+    type: Literal["terminology", "alias"]
+    items: List[Dict[str, Any]] = Field(..., min_length=1)
+
+
+class GraphDeleteTriplesRequest(BaseModel):
+    """Terminology triples matched exactly by source term + relation + target term."""
+
+    type: Literal["terminology"] = "terminology"
+    items: List[Dict[str, Any]] = Field(..., min_length=1)
+
+
+class GraphAliasQueryRequest(BaseModel):
+    entity: Optional[str] = None
+    term: Optional[str] = None
+    confirmed: Optional[bool] = None
+    limit_offset: int = Field(0, ge=0)
+    limit_count: int = Field(20, ge=0)
+
+    @model_validator(mode="after")
+    def require_filter(self):
+        if not ((self.entity or "").strip() or (self.term or "").strip()):
+            raise ValueError("An entity or a standard term is required")
+        return self
+
+
+class GraphAliasItem(BaseModel):
+    entity: str = Field(..., min_length=1, max_length=200)
+    standard: str = Field(..., min_length=1, max_length=200)
+    new_standard: Optional[str] = Field(None, min_length=1, max_length=200)
+
+
+class GraphAliasMappingRequest(BaseModel):
+    action: Literal["confirm", "reject", "edit"]
+    items: List[GraphAliasItem] = Field(min_length=1, max_length=1500)
+
+    @model_validator(mode="before")
+    @classmethod
+    def single_mapping(cls, value):
+        if isinstance(value, dict) and "items" not in value:
+            return {"action": value.get("action"), "items": [value]}
+        return value
+
+
 def _validate_summary_update(model) -> None:
     """Validate summary fields on an existing knowledge base.
 
@@ -725,6 +797,130 @@ async def get_graph_template(
     server_url, api_key = _credentials()
     result = await run_blocking(
         "aidp-graph-template", get_aidp_graph_template_impl, server_url, api_key, language,
+        lane="control-io", owner="config",
+    )
+    return JSONResponse(status_code=HTTPStatus.OK, content=result)
+
+
+# ---------------------------------------------------------------------------
+# Triple management
+#
+# Graph reads require KB READ; triple writes require KB EDIT.
+# ---------------------------------------------------------------------------
+
+
+async def _graph_read(operation: str, service, *args) -> JSONResponse:
+    try:
+        result = await run_blocking(operation, service, *args, lane="control-io", owner="config")
+    except GraphValidationError as exc:
+        return JSONResponse(status_code=422, content={"detail": exc.detail})
+    return JSONResponse(status_code=HTTPStatus.OK, content=result)
+
+
+@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/statistics")
+async def get_graph_statistics(
+    request: Request,
+    kds_id: Annotated[str, Path(description="Knowledge base ID")],
+    body: GraphStatisticsRequest,
+) -> JSONResponse:
+    """Read whole-graph counts; type/relation detail lists are top-k only."""
+    user_id, tenant_id = await _auth(request)
+    perms.require_permission(kds_id, user_id, tenant_id, required="READ")
+    server_url, api_key = _credentials()
+    return await _graph_read(
+        "aidp-graph-statistics", get_graph_statistics_impl,
+        server_url, api_key, kds_id,
+        body.node_statistics_topk, body.edge_statistics_topk,
+    )
+
+
+@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/triples/query")
+async def query_graph_triples(
+    request: Request,
+    kds_id: Annotated[str, Path(description="Knowledge base ID")],
+    body: GraphTripleQueryRequest,
+) -> JSONResponse:
+    """Project a page of AIDP edges into management records."""
+    user_id, tenant_id = await _auth(request)
+    perms.require_permission(kds_id, user_id, tenant_id, required="READ")
+    server_url, api_key = _credentials()
+    return await _graph_read(
+        "aidp-graph-triples-query", query_graph_triples_impl,
+        server_url, api_key, kds_id, body.page, body.page_size, body.group, body.relation,
+    )
+
+
+@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/triples")
+async def add_graph_triples(
+    request: Request,
+    kds_id: Annotated[str, Path(description="Knowledge base ID")],
+    body: GraphAddTriplesRequest,
+) -> JSONResponse:
+    """Add terminology or alias triples; the batch is atomic upstream."""
+    user_id, tenant_id = await _auth(request)
+    perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
+    server_url, api_key = _credentials()
+    result = await run_blocking(
+        "aidp-graph-triples-add", add_graph_triples_impl,
+        server_url, api_key, kds_id,
+        body.type, body.items,
+        lane="control-io", owner="config",
+    )
+    return JSONResponse(status_code=HTTPStatus.OK, content=result)
+
+
+@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/triples/delete")
+async def delete_graph_triples(
+    request: Request,
+    kds_id: Annotated[str, Path(description="Knowledge base ID")],
+    body: GraphDeleteTriplesRequest,
+) -> JSONResponse:
+    """Delete terminology triples by exact source/relation/target match."""
+    user_id, tenant_id = await _auth(request)
+    perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
+    server_url, api_key = _credentials()
+    result = await run_blocking(
+        "aidp-graph-triples-delete", delete_graph_triples_impl,
+        server_url, api_key, kds_id,
+        body.items,
+        lane="control-io", owner="config",
+    )
+    return JSONResponse(status_code=HTTPStatus.OK, content=result)
+
+
+@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/alias-mappings/query")
+async def query_graph_alias_mappings(
+    request: Request,
+    kds_id: Annotated[str, Path(description="Knowledge base ID")],
+    body: GraphAliasQueryRequest,
+) -> JSONResponse:
+    """Read matching alias mappings within one knowledge base."""
+    user_id, tenant_id = await _auth(request)
+    perms.require_permission(kds_id, user_id, tenant_id, required="READ")
+    server_url, api_key = _credentials()
+    result = await run_blocking(
+        "aidp-graph-alias-query", query_graph_alias_mappings_impl,
+        server_url, api_key, kds_id,
+        body.entity, body.term, body.confirmed, body.limit_offset, body.limit_count,
+        lane="control-io", owner="config",
+    )
+    return JSONResponse(status_code=HTTPStatus.OK, content=result)
+
+
+@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/alias-mappings")
+async def update_graph_alias_mapping(
+    request: Request,
+    kds_id: Annotated[str, Path(description="Knowledge base ID")],
+    body: GraphAliasMappingRequest,
+) -> JSONResponse:
+    """Confirm, reject or re-point one alias mapping."""
+    user_id, tenant_id = await _auth(request)
+    perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
+    server_url, api_key = _credentials()
+    result = await run_blocking(
+        "aidp-graph-alias-update", update_graph_alias_mapping_impl,
+        server_url, api_key, kds_id,
+        body.action, items=[item.model_dump() for item in body.items],
         lane="control-io", owner="config",
     )
     return JSONResponse(status_code=HTTPStatus.OK, content=result)

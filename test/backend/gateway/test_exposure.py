@@ -162,6 +162,12 @@ def test_conversation_snapshot_target_matches_the_mounting_service():
     ("GET", "/api/ops/authorization"),
     ("GET", "/api/ops/scope"),
     ("GET", "/api/indices/kb/documents/error-info"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/statistics"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples/delete"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples/query"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/alias-mappings"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/alias-mappings/query"),
     ("GET", "/api/tag-libraries/documents/assignments"),
     ("PUT", "/api/tag-libraries/documents/assignments"),
 ])

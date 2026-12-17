@@ -1318,3 +1318,152 @@ def test_batch_metadata_null_deletes_and_tags_overwrite(mock_aidp_server):
         json={"od_id": 1, "chunk_id_list": [1]},
     )
     assert missing_payload.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# Triple management and filtered edge reads
+# ---------------------------------------------------------------------------
+
+_GRAPH_HEADERS = {"Authorization": "Bearer mock-aidp-key"}
+
+
+def _graph_url(kds_id: str, suffix: str) -> str:
+    return f"/KnowledgeBase/Tenants/aidp/KnowledgeBases/{kds_id}/{suffix}"
+
+
+def _kg_url(path: str) -> str:
+    return _graph_url("aidp-kb-faq", f"KnowledgeGraph/{path}")
+
+
+def test_graph_add_and_delete_terminology_triple(mock_aidp_server):
+    server = mock_aidp_server
+    client = TestClient(server.app)
+    item = {
+        "source": {"term": "测试事项"},
+        "relation": "办理部门",
+        "target": {"term": "测试部门"},
+    }
+
+    added = client.post(
+        _graph_url("aidp-kb-faq", "Triples/Add"),
+        json={"type": "terminology", "items": [item]},
+        headers=_GRAPH_HEADERS,
+    ).json()
+    assert added["success"] is True
+    assert added["data"]["add_count"] == 1
+
+    edges = client.post(
+        _kg_url("Edges"),
+        json={"relation_filter": {"relation": "办理部门", "is_terminology": True}},
+        headers=_GRAPH_HEADERS,
+    ).json()["edges"]
+    assert any(
+        row["head"]["name"] == "测试事项"
+        and row["edge"]["relation"] == "办理部门"
+        and row["tail"]["name"] == "测试部门"
+        for row in edges
+    )
+
+    deleted = client.post(
+        _graph_url("aidp-kb-faq", "Triples/Delete"),
+        json={"type": "terminology", "items": [item]},
+        headers=_GRAPH_HEADERS,
+    ).json()
+    assert deleted["data"]["deleted_count"] == 1
+
+    deleted_again = client.post(
+        _graph_url("aidp-kb-faq", "Triples/Delete"),
+        json={"type": "terminology", "items": [item]},
+        headers=_GRAPH_HEADERS,
+    ).json()
+    assert deleted_again["data"]["deleted_count"] == 0
+
+
+def test_graph_alias_lifecycle_and_pagination(mock_aidp_server):
+    client = TestClient(mock_aidp_server.app)
+    base = _graph_url("aidp-kb-faq", "Triples")
+    alias = {"entity": "City Hall", "standard": "市政务服务中心"}
+
+    def post(action, payload):
+        return client.post(f"{base}/{action}", headers=_GRAPH_HEADERS, json=payload)
+
+    add = {"source": {"term": alias["standard"]}, "target": {"alias": alias["entity"]}}
+    assert post("Add", {"type": "alias", "items": [add]}).json()["success"]
+    query = "AliasMappings/Query"
+    assert not post(query, {"term": "  "}).json()["success"]
+    assert post(query, {"entity": "City Hall", "limit_offset": -1}).status_code == 422
+    assert post("Delete", {"items": [add]}).status_code == 422
+    assert post("Delete", {"type": "alias", "items": [add]}).status_code == 422
+    filters = {"entity": "City Hall", "confirmed": True}
+    data = post(query, dict(filters, limit_count=0)).json()["data"]
+    assert data == {"mappings": [], "total": 1}
+    assert post(query, dict(filters, limit_offset=1)).json()["data"]["mappings"] == []
+    assert post(query, dict(filters, confirmed=False)).json()["data"]["mappings"] == []
+    assert post("AliasMappings", dict(alias, action="edit")).status_code == 422
+    assert post("AliasMappings", {"action": "edit", "items": [dict(alias, new_standard="居民身份证")]}).json()["success"]
+    alias["standard"] = "居民身份证"
+    assert post(query, filters).json()["data"]["mappings"][0]["standard"] == alias["standard"]
+    assert post("AliasMappings", {"action": "confirm", "items": [alias]}).json()["success"]
+    assert post("AliasMappings", {"action": "reject", "items": [alias]}).json()["success"]
+    assert post(query, filters).json()["data"]["total"] == 0
+
+
+def test_graph_alias_requires_an_existing_standard_term(mock_aidp_server):
+    client = TestClient(mock_aidp_server.app)
+
+    response = client.post(
+        _graph_url("aidp-kb-faq", "Triples/Add"),
+        json={
+            "type": "alias",
+            "items": [
+                {"source": {"term": "不存在的术语"}, "target": {"alias": "简称"}}
+            ],
+        },
+        headers=_GRAPH_HEADERS,
+    ).json()
+
+    assert response["success"] is False
+    assert response["error_code"] == 40007
+
+
+def test_graph_statistics_reports_counts(mock_aidp_server):
+    client = TestClient(mock_aidp_server.app)
+    data = client.post(_kg_url("Statistics"), json={}, headers=_GRAPH_HEADERS).json()
+    assert data["total_node_count"] == sum(data["node_statistics"].values()) > 0
+    assert data["edge_statistics"]["alias_of"] == 2
+    full = client.post(_kg_url("Statistics"), json={"edge_statistics_topk": 100}, headers=_GRAPH_HEADERS).json()
+    assert data["total_edge_count"] == sum(full["edge_statistics"].values()) > 0
+    assert list(data["edge_statistics"]) == list(full["edge_statistics"])[:20]
+
+
+def test_graph_triple_groups_use_edge_properties(mock_aidp_server):
+    client = TestClient(mock_aidp_server.app)
+
+    def read(filters):
+        return client.post(_kg_url("Edges"), headers=_GRAPH_HEADERS, json={
+            "relation_filter": filters, "contains_count": True, "edge_limit_count": 1,
+        }).json()["edges"]
+
+    terms = read({"is_terminology": True})
+    assert len(terms) == 1 and terms[0]["edge"]["attrs"]["is_terminology"] is True
+    aliases = read({"relation": "alias_of"})
+    assert aliases[0]["total_count"] >= 2
+    assert aliases[0]["edge"]["relation"] == "alias_of"
+    assert read({"relation": "alias_of", "is_terminology": True}) == []
+    assert read({"relation": ["alias_of"], "confirm_source": "manual"})
+    assert read({"is_terminology": False})
+
+
+def test_graph_disabled_kb_returns_a_business_error_not_a_fake_empty_graph(
+    mock_aidp_server,
+):
+    client = TestClient(mock_aidp_server.app)
+
+    response = client.post(
+        _graph_url("aidp-kb-product", "KnowledgeGraph/Edges"),
+        json={},
+        headers=_GRAPH_HEADERS,
+    ).json()
+
+    assert response["success"] is False
+    assert response["error_code"] == 40402
