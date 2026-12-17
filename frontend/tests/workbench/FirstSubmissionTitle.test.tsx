@@ -25,6 +25,80 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("keeps the Workbench route usable before and after receipt cleanup", async () => {
+  window.history.replaceState(
+    { keep: true },
+    "",
+    "/team/zh/workbench?filter=x#panel"
+  );
+  const length = window.history.length;
+  let finish!: (value: typeof receipt) => void;
+  const read = vi
+    .spyOn(conversationService, "getFirstSubmission")
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+  const onTitle = vi.fn();
+  const { result, rerender } = renderHook((activeConversationId?: string) =>
+    useFirstConversationSubmission({
+      identity,
+      entrypoint: "workbench",
+      ready: true,
+      canRestore: !activeConversationId,
+      activeThreadId: "draft",
+      activeConversationId,
+      onTitle,
+    })
+  );
+  act(() => {
+    const handle = result.current.handle;
+    handle.acknowledged(
+      handle.begin("{}", "Hello", "draft"),
+      "42",
+      true,
+      vi.fn()
+    );
+  });
+  rerender("42");
+  expect(window.location.search).toBe("?filter=x&conversation_id=42");
+  expect(result.current.configurationPending).toBe("local");
+  expect(sessionStorage.getItem(storageKey)).not.toBeNull();
+  await act(async () => finish(receipt));
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(sessionStorage.getItem(storageKey)).toBeNull();
+  expect(window.location.pathname).toBe("/team/zh/workbench");
+  expect(window.location.search).toBe("?filter=x&conversation_id=42");
+  expect(window.location.hash).toBe("#panel");
+  expect(window.history.state).toEqual({ keep: true });
+  expect(window.history.length).toBe(length);
+});
+
+it("retains a fast receipt until the active thread publishes its server ID", async () => {
+  vi.spyOn(conversationService, "getFirstSubmission").mockResolvedValue(
+    receipt
+  );
+  const { result, rerender } = renderHook((activeConversationId?: string) =>
+    useFirstConversationSubmission({
+      identity,
+      entrypoint: "workbench",
+      ready: true,
+      canRestore: false,
+      activeConversationId,
+      onTitle: vi.fn(),
+    })
+  );
+  await act(async () => {
+    const handle = result.current.handle;
+    handle.acknowledged(handle.begin("{}", "First"), "42", true);
+  });
+  expect(sessionStorage.getItem(storageKey)).not.toBeNull();
+  rerender("42");
+  expect(window.location.search).toBe("?conversation_id=42");
+  expect(sessionStorage.getItem(storageKey)).toBeNull();
+});
+
 it("shows the stored title when a managed first send is acknowledged", async () => {
   const read = vi
     .spyOn(conversationService, "getFirstSubmission")
@@ -51,6 +125,35 @@ it("shows the stored title when a managed first send is acknowledged", async () 
   );
   expect(read).toHaveBeenCalledWith(id);
 });
+
+it.each(["thread_id", "conversation_id"])(
+  "does not restore a different pending submission over an explicit %s",
+  (parameter) => {
+    window.history.replaceState({}, "", "/workbench?" + parameter + "=43");
+    sessionStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        id: "first-" + "c".repeat(32),
+        conversationId: "42",
+        body: "{}",
+        text: "Old message",
+      })
+    );
+    const read = vi.spyOn(conversationService, "getFirstSubmission");
+    const { result } = renderHook(() =>
+      useFirstConversationSubmission({
+        identity,
+        entrypoint: "workbench",
+        ready: true,
+        canRestore: true,
+        onTitle: vi.fn(),
+      })
+    );
+    expect(result.current.waiting).toBe(false);
+    expect(read).not.toHaveBeenCalled();
+    expect(window.location.search).toBe("?" + parameter + "=43");
+  }
+);
 
 it("uses the saved receipt for a reopened conversation without resubmitting the first message", async () => {
   window.history.replaceState(null, "", "/workbench?conversation_id=42");
@@ -259,6 +362,7 @@ it.each(["queued", "offline"] as const)(
         await vi.advanceTimersByTimeAsync(65_000);
       });
       expect(read).toHaveBeenCalledTimes(2);
+      expect(window.location.search).toBe("?conversation_id=42");
       expect(sessionStorage.getItem(storageKey)).toBeNull();
       expect(confirm).not.toHaveBeenCalled();
       expect(post).not.toHaveBeenCalled();
@@ -439,6 +543,7 @@ it("finishes the first draft after a second conversation starts without unlockin
     handle.acknowledged(handle.begin("{}", "hello", "b"), "43", true, second);
   });
   await act(async () => finish(receipt));
+  expect(window.location.search).toBe("?conversation_id=43");
   expect(first).toHaveBeenCalledOnce();
   expect(second).not.toHaveBeenCalled();
   expect(result.current.configurationPending).toBe("local");

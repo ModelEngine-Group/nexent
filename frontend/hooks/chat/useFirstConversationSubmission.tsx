@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { firstTurnErrorMessage } from "@/lib/conversationRunError";
@@ -10,6 +10,7 @@ import { safeUUID } from "@/lib/utils";
 import { readWorkbenchDraft, workbenchDraftKey, writeWorkbenchDraft } from "@/lib/workbenchDrafts";
 import { conversationService } from "@/services/conversationService";
 
+import { conversationRoute, replaceConversationRoute } from "./conversationRoute";
 import { useConversationScopedState } from "./useConversationScopedState";
 import type { ConversationDetailLoader } from "@/types/conversation";
 
@@ -26,14 +27,6 @@ const pendingKey = (identity: string, entrypoint: "workbench" | "chat") =>
 
 export function hasPendingFirstConversation(identity: string, entrypoint: "workbench" | "chat") {
   return readPending(pendingKey(identity, entrypoint)) !== null;
-}
-
-export function clearFirstConversationRoute() {
-  const url = new URL(window.location.href);
-  if (!url.searchParams.has("thread_id") && !url.searchParams.has("conversation_id")) return;
-  url.searchParams.delete("thread_id");
-  url.searchParams.delete("conversation_id");
-  window.history.replaceState(window.history.state, "", url);
 }
 
 function readPending(key: string | undefined): PendingFirstTurn | null {
@@ -75,6 +68,7 @@ export function useFirstConversationSubmission({
   const [restoring, setRestoring] = useState<PendingFirstTurn | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [retryAvailable, setRetryAvailable] = useState(false);
+  const [finishedId, setFinishedId] = useState<string>();
   const currentSubmission = useRef<string | undefined>(undefined);
   const [firstTurn, setFirstTurn] = useConversationScopedState<{
     conversationId: string;
@@ -94,6 +88,20 @@ export function useFirstConversationSubmission({
   const configurationPending = remoteId && (awaitingReceipt || (conversationDetails && detailState !== "ready"))
     ? active?.local ? "local" as const : "restoring" as const
     : undefined;
+
+  // The active thread owns the URL. Receipt callbacks may finish out of order.
+  useLayoutEffect(() => {
+    if (ready && remoteId) replaceConversationRoute(remoteId);
+  }, [ready, remoteId]);
+
+  useEffect(() => {
+    if (!finishedId || !ready) return;
+    const record = readPending(storageKey);
+    if (record?.id !== finishedId) return;
+    // The receipt can finish before the runtime publishes the first server ID.
+    const linkedId = new URLSearchParams(window.location.search).get("conversation_id");
+    if (linkedId === record.conversationId || linkedId === remoteId) writePending(storageKey);
+  }, [ready, remoteId, finishedId, storageKey]);
 
   // A second new chat can start before the previous worker confirms its drafts.
   // Each receipt finishes its own snapshot, but only the current ID drives the UI.
@@ -148,7 +156,7 @@ export function useFirstConversationSubmission({
       }
       if (useHistory || (settled && (named || Date.now() >= deadline))) {
         pending.delete(cancel);
-        if (readPending(storageKey)?.id === id) writePending(storageKey);
+        if (readPending(storageKey)?.id === id) setFinishedId(id);
         return;
       }
       timer = setTimeout(refreshReceipt, settled ? 2000 : delay);
@@ -161,15 +169,15 @@ export function useFirstConversationSubmission({
     if (!storageKey || !ready || checked === storageKey) return;
     setChecked(storageKey);
     const pending = readPending(storageKey);
-    const linkedId = new URLSearchParams(window.location.search).get("conversation_id");
+    const params = new URLSearchParams(window.location.search);
+    const linkedId = params.get("thread_id") ?? params.get("conversation_id");
     if (pending?.conversationId && pending.conversationId === linkedId) {
       watchReceipt(pending.id, linkedId);
-    } else if (canRestore) setRestoring(pending);
+    } else if (!linkedId && canRestore) setRestoring(pending);
   }, [canRestore, checked, ready, storageKey, watchReceipt]);
 
   const handle = useMemo(() => ({
     begin(body: string, text: string, threadId?: string) {
-      if (entrypoint === "chat") clearFirstConversationRoute();
       const pending = readPending(storageKey);
       if (pending?.body === body && !pending.conversationId && pending.threadId === threadId) {
         currentSubmission.current = pending.id;
@@ -197,7 +205,7 @@ export function useFirstConversationSubmission({
       const record = readPending(storageKey);
       if (record?.id === id && !record.conversationId) writePending(storageKey);
     },
-  }), [entrypoint, storageKey, watchReceipt, setFirstTurn]);
+  }), [storageKey, watchReceipt, setFirstTurn]);
 
   // Another tab may have no receipt. Share the history read with the page and
   // re-read only while the server explicitly reports pending configuration.
@@ -241,10 +249,7 @@ export function useFirstConversationSubmission({
           }
           // The normal history route initializes the runtime with this ID before
           // any blank Agent or draft restoration can issue its own switch.
-          const destination = new URL(window.location.href);
-          destination.searchParams.delete("thread_id");
-          destination.searchParams.delete("agent_id");
-          destination.searchParams.set("conversation_id", String(receipt.conversation_id));
+          const destination = conversationRoute(String(receipt.conversation_id));
           writePending(storageKey, { ...restoring, conversationId: String(receipt.conversation_id) });
           window.location.replace(destination);
           return;

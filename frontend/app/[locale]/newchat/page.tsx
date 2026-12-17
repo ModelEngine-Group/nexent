@@ -85,9 +85,9 @@ import {
   workbenchPinsQueryKey,
 } from "@/lib/workbenchPins";
 import { useTranslation } from "react-i18next";
+import { replaceConversationRoute } from "@/hooks/chat/conversationRoute";
 import { useConversationResume } from "@/hooks/chat/useConversationResume";
 import {
-  clearFirstConversationRoute,
   FirstConversationRecovery,
   hasPendingFirstConversation,
   useFirstConversationSubmission,
@@ -216,6 +216,7 @@ const PersistentChatHome: FC = () => {
     (threadId: string | undefined) => {
       conversationDetails.activate(threadId);
       setRequestedThreadId(threadId);
+      replaceConversationRoute(threadId);
     },
     [conversationDetails]
   );
@@ -509,7 +510,7 @@ const HomeContent: FC<{
   }, []);
   const { handle: firstSubmissionHandle, discardReceipt, configurationPending, ...firstSubmission } = useFirstConversationSubmission({
     activeThreadId, activeConversationId, conversationDetails,
-    identity, entrypoint: "chat", ready: ready && restoreViewTarget !== undefined,
+    identity, entrypoint: "chat", ready: ready && activeThreadId === runtimeMainThreadId && restoreViewTarget !== undefined,
     canRestore: !restoreViewTarget?.conversationId && !(Number(activeConversationId) > 0),
     onTitle: showSavedTitle,
   });
@@ -1057,17 +1058,18 @@ const HomeContent: FC<{
     shouldRestoreAgentRef.current = false;
     try {
       await runtime.threads.switchToNewThread();
+      discardReceipt();
       await runtime.threads.reload();
     } catch (error) {
       log.error("[HomeContent] Failed to return to agent list:", error);
     } finally {
       onBack();
     }
-  }, [onBack, runtime]);
+  }, [discardReceipt, onBack, runtime]);
 
   const handlePrepareNewConversation = useCallback(() => {
     discardReceipt();
-    clearFirstConversationRoute();
+    replaceConversationRoute();
     pendingSelection.current = null;
     setSwitchingTo(null);
     // Do not restore the agent from the thread that is being left.
@@ -1076,8 +1078,6 @@ const HomeContent: FC<{
   }, [discardReceipt, onBack]);
 
   const handleNewConversation = useCallback(async () => {
-    discardReceipt();
-    clearFirstConversationRoute();
     shouldRestoreAgentRef.current = false;
     try {
       if (!selectedAgent) {
@@ -1091,6 +1091,7 @@ const HomeContent: FC<{
         }
       }
       await runtime.threads.switchToNewThread();
+      discardReceipt();
       await runtime.threads.reload();
     } catch (error) {
       log.error("[HomeContent] Failed to start a new conversation:", error);

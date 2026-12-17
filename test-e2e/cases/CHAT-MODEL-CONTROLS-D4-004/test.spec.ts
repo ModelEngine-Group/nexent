@@ -206,6 +206,8 @@ journey("CHAT-MODEL-CONTROLS-D4-004", async ({ page, contract, expect }) => {
           expect(new Set(pending.receipts)).toEqual(
             new Set([pending.submissionKey()]),
           );
+          const currentId = () => new URL(tab.url()).searchParams.get("conversation_id");
+          await expect.poll(currentId).toBe(String(pending.conversationId));
           await expect(selector).toBeDisabled();
           await expect(
             tab.getByRole("button", { name: "停止生成", exact: true }),
@@ -226,12 +228,21 @@ journey("CHAT-MODEL-CONTROLS-D4-004", async ({ page, contract, expect }) => {
             tab.getByText("Queued answer 2", { exact: true }),
           ).toBeVisible();
           expect(pending.runs).toHaveLength(2);
+          expect(currentId()).toBe(String(pending.conversationId));
           expect(pending.selectionReads()).toBe(1);
           expect(pending.runs[1]).toMatchObject({
             conversation_id: pending.conversationId,
             model_id: 3,
           });
           expect(pending.earlyReads).toEqual([]);
+          expect(pending.preferenceWrites).toEqual([]);
+
+          // Reload the browser's actual URL, without supplying a history ID.
+          await tab.reload();
+          await expect(selector).toContainText("Automatic Model");
+          expect(currentId()).toBe(String(pending.conversationId));
+          expect(new URL(tab.url()).pathname).toMatch(new RegExp("/" + entry + "$"));
+          expect(pending.runs).toHaveLength(2);
           expect(pending.preferenceWrites).toEqual([]);
         },
       );

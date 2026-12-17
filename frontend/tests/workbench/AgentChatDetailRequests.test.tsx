@@ -194,6 +194,52 @@ it("shares route, actual history, metadata, scope and late resume reads per Agen
   expect(fixture.router.replace).not.toHaveBeenCalled();
 });
 
+it("restores the first send from the actual Agent URL after its receipt is gone", async () => {
+  window.history.replaceState({}, "", "/zh/newchat?agent_id=7&keep=1#messages");
+  vi.spyOn(conversationService, "getFirstSubmission").mockResolvedValue({
+    conversation_id: 42,
+    run_id: "run",
+    status: "admitted",
+    title: "First",
+  });
+  const first = mount();
+  await waitFor(() => expect(chat.selectedAgent?.id).toBe("7"));
+  await act(async () => {
+    runtime.thread.composer.setText("Question 42");
+    runtime.thread.composer.send();
+  });
+  const run = vi.mocked(remoteChatModelAdapter.run);
+  const { firstSubmission, onServerConversationId } = run.mock.lastCall![0]
+    .runConfig.custom as {
+    firstSubmission: ReturnType<
+      typeof useFirstConversationSubmission
+    >["handle"];
+    onServerConversationId: (
+      id: string,
+      query: string,
+      managed: boolean
+    ) => void;
+  };
+  await act(async () => {
+    const key = firstSubmission.begin("{}", "Question 42");
+    firstSubmission.acknowledged(key, "42", true, vi.fn());
+    onServerConversationId("42", "Question 42", true);
+  });
+  await waitFor(() => expect(chat.conversationId).toBe(42));
+  expect(window.location.search).toBe("?keep=1&conversation_id=42");
+  expect(window.location.hash).toBe("#messages");
+  first.unmount();
+  run.mockClear();
+  mount();
+  await restored("42");
+  expect(run).not.toHaveBeenCalled();
+  await act(async () => runtime.threads.switchToThread("43"));
+  await restored("43");
+  expect(window.location.search).toBe("?keep=1&conversation_id=43");
+  await act(async () => runtime.threads.switchToNewThread());
+  expect(window.location.search).toBe("?keep=1");
+});
+
 it("keeps successive Agent drafts distinct in the real thread runtime", async () => {
   window.history.replaceState({}, "", "/zh/newchat");
   mount();

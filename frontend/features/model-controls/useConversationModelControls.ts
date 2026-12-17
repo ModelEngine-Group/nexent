@@ -11,6 +11,7 @@ import {
   patchConversationModelSelection,
 } from "@/services/modelProfileService";
 import type { ModelOption } from "@/app/newchat/ui/model-selector";
+import { useConversationScopedState } from "@/hooks/chat/useConversationScopedState";
 import { automaticModelId } from "@/lib/modelSelection";
 import { subscribeRejectedSelection } from "./rejectedSelection";
 import {
@@ -28,7 +29,8 @@ export function useConversationModelControls(
   controlledModelId?: string,
   conversationId?: number,
   firstTurnPending?: "local" | "restoring",
-  parameterScope?: string
+  parameterScope?: string,
+  isRunning = false
 ) {
   const client = useQueryClient();
   const { message } = App.useApp();
@@ -49,6 +51,7 @@ export function useConversationModelControls(
   });
   // A delayed send must update the conversation and cache it started with.
   const saveSelection = async (modelId: string) => {
+    await client.cancelQueries({ queryKey });
     const result = await patchConversationModelSelection(
       conversationId!,
       Number(modelId)
@@ -66,6 +69,41 @@ export function useConversationModelControls(
       await client.invalidateQueries({ queryKey });
     },
   });
+  const owner = JSON.stringify([sessionKey, conversationId]);
+  const [menuOpen, setMenuOpen] = useConversationScopedState(owner, false);
+  const [refreshRequested, requestRefresh] = useConversationScopedState(
+    owner,
+    false
+  );
+  const canRefresh = persisted && !firstTurnPending && !save.isPending;
+  const { refetch } = selection;
+  useEffect(() => {
+    if (!canRefresh) return;
+    const foreground = () => {
+      if (document.visibilityState === "visible" && navigator.onLine)
+        requestRefresh(true);
+    };
+    window.addEventListener("focus", foreground);
+    document.addEventListener("visibilitychange", foreground);
+    return () => {
+      window.removeEventListener("focus", foreground);
+      document.removeEventListener("visibilitychange", foreground);
+    };
+  }, [canRefresh, requestRefresh]);
+
+  // Keep the current model while editing its parameters or streaming a reply.
+  useEffect(() => {
+    if (!refreshRequested || !canRefresh || menuOpen || isRunning) return;
+    void refetch({ cancelRefetch: false }).then(() => requestRefresh(false));
+  }, [
+    refreshRequested,
+    canRefresh,
+    menuOpen,
+    isRunning,
+    refetch,
+    requestRefresh,
+  ]);
+
   const [, refreshDraft] = useState(0);
   const [rejected, setRejected] = useState<Record<string, boolean>>({});
   const savedId =
@@ -136,8 +174,16 @@ export function useConversationModelControls(
     () => (modelId ? { model_id: Number(modelId) } : undefined),
     [modelId]
   );
+  const modelReady =
+    Boolean(modelId) &&
+    !firstTurnPending &&
+    !rejected[scope] &&
+    !save.isPending &&
+    (!persisted || (!selection.isError && !!selection.data));
   return {
     models,
+    modelReady,
+    onMenuOpenChange: setMenuOpen,
     error:
       (selectedId && !modelId) || rejected[scope]
         ? t("modelProfile.modelUnavailable")
@@ -158,18 +204,16 @@ export function useConversationModelControls(
         [JSON.stringify([sessionKey, modelId])]: false,
       }));
       if (persisted) {
-        if (selection.data && !save.isPending) save.mutate(modelId);
+        if (selection.data && !save.isPending) {
+          requestRefresh(false);
+          save.mutate(modelId);
+        }
       } else {
         selectModelDraft(sessionKey, modelId);
         refreshDraft((version) => version + 1);
       }
     },
-    canSend:
-      Boolean(modelId) &&
-      !firstTurnPending &&
-      !rejected[scope] &&
-      !save.isPending &&
-      (!persisted || (!selection.isError && !!selection.data)),
+    canSend: modelReady && !refreshRequested,
     snapshot,
   };
 }

@@ -55,6 +55,122 @@ const models: ModelOption[] = [
   { id: "2", name: "B", profileSchemaVersion: 1 },
 ];
 
+it("refreshes the saved selection on foreground before the next turn", async () => {
+  const tab = () =>
+    renderHook(
+      () =>
+        useConversationModelControls(models, "foreground", "1", undefined, 321),
+      { wrapper: Wrapper }
+    );
+  const a = tab();
+  const b = tab();
+  await waitFor(() =>
+    expect(a.result.current.canSend && b.result.current.canSend).toBe(true)
+  );
+  act(() => b.result.current.onModelChange("1"));
+  await waitFor(() => expect(b.result.current.selectedModelId).toBe("1"));
+  b.unmount();
+  expect(a.result.current.snapshot).toEqual({ model_id: 2 });
+  let resolve!: (result: { selected_model_id: number }) => void;
+  api.getConversationModelSelection.mockClear().mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    })
+  );
+  act(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(api.getConversationModelSelection).toHaveBeenCalledTimes(1);
+  expect(a.result.current.canSend).toBe(false);
+  expect(a.result.current.selectedModelId).toBe("2");
+  await act(async () => resolve({ selected_model_id: 1 }));
+  await waitFor(() => expect(a.result.current.canSend).toBe(true));
+  expect(a.result.current.snapshot).toEqual({ model_id: 1 });
+  expect(api.patchConversationModelSelection).toHaveBeenCalledTimes(1);
+});
+
+it("does not replace a new selection with a late foreground response", async () => {
+  const { result } = renderHook(
+    () => useConversationModelControls(models, "late", "1", undefined, 322),
+    { wrapper: Wrapper }
+  );
+  await waitFor(() => expect(result.current.canSend).toBe(true));
+  let finish!: (result: { selected_model_id: number }) => void;
+  api.getConversationModelSelection.mockReturnValueOnce(
+    new Promise((done) => {
+      finish = done;
+    })
+  );
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(api.getConversationModelSelection).toHaveBeenCalledTimes(2);
+  act(() => result.current.onModelChange("1"));
+  await waitFor(() => expect(result.current.selectedModelId).toBe("1"));
+  await act(async () => finish({ selected_model_id: 2 }));
+  await waitFor(() => expect(result.current.canSend).toBe(true));
+  expect(result.current.snapshot).toEqual({ model_id: 1 });
+});
+
+it.each(["menu", "running"] as const)(
+  "defers a foreground switch during %s and checks the model before sending",
+  async (busy) => {
+    const { result, rerender } = renderHook(
+      (running) =>
+        useConversationModelControls(
+          models,
+          "protected",
+          "1",
+          undefined,
+          323,
+          undefined,
+          undefined,
+          running
+        ),
+      { wrapper: Wrapper, initialProps: busy === "running" }
+    );
+    await waitFor(() => expect(result.current.canSend).toBe(true));
+    if (busy === "menu") act(() => result.current.onMenuOpenChange(true));
+    selected = 1;
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(result.current.snapshot).toEqual({ model_id: 2 });
+    expect(result.current.canSend).toBe(false);
+    expect(api.getConversationModelSelection).toHaveBeenCalledTimes(1);
+    if (busy === "menu") act(() => result.current.onMenuOpenChange(false));
+    else rerender(false);
+    await waitFor(() => expect(result.current.canSend).toBe(true));
+    expect(result.current.snapshot).toEqual({ model_id: 1 });
+    expect(api.getConversationModelSelection).toHaveBeenCalledTimes(2);
+  }
+);
+
+it("blocks a failed foreground read without falling back or saving", async () => {
+  const { result } = renderHook(
+    () => useConversationModelControls(models, "offline", "1", undefined, 324),
+    { wrapper: Wrapper }
+  );
+  await waitFor(() => expect(result.current.canSend).toBe(true));
+  api.getConversationModelSelection.mockRejectedValueOnce(new Error("offline"));
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  await waitFor(() =>
+    expect(result.current.error).toBe("modelProfile.preferencesFailed")
+  );
+  expect(result.current.selectedModelId).toBe("2");
+  expect(result.current.canSend).toBe(false);
+  selected = 1;
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  await waitFor(() => expect(result.current.canSend).toBe(true));
+  expect(result.current.selectedModelId).toBe("1");
+  expect(api.patchConversationModelSelection).not.toHaveBeenCalled();
+});
+
 it("SU-AC-01 selects a model without creating a second parameter state", () => {
   const { result } = renderHook(
     () => useConversationModelControls(models, "select"),
@@ -87,6 +203,9 @@ function startFirstTurn(scope: string) {
 
 it("keeps the selected first-turn model until its preferences are ready", async () => {
   const { result, rerender } = startFirstTurn("first-queued");
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
   expect(api.getConversationModelSelection).not.toHaveBeenCalled();
   expect(result.current.selectedModelId).toBe("2");
   expect(result.current.canSend).toBe(false);

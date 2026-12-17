@@ -1420,6 +1420,28 @@ it("UT-FE-WB-015 creation composer excludes resources and keeps the draft editab
   expect(screen.getByRole("status")).toHaveTextContent("创建能力尚未接入");
 });
 
+it("keeps the skill editor from sending directly on Enter during model refresh", () => {
+  const view = render(<Composer {...base} skillFiles={[]} sendDisabled />);
+  expect(lexicalInputProps.mock.lastCall?.[0].submitMode).toBe("none");
+  view.rerender(<Composer {...base} skillFiles={[]} />);
+  expect(lexicalInputProps.mock.lastCall?.[0].submitMode).toBe("enter");
+});
+
+it("holds sends while checking a saved model without locking the draft", () => {
+  runtime.thread.isRunning = false;
+  runtime.composer.text = "Draft";
+  const view = render(<Composer {...base} sendDisabled />);
+  expect(
+    screen.getByRole("button", { name: "chat.composer.send" })
+  ).toBeDisabled();
+  expect(screen.getByRole("textbox")).toBeEnabled();
+  view.rerender(<Composer {...base} />);
+  expect(
+    screen.getByRole("button", { name: "chat.composer.send" })
+  ).toBeEnabled();
+  runtime.composer.text = "question";
+});
+
 it.each([
   ["", false, true],
   ["   ", false, true],

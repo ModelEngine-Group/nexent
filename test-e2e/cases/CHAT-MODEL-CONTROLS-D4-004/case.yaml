@@ -19,18 +19,18 @@ case:
     entries: [newchat, workbench]
   steps:
   - order: 1
-    action: In a blank Agent chat select model 3 before sending. Return an ID and a title while the worker is queued, then admit the turn and send again.
-    expected: Keep the stop button enabled and model 3 locked through the wait, then read its saved value and submit the second question with the same model and the assigned ID.
+    action: In a blank Agent chat select model 3 before sending. Return an ID and a title while the worker is queued, then admit the turn, send again and reload the current URL.
+    expected: Keep the stop button enabled and model 3 locked through the wait, then read its saved value and submit the second question with the same model and the assigned ID. Refresh restores that ID and model without another run.
   - order: 2
-    action: Repeat the delayed first send in a blank Workbench conversation using a separate ID and history.
-    expected: Keep the Workbench entry point and model 3 for the first request with cancellation available while queued. The second request uses model 3 and the Workbench ID.
+    action: Repeat the delayed first send in a blank Workbench conversation using a separate ID and history, then reload the current URL.
+    expected: Keep the Workbench entry point and model 3 for the first request with cancellation available while queued. The second request uses model 3 and the Workbench ID. Refresh keeps both without another run.
   expected_results:
   - Agent chat can be stopped while queued and keeps the explicit model through confirmation.
   - Workbench can be stopped while queued and keeps the explicit model through confirmation.
   forbidden_side_effects:
   - No preference reads before admission, no implicit writes, no additional runs and no real service calls.
   actor: Authorized mock tenant user
-  journey: [Select non-default model, Send, Wait for queued receipt, Confirm, Send again]
+  journey: [Select non-default model, Send, Wait for queued receipt, Confirm, Send again, Reload the current URL]
   final_business_result:
   - Both routes preserve the user selection through first conversation creation.
   failure_evidence:

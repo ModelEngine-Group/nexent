@@ -191,6 +191,8 @@ export interface ComposerProps {
   onRuntimeMetadataChange?: (value: Record<string, unknown>) => void;
   allowRuntimeMetadata?: boolean;
   disabled?: boolean;
+  sendDisabled?: boolean;
+  onModelMenuOpenChange?: (open: boolean) => void;
   disabledReason?: string;
   modelSelectionDisabled?: boolean;
   configurationLayout?: boolean;
@@ -346,6 +348,8 @@ export const Composer: FC<ComposerProps> = ({
   onRuntimeMetadataChange,
   allowRuntimeMetadata = false,
   disabled = false,
+  sendDisabled = false,
+  onModelMenuOpenChange,
   disabledReason,
   modelSelectionDisabled,
   configurationLayout = false,
@@ -369,7 +373,7 @@ export const Composer: FC<ComposerProps> = ({
   } | null>(null);
   const [removingResource, setRemovingResource] = useState(false);
   const prepareSend = (event?: { preventDefault: () => void }) => {
-    if (historySelection?.blocksSubmit()) {
+    if (sendDisabled || historySelection?.blocksSubmit()) {
       event?.preventDefault();
       return;
     }
@@ -932,11 +936,11 @@ export const Composer: FC<ComposerProps> = ({
               else prepareSend(event);
             }}
             onKeyDownCapture={(event) => {
-              if (isRunning && event.key === "Enter" && !event.shiftKey)
+              if ((isRunning || sendDisabled) && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing)
                 event.preventDefault();
             }}
             onSubmitCapture={(event) => {
-              if (disabled || historySelection?.blocksSubmit()) {
+              if (disabled || sendDisabled || historySelection?.blocksSubmit()) {
                 event.preventDefault();
                 event.stopPropagation();
               }
@@ -967,7 +971,7 @@ export const Composer: FC<ComposerProps> = ({
                 aria-label={t("chat.composer.inputLabel")}
                 placeholder=""
                 className="relative mb-0 max-h-48 min-h-20 w-full bg-transparent px-0 py-0 text-sm text-foreground outline-none [&_.aui-lexical-input]:min-h-20 [&_.aui-lexical-input]:outline-none [&_.aui-lexical-placeholder]:pointer-events-none [&_.aui-lexical-placeholder]:absolute [&_.aui-lexical-placeholder]:top-0 [&_.aui-lexical-placeholder]:text-muted-foreground"
-                submitMode="enter"
+                submitMode={sendDisabled ? "none" : "enter"}
                 autoFocus
                 formatter={combinedSkillDirectiveFormatter}
                 directiveChip={SkillComposerDirectiveChip}
@@ -983,7 +987,7 @@ export const Composer: FC<ComposerProps> = ({
                     configurationLayout && "!min-h-[56px]"
                   )}
                   rows={1}
-                  submitMode="enter"
+                  submitMode={sendDisabled ? "none" : "enter"}
                   autoFocus
                 />
               </div>
@@ -1083,6 +1087,7 @@ export const Composer: FC<ComposerProps> = ({
                     showEffort
                     value={selectedModelId}
                     onValueChange={onModelChange}
+                    onOpenChange={onModelMenuOpenChange}
                     variant="ghost"
                     size="sm"
                     className="min-w-0 max-w-[280px] text-sm font-normal leading-5 text-foreground [&_[data-slot=model-selector-value]]:text-sm [&_[data-slot=model-selector-value]]:leading-5 [&_[data-slot=model-selector-value]]:text-foreground [&_[data-slot=model-selector-value]_span]:font-normal"
@@ -1107,7 +1112,7 @@ export const Composer: FC<ComposerProps> = ({
                   onSend={prepareSend}
                   onCancel={submission?.cancel}
                   isRunning={isRunning}
-                  disabled={disabled}
+                  disabled={disabled || sendDisabled}
                   hasAnnotations={(annotations?.annotations.length ?? 0) > 0}
                 />
               </div>

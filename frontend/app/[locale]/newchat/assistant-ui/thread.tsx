@@ -398,6 +398,7 @@ export const Thread: FC<ThreadProps> = ({
     remoteThreadKey
   );
   const { user } = useAuthorizationContext();
+  const isRunning = useAuiState((s) => s.thread.isRunning);
   const controls = useConversationModelControls(
     models,
     `${user?.tenantId ?? ""}:${user?.id ?? ""}:${agent.id}:${modelThreadKey}`,
@@ -405,13 +406,14 @@ export const Thread: FC<ThreadProps> = ({
     onModelChange ? (selectedModelId ?? "") : undefined,
     modelPreferenceConversationId,
     firstTurnPending,
-    modelThreadKey
+    modelThreadKey,
+    isRunning
   );
   const effectiveSelectedModelId = onModelChange
     ? (selectedModelId ?? "")
     : controls.selectedModelId;
   const hasSelectedModel = models.some((model) => model.id === effectiveSelectedModelId);
-  const modelIsValid = hasSelectedModel && controls.canSend;
+  const modelIsValid = hasSelectedModel && controls.modelReady;
   const handleModelChange = (id: string) => {
     controls.onModelChange(id);
     onModelChange?.(id);
@@ -434,7 +436,6 @@ export const Thread: FC<ThreadProps> = ({
     return currentThread?.title;
   });
   const hasMessages = messages.length > 0;
-  const isRunning = useAuiState((s) => s.thread.isRunning);
   const displayName = agent.display_name || agent.name;
   const conversationTitle =
     generatedTitle?.trim() ||
@@ -657,6 +658,8 @@ export const Thread: FC<ThreadProps> = ({
               runtimeMetadata={runtimeMetadata}
               onRuntimeMetadataChange={onRuntimeMetadataChange}
               readOnly={readOnly || (showModelSelector && !modelIsValid)}
+              sendDisabled={showModelSelector && !controls.canSend}
+              onModelMenuOpenChange={controls.onMenuOpenChange}
               // Running already locks model changes. Keep the stop button enabled.
               modelSelectionDisabled={readOnly || (!!firstTurnPending && !isRunning)}
               readOnlyReason={
@@ -812,6 +815,8 @@ interface ThreadViewProps {
   runtimeMetadata: Record<string, unknown>;
   onRuntimeMetadataChange?: (value: Record<string, unknown>) => void;
   readOnly: boolean;
+  sendDisabled?: boolean;
+  onModelMenuOpenChange?: (open: boolean) => void;
   modelSelectionDisabled?: boolean;
   readOnlyReason?: string;
   showComposer: boolean;
@@ -875,6 +880,8 @@ const ThreadView: FC<ThreadViewProps> = ({
   runtimeMetadata,
   onRuntimeMetadataChange,
   readOnly,
+  sendDisabled,
+  onModelMenuOpenChange,
   modelSelectionDisabled,
   readOnlyReason,
   showComposer,
@@ -1294,6 +1301,8 @@ const ThreadView: FC<ThreadViewProps> = ({
               onRuntimeMetadataChange={onRuntimeMetadataChange}
               allowRuntimeMetadata={agent.allow_chat_metadata === true}
               disabled={readOnly}
+              sendDisabled={sendDisabled}
+              onModelMenuOpenChange={onModelMenuOpenChange}
               modelSelectionDisabled={modelSelectionDisabled}
               disabledReason={readOnlyReason}
               annotations={annotationsEnabled ? messageAnnotations : undefined}

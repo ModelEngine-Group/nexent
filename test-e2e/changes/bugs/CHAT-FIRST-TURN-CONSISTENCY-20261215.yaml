@@ -25,6 +25,7 @@ change:
   traditional_ut:
     decision: strengthen
     behaviors:
+    - Restore the active server ID on refresh after receipt cleanup without reissuing the first request.
     - Isolate two local submissions with identical text and retain the original key for recovery.
     - After a queued stop, save the explicit selection on the next send and preserve unsaved knowledge choices on tab activation.
     - Restore only confirmed values, preserve unsaved choices, and reject writes during first-turn preparation.
