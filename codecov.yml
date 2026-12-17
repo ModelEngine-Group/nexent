@@ -4,11 +4,7 @@ coverage:
   range: "90...100"
   status:
     project:
-      default:
-        target: auto
-        threshold: 0%
-        if_ci_failed: error
-        only_pulls: true
+      default: false
     patch:
       default:
         target: 90%
@@ -19,4 +15,5 @@ coverage:
 comment:
   layout: "diff, flags, files"
   behavior: default
-  require_changes: true
+  require_changes: false
+  hide_project_coverage: false

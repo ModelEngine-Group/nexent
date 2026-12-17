@@ -145,12 +145,14 @@ def test_impact_rules_cover_narrow_changes_and_fall_back_for_uncertainty(changes
     assert run_all_test._impacted_modules(changes, registry) == expected
 
 
-def test_ci_plan_distinguishes_pr_selection_push_and_missing_diff(mocker):
+def test_ci_plan_distinguishes_pr_selection_push_and_missing_diff(mocker, tmp_path):
     root = Path(run_all_test.__file__).resolve().parents[1]
     git_diff = mocker.patch.object(run_all_test.subprocess, "check_output")
     git_diff.return_value = b"test/backend/gateway/test_new.py\0"
 
-    assert run_all_test._ci_plan(root, pr_diff=True, single_job=False) == {
+    index = tmp_path / "sources.json"
+    index.write_text(json.dumps({name: [] for name in run_all_test._module_registry(root)["modules"]}))
+    assert run_all_test._ci_plan(root, pr_diff=True, single_job=False, baseline=index) == {
         "mode": "selected", "modules": ["gateway"], "artifact_name": "ut-module-gateway",
     }
     git_diff.assert_called_once_with(
@@ -163,3 +165,12 @@ def test_ci_plan_distinguishes_pr_selection_push_and_missing_diff(mocker):
     assert set(push["modules"]) == set(run_all_test._module_registry(root)["modules"])
     assert push["mode"] == "full"
     assert fallback == push
+    assert run_all_test._ci_plan(root, pr_diff=True, single_job=False) == push
+
+    # The baseline found an additional suite covering a changed production file.
+    mocker.patch.object(run_all_test.subprocess, "check_output", return_value=b"backend/ops/concurrency.py\0")
+    snapshot = json.loads(index.read_text())
+    snapshot["sdk"] = ["backend/ops/concurrency.py"]
+    index.write_text(json.dumps(snapshot))
+    expanded = run_all_test._ci_plan(root, pr_diff=True, single_job=False, baseline=index)
+    assert set(expanded["modules"]) == {"ops", "gateway", "shared-backend", "legacy-api", "legacy-services", "sdk"}

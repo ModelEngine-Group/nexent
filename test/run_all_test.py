@@ -156,7 +156,16 @@ def _impacted_modules(changed_paths: list[str], registry: dict) -> set[str]:
     return selected
 
 
-def _ci_plan(project_root: Path, *, pr_diff: bool, single_job: bool) -> dict:
+def _pr_changes(project_root: Path) -> list[str]:
+    changed = subprocess.check_output(
+        ["git", "diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD", "--"], cwd=project_root,
+    )
+    return [os.fsdecode(path) for path in changed.split(b"\0") if path]
+
+
+def _ci_plan(
+    project_root: Path, *, pr_diff: bool, single_job: bool, baseline: Path | None = None,
+) -> dict:
     if single_job:
         return {"mode": "full", "modules": ["all"], "artifact_name": "ut-module-all"}
 
@@ -164,15 +173,21 @@ def _ci_plan(project_root: Path, *, pr_diff: bool, single_job: bool) -> dict:
     selected = set(modules)
     if pr_diff:
         try:
-            changed = subprocess.check_output(
-                ["git", "diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD", "--"],
-                cwd=project_root,
-            )
+            paths = _pr_changes(project_root)
         except subprocess.CalledProcessError:
             logger.warning("Running full UT because the pull request diff is unavailable")
         else:
-            paths = [os.fsdecode(path) for path in changed.split(b"\0") if path]
             selected = _impacted_modules(paths, _module_registry(project_root))
+            if selected and selected != set(modules):
+                snapshot = json.loads(baseline.read_text(encoding="utf-8")) if baseline else {}
+                if set(snapshot) != set(modules):
+                    logger.info("Running full UT because the tested base has no complete per-module snapshot")
+                    selected = set(modules)
+                else:
+                    changed = set(paths)
+                    for module, sources in snapshot.items():
+                        if changed.intersection(sources):
+                            selected.add(module)
 
     ordered = sorted((module for module in modules if module in selected), key=lambda module: -len(modules[module]))
     mode = "skip" if not ordered else "full" if selected == set(modules) else "selected"
@@ -557,6 +572,7 @@ def _write_module_results(output: Path, current_dir: Path, project_root: Path, r
     receipt = {
         "files": sorted(files), "processes": len(results), "counts": counts,
         "coverage_version": coverage.__version__,
+        "sources": sorted(portable.measured_files()),
     }
     (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
 
@@ -587,25 +603,49 @@ def _validate_module_results(
     return data_files, _common_coverage_version(receipts)
 
 
-def _merge_modules(artifacts: Path, current_dir: Path, project_root: Path) -> bool:
+def _merge_modules(
+    artifacts: Path, current_dir: Path, project_root: Path, *,
+    selected: list[str] | None = None, baseline: Path | None = None, snapshot_output: Path | None = None,
+    pr_diff: bool = False,
+) -> bool:
     import coverage
 
     os.chdir(project_root)
-    data_files, version = _validate_module_results(artifacts, project_root, _module_test_files(project_root))
+    modules = _module_test_files(project_root)
+    current = modules if selected is None else {name: modules[name] for name in selected}
+    data_files, version = _validate_module_results(artifacts, project_root, current)
     if version != coverage.__version__:
         logger.error("Aggregate coverage version does not match module jobs")
         return False
 
     merged = coverage.CoverageData(basename=str(current_dir / ".coverage"))
     merged.erase()
+    changed = set(_pr_changes(project_root)) if pr_diff or baseline is not None else set()
+    if baseline is not None:
+        _module_receipts(baseline, modules)
+        data_files += [baseline / f"ut-module-{name}" / "coverage.data" for name in modules if name not in current]
+
     for data in data_files:
+        if not data.is_file():
+            raise ValueError(f"Missing baseline coverage data: {data.parent.name}")
         source = coverage.CoverageData(basename=str(data))
         source.read()
+        if baseline is not None and data.is_relative_to(baseline) and changed.intersection(source.measured_files()):
+            raise ValueError(f"Baseline coverage for {data.parent.name} includes changed source files")
         merged.update(source, map_path=lambda name: str(project_root / name))
     merged.write()
 
+    if snapshot_output is not None:
+        receipts = _module_receipts(artifacts, modules)
+        sources = {module: receipt["sources"] for module, receipt in receipts.items()}
+        snapshot_output.write_text(json.dumps(sources) + "\n", encoding="utf-8")
+
     with TemporaryDirectory(prefix="nexent-ut-coverage-") as config_dir:
         _, unexecuted_files = _prepare_coverage(project_root, Path(config_dir))
+        for name in changed:
+            path = project_root / name
+            if path.suffix == ".py" and path.is_file() and Path(name).parts[0] in {"backend", "sdk"}:
+                unexecuted_files.add(str(path))
         return _report_coverage(current_dir, unexecuted_files)
 
 
@@ -694,48 +734,50 @@ if __name__ == "__main__":
     mode.add_argument("--module")
     mode.add_argument("--list-modules", action="store_true")
     mode.add_argument("--plan-ci", action="store_true")
-    mode.add_argument("--verify-modules", type=Path, metavar="ARTIFACTS")
     parser.add_argument("--pr-diff", action="store_true")
     parser.add_argument("--single-job", action="store_true")
     parser.add_argument("--selected-modules", type=json.loads)
+    parser.add_argument("--baseline-index", type=Path)
+    parser.add_argument("--baseline-artifacts", type=Path)
+    parser.add_argument("--write-baseline-index", type=Path)
     mode.add_argument("--merge-modules", type=Path)
     mode.add_argument("--coverage-version", type=Path, metavar="ARTIFACTS")
     parser.add_argument("--module-output", type=Path)
     args = parser.parse_args()
     if (args.module is None) != (args.module_output is None):
         parser.error("--module and --module-output must be provided together")
-    if (args.pr_diff or args.single_job) and not args.plan_ci:
-        parser.error("--pr-diff and --single-job require --plan-ci")
-    if (args.verify_modules is None) != (args.selected_modules is None):
-        parser.error("--verify-modules and --selected-modules must be provided together")
+    if args.single_job and not args.plan_ci:
+        parser.error("--single-job requires --plan-ci")
+    if args.pr_diff and not (args.plan_ci or args.merge_modules):
+        parser.error("--pr-diff requires --plan-ci or --merge-modules")
+    if (args.baseline_artifacts is None) != (args.selected_modules is None):
+        parser.error("--baseline-artifacts and --selected-modules must be provided together")
+    if args.selected_modules is not None and not (args.merge_modules or args.coverage_version):
+        parser.error("--selected-modules requires a coverage merge or version check")
     test_dir = Path(__file__).resolve().parent
     project_root = test_dir.parent
     try:
         if args.plan_ci:
-            plan = _ci_plan(project_root, pr_diff=args.pr_diff, single_job=args.single_job)
+            plan = _ci_plan(project_root, pr_diff=args.pr_diff, single_job=args.single_job, baseline=args.baseline_index)
             print(f"mode={plan['mode']}")
             print(f"modules={json.dumps(plan['modules'])}")
             print(f"artifact_name={plan['artifact_name']}")
-            sys.exit(0)
-        if args.verify_modules is not None:
-            modules = _module_test_files(project_root)
-            selected = args.selected_modules
-            if not isinstance(selected, list) or not selected or any(
-                not isinstance(name, str) or name not in modules for name in selected
-            ) or len(selected) != len(set(selected)):
-                raise ValueError("Invalid UT module selection")
-            _validate_module_results(args.verify_modules, project_root, {name: modules[name] for name in selected})
             sys.exit(0)
         if args.list_modules:
             modules = _module_test_files(project_root)
             print(json.dumps(sorted(modules, key=lambda module: -len(modules[module]))))
             sys.exit(0)
         if args.coverage_version is not None:
-            receipts = _module_receipts(args.coverage_version, _module_test_files(project_root))
+            modules = _module_test_files(project_root)
+            selected = {name: modules[name] for name in args.selected_modules} if args.selected_modules else modules
+            receipts = _module_receipts(args.coverage_version, selected)
             print(_common_coverage_version(receipts))
             sys.exit(0)
         if args.merge_modules is not None:
-            success = _merge_modules(args.merge_modules.resolve(), test_dir, project_root)
+            success = _merge_modules(
+                args.merge_modules.resolve(), test_dir, project_root, selected=args.selected_modules,
+                baseline=args.baseline_artifacts, snapshot_output=args.write_baseline_index, pr_diff=args.pr_diff,
+            )
         else:
             success = run_tests(args.module, args.module_output.resolve() if args.module_output else None)
     except (OSError, ValueError, KeyError) as exc:

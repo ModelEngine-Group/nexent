@@ -9,7 +9,7 @@ from xml.etree import ElementTree
 import coverage
 import pytest
 
-from test import run_all_test
+from test import run_all_test, ut_coverage_gate
 
 
 @pytest.fixture
@@ -249,3 +249,39 @@ def test_module_merge_preserves_branch_data_and_rejects_incomplete_results(minia
     receipt.write_text(json.dumps(recorded), encoding="utf-8")
     with pytest.raises(ValueError, match="did not report its complete.*file inventory"):
         run_all_test._merge_modules(artifacts, test_dir, project)
+
+@pytest.mark.parametrize(
+    ("patch_hits", "old_module_hits", "passes"),
+    [(9, 9, True), (8, 8, False), (9, 10, False)],
+    ids=["exact-threshold-and-no-drop", "patch-below-threshold", "affected-module-drop"],
+)
+def test_pr_coverage_gate_uses_patch_threshold_and_exact_module_baseline(
+    tmp_path, monkeypatch, mocker, patch_hits, old_module_hits, passes,
+):
+    source = tmp_path / "backend" / "ops" / "example.py"
+    source.parent.mkdir(parents=True)
+    source.touch()
+    monkeypatch.chdir(tmp_path)
+    mocker.patch.object(ut_coverage_gate, "_git", side_effect=[
+        b"backend/ops/example.py\0", b"@@ -0,0 +1,10 @@\n",
+    ])
+    report = tmp_path / "coverage.xml"
+    root = ElementTree.Element("coverage")
+    class_node = ElementTree.SubElement(root, "class", filename="backend/ops/example.py")
+    lines = ElementTree.SubElement(class_node, "lines")
+    for number in range(1, 11):
+        ElementTree.SubElement(lines, "line", number=str(number), hits=str(int(number <= patch_hits)))
+    # A loss in an untouched module does not affect this production-only PR.
+    external = ElementTree.SubElement(root, "class", filename="backend/gateway/identity.py")
+    ElementTree.SubElement(ElementTree.SubElement(external, "lines"), "line", number="1", hits="0")
+    ElementTree.ElementTree(root).write(report)
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(json.dumps({
+        "commit_file_url": "https://app.codecov.io/example/commit/base/tree/",
+        "totals": {"lines": 11},
+        "files": [
+            {"name": "backend/ops/example.py", "totals": {"hits": old_module_hits, "lines": 10}},
+            {"name": "backend/gateway/identity.py", "totals": {"hits": 1, "lines": 1}},
+        ],
+    }))
+    assert ut_coverage_gate.check_coverage(report, baseline, "base") is passes
