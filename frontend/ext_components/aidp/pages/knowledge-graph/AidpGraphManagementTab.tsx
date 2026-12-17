@@ -10,7 +10,6 @@ import { useGraphRelationNames } from "./hooks/useGraphRelationNames";
 import {
   Alert,
   Pagination,
-  Select,
   App,
   Button,
   Empty,
@@ -27,8 +26,6 @@ import type { ColumnsType } from "antd/es/table";
 import {
   DeleteOutlined,
   EditOutlined,
-  FilterOutlined,
-  SearchOutlined,
   PlusOutlined,
   ReloadOutlined,
   UploadOutlined,
@@ -71,17 +68,14 @@ const DASH = "\u2014";
 
 interface TripleFormValues {
   sourceTerm: string;
-  sourceTermCode?: string;
   relation?: string;
   targetTerm?: string;
-  targetTermCode?: string;
   groupId?: string;
   alias?: string;
 }
 
 const ALIAS_RELATION = "alias_of";
 
-// Assign keys before filtering the current page.
 const keyedRows = <T extends { edge_id?: string }>(
   rows: T[],
   identity: (row: T) => unknown[]
@@ -110,7 +104,7 @@ const edgeKindLabelKey = (kind: string): string => {
   return "aidpKnowledge.graphKindUnknown";
 };
 
-/** Fetch only the active Edges window, including exact mapping lookups. */
+/** Fetch one Edges page for the active tab. */
 const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
   knowledgeBaseId,
   canEdit,
@@ -128,30 +122,9 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
   const [importSubmitting, setImportSubmitting] = useState(false);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TripleTab>("ordinary");
-  const [keyword, setKeyword] = useState("");
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const [relationInput, setRelationInput] = useState("");
-  const [relation, setRelation] = useState<string>();
-  const [lookupBy, setLookupBy] = useState<"entity" | "term">("term");
-  const [lookupText, setLookupText] = useState("");
-  const [lookup, setLookup] = useState("");
-  const resetFilter = () => {
-    setPage(1);
-    setSelectedKeys([]);
-    setKeyword("");
-  };
-  const applyRelation = (value: string) => {
-    const name = value.trim();
-    if (name === ALIAS_RELATION) {
-      message.warning(t("aidpKnowledge.graphUseMappingTab"));
-      return;
-    }
-    setRelation(name || undefined);
-    setRelationInput(name);
-    resetFilter();
-  };
 
   const [form] = Form.useForm<TripleFormValues>();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -160,15 +133,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     group: activeTab,
     page,
     page_size: pageSize,
-    relation: activeTab === "ordinary" ? relation : undefined,
-    standard_name:
-      activeTab === "mappings" && lookupBy === "term" && lookup
-        ? lookup
-        : undefined,
-    entity_name:
-      activeTab === "mappings" && lookupBy === "entity" && lookup
-        ? lookup
-        : undefined,
   });
   const total =
     triplesQuery.data?.total_edge_count ?? triplesQuery.data?.total_count;
@@ -177,7 +141,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     total == null ? triplesQuery.data?.has_more : offset + pageSize < total;
   const changePage = (next: number, size: number) => {
     setSelectedKeys([]);
-    setKeyword("");
     setPage(next);
     setPageSize(size);
   };
@@ -403,19 +366,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     }
   };
 
-  const matchesKeyword = useCallback(
-    (...values: Array<string | null | undefined>) => {
-      const query = keyword.trim().toLowerCase();
-      if (!query) return true;
-      return values.some((value) =>
-        String(value || "")
-          .toLowerCase()
-          .includes(query)
-      );
-    },
-    [keyword]
-  );
-
   const {
     terminology,
     ordinary: ordinaryColumns,
@@ -423,32 +373,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     renderRelation,
   } = useTripleColumns(terminologyRows, ordinaryRows, mappingRows);
 
-  const filteredTerminologyRows = useMemo(
-    () =>
-      terminologyRows.filter((record) =>
-        matchesKeyword(
-          record.source?.term,
-          record.source?.term_code,
-          relations.full(record.relation || ""),
-          record.target?.term,
-          record.target?.term_code,
-          record.group_id
-        )
-      ),
-    [matchesKeyword, terminologyRows, relations]
-  );
-  const filteredOrdinaryRows = useMemo(
-    () =>
-      ordinaryRows.filter((record) =>
-        matchesKeyword(
-          record.source,
-          relations.full(record.relation || ""),
-          record.target,
-          ...(record.chunk_ids ?? [])
-        )
-      ),
-    [matchesKeyword, ordinaryRows, relations]
-  );
   const deleteButton = (key: string, onDelete: () => void) => (
     <Tooltip title={t("common.delete")}>
       <Button
@@ -472,7 +396,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
       fixed: "right",
       render: (_, row, index) => {
         if (!deletableTerm(row)) return t("aidpKnowledge.graphReadonlyTag");
-        const key = filteredTerminologyRows[index].key;
+        const key = terminologyRows[index].key;
         return deleteButton(key, () => void handleDeleteTerminology(row, key));
       },
     },
@@ -531,12 +455,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
           relation,
           target: { term: targetTerm },
         };
-        if (values.sourceTermCode?.trim()) {
-          terminology.source.term_code = values.sourceTermCode.trim();
-        }
-        if (values.targetTermCode?.trim()) {
-          terminology.target.term_code = values.targetTermCode.trim();
-        }
         if (values.groupId?.trim()) {
           terminology.group_id = values.groupId.trim();
         }
@@ -786,152 +704,57 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     }
   };
 
-  const PageSearchIcon =
-    activeTab === "ordinary" ? FilterOutlined : SearchOutlined;
-  const pageSearchLabel = t(
-    activeTab === "ordinary"
-      ? "aidpKnowledge.graphOrdinaryPageSearch"
-      : "aidpKnowledge.graphTermPageSearch"
-  );
-  const lookupLabel = t(
-    lookupBy === "term"
-      ? "aidpKnowledge.graphStandardLookup"
-      : "aidpKnowledge.graphEntityLookup"
-  );
   const toolbar = (
     <>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {activeTab === "ordinary" && (
-            <Input.Search
-              aria-label={t("aidpKnowledge.graphRelationQuery")}
-              placeholder={t("aidpKnowledge.graphRelationQuery")}
-              style={{ width: 260, maxWidth: "100%" }}
-              value={relationInput}
-              allowClear
-              onChange={(event) => {
-                setRelationInput(event.target.value);
-                if (!event.target.value && relation) applyRelation("");
-              }}
-              onSearch={applyRelation}
-            />
-          )}
-          {activeTab === "mappings" ? (
-            <Space.Compact style={{ width: 430, maxWidth: "100%" }}>
-              <Select
-                aria-label={t("aidpKnowledge.graphLookupField")}
-                value={lookupBy}
-                style={{ width: "42%" }}
-                onChange={(value) => {
-                  setLookupBy(value);
-                  setLookup("");
-                  setLookupText("");
-                  resetFilter();
-                }}
-                options={[
-                  {
-                    value: "term",
-                    label: t("aidpKnowledge.graphMappingStandard"),
-                  },
-                  {
-                    value: "entity",
-                    label: t("aidpKnowledge.graphMappingEntity"),
-                  },
-                ]}
-              />
-              <Input.Search
-                aria-label={lookupLabel}
-                allowClear
-                style={{ width: "58%" }}
-                value={lookupText}
-                placeholder={lookupLabel}
-                onChange={(event) => {
-                  setLookupText(event.target.value);
-                  if (!event.target.value && lookup) {
-                    setLookup("");
-                    resetFilter();
-                  }
-                }}
-                onSearch={(value) => {
-                  setLookup(value.trim());
-                  setLookupText(value.trim());
-                  resetFilter();
-                }}
-              />
-            </Space.Compact>
-          ) : (
-            <Input
-              allowClear
-              prefix={<PageSearchIcon className="text-gray-400" />}
-              aria-label={pageSearchLabel}
-              value={keyword}
-              onChange={(event) => {
-                setKeyword(event.target.value);
-                setSelectedKeys([]);
-              }}
-              placeholder={pageSearchLabel}
-              style={{ width: 300, maxWidth: "100%" }}
-            />
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Tooltip title={t("aidpKnowledge.refresh")}>
+      <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
+        <Tooltip title={t("aidpKnowledge.refresh")}>
+          <Button
+            aria-label={t("aidpKnowledge.refresh")}
+            icon={<ReloadOutlined spin={triplesQuery.isFetching} />}
+            onClick={() => {
+              setSelectedKeys([]);
+              void refresh();
+            }}
+          />
+        </Tooltip>
+        {canEdit && activeTab !== "ordinary" && (
+          <>
             <Button
-              aria-label={t("aidpKnowledge.refresh")}
-              icon={<ReloadOutlined spin={triplesQuery.isFetching} />}
+              aria-label={t("aidpKnowledge.graphBulkDelete")}
+              disabled={writePending || selectedKeys.length === 0}
+              loading={bulkSubmitting}
+              onClick={() => void handleBulkDelete()}
+            >
+              {t("common.delete")}
+            </Button>
+            <Button
+              icon={<UploadOutlined />}
+              disabled={writePending}
               onClick={() => {
-                setSelectedKeys([]);
-                void refresh();
+                setImportParsed(null);
+                setImportFileName("");
+                setImportOpen(true);
               }}
-            />
-          </Tooltip>
-          {canEdit && activeTab !== "ordinary" && (
-            <>
-              <Button
-                aria-label={t("aidpKnowledge.graphBulkDelete")}
-                disabled={writePending || selectedKeys.length === 0}
-                loading={bulkSubmitting}
-                onClick={() => void handleBulkDelete()}
-              >
-                {t("common.delete")}
-              </Button>
-              <Button
-                icon={<PlusOutlined />}
-                disabled={writePending}
-                onClick={() => {
-                  setAddType(
-                    activeTab === "terminology" ? "terminology" : "alias"
-                  );
-                  form.resetFields();
-                  setAddOpen(true);
-                }}
-              >
-                {t("aidpKnowledge.graphManualAdd")}
-              </Button>
-              <Button
-                type="primary"
-                icon={<UploadOutlined />}
-                disabled={writePending}
-                onClick={() => {
-                  setImportParsed(null);
-                  setImportFileName("");
-                  setImportOpen(true);
-                }}
-              >
-                {t("aidpKnowledge.graphUploadJson")}
-              </Button>
-            </>
-          )}
-        </div>
+            >
+              {t("aidpKnowledge.graphUploadJson")}
+            </Button>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              disabled={writePending}
+              onClick={() => {
+                setAddType(
+                  activeTab === "terminology" ? "terminology" : "alias"
+                );
+                form.resetFields();
+                setAddOpen(true);
+              }}
+            >
+              {t("aidpKnowledge.graphAdd")}
+            </Button>
+          </>
+        )}
       </div>
-      {activeTab === "ordinary" && relation && (
-        <Alert
-          className="mb-3"
-          showIcon
-          type="info"
-          title={t("aidpKnowledge.graphRelationScope", { relation })}
-        />
-      )}
       {!canEdit && (
         <Alert
           className="mb-3"
@@ -947,13 +770,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
   );
 
   const emptyText = loadError ? null : (
-    <Empty
-      description={t(
-        keyword.trim()
-          ? "aidpKnowledge.graphPageNoMatch"
-          : "aidpKnowledge.graphTriplesEmpty"
-      )}
-    />
+    <Empty description={t("aidpKnowledge.graphTriplesEmpty")} />
   );
 
   return (
@@ -963,9 +780,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         activeKey={activeTab}
         onChange={(key) => {
           setActiveTab(key as TripleTab);
-          setRelationInput(relation ?? "");
-          setLookupText(lookup);
-          resetFilter();
+          changePage(1, pageSize);
         }}
         items={[
           {
@@ -977,7 +792,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
                 <Table<AidpGraphOrdinaryTripleRecord>
                   rowKey="key"
                   columns={ordinaryColumns}
-                  dataSource={filteredOrdinaryRows}
+                  dataSource={ordinaryRows}
                   loading={triplesQuery.isFetching}
                   pagination={false}
                   size="middle"
@@ -996,7 +811,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
                 <Table<AidpGraphTerminologyRecord>
                   rowKey="key"
                   columns={terminologyColumns}
-                  dataSource={filteredTerminologyRows}
+                  dataSource={terminologyRows}
                   loading={triplesQuery.isFetching}
                   rowSelection={{
                     getCheckboxProps: (record) => ({
@@ -1045,16 +860,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
       />
 
       <div className="flex flex-wrap items-center justify-end gap-3">
-        {keyword.trim() && (
-          <span>
-            {t("aidpKnowledge.graphPageMatches", {
-              count:
-                activeTab === "ordinary"
-                  ? filteredOrdinaryRows.length
-                  : filteredTerminologyRows.length,
-            })}
-          </span>
-        )}
         {total != null && (
           <span>
             {t(
@@ -1172,12 +977,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
                 <Input maxLength={200} />
               </Form.Item>
               <Form.Item
-                name="sourceTermCode"
-                label={t("aidpKnowledge.graphTripleSourceCode")}
-              >
-                <Input maxLength={200} />
-              </Form.Item>
-              <Form.Item
                 name="relation"
                 label={t("aidpKnowledge.graphTripleRelationLabel")}
                 rules={[
@@ -1214,12 +1013,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
                     },
                   }),
                 ]}
-              >
-                <Input maxLength={200} />
-              </Form.Item>
-              <Form.Item
-                name="targetTermCode"
-                label={t("aidpKnowledge.graphTripleTargetCode")}
               >
                 <Input maxLength={200} />
               </Form.Item>

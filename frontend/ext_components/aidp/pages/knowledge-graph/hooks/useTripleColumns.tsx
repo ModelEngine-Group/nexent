@@ -16,19 +16,11 @@ const DASH = "—";
 
 function NameCell({
   name,
-  code,
   badge,
 }: {
   name: string | null;
-  code?: string | null;
   badge?: { label: string; color: string };
 }) {
-  const { t } = useTranslation();
-  const label = (
-    <span className="truncate" title={code ? undefined : name || undefined}>
-      {name || DASH}
-    </span>
-  );
   return (
     <div className="flex min-w-0 items-center gap-1.5">
       {badge && (
@@ -36,25 +28,13 @@ function NameCell({
           {badge.label}
         </Tag>
       )}
-      {code ? (
-        <Tooltip
-          title={
-            <>
-              {name && <div>{name}</div>}
-              {t("aidpKnowledge.graphTermCode", { code })}
-            </>
-          }
-        >
-          {label}
-        </Tooltip>
-      ) : (
-        label
-      )}
+      <span className="truncate" title={name || undefined}>
+        {name || DASH}
+      </span>
     </div>
   );
 }
 
-/** Keep optional columns stable while filtering the current page. */
 export function useTripleColumns(
   terminologyRows: AidpGraphTerminologyRecord[],
   ordinaryRows: AidpGraphOrdinaryTripleRecord[],
@@ -83,10 +63,9 @@ export function useTripleColumns(
     title,
     key: side,
     width: 240,
-    render: (_: unknown, record: AidpGraphTerminologyRecord) => {
-      const term = record[side];
-      return <NameCell name={term.term} code={term.term_code} />;
-    },
+    render: (_: unknown, record: AidpGraphTerminologyRecord) => (
+      <NameCell name={record[side].term} />
+    ),
   });
   const terminology: ColumnsType<AidpGraphTerminologyRecord> = [
     termColumn("source", t("aidpKnowledge.graphTripleSourceTerm")),
@@ -172,9 +151,7 @@ export function useTripleColumns(
       title: standardLabel,
       key: "standard",
       width: 240,
-      render: (_, row) => (
-        <NameCell name={row.standard} code={row.standard_code} />
-      ),
+      render: (_, row) => <NameCell name={row.standard} />,
     },
     {
       title: aliasLabel,
