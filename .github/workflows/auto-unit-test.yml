@@ -31,7 +31,7 @@ on:
         required: false
         default: ''
   pull_request:
-    branches: [develop, 'release/**', 'hotfix/**']
+    branches: [develop, 'release/**', 'hotfix/**', 'ci/ut-scope-base-4640']
   push:
     branches: [develop, 'release/**', 'hotfix/**']
 
