@@ -392,7 +392,7 @@ def test_native_http_cas_sid_revocation_remains_effective(runtime):
 
 def test_native_account_bootstrap_and_cas_provisioning(runtime):
     client, auth, helpers, models = runtime
-    from management.cli.account import bootstrap_super_admin
+    from deploy.common.bootstrap.account import bootstrap_super_admin
     from contracts.errors.exceptions import AccountConflictError
     from management.db.identity.account import get_account_by_email
     from management.utils.account_passwords import verify_password

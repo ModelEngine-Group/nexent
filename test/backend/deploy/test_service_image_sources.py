@@ -69,6 +69,8 @@ def test_independent_target_installs_deployment_plugins_without_peer_sources(ser
     assert any(parts[1:] == ["backend/tools/langchain", "/opt/backend/tools/langchain"]
                for parts in copies)
     assert any(parts[1] == "backend/" + service for parts in copies)
+    bootstrap = ["deploy/common/bootstrap", "/opt/deploy/common/bootstrap"]
+    assert any(parts[1:] == bootstrap for parts in copies) == (service == "management")
     assert all(parts[1] not in {"backend", "backend/" + peer} for parts in copies)
     assert (ROOT / "backend/tools/langchain").is_dir()
 

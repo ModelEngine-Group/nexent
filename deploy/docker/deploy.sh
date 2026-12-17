@@ -1628,7 +1628,7 @@ select_terminal_tool() {
 }
 
 check_super_admin_user_exists() {
-  deployment_run_logged docker exec nexent-management python -m management.cli.account bootstrap-su --check >/dev/null
+  deployment_run_logged docker exec nexent-management python -m deploy.common.bootstrap.account bootstrap-su --check >/dev/null
 }
 
 prompt_super_admin_password() {

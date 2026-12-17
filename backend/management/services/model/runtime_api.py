@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Send model chat requests from Management to the AgentOS model service."""
+"""Submit chat and embedding requests to Runtime through the signed AgentOS API."""
 
 import asyncio
 import math
@@ -14,7 +14,7 @@ from contracts.agentos import (
 )
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceUnavailableError
-from management.clients.agentos import AgentOSClient
+from infrastructure.agentos_client import AgentOSClient
 from management.services.model.text import remove_think_blocks
 from nexent.core.concurrency.cancellation import RunTerminated
 

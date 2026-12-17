@@ -59,7 +59,7 @@ async def test_legacy_resume_has_a_signed_lifecycle_route_without_startup(mocker
     from contracts.agentos import AgentLegacyResume, AgentOperation
     from contracts.constants import environment
     from contracts.errors.exceptions import ForbiddenError
-    from management.clients.agentos import AgentOSClient
+    from infrastructure.agentos_client import AgentOSClient
     from runtime.agentos import legacy_resume
     from runtime.agentos.middleware import AgentOSMiddleware
 
@@ -98,7 +98,7 @@ async def test_signed_inspect_supports_owned_terminal_message_reference(mocker):
     from contracts.agentos import AgentMessageRunLookup, AgentOperation
     from contracts.constants import environment
     from contracts.errors.exceptions import RuntimeUpstreamError
-    from management.clients.agentos import AgentOSClient
+    from infrastructure.agentos_client import AgentOSClient
     from runtime.agentos.middleware import AgentOSMiddleware
 
     def read(conversation_id, assistant_message_id, user_id, tenant_id):
@@ -144,7 +144,7 @@ async def test_scheduler_reads_recovery_cutoff_through_the_signed_route(mocker):
     from contracts.constants import environment
     from contracts.errors.exceptions import RuntimeUpstreamError
     from infrastructure.agentos_identity import sign_call
-    from management.clients.agentos import AgentOSClient
+    from infrastructure.agentos_client import AgentOSClient
     from runtime.agentos.middleware import AgentOSMiddleware
 
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-recovery-status-key")
@@ -182,7 +182,7 @@ async def test_standard_stop_dispatches_signed_debug_id_without_conversation_sco
     from contracts.agentos import AgentOperation
     from contracts.constants import environment
     from infrastructure.agentos_identity import sign_call
-    from management.clients.agentos import AgentOSClient
+    from infrastructure.agentos_client import AgentOSClient
     from runtime.agentos import debug
     from runtime.agentos.middleware import AgentOSMiddleware
 

@@ -55,7 +55,7 @@ async def _store_agent_memory(payload: Dict[str, Any], agent_id: int) -> Dict[st
     from web.client import create_httpx_client
     from contracts.agentos import AgentMemoryStore
     from contracts.constants import environment
-    from management.clients.agentos import AgentOSClient
+    from infrastructure.agentos_client import AgentOSClient
 
     conversation = payload.get("conversation_id")
     request = AgentMemoryStore(

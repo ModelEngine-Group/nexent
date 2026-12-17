@@ -31,7 +31,7 @@ from infrastructure import (
 )
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from agentos import identity as agentos_identity
-from management.clients.agentos import AgentOSClient
+from infrastructure.agentos_client import AgentOSClient
 from runtime.agentos import prepared_evaluation
 from runtime.agentos.evaluation import create_evaluation_router
 from runtime.agentos.middleware import AgentOSMiddleware

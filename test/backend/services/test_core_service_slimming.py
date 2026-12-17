@@ -85,7 +85,7 @@ def test_ac002_preview_key_matches_existing_contract(monkeypatch):
 def naming(monkeypatch):
     dependency(monkeypatch, "contracts.constants.environment", LANGUAGE={"ZH": "zh", "EN": "en"})
     dependency(monkeypatch, "management.db.agent.repository", query_all_agent_info_by_tenant_id=lambda tenant: [])
-    dependency(monkeypatch, "management.clients.model", invoke_chat_prompt=lambda **kw: "fresh")
+    dependency(monkeypatch, "management.services.model.runtime_api", invoke_chat_prompt=lambda **kw: "fresh")
     dependency(
         monkeypatch, "management.services.agent.prompt",
         load_default_generation_prompt=lambda language: {},

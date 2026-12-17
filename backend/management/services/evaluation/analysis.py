@@ -13,7 +13,7 @@ from management.db.evaluation.evaluator import get_evaluator
 from management.services.evaluation.common import (
     logger,
 )
-from management.clients.model import invoke_chat_prompt_in_worker
+from management.services.model.runtime_api import invoke_chat_prompt_in_worker
 from nexent.core.agents.prompt.auxiliary import AuxiliaryPrompt
 from nexent.core.agents.prompt.evaluation import (
     compose_analysis_report,

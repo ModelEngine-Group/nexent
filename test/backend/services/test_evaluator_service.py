@@ -78,7 +78,7 @@ def _install_stubs():
         format_agent_profile_context=MagicMock(name="format_agent_profile_context"),
     )
     _mk_mod(
-        "management.clients.model", invoke_chat_prompt=AsyncMock(name="invoke_chat_prompt")
+        "management.services.model.runtime_api", invoke_chat_prompt=AsyncMock(name="invoke_chat_prompt")
     )
     _mk_mod(
         "management.services.agent.prompt", get_prompt_template=MagicMock(name="get_prompt_template")
@@ -125,7 +125,7 @@ def bundle():
     sys.modules["management.services.evaluation.runs"].validate_code_evaluator = code_val
     sys.modules["management.services.agent.profile"].fetch_agent_profile = profile
     sys.modules["management.services.agent.profile"].format_agent_profile_context = fmt_profile
-    sys.modules["management.clients.model"].invoke_chat_prompt = llm
+    sys.modules["management.services.model.runtime_api"].invoke_chat_prompt = llm
     sys.modules["management.services.agent.prompt"].get_prompt_template = tmpl
 
     if MODULE_UNDER_TEST in sys.modules:

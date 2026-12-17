@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from contracts.errors.exceptions import ModelProviderError, RuntimeServiceUnavailableError
-from management.clients import model as client
+from management.services.model import runtime_api as client
 from management.services.model import commands
 
 USER = "operator"
@@ -176,3 +176,23 @@ async def test_management_catalog_reads_only_authorized_metadata(mocker, variant
     assert page.next_cursor == "next" and "secret" not in page.model_dump_json()
     with pytest.raises(ScopeDenied):
         await metadata.list_models(ModelListQuery(model_type="rerank"), USER, TENANT)
+
+
+def test_management_model_consumers_do_not_load_provider_adapters():
+    import ast
+    from pathlib import Path
+
+    services = Path(__file__).resolve().parents[3] / "backend/management/services"
+    forbidden = (
+        "management.services.model.adapter", "management.services.model.invocation",
+        "infrastructure.model_adapter", "runtime.model",
+    )
+    for domain in ("evaluation", "conversation", "knowledge_base/summary", "model/runtime_api.py"):
+        root = services / domain
+        for source in [root] if root.is_file() else root.rglob("*.py"):
+            for node in ast.walk(ast.parse(source.read_bytes())):
+                if isinstance(node, (ast.ImportFrom, ast.Import)):
+                    module = getattr(node, "module", None)
+                    for alias in node.names:
+                        name = f"{module}.{alias.name}" if module else alias.name
+                        assert not name.removeprefix("backend.").startswith(forbidden), (source, name)

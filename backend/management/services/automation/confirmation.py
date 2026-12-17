@@ -10,7 +10,7 @@ from infrastructure.automation_chat_confirmation import (
     ChatConfirmation as ChatConfirmation, confirm_from_chat as confirm_chat_reply,
     route_chat_confirmation as resolve_chat_reply,
 )
-from management.clients.model import invoke_chat_prompt
+from management.services.model.runtime_api import invoke_chat_prompt
 from management.db.automation import repository
 from management.db.conversation.prepared_turn import previous_automation_invitation
 from management.services.automation.intent.service import resolve_automation_model_id

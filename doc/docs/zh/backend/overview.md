@@ -25,10 +25,8 @@ backend/
 │   └── utils/
 ├── management/
 │   ├── api/
-│   ├── cli/
-│   ├── clients/
 │   ├── db/
-│   ├── maintenance/
+│   ├── maintenance/        # offline_recovery.py
 │   └── services/
 │       ├── agent/nl2agent/
 │       ├── evaluation/
@@ -44,6 +42,10 @@ backend/
 └── tools/
     ├── langchain/
     └── mcp/
+
+deploy/common/bootstrap/
+├── account.py
+└── import_env_system_config.py
 
 infrastructure/
 ├── file_processing/assets/

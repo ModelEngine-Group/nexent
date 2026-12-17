@@ -329,7 +329,7 @@ def test_banned_account_excluded_with_original_active_association_and_su_preflig
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
-    from management.cli.account import bootstrap_super_admin
+    from deploy.common.bootstrap.account import bootstrap_super_admin
     from infrastructure.rdb.client import db_client
 
     old, new = historical_user(), historical_user()

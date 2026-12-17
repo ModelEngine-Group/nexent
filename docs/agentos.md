@@ -109,7 +109,7 @@ Runtime 为待保存的 AgentOS 会话保留从起始标记开始的完整日志
 from web.client import create_httpx_client
 from contracts.agentos import AgentResume, AgentStop
 from contracts.constants.environment import RUNTIME_SERVICE_URL
-from management.clients.agentos import AgentOSClient
+from infrastructure.agentos_client import AgentOSClient
 
 client = AgentOSClient(RUNTIME_SERVICE_URL, create_httpx_client)
 # prepared is a Management-authorized PreparedAgentRun.

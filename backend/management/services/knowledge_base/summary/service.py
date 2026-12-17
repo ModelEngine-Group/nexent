@@ -12,7 +12,7 @@ from contracts.agentos_knowledge import (
     KnowledgeSearchAuthorization,
 )
 from contracts.constants import environment
-from management.clients.model import worker_model_cancellation
+from management.services.model.runtime_api import worker_model_cancellation
 from management.services.knowledge_base.search_authorization import (
     KnowledgeSearchAuthorizationPolicy,
 )

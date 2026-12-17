@@ -51,7 +51,7 @@ from infrastructure.redis.workbench_debug_grant import (
     close_workbench_debug_grant,
     open_workbench_debug_grant,
 )
-from management.clients.agentos import AgentOSClient
+from infrastructure.agentos_client import AgentOSClient
 from management.services.agent.agentos_events import (
     active_run_error_response,
     debug_preparation_events,

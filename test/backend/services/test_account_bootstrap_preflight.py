@@ -6,13 +6,13 @@ from unittest.mock import MagicMock
 
 import pytest
 from contracts.errors.exceptions import AccountConflictError
-from management.cli.account import bootstrap_super_admin
+from deploy.common.bootstrap.account import bootstrap_super_admin
 
 
 @pytest.fixture(autouse=True)
 def configuration_loader(mocker):
     return mocker.patch(
-        "management.cli.account.load_system_configuration"
+        "deploy.common.bootstrap.account.load_system_configuration"
     )
 
 

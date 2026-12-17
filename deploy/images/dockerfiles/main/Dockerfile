@@ -185,6 +185,7 @@ COPY deploy/sql/migrations /opt/nexent/sql/migrations
 COPY deploy/sql/migrations/v2.9.0_merged_migrations.sql /opt/deploy/sql/migrations/v2.9.0_merged_migrations.sql
 
 COPY backend/__init__.py /opt/backend/
+COPY deploy/common/bootstrap /opt/deploy/common/bootstrap
 COPY backend/management /opt/backend/management
 COPY --from=litellm-models /models_dev_catalog.json /opt/backend/management/services/model/configs/models_dev_catalog.json
 COPY backend/contracts /opt/backend/contracts

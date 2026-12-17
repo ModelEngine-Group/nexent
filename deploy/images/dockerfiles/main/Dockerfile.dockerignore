@@ -12,6 +12,7 @@
 !deploy/common/run-sql-migrations.sh
 !deploy/common/run-ops-sql-migrations.sh
 !deploy/common/start-backend.sh
+!deploy/common/bootstrap/**
 !deploy/images/cache_tiktoken.py
 !deploy/sql/init.sql
 !deploy/sql/ops-init.sql

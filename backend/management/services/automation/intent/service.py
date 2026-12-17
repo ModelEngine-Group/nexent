@@ -11,7 +11,7 @@ from infrastructure.automation_intent import (
     LLMAutomationIntentStrategy as SharedLLMStrategy,
     RuleBasedAutomationIntentStrategy as RuleBasedAutomationIntentStrategy,
 )
-from management.clients.model import invoke_chat_prompt
+from management.services.model.runtime_api import invoke_chat_prompt
 from management.db.model.repository import get_model_by_model_id
 
 logger = logging.getLogger("agent_automation.intent_analyzer")

@@ -329,6 +329,7 @@ MIGRATED_MODULES = {
     'model/providers/tokenpony_provider.py',
     'model/registry.py',
     'model/adapter.py',
+    'model/runtime_api.py',
     'model/capacity.py',
     'model/catalog.py',
     'model/commands.py',

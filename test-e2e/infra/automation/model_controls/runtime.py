@@ -25,7 +25,7 @@ from management.services.agent.nl2agent import callback as nl2agent_callback
 from runtime.agentos import nl2agent_draft_tools
 from contracts.constants import environment
 from management.api.skill import creation as skill_app_creation
-from management.clients.agentos import AgentOSClient
+from infrastructure.agentos_client import AgentOSClient
 from management.services.agent.runtime import client as runtime_client
 from runtime.agentos import ephemeral
 from runtime.agentos.middleware import AgentOSMiddleware

@@ -24,7 +24,7 @@ from management.db.evaluation.evaluator import get_evaluator
 from infrastructure.evaluation_scoring import EMPTY_ANSWER_REASON as _EMPTY_ANSWER_REASON
 from management.services.evaluation.common import logger
 from management.services.evaluation.dispatch import EvaluationSubmissionError
-from management.clients.model import invoke_chat_prompt_in_worker
+from management.services.model.runtime_api import invoke_chat_prompt_in_worker
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 
 # Reason recorded for every evaluator when the agent produced no final answer.

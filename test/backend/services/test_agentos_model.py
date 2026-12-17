@@ -169,7 +169,7 @@ async def test_memory_query_embedding_checks_binding_and_dimension(mocker, outco
 
     model = SimpleNamespace(model_id=11 if outcome != "missing" else None, revision="rev", dimension=2)
     invoke = mocker.patch(
-        "management.clients.model.embed_query", new_callable=AsyncMock,
+        "management.services.model.runtime_api.embed_query", new_callable=AsyncMock,
         return_value=[0.1, 0.2] if outcome == "success" else [0.1],
     )
 

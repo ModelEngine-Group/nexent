@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, Mock
 
 
 def _module():
-    from backend.management.cli import import_env_system_config
+    from deploy.common.bootstrap import import_env_system_config
 
     return import_env_system_config
 

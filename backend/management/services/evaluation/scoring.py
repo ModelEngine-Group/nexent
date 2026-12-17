@@ -22,7 +22,7 @@ from infrastructure.evaluation_scoring import (
     _run_code_evaluators as _run_code_evaluators,
     _collect_llm_results as _collect_llm_results,
 )
-from management.clients.model import invoke_chat_prompt_in_worker
+from management.services.model.runtime_api import invoke_chat_prompt_in_worker
 from management.thread_management import config_thread_manager
 from nexent.core.concurrency import ManagedTaskSpec
 

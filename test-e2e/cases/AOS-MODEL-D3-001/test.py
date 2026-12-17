@@ -21,8 +21,8 @@ from contracts.agentos import ChatInvocation, ChatMessage, ChatOptions, Embeddin
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from permission.identity.middleware import GatewayIdentityMiddleware
-from management.clients.agentos import AgentOSClient
-from management.clients.model import embed_query_in_worker, invoke_chat_prompt, invoke_chat_prompt_in_worker
+from infrastructure.agentos_client import AgentOSClient
+from management.services.model.runtime_api import embed_query_in_worker, invoke_chat_prompt, invoke_chat_prompt_in_worker
 from management.services.memory.extraction import AgentOSMemoryExtractionModel
 from management.services.memory.embedding import embed_memory_text
 from nexent.memory.embedding_model import EmbeddingModelInfo

@@ -17,7 +17,7 @@ from contracts.errors.exceptions import (
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
 )
-from management.clients.agentos import AgentOSClient
+from infrastructure.agentos_client import AgentOSClient
 
 logger = logging.getLogger("prompt_service")
 
