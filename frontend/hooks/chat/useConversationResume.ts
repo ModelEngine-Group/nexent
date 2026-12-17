@@ -3,6 +3,7 @@
 "use client";
 
 import { getRuntimePlanStore } from "@/lib/planStore";
+import { isPlanningEnabled } from "@/lib/planning";
 import { useEffect, useRef, type RefObject } from "react";
 import type { AssistantRuntime, ChatModelRunResult } from "@assistant-ui/react";
 import type { ConversationDetailReader } from "@/types/conversation";
@@ -257,7 +258,10 @@ export function useConversationResume({
                 runtime,
                 runtime.threads.getState().mainThreadId
               ),
-              enablePlan: chatMode === "planning",
+              enablePlan: isPlanningEnabled(
+                chatMode === "planning",
+                conversation.workbench_config ? "workbench" : undefined
+              ),
               resume: true,
               resumeMessageId: conversation.streaming_message.message_id,
             },

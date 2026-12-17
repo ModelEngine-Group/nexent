@@ -197,3 +197,16 @@ export function formatPlanFollowup(
     translate("chat.planReview.followup.remaining"),
   ].join("\n\n");
 }
+
+export function isPlanningEnabled(
+  requested: boolean | undefined,
+  entrypoint?: string,
+  runtimeMode?: string
+): boolean {
+  return (
+    requested === true &&
+    entrypoint !== "workbench" &&
+    runtimeMode !== "nl2agent" &&
+    runtimeMode !== "nl2skill"
+  );
+}

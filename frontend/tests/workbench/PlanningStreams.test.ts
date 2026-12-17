@@ -262,3 +262,40 @@ it("a late accepted response cannot reclaim a newer accepted stream", async () =
   await old;
   expect(store.data?.title).toBe("Newer accepted");
 });
+
+it.each([
+  {
+    workbenchConfig: {
+      schema_version: 4,
+      mode: "generic_chat",
+      agent_mounts: [],
+      skill_mounts: [],
+    },
+  },
+  {
+    workbenchConfig: {
+      schema_version: 4,
+      mode: "generic_chat",
+      agent_mounts: [],
+      skill_mounts: [],
+    },
+    resume: true,
+    resumeMessageId: 9,
+  },
+  { runtimeMode: "nl2agent" },
+  { runtimeMode: "nl2skill" },
+])("does not inherit plan permission for entry %j", async (entry) => {
+  service.runAgent.mockResolvedValue(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.close();
+      },
+    }).getReader()
+  );
+  const input = options(createPlanStore());
+  await consume({
+    ...input,
+    runConfig: { custom: { ...input.runConfig?.custom, ...entry } },
+  });
+  expect(service.runAgent.mock.calls[0][0].enable_plan).toBe(false);
+});

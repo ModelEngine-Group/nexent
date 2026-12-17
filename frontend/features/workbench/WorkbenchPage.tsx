@@ -1108,7 +1108,7 @@ const HomeContent: FC = () => {
       },
       onKnowledgeScopeResolved: handleKnowledgeScopeResolved,
       onGenerationStopped: handleGenerationStopped,
-      enablePlan: chatMode === "planning",
+      enablePlan: false,
       planStore: getRuntimePlanStore(
         runtime,
         activeThreadId ?? runtime.threads.getState().mainThreadId

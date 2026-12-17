@@ -4,7 +4,7 @@
 
 import { createPlanStore } from "@/lib/planStore";
 import type { PlanData } from "@/types/planning";
-import { parseReviewPlan } from "@/lib/planning";
+import { isPlanningEnabled, parseReviewPlan } from "@/lib/planning";
 import type { ReviewPlan } from "@/types/planning";
 
 import type { SkillDraftMetadata } from "@/lib/skillDraftMetadata";
@@ -1952,7 +1952,12 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         requestBody.agent_id = numericAgentId;
       }
     }
-    requestBody.enable_plan = custom?.enablePlan === true;
+    const enablePlan = isPlanningEnabled(
+      custom?.enablePlan,
+      custom?.workbenchConfig ? "workbench" : undefined,
+      custom?.runtimeMode
+    );
+    requestBody.enable_plan = enablePlan;
     if (!isResume && !isEphemeralRuntime && custom?.knowledgeScope) {
       requestBody.knowledge_scope = custom.knowledgeScope;
     }
@@ -2184,7 +2189,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           is_debug: isAgentDebug,
           is_resume: isResume,
           resume_message_id: isResume ? custom?.resumeMessageId : undefined,
-          enable_plan: custom?.enablePlan === true,
+          enable_plan: enablePlan,
           knowledge_scope: requestBody.knowledge_scope as
             | import("@/types/knowledgeScope").ConversationKnowledgeScope
             | undefined,

@@ -1024,6 +1024,15 @@ it("binds workbench stream and history to the scoped panel store", async () => {
   const first = getRuntimePlanStore(runtime, "a");
   await waitFor(() => expect(runConfig().planStore).toBe(first));
   expect(restoreHistoricalPlan).toHaveBeenCalledWith("101", first, "a");
+  expect(runConfig().enablePlan).toBe(false);
+  const { setHistoricalChatModeListener } =
+    await import("@/app/newchat/adapter/conversation-thread-list-adapter");
+  await act(async () =>
+    vi
+      .mocked(setHistoricalChatModeListener)
+      .mock.calls.at(-1)?.[0]?.("planning")
+  );
+  expect(runConfig().enablePlan).toBe(false);
   first.set({
     title: "First",
     steps: [{ id: "same", title: "A", status: "pending" }],

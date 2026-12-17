@@ -1,0 +1,45 @@
+schema_version: '1.0'
+change:
+  change_id: PLAN-ENTRY-SCOPE-20261217
+  change_type: requirement
+  requirement_id: AP-ENTRY-SCOPE-01
+  title: Disable frontend planning for Workbench and creator entrypoints
+  description: Explicitly serialize false for Workbench and creator runs, continuation
+    and resume without inheriting legacy planning mode; preserve ordinary Agent planning
+    and prompt-led confirmation.
+  affected_features:
+    existing:
+    - F-059
+    - V5-PW-CHAT-03
+    modified:
+    - F-059
+    added: []
+    retired: []
+  affected_cases:
+    existing:
+    - AGT-025
+    - PW-CHAT-03
+    modified: []
+    added: []
+    retired: []
+  feature_contract_changed: true
+  no_case_change_reason: Existing AGT-025 and PW-CHAT-03 preserve backend opt-in and
+    ordinary chat contracts. Strengthen deterministic frontend adapter/transport unit
+    assertions and independent live probes; original formal preparation remains blocked
+    and high-level completeness is not claimed.
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Serialize enable_plan=false for Workbench and creator entrypoints despite inherited
+      true or resume.
+    - Preserve explicit true and default false for ordinary Agent calls and retain
+      historic scoped stores.
+    test_selectors:
+    - frontend/tests/workbench/PlanningStreams.test.ts
+    - frontend/tests/workbench/ClarificationRequest.test.ts
+    - frontend/tests/workbench/WorkbenchPageLifecycle.test.tsx
+    - frontend/tests/workbench/ConversationResume.test.tsx
+    reason: Reuse existing frontend suites and strengthen entry-scope boundaries;
+      no Python product change and no duplicate formal D1.
+  notes: Frontend capability gate only. Preserve backend explicit opt-in and model/prompt-led
+    confirmation without parsing historical forms.
