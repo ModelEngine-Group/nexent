@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, StrictBool
 
 from infrastructure.agent_tool_config import build_plan_tool_configs
 from infrastructure.planning_tool_context import PLAN_RECEIPT_KEY, bind_planning_context
-from nexent.core.agents.contracts.planning import plan_form, render_plan_review_text
+from tool_collection.mcp.plan_policy import plan_form, render_plan_review_text
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.model_service.contracts import ModelError
 from nexent.core.utils.observer import ProcessType
@@ -79,7 +79,7 @@ class PlanningRun(PlanningState):
         self._events.append({"type": kind.value, "content": deepcopy(content)})
 
     def _propose_plan(self, plan):
-        from nexent.core.agents.contracts.planning import build_plan
+        from tool_collection.mcp.plan_policy import build_plan
 
         # Include inherited terminal facts in the existing confirmation byte budget.
         build_plan(
@@ -189,6 +189,55 @@ class PlanningRun(PlanningState):
             )
             configs.append(config.model_copy(update={"source": "langchain", "metadata": tool, "usage": None}))
         return configs
+
+    def classify_code_action(self, code):
+        """Classify only the current model action, never historical user decisions."""
+        from nexent.core.agents.contracts.host_actions import HostToolAction
+        from tool_collection.mcp.plan_policy import parse_plan_call, parse_plan_update_call
+
+        creation = parse_plan_call(code)
+        if creation is not None:
+            plan, review = creation
+            return HostToolAction("create_plan", {
+                "title": plan.title,
+                "steps": [
+                    {"id": step.id, "title": step.title, "description": step.description,
+                     **({"status": step.status} if step.status != "pending" else {})}
+                    for step in plan.steps
+                ],
+                "require_confirmation": review,
+            }, requires_interaction=review)
+        revision = parse_plan_update_call(code)
+        return (HostToolAction("update_plan", revision,
+                               requires_interaction=revision.get("require_confirmation", True))
+                if revision is not None else None)
+
+    def validate_host_calls(self, calls, *, text_protocol, execution_tool, native_execution_tool):
+        """Validate an exclusive current proposal before the runtime dispatches siblings."""
+        from nexent.core.agents.contracts.host_actions import HostActionError
+        from tool_collection.mcp.plan_policy import build_plan, build_plan_revision
+
+        handled = False
+        for name, arguments in calls:
+            if name == "create_plan" or (name == "update_plan" and ("title" in arguments or "steps" in arguments)):
+                if text_protocol:
+                    raise HostActionError("plan_call_invalid" if name == "create_plan" else "plan_mode_mismatch")
+                if set(arguments) - {"title", "steps", "require_confirmation"}:
+                    raise HostActionError("plan_call_invalid" if name == "create_plan" else "plan_arguments_invalid")
+                if type(arguments.get("require_confirmation", True)) is not bool:
+                    raise HostActionError("plan_confirmation_invalid")
+                builder = build_plan if name == "create_plan" else build_plan_revision
+                builder(arguments["title"], arguments["steps"])
+                handled = True
+            elif name in {execution_tool, native_execution_tool}:
+                action = self.classify_code_action(arguments["code"])
+                if action is not None:
+                    if not text_protocol or name != execution_tool:
+                        raise HostActionError("plan_mode_mismatch")
+                    handled = True
+            if handled and len(calls) != 1:
+                raise HostActionError("plan_mixed_actions")
+        return handled
 
     def close(self):
         with self._plan_lock:

@@ -554,7 +554,7 @@ def test_prepare_binds_shared_plan_tools_and_checkpoint_owner(adapter, mocker, t
     mocker.patch.object(adapter, "_bind_text_executor")
     adapter.context_items = []
     adapter.prepare()
-    assert adapter.clarification.planning
+    assert adapter.clarification.host_actions is context
     context.begin(adapter.owner_id, adapter.events.output)
     steps = [{"id": "a", "title": "Input", "description": "Check input"},
              {"id": "b", "title": "Report", "description": "Check report"}]

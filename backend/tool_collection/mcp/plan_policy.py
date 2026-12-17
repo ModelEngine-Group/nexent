@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Literal plan actions and bounded existing HITL forms."""
+"""Backend-owned plan validation, transitions and bounded HITL forms."""
 
 import ast
 import json

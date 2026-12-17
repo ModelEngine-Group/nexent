@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from nexent.core.agents.contracts.planning import build_plan
+from tool_collection.mcp.plan_policy import build_plan
 from runtime.agentos.plan_state import PlanningState
 
 

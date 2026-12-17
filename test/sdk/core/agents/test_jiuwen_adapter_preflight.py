@@ -205,7 +205,7 @@ def test_root_planning_is_supported_without_preparing_resources(info, mocker):
     adapter = JiuwenAdapter(info)
     adapter.validate()
     assert "planning" in adapter.capabilities()
-    assert adapter.clarification.planning is True
+    assert adapter.clarification.host_actions is info.local_tool_context
     resources.assert_not_called()
 
 

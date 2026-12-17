@@ -152,7 +152,7 @@ class JiuwenAdapter(AgentCoreAdapter):
         ])
         occupied = {*reserved_names, *(child.invocation_name for child in self.external_agents)}
         self.clarification = JiuwenClarification(
-            occupied, planning=getattr(config, "enable_planning", False),
+            occupied, host_actions=self.local_tool_context,
             workbench=getattr(config, "origin", None) == "SYSTEM" and config.name == "workbench_main",
         ) if (
             root_clarification_allowed(run_info) and getattr(config, "response_mode", "chat") == "chat"
@@ -522,7 +522,7 @@ class JiuwenAdapter(AgentCoreAdapter):
             # A configured class may expose a different runtime tool name.
             self.clarification = JiuwenClarification(
                 set(self.business_tools) | self.visible_tool_names, workbench=self.clarification.workbench,
-                planning=getattr(info.agent_config, "enable_planning", False),
+                host_actions=self.local_tool_context,
             )
         skill_accesses = self._enable_parallel_skill(native_tools)
         self._parallel_prompt_tools = {

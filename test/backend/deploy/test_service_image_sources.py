@@ -308,6 +308,7 @@ def test_management_image_packages_mcp_sources_without_runtime():
         assert path not in runtime
     assert "COPY backend/tool_collection/mcp /opt/backend/tool_collection/mcp" not in runtime
     assert "COPY backend/tool_collection/mcp/plan_tools.py /opt/backend/tool_collection/mcp/" in runtime
+    assert "COPY backend/tool_collection/mcp/plan_policy.py /opt/backend/tool_collection/mcp/" in runtime
     assert "backend/tool_collection/mcp/local_mcp_service.py" not in runtime
     assert "backend/tool_collection/mcp/plan_mcp_service.py" not in runtime
 

@@ -11,7 +11,7 @@ import pytest
 
 from runtime.agentos.planning import PlanningRun
 from nexent.core.agents.contracts.config import AgentConfig
-from nexent.core.agents.contracts.planning import build_plan, plan_form
+from tool_collection.mcp.plan_policy import build_plan, plan_form
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
 from nexent.core.agents.cores.jiuwen.clarification import ClarificationRequested, JiuwenClarification
 from nexent.core.agents.cores.jiuwen.model import JiuwenServiceModel
@@ -33,7 +33,7 @@ async def test_model_ends_proposal_before_native_or_text_tool_dispatch(saved_pro
     if text:
         profile["capabilities"]["tools"]["status"] = "unsupported"
     profile = type(saved_profile).model_validate(profile)
-    control = JiuwenClarification(set(), planning=True)
+    control = JiuwenClarification(set(), host_actions=PlanningRun())
     arguments = {"title": "Review", "steps": STEPS}
     response = message(f"<code>create_plan(title='Review', steps={STEPS!r})</code>") if text else message(
         "", tool_calls=[ToolCall(name="create_plan", provider_call_id="plan-1", index=0,

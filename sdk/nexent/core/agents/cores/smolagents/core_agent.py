@@ -1628,37 +1628,32 @@ Additional Args:
                 return
 
             code_action = classified_output.code
-            if self.enable_planning and 'create_plan' in self.tools:
-                from nexent.core.agents.contracts.planning import parse_plan_call, parse_plan_update_call
+            classify_host_action = getattr(
+                getattr(self, "local_tool_context", None), "classify_code_action", None
+            )
+            if callable(classify_host_action):
                 try:
-                    plan_action = parse_plan_call(code_action)
-                    update_action = parse_plan_update_call(code_action) if plan_action is None else None
+                    host_action = classify_host_action(code_action)
+                    if host_action is not None:
+                        from nexent.core.agents.contracts.host_actions import validate_host_action_code
+
+                        validate_host_action_code(code_action)
                 except (ValueError, TypeError, SyntaxError, RecursionError) as exc:
                     raise ModelOutputProtocolError(
                         ProtocolErrorReason.MALFORMED_ACTION, 'code_action',
-                        repair_hint="Use standalone create_plan or structural update_plan(title=..., steps=[...], require_confirmation=...) "
-                                    "with literal data only; do not mix it with business actions.",
+                        repair_hint="Use a standalone host tool action with literal arguments; "
+                                    "keep it separate from business actions.",
                     ) from exc
-                if plan_action is not None or update_action is not None:
-                    if plan_action is not None:
-                        plan, review = plan_action
-                        operation = "create_plan"
-                        arguments = {'title': plan.title, 'steps': [
-                            {'id': step.id, 'title': step.title, 'description': step.description,
-                             **({'status': step.status} if step.status != 'pending' else {})}
-                            for step in plan.steps], 'require_confirmation': review}
-                    else:
-                        operation, arguments = "update_plan", update_action
-                        review = arguments.get("require_confirmation", True)
+                if host_action is not None:
+                    operation, arguments = host_action.tool_name, host_action.arguments
+                    if host_action.requires_interaction and not getattr(self, "clarification_tool_name", None):
+                        raise ValueError("Host actions requiring interaction need the root interactive chat agent")
                     self._resolve_deferred_model_attempt(memory_step.model_output_message, accepted=True)
                     self._log_protocol_repair_accepted(memory_step.model_output_message)
                     getattr(self, '_protocol_repair_messages', []).clear()
                     self._consecutive_protocol_errors = 0
                     self._pending_thought_continuation = False
                     memory_step.code_action = code_action
-                    # Registration also uses the validated literal action, but does not end the run.
-                    if review and not getattr(self, "clarification_tool_name", None):
-                        raise ValueError("Plan proposals require the root interactive chat agent")
                     tool = self.tools[operation]
                     controller = getattr(self, 'verification_controller', None)
                     engine = getattr(controller, 'guardrail_engine', None)
@@ -1672,7 +1667,7 @@ Additional Args:
                     terminal = getattr(getattr(self, "local_tool_context", None), "terminal_answer", None)
                     if terminal is not None:
                         raise RuntimeFinalAnswer(terminal, source="clarification")
-                    # Local planning skips sandbox execution, but its result must
+                    # Host actions bypass sandbox execution, but their result must
                     # enter the same model-visible observation channel as other tools.
                     observation = "Last output from code snippet:\n" + str(result)
                     screened, masking_result = self._screen_execution_output(observation, code_action)

@@ -3,7 +3,7 @@
 
 import pytest
 
-from nexent.core.agents.contracts.planning import (
+from tool_collection.mcp.plan_policy import (
     build_plan, build_plan_revision, parse_plan_call, parse_plan_update_call,
 )
 

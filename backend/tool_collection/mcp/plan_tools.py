@@ -141,7 +141,7 @@ class CreatePlanTool(Tool):
         self._get_user_id = None if isinstance(get_user_id, FieldInfo) else get_user_id
 
     def forward(self, title: str, steps: list, require_confirmation: bool = True) -> dict:
-        from nexent.core.agents.contracts.planning import build_plan
+        from tool_collection.mcp.plan_policy import build_plan
 
         if type(require_confirmation) is not bool:
             raise ValueError("require_confirmation must be a boolean")
@@ -161,7 +161,7 @@ class CreatePlanTool(Tool):
         owner = getattr(self._on_plan_created, "__self__", None)
         lock = getattr(owner, "_plan_lock", None) or RLock()
         with lock:
-            from nexent.core.agents.contracts.planning import advance_plan
+            from tool_collection.mcp.plan_policy import advance_plan
 
             advance_plan(plan)
             if self._on_plan_created is not None:
@@ -283,7 +283,7 @@ class UpdatePlanTool(Tool):
         steps: Optional[list] = None,
         require_confirmation: bool = True,
     ) -> dict:
-        from nexent.core.agents.contracts.planning import advance_plan
+        from tool_collection.mcp.plan_policy import advance_plan
 
         arguments = UpdatePlanInput(
             step_id=step_id, status=status, title=title, steps=steps, require_confirmation=require_confirmation
@@ -354,7 +354,7 @@ class UpdatePlanTool(Tool):
             return {"step_id": step_id, "status": new_status, "previous_status": old_status}
 
     def _revise(self, title: str, steps: list, require_confirmation: bool) -> dict:
-        from nexent.core.agents.contracts.planning import (
+        from tool_collection.mcp.plan_policy import (
             advance_plan,
             build_plan_revision,
         )
