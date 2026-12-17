@@ -89,6 +89,7 @@ export interface AidpGraphMappingRecord extends DirectedEdge {
   source?: string;
   target?: string;
   standard_code?: string | null;
+  group_id?: string | null;
   /** False for incomplete rows that cannot safely identify a write target. */
   direction_known?: boolean;
   entity: string | null;
@@ -97,6 +98,23 @@ export interface AidpGraphMappingRecord extends DirectedEdge {
   is_confirmed: boolean | null;
   confirm_source?: string | null;
   confrim_source?: string | null;
+}
+
+export type TripleSheetGroup = "terminology" | "mappings";
+
+export type TripleSheetExport = {
+  group: TripleSheetGroup;
+  language: "zh" | "en";
+} & (
+  | { scope: "all" | "template" }
+  | { scope: "rows"; items: AidpGraphTripleItem[] }
+);
+
+export interface TripleSheetPreview {
+  items: AidpGraphTripleItem[];
+  lines: number[];
+  errors: { code: string; line?: number; first?: number; field?: string }[];
+  error_count: number;
 }
 
 export interface AidpGraphTriplePage {

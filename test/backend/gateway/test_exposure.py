@@ -165,6 +165,8 @@ def test_conversation_snapshot_target_matches_the_mounting_service():
     ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples"),
     ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples/delete"),
     ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples/query"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples/export"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples/preview"),
     ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/alias-mappings"),
     ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/alias-mappings/query"),
     ("GET", "/api/tag-libraries/documents/assignments"),

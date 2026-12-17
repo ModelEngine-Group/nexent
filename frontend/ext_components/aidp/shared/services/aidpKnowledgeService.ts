@@ -23,6 +23,9 @@ import type {
   AidpGraphAliasQueryResult,
   AidpGraphTripleQueryResult,
   AidpGraphTriplePage,
+  TripleSheetGroup,
+  TripleSheetPreview,
+  TripleSheetExport,
   AidpGraphAliasChange,
   AidpGraphTripleItem,
   AidpGraphTripleMutationResult,
@@ -345,10 +348,38 @@ class AidpKnowledgeService {
     );
   }
 
-  /**
-   * Add terminology or alias triples in one atomic batch. The JSON import is
-   * parsed by this frontend and submitted through the same operation.
-   */
+  async exportGraphTriples(
+    id: string,
+    request: TripleSheetExport
+  ): Promise<Blob> {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.aidpMgmt.kbGraphTriplesExport(id),
+      {
+        method: "POST",
+        headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      }
+    );
+    return response.blob();
+  }
+
+  async previewGraphTriples(
+    id: string,
+    group: TripleSheetGroup,
+    file: File
+  ): Promise<TripleSheetPreview> {
+    const body = new FormData();
+    body.append("file", file);
+    const headers = new Headers(getAuthHeaders());
+    headers.delete("Content-Type");
+    const response = await fetchWithErrorHandling(
+      buildUrl(API_ENDPOINTS.aidpMgmt.kbGraphTriplesPreview(id), { group }),
+      { method: "POST", headers, body }
+    );
+    return response.json();
+  }
+
+  /** Submit a single manual entry or one batch of a validated workbook. */
   async addGraphTriples(
     id: string,
     type: AidpGraphTripleType,

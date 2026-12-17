@@ -1419,8 +1419,13 @@ def test_graph_alias_lifecycle_and_pagination(mock_aidp_server):
     def post(action, payload):
         return client.post(f"{base}/{action}", headers=_GRAPH_HEADERS, json=payload)
 
-    add = {"source": {"term": alias["standard"]}, "target": {"alias": alias["entity"]}}
+    add = {"source": {"term": alias["standard"], "term_code": "007"},
+           "target": {"alias": alias["entity"]}, "group_id": "009"}
     assert post("Add", {"type": "alias", "items": [add]}).json()["success"]
+    row, = client.post(_kg_url("Edges"), headers=_GRAPH_HEADERS, json={
+        "relation_filter": {"relation": "alias_of", "entity_name": alias["entity"]},
+    }).json()["edges"]
+    assert row["tail"]["attrs"]["term_code"] == "007" and row["edge"]["attrs"]["group_id"] == "009"
     query = "AliasMappings/Query"
     assert not post(query, {"term": "  "}).json()["success"]
     assert post(query, {"entity": "City Hall", "limit_offset": -1}).status_code == 422

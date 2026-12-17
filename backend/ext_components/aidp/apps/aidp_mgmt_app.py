@@ -34,7 +34,7 @@ from fastapi import (
     Request,
     UploadFile,
 )
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from nexent.core.concurrency import run_blocking
 from pydantic import (
     BaseModel,
@@ -71,6 +71,7 @@ from ext_components.aidp.consts.aidp_exceptions import (
 )
 from ext_components.aidp.database import aidp_permission_db
 from ext_components.aidp.services import aidp_permission_service as perms
+from ext_components.aidp.services import aidp_triple_spreadsheet as spreadsheet
 from ext_components.aidp.services.aidp_access_service import (
     get_cached_aidp_channels,
     get_cached_aidp_doc_count,
@@ -433,6 +434,19 @@ class GraphTripleQueryRequest(BaseModel):
     entity_name: Optional[str] = None
     standard_name: Optional[str] = None
     is_confirmed: Optional[bool] = None
+
+
+class GraphExportRequest(BaseModel):
+    group: Literal["terminology", "mappings"]
+    scope: Literal["template", "all", "rows"]
+    language: Literal["zh", "en"] = "zh"
+    items: list[dict[str, Any]] | None = Field(None, min_length=1, max_length=spreadsheet.MAX_ROWS)
+
+    @model_validator(mode="after")
+    def validate_scope(self):
+        if (self.scope == "rows") != (self.items is not None):
+            raise ValueError("Only row exports require items")
+        return self
 
 
 class GraphAddTriplesRequest(BaseModel):
@@ -824,6 +838,44 @@ async def query_graph_triples(
     except GraphValidationError as exc:
         return JSONResponse(status_code=422, content={"detail": exc.detail})
     return JSONResponse(status_code=HTTPStatus.OK, content=result)
+
+
+@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/triples/export")
+async def export_graph_triples(request: Request, kds_id: str, body: GraphExportRequest) -> Response:
+    """Download a blank template, supplied selection or the complete provider list."""
+    user_id, tenant_id = await _auth(request)
+    perms.require_permission(kds_id, user_id, tenant_id, required="READ")
+    rows = body.items or []
+    if body.scope == "all":
+        rows = spreadsheet.iter_export_items(*_credentials(), kds_id, body.group)
+    try:
+        content = await run_blocking(
+            "aidp-triples-export", spreadsheet.build_workbook, body.group, body.language, rows,
+            lane="control-io", owner="config",
+        )
+    except GraphValidationError as exc:
+        return JSONResponse(status_code=422, content={"detail": exc.detail})
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{body.group}.xlsx"', "Cache-Control": "no-store"},
+    )
+
+
+@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/triples/preview")
+async def preview_graph_triples(
+    request: Request, kds_id: str, group: Literal["terminology", "mappings"], file: UploadFile,
+) -> JSONResponse:
+    """Validate the entire workbook before the client submits any Add batches."""
+    user_id, tenant_id = await _auth(request)
+    perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
+    if not (file.filename or "").lower().endswith(".xlsx"):
+        raise AppException(ErrorCode.COMMON_PARAMETER_INVALID, "Expected an .xlsx workbook")
+    raw = await file.read(spreadsheet.MAX_FILE_BYTES + 1)
+    result = await run_blocking(
+        "aidp-triples-preview", spreadsheet.preview_workbook, group, raw, lane="control-io", owner="config",
+    )
+    return JSONResponse(content=result, headers={"Cache-Control": "no-store"})
 
 
 @aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/triples")

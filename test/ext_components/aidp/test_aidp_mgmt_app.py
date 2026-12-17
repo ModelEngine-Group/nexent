@@ -286,6 +286,47 @@ def _isolated_imports(monkeypatch):
 class TestAidpGraphRoutes:
     """Graph routes proxy to the graph service with KB READ / EDIT checks."""
 
+    def test_excel_routes_permissions_and_round_trip(self, monkeypatch):
+        required = []
+        monkeypatch.setattr(aidp_mgmt_app.perms, "require_permission",
+                            lambda *args, **kwargs: required.append(kwargs["required"]))
+        client = _client()
+        base = "/aidp-mgmt/knowledge-bases/kb-1/graph/triples"
+        items = [{"source": {"term": "Power", "term_code": "0008"}, "target": {"alias": "UPS"}, "group_id": "02"}]
+        response = client.post(base + "/export", headers=_bearer(), json={
+            "group": "mappings", "scope": "rows", "items": items,
+        })
+        assert response.status_code == 200
+        assert response.headers["content-disposition"].endswith('.xlsx"')
+        preview = client.post(base + "/preview?group=mappings", headers=_bearer(),
+                              files={"file": ("sample.xlsx", response.content)})
+        assert preview.status_code == 200
+        assert preview.json()["items"] == items
+        assert required == ["READ", "EDIT"]
+        for body in [{"group": "ordinary", "scope": "all"}, {"group": "terminology", "scope": "rows"}]:
+            assert client.post(base + "/export", headers=_bearer(), json=body).status_code == 422
+
+    def test_excel_rejects_non_xlsx_and_checks_access_before_processing(self, monkeypatch):
+        base = "/aidp-mgmt/knowledge-bases/kb-1/graph/triples"
+        client = _client()
+        body = {"group": "terminology", "scope": "all"}
+        check = MagicMock()
+        monkeypatch.setattr(aidp_mgmt_app.perms, "require_permission", check)
+        build = MagicMock()
+        monkeypatch.setattr(aidp_mgmt_app.spreadsheet, "build_workbook", build)
+        assert client.post(base + "/export", json=body).status_code == 401
+        response = client.post(base + "/preview?group=terminology", headers=_bearer(),
+                               files={"file": ("triples.json", b"{}")})
+        assert response.status_code == 400
+        from contracts.errors.codes import ErrorCode
+        from contracts.errors.exceptions import AppException
+
+        check.side_effect = AppException(ErrorCode.COMMON_FORBIDDEN, "Denied")
+        assert client.post(base + "/export", headers=_bearer(), json=body).status_code == 403
+        assert client.post(base + "/preview?group=mappings", headers=_bearer(),
+                           files={"file": ("rows.xlsx", b"")}).status_code == 403
+        build.assert_not_called()
+
     def test_add_triples_route_requires_edit_and_delegates(self, monkeypatch):
         from ext_components.aidp.apps import aidp_mgmt_app as module
 

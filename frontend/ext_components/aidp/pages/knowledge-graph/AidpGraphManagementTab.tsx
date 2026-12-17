@@ -2,7 +2,7 @@
 
 "use client";
 
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useTripleColumns } from "./hooks/useTripleColumns";
 import { useGraphRelationNames } from "./hooks/useGraphRelationNames";
@@ -15,7 +15,6 @@ import {
   Empty,
   Form,
   Input,
-  Modal,
   Radio,
   Space,
   Table,
@@ -28,7 +27,6 @@ import {
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
-  UploadOutlined,
 } from "@ant-design/icons";
 
 import type {
@@ -49,16 +47,12 @@ import {
   useDeleteAidpGraphTriples,
   useGraphInvalidation,
 } from "./hooks/useAidpGraphQueries";
-import {
-  GRAPH_IMPORT_MAX_ITEMS,
-  buildGraphImportTemplate,
-  parseGraphImportJson,
-  type GraphImportError,
-  type GraphImportParseResult,
-} from "./utils/graphJsonImport";
+import { TripleDrawer } from "./TripleDrawer";
+import { TripleSpreadsheet } from "./TripleSpreadsheet";
 
 interface AidpGraphManagementTabProps {
   knowledgeBaseId: string;
+  knowledgeBaseName?: string;
   canEdit: boolean;
 }
 
@@ -97,29 +91,32 @@ const deletableTerm = (row: AidpGraphTerminologyRecord) =>
 const actionableMapping = (row: AidpGraphMappingRecord) =>
   !!(row.direction_known !== false && row.entity && row.standard);
 
-const edgeKindLabelKey = (kind: string): string => {
-  if (kind === "terminology") return "aidpKnowledge.graphKindTerminology";
-  if (kind === "alias") return "aidpKnowledge.graphKindAlias";
-  if (kind === "fact") return "aidpKnowledge.graphKindFact";
-  return "aidpKnowledge.graphKindUnknown";
-};
-
 /** Fetch one Edges page for the active tab. */
 const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
   knowledgeBaseId,
+  knowledgeBaseName,
   canEdit,
 }) => {
   const { t } = useTranslation();
   const relations = useGraphRelationNames();
-  const { message, modal } = App.useApp();
+  const { message } = App.useApp();
+  const [deletion, setDeletion] = useState<{
+    title: string;
+    content: React.ReactNode;
+    resolve: (ok: boolean) => void;
+  }>();
+  const confirmDelete = useCallback(
+    (options: { title: string; content: React.ReactNode }) =>
+      new Promise<boolean>((resolve) => setDeletion({ ...options, resolve })),
+    []
+  );
+  const closeDelete = (ok: boolean) => {
+    deletion?.resolve(ok);
+    setDeletion(undefined);
+  };
   const [addOpen, setAddOpen] = useState(false);
   const [addType, setAddType] = useState<AidpGraphTripleType>("terminology");
   const [addSubmitting, setAddSubmitting] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
-  const [importParsed, setImportParsed] =
-    useState<GraphImportParseResult | null>(null);
-  const [importFileName, setImportFileName] = useState("");
-  const [importSubmitting, setImportSubmitting] = useState(false);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TripleTab>("ordinary");
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
@@ -127,7 +124,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
   const [pageSize, setPageSize] = useState(10);
 
   const [form] = Form.useForm<TripleFormValues>();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const triplesQuery = useAidpGraphTriples(knowledgeBaseId, {
     group: activeTab,
@@ -191,7 +187,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     bulkSubmitting ||
     deletingKey !== null ||
     aliasMutation.isPending ||
-    importSubmitting ||
     addSubmitting;
 
   const handleDeleteTerminology = useCallback(
@@ -204,7 +199,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         message.warning(t("aidpKnowledge.graphDeleteMissingTerms"));
         return;
       }
-      const confirmed = await modal.confirm({
+      const confirmed = await confirmDelete({
         title: t("aidpKnowledge.graphDeleteTripleTitle"),
         content: (
           <div className="space-y-1 text-sm">
@@ -221,9 +216,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
             </p>
           </div>
         ),
-        okText: t("common.delete"),
-        cancelText: t("common.cancel"),
-        centered: true,
       });
       if (!confirmed) return;
       setDeletingKey(key);
@@ -272,7 +264,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
       deleteMutation,
       knowledgeBaseId,
       message,
-      modal,
+      confirmDelete,
       refresh,
       relations,
       t,
@@ -288,7 +280,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         message.warning(t("aidpKnowledge.graphMappingMissingTerms"));
         return;
       }
-      const confirmed = await modal.confirm({
+      const confirmed = await confirmDelete({
         title: t("aidpKnowledge.graphDeleteMappingTitle"),
         content: (
           <div className="space-y-1 text-sm">
@@ -300,9 +292,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
             </p>
           </div>
         ),
-        okText: t("common.delete"),
-        cancelText: t("common.cancel"),
-        centered: true,
       });
       if (!confirmed) return;
       setDeletingKey(key);
@@ -332,7 +321,15 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         setDeletingKey(null);
       }
     },
-    [canEdit, knowledgeBaseId, message, modal, refresh, aliasMutation, t]
+    [
+      canEdit,
+      knowledgeBaseId,
+      message,
+      confirmDelete,
+      refresh,
+      aliasMutation,
+      t,
+    ]
   );
 
   const saveMapping = async () => {
@@ -370,7 +367,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     terminology,
     ordinary: ordinaryColumns,
     mappings,
-    renderRelation,
   } = useTripleColumns(terminologyRows, ordinaryRows, mappingRows);
 
   const deleteButton = (key: string, onDelete: () => void) => (
@@ -503,129 +499,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     t,
   ]);
 
-  const importErrorText = useCallback(
-    (error: GraphImportError): string => {
-      switch (error.code) {
-        case "invalidJson":
-          return t("aidpKnowledge.graphImportInvalidJson");
-        case "shape":
-          return t("aidpKnowledge.graphImportShape");
-        case "missingType":
-          return t("aidpKnowledge.graphImportMissingType");
-        case "unsupportedType":
-          return t("aidpKnowledge.graphImportUnsupportedType", {
-            type: error.detail || "",
-          });
-        case "emptyItems":
-          return t("aidpKnowledge.graphImportEmptyItems", {
-            type: error.detail || "",
-          });
-        case "missingField":
-          return t("aidpKnowledge.graphImportMissingField", {
-            index: error.index ?? 0,
-            field: error.field || "",
-          });
-        case "selfLoop":
-          return t("aidpKnowledge.graphImportSelfLoop", {
-            index: error.index ?? 0,
-          });
-        case "tooMany":
-          return t("aidpKnowledge.graphImportTooMany", {
-            max: error.max ?? GRAPH_IMPORT_MAX_ITEMS,
-          });
-        default:
-          return t("aidpKnowledge.graphImportInvalidFile");
-      }
-    },
-    [t]
-  );
-
-  const handleImportFile = useCallback(async (file: File) => {
-    setImportFileName(file.name);
-    try {
-      const content = await file.text();
-      setImportParsed(parseGraphImportJson(content));
-    } catch {
-      setImportParsed({
-        batches: [],
-        itemCount: 0,
-        errors: [{ code: "invalidJson" }],
-      });
-    }
-  }, []);
-
-  const handleImportSubmit = useCallback(async () => {
-    if (!canEdit || !importParsed || importParsed.errors.length > 0) return;
-    if (importParsed.batches.length === 0) return;
-    setImportSubmitting(true);
-    let added: number | undefined = 0;
-    let completedItems = 0;
-    try {
-      for (const batch of importParsed.batches) {
-        const result = await addMutation.mutateAsync({
-          type: batch.type,
-          items: batch.items,
-        });
-        added =
-          result.added_count == null || added == null
-            ? undefined
-            : added + result.added_count;
-        completedItems += batch.items.length;
-      }
-      message.success(
-        added == null
-          ? t("aidpKnowledge.graphWriteAccepted")
-          : t("aidpKnowledge.graphImportSuccess", { count: added })
-      );
-      setImportOpen(false);
-      setImportParsed(null);
-      setImportFileName("");
-    } catch (error) {
-      log.error("Failed to import AIDP graph triples:", {
-        id: knowledgeBaseId,
-        error,
-      });
-      const failure = getAidpErrorMessage(
-        error,
-        t,
-        t("aidpKnowledge.graphImportFailed")
-      );
-      message.error(
-        completedItems > 0
-          ? t("aidpKnowledge.graphImportPartial", {
-              count: completedItems,
-              message: failure,
-            })
-          : failure
-      );
-    } finally {
-      if (completedItems > 0) await refresh();
-      setImportSubmitting(false);
-    }
-  }, [
-    canEdit,
-    addMutation,
-    importParsed,
-    knowledgeBaseId,
-    message,
-    refresh,
-    t,
-  ]);
-
-  const handleDownloadTemplate = useCallback(() => {
-    const blob = new Blob([buildGraphImportTemplate()], {
-      type: "application/json;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "aidp-knowledge-graph-triples-template.json";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-  }, []);
-
   const handleBulkDelete = async () => {
     if (!canEdit || writePending || selectedKeys.length === 0) return;
     const selected = new Set(selectedKeys);
@@ -656,16 +529,13 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     }
     const count = terms.size + aliases.length;
     if (!count) return;
-    const confirmed = await modal.confirm({
+    const confirmed = await confirmDelete({
       title: t("aidpKnowledge.graphBulkDelete"),
       content: aliases.length
         ? t("aidpKnowledge.graphBulkAliasConfirm", {
             count,
           })
         : t("aidpKnowledge.graphBulkDeleteConfirm", { count }),
-      okText: t("common.delete"),
-      cancelText: t("common.cancel"),
-      centered: true,
     });
     if (!confirmed) return;
     setBulkSubmitting(true);
@@ -704,6 +574,34 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     }
   };
 
+  const selection = new Set(selectedKeys);
+  const selectedItems: AidpGraphTripleItem[] =
+    activeTab === "terminology"
+      ? terminologyRows
+          .filter((row) => selection.has(row.key))
+          .map((row) => ({
+            source: {
+              term: row.source.term,
+              term_code: row.source.term_code ?? undefined,
+            },
+            relation: row.relation ?? "",
+            target: {
+              term: row.target.term,
+              term_code: row.target.term_code ?? undefined,
+            },
+            group_id: row.group_id ?? undefined,
+          }))
+      : mappingRows
+          .filter((row) => selection.has(row.key))
+          .map((row) => ({
+            source: {
+              term: row.standard ?? "",
+              term_code: row.standard_code ?? undefined,
+            },
+            target: { alias: row.entity ?? "" },
+            group_id: row.group_id ?? undefined,
+          }));
+
   const toolbar = (
     <>
       <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
@@ -718,41 +616,43 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
           />
         </Tooltip>
         {canEdit && activeTab !== "ordinary" && (
-          <>
-            <Button
-              aria-label={t("aidpKnowledge.graphBulkDelete")}
-              disabled={writePending || selectedKeys.length === 0}
-              loading={bulkSubmitting}
-              onClick={() => void handleBulkDelete()}
-            >
-              {t("common.delete")}
-            </Button>
-            <Button
-              icon={<UploadOutlined />}
-              disabled={writePending}
-              onClick={() => {
-                setImportParsed(null);
-                setImportFileName("");
-                setImportOpen(true);
-              }}
-            >
-              {t("aidpKnowledge.graphUploadJson")}
-            </Button>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              disabled={writePending}
-              onClick={() => {
-                setAddType(
-                  activeTab === "terminology" ? "terminology" : "alias"
-                );
-                form.resetFields();
-                setAddOpen(true);
-              }}
-            >
-              {t("aidpKnowledge.graphAdd")}
-            </Button>
-          </>
+          <Button
+            aria-label={t("aidpKnowledge.graphBulkDelete")}
+            disabled={writePending || selectedKeys.length === 0}
+            loading={bulkSubmitting}
+            onClick={() => void handleBulkDelete()}
+          >
+            {t("common.delete")}
+          </Button>
+        )}
+        {activeTab !== "ordinary" && (
+          <TripleSpreadsheet
+            key={activeTab}
+            id={knowledgeBaseId}
+            name={knowledgeBaseName || knowledgeBaseId}
+            group={activeTab}
+            canEdit={canEdit}
+            disabled={writePending}
+            selected={selectedItems}
+            onChanged={() => {
+              setSelectedKeys([]);
+              void refresh();
+            }}
+          />
+        )}
+        {canEdit && activeTab !== "ordinary" && (
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            disabled={writePending}
+            onClick={() => {
+              setAddType(activeTab === "terminology" ? "terminology" : "alias");
+              form.resetFields();
+              setAddOpen(true);
+            }}
+          >
+            {t("aidpKnowledge.graphAdd")}
+          </Button>
         )}
       </div>
       {!canEdit && (
@@ -815,8 +715,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
                   loading={triplesQuery.isFetching}
                   rowSelection={{
                     getCheckboxProps: (record) => ({
-                      disabled:
-                        !canEdit || writePending || !deletableTerm(record),
+                      disabled: writePending || !deletableTerm(record),
                     }),
                     selectedRowKeys: selectedKeys,
                     onChange: setSelectedKeys,
@@ -842,8 +741,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
                   loading={triplesQuery.isFetching}
                   rowSelection={{
                     getCheckboxProps: (record) => ({
-                      disabled:
-                        !canEdit || writePending || !actionableMapping(record),
+                      disabled: writePending || !actionableMapping(record),
                     }),
                     selectedRowKeys: selectedKeys,
                     onChange: setSelectedKeys,
@@ -861,13 +759,8 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
 
       <div className="flex flex-wrap items-center justify-end gap-3">
         {total != null && (
-          <span>
-            {t(
-              activeTab === "mappings"
-                ? "aidpKnowledge.graphMappingTotal"
-                : "aidpKnowledge.graphTripleTotal",
-              { total }
-            )}
+          <span className="mr-auto">
+            {t("common.pagination.total", { total })}
           </span>
         )}
         {total != null && total > 0 ? (
@@ -902,21 +795,29 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         )}
       </div>
 
-      <Modal
+      <TripleDrawer
+        open={!!deletion}
+        title={deletion?.title || ""}
+        submitLabel={t("common.delete")}
+        disabled={!canEdit || writePending}
+        onClose={() => closeDelete(false)}
+        onSubmit={() => closeDelete(true)}
+      >
+        {deletion?.content}
+      </TripleDrawer>
+      <TripleDrawer
         open={!!editing}
         title={t("aidpKnowledge.graphEditMapping")}
-        onCancel={() => setEditing(null)}
-        onOk={() => void saveMapping()}
-        okText={t("common.save")}
-        cancelText={t("common.cancel")}
-        confirmLoading={aliasMutation.isPending}
-        okButtonProps={{
-          disabled:
-            !canEdit ||
-            !newStandard.trim() ||
-            newStandard.trim() === editing?.standard ||
-            newStandard.trim() === editing?.entity,
-        }}
+        onClose={() => setEditing(null)}
+        onSubmit={() => void saveMapping()}
+        submitLabel={t("common.save")}
+        busy={aliasMutation.isPending}
+        disabled={
+          !canEdit ||
+          !newStandard.trim() ||
+          newStandard.trim() === editing?.standard ||
+          newStandard.trim() === editing?.entity
+        }
       >
         <p className="mb-3 break-words">
           {editing?.entity} → {editing?.standard}
@@ -930,18 +831,16 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         <p className="mt-2 text-xs text-gray-500">
           {t("aidpKnowledge.graphAliasStandardHint")}
         </p>
-      </Modal>
+      </TripleDrawer>
 
-      <Modal
+      <TripleDrawer
         open={addOpen}
         title={t("aidpKnowledge.graphAddTripleTitle")}
-        okText={t("common.confirm")}
-        cancelText={t("common.cancel")}
-        confirmLoading={addSubmitting}
-        onOk={() => void handleAddSubmit()}
-        onCancel={() => setAddOpen(false)}
-        destroyOnHidden
-        centered
+        submitLabel={t("common.confirm")}
+        busy={addSubmitting}
+        disabled={!canEdit}
+        onSubmit={() => void handleAddSubmit()}
+        onClose={() => setAddOpen(false)}
       >
         <Form form={form} layout="vertical" preserve={false}>
           <Form.Item label={t("aidpKnowledge.graphTripleType")}>
@@ -1072,165 +971,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
             </>
           )}
         </Form>
-      </Modal>
-
-      <Modal
-        open={importOpen}
-        title={t("aidpKnowledge.graphImportTitle")}
-        okText={t("aidpKnowledge.graphImportSubmit")}
-        cancelText={t("common.cancel")}
-        confirmLoading={importSubmitting}
-        okButtonProps={{
-          disabled:
-            !importParsed ||
-            importParsed.errors.length > 0 ||
-            importParsed.batches.length === 0,
-        }}
-        onOk={() => void handleImportSubmit()}
-        onCancel={() => setImportOpen(false)}
-        width={640}
-        destroyOnHidden
-        centered
-      >
-        <Space direction="vertical" size="middle" className="w-full">
-          <p className="text-xs leading-5 text-gray-600">
-            {t("aidpKnowledge.graphImportDescription", {
-              max: GRAPH_IMPORT_MAX_ITEMS,
-            })}
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              icon={<UploadOutlined />}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              {t("aidpKnowledge.graphImportChooseFile")}
-            </Button>
-            <Button
-              type="link"
-              size="small"
-              className="px-0"
-              onClick={handleDownloadTemplate}
-            >
-              {t("aidpKnowledge.graphImportTemplate")}
-            </Button>
-            {importFileName && (
-              <span className="truncate text-xs text-gray-600">
-                {importFileName}
-              </span>
-            )}
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,application/json"
-              className="hidden"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                if (file) void handleImportFile(file);
-                event.target.value = "";
-              }}
-            />
-          </div>
-
-          {importParsed && importParsed.errors.length > 0 && (
-            <Alert
-              type="error"
-              showIcon
-              title={
-                <div className="space-y-1">
-                  {importParsed.errors.slice(0, 6).map((error, index) => (
-                    <div key={`${error.code}-${index}`}>
-                      {importErrorText(error)}
-                    </div>
-                  ))}
-                  {importParsed.errors.length > 6 && (
-                    <div>
-                      {t("aidpKnowledge.graphImportMoreErrors", {
-                        count: importParsed.errors.length - 6,
-                      })}
-                    </div>
-                  )}
-                </div>
-              }
-            />
-          )}
-
-          {importParsed && importParsed.errors.length === 0 && (
-            <div className="space-y-2">
-              <div className="text-xs text-gray-700">
-                {t("aidpKnowledge.graphImportParsed", {
-                  count: importParsed.itemCount,
-                })}
-              </div>
-              <div className="max-h-48 overflow-y-auto rounded border border-gray-200">
-                <table className="w-full text-xs">
-                  <thead className="bg-gray-50 text-gray-600">
-                    <tr>
-                      <th className="px-2 py-1 text-left">
-                        {t("aidpKnowledge.graphTripleType")}
-                      </th>
-                      <th className="px-2 py-1 text-left">
-                        {t("aidpKnowledge.graphTripleSource")}
-                      </th>
-                      <th className="px-2 py-1 text-left">
-                        {t("aidpKnowledge.graphTripleRelation")}
-                      </th>
-                      <th className="px-2 py-1 text-left">
-                        {t("aidpKnowledge.graphTripleTarget")}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {importParsed.batches
-                      .slice(0, 5)
-                      .flatMap((batch) =>
-                        batch.items
-                          .slice(0, 5)
-                          .map((item) => ({ type: batch.type, item }))
-                      )
-                      .slice(0, 5)
-                      .map(({ type, item }, index) => {
-                        const source =
-                          "term" in item.source ? item.source.term : "";
-                        const target =
-                          "term" in item.target
-                            ? item.target.term || ""
-                            : item.target.alias || "";
-                        const relation =
-                          "relation" in item && item.relation
-                            ? item.relation
-                            : ALIAS_RELATION;
-                        return (
-                          <tr
-                            key={`${type}-${index}-${source}-${target}`}
-                            className="border-t border-gray-100"
-                          >
-                            <td className="px-2 py-1">
-                              {t(edgeKindLabelKey(type))}
-                            </td>
-                            <td className="max-w-[140px] truncate px-2 py-1">
-                              {source}
-                            </td>
-                            <td className="max-w-[120px] truncate px-2 py-1">
-                              {renderRelation(relation)}
-                            </td>
-                            <td className="max-w-[140px] truncate px-2 py-1">
-                              {target}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                  </tbody>
-                </table>
-              </div>
-              {importParsed.itemCount > 5 && (
-                <p className="text-[11px] text-gray-500">
-                  {t("aidpKnowledge.graphImportPreviewOnly")}
-                </p>
-              )}
-            </div>
-          )}
-        </Space>
-      </Modal>
+      </TripleDrawer>
     </div>
   );
 };

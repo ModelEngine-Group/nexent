@@ -582,6 +582,10 @@ export const API_ENDPOINTS = {
     graphTemplate: `${API_BASE_URL}/aidp-mgmt/knowledge-bases/graph-template`,
     kbGraphTriples: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples`,
+    kbGraphTriplesExport: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/export`,
+    kbGraphTriplesPreview: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/preview`,
     kbGraphTriplesQuery: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/triples/query`,
     kbGraphTriplesDelete: (id: string) =>

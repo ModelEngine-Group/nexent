@@ -4700,7 +4700,8 @@ def graph_add_triples(
                 return _graph_fail(40006, "alias triple cannot map a term to itself")
             if _find_node_by_name(graph, standard) is None:
                 return _graph_fail(40007, f"alias standard term {standard!r} does not exist")
-            prepared.append({"source_term": standard, "target_term": alias, "relation": "alias_of"})
+            prepared.append({"source_term": standard, "target_term": alias, "relation": "alias_of",
+                             "source_code": source.get("term_code"), "group_id": item.get("group_id")})
 
     added = 0
     for item in prepared:
@@ -4708,10 +4709,10 @@ def graph_add_triples(
         tail = _add_entity_node(graph, item["target_term"])
         kind = "terminology" if body.type == "terminology" else "alias"
         head["is_standard"] = True
+        if item["source_code"]:
+            head["term_code"] = item["source_code"]
         if kind == "terminology":
             tail["is_standard"] = True
-            if item["source_code"]:
-                head["term_code"] = item["source_code"]
             if item["target_code"]:
                 tail["term_code"] = item["target_code"]
         else:
@@ -4728,7 +4729,8 @@ def graph_add_triples(
         graph["edges"].append(_edge(
             head["node_id"], item["relation"], tail["node_id"],
             kind=kind,
-            **({"confirmed": True, "score": 1.0} if kind == "alias" else {"group_id": item["group_id"]}),
+            group_id=item["group_id"],
+            **({"confirmed": True, "score": 1.0} if kind == "alias" else {}),
         ))
         added += 1
     graph["update_time"] = int(time.time())

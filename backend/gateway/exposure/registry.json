@@ -1357,6 +1357,28 @@
     },
     {
       "method": "POST",
+      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/graph/triples/export",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/ext_components/aidp/apps/aidp_mgmt_app.py",
+      "route_id": "route-17dd8315ead2db4d",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/graph/triples/preview",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/ext_components/aidp/apps/aidp_mgmt_app.py",
+      "route_id": "route-65b248078a2d63cf",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/graph/triples/query",
       "transport": "http",
       "target": "management",

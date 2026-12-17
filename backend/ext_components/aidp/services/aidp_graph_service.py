@@ -818,6 +818,7 @@ def _mapping_from_edge(head: dict, tail: dict, attrs: dict, *, legacy: bool) -> 
         }),
         "source": head["name"], "target": tail["name"],
         "standard_side": side, "direction_known": side is not None,
+        "group_id": _optional_text(attrs.get("group_id")),
         "standard_code": _term_reference(standard)["term_code"] if side else None,
     }
 
@@ -834,13 +835,14 @@ def query_graph_triples_impl(
     entity_name: str | None = None,
     standard_name: str | None = None,
     is_confirmed: bool | None = None,
+    contains_count: bool = True,
 ) -> Dict[str, Any]:
     """Project one provider page. Only old clients without a group get mixed records."""
     offset = (page - 1) * page_size
     graph = query_graph_edges_impl(
         server_url, api_key, kds_id, edge_limit_begin=offset, edge_limit_count=page_size,
         relation_filter=_triple_filter(group, relation, entity_name, standard_name, is_confirmed),
-        contains_count=True,
+        contains_count=contains_count,
     )
     nodes = {node["id"]: node for node in graph["nodes"]}
     groups: Dict[str, list] = {"terminology": [], "ordinary": [], "mappings": []}

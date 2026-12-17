@@ -305,6 +305,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
         (detail.is_exist_graph ? (
           <AidpGraphManagementTab
             key={knowledgeBase.kds_id}
+            knowledgeBaseName={detail.kds_name}
             knowledgeBaseId={knowledgeBase.kds_id}
             canEdit={canEdit}
           />

@@ -63,6 +63,7 @@ export const useAidpGraphTriples = (
 // successes, instead of fetching the list after each item of a batch.
 export const useAddAidpGraphTriples = (id: string) => {
   return useMutation({
+    retry: false,
     mutationFn: (payload: {
       type: AidpGraphTripleType;
       items: AidpGraphTripleItem[];
