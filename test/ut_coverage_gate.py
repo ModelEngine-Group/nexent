@@ -76,6 +76,10 @@ def check_coverage(report: Path, baseline: Path, base: str) -> bool:
     head = _coverage_lines(report)
     current = _module_totals({name: (sum(lines.values()), len(lines)) for name, lines in head.items()})
     previous = _module_totals(base_files)
+    project_hits = sum(sum(lines.values()) for lines in head.values())
+    project_lines = sum(map(len, head.values()))
+    if project_lines:
+        logger.info("Project coverage: %.2f%% (%s/%s)", 100 * project_hits / project_lines, project_hits, project_lines)
     changed_sources = {path for path in paths if _source_module(path)}
     affected = {_source_module(path) for path in changed_sources}
     if any(path.startswith(("test/backend/", "test/sdk/", "test/ext_components/")) for path in paths):
