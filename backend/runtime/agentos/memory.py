@@ -23,6 +23,7 @@ from starlette.responses import JSONResponse
 
 from infrastructure.agent_model_config import model_record_revision
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.memory.telemetry import memory_facts, memory_span
 from infrastructure.memory_io import (
     memory_write_deadline,
     remaining_time,
@@ -90,8 +91,12 @@ class AgentMemoryStoreService:
     ) -> AgentMemoryReceipt:
         limit = memory_write_deadline()
         deadline = min(deadline, limit) if deadline is not None else limit
-        async with asyncio.timeout(remaining_time(deadline)):
-            return await self._store(payload, actor, deadline)
+        with memory_span("memory.store", **{"memory.agent_id": payload.agent_id}) as span:
+            memory_facts(span, conversation_id=payload.conversation_id)
+            async with asyncio.timeout(remaining_time(deadline)):
+                receipt = await self._store(payload, actor, deadline)
+            memory_facts(span, record_id=receipt.memory_id, outcome=receipt.event, indexed=receipt.indexed)
+            return receipt
 
     async def _store(self, payload, actor, deadline):
         async def control(label, fn, *args, store_deadline=None, io_deadline=None):

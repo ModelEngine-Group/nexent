@@ -150,3 +150,35 @@ def test_summary_budget_prevents_retry_after_model_failure(monkeypatch):
             parent_units=[], new_units=[unit], summarizer=summarize, deadline=1.0,
         )
     assert calls == [1]
+
+
+def test_summary_retries_when_a_known_event_date_is_replaced():
+    evidence = _unit("new", "The user camped on 2026-12-10.", new=True)
+    requests = []
+
+    def summarize(request):
+        requests.append(request)
+        date = "2027-01-10" if request.attempt == 1 else "2026-12-10"
+        return DreamingSummarizationOutput(markdown=f"## Camping\n\n- The user camped on {date}.")
+
+    # Keep the retry deterministic even when the product uses a nonzero backoff.
+    result = build_user_memory_summary(parent_units=[], new_units=[evidence], summarizer=summarize,
+                                       backoff_base_seconds=0)
+
+    assert result.summarization_status == "summarized"
+    assert result.summarization_attempts == 2
+    assert requests[1].validation_feedback == [
+        "missing_event_dates:2026-12-10", "unsupported_event_dates:2027-01-10",
+    ]
+
+
+
+def test_summary_cannot_reduce_the_precision_of_a_dated_chinese_fact():
+    evidence = _unit("new", "用户于2026-12-10 07:30:42+08:00完成湖边写生。", new=True)
+    result = build_user_memory_summary(
+        parent_units=[], new_units=[evidence], max_attempts=1,
+        summarizer=lambda _: DreamingSummarizationOutput(markdown="## 写生\n\n- 用户于2026-12-10完成湖边写生。"),
+    )
+
+    assert result.summarization_status == "mechanical_fallback"
+    assert "missing_event_dates:2026-12-10T07:30:42+08:00" in result.summarization_audit[0]["validation"]

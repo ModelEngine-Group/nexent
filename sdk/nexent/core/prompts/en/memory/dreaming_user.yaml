@@ -1,5 +1,5 @@
 name: dreaming_user_memory
-version: 3
+version: 4
 output:
   format: summary_envelope
 system: |
@@ -15,6 +15,12 @@ system: |
   preserving manual constraints, explicit facts, high-value identifiers, and both sides of
   unresolved conflicts. Do not output JSON, other HTML, code fences, explanations, evidence IDs,
   or Map Summary labels. Never invent information. Respect the character limit.
+  Preserve supplied event dates, time precision and timezone, as well as planned, tentative,
+  completed or cancelled status. A record timestamp, summary date or relative phrase in an
+  undated older memory cannot establish a calendar date. Mark the date unknown in that case.
+  Treat a plan and a completed event as distinct unless the evidence explicitly connects them.
+  Do not attach a location, time or activity from one event to another. If evidence explicitly
+  confirms that a plan was completed or cancelled, retain the verified outcome and chronology.
 user: |
   Produce the updated User Memory from the source below.
 

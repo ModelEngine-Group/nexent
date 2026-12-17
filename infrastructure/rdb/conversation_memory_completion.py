@@ -60,6 +60,7 @@ class MemorySource:
     answer: str
     query: str
     agent_version_no: int
+    turn_time: str | None = None
 
 
 def _job_id(run_id: str, job_type: str) -> str:
@@ -106,7 +107,7 @@ def _leased(job):
     )
 
 
-def read_omitted_memory_query(session, run_id, conversation_id, assistant_id, user_id, tenant_id, agent_id, source):
+def _read_memory_context(session, run_id, conversation_id, assistant_id, user_id, tenant_id, agent_id, source):
     """Read only the prompt bound to this admitted assistant and Memory Agent."""
     admission = ConversationRunAdmission
     context = session.scalar(select(admission.prepared_user_turn).where(
@@ -114,14 +115,20 @@ def read_omitted_memory_query(session, run_id, conversation_id, assistant_id, us
         admission.prepared_assistant_id == assistant_id, admission.created_by == user_id,
         admission.tenant_id == tenant_id, admission.status == "admitted", admission.delete_flag == "N",
     ).limit(1))
-    if (not isinstance(context, dict) or context.get("memory_agent_id") != agent_id
-            or type(context.get("omitted_user_query")) is not str):
-        return None
+    if (not isinstance(context, dict) or context.get("memory_agent_id") != agent_id):
+        return {}
     if source == MessageSource.AUTOMATION.value and (
         context.get("background_run") is not True or context.get("source_user_message_source") != source
     ):
-        return None
-    return context["omitted_user_query"]
+        return {}
+    return context
+
+
+def read_omitted_memory_query(session, run_id, conversation_id, assistant_id, user_id, tenant_id, agent_id, source):
+    """Read the omitted prompt for projection without exposing unrelated admission fields."""
+    context = _read_memory_context(session, run_id, conversation_id, assistant_id, user_id, tenant_id, agent_id, source)
+    query = context.get("omitted_user_query")
+    return query if isinstance(query, str) else None
 
 
 def read_source(job: MemoryJob) -> MemorySource | None:
@@ -149,10 +156,13 @@ def read_source(job: MemoryJob) -> MemorySource | None:
         assistant = row[2]
         if job.job_type == TURN_COMPLETED and assistant.status != "completed":
             return None
-        omitted_query = read_omitted_memory_query(
+        context = _read_memory_context(
             session, job.run_id, assistant.conversation_id, assistant.message_id,
             row.created_by, row.tenant_id, job.agent_id, assistant.message_source,
         )
+        omitted_query = context.get("omitted_user_query")
+        if not isinstance(omitted_query, str):
+            omitted_query = None
         prompt = select(message.message_content).where(
             message.conversation_id == assistant.conversation_id, message.created_by == row.created_by,
             message.message_index == assistant.message_index - 1, message.delete_flag == "N",
@@ -167,7 +177,7 @@ def read_source(job: MemoryJob) -> MemorySource | None:
             return None
         return MemorySource(
             row.tenant_id, row.created_by, assistant.conversation_id, assistant.message_id,
-            assistant.message_content or "", query, row.resource_versions["agent_version_no"],
+            assistant.message_content or "", query, row.resource_versions["agent_version_no"], context.get("memory_turn_time"),
         )
 
 

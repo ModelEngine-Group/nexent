@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from infrastructure.memory.extraction import FaMemoryExtractor
 from infrastructure.rdb import conversation_memory_completion as queue
 from runtime.agentos import memory_completion as completion
 
@@ -140,3 +141,39 @@ async def test_fa_facade_forwards_executed_version_to_backend(monkeypatch, versi
     assert (payload.agent_id, payload.agent_version_no, payload.content) == (7, version, "memo")
     assert actor == ServicePrincipal("user", "tenant")
     assert deliver.await_args.args[0].agent_version_no == version
+
+
+@pytest.mark.asyncio
+async def test_extraction_uses_the_original_turn_clock(worker):
+    time = "2026-12-31T23:50:00+08:00"
+    worker.read.return_value = replace(SOURCE, turn_time=time)
+
+    await completion.process_memory_job(JOB)
+
+    worker.extractor.select_items.assert_awaited_once_with(
+        "final answer", "original query", turn_time=time,
+    )
+    model = SimpleNamespace(chat=AsyncMock(return_value="<memory-item>Took a walk yesterday</memory-item>"))
+    extractor = FaMemoryExtractor(
+        tenant_id="tenant", user_id="user", agent_id="7", conversation_id="42", model_client=model,
+    )
+    assert await extractor.select_items("You took a walk.", "I walked yesterday.", turn_time=time) == [
+        "Took a walk 2026-12-30",
+    ]
+    prompt = model.chat.await_args.args[0][1]["content"]
+    assert time in prompt and "yesterday = 2026-12-30" in prompt
+
+
+@pytest.mark.asyncio
+async def test_extraction_does_not_reanchor_dates_mentioned_only_in_the_answer():
+    model = SimpleNamespace(chat=AsyncMock(return_value="<memory-item>考虑下个月出游</memory-item>"))
+    extractor = FaMemoryExtractor(
+        tenant_id="tenant", user_id="user", agent_id="7", conversation_id="42", model_client=model,
+    )
+    anchor = "2026-12-31T23:50:00+08:00"
+    assert await extractor.select_items("考虑下个月出游", "我在考虑下个月出游", turn_time=anchor) == [
+        "考虑2027-01出游",
+    ]
+    assert await extractor.select_items("考虑下个月出游", "提醒一下之前的计划", turn_time=anchor) == [
+        "考虑下个月出游",
+    ]

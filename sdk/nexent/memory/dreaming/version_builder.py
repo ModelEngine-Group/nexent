@@ -151,6 +151,7 @@ def build_user_memory_summary(
     if summarizer is not None:
         required_evidence = {evidence_id for unit in units for evidence_id in unit.evidence_ids}
         required_literals = _critical_literals(raw_content)
+        source_dates = _calendar_dates(raw_content)
         for unit in units:
             if unit.strong_constraint:
                 required_literals.update(_constraint_literals(unit.content))
@@ -193,6 +194,11 @@ def build_user_memory_summary(
                 required_literals=required_literals,
                 max_chars=accepted_max_chars,
             )
+            summary_dates = _calendar_dates(output.markdown)
+            if source_dates - summary_dates:
+                feedback.append("missing_event_dates:" + ",".join(sorted(source_dates - summary_dates)))
+            if summary_dates - source_dates:
+                feedback.append("unsupported_event_dates:" + ",".join(sorted(summary_dates - source_dates)))
             if not feedback:
                 summarization_audit.append(
                     {
@@ -348,6 +354,18 @@ def _validate_summary(
         feedback.append(f"missing_critical_literals:{','.join(missing_literals)}")
 
     return feedback
+
+
+def _calendar_dates(content: str) -> set[str]:
+    """Capture dates in evidence text, with time precision when supplied."""
+    return {
+        "T".join(match.groups()) if match.group(2) else match.group(1)
+        for match in re.finditer(
+            r"(?<![A-Za-z0-9_-])(\d{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)"
+            r"(?:[T ](\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?))?(?![A-Za-z0-9_-])",
+            content,
+        )
+    }
 
 
 def _critical_literals(content: str) -> set[str]:

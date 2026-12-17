@@ -114,5 +114,50 @@ async def test_runtime_prefilters_vector_search_to_eligible_ids(mocker, eligible
         assert store.index_service.search_similar.call_args.kwargs["request_timeout"] == 0.5
         authorize.assert_called_once_with(request, store.index_service.search_similar.return_value)
     else:
+        store.embed_text.assert_not_awaited()
         store.index_service.search_similar.assert_not_called()
         authorize.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_pg_failure_is_unavailable_instead_of_an_empty_scope(mocker):
+    request = MemorySearchRequest(query="prompt", tenant_id="tenant", user_id="actor", agent_id="7")
+    mocker.patch.object(preparation, "optional_memory_io", return_value=None)
+    store = mocker.patch.object(preparation, "get_memory_store_service")
+
+    assert await preparation._vector_search(request, ACTOR, 10) is None
+    store.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_empty_scope_exports_correlated_presearch_without_query_text(mocker):
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    mocker.patch("infrastructure.memory.telemetry.get_monitoring_manager", return_value=SimpleNamespace(
+        is_enabled=True, tracer=provider.get_tracer("memory-test"),
+    ))
+
+    async def optional(name, fn, *args, deadline):
+        if name == "prompt-memory-settings":
+            return PromptMemorySettings(long_term_items=[], external_top_k=1)
+        return []
+
+    mocker.patch.object(preparation, "optional_memory_io", side_effect=optional)
+    store = mocker.patch.object(preparation, "get_memory_store_service")
+    await preparation.prepare_prompt_memory(
+        ACTOR, 7, 1, 42, "private test prompt", deadline=10, run_id="example-run",
+    )
+
+    spans = {span.name: span for span in exporter.get_finished_spans()}
+    assert spans["memory.presearch"].attributes["nexent.agent_run_id"] == "example-run"
+    assert spans["memory.presearch.local"].attributes["memory.outcome"] == "no_active_records"
+    assert spans["memory.presearch.postgresql_eligible"].attributes["memory.count"] == 0
+    assert spans["memory.presearch.local"].parent == spans["memory.presearch"].context
+    assert all("private test prompt" not in str(span.attributes) for span in spans.values())
+    store.assert_not_called()
+    provider.shutdown()

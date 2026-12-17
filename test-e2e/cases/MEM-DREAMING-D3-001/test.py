@@ -46,6 +46,8 @@ def storage(monkeypatch):
             assert connection.scalar(text("SELECT to_regnamespace(:schema)"), {"schema": schema}) is None
 
 
+@pytest.mark.case_id("MEM-DREAMING-D3-001")
+@pytest.mark.stage("D3")
 def test_dreaming_carries_unprocessed_evidence(storage, monkeypatch):
     monkeypatch.setattr(dreaming, "dreaming_allowed", lambda *_: True)
     monkeypatch.setattr(dreaming, "source_agent_allows_memory", lambda *_: True)

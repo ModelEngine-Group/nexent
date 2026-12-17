@@ -40,6 +40,7 @@ from infrastructure.agent_prompt_catalog import (
 )
 from infrastructure.agent_tool_config import STORE_MEMORY_TOOL, build_store_memory_tool
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.memory.telemetry import TRACE_DETAIL_LIMIT, memory_facts, memory_span
 from infrastructure.memory_io import memory_deadline, optional_memory_io, remaining_time
 from infrastructure.rdb.memory_prompt import (
     read_active_agent_memory_ids,
@@ -81,49 +82,88 @@ def _authorized_search_results(request: MemorySearchRequest, raw_hits: list[dict
             continue
         if score >= threshold:
             candidates.setdefault(memory_id, (score, hit.get("metadata") or {}))
-    records = read_prompt_memory_hits(request, list(candidates))
-    return [
-        MemorySearchResult(
-            memory_id=memory_id, content=records[memory_id]["content"], score=score, layer=MemoryLayer.AGENT,
-            metadata={**metadata, **{k: records[memory_id][k] for k in ("status", "memory_type", "concept_tags")}},
-        )
-        for memory_id, (score, metadata) in candidates.items() if memory_id in records
-    ]
+    with memory_span("memory.presearch.postgresql_recheck") as span:
+        records = read_prompt_memory_hits(request, list(candidates))
+        results = [
+            MemorySearchResult(
+                memory_id=memory_id, content=records[memory_id]["content"], score=score, layer=MemoryLayer.AGENT,
+                metadata={**metadata, **{k: records[memory_id][k] for k in ("status", "memory_type", "concept_tags")}},
+            )
+            for memory_id, (score, metadata) in candidates.items() if memory_id in records
+        ]
+        memory_facts(span, score_threshold=threshold, input_count=len(raw_hits),
+                     above_threshold_count=len(candidates), authorized_count=len(results),
+                     authorized_ids=[str(item.memory_id) for item in results[:TRACE_DETAIL_LIMIT]])
+    return results
 
 
 async def _vector_search(request: MemorySearchRequest, actor: ServicePrincipal, deadline: float):
     if not request.query:
         return []
-    model = await optional_memory_io("prompt-memory-embedding-binding", _load_embedding, actor.tenant_id, deadline=deadline)
-    if model is None:
-        return None
-    service = get_memory_store_service()
-    vector = await service.embed_text(request.query, model, actor, deadline)
-    if vector is None:
-        return None
+    with memory_span("memory.presearch.local") as span:
+        with memory_span("memory.presearch.postgresql_eligible") as eligible_span:
+            ids = await optional_memory_io(
+                "prompt-memory-eligible-ids", read_active_agent_memory_ids, request, deadline=deadline,
+            )
+            memory_facts(eligible_span, count=len(ids) if ids is not None else None,
+                         outcome="unavailable" if ids is None else "read")
+        if not ids:
+            memory_facts(span, outcome="unavailable" if ids is None else "no_active_records")
+            return None if ids is None else []
 
-    def lookup():
-        eligible_ids = read_active_agent_memory_ids(request)
-        remaining = remaining_time(deadline)
-        if not eligible_ids or remaining <= 0:
-            return []
-        hits = service.index_service.search_similar(
-            index_name=model.get_index_name(), embedding=vector, tenant_id=request.tenant_id, user_id=request.user_id,
-            agent_id=request.agent_id, conversation_id=request.conversation_id, top_k=request.top_k,
-            eligible_ids=eligible_ids, request_timeout=remaining,
-        )
-        return _authorized_search_results(request, hits)
+        with memory_span("memory.presearch.embedding") as embedding_span:
+            model = await optional_memory_io(
+                "prompt-memory-embedding-binding", _load_embedding, actor.tenant_id, deadline=deadline,
+            )
+            if model is None:
+                memory_facts(embedding_span, outcome="no_binding_or_unavailable")
+                memory_facts(span, outcome="embedding_unavailable")
+                return None
+            service = get_memory_store_service()
+            vector = await service.embed_text(request.query, model, actor, deadline)
+            memory_facts(embedding_span, model_id=model.model_id, dimensions=len(vector or ()),
+                         outcome="embedded" if vector is not None else "unavailable")
+        if vector is None:
+            memory_facts(span, outcome="embedding_unavailable")
+            return None
 
-    return await optional_memory_io("prompt-memory-vector", lookup, deadline=deadline)
+        def lookup():
+            remaining = remaining_time(deadline)
+            if remaining <= 0:
+                raise TimeoutError
+            with memory_span("memory.presearch.elasticsearch") as es_span:
+                hits = service.index_service.search_similar(
+                    index_name=model.get_index_name(), embedding=vector,
+                    tenant_id=request.tenant_id, user_id=request.user_id, agent_id=request.agent_id,
+                    conversation_id=request.conversation_id, top_k=request.top_k, eligible_ids=ids,
+                    request_timeout=remaining,
+                )
+                memory_facts(es_span, index=model.get_index_name(), eligible_count=len(ids),
+                             top_k=request.top_k, hit_count=len(hits),
+                             hit_ids=[str(hit.get("memory_id")) for hit in hits[:TRACE_DETAIL_LIMIT]])
+                if es_span is not None and es_span.is_recording():
+                    for hit in hits[:TRACE_DETAIL_LIMIT]:
+                        score = hit.get("score")
+                        if isinstance(score, (int, float)):
+                            es_span.add_event("memory.vector_hit", {
+                                "memory.record_id": str(hit.get("memory_id")), "memory.score": score,
+                            })
+            return _authorized_search_results(request, hits)
+
+        results = await optional_memory_io("prompt-memory-vector", lookup, deadline=deadline)
+        memory_facts(span, outcome="unavailable" if results is None else "searched",
+                     authorized_count=len(results) if results is not None else None)
+        return results
 
 
 def _search_external(request: MemorySearchRequest, top_k: int, deadline: float):
-    with trace_phase("memory.external_search", input_value={"query": request.query, "top_k": top_k}) as phase:
+    with memory_span("memory.presearch.external") as span, trace_phase("memory.external_search", input_value={"query": request.query, "top_k": top_k}) as phase:
         results = asyncio.run(external_memory_provider().search_all_enabled(
             tenant_id=request.tenant_id, request=request.model_copy(update={"top_k": top_k}),
             limit=top_k, deadline=deadline,
         ))
         phase.set_output(results)
+        memory_facts(span, returned_count=len(results), top_k=top_k)
     return [
         ExternalMemoryItem(
             id=str(result.memory_id or result.external_id or ""), content=result.content,
@@ -149,42 +189,59 @@ def _record_selected_hits(request, local, context):
 
 async def prepare_prompt_memory(
     actor: ServicePrincipal, agent_id: int, version: int, conversation_id: int, query: str, *, deadline: float,
-    new_conversation: bool = False,
+    new_conversation: bool = False, run_id: str | None = None,
 ) -> PromptMemory | None:
-    settings = await optional_memory_io(
-        "prompt-memory-settings", read_prompt_memory_settings,
-        actor.tenant_id, actor.user_id, agent_id, version, None if new_conversation else conversation_id, deadline=deadline,
-    )
-    if settings is None:
-        return None
-    request = MemorySearchRequest(
-        query=query, tenant_id=actor.tenant_id, user_id=actor.user_id, agent_id=str(agent_id),
-        conversation_id=str(conversation_id), layers=[MemoryLayer.AGENT],
-    )
-    with trace_phase("memory.presearch", input_value={"query": query, "top_k": request.top_k}) as phase:
-        local, external = await asyncio.gather(
-            _vector_search(request, actor, deadline),
-            optional_memory_io(
-                "prompt-memory-external", _search_external, request, settings.external_top_k, deadline - 0.05,
-                deadline=deadline,
-            ) if query else asyncio.sleep(0, result=[]),
+    with memory_span("memory.presearch", **{
+        "memory.agent_id": agent_id, "memory.agent_version": version,
+        "memory.conversation_id": conversation_id, "memory.new_conversation": new_conversation,
+    }) as span:
+        if span is not None and run_id:
+            span.set_attribute("nexent.agent_run_id", run_id)
+        settings = await optional_memory_io(
+            "prompt-memory-settings", read_prompt_memory_settings,
+            actor.tenant_id, actor.user_id, agent_id, version, None if new_conversation else conversation_id, deadline=deadline,
         )
-        if local or external:
-            try:
-                context = _retrieval_pipeline().run(
-                    internal_results=local or [], query=query, external_results=external or [],
-                ).into_memory_search_context()
-                _record_selected_hits(request, local or [], context)
-                result = SearchMemoryTool().format_search_context(context, external)
-            except Exception as exc:  # noqa: BLE001 - preserve long-term context on ranking failure
-                logger.warning("event=memory_context_selection_failed error_type=%s", type(exc).__name__)
-                return PromptMemory(settings.long_term_items, None)
-        elif local is None:
-            result = "Vector memory unavailable. Continuing with other available context."
-        else:
-            result = "No relevant memories found."
-        phase.set_output(result)
-    return PromptMemory(settings.long_term_items, PreparedMemorySearch(query=query, result=result[:131072]))
+        if settings is None:
+            memory_facts(span, outcome="settings_denied_or_unavailable")
+            return None
+        memory_facts(span, long_term_count=len(settings.long_term_items))
+        request = MemorySearchRequest(
+            query=query, tenant_id=actor.tenant_id, user_id=actor.user_id, agent_id=str(agent_id),
+            conversation_id=str(conversation_id), layers=[MemoryLayer.AGENT],
+        )
+        with trace_phase("memory.presearch", input_value={"query": query, "top_k": request.top_k}) as phase:
+            local, external = await asyncio.gather(
+                _vector_search(request, actor, deadline),
+                optional_memory_io(
+                    "prompt-memory-external", _search_external, request, settings.external_top_k, deadline - 0.05,
+                    deadline=deadline,
+                ) if query else asyncio.sleep(0, result=[]),
+            )
+            if local or external:
+                try:
+                    context = _retrieval_pipeline().run(
+                        internal_results=local or [], query=query, external_results=external or [],
+                    ).into_memory_search_context()
+                    _record_selected_hits(request, local or [], context)
+                    result = SearchMemoryTool().format_search_context(context, external)
+                    internal = context.agent_short_term
+                    memory_facts(span, selected_count=len(internal) + len(context.external),
+                                 selected_external_count=len(context.external),
+                                 selected_ids=[str(item.memory_id) for item in internal[:TRACE_DETAIL_LIMIT]],
+                                 selected_scores=[float(item.score) for item in internal[:TRACE_DETAIL_LIMIT]])
+                except Exception as exc:  # noqa: BLE001 - preserve long-term context on ranking failure
+                    logger.warning("event=memory_context_selection_failed error_type=%s", type(exc).__name__)
+                    memory_facts(span, outcome="ranking_failed")
+                    return PromptMemory(settings.long_term_items, None)
+            elif local is None:
+                result = "Vector memory unavailable. Continuing with other available context."
+            else:
+                result = "No relevant memories found."
+            phase.set_output(result)
+            memory_facts(span, outcome="selected" if local or external else
+                         "vector_unavailable" if local is None else "no_relevant_records",
+                         local_candidate_count=len(local or ()), external_candidate_count=len(external or ()))
+        return PromptMemory(settings.long_term_items, PreparedMemorySearch(query=query, result=result[:131072]))
 
 
 async def prepare_snapshot_memory(
@@ -197,7 +254,7 @@ async def prepare_snapshot_memory(
         memory, *children = await asyncio.gather(
             prepare_prompt_memory(
                 actor, resource.agent_id, resource.version_no, snapshot.conversation_id, snapshot.input.query,
-                deadline=deadline, new_conversation=new_conversation,
+                deadline=deadline, new_conversation=new_conversation, run_id=snapshot.run_id,
             ),
             *(prepare_resource(child) for child in resource.subagents),
         )

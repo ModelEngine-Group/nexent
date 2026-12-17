@@ -2,6 +2,8 @@
 """Stage a public conversation using Runtime-owned snapshots and admission."""
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from uuid import uuid4
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
@@ -180,7 +182,7 @@ def _validate_explicit_preferences(preferences, tenant_id, *, agent=None):
             raise RunModelControlsError("model_controls_invalid") from error
 
 
-def _compile_turn(payload, request, reference, actor, *, conversation, boundary, confirmation, northbound=False, saved_user=None):
+def _compile_turn(payload, request, reference, actor, *, conversation, boundary, confirmation, northbound=False, saved_user=None, now=None):
     user, tenant = actor.user_id, actor.tenant_id
     model_id = request.model_id if request.model_id is not None else conversation.get("selected_model_id")
     preferences = request.model_parameter_preferences or conversation.get("model_parameter_preferences")
@@ -241,7 +243,7 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
                                   if workbench is not None else None),
     )
     query = prepend_current_time(
-        format_annotations_for_llm(request.query, request.annotations), payload.timezone, language=payload.language,
+        format_annotations_for_llm(request.query, request.annotations), payload.timezone, language=payload.language, now=now,
     )
     resolved_input = build_evaluation_input(query, request.minio_files, input_history, user, tenant)
     if query != request.query:
@@ -320,9 +322,10 @@ async def _stage_claimed(payload, request, actor, *, northbound=False, first_job
                 request.query, conversation_id, tenant, user, boundary,
                 request.model_id or conversation.get("selected_model_id"), previous_invitation=previous, classify_reply=classify_reply,
             )
+        turn_time = datetime.now(timezone.utc)
         prepared = await _io(
             "prepared-turn-snapshot", _compile_turn, payload, request, reference, actor,
-            conversation=conversation, boundary=boundary, confirmation=confirmation, northbound=northbound,
+            conversation=conversation, boundary=boundary, confirmation=confirmation, northbound=northbound, now=turn_time,
             **({"saved_user": saved_user} if saved_user is not None else {}),
         )
         snapshot = prepared.snapshot
@@ -331,6 +334,13 @@ async def _stage_claimed(payload, request, actor, *, northbound=False, first_job
         if not created and (await find_active(CompatibilityStop(conversation_id=conversation_id), actor)).run_id is not None:
             raise _active_conflict()
         user_turn, opening_events = _turn_record(request, prepared, snapshot, conversation, confirmation)
+        if payload.timezone and request.retry_user_message_id is None and user_turn.get("memory_agent_id") is not None:
+            try:
+                local_time = turn_time.astimezone(ZoneInfo(payload.timezone))
+            except (ValueError, ZoneInfoNotFoundError):
+                pass
+            else:
+                user_turn["memory_turn_time"] = local_time.isoformat(timespec="seconds")
         if payload.metrics_started_ns is not None:
             user_turn["metrics_started_ns"] = payload.metrics_started_ns
         initial_title = (DEFAULT_EN_TITLE if payload.language == "en" else DEFAULT_ZH_TITLE) if created else None

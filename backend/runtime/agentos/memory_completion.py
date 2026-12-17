@@ -10,6 +10,7 @@ from contracts.agentos import AgentMemoryStore, AgentMemoryStored, ChatInvocatio
 from contracts.constants.environment import MEMORY_WRITE_TIMEOUT_SECONDS
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.memory.extraction import FaMemoryExtractor
+from infrastructure.memory.telemetry import memory_facts, memory_span
 from infrastructure.memory_io import memory_write_deadline, remaining_time
 from infrastructure.rdb import conversation_memory_completion as queue
 from infrastructure.rdb.conversation_memory_completion import get_units_by_message
@@ -88,8 +89,10 @@ async def _ingest_turn(job, source):
         raise RuntimeError("An external Memory provider failed to ingest the completed turn")
 
 
-async def _extract_answer(job, source):
+async def _extract_answer(job, source, span):
     items = job.selected_items
+    memory_facts(span, source_message_id=source.message_id, conversation_id=source.conversation_id,
+                 turn_time=source.turn_time, reused_selection=items is not None)
     extractor = FaMemoryExtractor(
         tenant_id=source.tenant_id, user_id=source.user_id, agent_id=str(job.agent_id),
         conversation_id=str(source.conversation_id), memory_service=build_memory_service_for_fa_extraction(
@@ -101,34 +104,50 @@ async def _extract_answer(job, source):
             "memory-completion-model", read_memory_model_id, source.tenant_id, "llm",
         )
         if not model_id:
+            memory_facts(span, outcome="no_extraction_model")
             return
         extractor.model_client = RuntimeMemoryExtractionModel(int(model_id), source.user_id, source.tenant_id)
-        items = list(dict.fromkeys(await extractor.select_items(source.answer, source.query)))
+        with memory_span("memory.extraction.select", **{"memory.model_id": int(model_id)}) as selection_span:
+            items = list(dict.fromkeys(await extractor.select_items(
+                source.answer, source.query, turn_time=source.turn_time,
+            )))
+            memory_facts(selection_span, selected_count=len(items))
         if not await _io("memory-completion-checkpoint", queue.checkpoint, job, items):
+            memory_facts(span, outcome="lease_lost")
             return
+    memory_facts(span, selected_count=len(items))
     for item in items:
         await extractor.store_item(item)
+    memory_facts(span, outcome="stored" if items else "no_memory")
 
 
 async def process_memory_job(job):
-    retry = False
-    try:
-        async with asyncio.timeout(240):
-            source = await _io("memory-completion-source", queue.read_source, job)
-            if source is not None and await _io(
-                "memory-completion-switch", automatic_memory_allowed,
-                source.tenant_id, source.user_id, job.agent_id, source.agent_version_no,
-            ):
-                if job.job_type == queue.TURN_COMPLETED:
-                    async with asyncio.timeout(MEMORY_WRITE_TIMEOUT_SECONDS):
-                        await _ingest_turn(job, source)
+    with memory_span(f"memory.completion.{job.job_type}", **{
+        "nexent.agent_run_id": job.run_id, "memory.agent_id": job.agent_id, "memory.attempt": job.attempts,
+    }) as span:
+        retry = False
+        try:
+            async with asyncio.timeout(240):
+                source = await _io("memory-completion-source", queue.read_source, job)
+                if source is not None and await _io(
+                    "memory-completion-switch", automatic_memory_allowed,
+                    source.tenant_id, source.user_id, job.agent_id, source.agent_version_no,
+                ):
+                    if job.job_type == queue.TURN_COMPLETED:
+                        async with asyncio.timeout(MEMORY_WRITE_TIMEOUT_SECONDS):
+                            await _ingest_turn(job, source)
+                        memory_facts(span, outcome="ingested")
+                    else:
+                        await _extract_answer(job, source, span)
                 else:
-                    await _extract_answer(job, source)
-    except Exception as exc:
-        retry = True
-        logger.warning("Memory completion failed run_id=%s type=%s attempt=%s error=%s",
-                       job.run_id, job.job_type, job.attempts, type(exc).__name__)
-    await _io("memory-completion-settle", queue.settle, job, retry=retry)
+                    memory_facts(span, outcome="source_unavailable" if source is None else "disabled")
+        except Exception as exc:
+            retry = True
+            memory_facts(span, outcome="retry", error_type=type(exc).__name__)
+            logger.warning("Memory completion failed run_id=%s type=%s attempt=%s error=%s",
+                           job.run_id, job.job_type, job.attempts, type(exc).__name__)
+        settled = await _io("memory-completion-settle", queue.settle, job, retry=retry)
+        memory_facts(span, settled=bool(settled), retry=retry)
 
 
 async def recover_memory_jobs():
