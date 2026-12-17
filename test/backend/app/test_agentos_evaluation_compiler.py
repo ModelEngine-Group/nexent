@@ -4,7 +4,7 @@
 import json
 from dataclasses import asdict
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, PropertyMock
 
 import pytest
 import pytest_asyncio
@@ -317,7 +317,10 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     use_workbench = kind.startswith("workbench")
     workbench_metadata = use_workbench and "metadata" in kind
     redis = object()
-    get_redis = mocker.patch.object(prepared_evaluation, "get_redis_client", return_value=redis)
+    get_redis = PropertyMock(return_value=redis)
+    mocker.patch.object(prepared_evaluation, "runtime_state_service", type(
+        "RuntimeState", (), {"enabled": True, "client": get_redis},
+    )())
     record = model_record(model_id=11, connect_status="available")
     model = create_model_config_from_record(record)
     mocker.patch("management.db.model.outlets.get_resolved_model_record", return_value=model.resolved_profile)

@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { join } from "node:path";
+import { writeFileSync } from "node:fs";
 import { journey } from "../../infra/automation/d4/runner/journey";
 import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario";
 import { runToken } from "../../infra/automation/d4/runner/runtime-config";
@@ -49,11 +50,14 @@ journey("PW-CHAT-03", async (context) => {
         `SIMPLE-${token}`,
       );
     } finally {
-      const identity = await page.request.get(
-        new URL("/api/user/current_user_info", page.url()).href,
-      );
-      expect(identity.ok()).toBe(true);
-      const info = (await identity.json()).data;
+      // Use real same-origin browser requests; bare HTTP clients have no browser session proof.
+      const identity = await page.evaluate(async () => {
+        const response = await fetch("/api/user/current_user_info");
+        return { ok: response.ok, payload: await response.json() };
+      });
+      expect(identity.ok).toBe(true);
+      const info = identity.payload.data;
+      expect(info).toBeTruthy();
       const userId = String(
         info.user?.user_id || info.user?.id || info.user_id || "",
       );
@@ -61,14 +65,17 @@ journey("PW-CHAT-03", async (context) => {
       expect(ownedRunIds.size).toBeGreaterThan(0);
       for (const runId of ownedRunIds) {
         const prefix = `workspace/${userId}/${runId}/outputs/`;
-        const listed = await page.request.get(
-          new URL("/api/file/storage", page.url()).href,
-          {
-            params: { prefix, limit: 0, include_urls: false },
-          },
-        );
-        expect(listed.ok()).toBe(true);
-        const files = (await listed.json()).files;
+        const listed = await page.evaluate(async (ownedPrefix) => {
+          const params = new URLSearchParams({
+            prefix: ownedPrefix,
+            limit: "0",
+            include_urls: "false",
+          });
+          const response = await fetch("/api/file/storage?" + params);
+          return { ok: response.ok, files: (await response.json()).files };
+        }, prefix);
+        expect(listed.ok).toBe(true);
+        const files = listed.files;
         expect(Array.isArray(files)).toBe(true);
         for (const file of files) {
           expect(typeof file.key).toBe("string");
@@ -257,6 +264,17 @@ journey("PW-CHAT-03", async (context) => {
           .map((step) => step.title);
         await chat.stopGeneration();
         const stoppedPlan = (await persistedPlans()).at(-1)!;
+        writeFileSync(
+          join(contract.caseDir, "stopped-plan-oracle.json"),
+          JSON.stringify(
+            {
+              conversation_id: conversationId,
+              plan: stoppedPlan,
+            },
+            null,
+            2,
+          ),
+        );
         expect(
           stoppedPlan.steps.some((step) => step.status !== "completed"),
         ).toBe(true);
@@ -300,7 +318,7 @@ journey("PW-CHAT-03", async (context) => {
       },
       async () => {
         await chat.sendAndWait(
-          "请提出一份新的协同调查执行计划供我审核，暂不执行。",
+          "基于本会话已给定的API v1/v2、UI兼容和SQLite迁移材料，提出一份新的发布风险调查执行计划供我审核。调查目标是旧客户端兼容、迁移不丢行及回滚可逆；全部工作仅对给定材料做文字推导，无需新仓库或外部服务，不写文件。暂不执行。",
         );
         const before = requests;
         await card().getByRole("button", { name: "取消", exact: true }).click();
@@ -377,6 +395,17 @@ journey("PW-CHAT-03", async (context) => {
         ).toBeDisabled();
         const finalPlan = page.getByRole("region", { name: "执行计划" });
         const executed = (await persistedPlans()).at(-1)!;
+        writeFileSync(
+          join(contract.caseDir, "final-plan-oracle.json"),
+          JSON.stringify(
+            {
+              conversation_id: conversationId,
+              plan: executed,
+            },
+            null,
+            2,
+          ),
+        );
         const lastAssistant = (await chat.persistedMessages())
           .filter((message) => message.role === "assistant")
           .at(-1)!;
