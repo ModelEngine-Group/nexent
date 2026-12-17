@@ -6,6 +6,7 @@ import json
 
 from contracts.agentos import LocalSearchOverrides
 from contracts.constants import environment
+from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
 from infrastructure.shared_aidp_tool import shared_aidp_parameters
 from nexent.core.agents.contracts.config import ToolConfig
 
@@ -154,7 +155,7 @@ def local_tool_revision(tenant_id: str, agent_id: int, version_no: int, row: dic
 
 def apply_local_parameter_overrides(tool: ToolConfig, parameters: dict) -> ToolConfig:
     """Retain the compiler's run-language and shared-AIDP ownership rules."""
-    params = {**tool.params, **parameters}
+    params = {**tool.params, **storage_knowledge_params(knowledge_tool_name(tool.name, tool.class_name), parameters)}
     canonical = LOCAL_SDK_CLASS_NAMES.get(tool.class_name)
     if canonical == "deepseek_search":
         params.pop("localization", None)

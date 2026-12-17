@@ -1,0 +1,39 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-TTFT-REASONING-20261214
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-TTFT-REASONING-20261214
+  title: 首 Token 计时识别不同格式的流式思考文本
+  description: 统一模型服务及旧客户端对非空思考增量的识别，保持原请求、输出与重试语义。
+  observed_behavior: 先返回 reasoning 或 reasoning_details 文本、随后才有正文时，轨迹可能将正文到达时间记为首 Token 时间。
+  expected_behavior: 首个有效思考文本立即触发一次计时，空字段、签名和加密元数据不触发，后续正文不覆盖实测值。
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: 原服务和 HTTP 用例只验证 reasoning_content。单独客户端用例覆盖 reasoning，但未验证服务端的流式解码和结构化思考。
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-TRAJECTORY]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-TTFT-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 核对思考字段变体、空块、加密元数据、长时间等待正文和首输出后失败时的计时。
+    - 业务输出与重试次数不变，首输出只计一次。
+    reason: 单元测试控制计时和字段边界，既有 D3 使用本机 HTTP 服务和真实 SDK 核对采集、事件、直方图与归档。
+    test_selectors:
+    - test/sdk/core/model_service/test_model_service_ttft.py
+    - test/sdk/monitor/test_monitoring_ttft.py
+    - test/sdk/core/model_service/test_model_service_observation.py
+    - test/sdk/core/model_service/test_model_attempt_capture.py
+  notes: >-
+    复用 nexent-doc/docs/Developing/chat-local-file-trajectory/ttft.md 的 AC-TTFT-01 和 AC-TTFT-02。
+    可观测性域负责。D3 独占回环 HTTP 服务、临时目录和 OTel 处理器，退出时关闭服务并检查线程。
+    正文按当前存储协议还原后核对。无共享数据准备或部署变更，未改变 API 与页面。

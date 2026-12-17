@@ -477,3 +477,17 @@ def test_memory_retrieval_records_error_before_tool_degrades(local_spans, fail):
     assert node.status.status_code == (StatusCode.ERROR if fail else StatusCode.OK)
     assert "private" not in str(node.attributes)
     assert result == ("Memory search failed. Continuing without memory results." if fail else "No relevant memories found.")
+
+
+def test_runtime_detail_records_timing_without_reparenting_agent_events(local_spans):
+    from nexent.monitor.phase_capture import runtime_detail
+
+    manager, exporter = local_spans
+    with manager.start_agent_run() as root, runtime_detail("model.request.prepare"):
+        assert trace.get_current_span() is root
+        root.add_event("agent.final_context")
+    detail, = [s for s in exporter.get_finished_spans() if s.name == "model.request.prepare"]
+    assert detail.parent.span_id == root.get_span_context().span_id
+    assert detail.attributes["nexent.node.kind"] == "context"
+    assert detail.attributes["nexent.duration_ms"] >= 0
+    assert not detail.events

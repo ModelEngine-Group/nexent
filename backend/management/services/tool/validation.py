@@ -9,14 +9,16 @@ from urllib.parse import urljoin
 
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL, AIDP_TENANT_ID, DATA_PROCESS_SERVICE, LOCAL_MCP_SERVER, NEXENT_MCP_INTERNAL_TOKEN
-from contracts.errors.exceptions import MCPConnectionError, NotFoundException, ToolExecutionException
+from contracts.errors.exceptions import MCPConnectionError, NotFoundException, ToolExecutionException, ValidationError
 from contracts.tool import ToolSourceEnum, ToolValidateRequest
 from infrastructure.object_storage.client import minio_client
+from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
 from management.db.knowledge_base.repository import get_knowledge_name_map_by_index_names
 from management.db.mcp.remote import get_mcp_authorization_token_by_name_and_url, get_mcp_custom_headers_by_name_and_url, get_mcp_server_by_name_and_tenant
 from fastmcp import Client
 from management.services.file.service import validate_urls_access
 from management.services.knowledge_base.service import (
+    ElasticSearchService,
     get_embedding_model_by_index_name,
     get_vector_db_core,
 )
@@ -28,10 +30,9 @@ from management.services.tool.common import (
 )
 from management.services.tool.langchain import discover_langchain_modules
 from nexent.core.concurrency import run_blocking
-from nexent.core.ext_components.aidp.constants import (
-    AIDP_SEARCH_TOOL_NAME, AIDP_SEARCH_TOOL_NAMES, INDEPENDENT_AIDP_SEARCH_TOOL_NAME,
-)
+from nexent.core.ext_components.aidp.constants import AIDP_SEARCH_TOOL_NAME, AIDP_SEARCH_TOOL_NAMES
 from nexent.core.ext_components.aidp.retrieval_config import validate_config
+from nexent.core.utils.tools_common_message import KNOWLEDGE_TOOL_SCOPE_FIELDS, parse_knowledge_indices
 from nexent.monitor import set_monitoring_context, set_monitoring_operation
 from pydantic_core import PydanticUndefined
 
@@ -221,10 +222,14 @@ def _validate_local_tool(
         if not tool_class:
             raise NotFoundException(f"Tool class not found for {tool_name}")
 
+        tool_name = knowledge_tool_name(tool_name, getattr(tool_class, "__name__", None))
         runtime_inputs = dict(inputs or {})
-
-        # Parse instantiation parameters first
-        instantiation_params = dict(params or {})
+        try:
+            if tool_name in KNOWLEDGE_TOOL_SCOPE_FIELDS and "index_names" in runtime_inputs:
+                runtime_inputs["index_names"] = parse_knowledge_indices(runtime_inputs["index_names"])
+            instantiation_params = dict(storage_knowledge_params(tool_name, params) or {})
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
         if tool_name == "deepseek_search":
             instantiation_params.pop("localization", None)
             instantiation_params.pop("max_content_chars", None)
@@ -252,6 +257,13 @@ def _validate_local_tool(
         if tool_name == "knowledge_base_search":
             index_names = instantiation_params.get("index_names", [])
             is_multimodal = instantiation_params.pop("multimodal", False)
+            allowed_index_names = None
+            if user_id and tenant_id and index_names:
+                allowed_index_names = ElasticSearchService.filter_accessible_indices(
+                    index_names, user_id=user_id, tenant_id=tenant_id,
+                )
+                if not allowed_index_names:
+                    raise ToolExecutionException("No configured knowledge bases are accessible")
 
             # Must have embedding model for knowledge base search
             if not index_names or not tenant_id:
@@ -260,7 +272,7 @@ def _validate_local_tool(
                 )
 
             embedding_model, model_id, _ = get_embedding_model_by_index_name(
-                tenant_id, index_names[0]
+                tenant_id, (allowed_index_names or index_names)[0]
             )
             if not embedding_model:
                 raise ToolExecutionException(
@@ -283,7 +295,7 @@ def _validate_local_tool(
             display_name_to_index_map = {}
             if index_names:
                 knowledge_name_map = get_knowledge_name_map_by_index_names(
-                    index_names,
+                    allowed_index_names if allowed_index_names is not None else index_names,
                     tenant_id=tenant_id,
                 )
                 for idx_name, kb_name in knowledge_name_map.items():
@@ -295,6 +307,7 @@ def _validate_local_tool(
                 "embedding_model": embedding_model,
                 "rerank_model": rerank_model,
                 "display_name_to_index_map": display_name_to_index_map,
+                "allowed_index_names": allowed_index_names,
                 # Internal access control: restrict results to specific document paths (path_or_urls)
                 "document_paths": instantiation_params.get("document_paths"),
             }
@@ -338,14 +351,6 @@ def _validate_local_tool(
                 if k not in ["observer", "rerank_model", "rerank"]
             }
             filtered_params["observer"] = None
-            if tool_name == INDEPENDENT_AIDP_SEARCH_TOOL_NAME:
-                # Older UI builds incorrectly sent the independent AIDP KDS
-                # selection under the local-search name ``index_names``.
-                # Normalize that alias without ever replacing the independent
-                # connector's own URL or API key.
-                legacy_index_names = filtered_params.pop("index_names", None)
-                if not filtered_params.get("kds_list") and legacy_index_names:
-                    filtered_params["kds_list"] = legacy_index_names
             if tool_name == AIDP_SEARCH_TOOL_NAME:
                 # AIDP credentials are sourced from ``contracts.constants.environment`` (i.e. the
                 # process environment). Inject them here exactly as
@@ -444,19 +449,15 @@ def _validate_local_tool(
         else:
             tool_instance = tool_class(**instantiation_params)
 
-        # # Only pass declared runtime inputs to forward() to avoid unexpected kwargs.
-        # declared_inputs = getattr(tool_class, "inputs", {}) or {}
-        # allowed_input_names = (
-        #     set(declared_inputs.keys()) if isinstance(declared_inputs, dict) else set()
-        # )
-        # filtered_runtime_inputs = (
-        #     {k: v for k, v in runtime_inputs.items() if k in allowed_input_names}
-        #     if allowed_input_names
-        #     else runtime_inputs
-        # )
-
-        result = tool_instance.forward(**(inputs or {}))
+        try:
+            result = tool_instance.forward(**runtime_inputs)
+        except ValueError as exc:
+            if tool_name in KNOWLEDGE_TOOL_SCOPE_FIELDS and str(exc).startswith(("query ", "index_names ")):
+                raise ValidationError(str(exc)) from exc
+            raise
         return result
+    except ValidationError:
+        raise
     except Exception as e:
         if protected:
             raise ToolExecutionException("Tool test failed. Check the connection and credentials.") from None
@@ -581,6 +582,8 @@ async def validate_tool_impl(
         else:
             raise Exception(f"Unsupported tool source: {source}")
 
+    except ValidationError:
+        raise
     except NotFoundException as e:
         logger.error(f"Tool not found: {e}")
         raise NotFoundException(str(e))

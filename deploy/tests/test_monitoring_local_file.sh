@@ -27,6 +27,7 @@ deployment_prepare_monitoring_env docker
 assert_eq "otlp" "$(deployment_get_env_var_file "$DEPLOYMENT_MONITORING_ENV" MONITORING_PROVIDER)" "default remote provider"
 assert_eq "false" "$(deployment_get_env_var_file "$DEPLOYMENT_MONITORING_ENV" ENABLE_TELEMETRY)" "remote export is off without the monitoring component"
 assert_eq "true" "$(deployment_get_env_var_file "$DEPLOYMENT_MONITORING_ENV" LOCAL_FILE_MONITORING_ENABLED)" "local capture without monitoring component"
+assert_eq "false" "$(deployment_get_env_var_file "$DEPLOYMENT_MONITORING_ENV" OTEL_EXPORT_TRAJECTORY_CONTENT)" "full trajectory export is opt-in"
 assert_eq "true" "$(deployment_get_env_var_file "$DEPLOYMENT_MONITORING_ENV" TRAJECTORY_READ_ENABLED)" "local reads"
 assert_eq "true" "$(deployment_get_env_var_file "$DEPLOYMENT_MONITORING_ENV" OTEL_EXPORTER_OTLP_METRICS_ENABLED)" "preserve metrics setting for a later remote deployment"
 export LOCAL_FILE_MONITORING_ENABLED=false
@@ -46,6 +47,8 @@ deployment_prepare_monitoring_env k8s
 assert_eq "true" "$(deployment_get_env_var_file "$DEPLOYMENT_MONITORING_ENV" LOCAL_FILE_MONITORING_ENABLED)" "local capture defaults on with a third-party provider"
 assert_eq "true" "$(deployment_get_env_var_file "$DEPLOYMENT_MONITORING_ENV" ENABLE_TELEMETRY)" "third-party export stays on with local capture"
 assert_eq "true" "$(deployment_render_helm_monitoring_global_values | awk '$1 == "localFileEnabled:" { print $2 }')" "Helm retains the local switch in dual mode"
+deployment_update_monitoring_env_var OTEL_EXPORT_TRAJECTORY_CONTENT true
+assert_eq '"true"' "$(deployment_render_helm_monitoring_global_values | awk '$1 == "exportTrajectoryContent:" { print $2 }')" "Helm installer passes through full trajectory export"
 deployment_prepare_config --components application --monitoring-provider phoenix
 deployment_prepare_monitoring_env docker
 assert_eq "otlp" "$(deployment_get_env_var_file "$DEPLOYMENT_MONITORING_ENV" MONITORING_PROVIDER)" "ignore remote choice when the monitoring component is off"
@@ -116,7 +119,8 @@ if render_chart \
   fail "Helm accepted the removed provider without the monitoring chart"
 fi
 render_chart \
-  --set global.monitoring.trajectoryRootDir=/custom/trajectory > "$TEST_DIR/custom.yaml"
+  --set global.monitoring.trajectoryRootDir=/custom/trajectory \
+  --set global.monitoring.exportTrajectoryContent=true > "$TEST_DIR/custom.yaml"
 "$PROJECT_ROOT/backend/.venv/bin/python" - "$TEST_DIR" "$PROJECT_ROOT" <<'PY'
 import sys
 from pathlib import Path
@@ -139,6 +143,7 @@ for provider in ('default', 'disabled', 'otlp', 'phoenix', 'langfuse', 'langsmit
     assert config['ENABLE_TELEMETRY'] == str(remote_enabled).lower()
     assert config['MONITORING_PROVIDER'] == selected_provider
     assert config['LOCAL_FILE_MONITORING_ENABLED'] == str(local_enabled).lower()
+    assert config['OTEL_EXPORT_TRAJECTORY_CONTENT'] == str(provider == 'custom').lower()
     assert config['TRAJECTORY_READ_ENABLED'] == str(local_enabled).lower()
     volume_names = {'nexent-runtime': 'nexent-trajectory', 'nexent-config': 'nexent-trajectory'}
     if local_enabled:

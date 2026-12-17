@@ -1237,7 +1237,10 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
             assert mcp.forward(scope="model-value", limit=1) == expected
         knowledge = build_sdk_local_tool(by_name[knowledge_name])
         assert knowledge.name == "knowledge_base_search"
-        result = knowledge.forward("facts", ["Blocked"])
+        denied = knowledge.forward("facts", ["Blocked"])
+        assert json.loads(denied)["results"] == [] and "no read permission" in denied
+        assert not knowledge_queries
+        result = knowledge.forward("facts", ["Open", "Blocked"])
         assert "authorized-document" in result and "secret-document" not in result
         assert "no read permission" in result
         from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
@@ -1258,7 +1261,9 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
             display_name_to_index_map={"Open": "kb-open", "Blocked": "kb-blocked"},
             vdb_core=SimpleNamespace(accurate_search=original_search),
         )
-        assert original.forward("facts", ["Blocked"]) == result
+        assert original.forward("facts", ["Blocked"]) == denied
+        assert not original_queries
+        assert original.forward("facts", ["Open", "Blocked"]) == result
         assert knowledge_queries == original_queries == [{
             "index_names": ["kb-open"], "query_text": "facts", "top_k": original.top_k,
         }]

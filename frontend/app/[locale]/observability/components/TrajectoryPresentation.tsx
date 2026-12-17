@@ -17,9 +17,26 @@ import type { TFunction } from "i18next";
 import { formatMetric, formatTraceTime } from "@/lib/trajectory";
 import type { TrajectoryNode } from "@/types/trajectory";
 
+export function agentCoreLabel(node: TrajectoryNode) {
+  if (node.kind !== "agent") return null;
+  const core = node.attributes["nexent.core_type"];
+  if (core === "jiuwen") return "Jiuwen";
+  return core === "smolagents" ? core : null;
+}
+
 export function trajectoryNodeName(node: TrajectoryNode, t: TFunction): string {
   if (
     node.kind === "tool" &&
+    node.attributes["nexent.tool.is_executor"] === true
+  ) {
+    return t("trajectory.tools.python_interpreter", {
+      defaultValue: node.name,
+    });
+  }
+  if (
+    node.kind === "tool" &&
+    (node.name !== "python_interpreter" ||
+      !node.attributes["nexent.tool.source"]) &&
     ["python_interpreter", "code", "parallel_executor"].includes(node.name)
   )
     return t(`trajectory.tools.${node.name}`, { defaultValue: node.name });

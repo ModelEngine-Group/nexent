@@ -327,7 +327,7 @@ def get_users_by_tenant_id(
 
         if search and search.strip():
             pattern = f"%{search.strip()}%"
-            email_match = UserTenant.user_email.ilike(pattern)
+            email_match = or_(UserTenant.user_email.ilike(pattern), UserTenant.display_name.ilike(pattern))
             if search_cas_username:
                 cas_match = exists().where(
                     UserOAuthAccount.user_id == UserTenant.user_id,
@@ -421,13 +421,17 @@ def soft_delete_user_tenant_by_user_id(user_id: str, deleted_by: str) -> bool:
         if deleted_by != user_id or has_any_role(roles_from_record(member), {"ADMIN", "SU", "ASSET_OWNER"}):
             check_managed_target(actor, member)
         check_admin_removal(session, member, roles_from_record(member), (), deleted_by)
-        result = (
-            session.query(UserTenant)
-            .filter(UserTenant.user_id == user_id, UserTenant.delete_flag == "N")
-            .update({"delete_flag": "Y", "updated_by": deleted_by, "update_time": "NOW()"})
-        )
+        return mark_user_membership_deleted(session, user_id, deleted_by)
 
-        return result > 0
+
+def mark_user_membership_deleted(session, user_id: str, deleted_by: str) -> bool:
+    """Mark an already authorized membership as deleted in the caller's transaction."""
+    result = (
+        session.query(UserTenant)
+        .filter(UserTenant.user_id == user_id, UserTenant.delete_flag == "N")
+        .update({"delete_flag": "Y", "updated_by": deleted_by, "update_time": func.now()})
+    )
+    return result > 0
 
 
 def soft_delete_users_by_tenant_id(tenant_id: str, deleted_by: str) -> bool:

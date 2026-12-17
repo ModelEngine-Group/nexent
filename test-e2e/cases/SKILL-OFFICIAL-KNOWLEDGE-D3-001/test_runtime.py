@@ -86,11 +86,8 @@ def knowledge_provider():
         yield url, calls, downloads
 
 
-def scope_options(provider, dataset):
-    if provider == "datamate":
-        return {"index_names": [dataset]}
-    # Both Skill forms submit arrays for catalog fields stored as JSON strings.
-    return {"dataset_ids": [dataset]}
+def scope_options(dataset):
+    return {"index_names": [dataset, DRAFT] if dataset != DRAFT else [dataset, PUBLISHED]}
 
 
 def verify_knowledge_scope(monkeypatch, tmp_path, core, provider, record_property):
@@ -125,23 +122,24 @@ def verify_knowledge_scope(monkeypatch, tmp_path, core, provider, record_propert
         skill_id, tool_id = install_official_skill(runtime, package, tool)
         base["server_url"] = url
         save_official_skill(runtime, skill_id, {
-            **base, **scope_options(provider, PUBLISHED), **published_options, "top_k": 2,
+            **base, **scope_options(PUBLISHED), **published_options, "top_k": 2,
         })
         version = publish_official_agent(runtime)
-        save_official_skill(runtime, skill_id, {**scope_options(provider, DRAFT), "top_k": 1})
+        save_official_skill(runtime, skill_id, {**scope_options(DRAFT), "top_k": 1})
 
-        argument = "question" if provider == "idata" else "query"
         runs = [
             (PUBLISHED, 2, published_options, {"version_no": version}),
             (WORKBENCH, 3, workbench_options, {"entrypoint": "workbench", "workbench": {
                 "mode": "generic_chat", "skill_mounts": [{"skill_id": skill_id, "config_values": {
-                    **base, **scope_options(provider, WORKBENCH), **workbench_options, "top_k": 3,
+                    **base, **scope_options(WORKBENCH), **workbench_options, "top_k": 3,
                 }}],
             }}),
         ]
         for dataset, limit, options, request in runs:
             title = f"{TITLE}{dataset}_"
-            response, executed, wire = run_official_tool(runtime, tool, {argument: QUERY}, f"{title}1", **request)
+            response, executed, wire = run_official_tool(
+                runtime, tool, {"query": QUERY, "index_names": [dataset]}, f"{title}1", **request,
+            )
             assert executed.agent_core == core
             registered, = [item for item in executed.tools if item.name == tool]
             assert registered.params["top_k"] == limit
@@ -174,7 +172,7 @@ def verify_knowledge_scope(monkeypatch, tmp_path, core, provider, record_propert
                 actual_scope = (
                     item.params["index_names"] if provider == "datamate" else json.loads(item.params["dataset_ids"])
                 )
-                assert actual_scope == [dataset]
+                assert actual_scope == scope_options(dataset)["index_names"]
             skills = db.scalars(select(SkillInstance).where(SkillInstance.skill_id == skill_id)).all()
             assert len(skills) == 2 and {item.version_no for item in skills} == {0, version}
             assert all(item.enabled and item.agent_id == runtime.agent_id and item.uses_shared_tool_config

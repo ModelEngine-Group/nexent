@@ -76,10 +76,12 @@ class RuntimeStream:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["agent", "skill"])
 @pytest.mark.parametrize("workbench", [False, True])
+@pytest.mark.parametrize("core", ["jiuwen", "smolagents"])
 @pytest.mark.parametrize("turn,source_id,user_index", [("new", "10", 0), ("followup", "12", 2), ("retry", "10", None)])
 async def test_saved_creation_identity_and_receipt_reach_runtime(
-    creator, kind, workbench, turn, source_id, user_index,
+    creator, kind, workbench, turn, source_id, user_index, core, monkeypatch,
 ):
+    monkeypatch.setattr(execution, "NEXENT_AGENT_CORE", core)
     save, history = creator
     if turn == "followup":
         save.side_effect = [12, 13]
@@ -109,7 +111,7 @@ async def test_saved_creation_identity_and_receipt_reach_runtime(
     assert conversation_id == 9 and metadata.query == "build"
     assert metadata.extra_metadata["trajectory_source_message_id"] == source_id
     assert metadata.extra_metadata["app_version"] == APP_VERSION
-    assert metadata.extra_metadata["core_type"] == "smolagents"
+    assert metadata.extra_metadata["core_type"] == core
     assert len(raw.closed) == 1 and raw.closed[0] is metadata
     assert all(context is metadata for context in raw.contexts)
     if user_index is None:

@@ -9,9 +9,10 @@ from typing import Any, Dict
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT, PERMISSION_PRIVATE, PERMISSION_READ
 from contracts.errors.exceptions import ValidationError, WorkbenchError
 from contracts.roles import has_any_role
+from infrastructure.knowledge_tool_parameters import skill_knowledge_params
 from infrastructure.official_email_skill import EMAIL_OPERATIONS, email_binding_changes, validate_email_tool_parameters
 from infrastructure.official_skill_packages import OFFICIAL_SINGLE_TOOL_PACKAGES
-from infrastructure.shared_tool_configuration import merge_shared_values
+from infrastructure.shared_tool_configuration import merge_shared_values, shared_tool_storage_params
 from infrastructure.skill_execution import merge_skill_tool_parameters
 
 
@@ -87,9 +88,16 @@ def select_workbench_skill_ids(
     return list(selected.values())
 
 
-def resolve_skill_config(schemas, defaults, published, runtime):
+def resolve_skill_config(schemas, defaults, published, runtime, *, skill_name=None):
     """Validate declared configuration after applying the three precedence layers."""
     fields = {item["name"]: item for item in schemas if isinstance(item, dict) and item.get("name")}
+    try:
+        defaults, published, runtime = (
+            skill_knowledge_params(skill_name, values, fields)
+            for values in (defaults, published, runtime)
+        )
+    except ValueError as exc:
+        raise WorkbenchError("RUNTIME_SKILL_CONFIG_INVALID") from exc
     values = deepcopy(defaults)
     values.update(deepcopy(published))
     values.update(deepcopy(runtime))
@@ -170,7 +178,8 @@ def workbench_tool_params(definition, instance_params, shared_skills):
     if instance_params is None and any(skill["shared_tool"]["requires_binding"] for skill in shared_skills):
         raise ValidationError("Official Skill requires an enabled shared Tool binding")
     changes = merge_skill_tool_parameters(tool_id, [
-        (skill["name"], mount_overrides(skill["shared_tool"], tool_id)) for skill in shared_skills
+        (skill["name"], shared_tool_storage_params(definition, mount_overrides(skill["shared_tool"], tool_id)))
+        for skill in shared_skills
     ])
     values = merge_shared_values(definition, instance_params, changes)
     if any("operations" in skill["shared_tool"] for skill in shared_skills):
@@ -180,7 +189,10 @@ def workbench_tool_params(definition, instance_params, shared_skills):
 
 def validate_workbench_overrides(record: dict, supplied: dict | None) -> None:
     """Reject contradictory values provided by two temporary configuration sources."""
-    if supplied and any(
+    if not record.get("workbench_temporary_fields") or not supplied:
+        return
+    supplied = shared_tool_storage_params(record, supplied)
+    if any(
         name in supplied and (supplied[name] != value or type(supplied[name]) is not type(value))
         for name, value in (record.get("workbench_temporary_fields") or {}).items()
     ):
