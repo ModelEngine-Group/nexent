@@ -1426,16 +1426,6 @@ def test_graph_alias_requires_an_existing_standard_term(mock_aidp_server):
     assert response["error_code"] == 40007
 
 
-def test_graph_statistics_reports_counts(mock_aidp_server):
-    client = TestClient(mock_aidp_server.app)
-    data = client.post(_kg_url("Statistics"), json={}, headers=_GRAPH_HEADERS).json()
-    assert data["total_node_count"] == sum(data["node_statistics"].values()) > 0
-    assert data["edge_statistics"]["alias_of"] == 2
-    full = client.post(_kg_url("Statistics"), json={"edge_statistics_topk": 100}, headers=_GRAPH_HEADERS).json()
-    assert data["total_edge_count"] == sum(full["edge_statistics"].values()) > 0
-    assert list(data["edge_statistics"]) == list(full["edge_statistics"])[:20]
-
-
 def test_graph_triple_groups_use_edge_properties(mock_aidp_server):
     client = TestClient(mock_aidp_server.app)
 

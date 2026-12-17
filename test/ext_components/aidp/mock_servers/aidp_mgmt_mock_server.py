@@ -4543,11 +4543,6 @@ class GraphEdgesBody(GraphReadBody):
     contains_count: bool = False
 
 
-class GraphStatsBody(GraphReadBody):
-    node_statistics_topk: int = Field(3, ge=1, le=10)
-    edge_statistics_topk: int = Field(20, ge=1, le=100)
-
-
 class GraphTriplesAddBody(BaseModel):
     type: Literal["terminology", "alias"]
     items: List[Dict[str, Any]] = Field(..., min_length=1)
@@ -4579,32 +4574,6 @@ class GraphMappingsQueryBody(BaseModel):
 
 _KG_PATH = "/KnowledgeBase/Tenants/{tenant_id}/KnowledgeBases/{kds_id}/KnowledgeGraph"
 
-
-@app.post(_KG_PATH + "/Statistics")
-def graph_statistics(
-    tenant_id: str,
-    kds_id: str,
-    body: GraphStatsBody,
-    authorization: Optional[str] = Header(default=None),
-) -> JSONResponse:
-    _check_auth(authorization)
-    graph = _ensure_graph(kds_id)
-    if graph is None:
-        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
-    node_counts: Dict[str, int] = {}
-    for node in graph.get("nodes", []):
-        node_type = str(node.get("node_type") or "unknown")
-        node_counts[node_type] = node_counts.get(node_type, 0) + 1
-    edge_counts: Dict[str, int] = {}
-    for edge in graph.get("edges", []):
-        relation = str(edge.get("relation") or "related_to")
-        edge_counts[relation] = edge_counts.get(relation, 0) + 1
-    return JSONResponse(content={
-        "total_node_count": len(graph.get("nodes", [])),
-        "total_edge_count": len(graph.get("edges", [])),
-        "node_statistics": dict(sorted(node_counts.items(), key=lambda x: -x[1])[:body.node_statistics_topk]),
-        "edge_statistics": dict(sorted(edge_counts.items(), key=lambda x: -x[1])[:body.edge_statistics_topk]),
-    })
 
 @app.post(_KG_PATH + "/Edges")
 def graph_query_edges(

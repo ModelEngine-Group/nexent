@@ -147,9 +147,7 @@ def _graph_request(
             f"AIDP graph {operation} request failed: {exc!s}",
         )
     except httpx.HTTPStatusError as exc:
-        if exc.response.status_code == 422 and operation in {
-            "statistics", "edges_query",
-        }:
+        if exc.response.status_code == 422 and operation == "edges_query":
             try:
                 body = exc.response.json()
             except ValueError:
@@ -340,29 +338,11 @@ def _normalize_graph_payload(payload: Any) -> Dict[str, Any]:
     return result
 
 
-def _normalize_statistics(payload: Any) -> Dict[str, Any]:
-    raw = payload if isinstance(payload, dict) else {}
-    node_stats = raw.get("node_statistics") or raw.get("node_type_statistics") or {}
-    edge_stats = raw.get("edge_statistics") or raw.get("relation_statistics") or {}
-    return {
-        "total_node_count": _as_int(raw.get("total_node_count")),
-        "total_edge_count": _as_int(raw.get("total_edge_count")),
-        "node_statistics": _as_int_dict(node_stats),
-        "edge_statistics": _as_int_dict(edge_stats),
-    }
-
-
 def _as_int(value: Any) -> int:
     try:
         return int(value)
     except (TypeError, ValueError):
         return 0
-
-
-def _as_int_dict(value: Any) -> Dict[str, int]:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): _as_int(count) for key, count in value.items()}
 
 
 def _require_text(raw: Dict[str, Any], key: str, label: str) -> str:
@@ -490,34 +470,6 @@ def _validate_page_window(limit_begin: int, limit_count: int) -> None:
 # ==================== Public operations ====================
 
 
-def get_graph_statistics_impl(
-    server_url: str,
-    api_key: str,
-    kds_id: str,
-    node_statistics_topk: int = 3,
-    edge_statistics_topk: int = 20,
-) -> Dict[str, Any]:
-    """Read whole-graph counts; type/relation details are top-k only."""
-    if node_statistics_topk < 1 or node_statistics_topk > 10:
-        raise AppException(
-            ErrorCode.COMMON_PARAMETER_INVALID,
-            "Graph node statistics topk must be between 1 and 10",
-        )
-    if edge_statistics_topk < 1 or edge_statistics_topk > 100:
-        raise AppException(
-            ErrorCode.COMMON_PARAMETER_INVALID,
-            "Graph edge statistics topk must be between 1 and 100",
-        )
-    data = _graph_request(server_url, api_key, "statistics", kds_id, {
-        "node_statistics_topk": node_statistics_topk, "edge_statistics_topk": edge_statistics_topk,
-    })
-    result = _normalize_statistics(data)
-    for key, limit in (("node_statistics", node_statistics_topk), ("edge_statistics", edge_statistics_topk)):
-        ranked = sorted(result[key].items(), key=lambda item: item[1], reverse=True)
-        result[key] = dict(ranked[:limit])
-    return result
-
-
 def _matches_edge_filters(edge: dict, filters: dict) -> bool:
     """Reject ignored filters instead of silently showing unrelated rows."""
     for key, expected in filters.items():
@@ -563,9 +515,12 @@ def query_graph_edges_impl(
     data = _graph_request(server_url, api_key, "edges_query", kds_id, payload)
     if not isinstance(data, list) and not (isinstance(data, dict) and isinstance(data.get("edges"), list)):
         raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "Invalid edge list response")
-    if len(_iterate_records(data, preferred_key="edges")) > edge_limit_count:
+    page_edge_count = len(_iterate_records(data, preferred_key="edges"))
+    if page_edge_count > edge_limit_count:
         raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "AIDP returned more edges than requested")
     result = _normalize_graph_payload(data)
+    # Paging follows the provider window, even when rows are deduplicated or hidden.
+    result["page_edge_count"] = page_edge_count
     if any(
         (head_node_id and edge["source"] != head_node_id)
         or (tail_node_id and edge["target"] != tail_node_id)
@@ -814,6 +769,8 @@ def _triple_filter(group: str | None, relation: str | List[str] | None) -> dict:
         return {"relation": "alias_of"}
     if group is None:
         return {}
+    if group == "ordinary" and relation is None:
+        return {"is_terminology": False}
     candidates = relation if isinstance(relation, list) else [relation or ""]
     names = list(dict.fromkeys(name.strip() for name in candidates))
     if group != "ordinary" or not names or any(not name or name in _STRUCTURAL_RELATIONS for name in names):
@@ -855,7 +812,7 @@ def query_graph_triples_impl(
     for edge in graph["edges"]:
         head, tail = nodes[edge["source"]], nodes[edge["target"]]
         attrs, name = edge["properties"], edge["relation"]
-        if name == "alias_of" and group != "terminology":
+        if name == "alias_of" and group in (None, "mappings"):
             pair = tuple(sorted((head["id"], tail["id"])))
             if pair not in seen_pairs:
                 groups["mappings"].append(_mapping_from_edge(head, tail, attrs))
@@ -871,13 +828,13 @@ def query_graph_triples_impl(
                 **attrs, "source": head["name"], "relation": name, "target": tail["name"],
             }))
     total = graph.get("total_edge_count")
-    if total is None and offset == 0 and not graph["edges"]:
+    if total is None and offset == 0 and not graph["page_edge_count"]:
         total = 0
     return {
         **groups,
         "counts": {key: len(rows) for key, rows in groups.items()},
         "total_edge_count": total,
-        "has_more": offset + page_size < total if total is not None else len(graph["edges"]) == page_size,
+        "has_more": offset + page_size < total if total is not None else graph["page_edge_count"] == page_size,
         "pagination_supported": True,
         "source": "edges",
     }

@@ -39,24 +39,8 @@ export const useGraphInvalidation = (id: string) => {
   );
 };
 
-/** Load relation suggestions only when browsing ordinary triples. */
-export const useAidpGraphStatistics = (
-  id: string,
-  enabled: boolean,
-  topk = 20
-) => {
-  const scope = useAidpQueryScope();
-  return useQuery({
-    ...graphReadOptions,
-    queryKey: [...scope.key, "graph", id, "statistics", topk],
-    queryFn: () => aidpKnowledgeService.getGraphStatistics(id, 3, topk),
-    enabled: scope.enabled && enabled && !!id,
-  });
-};
-
 export const useAidpGraphTriples = (
   id: string,
-  enabled: boolean,
   request: AidpGraphTriplePage
 ) => {
   const scope = useAidpQueryScope();
@@ -71,7 +55,7 @@ export const useAidpGraphTriples = (
         throw error;
       }
     },
-    enabled: scope.enabled && enabled && !!id,
+    enabled: scope.enabled && !!id,
   });
 };
 

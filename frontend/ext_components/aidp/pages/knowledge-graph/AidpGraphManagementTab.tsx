@@ -8,7 +8,6 @@ import { useGraphRelationNames } from "./hooks/useGraphRelationNames";
 
 import {
   Alert,
-  AutoComplete,
   Pagination,
   Select,
   App,
@@ -46,7 +45,6 @@ import log from "@/lib/logger";
 import {
   useAddAidpGraphTriples,
   useAidpGraphTriples,
-  useAidpGraphStatistics,
   useChangeAidpGraphAlias,
   useDeleteAidpGraphTriples,
   useGraphInvalidation,
@@ -119,24 +117,12 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const [relationInput, setRelationInput] = useState<string>();
+  const [relationInput, setRelationInput] = useState("");
   const [relation, setRelation] = useState<string>();
   const [lookupBy, setLookupBy] = useState<"entity" | "term">("term");
   const [lookupText, setLookupText] = useState("");
   const [lookup, setLookup] = useState("");
-  const stats = useAidpGraphStatistics(
-    knowledgeBaseId,
-    activeTab === "ordinary",
-    100
-  );
-  const options = Object.keys(stats.data?.edge_statistics ?? {})
-    .filter((name) => !relations.isBuiltin(name))
-    .map((value) => ({ value }));
-  const selectedRelation =
-    activeTab === "ordinary"
-      ? (relation ??
-        (options.length ? options.map(({ value }) => value) : undefined))
-      : undefined;
+  const allOrdinaryRelations = activeTab === "ordinary" && !relation;
   const resetFilter = () => {
     setPage(1);
     setSelectedKeys([]);
@@ -149,29 +135,25 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
       return;
     }
     setRelation(name || undefined);
-    setRelationInput(name || undefined);
+    setRelationInput(name);
     resetFilter();
   };
 
   const [form] = Form.useForm<TripleFormValues>();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const triplesQuery = useAidpGraphTriples(
-    knowledgeBaseId,
-    activeTab !== "ordinary" || !!selectedRelation,
-    {
-      group: activeTab,
-      page,
-      page_size: pageSize,
-      relation: selectedRelation,
-      lookup:
-        activeTab === "mappings" && lookup
-          ? lookupBy === "term"
-            ? { term: lookup }
-            : { entity: lookup }
-          : undefined,
-    }
-  );
+  const triplesQuery = useAidpGraphTriples(knowledgeBaseId, {
+    group: activeTab,
+    page,
+    page_size: pageSize,
+    relation: activeTab === "ordinary" ? relation : undefined,
+    lookup:
+      activeTab === "mappings" && lookup
+        ? lookupBy === "term"
+          ? { term: lookup }
+          : { entity: lookup }
+        : undefined,
+  });
   const total =
     triplesQuery.data?.total_edge_count ?? triplesQuery.data?.total_count;
   const offset = (page - 1) * pageSize;
@@ -1076,27 +1058,15 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           {activeTab === "ordinary" && (
-            <AutoComplete
+            <Input.Search
+              aria-label={t("aidpKnowledge.graphTripleRelation")}
+              placeholder={t("aidpKnowledge.graphRelationQuery")}
               style={{ width: 260 }}
-              value={relationInput ?? relation ?? ""}
+              value={relationInput}
               allowClear
-              onClear={() => applyRelation("")}
-              options={options}
-              filterOption={(input, option) =>
-                (option?.value ?? "")
-                  .toLowerCase()
-                  .includes(input.toLowerCase())
-              }
-              onChange={setRelationInput}
-              onSelect={applyRelation}
-            >
-              <Input.Search
-                aria-label={t("aidpKnowledge.graphTripleRelation")}
-                placeholder={t("aidpKnowledge.graphRelationQuery")}
-                onSearch={applyRelation}
-                loading={stats.isLoading}
-              />
-            </AutoComplete>
+              onChange={(event) => setRelationInput(event.target.value)}
+              onSearch={applyRelation}
+            />
           )}
           {activeTab === "mappings" && (
             <Space.Compact>
@@ -1203,15 +1173,11 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
       {activeTab === "ordinary" && (
         <Alert
           showIcon
-          type={stats.isError ? "warning" : "info"}
+          type="info"
           title={
             relation
               ? t("aidpKnowledge.graphRelationScope", { relation })
-              : t(
-                  stats.isError
-                    ? "aidpKnowledge.graphRelationStatsError"
-                    : "aidpKnowledge.graphRelationTopScope"
-                )
+              : t("aidpKnowledge.graphOrdinaryEdgeScope")
           }
         />
       )}
@@ -1282,7 +1248,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
                   locale={{
                     emptyText: loadError ? null : (
                       <Empty
-                        description={t("aidpKnowledge.graphTriplesEmpty")}
+                        description={t("aidpKnowledge.graphOrdinaryPageEmpty")}
                       />
                     ),
                   }}
@@ -1332,7 +1298,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         {total != null && (
           <span>
             {t(
-              aliasEdges
+              aliasEdges || allOrdinaryRelations
                 ? "aidpKnowledge.graphEdgeTotal"
                 : "aidpKnowledge.graphTripleTotal",
               { total }

@@ -84,7 +84,6 @@ from ext_components.aidp.services.aidp_graph_service import (
     GraphValidationError,
     add_graph_triples_impl,
     delete_graph_triples_impl,
-    get_graph_statistics_impl,
     query_graph_alias_mappings_impl,
     query_graph_triples_impl,
     update_graph_alias_mapping_impl,
@@ -421,13 +420,6 @@ class DownloadAidpDocumentRequest(BaseModel):
     """AIDP file selected for download."""
 
     file_uuid: AidpFileUuid = Field(..., description="AIDP file UUID")
-
-
-class GraphStatisticsRequest(BaseModel):
-    """Whole-graph statistics request; type details are top-k only."""
-
-    node_statistics_topk: int = Field(3, ge=1, le=10)
-    edge_statistics_topk: int = Field(20, ge=1, le=100)
 
 
 class GraphTripleQueryRequest(BaseModel):
@@ -809,31 +801,6 @@ async def get_graph_template(
 # ---------------------------------------------------------------------------
 
 
-async def _graph_read(operation: str, service, *args) -> JSONResponse:
-    try:
-        result = await run_blocking(operation, service, *args, lane="control-io", owner="config")
-    except GraphValidationError as exc:
-        return JSONResponse(status_code=422, content={"detail": exc.detail})
-    return JSONResponse(status_code=HTTPStatus.OK, content=result)
-
-
-@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/statistics")
-async def get_graph_statistics(
-    request: Request,
-    kds_id: Annotated[str, Path(description="Knowledge base ID")],
-    body: GraphStatisticsRequest,
-) -> JSONResponse:
-    """Read whole-graph counts; type/relation detail lists are top-k only."""
-    user_id, tenant_id = await _auth(request)
-    perms.require_permission(kds_id, user_id, tenant_id, required="READ")
-    server_url, api_key = _credentials()
-    return await _graph_read(
-        "aidp-graph-statistics", get_graph_statistics_impl,
-        server_url, api_key, kds_id,
-        body.node_statistics_topk, body.edge_statistics_topk,
-    )
-
-
 @aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/triples/query")
 async def query_graph_triples(
     request: Request,
@@ -844,10 +811,15 @@ async def query_graph_triples(
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="READ")
     server_url, api_key = _credentials()
-    return await _graph_read(
-        "aidp-graph-triples-query", query_graph_triples_impl,
-        server_url, api_key, kds_id, body.page, body.page_size, body.group, body.relation,
-    )
+    try:
+        result = await run_blocking(
+            "aidp-graph-triples-query", query_graph_triples_impl,
+            server_url, api_key, kds_id, body.page, body.page_size, body.group, body.relation,
+            lane="control-io", owner="config",
+        )
+    except GraphValidationError as exc:
+        return JSONResponse(status_code=422, content={"detail": exc.detail})
+    return JSONResponse(status_code=HTTPStatus.OK, content=result)
 
 
 @aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/triples")

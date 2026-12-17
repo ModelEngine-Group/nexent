@@ -14,19 +14,6 @@ export interface AidpGraphTemplate {
   value: AidpGraphParameter[];
 }
 
-/**
- * Whole-graph statistics read from AIDP.
- *
- * `node_statistics` / `edge_statistics` are top-k maps, not exhaustive type
- * lists; the UI must label them accordingly.
- */
-export interface AidpGraphStatistics {
-  total_node_count: number;
-  total_edge_count: number;
-  node_statistics: Record<string, number>;
-  edge_statistics: Record<string, number>;
-}
-
 export interface AidpGraphTerminologyTriple {
   source: { term: string; term_code?: string };
   relation: string;

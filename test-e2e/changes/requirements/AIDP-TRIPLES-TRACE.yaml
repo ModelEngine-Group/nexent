@@ -1,0 +1,29 @@
+schema_version: '1.0'
+change:
+  change_id: AIDP-TRIPLES-TRACE
+  change_type: requirement
+  requirement_id: AIDP-TRIPLES-TRACE
+  title: AIDP 三元组管理和检索溯源子图
+  description: 三类管理列表直接使用 Edges 分页，普通列表不依赖关系频次统计。检索溯源仍由 FusionSearch 提供，本次分页调整不改变检索行为。
+  affected_features:
+    existing: [AIDP-RETRIEVAL]
+    added: []
+    modified: [F-111]
+    retired: []
+  affected_cases:
+    existing: []
+    added: [AIDP-TRIPLES-EDGES-D2-001]
+    modified: [AIDP-RET-PROTOCOL-D2-001, AIDP-RET-REAL-D3-001, AOS-TRANSPORT-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 原有测试只覆盖指定关系及旧版混合读取，需要验证默认非术语窗口、系统边混入和过滤失效。
+    behaviors:
+    - 普通页可省略关系或按明确的业务关系筛选，保留分页偏移与边数，不额外查询。
+    - 阻止系统关系作为业务筛选，不将别名作为普通记录，也不在过滤失效后扩大查询。
+    test_selectors:
+    - test/ext_components/aidp/test_aidp_graph_service.py::TestTripleQueryAdapter
+    - test/ext_components/aidp/test_aidp_graph_service.py::TestGraphPaths
+    - test/ext_components/aidp/test_aidp_mgmt_mock_server.py::test_graph_triple_groups_use_edge_properties
+    - test/backend/gateway/test_exposure.py::test_triples_do_not_expose_graph_statistics
+  notes: F-111 下由 aidp 负责 Edges 协议。检索用例沿用分支现有变更，独立于三元组列表。

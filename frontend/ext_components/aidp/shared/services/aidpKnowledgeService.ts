@@ -18,7 +18,6 @@ import { getAuthHeaders } from "@/lib/auth";
 import log from "@/lib/logger";
 import { parseAidpGraphTemplate } from "../utils/parseAidpGraphTemplate";
 import type {
-  AidpGraphStatistics,
   AidpGraphTemplate,
   AidpGraphAliasQuery,
   AidpGraphAliasQueryResult,
@@ -322,23 +321,6 @@ class AidpKnowledgeService {
       body: JSON.stringify(body),
     });
     return (await response.json()) as T;
-  }
-
-  /**
-   * Read whole-graph counts. The type/relation maps are top-k only.
-   */
-  async getGraphStatistics(
-    id: string,
-    nodeStatisticsTopk = 3,
-    edgeStatisticsTopk = 20
-  ): Promise<AidpGraphStatistics> {
-    return this.postGraph<AidpGraphStatistics>(
-      API_ENDPOINTS.aidpMgmt.kbGraphStatistics(id),
-      {
-        node_statistics_topk: nodeStatisticsTopk,
-        edge_statistics_topk: edgeStatisticsTopk,
-      }
-    );
   }
 
   async queryGraphTriples(

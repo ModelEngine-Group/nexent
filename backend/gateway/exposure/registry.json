@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-751-rows",
+  "revision": "generated-750-rows",
   "routes": [
     {
       "method": "GET",
@@ -1329,17 +1329,6 @@
       "target": "management",
       "source": "backend/ext_components/aidp/apps/aidp_mgmt_app.py",
       "route_id": "route-9619334946328cbc",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
-      "method": "POST",
-      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/graph/statistics",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/ext_components/aidp/apps/aidp_mgmt_app.py",
-      "route_id": "route-c0272854044e9758",
       "credential_kinds": [
         "session"
       ]

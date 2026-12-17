@@ -352,7 +352,8 @@ class TestAidpGraphRoutes:
         )
         assert required == ["READ"]
 
-    def test_triple_page_preserves_provider_validation(self, monkeypatch):
+    @pytest.mark.parametrize("filters", [{}, {"relation": ["uses", "runs"]}])
+    def test_triple_page_preserves_provider_validation(self, monkeypatch, filters):
         from ext_components.aidp.apps import aidp_mgmt_app as module
 
         detail = [{"loc": ["body", "relation_filter"], "msg": "Invalid edge property"}]
@@ -361,9 +362,9 @@ class TestAidpGraphRoutes:
         monkeypatch.setattr(module.perms, "require_permission", MagicMock())
         response = _client().post(
             "/aidp-mgmt/knowledge-bases/9/graph/triples/query",
-            headers=_bearer(), json={"group": "ordinary", "relation": ["uses", "runs"]},
+            headers=_bearer(), json={"group": "ordinary", **filters},
         )
-        lookup.assert_called_once_with(SERVER_URL, API_KEY, "9", 1, 20, "ordinary", ["uses", "runs"])
+        lookup.assert_called_once_with(SERVER_URL, API_KEY, "9", 1, 20, "ordinary", filters.get("relation"))
         assert response.status_code == 422 and response.json() == {"detail": detail}
 
     def test_delete_triples_route_rejects_empty_items(self):

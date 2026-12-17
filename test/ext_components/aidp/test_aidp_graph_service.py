@@ -85,7 +85,6 @@ class TestGraphPaths:
         )
 
         suffixes = {
-            "statistics": "KnowledgeGraph/Statistics",
             "edges_query": "KnowledgeGraph/Edges",
             "triples_add": "Triples/Add",
             "triples_delete": "Triples/Delete",
@@ -180,22 +179,6 @@ class TestGraphNormalization:
         node_a = next(node for node in result["nodes"] if node["id"] == "entity:a")
         assert node_a["properties"]["description"] == "first"
 
-    def test_statistics_aliases_are_normalized(self, graph_module):
-        result = graph_module._normalize_statistics(
-            {
-                "total_node_count": "12",
-                "total_edge_count": 7,
-                "node_type_statistics": {"entity": "9", "event": 3},
-                "relation_statistics": {"rel": 7},
-            }
-        )
-        assert result == {
-            "total_node_count": 12,
-            "total_edge_count": 7,
-            "node_statistics": {"entity": 9, "event": 3},
-            "edge_statistics": {"rel": 7},
-        }
-
 
 class TestFixedGraphContract:
     def test_nested_rows_and_flat_edges_share_ids_and_deduplicate(self, graph_module):
@@ -259,14 +242,6 @@ class TestFixedGraphContract:
         assert [edge["target"] for edge in result["edges"]] == ["d"]
         assert {node["id"] for node in result["nodes"]} == {"a", "d"}
 
-    def test_statistics_preserve_totals(self, graph_module, monkeypatch):
-        captured = self._capture(graph_module, monkeypatch, {
-            "total_edge_count": 33, "edge_statistics": {"contains": 1, "uses": 4},
-        })
-        stats = graph_module.get_graph_statistics_impl("http://aidp", "key", "9", edge_statistics_topk=1)
-        assert captured["payload"] == {"node_statistics_topk": 3, "edge_statistics_topk": 1}
-        assert stats["edge_statistics"] == {"uses": 4}
-        assert stats["total_edge_count"] == 33
 
 class TestGraphValidation:
     def _capture(self, module, monkeypatch, response):
@@ -445,6 +420,28 @@ class TestTripleQueryAdapter:
         assert data["terminology"][0]["is_terminoligy"] is True
         assert data["ordinary"] == data["mappings"] == []
 
+    def test_default_ordinary_page_reads_one_non_terminology_window(self, graph_module, monkeypatch):
+        request = MagicMock(return_value={"edges": [
+            self.row("alias_of"), self.row("CHUNK_HOP"), self.row("rare", chunk_ids=["c1"]),
+        ]})
+        monkeypatch.setattr(graph_module, "_graph_request", request)
+        data = graph_module.query_graph_triples_impl("url", "key", "9", 2, 3, "ordinary")
+        request.assert_called_once_with("url", "key", "edges_query", "9", {
+            "edge_limit_begin": 3, "edge_limit_count": 3, "contains_count": True,
+            "relation_filter": {"is_terminology": False},
+        })
+        assert data["counts"] == {"ordinary": 1, "terminology": 0, "mappings": 0}
+        assert data["ordinary"][0]["relation"] == "rare"
+        assert data["total_edge_count"] == 23 and data["has_more"]
+
+    def test_ordinary_system_only_page_keeps_next_page_without_count(self, graph_module, monkeypatch):
+        link = self.row("alias_of")
+        del link["total_count"]
+        self._capture_query(graph_module, monkeypatch, {"edges": [link, link]})
+        data = graph_module.query_graph_triples_impl("url", "key", "9", 1, 2, "ordinary")
+        assert data["ordinary"] == data["mappings"] == []
+        assert data["total_edge_count"] is None and data["has_more"]
+
     def test_ordinary_filters_before_paging(self, graph_module, monkeypatch):
         captured = self._capture_query(graph_module, monkeypatch, {"edges": [self.row("业务", chunk_ids=["c1"])]})
         result = graph_module.query_graph_triples_impl("url", "key", "9", 3, 10, "ordinary", "业务")
@@ -480,10 +477,11 @@ class TestTripleQueryAdapter:
         assert data["counts"] == {"terminology": 1, "ordinary": 1, "mappings": 1}
         assert data["mappings"][0]["confirm_source"] == "manual"
 
-    def test_refuses_ignored_filters(self, graph_module, monkeypatch):
-        self._capture_query(graph_module, monkeypatch, {"edges": [self.row("uses")]})
+    @pytest.mark.parametrize("group,flag", [("terminology", False), ("ordinary", True)])
+    def test_refuses_ignored_filters(self, graph_module, monkeypatch, group, flag):
+        self._capture_query(graph_module, monkeypatch, {"edges": [self.row("uses", is_terminology=flag)]})
         with pytest.raises(AppException):
-            graph_module.query_graph_triples_impl("url", "key", "9", group="terminology")
+            graph_module.query_graph_triples_impl("url", "key", "9", group=group)
 
     def test_batch_mapping_and_provider_add_count(self, graph_module, monkeypatch):
         captured = self._capture_query(graph_module, monkeypatch, {"add_count": 0})

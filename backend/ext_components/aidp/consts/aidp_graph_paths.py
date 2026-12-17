@@ -10,7 +10,6 @@ from urllib.parse import quote
 
 _KB_PATH = "/KnowledgeBase/Tenants/{tenant_id}/KnowledgeBases/{kds_id}"
 AIDP_GRAPH_PATHS: Final[dict[str, str]] = {
-    "statistics": "KnowledgeGraph/Statistics",
     "edges_query": "KnowledgeGraph/Edges",
     "triples_add": "Triples/Add",
     "triples_delete": "Triples/Delete",
