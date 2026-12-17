@@ -59,6 +59,6 @@ it("loads and saves a Dify dataset using the connection entered in the Skill for
   expect(Object.fromEntries(request.searchParams)).toEqual({ dify_api_base: "http://dify.test/v1" });
   expect(new Headers(init?.headers).get("X-Provider-API-Key")).toBe("fixture-key");
   expect(onSave).toHaveBeenCalledWith(expect.arrayContaining([
-    expect.objectContaining({ name: "dataset_ids", value: ["sample"] }),
+    expect.objectContaining({ name: "index_names", value: ["sample"] }),
   ]));
 });

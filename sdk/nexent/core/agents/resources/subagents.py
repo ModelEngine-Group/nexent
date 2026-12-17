@@ -29,6 +29,7 @@ from nexent.monitor import (
     get_agent_monitoring_context,
     get_monitoring_manager,
 )
+from nexent.monitor.agent_core import recorded_core
 from nexent.monitor.agent_fact import child_run_scope
 from nexent.monitor.run_timing import RunTiming
 
@@ -86,6 +87,7 @@ class SubAgentToolWrapper:
         "_invocation_name",
         "_runtime_identity",
         "_agent_version_name",
+        "_agent_core",
         "_task_extractor",
         "_invocation_factory",
         "_on_success",
@@ -111,6 +113,7 @@ class SubAgentToolWrapper:
         object.__setattr__(self, "_observer", observer)
         object.__setattr__(self, "_agent_id", agent_id)
         object.__setattr__(self, "_agent_version_name", (runtime_identity or {}).get("version_name"))
+        object.__setattr__(self, "_agent_core", recorded_core((runtime_identity or {}).get("agent_core")))
         object.__setattr__(self, "_runtime_identity", {
             key: value for key, value in (runtime_identity or {}).items()
             if key in {"runtime_ref", "version_no", "display_name", "origin"} and value is not None
@@ -243,6 +246,7 @@ class SubAgentToolWrapper:
                 agent_display_name=getattr(self._inner, "display_name", None), query=task_text,
                 agent_version_no=self._runtime_identity.get("version_no"),
                 agent_version_name=self._agent_version_name,
+                extra_metadata={**(parent.extra_metadata or {}), "core_type": self._agent_core},
                 monitoring_run_id=str(invocation_id),
                 monitoring_parent_run_id=parent.monitoring_run_id,
             )

@@ -126,7 +126,9 @@ it("shows iData document counts and creation dates after opening the configured 
   fireEvent.click(option("民航规章库"));
   expect(option("民航规章库")).toHaveAttribute("aria-selected", "true");
   fireEvent.click(drawer.getByRole("button", { name: "确认" }));
-  expect(await config.findByText("民航规章库", { exact: true })).toBeVisible();
+  expect((await config.findAllByText("民航规章库", { exact: true })).filter((entry) =>
+    entry.closest('[data-config-part="config-column"]')
+  )).toHaveLength(1);
   const datasetRequest = fetchMock.mock.calls
     .find(([url]) => new URL(url).pathname === "/api/idata/datasets");
   expect(Object.fromEntries(new URL(datasetRequest![0]).searchParams)).toEqual({

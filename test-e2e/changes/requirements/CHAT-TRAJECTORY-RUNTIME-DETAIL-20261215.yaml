@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-RUNTIME-DETAIL-20261215
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-RUNTIME-DETAIL-20261215
+  title: 调用前准备汇总各项耗时，末次调用结束后展示结果处理与资源清理
+  description: 两个核心分别记录内部步骤，在调用前准备中直接展示明细，独立阶段不重复计时。按最后结束的调用和整轮结束时间确定收尾区间。
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-STARTUP-FAILURE-D3-001]
+    added: []
+    modified: [CHAT-TRAJECTORY-CAPTURE-D3-001, CHAT-TRAJECTORY-JIUWEN-IO-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 首次调用前只归组本轮的运行准备，排除独立阶段、重试和其他智能体，兼容历史记录、失败和缺失边界。
+    - 调用前准备直接展示内部明细。并行调用取最晚结束时间，未发生调用或边界不可信时不补收尾节点。
+    - 子智能体执行与初始化分别校验，九问重试时逐次核对请求准备和参数拒绝，确保新增计时不影响执行次数与诊断归属。
+    reason: 单元测试验证归组和展示，三个已有 D3 验证 SDK 真实执行、归档和 Ops 冷读，无需新增 D1。
+    test_selectors:
+    - test/backend/services/trajectory/test_phase_nodes.py
+    - test/backend/services/trajectory/test_snapshot_pages.py
+    - test/sdk/core/agents/test_adapter_failure_lifecycle.py
+    - test/sdk/core/agents/test_child_run_timing.py
+    - test/sdk/core/agents/test_jiuwen_argument_trajectory.py
+    - test/sdk/core/agents/observability/test_phase_capture.py
+    - frontend/tests/component/trajectoryPhases.test.tsx
+  notes: >
+    可观测性负责。复用三个用例自有的临时归档、本地模型服务、受管线程及清理断言。
+    CAPTURE 的完整环境仍为 blocked，单独执行相关场景。

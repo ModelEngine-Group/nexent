@@ -5,12 +5,14 @@ import json
 import os
 import sys
 import types
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event
 from unittest.mock import ANY, MagicMock, call, patch
 
 import pytest
+
+from nexent.core.utils.tools_common_message import KNOWLEDGE_TOOL_SCOPE_FIELDS
 
 TEST_ROOT = Path(__file__).resolve().parents[3]
 PROJECT_ROOT = TEST_ROOT.parent
@@ -142,6 +144,7 @@ class _MockProcessType:
 
 @dataclass
 class _MockAgentRunMetadata:
+    extra_metadata: dict = field(default_factory=dict)
     agent_name: str | None = None
     query: str | None = None
     agent_display_name: str | None = None
@@ -288,6 +291,7 @@ class _MockSearchResultTextMessage:
         return dict(self.__dict__)
 
 
+mock_tools_common_message_module.KNOWLEDGE_TOOL_SCOPE_FIELDS = KNOWLEDGE_TOOL_SCOPE_FIELDS
 mock_tools_common_message_module.ToolCategory = _MockToolCategory
 mock_tools_common_message_module.ToolSign = _MockToolSign
 mock_tools_common_message_module.SearchResultTextMessage = _MockSearchResultTextMessage

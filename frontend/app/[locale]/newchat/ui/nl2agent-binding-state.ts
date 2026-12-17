@@ -214,19 +214,12 @@ export function reducer(
       if (item.knowledgePreparation === action.prepared) return item;
       if (item.knowledgeEdited)
         return { ...item, knowledgePreparation: action.prepared };
-      const field =
-        action.prepared.tool_name === "aidp_search"
-          ? "kds_list"
-          : "index_names";
       const params = mergeKnowledgeConfig(
         action.params,
         action.prepared.tool_name,
         {
           ...action.prepared.settings,
-          [field]:
-            action.prepared.tool_name === "aidp_search"
-              ? JSON.stringify(action.prepared.selected_values)
-              : action.prepared.selected_values,
+          index_names: action.prepared.selected_values,
         }
       );
       const fieldErrors = validateNl2AgentResourceConfig(params);

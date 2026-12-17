@@ -10,3 +10,12 @@ export function getUserDisplayName(
     ? casUsername.trim()
     : fallback;
 }
+
+export function isValidUsername(value: string): boolean {
+  const username = value.trim();
+  return (
+    username.length > 0 &&
+    Array.from(username).length <= 100 &&
+    !/[@\p{C}\p{Z}]/u.test(username.replaceAll(" ", ""))
+  );
+}

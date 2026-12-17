@@ -763,6 +763,14 @@ class AccountConflictError(Exception):
     """An account email or stable identity conflicts with an existing record."""
 
 
+class UsernameConflictError(AccountConflictError):
+    """A login name belongs to another active account."""
+
+
+class InvalidUsernameError(ValidationError):
+    """A login name has an unsupported format."""
+
+
 def sampling_configuration_error_payload(exception: Optional[BaseException]) -> Optional[dict]:
     """Expose only actionable sampling intent errors, never raw provider details."""
     seen = set()
