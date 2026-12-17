@@ -19,7 +19,7 @@ def _install_module(monkeypatch, name, **attributes):
 
 
 def test_recover_streaming_runs_finishes_redis_state(monkeypatch):
-    from runtime import recovery
+    from runtime.execution import recovery
 
     monkeypatch.setattr(recovery, "fail_streaming_assistant_messages", MagicMock(
         return_value=[
@@ -37,7 +37,7 @@ def test_recover_streaming_runs_finishes_redis_state(monkeypatch):
 
 @pytest.mark.parametrize("sandbox_enabled", [False, True])
 def test_maintenance_redis_failure_leaves_conversation_update_for_transaction_rollback(monkeypatch, sandbox_enabled):
-    from runtime import identity
+    from runtime.execution import identity
 
     monkeypatch.setattr(identity, "uses_distributed_runtime", lambda: sandbox_enabled)
     session = object()
@@ -289,7 +289,7 @@ async def test_upload_recovery_uses_management_lane_and_returns_owned_task(monke
 
 def test_durable_recovery_retries_failed_redis_write_without_clearing_repair(monkeypatch):
     from redis.exceptions import ConnectionError
-    from runtime import recovery
+    from runtime.execution import recovery
 
     from infrastructure.rdb.agent_execution import RunIdentity
 

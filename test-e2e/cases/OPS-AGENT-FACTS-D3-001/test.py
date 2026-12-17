@@ -399,7 +399,8 @@ def model_peer(request):
 def _resume_app(info, tenant, channel, threads, monkeypatch):
     from agentos.protocol import BODY_KEY, PRINCIPAL_KEY
     from nexent.core.concurrency import ManagedTaskSpec
-    from runtime.agentos import legacy_resume, resume
+    from runtime.agentos.conversation import legacy_replay as legacy_resume
+    from runtime.agentos.lifecycle import commands as resume
 
     monkeypatch.setattr(legacy_resume, "read_legacy_resume_state", lambda *_: (False, ("streaming", None)))
     monkeypatch.setattr(legacy_resume, "agent_run_manager", SimpleNamespace(get_agent_run_info=lambda *_: info))

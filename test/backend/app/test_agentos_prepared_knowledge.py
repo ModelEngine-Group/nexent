@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from test.common.local_agent_tools import create_local_tool
-from runtime.agentos import prepared_evaluation
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 
 from agent_execution.preparation.model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
@@ -54,7 +54,7 @@ def test_materialized_tool_keeps_live_resource_namespace(mocker, shared):
     from agentos.protocol import KnowledgeSearchBinding
     from agentos.knowledge import KnowledgeBaseGrant, KnowledgeSearchGrant
     from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-    from runtime.agentos import prepared_knowledge
+    from runtime.agentos.prepared import knowledge as prepared_knowledge
 
     actor = ServicePrincipal("user-a", "tenant-a")
     resource = KnowledgeBaseGrant(
@@ -85,7 +85,7 @@ def test_materialized_tool_keeps_live_resource_namespace(mocker, shared):
 @pytest.mark.asyncio
 async def test_prepared_knowledge_search_preserves_scope_and_model_revision(mocker, knowledge_tool, change, status, aliased, metadata_client):
     from management.services.agent.preparation import knowledge_search
-    from runtime.agentos import prepared_knowledge
+    from runtime.agentos.prepared import knowledge as prepared_knowledge
 
     if aliased:
         knowledge_tool.name = "tenant_knowledge"
@@ -185,7 +185,7 @@ async def test_prepared_knowledge_search_preserves_scope_and_model_revision(mock
 async def test_prepared_knowledge_reranking_keeps_named_then_tenant_default(mocker, knowledge_tool, named_available, metadata_client):
     from agentos.protocol import ToolBinding
     from management.services.agent.preparation import knowledge_search
-    from runtime.agentos import prepared_knowledge
+    from runtime.agentos.prepared import knowledge as prepared_knowledge
 
     knowledge_tool.params.update(rerank=True, rerank_model_name="repo/named")
     index = {
@@ -390,7 +390,7 @@ def test_prepared_model_revision_matches_database_list_and_id_formats(mocker):
     listed = row | {"update_time": "2026-11-10T13:40:00Z"}
     mocker.patch("agent_execution.snapshot.models.get_model_records", return_value=[listed])
     stub_resolved_model_catalog(mocker, listed)
-    mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=row)
+    mocker.patch("runtime.agentos.prepared.evaluation.get_model_by_model_id", return_value=row)
     agent = AgentConfig(agent_id=7, version_no=2, name="agent", description="", model_name=selected.cite_name, tools=[])
     mocker.patch("contracts.constants.environment.NEXENT_SANDBOX_DEFAULT_LEVEL", "local")
     prepared = evaluation_snapshot.compile_snapshot(agent, [selected], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
@@ -405,7 +405,7 @@ def test_prepared_model_revision_matches_database_list_and_id_formats(mocker):
 @pytest.mark.parametrize("binding_ids", [["sdk_knowledge:"], ["sdk_knowledge:tenant", "sdk_knowledge:tenant"]])
 def test_knowledge_alias_shape_is_rejected_before_storage_access(mocker, binding_ids):
     from agentos.protocol import ToolBinding
-    from runtime.agentos import prepared_knowledge
+    from runtime.agentos.prepared import knowledge as prepared_knowledge
 
     lookup = mocker.patch.object(prepared_knowledge, "_current_grant")
     if len(binding_ids) == 1:
@@ -424,7 +424,7 @@ def test_distinct_knowledge_catalog_aliases_keep_independent_sdk_configuration(m
     from types import SimpleNamespace
 
     from agentos.protocol import ToolBinding
-    from runtime.agentos import prepared_knowledge
+    from runtime.agentos.prepared import knowledge as prepared_knowledge
 
     storage = mocker.patch.object(prepared_knowledge, "_current_grant")
     models = mocker.patch.object(prepared_knowledge, "get_model_by_model_id")

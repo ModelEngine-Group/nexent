@@ -15,7 +15,7 @@ from agentos.knowledge import (
     ModelVersion,
 )
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
-from runtime.knowledge_base.tool_search import KnowledgeToolSearch
+from runtime.knowledge_base.tools.retrieval import KnowledgeToolSearch
 
 
 def binding(knowledge_id=1, model_id=2):

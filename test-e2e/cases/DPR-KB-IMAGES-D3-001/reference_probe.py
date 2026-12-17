@@ -38,9 +38,9 @@ from nexent.core.concurrency.cancellation import RunCancellationScope
 from nexent.core.utils.observer import ProcessType
 from nexent.storage.errors import ScopeDenied
 from PIL import Image
-from runtime.images import WebImageFilter
+from runtime.media.filters import WebImageFilter
 from runtime.knowledge_base import content
-from runtime.knowledge_images import KnowledgeImageFilter
+from runtime.media.knowledge import KnowledgeImageFilter
 
 from infrastructure.agentos_client import AgentOSClient
 from infrastructure.agentos_identity import ServicePrincipal
@@ -200,7 +200,7 @@ async def scenario(endpoint):
         },
     )
 
-    from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+    from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
 
     config._knowledge_tool_class = KnowledgeBaseSearchTool
 

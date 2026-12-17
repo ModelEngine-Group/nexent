@@ -11,7 +11,7 @@ from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from fastapi import FastAPI
 from management.services.agent.runtime import client as runtime_client
 from runtime.agentos.middleware import AgentOSMiddleware
-from runtime.api import creator_ingress
+from runtime.api.agent import creator as creator_ingress
 from management.services.agent.nl2agent import prompt_service as nl2agent_prompt_service
 
 from infrastructure.agentos_client import AgentOSClient

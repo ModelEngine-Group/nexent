@@ -68,7 +68,7 @@ async def test_nl2agent_context_budget_resolution_and_fallback(monkeypatch):
     from agentos.protocol import PreparedAgentCreatorRun
     from infrastructure.agentos_identity import ServicePrincipal
     from nexent.core.agents.contracts.config import ModelConfig
-    from runtime.agentos import prepared_agent_creator as runtime
+    from runtime.agentos.prepared import agent_creator as runtime
 
     snapshot = _make_context_budget_snapshot()
     monkeypatch.setattr(runtime, "_materialize_model", lambda *_: ModelConfig(

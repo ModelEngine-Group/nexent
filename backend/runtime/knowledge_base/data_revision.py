@@ -4,8 +4,8 @@
 import hashlib
 import json
 
-from runtime.knowledge_base.chunk_view import ChunkReadView
-from runtime.knowledge_base.publication import published_files
+from runtime.knowledge_base.chunk.view import ChunkReadView
+from runtime.knowledge_base.files.publication import published_files
 
 
 def knowledge_data_revision(records, knowledge_id, *, context):

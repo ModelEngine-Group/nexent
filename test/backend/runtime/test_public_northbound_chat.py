@@ -28,8 +28,8 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb import conversation_message_write
 from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
-from runtime.agentos import northbound_ingress
-from runtime.api import northbound_chat
+from runtime.agentos.northbound import ingress as northbound_ingress
+from runtime.api.northbound import chat as northbound_chat
 
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
@@ -424,7 +424,7 @@ async def test_stop_does_not_reconcile_replacement_generation(mocker):
 
 
 def test_northbound_client_idempotency_keys_are_scoped_to_the_caller():
-    from runtime.agentos.northbound_preparation import _reservation_key
+    from runtime.agentos.northbound.preparation import _reservation_key
 
     payload = NorthboundChatPreparation(
         chat=NorthboundChatRequest(agent_name="agent", query="hello"), idempotency_key="submitted",
@@ -439,7 +439,7 @@ def test_northbound_client_idempotency_keys_are_scoped_to_the_caller():
 @pytest.mark.parametrize("accepted", [True, False])
 async def test_local_audit_releases_redis_reservation_and_counts_only_accepted_usage(mocker, accepted):
     import asyncio
-    from runtime.agentos import northbound_preparation
+    from runtime.agentos.northbound import preparation as northbound_preparation
 
     release = AsyncMock()
     state = SimpleNamespace(enabled=True, release_idempotency_async=release)

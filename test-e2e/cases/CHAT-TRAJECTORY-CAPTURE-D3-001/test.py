@@ -82,7 +82,7 @@ def test_capture_interactive_card_preserves_stop_status(runtime, monkeypatch, cr
     from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY, NL2A_WRAPPER_NAME
     from nexent.core.agents.cores.smolagents import agent as module
     from ops.services.trajectory.projection import execution_values
-    from runtime.agentos.prepared_agent_creator import _Nl2AgentBoundaryObserver
+    from runtime.agentos.prepared.agent_creator import _Nl2AgentBoundaryObserver
 
     payload = {'agent_id': 7, 'subtype': 'requirement_clarification', 'questions': [{
         'question_id': 'scope', 'question_type': 'text', 'title': 'Which region?',
@@ -813,9 +813,9 @@ def test_capture_creator_entrypoints_bind_saved_identity_and_cold_read(runtime, 
     from management.services.skill import creation as skill_creation
     from nexent.core.concurrency.context import _reset_current_thread_manager, _set_current_thread_manager
     from nexent.monitor import AgentRunMetadata, agent_monitoring_context, get_agent_monitoring_context
-    from runtime.agentos import (
-        agent_creator_config, creator_definition, ephemeral, prepared_agent_creator, prepared_skill_creator,
-    )
+    from runtime.agentos.creator import config as agent_creator_config, definition as creator_definition
+    from runtime.agentos.lifecycle import ephemeral
+    from runtime.agentos.prepared import agent_creator as prepared_agent_creator, skill_creator as prepared_skill_creator
     from runtime.agentos.middleware import AgentOSMiddleware
 
     system_id = 77 if kind == 'agent' else 78

@@ -17,7 +17,7 @@ from infrastructure.redis.run_state import RuntimeStateService
 from management.services.conversation.creator import runtime as creator_runtime
 from management.services.conversation.creator.runtime import CreatorControl
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
-from runtime.agentos import ephemeral
+from runtime.agentos.lifecycle import ephemeral
 
 
 def test_creator_redis_claim_lease_and_stale_generation_fences(monkeypatch):

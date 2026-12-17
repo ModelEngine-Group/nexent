@@ -4,7 +4,7 @@
 from contextlib import contextmanager
 
 from nexent.storage.models import DeleteReceipt, VectorKey, VectorRecord, WriteReceipt
-from runtime.knowledge_base.chunk_view import ChunkReadView
+from runtime.knowledge_base.chunk.view import ChunkReadView
 
 from test.backend.services.test_knowledge_chunk_write_service import (
     creation as creation,  # noqa: PLC0414

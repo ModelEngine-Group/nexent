@@ -9,7 +9,7 @@ from nexent.core.agents.cores.smolagents.tool_fastpath import OFFICIAL_FASTPATH_
 from nexent.core.ext_components.aidp.aidp_search_tool import AidpSearchTool
 from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
 from nexent.core.tools.read_skill_md_tool import ReadSkillMdTool
-from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
 
 OFFICIAL_CLASSES = (KnowledgeBaseSearchTool, ReadSkillMdTool, ReadSkillConfigTool, AidpSearchTool)
 

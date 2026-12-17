@@ -473,11 +473,11 @@ sys.modules["services.evaluation_prompt_service"] = _eval_prompt_service_module
 _services_pkg.evaluation_prompt_service = _eval_prompt_service_module
 
 _thread_lifecycle_service_module = types.ModuleType(
-    "runtime.thread_management"
+    "runtime.execution.threads"
 )
 _thread_lifecycle_service_module.config_thread_manager = MagicMock()
 _thread_lifecycle_service_module.config_thread_manager = MagicMock()
-sys.modules["runtime.thread_management"] = _thread_lifecycle_service_module
+sys.modules["runtime.execution.threads"] = _thread_lifecycle_service_module
 sys.modules["management.thread_management"] = _thread_lifecycle_service_module
 _services_pkg.thread_lifecycle_service = _thread_lifecycle_service_module
 
@@ -619,7 +619,7 @@ def service_module(monkeypatch):
         agent_evaluation_service = importlib.import_module("management.services.evaluation.runs")
 
         async def forward_case(payload, user_id, tenant_id):
-            from runtime.agentos.evaluation import collect_observer_output
+            from runtime.agentos.evaluation.router import collect_observer_output
 
             info, _ = await agent_evaluation_service.prepare_agent_run()
             return await collect_observer_output(info, agent_evaluation_service.agent_run, MagicMock())

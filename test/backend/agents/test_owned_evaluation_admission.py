@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from unittest.mock import Mock
 
 import pytest
-from runtime.sandbox_evaluation import dispatch_owned_evaluation
+from runtime.sandbox.evaluation import dispatch_owned_evaluation
 
 from nexent.core.concurrency import LanePolicy, ThreadManager
 

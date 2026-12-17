@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from agentos.errors import RuntimeUpstreamError
 from nexent.storage.errors import InvalidInput, OperationCancelled, OutcomeUnknown, ScopeDenied, Unavailable
-from runtime.knowledge_base import dispatch
+from runtime.knowledge_base.ingestion import dispatch
 
 
 @pytest.fixture
@@ -227,7 +227,7 @@ async def test_slow_delete_preserves_base_order_and_leaves_three_dispatch_slots(
 
 def test_data_process_lanes_are_bounded_and_separate_from_control_io():
     from management.thread_management import config_thread_manager
-    from runtime.thread_management import runtime_thread_manager
+    from runtime.execution.threads import runtime_thread_manager
 
     for manager in (config_thread_manager, runtime_thread_manager):
         lanes = {lane.name: lane for lane in manager.snapshot().lanes}

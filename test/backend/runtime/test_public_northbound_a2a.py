@@ -14,8 +14,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware
-from runtime.agentos import a2a_ingress, a2a_preparation
-from runtime.api import northbound_a2a
+from runtime.agentos.a2a import ingress as a2a_ingress, preparation as a2a_preparation
+from runtime.api.northbound import a2a as northbound_a2a
 from starlette.responses import JSONResponse, StreamingResponse
 
 from infrastructure.agentos_identity import ServicePrincipal

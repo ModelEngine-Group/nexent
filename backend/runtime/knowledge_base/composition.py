@@ -49,8 +49,8 @@ def management_knowledge_client():
 
 
 def default_service():
-    from runtime.knowledge_base.service import KnowledgeService
-    from runtime.model.service import ModelService
+    from runtime.knowledge_base.admission import KnowledgeService
+    from runtime.model.inference import ModelService
 
     from infrastructure.model_adapter import get_adapter_from_config
     from infrastructure.rdb.model_invocation import read_invocation_model

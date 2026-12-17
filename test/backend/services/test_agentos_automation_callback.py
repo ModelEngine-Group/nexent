@@ -10,8 +10,8 @@ from agentos.protocol import AgentOperation, AgentRunLookup, AgentRunReference, 
 from agent_execution.preparation.tool_config import AUTOMATION_PROPOSAL_TOOL
 from infrastructure.agentos_identity import AgentOSIdentityError, ServicePrincipal, sign_call, verify_call
 from management.services.automation import agentos_callback
-from runtime.agentos import prepared_automation
-from runtime.agentos.prepared_automation import materialize_automation_tool
+from runtime.agentos.prepared import automation as prepared_automation
+from runtime.agentos.prepared.automation import materialize_automation_tool
 
 
 ACTOR = ServicePrincipal("actor", "tenant")

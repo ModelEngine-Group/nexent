@@ -39,9 +39,9 @@ from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import ObjectRef, OperationContext, Revision, SearchQuery
 from nexent.storage.objects import read_verified_object
 from PIL import Image
-from runtime.knowledge_base.ingestion import KnowledgeIngestor
+from runtime.knowledge_base.ingestion.text import KnowledgeIngestor
 from runtime.knowledge_base.search import KnowledgeSearchService
-from runtime.model.service import ModelService
+from runtime.model.inference import ModelService
 
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.file_processing.objects import bind_cleanse_objects

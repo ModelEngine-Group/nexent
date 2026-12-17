@@ -16,7 +16,7 @@ from agentos.protocol import (
     RerankOptions,
 )
 from pydantic import TypeAdapter, ValidationError
-from runtime.model.service import ModelAccessError, ModelService
+from runtime.model.inference import ModelAccessError, ModelService
 
 from infrastructure.agentos_identity import ServicePrincipal
 
@@ -215,7 +215,7 @@ async def test_shared_embedding_health_uses_an_available_runtime_lane(monkeypatc
     from threading import Event, get_ident
     from infrastructure import memory_embedding_health as health, memory_io
     from nexent.core.concurrency import LanePolicy, ThreadManager
-    from runtime.thread_management import runtime_thread_manager
+    from runtime.execution.threads import runtime_thread_manager
 
     # Use the actual Runtime lane names; an invented lane must not silently
     # degrade shared health into process-local-only state.

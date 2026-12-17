@@ -42,7 +42,7 @@ def test_chunk_request_rejects_invalid_windows_and_file_scope(updates):
 @pytest.fixture
 def browse(sample):
     from agentos.knowledge import KnowledgeChunks, KnowledgeChunksGrant
-    from runtime.knowledge_base.chunks import KnowledgeChunksService
+    from runtime.knowledge_base.chunk.browse import KnowledgeChunksService
 
     s, original, grant, record, samples = sample
     grant = KnowledgeChunksGrant(knowledge_id=1, collection='kb', resource_tenant_id=s.actor.tenant_id, revision='a' * 64)
@@ -80,7 +80,7 @@ async def test_native_window_keeps_physical_id_and_no_fabricated_manifest(browse
     from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
 
     s, request, grant, _, service = browse
-    storage = mocker.patch("runtime.knowledge_base.chunks.native_chunk_window", return_value=(
+    storage = mocker.patch("runtime.knowledge_base.chunk.browse.native_chunk_window", return_value=(
         "b" * 64, 2, [("physical", {"id": "display", "path_or_url": "old.txt", "content": "old"}, None)],
     ))
     request = request.model_copy(update={"native_documents": True, "standalone_path": "old.txt"})

@@ -13,7 +13,7 @@ from agent_execution.preparation.model_config import create_model_config_from_re
 from agent_execution.preparation.model_overrides import apply_turn_model_generation
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent.preparation import evaluation_snapshot
-from runtime.agentos import prepared_evaluation
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 from test.backend.services.model_profile_helpers import canonical_record, stub_resolved_model_catalog
 
 

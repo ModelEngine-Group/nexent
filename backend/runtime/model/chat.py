@@ -5,7 +5,7 @@ from agentos.protocol import ChatInvocation, ChatMessage, ChatOptions
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.model_adapter import get_adapter_from_config
 from infrastructure.rdb.model_invocation import read_invocation_model
-from runtime.model.service import ModelService
+from runtime.model.inference import ModelService
 
 
 async def invoke_chat_prompt(

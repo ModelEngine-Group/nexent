@@ -10,7 +10,7 @@ import pytest
 from agentos.protocol import PreparedAgentCreatorRun
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY
-from runtime.agentos import prepared_agent_creator as runtime
+from runtime.agentos.prepared import agent_creator as runtime
 
 
 def test_callback_catalog_preserves_all_local_tools_and_receipts(mocker):

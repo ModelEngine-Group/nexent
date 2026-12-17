@@ -6,7 +6,7 @@ from dataclasses import replace
 import pytest
 from agentos.knowledge import KnowledgeChunks
 from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
-from runtime.knowledge_base.chunks import _window
+from runtime.knowledge_base.chunk.browse import _window
 
 from test.backend.services.test_knowledge_chunk_view import context
 from test.backend.services.test_knowledge_chunk_view import (

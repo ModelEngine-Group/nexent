@@ -212,7 +212,7 @@ async def test_all_alternatives_survive_pages_and_binding_defaults(mocker, mode)
 
 @pytest.mark.parametrize("language", ["zh", "en"])
 def test_model_prompt_demands_independent_assessments(language):
-    from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
+    from runtime.agentos.creator.config import build_nl2agent_system_prompt
 
     prompt = build_nl2agent_system_prompt(language)
     assert '"assessments"' in prompt and '"satisfies"' in prompt and '"reason"' in prompt

@@ -346,7 +346,7 @@ def test_legacy_agent_reasoning_reaches_provider_and_history_controls(runtime, m
     from sqlalchemy import update
     from management.db.models import AgentInfo
     from management.services.agent.preparation import core_policy
-    from runtime.agentos import prepared_evaluation
+    from runtime.agentos.prepared import evaluation as prepared_evaluation
 
     monkeypatch.setattr(core_policy, "NEXENT_AGENT_CORE", core)
     monkeypatch.setattr(prepared_evaluation, "NEXENT_AGENT_CORE", core)

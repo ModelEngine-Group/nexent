@@ -17,9 +17,9 @@ from nexent.core.agents.cores.smolagents.agent import NexentAgent
 from nexent.core.agents.cores.smolagents.prompt import skill_creator_stage_templates
 from nexent.core.prompts import load_prompt
 from nexent.core.utils.observer import MessageObserver
-from runtime.agentos import prepared_skill_creator as runtime
-from runtime.agentos.prepared_skill_creator import create_nl2skill_agent_config
-from runtime.agentos.prepared_skill_creator import get_nl2skill_prompt_template
+from runtime.agentos.prepared import skill_creator as runtime
+from runtime.agentos.prepared.skill_creator import create_nl2skill_agent_config
+from runtime.agentos.prepared.skill_creator import get_nl2skill_prompt_template
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])

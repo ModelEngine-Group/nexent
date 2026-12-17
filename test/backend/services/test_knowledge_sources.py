@@ -20,7 +20,7 @@ from nexent.core.concurrency import (
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied, Unavailable
 from nexent.storage.models import OperationContext, StorageScope, VectorGroup
 from pydantic import ValidationError
-from runtime.knowledge_base.sources import KnowledgeSourcesService
+from runtime.knowledge_base.files.sources import KnowledgeSourcesService
 
 from infrastructure.agentos_identity import ServicePrincipal
 
@@ -122,7 +122,7 @@ async def test_missing_collection_is_empty_without_group_query(boundary):
 
 async def test_native_sources_use_current_agentos_grant(boundary, mocker):
     s = boundary
-    native = mocker.patch("runtime.knowledge_base.sources.native_source_groups",
+    native = mocker.patch("runtime.knowledge_base.files.sources.native_source_groups",
                           return_value=(True, s.vectors.group.return_value))
     assert "native_documents" not in s.request.model_dump()
     result = await s.service.list_sources(s.request.model_copy(update={"native_documents": True}), s.actor)

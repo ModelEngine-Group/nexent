@@ -9,7 +9,7 @@ from agentos.protocol import ModelMetadata, ModelResult
 from agentos.knowledge import ObjectReference
 from agentos.knowledge_documents import KnowledgeDocument
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, ScopeDenied
-from runtime.knowledge_base import document_append as module
+from runtime.knowledge_base.chunk import append as module
 
 from test.backend.services.test_knowledge_document_append import (
     append as append,  # noqa: PLC0414

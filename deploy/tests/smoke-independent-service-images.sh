@@ -180,7 +180,7 @@ from infrastructure.trace.bootstrap import monitoring_manager
 from infrastructure.trace.trajectory_store import CaptureIdentity
 from nexent.core.concurrency import LanePolicy, ManagedThreadSpec, ThreadManager
 from nexent.monitor import AgentRunMetadata
-from runtime.trajectory import configure_runtime_trajectory
+from runtime.execution.trajectory import configure_runtime_trajectory
 
 owner = "trajectory-capture" if LOCAL_FILE_MONITORING_ENABLED else "trajectory-read"
 tenant = "trajectory-smoke"

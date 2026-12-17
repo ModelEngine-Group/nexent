@@ -31,7 +31,6 @@ from gateway.application import create_gateway_app
 from gateway.utils.configuration import load_settings
 from permission.identity.protocol import sign_delegation, verify_identity
 from permission.identity.downstream import identity_context
-from runtime.api.identity_routes import is_runtime_service_request
 from permission.identity.middleware import GatewayIdentityMiddleware
 
 
@@ -68,8 +67,7 @@ async def test_gateway_database_identity_protocol(monkeypatch):
     monkeypatch.setattr(environment, "GATEWAY_SIGNING_SECRET", secret)
     management, runtime = FastAPI(), FastAPI()
     management.add_middleware(GatewayIdentityMiddleware, audience="management", required=True)
-    runtime.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True,
-                           internal_runtime_request=is_runtime_service_request)
+    runtime.add_middleware(GatewayIdentityMiddleware, audience="runtime", required=True)
     reached, lookup_calls, closed = [], [], []
 
     @management.post("/api/internal/identity/resolve")

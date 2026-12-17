@@ -32,7 +32,8 @@ from contracts.errors.exceptions import AgentDraftEditError, AgentRunAlreadyActi
 from infrastructure.nl2agent_draft_validation import Nl2AgentDraftSaveError
 from infrastructure.agentos_identity import ServicePrincipal
 # Load the Runtime dependencies before the local SDK stubs.
-import runtime.agentos.ephemeral
+import agent_execution.preparation.prompt_catalog
+import runtime.agentos.lifecycle.ephemeral
 import management.services.model.adapter
 from management.api.northbound import routes as northbound
 from management.api.agent.creator.routes import nl2agent_run_api, require_agent_create_permission, router as agent_creator_router
@@ -135,9 +136,9 @@ sys.modules['nexent.core'] = types.ModuleType('nexent.core')
 sys.modules['nexent.core.agents'] = types.ModuleType('nexent.core.agents')
 sys.modules['nexent.core.agents.contracts.config'] = agent_model_stub
 # Route tests stub the SDK package; coordination admission has its own tests.
-runtime_sandbox_stub = types.ModuleType('runtime.sandbox_runtime')
+runtime_sandbox_stub = types.ModuleType('runtime.sandbox.ownership')
 runtime_sandbox_stub.require_business_admission = Mock()
-sys.modules['runtime.sandbox_runtime'] = runtime_sandbox_stub
+sys.modules['runtime.sandbox.ownership'] = runtime_sandbox_stub
 sys.modules['nexent.monitor'] = monitoring_stub
 sys.modules['nexent.monitor.monitoring'] = monitoring_stub
 sys.modules['infrastructure.rdb.client'] = MagicMock()
@@ -550,6 +551,7 @@ async def test_invalid_resume_never_reaches_runtime(mocker, conversation_id, is_
 async def test_background_dispatch_checks_owner_before_opening_runtime(mocker):
     from agentos.protocol import BackgroundRun
     from management.services.agent.background import dispatch as background
+    from contracts.errors.exceptions import AgentBackgroundError
     from management.services.agent.runtime import client as forwarder
 
     owner = mocker.patch.object(background, "conversation_belongs_to", return_value=False)
@@ -557,7 +559,7 @@ async def test_background_dispatch_checks_owner_before_opening_runtime(mocker):
     actor = ServicePrincipal("user-a", "tenant-a")
     payload = BackgroundRun(run_id="a" * 32, request={"query": "hello", "agent_id": 1, "conversation_id": 123})
 
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(AgentBackgroundError) as error:
         await background.dispatch_background(payload, actor)
 
     assert error.value.status_code == 404

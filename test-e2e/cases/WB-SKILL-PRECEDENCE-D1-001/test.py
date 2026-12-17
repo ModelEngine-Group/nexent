@@ -19,7 +19,7 @@ from infrastructure.skill_execution import skill_execution_revision
 from management.services.agent.preparation import resource_resolver
 from management.services.agent import workbench
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
-from runtime.agentos import prepared_evaluation, prepared_skills
+from runtime.agentos.prepared import evaluation as prepared_evaluation, skills as prepared_skills
 
 
 @pytest.mark.case_id("WB-SKILL-PRECEDENCE-D1-001")

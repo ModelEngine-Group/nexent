@@ -42,7 +42,7 @@ Gateway 验证外部身份。Management 管理 Agent 定义、版本、资源授
 
 |入口|实际调用过程|结果归属|
 |---|---|---|
-|浏览器聊天与北向聊天|Gateway 将公开运行请求转给 Runtime。普通聊天从 `runtime/api/conversation_run.py` 进入 `runtime/agentos/conversation_ingress.py`，在本进程准备快照、接纳并订阅。北向入口使用 `northbound_chat.py`|Runtime 的 `conversation_projection.py` 保存正式会话结果并核对投影回执|
+|浏览器聊天与北向聊天|Gateway 将公开运行请求转给 Runtime。普通聊天从 `runtime/api/agent/conversation.py` 进入 `runtime/agentos/conversation/ingress.py`，在本进程准备快照、接纳并订阅。北向入口使用 `runtime/api/northbound/chat.py`|Runtime 的 `runtime/agentos/conversation/projection.py` 保存正式会话结果并核对投影回执|
 |管理端发起运行|Management 将授权输入编译为契约对象，调用 `AgentOSClient`。Runtime 的 `AgentOSMiddleware` 校验请求，按操作交给运行处理器。正式评估调用 `run_prepared_evaluation`|Runtime 返回执行事件或结构化结果，Management 保存自己发起的业务结果|
 
 公开 `POST /api/agent/run` 接收用户输入。内部 `POST /internal/agentos/v1/agent/run` 接收已准备的快照，返回运行引用。前端只用公开接口。管理端禁止直接调用 Runtime 的 Python 函数。进程内执行复用本地处理器，无需向自身发送 HTTP。
@@ -103,7 +103,7 @@ Runtime 为待保存的 AgentOS 会话保留从起始标记开始的完整日志
 
 快照必须可序列化。禁止传 Python 回调、数据库 session、SDK 模型实例或执行器。SDK 可以定义 PostgreSQL 等业务工具；凭据、连接初始化和授权绑定必须遵守相应资源边界。
 
-新功能通常复用 Management 的 `preparation/evaluation_snapshot.py` 和资源编译器，不要自行拼接不完整的快照。Runtime 从 `prepared_run.py`、`ephemeral.py` 和 `prepared_evaluation.py` 进入 SDK。
+新功能通常复用 Management 的 `preparation/evaluation_snapshot.py` 和资源编译器，不要自行拼接不完整的快照。Runtime 从 `runtime/agentos/prepared/run.py`、`runtime/agentos/lifecycle/ephemeral.py` 和 `runtime/agentos/prepared/evaluation.py` 进入 SDK。
 
 ```python
 from web.client import create_httpx_client
@@ -233,7 +233,7 @@ Runtime 调用 Management 时使用 `ManagementOperation`，包括自动化提�
 
 `KnowledgeSearch.file_versions` 可进一步固定文件版本，键必须与 `file_ids` 完全对应，值为非负整数。Runtime 在 top-k 前按文件 ID 和版本成对过滤，并核对结果。Management 的 `prepare_tool_files` 将精确对象路径解析为 `KnowledgeFileReference`；Runtime 工具组件使用 `file_refs` 接收这些引用，避免装配期间选中的文件被后续新版本替换。当前工具装配已使用此绑定，公开读写及历史数据仍按退役计划联合切换。
 
-Runtime 的 `KnowledgeToolSearch` 按每个知识库绑定的模型 ID 和版本调用标准检索服务。单模型沿用原分数，多模型按排名融合，统一 rerank 经一次 `Model.invoke` 执行。固定文件白名单为空时拒绝全部文件，未指定时仅受知识库权限约束。必要知识工具实现位于 `runtime/knowledge_base/tool.py`，由 `sdk_tool.py` 注入标准检索能力；旧 SDK 知识工具文件已移除。Management 通过 contracts 获取纯目录信息，通过 Model.get/list 编译资源，Runtime 通过签名 AgentOS 重新核对 KB 授权。第 2 版绑定保存每库 embedding_models 和版本化 file_refs，拒绝第 1 版绑定。
+Runtime 的 `KnowledgeToolSearch` 按每个知识库绑定的模型 ID 和版本调用标准检索服务。单模型沿用原分数，多模型按排名融合，统一 rerank 经一次 `Model.invoke` 执行。固定文件白名单为空时拒绝全部文件，未指定时仅受知识库权限约束。必要知识工具实现位于 `runtime/knowledge_base/tools/search_tool.py`，由 `runtime/knowledge_base/tools/sdk.py` 注入标准检索能力；旧 SDK 知识工具文件已移除。Management 通过 contracts 获取纯目录信息，通过 Model.get/list 编译资源，Runtime 通过签名 AgentOS 重新核对 KB 授权。第 2 版绑定保存每库 embedding_models 和版本化 file_refs，拒绝第 1 版绑定。
 
 新工具事件保留 typed file_ref、image_ref 和位置。来源下载与图片展示消费者、公开写入切换及历史索引迁移尚未完成，生产切换须按退役 SPEC 联合执行。
 
@@ -331,7 +331,7 @@ Management 手动摘要已切换到 `KnowledgeSummaryService`。它通过 SI 查
 
 历史频率没有可信启用者时保持 NULL 快照，须在 P4 核对或由实际用户重新设置，不使用创建者或最后更新者代替。失败记录只允许原已接纳 attempt 的实际用户关闭，撤权后不能发布摘要。当前已交付设置、持久接纳和受限候选发现，旧自动执行器尚未接入这些能力，仍需迁入 Management lifespan 后移除 data-process 中的启动/关闭调用及旧 ES 取样。部署需先应用 SQL 029，完成全部 Management 写入方升级及 P4 维护，再切换执行归属；不能同时运行旧调度和新调度。
 
-`legacy_resume.py` 仍承接旧数据的只读续传，Management 的历史消息适配与后台来源恢复也仍有调用方。它们不允许启动旧进程内 Agent。无调用方的 legacy admission/tracking/producer、Management 混合执行链、LegacyRunFactory 和旧工作区实现已删除。
+`runtime/agentos/conversation/legacy_replay.py` 仍承接旧数据的只读续传，Management 的历史消息适配与后台来源恢复也仍有调用方。它们不允许启动旧进程内 Agent。无调用方的 legacy admission/tracking/producer、Management 混合执行链、LegacyRunFactory 和旧工作区实现已删除。
 
 Management 源/产物清理、KB 多模态入库、旧检索语义对照及业务入口切换仍待完成。文件 upload/inspect/delete 和文本 search 已有内部接口，上传及文本向量删除的发现和 lifespan 已验证，尚未完成整个知识入库流水线迁移。data-process 仍单独运行，完整退役继续按独立规格实施。
 

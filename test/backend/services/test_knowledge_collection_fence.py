@@ -5,7 +5,7 @@ import pytest
 from agentos.knowledge_base_deletion import KnowledgeBaseDelete
 from agentos.knowledge_collections import CollectionSetup
 from nexent.storage.errors import Conflict, ScopeDenied
-from runtime.knowledge_base.collection_journal import KnowledgeCollectionJournal
+from runtime.knowledge_base.collection.journal import KnowledgeCollectionJournal
 
 from test.backend.services.test_knowledge_chunk_fencing import context, lookup
 from test.backend.services.test_knowledge_chunk_fencing import (

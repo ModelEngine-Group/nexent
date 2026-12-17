@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
+from runtime.agentos.creator.config import build_nl2agent_system_prompt
 from contracts.agent import AgentImportRequest, AgentInfoRequest, ExportAndImportAgentInfo
 from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.agent_record import AgentInfo

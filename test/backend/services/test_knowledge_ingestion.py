@@ -34,7 +34,7 @@ from nexent.storage.models import (
     WriteOutcome,
     WriteReceipt,
 )
-from runtime.knowledge_base.ingestion import KnowledgeIngestor
+from runtime.knowledge_base.ingestion.text import KnowledgeIngestor
 
 from infrastructure.agentos_identity import ServicePrincipal
 from test.backend.services.test_knowledge_chunking import artifact
@@ -46,7 +46,7 @@ def setup(mocker):
         assert lane == "data-process" and owner == "runtime.knowledge_base"
         return fn(*args, **kwargs)
 
-    mocker.patch("runtime.knowledge_base.ingestion.run_blocking", side_effect=direct)
+    mocker.patch("runtime.knowledge_base.ingestion.text.run_blocking", side_effect=direct)
     actor = ServicePrincipal("user", "tenant")
     value = artifact(["first", "second"], locations=[{"element_type":"NarrativeText"}]*2)
     content = value.model_dump_json().encode()

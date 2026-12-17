@@ -8,7 +8,8 @@ import pytest
 from agentos.protocol import AgentMemoryReceipt, AgentMemoryStored, AgentResource, ToolBinding
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.memory import agentos_callback
-from runtime.agentos import memory_delivery, prepared_memory
+from runtime.agentos.memory import delivery as memory_delivery
+from runtime.agentos.prepared import memory as prepared_memory
 
 ACTOR = ServicePrincipal("user-a", "tenant-a")
 NOTICE = AgentMemoryStored(memory_id=17, agent_id=7, agent_version_no=1, conversation_id=42)

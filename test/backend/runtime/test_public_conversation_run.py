@@ -22,8 +22,8 @@ from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailable
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agentos_identity import ServicePrincipal
-from runtime.agentos import debug_preparation
-from runtime.api import conversation_run
+from runtime.agentos.debug import preparation as debug_preparation
+from runtime.api.agent import conversation as conversation_run
 
 RUN_ID = "a" * 32
 ACTOR = ServicePrincipal("actor", "tenant")

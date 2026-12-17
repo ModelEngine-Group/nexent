@@ -80,7 +80,7 @@ async def _runtime_probe():
     from agent_execution.preparation.tool_config import build_parallel_executor_tool_config
     from infrastructure.system_configuration.runtime import get_config_snapshot
     from nexent.core.tools.parallel_executor import ParallelExecutorTool
-    from runtime.agentos import prepared_evaluation
+    from runtime.agentos.prepared import evaluation as prepared_evaluation
 
     parallel_config = build_parallel_executor_tool_config(
         get_config_snapshot().get("RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS")

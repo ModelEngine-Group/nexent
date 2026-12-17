@@ -15,7 +15,7 @@ from nexent.core.agents.nexent_agent import NexentAgent
 from nexent.core.concurrency import LanePolicy, ManagedTaskSpec, ThreadManager
 from nexent.core.utils.observer import MessageObserver
 from PIL import Image
-from runtime.images import WebImageFilter
+from runtime.media.filters import WebImageFilter
 
 
 @pytest.mark.stage("D3")

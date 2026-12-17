@@ -13,9 +13,9 @@ import time
 sys.path.insert(0, "/opt/backend")
 
 import infrastructure.agent_stream_channels as streaming_module
-from runtime.executions import agent_run_manager
+from runtime.execution.registry import agent_run_manager
 from fastapi import FastAPI
-from runtime.thread_management import agent_stream_producer_tasks as _agent_stream_producer_tasks
+from runtime.execution.threads import agent_stream_producer_tasks as _agent_stream_producer_tasks
 from infrastructure.agent_output.stream import finalize_buffered_unit_fragments as _finalize_buffered_unit_fragments
 from infrastructure.agent_stream_channels import StreamingChannel, StreamingChannelManager
 

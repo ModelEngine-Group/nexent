@@ -56,20 +56,20 @@ from nexent.storage.models import (
     StorageScope,
     VectorKey,
 )
-from runtime.agentos import prepared_knowledge
-from runtime.agentos.knowledge import create_knowledge_router
+from runtime.agentos.prepared import knowledge as prepared_knowledge
+from runtime.agentos.routers.knowledge import create_knowledge_router
 from runtime.agentos.middleware import AgentOSMiddleware
-from runtime.agentos.model import create_model_router
-from runtime.agentos.tools import create_tool_router
-from runtime.knowledge_base.deletion import KnowledgeDeleteWorker
-from runtime.knowledge_base.dispatch import knowledge_lifespan
+from runtime.agentos.routers.model import create_model_router
+from runtime.agentos.routers.tools import create_tool_router
+from runtime.knowledge_base.files.deletion import KnowledgeDeleteWorker
+from runtime.knowledge_base.ingestion.dispatch import knowledge_lifespan
 from runtime.knowledge_base.jobs import KnowledgeJobs
-from runtime.knowledge_base.sdk_tool import RuntimeKnowledgeTool
+from runtime.knowledge_base.tools.sdk import RuntimeKnowledgeTool
 from runtime.knowledge_base.search import KnowledgeSearchService
-from runtime.knowledge_base.service import KnowledgeService
-from runtime.knowledge_base.tool_search import KnowledgeToolSearch
-from runtime.knowledge_base.worker import KnowledgeUploadWorker
-from runtime.model.service import ModelService
+from runtime.knowledge_base.admission import KnowledgeService
+from runtime.knowledge_base.tools.retrieval import KnowledgeToolSearch
+from runtime.knowledge_base.ingestion.worker import KnowledgeUploadWorker
+from runtime.model.inference import ModelService
 from search_probe import prove_deleted_search, prove_search
 from stores import Stores
 
@@ -510,7 +510,7 @@ def main(run_id, *, dispatch_only=False):
                 captured = []
                 tool_resources = ToolResources()
                 tool_resources.observer = SimpleNamespace(add_message=lambda *event: captured.append(event))
-                from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+                from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
 
                 tool_config = ToolConfig(
                     class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
@@ -647,7 +647,7 @@ def main(run_id, *, dispatch_only=False):
             source_hashes={
                 path: hashlib.sha256((root / path).read_bytes()).hexdigest()
                 for path in (
-                    "backend/runtime/knowledge_base/worker.py",
+                    "backend/runtime/knowledge_base/ingestion/worker.py",
                     "backend/runtime/knowledge_base/search.py",
                     "backend/runtime/knowledge_base/content.py",
                     "backend/management/services/knowledge_base/content_authorization.py",
@@ -655,13 +655,13 @@ def main(run_id, *, dispatch_only=False):
                     "backend/management/services/knowledge_base/search_authorization.py",
                     "backend/management/services/knowledge_base/file/authorization.py",
                     "backend/agentos/knowledge.py",
-                    "backend/runtime/agentos/knowledge.py",
+                    "backend/runtime/agentos/routers/knowledge.py",
                     "backend/management/api/knowledge_base/agentos_authorization.py",
                     "infrastructure/agentos_client.py",
-                    "backend/runtime/knowledge_base/dispatch.py",
-                    "backend/runtime/knowledge_base/deletion.py",
+                    "backend/runtime/knowledge_base/ingestion/dispatch.py",
+                    "backend/runtime/knowledge_base/files/deletion.py",
                     "backend/runtime/knowledge_base/jobs.py",
-                    "backend/runtime/knowledge_base/ingestion.py",
+                    "backend/runtime/knowledge_base/ingestion/text.py",
                     "backend/runtime/api/application.py",
                     "infrastructure/knowledge_cleanse.py",
                     "infrastructure/knowledge_objects.py",

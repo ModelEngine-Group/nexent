@@ -10,7 +10,7 @@ import pytest
 from agentos.protocol import AgentToolInvocation, AgentToolResult, ToolBinding
 from contracts.constants import environment
 from fastapi import FastAPI
-from runtime.agentos import tools
+from runtime.agentos.routers import tools
 from runtime.agentos.middleware import AgentOSMiddleware
 
 from infrastructure.agentos_client import AgentOSClient

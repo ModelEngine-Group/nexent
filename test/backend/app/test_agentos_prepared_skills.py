@@ -18,7 +18,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
-from runtime.agentos import prepared_evaluation
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 
 from test.backend.app.test_agentos_prepared_evaluation import model_record
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog
@@ -27,7 +27,7 @@ from test.backend.services.model_profile_helpers import stub_resolved_model_cata
 @pytest.fixture
 def skill_snapshot(mocker, tmp_path):
     from infrastructure import skill_execution
-    from runtime.agentos import prepared_skills
+    from runtime.agentos.prepared import skills as prepared_skills
 
     skills = tmp_path / "skills"
     directory = skills / "tenant-a" / "summarize"
@@ -255,7 +255,7 @@ async def test_cancellation_during_preparation_removes_staged_skill_files(skill_
 ])
 def test_skill_derived_mcp_binding(skill_snapshot, mocker, change, status):
     from infrastructure.mcp_execution import build_mcp_tool
-    from runtime.agentos import prepared_mcp
+    from runtime.agentos.prepared import mcp as prepared_mcp
 
     agent, model, *_ = skill_snapshot
     row = {
@@ -318,7 +318,7 @@ def test_skill_parameter_merge_preserves_falsey_and_rejects_conflicts():
 
 
 def test_skill_staging_rejects_a_temp_root_inside_the_mounted_workspace(mocker, tmp_path):
-    from runtime.agentos import prepared_skills
+    from runtime.agentos.prepared import skills as prepared_skills
 
     mocker.patch.object(prepared_skills, "_stage_directory", SimpleNamespace(name=str(tmp_path / "temp")))
     workspace = str(tmp_path / "user-a" / "run")
@@ -328,7 +328,7 @@ def test_skill_staging_rejects_a_temp_root_inside_the_mounted_workspace(mocker, 
 
 
 def test_prepared_skill_tools_only_enable_artifact_publication_for_conversations(monkeypatch):
-    from runtime.agentos import prepared_evaluation
+    from runtime.agentos.prepared import evaluation as prepared_evaluation
 
     calls = []
 
@@ -339,7 +339,7 @@ def test_prepared_skill_tools_only_enable_artifact_publication_for_conversations
     monkeypatch.setattr(prepared_evaluation, "materialize_skill_tools", materialize_skills)
     actor = ServicePrincipal("actor", "tenant")
     from agentos.protocol import AgentResource
-    from runtime.agentos.prepared_mcp import PreparedMCP
+    from runtime.agentos.prepared.mcp import PreparedMCP
 
     resource = AgentResource(agent_id=1, version_no=1, name="agent", description="", prompt_templates={})
     for publish in (False, True):
@@ -358,7 +358,7 @@ def test_prepared_skill_tools_only_enable_artifact_publication_for_conversations
 def test_workbench_skills_pin_the_owned_configuration(skill_snapshot, mocker, tmp_path, change, status, debug, owner):
     from infrastructure.skill_execution import capture_skill_files
     from infrastructure.workbench_plan import ResolvedSkillMount
-    from runtime.agentos import prepared_skills
+    from runtime.agentos.prepared import skills as prepared_skills
 
     agent, _, directory, row, ordinary = skill_snapshot
     if owner != "tenant-a":
@@ -427,7 +427,7 @@ def test_workbench_skills_pin_the_owned_configuration(skill_snapshot, mocker, tm
 def test_runtime_materialization_rebuilds_skill_id_mapping_and_emits_usage(skill_snapshot, mocker, tmp_path):
     from nexent.monitor.facts import set_fact_sink
     from nexent.monitor.monitoring import AgentRunMetadata, agent_monitoring_context
-    from runtime.agentos import prepared_skills
+    from runtime.agentos.prepared import skills as prepared_skills
 
     agent, binding, _, row, _ = skill_snapshot
     bound = {**row, "skill_id": 53}

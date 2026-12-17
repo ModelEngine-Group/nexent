@@ -19,7 +19,7 @@ from nexent.storage.models import (
     VectorRecord,
     WriteOutcome,
 )
-from runtime.knowledge_base.chunk_view import ChunkReadView
+from runtime.knowledge_base.chunk.view import ChunkReadView
 from runtime.knowledge_base.data_revision import knowledge_data_revision
 
 from infrastructure.rdb.knowledge_jobs import FILES, JOBS
@@ -294,7 +294,7 @@ def test_read_binding_projects_only_selected_kb_and_refuses_writes(view):
 
 def test_private_path_selector_keeps_standalone_content_without_fake_file_ids(view):
     from agentos.knowledge import KnowledgeChunks
-    from runtime.knowledge_base.chunks import _window
+    from runtime.knowledge_base.chunk.browse import _window
 
     s = view
     rows = []

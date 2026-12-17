@@ -28,7 +28,7 @@ from test.backend.app.test_agentos_prepared_evaluation import model_record
 async def test_media_analysis_compiler_uses_model_reference_and_runtime_storage(mocker, name, class_name, modality, slot, aliased):
     from management.services.agent.preparation import tools
     from agent_execution.preparation import analysis
-    from runtime.agentos import prepared_analysis
+    from runtime.agentos.prepared import analysis as prepared_analysis
 
     canonical_name = name
     name = "tenant_" + name if aliased else name
@@ -85,7 +85,7 @@ async def test_media_analysis_compiler_uses_model_reference_and_runtime_storage(
 @pytest.mark.parametrize("aliased", [False, True])
 def test_media_analysis_refuses_invalid_model_before_adapter_creation(mocker, change, status, aliased):
     from agent_execution.preparation import analysis
-    from runtime.agentos import prepared_analysis
+    from runtime.agentos.prepared import analysis as prepared_analysis
 
     record = model_record(model_id=9, model_type="vlm")
     defaults = mocker.patch.object(analysis, "get_bound_model", return_value=record)
@@ -107,7 +107,7 @@ def test_media_analysis_refuses_invalid_model_before_adapter_creation(mocker, ch
 
 def test_media_analysis_keeps_missing_default_model(mocker):
     from agent_execution.preparation import analysis
-    from runtime.agentos import prepared_analysis
+    from runtime.agentos.prepared import analysis as prepared_analysis
 
     mocker.patch.object(analysis, "get_bound_model", return_value={})
     tool = ToolConfig(name="analyze_video", class_name="AnalyzeVideoTool", source="local", params={})
@@ -121,7 +121,7 @@ def test_media_analysis_keeps_missing_default_model(mocker):
 
 @pytest.mark.parametrize("tool_id", ["sdk_analysis:", "sdk_analysis:analyze_image/", "sdk_analysis:unknown/image"])
 def test_malformed_analysis_alias_is_rejected_before_adapter_creation(mocker, tool_id):
-    from runtime.agentos import prepared_analysis
+    from runtime.agentos.prepared import analysis as prepared_analysis
 
     adapter = mocker.patch.object(prepared_analysis, "get_adapter_from_config")
     with pytest.raises(ValueError):

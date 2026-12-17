@@ -32,10 +32,10 @@ from permission.identity.middleware import GatewayIdentityMiddleware
 from management.api.agent.ingress import evaluation_trial as evaluation_trial_ingress
 from management.services.evaluation import runs
 from nexent.core.concurrency import LanePolicy, ThreadManager, run_blocking
-from runtime.agentos import evaluation_trial_preparation as preparation
-from runtime.agentos import evaluation_trial_scoring as scoring
-from runtime.agentos import persisted_agent_preparation as persisted
-from runtime.api import evaluation_trial
+from runtime.agentos.evaluation import trial_preparation as preparation
+from runtime.agentos.evaluation import trial_scoring as scoring
+from runtime.agentos.prepared import persisted_agent as persisted
+from runtime.api.agent import evaluation as evaluation_trial
 from sqlalchemy import create_engine
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Session

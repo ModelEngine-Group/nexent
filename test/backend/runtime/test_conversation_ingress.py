@@ -34,7 +34,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.conversation_admission_state import PreparedTurn, SavedUserTurn
 from infrastructure.rdb.first_conversation_submission import FirstTurnJob
 from nexent.core.concurrency.errors import ThreadCapacityExceeded
-from runtime.agentos import conversation_ingress, conversation_preparation, conversation_projection
+from runtime.agentos.conversation import ingress as conversation_ingress, preparation as conversation_preparation, projection as conversation_projection
 from test.backend.services.model_profile_helpers import canonical_record, legacy_record
 
 ACTOR = ServicePrincipal("owner", "tenant")

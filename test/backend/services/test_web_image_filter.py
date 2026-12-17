@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from PIL import Image
-from runtime.images import WebImageFilter
+from runtime.media.filters import WebImageFilter
 
-from runtime.web_images import load_web_image
+from runtime.media.web import load_web_image
 
 
 @pytest.mark.parametrize("url", ["s3://bucket/key", "data:image/png;base64,abc", "/tmp/image.png", "https://test/image.svg"])
@@ -50,15 +50,15 @@ def external(mocker):
     session = MagicMock()
     session.__aenter__ = AsyncMock(return_value=session)
     session.__aexit__ = AsyncMock(return_value=False)
-    factory = mocker.patch("runtime.images.aiohttp.ClientSession", return_value=session)
-    load = mocker.patch("runtime.images.load_web_image", new=AsyncMock())
-    mocker.patch("runtime.images.get_current_thread_manager", return_value=object())
+    factory = mocker.patch("runtime.media.filters.aiohttp.ClientSession", return_value=session)
+    load = mocker.patch("runtime.media.filters.load_web_image", new=AsyncMock())
+    mocker.patch("runtime.media.filters.get_current_thread_manager", return_value=object())
     return SimpleNamespace(session=session, factory=factory, load=load)
 
 
 def test_filter_requires_managed_execution_before_network(mocker):
-    mocker.patch("runtime.images.get_current_thread_manager", return_value=None)
-    factory = mocker.patch("runtime.images.aiohttp.ClientSession")
+    mocker.patch("runtime.media.filters.get_current_thread_manager", return_value=None)
+    factory = mocker.patch("runtime.media.filters.aiohttp.ClientSession")
     with pytest.raises(RuntimeError, match="managed"):
         WebImageFilter(enabled=False, model_path=None)(["https://image.invalid/a"], "query")
     factory.assert_not_called()
@@ -120,7 +120,7 @@ def test_late_native_result_is_not_published(external, mocker):
     image = Image.new("RGB", (200, 200))
     external.load.return_value = image
     service = WebImageFilter(enabled=False, model_path=None)
-    clock = mocker.patch("runtime.images.monotonic", side_effect=[0, 0, 3])
+    clock = mocker.patch("runtime.media.filters.monotonic", side_effect=[0, 0, 3])
     classify = mocker.patch.object(service.scorer, "filter", return_value={"is_important": True})
     assert service(["https://image.invalid/1"], "query") == []
     assert clock.call_count == 3

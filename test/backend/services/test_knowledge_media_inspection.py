@@ -11,7 +11,7 @@ from agentos.errors import RuntimeUpstreamError
 from agentos.knowledge_collections import KnowledgeCollectionGrant
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import Page, Revision, VectorKey, VectorRecord, WriteReceipt
-from runtime.knowledge_base.chunk_view import ChunkReadView
+from runtime.knowledge_base.chunk.view import ChunkReadView
 from deploy.sql.tools.runtime.backfill_knowledge_vector_media_kind import inspect_media
 
 from test.backend.services.test_knowledge_search import search  # noqa: F401

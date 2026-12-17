@@ -124,7 +124,7 @@ async def test_expired_journal_closes_the_reserved_turn_without_retrying_project
 
 
 async def test_recovery_sweep_advances_after_a_failed_turn_and_retries_a_failed_page(flow, mocker):
-    from runtime.agentos import conversation_projection
+    from runtime.agentos.conversation import projection as conversation_projection
 
     list_pending = mocker.patch.object(conversation_projection, "_io", side_effect=[
         [flow.turn], RuntimeError("database unavailable"), [],

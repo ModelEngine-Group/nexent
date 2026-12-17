@@ -12,9 +12,9 @@ from agentos.knowledge_chunk_projection import PUBLIC_CHUNK_SOURCE_KEY
 from agentos.knowledge_documents import KnowledgeDocument, KnowledgeDocumentsAppend
 from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput, ScopeDenied
 from nexent.storage.models import WriteReceipt
-from runtime.knowledge_base import document_append as module
-from runtime.knowledge_base.chunk_write import ChunkMutationService
-from runtime.knowledge_base.document_append import KnowledgeDocumentAppender
+from runtime.knowledge_base.chunk import append as module
+from runtime.knowledge_base.chunk.write import ChunkMutationService
+from runtime.knowledge_base.chunk.append import KnowledgeDocumentAppender
 
 from test.backend.services.test_knowledge_chunk_creation import context
 from test.backend.services.test_knowledge_chunk_creation import (

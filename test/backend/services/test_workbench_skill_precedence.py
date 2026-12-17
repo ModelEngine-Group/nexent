@@ -13,7 +13,7 @@ from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import WorkbenchError
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent import workbench
-from runtime.agentos import prepared_skills
+from runtime.agentos.prepared import skills as prepared_skills
 
 
 DEFAULT_NAMES = ("pdf", "docx", "xlsx", "pptx", "canvas-design", "analyze-image")

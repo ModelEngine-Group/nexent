@@ -8,9 +8,9 @@ import pytest
 
 from nexent.core.agents.sandbox_contracts import SandboxOwner, SystemSandboxProfile
 from nexent.core.agents.sandbox_kubernetes import KubernetesSandboxBackend
-from runtime.sandbox_journal import SandboxCoordinationUnknown, SandboxRunJournal, SandboxRunRecord
-from runtime.sandbox_owner import SandboxOwnerFacts, SandboxOwnerObserver
-from runtime.sandbox_recovery import SandboxRuntimeRecovery
+from runtime.sandbox.journal import SandboxCoordinationUnknown, SandboxRunJournal, SandboxRunRecord
+from runtime.sandbox.owner import SandboxOwnerFacts, SandboxOwnerObserver
+from runtime.sandbox.recovery import SandboxRuntimeRecovery
 
 
 @pytest.fixture
@@ -137,20 +137,20 @@ def test_missing_ready_sandbox_never_proves_execution_stopped(recovery, caplog, 
     facts.observe_pod(facts.owner, 'sandbox-uid', 'sandbox-cid', ready=True)
     observer.process_stopped.return_value = True
     api.read_namespaced_pod.side_effect = ApiException(status=404)
-    clock = mocker.patch('runtime.sandbox_recovery.time.monotonic', return_value=100)
+    clock = mocker.patch('runtime.sandbox.recovery.time.monotonic', return_value=100)
     engine.retention_seconds = 0
 
     for now in (100, 105, 399):
         clock.return_value = now
         assert engine.recover() == {'recovered_runs': 0, 'unknown_owners': 1, 'restart_confirmed': False}
 
-    warnings = [entry for entry in caplog.records if entry.name == 'runtime.sandbox_recovery']
+    warnings = [entry for entry in caplog.records if entry.name == 'runtime.sandbox.recovery']
     assert len(warnings) == 1
     assert warnings[0].exc_info is None
     assert 'sandbox-name' in warnings[0].message and '404' in warnings[0].message
     clock.return_value = 400
     assert engine.recover()['unknown_owners'] == 1
-    assert sum(entry.name == 'runtime.sandbox_recovery' for entry in caplog.records) == 2
+    assert sum(entry.name == 'runtime.sandbox.recovery' for entry in caplog.records) == 2
     assert api.read_namespaced_pod.call_count == 4
     api.read_namespaced_service.assert_not_called()
     api.delete_namespaced_pod.assert_not_called()
@@ -187,7 +187,7 @@ def test_missing_sandbox_warning_does_not_delay_recovery_with_later_proof(recove
     observer.process_stopped.return_value = True
     api.read_namespaced_pod.side_effect = [ApiException(status=404), pod]
     api.read_namespaced_service.side_effect = ApiException(status=404)
-    prove_termination = mocker.patch('runtime.sandbox_recovery.wait_for_sandbox_termination', return_value=True)
+    prove_termination = mocker.patch('runtime.sandbox.recovery.wait_for_sandbox_termination', return_value=True)
 
     assert engine.recover()['unknown_owners'] == 1
     fail.assert_not_called()
@@ -211,7 +211,7 @@ def test_other_pod_lookup_errors_keep_their_diagnostics(recovery, caplog, status
     assert engine.recover()['unknown_owners'] == 1
     assert engine.recover()['unknown_owners'] == 1
 
-    warnings = [entry for entry in caplog.records if entry.name == 'runtime.sandbox_recovery']
+    warnings = [entry for entry in caplog.records if entry.name == 'runtime.sandbox.recovery']
     assert len(warnings) == 2
     assert all(entry.exc_info[1].status == status for entry in warnings)
     api.delete_namespaced_pod.assert_not_called()
@@ -348,7 +348,7 @@ def declared_resource(facts, *, observed=True):
 def test_resource_retirement_waits_for_exact_termination_before_service_delete(recovery, monkeypatch, observed, terminated):
     import time
     from kubernetes.client.exceptions import ApiException
-    import runtime.sandbox_recovery as module
+    import runtime.sandbox.recovery as module
 
     engine, record, facts, observer, api, fail = recovery
     api.read_namespaced_pod.return_value = declared_resource(facts, observed=observed)
@@ -387,7 +387,7 @@ def test_expired_retirement_deadline_preserves_resource(recovery):
 
 
 def test_recovery_cleanup_is_exact_and_preserves_peer_workspace(recovery):
-    from runtime.sandbox_workspace import KubernetesWorkspace
+    from runtime.sandbox.workspace import KubernetesWorkspace
 
     engine, record, facts, observer, api, fail = recovery
     assert not engine._cleanup_workspace(record)

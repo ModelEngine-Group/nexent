@@ -30,7 +30,7 @@ async def test_shared_aidp_rechecks_actor_and_configured_scope(mocker, mode):
     from ext_components.aidp.services import aidp_access_service
     from agent_execution.snapshot import local_tool
     from management.services.agent.preparation import tools
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-signing-key")
     for name in ("AIDP_SERVER_URL", "AIDP_API_KEY", "AIDP_TENANT_ID"):
@@ -93,7 +93,7 @@ async def test_workbench_mounts_tenant_catalog_aidp_with_signed_scope(mocker, mo
     from agent_execution.snapshot import local_tool
     from management.services.agent.preparation import tools
     from management.services.knowledge_base import mount, scope
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     mocker.patch.object(environment, "JWT_SECRET", "fixture-signing-key")
     mocker.patch.object(environment, "AIDP_SERVER_URL", "https://provider.invalid")
@@ -191,7 +191,7 @@ async def test_native_scope_exports_only_authorized_child_aidp_and_runtime_reche
     from management.services.agent.preparation import evaluation_snapshot, tools
     from management.services.knowledge_base import scope
     from nexent.core.agents.contracts.config import AgentConfig
-    from runtime.agentos import prepared_evaluation, prepared_local_tool
+    from runtime.agentos.prepared import evaluation as prepared_evaluation, local_tool as prepared_local_tool
     from test.backend.app.test_agentos_prepared_evaluation import model_record
 
     mocker.patch.object(environment, "JWT_SECRET", "fixture-signing-key")
@@ -290,7 +290,7 @@ def test_stored_platform_aidp_requires_workbench_run(mocker, platform_allowed, o
     from management.services.agent.preparation import evaluation_snapshot
     from agent_execution.snapshot.local_tool import export_local_tool
     from nexent.core.agents.contracts.config import AgentConfig
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     row = {
         "tool_id": 7, "tool_instance_id": 19, "name": "aidp_search", "class_name": "AidpSearchTool",
@@ -363,7 +363,7 @@ def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform
     from infrastructure.local_tool_execution import build_local_tool
     from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID
     from agent_execution.snapshot import local_tool
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     mocker.patch.object(environment, "JWT_SECRET", "fixture-signing-key")
     migrated = {

@@ -5,7 +5,7 @@ import hashlib
 
 import pytest
 from agentos.knowledge import CleanseArtifact, CleanseBlock, ObjectReference
-from runtime.knowledge_base.chunking import chunk_text
+from runtime.knowledge_base.ingestion.chunking import chunk_text
 
 
 def artifact(contents, *, source=b"source", locations=None):

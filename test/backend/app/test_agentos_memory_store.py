@@ -13,7 +13,8 @@ from agentos.protocol import (
 )
 from infrastructure.agentos_identity import ServicePrincipal
 from nexent.memory.embedding_model import EmbeddingModelInfo
-from runtime.agentos import memory, prepared_memory
+from runtime.agentos.memory import router as memory
+from runtime.agentos.prepared import memory as prepared_memory
 
 
 @pytest.fixture

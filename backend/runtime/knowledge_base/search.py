@@ -29,9 +29,9 @@ from nexent.storage.errors import (
     ScopeDenied,
 )
 from nexent.storage.models import Comparison, Junction, OperationContext, SearchQuery
-from runtime.knowledge_base.chunk_view import ChunkReadView, validate_read_ports
+from runtime.knowledge_base.chunk.view import ChunkReadView, validate_read_ports
 from runtime.knowledge_base.data_revision import knowledge_data_revision
-from runtime.knowledge_base.ingestion import embedding_vectors
+from runtime.knowledge_base.ingestion.text import embedding_vectors
 from runtime.knowledge_base.jobs import KnowledgeJobs
 
 from agent_execution.preparation.model_config import normalize_model_revision

@@ -17,7 +17,8 @@ from agentos.protocol import AgentResume, AgentStop
 from infrastructure.rdb.agent_execution import ActiveExecutionError, RunIdentity
 from management.services.agent.prepared import turn as prepared_turn
 from nexent.monitor import AgentRunMetadata
-from runtime.agentos import ephemeral, prepared_run, resume
+from runtime.agentos.lifecycle import ephemeral, commands as resume
+from runtime.agentos.prepared import run as prepared_run
 from ..app.test_agentos_prepared_run import ACTOR, RUN_ID, payload, runtime
 from .test_prepared_public_turn import ACTOR as OWNER, PAYLOAD, REFERENCE, flow
 

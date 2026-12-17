@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 from agentos.protocol import ModelListQuery
-from runtime.model.service import ModelService
+from runtime.model.inference import ModelService
 
 from infrastructure.agentos_identity import ServicePrincipal
 
@@ -15,7 +15,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 async def test_catalog_timeout_cancels_wait_without_retry_or_secret_logging(mocker, caplog):
     import asyncio
 
-    from runtime.model import service as module
+    from runtime.model import inference as module
 
     closed = []
 
@@ -45,7 +45,7 @@ async def test_catalog_projects_metadata_without_credentials_or_endpoint(mocker)
     async def blocking(name, method, *args, **kwargs):
         return method(*args, context=kwargs["context"])
 
-    mocker.patch("runtime.model.service.run_blocking", side_effect=blocking)
+    mocker.patch("runtime.model.inference.run_blocking", side_effect=blocking)
     actor = ServicePrincipal("user", "tenant")
     rows = SimpleNamespace(items=[{"model_id": 7, "tenant_id": "tenant", "delete_flag": "N", "model_type": "rerank",
                                    "display_name": "Rerank", "model_repo": "repo", "model_name": "ranker", "update_time": "v1",
@@ -65,12 +65,12 @@ async def test_catalog_projects_metadata_without_credentials_or_endpoint(mocker)
 
 @pytest.mark.asyncio
 async def test_catalog_does_not_return_foreign_or_deleted_rows(mocker):
-    from runtime.model.service import ModelAccessError
+    from runtime.model.inference import ModelAccessError
 
     async def blocking(name, method, *args, **kwargs):
         return method(*args, context=kwargs["context"])
 
-    mocker.patch("runtime.model.service.run_blocking", side_effect=blocking)
+    mocker.patch("runtime.model.inference.run_blocking", side_effect=blocking)
     for row in ({"tenant_id": "foreign", "delete_flag": "N"}, {"tenant_id": "tenant", "delete_flag": "Y"}):
         service = ModelService(Mock(), Mock(), list_records=Mock(return_value=SimpleNamespace(items=[row], next_cursor=None)))
         with pytest.raises(ModelAccessError):
@@ -83,7 +83,7 @@ async def test_catalog_and_get_report_the_same_dimension_without_creating_an_ada
     async def blocking(name, method, *args, **kwargs):
         kwargs.pop('lane', None); kwargs.pop('owner', None)
         return method(*args, **kwargs)
-    mocker.patch('runtime.model.service.run_blocking', side_effect=blocking)
+    mocker.patch('runtime.model.inference.run_blocking', side_effect=blocking)
     row = {'model_id': 7, 'tenant_id': 'tenant', 'delete_flag': 'N', 'model_type': model_type, 'max_tokens': configured}
     records = Mock(return_value=SimpleNamespace(items=[row], next_cursor=None))
     adapters = Mock()
@@ -106,7 +106,7 @@ async def test_signed_catalog_http_round_trip_and_invalid_page(mocker):
     from agentos.errors import RuntimeUpstreamError
     from fastapi import FastAPI
     from runtime.agentos.middleware import AgentOSMiddleware
-    from runtime.agentos.model import create_model_router
+    from runtime.agentos.routers.model import create_model_router
 
     from infrastructure.agentos_client import AgentOSClient
 

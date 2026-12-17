@@ -27,7 +27,7 @@ from nexent.core.concurrency import LanePolicy, ManagedThreadSpec, ThreadManager
 from ops.services.trajectory.lifecycle import create_maintenance_processor
 from ops.services.trajectory.primitives import Budget
 from ops.services.trajectory.statistics import SummaryWorker
-from runtime.trajectory import configure_runtime_trajectory
+from runtime.execution.trajectory import configure_runtime_trajectory
 from shared.factories.redis_target import deployed_redis_urls
 from shared.postgres import postgres_url
 

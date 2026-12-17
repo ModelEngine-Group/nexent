@@ -2,7 +2,7 @@
 
 import pytest
 
-from runtime.agentos import nl2agent_catalog
+from runtime.agentos.nl2agent import catalog as nl2agent_catalog
 
 
 @pytest.mark.parametrize("local_skill, expected_fields", [

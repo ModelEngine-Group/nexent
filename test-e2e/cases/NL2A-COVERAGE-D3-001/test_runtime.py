@@ -473,7 +473,7 @@ def action(card, name, **result):
 
 @contextmanager
 def owned_runtime(monkeypatch):
-    from runtime.agentos import nl2agent_resource_tools
+    from runtime.agentos.nl2agent import resource_tools as nl2agent_resource_tools
 
     loader = nl2agent_service._load_installed_resource_catalog
     if isinstance(loader, AsyncMock) and isinstance(loader.return_value, list):
@@ -549,7 +549,7 @@ def post(runtime, query, actions, conversation_id=None, **values):
 
 
 def test_coverage_return_and_generation(monkeypatch):
-    from runtime.agentos import nl2agent_resource_tools
+    from runtime.agentos.nl2agent import resource_tools as nl2agent_resource_tools
 
     installed = {
         "candidate_ref": "tool:9", "resource_type": "tool", "source": "LOCAL_TOOL",

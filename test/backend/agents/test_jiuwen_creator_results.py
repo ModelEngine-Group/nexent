@@ -13,7 +13,7 @@ import pytest
 
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
-from runtime.agentos.prepared_agent_creator import _Nl2AgentBoundaryObserver
+from runtime.agentos.prepared.agent_creator import _Nl2AgentBoundaryObserver
 
 
 @pytest.fixture(autouse=True)
@@ -121,7 +121,7 @@ async def test_card_blocks_next_model_prepare_and_tool_dispatch():
 async def test_creator_stream_preserves_terminal_after_first_card_and_drains_worker(
     monkeypatch, terminal_status, end_reason,
 ):
-    from runtime.agentos import ephemeral
+    from runtime.agentos.lifecycle import ephemeral
 
     adapter, _observer, _stop = setup_adapter()
     card = {"type": "nl2a", "content": "card"}

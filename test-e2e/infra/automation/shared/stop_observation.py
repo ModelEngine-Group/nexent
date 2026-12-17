@@ -33,7 +33,7 @@ class StopObservation:
     def read(self, target):
         owner = self.identity.user_id
         if str(target).startswith('debug-'):
-            from runtime.agentos.debug import debug_owner
+            from runtime.agentos.debug.ownership import debug_owner
 
             owner = debug_owner(self.identity)
         suffix = f'{owner}:{target}'

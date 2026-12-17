@@ -70,8 +70,8 @@ class RuntimeThreadManager:
 @pytest.mark.parametrize("core, warmup_fails", [("smolagents", False), ("jiuwen", False), ("jiuwen", True)])
 def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, recovery_mode, distributed,
                                                                    core, warmup_fails):
-    monkeypatch.setitem(sys.modules, "runtime.identity",
-                        _module("runtime.identity", uses_distributed_runtime=lambda: distributed))
+    monkeypatch.setitem(sys.modules, "runtime.execution.identity",
+                        _module("runtime.execution.identity", uses_distributed_runtime=lambda: distributed))
     start_configuration = AsyncMock()
     stop_configuration = AsyncMock()
     monkeypatch.setitem(
@@ -93,8 +93,8 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         yield
 
     monkeypatch.setitem(
-        sys.modules, "runtime.knowledge_base.dispatch",
-        _module("runtime.knowledge_base.dispatch", knowledge_lifespan=knowledge_lifespan),
+        sys.modules, "runtime.knowledge_base.ingestion.dispatch",
+        _module("runtime.knowledge_base.ingestion.dispatch", knowledge_lifespan=knowledge_lifespan),
     )
     monkeypatch.setitem(
         sys.modules,
@@ -114,30 +114,30 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     )
     monkeypatch.setitem(
         sys.modules,
-        "runtime.thread_management",
-        _module("runtime.thread_management", runtime_thread_manager=manager,
+        "runtime.execution.threads",
+        _module("runtime.execution.threads", runtime_thread_manager=manager,
                 shutdown_agent_stream_tasks=shutdown_streams),
     )
 
     for name, attribute in (
-        ("runtime.agentos.knowledge", "create_knowledge_router"),
-        ("runtime.agentos.tools", "create_tool_router"),
-        ("runtime.agentos.memory", "create_memory_store_router"),
-        ("runtime.agentos.model", "create_model_router"),
-        ("runtime.agentos.prepared_run", "create_prepared_run_router"),
-        ("runtime.agentos.resume", "create_run_lifecycle_router"),
-        ("runtime.agentos.ephemeral", "create_ephemeral_run_router"),
-        ("runtime.agentos.evaluation", "create_evaluation_router"),
-        ("runtime.model.service", "ModelService"),
+        ("runtime.agentos.routers.knowledge", "create_knowledge_router"),
+        ("runtime.agentos.routers.tools", "create_tool_router"),
+        ("runtime.agentos.memory.router", "create_memory_store_router"),
+        ("runtime.agentos.routers.model", "create_model_router"),
+        ("runtime.agentos.prepared.run", "create_prepared_run_router"),
+        ("runtime.agentos.lifecycle.commands", "create_run_lifecycle_router"),
+        ("runtime.agentos.lifecycle.ephemeral", "create_ephemeral_run_router"),
+        ("runtime.agentos.evaluation.router", "create_evaluation_router"),
+        ("runtime.model.inference", "ModelService"),
         ("runtime.agentos.middleware", "AgentOSMiddleware"),
-        ("runtime.agentos.debug", "stop_agentos_debug"),
-        ("runtime.api.agent_stop", "router"),
-        ("runtime.api.agent_automation", "router"),
-        ("runtime.api.conversation_run", "router"),
-        ("runtime.api.creator_ingress", "router"),
-        ("runtime.api.evaluation_trial", "router"),
-        ("runtime.api.northbound_a2a", "router"),
-        ("runtime.api.northbound_chat", "router"),
+        ("runtime.agentos.debug.ownership", "stop_agentos_debug"),
+        ("runtime.api.agent.stop", "router"),
+        ("runtime.api.agent.automation", "router"),
+        ("runtime.api.agent.conversation", "router"),
+        ("runtime.api.agent.creator", "router"),
+        ("runtime.api.agent.evaluation", "router"),
+        ("runtime.api.northbound.a2a", "router"),
+        ("runtime.api.northbound.chat", "router"),
         ("runtime.api.voice.streaming", "voice_runtime_router"),
         ("runtime.api.sandbox", "router"),
         ("infrastructure.model_adapter", "get_adapter_from_config"),
@@ -147,8 +147,8 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     recover_models = MagicMock()
     initialize_sandbox = MagicMock(return_value=None)
     monkeypatch.setitem(
-        sys.modules, "runtime.sandbox_runtime",
-        _module("runtime.sandbox_runtime", configure_runtime_coordination=initialize_sandbox),
+        sys.modules, "runtime.sandbox.ownership",
+        _module("runtime.sandbox.ownership", configure_runtime_coordination=initialize_sandbox),
     )
     monkeypatch.setitem(
         sys.modules,
@@ -186,9 +186,9 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     trajectory_processor = MagicMock()
     monkeypatch.setitem(
         sys.modules,
-        "runtime.trajectory",
+        "runtime.execution.trajectory",
         _module(
-            "runtime.trajectory",
+            "runtime.execution.trajectory",
             configure_runtime_trajectory=MagicMock(return_value=trajectory_processor),
         ),
     )
@@ -219,27 +219,27 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
             automation_events.append("stopped")
 
     monkeypatch.setitem(
-        sys.modules, "runtime.agentos.memory_completion",
-        _module("runtime.agentos.memory_completion", recover_memory_jobs=recover_memory_jobs),
+        sys.modules, "runtime.agentos.memory.completion",
+        _module("runtime.agentos.memory.completion", recover_memory_jobs=recover_memory_jobs),
     )
     monkeypatch.setitem(
-        sys.modules, "runtime.agentos.automation_completion",
-        _module("runtime.agentos.automation_completion", recover_pending_manual_projections=recover_pending_manual_projections),
+        sys.modules, "runtime.agentos.automation.completion",
+        _module("runtime.agentos.automation.completion", recover_pending_manual_projections=recover_pending_manual_projections),
     )
     monkeypatch.setitem(
-        sys.modules, "runtime.agentos.conversation_projection",
-        _module("runtime.agentos.conversation_projection", recover_pending_turns=AsyncMock()),
+        sys.modules, "runtime.agentos.conversation.projection",
+        _module("runtime.agentos.conversation.projection", recover_pending_turns=AsyncMock()),
     )
     monkeypatch.setitem(
-        sys.modules, "runtime.agentos.first_conversation",
-        _module("runtime.agentos.first_conversation", recover_first_turns=recover_first_turns),
+        sys.modules, "runtime.agentos.conversation.first_turn",
+        _module("runtime.agentos.conversation.first_turn", recover_first_turns=recover_first_turns),
     )
     recover = MagicMock()
     watch = AsyncMock()
     monkeypatch.setitem(
         sys.modules,
-        "runtime.recovery",
-        _module("runtime.recovery", recover_streaming_runs=recover, watch_executions=watch),
+        "runtime.execution.recovery",
+        _module("runtime.execution.recovery", recover_streaming_runs=recover, watch_executions=watch),
     )
     cleanup = MagicMock()
     monkeypatch.setitem(

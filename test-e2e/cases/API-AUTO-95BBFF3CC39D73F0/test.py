@@ -139,7 +139,7 @@ async def _probe_public_gateway(apps):
 @pytest.mark.asyncio
 async def test_thread_capacity_returns_process_local_snapshot_and_stays_out_of_openapi(monkeypatch):
     # This probe checks a route and a process-local manager, without a file archive.
-    monkeypatch.setattr("runtime.trajectory.configure_runtime_trajectory", lambda: None)
+    monkeypatch.setattr("runtime.execution.trajectory.configure_runtime_trajectory", lambda: None)
     from management.api.system import application as config
     from runtime.api import application as runtime
 

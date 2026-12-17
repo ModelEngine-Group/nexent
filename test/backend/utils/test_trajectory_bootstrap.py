@@ -15,7 +15,7 @@ from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFil
 
 @pytest.mark.parametrize("redis_url", [None, "redis://trajectory-test"], ids=["disabled", "configured"])
 def test_runtime_binds_trajectory_publication_to_redis_only_when_configured(mocker, redis_url):
-    from runtime import trajectory
+    from runtime.execution import trajectory
 
     store = SimpleNamespace(on_publish=None)
     processor = SimpleNamespace(store=store)
@@ -88,7 +88,7 @@ patch.object(ExecutionRepository, "expire", return_value=None).start()
 from infrastructure.trace.bootstrap import monitoring_manager
 from infrastructure.trace.trajectory_bodies import inline_chunks
 from infrastructure.trace.trajectory_io import Directory
-from runtime.trajectory import configure_runtime_trajectory
+from runtime.execution.trajectory import configure_runtime_trajectory
 
 assert monitoring_manager.is_enabled is remote
 remote_provider = monitoring_manager._tracer_provider

@@ -251,7 +251,7 @@ def test_ut_be_arb_002_factory_preserves_prepared_values(monkeypatch):
 def test_ut_be_arb_002_runtime_modules_have_no_business_or_environment_reads():
     paths = [
         ROOT / "backend/runtime/adapters/nexent/factory.py",
-        ROOT / "backend/runtime/executions.py",
+        ROOT / "backend/runtime/execution/registry.py",
     ]
     for path in paths:
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -265,7 +265,7 @@ def test_ut_be_arb_002_runtime_modules_have_no_business_or_environment_reads():
 
 
 def test_ut_be_arb_003_registry_keeps_owner_and_cancels_local_resources():
-    module = load_file("backend/runtime/executions.py", "arb_executions")
+    module = load_file("backend/runtime/execution/registry.py", "arb_executions")
     registry = module.LocalExecutionRegistry()
     registry.agent_runs.clear()
     registry._reservations.clear()

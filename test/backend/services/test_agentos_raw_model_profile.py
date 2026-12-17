@@ -12,7 +12,7 @@ from agent_execution.preparation import debug_access as authorization
 from management.services.agent.preparation import evaluation_snapshot, run
 from management.services.model.run import controls as run_controls
 from nexent.core.agents.contracts.config import AgentConfig
-from runtime.agentos import prepared_evaluation
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 from ..app.test_agentos_prepared_evaluation import model_record
 from .model_profile_helpers import stub_resolved_model_catalog
 from .test_agentos_raw_preparation import ACTOR

@@ -71,7 +71,7 @@ def test_query_lanes_are_owned_by_ops():
 
     manager = create_thread_manager()
     assert manager.service_name == "ops"
-    source = ast.parse((ROOT / "backend/runtime/thread_management.py").read_text())
+    source = ast.parse((ROOT / "backend/runtime/execution/threads.py").read_text())
     runtime = next(
         n
         for n in source.body

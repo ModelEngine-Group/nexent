@@ -13,7 +13,7 @@ PRODUCTION_PATHS = (
     "backend/management/services/agent/prompt_generation.py",
     "backend/management/services/agent/naming.py",
     "backend/agent_execution/preparation/prompt_catalog.py",
-    "backend/runtime/agentos/agent_creator_config.py",
+    "backend/runtime/agentos/creator/config.py",
     "backend/management/services/conversation/service.py",
     "infrastructure/automation_intent.py",
     "backend/management/services/automation/prompt.py",

@@ -26,12 +26,8 @@ from fastapi.testclient import TestClient
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware
 from management.api.agent.ingress import automation as automation_ingress
-from runtime.agentos import (
-    automation_admission,
-    automation_completion,
-    automation_snapshot,
-)
-from runtime.api import agent_automation
+from runtime.agentos.automation import admission as automation_admission, completion as automation_completion, snapshot as automation_snapshot
+from runtime.api.agent import automation as agent_automation
 from sqlalchemy import JSON, Integer, MetaData, create_engine
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import OperationalError

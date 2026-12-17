@@ -31,7 +31,7 @@ from nexent.storage.errors import (
     OutcomeUnknown,
     ScopeDenied,
 )
-from runtime.agentos.knowledge import create_knowledge_router
+from runtime.agentos.routers.knowledge import create_knowledge_router
 from runtime.agentos.middleware import AgentOSMiddleware
 from runtime.knowledge_base.jobs import KnowledgeJobNotFound
 

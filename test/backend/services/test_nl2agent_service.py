@@ -50,7 +50,7 @@ from management.services.agent.nl2agent.tools import (
     SAVE_AGENT_DRAFT_FIELDS_NAME,
 )
 from contracts.nl2agent_resource_tools import ResourceCandidate, ResourceRequirement
-from runtime.agentos.prepared_agent_creator import _Nl2AgentBoundaryObserver
+from runtime.agentos.prepared.agent_creator import _Nl2AgentBoundaryObserver
 from management.services.agent.nl2agent.prompt_service import build_verified_bound_resources_context
 
 

@@ -32,7 +32,7 @@ from management.services.agent.runtime import client as runtime_client
 from management.services.automation import runner, scheduler
 from management.services.automation.service import AgentAutomationFacade
 from nexent.scheduler.core import ExecutionLease
-from runtime.agentos import resume
+from runtime.agentos.lifecycle import commands as resume
 
 pytestmark = [pytest.mark.case_id("AUTO-RUN-D3-001"), pytest.mark.stage("D3")]
 

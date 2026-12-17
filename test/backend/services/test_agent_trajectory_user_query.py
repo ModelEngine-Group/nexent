@@ -14,7 +14,8 @@ from management.services.agent.preparation import evaluation_snapshot, run
 from management.services.model.run import controls as run_controls
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.monitor import get_agent_monitoring_context
-from runtime.agentos import ephemeral, prepared_run
+from runtime.agentos.lifecycle import ephemeral
+from runtime.agentos.prepared import run as prepared_run
 
 from ..app.test_agentos_prepared_evaluation import model_record
 from ..app.test_agentos_prepared_run import ACTOR, runtime

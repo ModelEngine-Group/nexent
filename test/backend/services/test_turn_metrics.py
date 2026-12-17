@@ -13,7 +13,7 @@ from contracts.conversation import MessageSource
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.conversation_turn_metrics import confirm_turn_metrics
 from management.services.agent.prepared import turn as prepared_turn
-from runtime.agentos import conversation_projection
+from runtime.agentos.conversation import projection as conversation_projection
 
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)
 ACTOR = ServicePrincipal("owner", "tenant")

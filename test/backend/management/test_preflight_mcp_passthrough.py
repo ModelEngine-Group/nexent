@@ -16,7 +16,7 @@ from infrastructure.rdb import agent_snapshot_records as repository
 from infrastructure import mcp_snapshot_headers
 from management.services.agent.preparation import evaluation_snapshot, run
 from management.services.model.run import controls as run_controls
-from runtime.agentos import prepared_evaluation, prepared_mcp
+from runtime.agentos.prepared import evaluation as prepared_evaluation, mcp as prepared_mcp
 from test.backend.app.test_agentos_prepared_evaluation import model_record
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog
 from agent_execution.preparation.model_config import create_model_config_from_record

@@ -17,7 +17,7 @@ from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from infrastructure.rdb import workbench_mounts
 from infrastructure.redis import workbench_debug_grant
 from management.api.agent import workbench_callback
-from runtime.agentos import prepared_workbench
+from runtime.agentos.prepared import workbench as prepared_workbench
 
 _ACTOR = ServicePrincipal("workbench-user", "workbench-tenant")
 _LOOKUP = {"conversation_id": 9, "run_id": "a" * 32, "agent_id": 7, "agent_version": 2, "workbench_version": 3}

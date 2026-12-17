@@ -22,8 +22,9 @@ from management.services.agent import authorization
 from management.services.agent.nl2agent import drafts as nl2agent
 from management.services.conversation.creator import execution as creator_execution
 from nexent.core.agents.context import ContextItemInput, ContextItemType
-from runtime.agentos import creator_definition, prepared_agent_creator
-from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
+from runtime.agentos.creator import definition as creator_definition
+from runtime.agentos.prepared import agent_creator as prepared_agent_creator
+from runtime.agentos.creator.config import build_nl2agent_system_prompt
 from management.services.agent.nl2agent import prompt_service as nl2agent_prompt_service
 from management.services.agent.nl2agent import resource_flow as nl2agent_resource_flow
 from infrastructure.redis.nl2agent_state import ResourceScope

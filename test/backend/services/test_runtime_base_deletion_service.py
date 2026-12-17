@@ -19,7 +19,7 @@ from nexent.core.concurrency import (
 )
 from nexent.storage.errors import Conflict, DeadlineExceeded, OutcomeUnknown
 from nexent.storage.models import DeleteReceipt
-from runtime.knowledge_base.base_deletion_service import KnowledgeBaseDeletionService
+from runtime.knowledge_base.collection.deletion import KnowledgeBaseDeletionService
 
 from infrastructure.rdb.knowledge_base_deletions import bind_base_deletion_records
 from test.backend.services.test_cleanse_jobs import context

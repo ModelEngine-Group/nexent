@@ -51,7 +51,7 @@ async def test_cancelled_queued_callback_cannot_write_later(setup, mocker):
             await asyncio.Event().wait()
         return action(*args, **kwargs)
 
-    mocker.patch("runtime.knowledge_base.ingestion.run_blocking", side_effect=queued)
+    mocker.patch("runtime.knowledge_base.ingestion.text.run_blocking", side_effect=queued)
     task = asyncio.create_task(s.service.execute(s.request, **s.arguments))
     await asyncio.wait_for(entered.wait(), timeout=1)
     task.cancel()

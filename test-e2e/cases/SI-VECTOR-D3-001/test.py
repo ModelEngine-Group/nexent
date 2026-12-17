@@ -232,7 +232,7 @@ def test_scoped_vectors(record_property):
                             "infrastructure/vdb/vector_schema.py",
                             "infrastructure/vdb/lexical.py",
                             "sdk/nexent/vector_database/utils.py",
-                            "backend/runtime/knowledge_base/ingestion.py",
+                            "backend/runtime/knowledge_base/ingestion/text.py",
                         )
                     },
                 }

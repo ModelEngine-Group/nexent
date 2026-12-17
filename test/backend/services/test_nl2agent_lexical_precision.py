@@ -6,7 +6,7 @@ from agent_execution.nl2agent.resource_ranking import _score_resource_requiremen
 import pytest
 from agent_execution.nl2agent import resource_ranking as ranking
 
-from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
+from runtime.agentos.creator.config import build_nl2agent_system_prompt
 from agent_execution.nl2agent import resource_flow as shared_flow
 from management.services.agent.nl2agent import drafts as service
 from contracts.nl2agent_resource_tools import ResourceRequirement

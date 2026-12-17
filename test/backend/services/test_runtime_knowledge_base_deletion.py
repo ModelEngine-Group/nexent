@@ -22,7 +22,7 @@ from agentos.knowledge_base_deletion import (
 )
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import StorageScope
-from runtime.knowledge_base.base_deletion import KnowledgeBaseDeletionJournal
+from runtime.knowledge_base.collection.deletion_journal import KnowledgeBaseDeletionJournal
 
 from infrastructure.rdb import knowledge_base_deletions as mapping
 from test.backend.services.test_cleanse_jobs import context

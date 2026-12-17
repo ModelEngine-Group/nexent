@@ -14,7 +14,7 @@ from nexent.core.agents.contracts.config import ToolConfig
 from nexent.core.agents.resources.tools import ToolResources
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.utils.observer import ProcessType
-from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
 
 
 def tool(observer):

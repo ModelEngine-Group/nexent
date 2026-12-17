@@ -37,7 +37,7 @@ from nexent.core.concurrency import (
 from nexent.storage.errors import NotFound
 from nexent.storage.models import ObjectRef, OperationContext
 from runtime.agentos.middleware import AgentOSMiddleware
-from runtime.agentos.tools import create_tool_router
+from runtime.agentos.routers.tools import create_tool_router
 
 from infrastructure.agentos_client import AgentOSClient
 from infrastructure.file_processing.objects import bind_cleanse_objects
@@ -438,7 +438,7 @@ def main(run_id):
 
         with (
             patch(
-                "runtime.agentos.prepared_analysis.get_model_by_model_id",
+                "runtime.agentos.prepared.analysis.get_model_by_model_id",
                 return_value=record,
             ),
             patch(

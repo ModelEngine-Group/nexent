@@ -17,7 +17,7 @@ from agentos.runtime_metadata import MAX_RUNTIME_METADATA_BYTES
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import ActiveExecutionError
 from nexent.core.concurrency import LanePolicy, ThreadCapacityExceeded, ThreadManager, ThreadQueueTimedOut
-from runtime.agentos import prepared_run
+from runtime.agentos.prepared import run as prepared_run
 
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32

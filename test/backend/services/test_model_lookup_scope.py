@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 from agentos.knowledge import ModelVersion
-from runtime.model import service as module
+from runtime.model import inference as module
 
 from infrastructure.agentos_identity import ServicePrincipal
 

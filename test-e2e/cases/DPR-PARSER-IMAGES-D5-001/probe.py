@@ -134,7 +134,7 @@ else:
     )
     from nexent.multi_modal.image_filter import ImageImportanceFilter
     from PIL import Image
-    from runtime.knowledge_base.chunking import chunk_text
+    from runtime.knowledge_base.ingestion.chunking import chunk_text
 
     content = "Runtime chunk sentinel. " * 20
     artifact = CleanseArtifact(
@@ -204,13 +204,13 @@ else:
         chunks=len(chunks), json_chunks=len(json_chunks),
         extraction_absent=True,
     )
-    modules = ["runtime.knowledge_base.chunking", "nexent.multi_modal.image_filter",
-               "runtime.knowledge_base.image_ingestion", "runtime.knowledge_base.ingestion",
-               "runtime.knowledge_base.tool_search", "runtime.knowledge_base.search",
-               "runtime.model.service", "infrastructure.knowledge_objects",
-               "runtime.text_cleanse", "runtime.knowledge_images", "runtime.agentos.tools",
-               "nexent.core.tools.analyze_text_file_tool", "runtime.knowledge_base.tool",
-               "runtime.knowledge_base.sdk_tool", "runtime.agentos.prepared_knowledge",
+    modules = ["runtime.knowledge_base.ingestion.chunking", "nexent.multi_modal.image_filter",
+               "runtime.knowledge_base.ingestion.image", "runtime.knowledge_base.ingestion.text",
+               "runtime.knowledge_base.tools.retrieval", "runtime.knowledge_base.search",
+               "runtime.model.inference", "infrastructure.knowledge_objects",
+               "runtime.adapters.nexent.text_cleanse", "runtime.media.knowledge", "runtime.agentos.routers.tools",
+               "nexent.core.tools.analyze_text_file_tool", "runtime.knowledge_base.tools.search_tool",
+               "runtime.knowledge_base.tools.sdk", "runtime.agentos.prepared.knowledge",
                "infrastructure.rdb.model_metadata", "runtime.knowledge_base.content", "runtime.knowledge_base.jobs"]
 
 if role == "management":

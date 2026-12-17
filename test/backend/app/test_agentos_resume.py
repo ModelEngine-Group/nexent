@@ -16,7 +16,7 @@ from agentos.protocol import AgentResume, AgentRunLookup, AgentRunReference, Age
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.redis import agent_events
 from infrastructure.redis.agent_events import RunJournal
-from runtime.agentos import resume
+from runtime.agentos.lifecycle import commands as resume
 
 RUN_ID = "a" * 32
 ACTOR = ServicePrincipal("actor", "tenant")
@@ -60,7 +60,7 @@ async def test_legacy_resume_has_a_signed_lifecycle_route_without_startup(mocker
     from contracts.constants import environment
     from contracts.errors.exceptions import ForbiddenError
     from infrastructure.agentos_client import AgentOSClient
-    from runtime.agentos import legacy_resume
+    from runtime.agentos.conversation import legacy_replay as legacy_resume
     from runtime.agentos.middleware import AgentOSMiddleware
 
     async def replay(conversation_id, actor, *, workbench):
@@ -183,7 +183,7 @@ async def test_standard_stop_dispatches_signed_debug_id_without_conversation_sco
     from contracts.constants import environment
     from infrastructure.agentos_identity import sign_call
     from infrastructure.agentos_client import AgentOSClient
-    from runtime.agentos import debug
+    from runtime.agentos.debug import ownership as debug
     from runtime.agentos.middleware import AgentOSMiddleware
 
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-debug-stop-key")

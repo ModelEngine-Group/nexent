@@ -9,7 +9,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from agent_execution.snapshot import local_tool
 from management.services.agent.preparation import tools
 from test.common.local_agent_tools import create_local_tool
-from runtime.agentos import prepared_local_tool
+from runtime.agentos.prepared import local_tool as prepared_local_tool
 from test.backend.app.test_agentos_prepared_local_tool import stored_tool
 
 

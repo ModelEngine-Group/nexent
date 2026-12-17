@@ -10,7 +10,7 @@ from agent_execution.snapshot import models as model_bindings
 from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.model_service.profiles.runtime_parameters import merge_agent_parameters
-from runtime.agentos import prepared_evaluation
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 from runtime.model import parameters
 
 from test.backend.app.test_agentos_prepared_evaluation import model_record

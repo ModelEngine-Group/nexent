@@ -5,9 +5,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from runtime.sandbox_coordination import SandboxRunReference
-from runtime.sandbox_journal import SandboxCoordinationUnknown
-from runtime.sandbox_stream_state import SandboxStreamState
+from runtime.sandbox.coordination import SandboxRunReference
+from runtime.sandbox.journal import SandboxCoordinationUnknown
+from runtime.sandbox.stream_state import SandboxStreamState
 
 
 @pytest.fixture

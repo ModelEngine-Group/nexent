@@ -7,27 +7,27 @@ from contextlib import asynccontextmanager
 
 from web.server.app_factory import create_app
 from web.server.thread_capacity import operator_thread_capacity
-from runtime.agentos.automation_completion import recover_pending_manual_projections
-from runtime.agentos.memory import create_memory_store_router
+from runtime.agentos.automation.completion import recover_pending_manual_projections
+from runtime.agentos.memory.router import create_memory_store_router
 from runtime.agentos.middleware import AgentOSMiddleware
-from runtime.api.agent_stop import router as agent_stop_router
-from runtime.api.agent_automation import router as agent_automation_router
-from runtime.api.conversation_run import router as conversation_run_router
-from runtime.api.creator_ingress import router as creator_ingress_router
-from runtime.api.evaluation_trial import router as evaluation_trial_router
-from runtime.api.northbound_a2a import router as northbound_a2a_router
-from runtime.api.northbound_chat import router as northbound_chat_router
-from runtime.agentos.model import create_model_router
-from runtime.agentos.prepared_run import create_prepared_run_router
-from runtime.agentos.resume import create_run_lifecycle_router
-from runtime.model.service import ModelService
-from runtime.agentos.conversation_projection import recover_pending_turns
-from runtime.agentos.first_conversation import recover_first_turns
-from runtime.agentos.memory_completion import recover_memory_jobs
-from runtime.recovery import recover_streaming_runs, watch_executions
+from runtime.api.agent.stop import router as agent_stop_router
+from runtime.api.agent.automation import router as agent_automation_router
+from runtime.api.agent.conversation import router as conversation_run_router
+from runtime.api.agent.creator import router as creator_ingress_router
+from runtime.api.agent.evaluation import router as evaluation_trial_router
+from runtime.api.northbound.a2a import router as northbound_a2a_router
+from runtime.api.northbound.chat import router as northbound_chat_router
+from runtime.agentos.routers.model import create_model_router
+from runtime.agentos.prepared.run import create_prepared_run_router
+from runtime.agentos.lifecycle.commands import create_run_lifecycle_router
+from runtime.model.inference import ModelService
+from runtime.agentos.conversation.projection import recover_pending_turns
+from runtime.agentos.conversation.first_turn import recover_first_turns
+from runtime.agentos.memory.completion import recover_memory_jobs
+from runtime.execution.recovery import recover_streaming_runs, watch_executions
 from infrastructure.model_adapter import get_adapter_from_config
-from runtime.agentos.ephemeral import create_ephemeral_run_router
-from runtime.agentos.evaluation import create_evaluation_router
+from runtime.agentos.lifecycle.ephemeral import create_ephemeral_run_router
+from runtime.agentos.evaluation.router import create_evaluation_router
 from runtime.api.voice.streaming import voice_runtime_router as voice_router
 from contracts.constants.environment import (
     NEXENT_AGENT_CORE, NEXENT_RECOVERY_MODE, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
@@ -46,19 +46,19 @@ from nexent.core.concurrency import (
     clear_default_thread_manager,
     set_default_thread_manager,
 )
-from runtime.trajectory import configure_runtime_trajectory
-from runtime.agentos.knowledge import create_knowledge_router
-from runtime.agentos.tools import create_tool_router
-from runtime.knowledge_base.dispatch import knowledge_lifespan
-from runtime.thread_management import (
+from runtime.execution.trajectory import configure_runtime_trajectory
+from runtime.agentos.routers.knowledge import create_knowledge_router
+from runtime.agentos.routers.tools import create_tool_router
+from runtime.knowledge_base.ingestion.dispatch import knowledge_lifespan
+from runtime.execution.threads import (
     runtime_thread_manager,
     shutdown_agent_stream_tasks,
 )
 
 from infrastructure.rdb.model_invocation import read_invocation_model
 from infrastructure.rdb.model_metadata import read_model_metadata
-from runtime.identity import uses_distributed_runtime
-from runtime.sandbox_runtime import configure_runtime_coordination
+from runtime.execution.identity import uses_distributed_runtime
+from runtime.sandbox.ownership import configure_runtime_coordination
 from infrastructure.redis.agent_events import journal_follower
 from infrastructure.redis.run_state import runtime_state_service
 

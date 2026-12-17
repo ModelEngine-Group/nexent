@@ -29,7 +29,7 @@ from nexent.storage.models import (
     VectorRecord,
     WriteReceipt,
 )
-from runtime.knowledge_base.chunk_creation import ChunkCreationExecutor
+from runtime.knowledge_base.chunk.creation import ChunkCreationExecutor
 
 from test.backend.services.test_knowledge_chunk_fencing import (
     context,

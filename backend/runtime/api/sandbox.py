@@ -7,8 +7,8 @@ import logging
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
-from runtime.thread_management import runtime_thread_manager
-from runtime.sandbox_services import current_callback_registry
+from runtime.execution.threads import runtime_thread_manager
+from runtime.sandbox.dependencies import current_callback_registry
 
 from nexent.core.agents.sandbox.execution import _serialize_tool_bridge_value
 from nexent.core.agents.sandbox_callbacks import (

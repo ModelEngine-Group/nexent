@@ -195,7 +195,7 @@ async def test_runtime_commits_terminal_output_once_and_reuses_receipt(history_d
     from agentos.protocol import AgentRunReference
     from infrastructure.agentos_identity import ServicePrincipal
     from infrastructure.rdb.conversation_admission_state import PreparedTurn
-    from runtime.agentos import conversation_projection
+    from runtime.agentos.conversation import projection as conversation_projection
 
     reference = AgentRunReference(conversation_id=42, run_id="c" * 32)
     actor = ServicePrincipal("actor", "tenant")

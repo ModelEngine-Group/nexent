@@ -8,7 +8,7 @@ from nexent.core.utils.tools_common_message import (
     build_knowledge_search_response,
     resolve_knowledge_search_scope,
 )
-from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
 
 
 @pytest.mark.case_id("UT-SDK-AUTO-F2FC05F0ACCC25B1")

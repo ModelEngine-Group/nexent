@@ -21,8 +21,8 @@ from agent_execution.output.skill_creation import (
 )
 from agentos.protocol import PreparedSkillCreatorRun
 from infrastructure.agentos_identity import ServicePrincipal
-from runtime.agentos import prepared_skill_creator as runtime
-from runtime.agentos.prepared_skill_creator import NL2SKILL_NAME, create_nl2skill_agent_config
+from runtime.agentos.prepared import skill_creator as runtime
+from runtime.agentos.prepared.skill_creator import NL2SKILL_NAME, create_nl2skill_agent_config
 
 
 
@@ -157,7 +157,7 @@ def test_snapshot_requires_a_model(mocker):
 
 def test_runtime_renders_authorized_attachment_in_prompt(mocker):
     from nexent.core.agents.contracts.config import ModelConfig
-    from runtime.agentos import prepared_attachments
+    from runtime.agentos.prepared import attachments as prepared_attachments
 
     mocker.patch.object(runtime, "_materialize_model", return_value=ModelConfig(
         cite_name="model", model_name="provider-model", api_key="test", url="https://provider.invalid",

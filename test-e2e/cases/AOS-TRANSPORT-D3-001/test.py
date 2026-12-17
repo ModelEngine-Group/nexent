@@ -40,8 +40,8 @@ from infrastructure import workbench_plan
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from agentos import identity as agentos_identity
 from infrastructure.agentos_client import AgentOSClient
-from runtime.agentos import prepared_evaluation
-from runtime.agentos.evaluation import create_evaluation_router
+from runtime.agentos.prepared import evaluation as prepared_evaluation
+from runtime.agentos.evaluation.router import create_evaluation_router
 from runtime.agentos.middleware import AgentOSMiddleware
 
 _LOCAL_HTTP_TIMEOUT = httpx.Timeout(5.0, connect=2.0, write=2.0, pool=2.0)
@@ -226,7 +226,7 @@ async def _assert_memory_store_over_signed_http(monkeypatch):
     from agentos.protocol import MemoryOperation
     from management.services.memory import provider
     from nexent.memory.embedding_model import EmbeddingModelInfo
-    from runtime.agentos import memory
+    from runtime.agentos.memory import router as memory
 
     actor = ServicePrincipal("user-a", "tenant-a")
     model = EmbeddingModelInfo(
@@ -308,7 +308,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
     from management.services.agent.preparation import evaluation_snapshot
     from management.services.agent.preparation.run import apply_root_generation_overlay
     from nexent.core.agents.contracts.config import AgentConfig
-    from runtime.agentos import prepared_evaluation, prepared_local_tool, prepared_run
+    from runtime.agentos.prepared import evaluation as prepared_evaluation, local_tool as prepared_local_tool, run as prepared_run
     from infrastructure.local_execution_registry import LocalExecutionRegistry
 
     provider = FastAPI()
@@ -697,7 +697,7 @@ async def _assert_stored_local_tool_over_signed_http(monkeypatch, tmp_path, *, c
     from nexent.core.agents.contracts.config import AgentConfig
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
     from nexent.core.utils.observer import ProcessType
-    from runtime.agentos import prepared_evaluation, prepared_langchain, prepared_local_tool
+    from runtime.agentos.prepared import evaluation as prepared_evaluation, langchain as prepared_langchain, local_tool as prepared_local_tool
     from infrastructure.local_execution_registry import LocalExecutionRegistry
 
     system_name = "tenant_" + system_class.removesuffix("Tool").lower() if system_class else None
@@ -990,10 +990,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
     from infrastructure.a2a_execution import build_external_agent_config
     from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
-    from runtime.agentos import (
-        prepared_analysis, prepared_attachments, prepared_evaluation, prepared_knowledge,
-        prepared_local_tool, prepared_mcp, prepared_skills,
-    )
+    from runtime.agentos.prepared import analysis as prepared_analysis, attachments as prepared_attachments, evaluation as prepared_evaluation, knowledge as prepared_knowledge, local_tool as prepared_local_tool, mcp as prepared_mcp, skills as prepared_skills
     from infrastructure.local_execution_registry import LocalExecutionRegistry
 
     key = "synthetic-prepared-evaluation-fixture-secret"
@@ -1524,7 +1521,7 @@ async def _assert_resume_over_signed_http(monkeypatch):
     from management.api.agent import conversation_run
     from management.services.agent.prepared import turn as prepared_turn
     from management.services.agent.runtime import client as runtime_client
-    from runtime.agentos import resume
+    from runtime.agentos.lifecycle import commands as resume
 
     run_id = "1" * 32
     reads = []
@@ -1659,7 +1656,7 @@ async def _assert_resume_over_signed_http(monkeypatch):
 
 
 async def _assert_run_lifecycle_over_signed_http(monkeypatch):
-    from runtime.agentos import resume
+    from runtime.agentos.lifecycle import commands as resume
 
     first = AgentRunReference(conversation_id=42, run_id="1" * 32)
     next_run = AgentRunReference(conversation_id=42, run_id="2" * 32)
@@ -1726,7 +1723,7 @@ async def test_runtime_public_stop_receives_gateway_identity(monkeypatch):
     from unittest.mock import AsyncMock
 
     from permission.identity.downstream import IDENTITY_HEADER, sign_identity
-    from runtime.api import agent_stop
+    from runtime.api.agent import stop as agent_stop
 
     monkeypatch.setattr(environment, "JWT_SECRET", "runtime-public-stop-fixture-secret")
     stopped = AsyncMock(return_value=SimpleNamespace(
@@ -1759,7 +1756,7 @@ async def _assert_runtime_legacy_ingress_and_lifecycle(monkeypatch):
     from agentos.protocol import OPERATIONS_BY_PATH
     # These assertions probe the real router. The case does not own a trajectory archive.
     with patch("nexent.core.nlp.stopwords.load_stopwords"), \
-            patch("runtime.trajectory.configure_runtime_trajectory", return_value=None):
+            patch("runtime.execution.trajectory.configure_runtime_trajectory", return_value=None):
         from runtime.api.application import app
     retired = ["/internal/agentos/v1/compat/agent/" + leaf for leaf in
                ("run", "conversation-run", "stop", "debug-stop", "evaluation-case", "background", "inspect")]
@@ -1804,7 +1801,9 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
     from nexent.core.tools.store_memory_tool import StoreMemoryTool
     from nexent.core.tools.upload_to_s3_tool import UploadToS3Tool
-    from runtime.agentos import memory_delivery, prepared_evaluation, prepared_memory, prepared_run, resume
+    from runtime.agentos.memory import delivery as memory_delivery
+    from runtime.agentos.prepared import evaluation as prepared_evaluation, memory as prepared_memory, run as prepared_run
+    from runtime.agentos.lifecycle import commands as resume
 
     reference = AgentRunReference(conversation_id=42, run_id="a" * 32)
     actor = ServicePrincipal("user-a", "tenant-a")
@@ -2280,7 +2279,7 @@ async def _assert_prepared_planning_over_signed_http(monkeypatch, tmp_path):
 
     from agent_execution.preparation.model_config import model_record_revision
     from nexent.core.agents.cores.smolagents.plan_repo import PlanRepo
-    from runtime.agentos import prepared_run
+    from runtime.agentos.prepared import run as prepared_run
 
     principal = ServicePrincipal("planning-user", "planning-tenant")
     reference = AgentRunReference(conversation_id=47, run_id="a" * 32)
@@ -2376,7 +2375,7 @@ async def _assert_workbench_root_skills_over_signed_http(monkeypatch, tmp_path, 
     from infrastructure.workbench_plan import ResolvedSkillMount
     from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
-    from runtime.agentos import prepared_mcp, prepared_run, prepared_skills, prepared_workbench
+    from runtime.agentos.prepared import mcp as prepared_mcp, run as prepared_run, skills as prepared_skills, workbench as prepared_workbench
 
     actor = ServicePrincipal("workbench-user", "workbench-tenant")
     reference = AgentRunReference(conversation_id=88, run_id="a" * 32)
@@ -2622,7 +2621,8 @@ async def _assert_public_prepared_turn_over_signed_http(
     from management.services.agent.prepared import projection as prepared_projection
     from management.services.agent.prepared import turn as prepared_turn
     from management.services.agent.runtime import client as runtime_client
-    from runtime.agentos import prepared_run, resume
+    from runtime.agentos.prepared import run as prepared_run
+    from runtime.agentos.lifecycle import commands as resume
 
     raw_new = raw_prior_users is not None
     boundary = raw_prior_users * 2 if raw_new else 0 if new_conversation else 4
@@ -2997,7 +2997,7 @@ async def _assert_northbound_prepared_turn(management, monkeypatch, reference, a
     from management.services.northbound import service as northbound_service
     from management.services.agent.prepared import turn as prepared_turn
     from management.services.agent.runtime import client as runtime_client
-    from runtime.agentos import resume
+    from runtime.agentos.lifecycle import commands as resume
 
     async def authenticate(request):
         return NorthboundContext(
@@ -3145,8 +3145,9 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
     from nexent.core.agents.cores.smolagents.plan_repo import PlanRepo
     from nexent.core.concurrency import LanePolicy, ThreadManager
     from nexent.monitor import get_agent_monitoring_context
-    from runtime.agentos import debug as debug_lifecycle, ephemeral, resume
-    from runtime.agentos.prepared_skills import skill_stage_path
+    from runtime.agentos.debug import ownership as debug_lifecycle
+    from runtime.agentos.lifecycle import ephemeral, commands as resume
+    from runtime.agentos.prepared.skills import skill_stage_path
     from infrastructure.local_execution_registry import LocalExecutionRegistry
 
     actor = ServicePrincipal("ephemeral-user", "ephemeral-tenant")
@@ -3463,8 +3464,9 @@ async def _assert_automation_proposal_callback(monkeypatch):
     from management.api.automation import agentos_callback as callback_api
     from management.services.automation import agentos_callback, proposal
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
-    from runtime.agentos import automation_context, automation_proposals, resume
-    from runtime.agentos.prepared_automation import materialize_automation_tool
+    from runtime.agentos.automation import context as automation_context, proposals as automation_proposals
+    from runtime.agentos.lifecycle import commands as resume
+    from runtime.agentos.prepared.automation import materialize_automation_tool
 
     actor = ServicePrincipal("proposal-user", "proposal-tenant")
     reference = AgentRunReference(conversation_id=56, run_id="c" * 32)
@@ -3573,7 +3575,8 @@ async def test_nl2skill_creation_over_signed_agentos(monkeypatch):
     from nexent.core.agents.orchestration import entry as sdk_runner
     from nexent.core.concurrency import LanePolicy, ThreadManager
     from nexent.core.utils.observer import ProcessType
-    from runtime.agentos import creator_definition, ephemeral
+    from runtime.agentos.creator import definition as creator_definition
+    from runtime.agentos.lifecycle import ephemeral
 
     actor = ServicePrincipal("skill-owner", "skill-tenant")
     monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-skill-transport-secret")
@@ -3737,7 +3740,8 @@ async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
     from nexent.core.concurrency import LanePolicy, ThreadManager
     from nexent.core.utils.observer import ProcessType
-    from runtime.agentos import ephemeral, nl2agent_draft_tools
+    from runtime.agentos.lifecycle import ephemeral
+    from runtime.agentos.nl2agent import draft_tools as nl2agent_draft_tools
 
     actor = ServicePrincipal("creator-user", "creator-tenant")
     monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-nl2agent-transport-secret")
@@ -4263,7 +4267,7 @@ async def test_background_without_automation_record_over_signed_agentos(monkeypa
     from management.services.agent.background import standard as compatible
     from management.services.agent.prepared import projection as prepared_projection
     from management.services.agent.runtime import client as runtime_client
-    from runtime.agentos import prepared_run
+    from runtime.agentos.prepared import run as prepared_run
 
     actor = ServicePrincipal("compat-user", "compat-tenant")
     reference = AgentRunReference(conversation_id=42, run_id="7" * 32)
@@ -4531,7 +4535,7 @@ async def test_durable_creator_stop_crosses_the_owner_boundary(monkeypatch):
     from unittest.mock import AsyncMock
     from management.api.agent.creator import stop_callback as creator_stop_callback
     from management.services.conversation.creator import runtime as creator_runtime
-    from runtime.api import agent_stop
+    from runtime.api.agent import stop as agent_stop
 
     actor = ServicePrincipal("operator", "tenant")
     generation = "a" * 32
@@ -4565,8 +4569,8 @@ async def test_draft_and_prompt_use_signed_owner_commands(monkeypatch):
     from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
     from management.api.agent.creator import tools_callback as nl2agent_callback
     from management.services.agent.creator import draft_commands
-    from runtime.agentos.nl2agent_draft_tools import execute_draft_tool
-    from runtime.agentos.nl2agent_prompt import apply_creator_prompt_action
+    from runtime.agentos.nl2agent.draft_tools import execute_draft_tool
+    from runtime.agentos.nl2agent.prompt import apply_creator_prompt_action
 
     actor = ServicePrincipal("owner", "tenant")
     run_id = "d" * 32

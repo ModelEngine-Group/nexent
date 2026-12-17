@@ -13,8 +13,8 @@ from nexent.storage.models import (
     WriteOutcome,
 )
 from pydantic import ValidationError
-from runtime.knowledge_base.chunk_journal import ChunkMutationJournal
-from runtime.knowledge_base.tool_search import KnowledgeToolSearch
+from runtime.knowledge_base.chunk.journal import ChunkMutationJournal
+from runtime.knowledge_base.tools.retrieval import KnowledgeToolSearch
 
 from infrastructure.rdb.knowledge_lifecycle import bind_knowledge_lifecycle
 from test.backend.services.test_knowledge_search import (

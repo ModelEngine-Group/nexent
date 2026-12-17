@@ -26,8 +26,8 @@ from nexent.storage.models import (
     StorageScope,
     VectorKey,
 )
-from runtime.knowledge_base.ingestion import KnowledgeIngestor
-from runtime.model.service import ModelService
+from runtime.knowledge_base.ingestion.text import KnowledgeIngestor
+from runtime.model.inference import ModelService
 
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.storage.catalog import FieldDefinition

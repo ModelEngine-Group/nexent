@@ -47,10 +47,10 @@ from nexent.storage.models import (
     WriteOutcome,
 )
 from pydantic import ValidationError
-from runtime.knowledge_base.chunk_view import ChunkReadView
+from runtime.knowledge_base.chunk.view import ChunkReadView
 from runtime.knowledge_base.data_revision import knowledge_data_revision
 from runtime.knowledge_base.jobs import KnowledgeJobs
-from runtime.knowledge_base.publication import published_files, published_job
+from runtime.knowledge_base.files.publication import published_files, published_job
 
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.knowledge_runtime import knowledge_chunks_ports

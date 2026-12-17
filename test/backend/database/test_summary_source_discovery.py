@@ -5,8 +5,8 @@ import json
 from functools import partial
 
 import pytest
-from runtime.agentos.history_sources import discover_summary_sources
-from runtime.agentos.prepared_run import _read_execution_result
+from runtime.agentos.conversation.history_sources import discover_summary_sources
+from runtime.agentos.prepared.run import _read_execution_result
 from sqlalchemy import event, text
 from test_conversation_history_stopped import history_db as history_db
 

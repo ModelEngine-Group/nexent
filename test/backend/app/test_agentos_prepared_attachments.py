@@ -10,7 +10,7 @@ from agentos.protocol import RunInput
 from contracts.object_tickets import InvalidObjectTicket, open_object_ticket
 from infrastructure.agentos_identity import ServicePrincipal
 from agent_execution.snapshot.input import build_evaluation_input
-from runtime.agentos import prepared_attachments
+from runtime.agentos.prepared import attachments as prepared_attachments
 
 ACTOR = ServicePrincipal("actor", "tenant")
 from test.backend.services.model_profile_helpers import canonical_record, legacy_record, stub_resolved_model_catalog

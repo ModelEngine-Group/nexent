@@ -17,7 +17,7 @@ from nexent.storage.errors import (
     ScopeDenied,
 )
 from nexent.storage.models import DeleteReceipt, OperationContext, WriteOutcome
-from runtime.knowledge_base.deletion import KnowledgeDeleteWorker
+from runtime.knowledge_base.files.deletion import KnowledgeDeleteWorker
 
 from infrastructure.rdb.knowledge_jobs import JOBS
 from test.backend.services.test_knowledge_worker import (

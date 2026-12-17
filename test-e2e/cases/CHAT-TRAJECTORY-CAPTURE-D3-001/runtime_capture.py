@@ -19,7 +19,7 @@ from nexent.core.agents.sandbox.execution import SandboxPoolManager
 from nexent.core.concurrency import LanePolicy, ManagedTaskSpec, ManagedThreadSpec, RunCancellationScope, ThreadManager
 from nexent.core.utils.observer import MessageObserver
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context
-from runtime.trajectory import configure_runtime_trajectory
+from runtime.execution.trajectory import configure_runtime_trajectory
 
 
 def main():

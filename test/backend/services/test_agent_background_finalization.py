@@ -13,7 +13,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb import agent_execution
 from infrastructure.rdb.agent_execution import RunIdentity
 from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut
-from runtime.agentos import prepared_run
+from runtime.agentos.prepared import run as prepared_run
 
 ACTOR = ServicePrincipal("user", "tenant")
 IDENTITY = RunIdentity("tenant", "user", 42, "a" * 32)

@@ -11,9 +11,9 @@ from agentos.protocol import AgentRunLookup, AgentRunReference, ChatOptions
 from contracts.automation import AutomationIntentContext, AutomationPromptContext
 from infrastructure.agentos_identity import ServicePrincipal
 from nexent.storage.models import OperationContext
-from runtime.agentos import automation_context, automation_models
+from runtime.agentos.automation import context as automation_context, models as automation_models
 from runtime.model import chat
-from runtime.model.service import ModelAccessError, ModelService
+from runtime.model.inference import ModelAccessError, ModelService
 
 
 def record(model_id, *, tenant="tenant", delete_flag="N", model_type="llm"):

@@ -56,11 +56,11 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
     )
     from nexent.storage.models import OperationContext, RecordQuery, StorageScope
     from public_probe import install_public_ingestion, observe_requests
-    from runtime.agentos.knowledge import create_knowledge_router
+    from runtime.agentos.routers.knowledge import create_knowledge_router
     from runtime.agentos.middleware import AgentOSMiddleware
-    from runtime.agentos.model import create_model_router
-    from runtime.knowledge_base.service import KnowledgeService
-    from runtime.model.service import ModelService
+    from runtime.agentos.routers.model import create_model_router
+    from runtime.knowledge_base.admission import KnowledgeService
+    from runtime.model.inference import ModelService
     from infrastructure.rdb.model_record import ModelRecord
     from infrastructure.rdb.model_invocation import read_invocation_model
     from infrastructure.rdb.agent_record import AgentInfo
@@ -495,7 +495,7 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
                     "source_hashes": {
                         path: hashlib.sha256((root / path).read_bytes()).hexdigest()
                         for path in (
-                            "backend/runtime/knowledge_base/service.py",
+                            "backend/runtime/knowledge_base/admission.py",
                             "backend/management/services/knowledge_base/authorization.py",
                             "infrastructure/agentos_client.py",
                             "backend/management/services/knowledge_base/ingestion/coordinator.py",

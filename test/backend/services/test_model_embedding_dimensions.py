@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 from agentos.knowledge import ModelVersion
-from runtime.model.service import ModelAccessError, ModelService
+from runtime.model.inference import ModelAccessError, ModelService
 
 from infrastructure.agentos_identity import ServicePrincipal
 
@@ -15,7 +15,7 @@ async def test_dimensions_do_not_probe_a_provider(dimensions, mocker):
     async def direct(_name, fn, *args, **kwargs):
         return fn(*args)
 
-    mocker.patch("runtime.model.service.run_blocking", side_effect=direct)
+    mocker.patch("runtime.model.inference.run_blocking", side_effect=direct)
     build = Mock()
     service = ModelService(
         Mock(
@@ -52,7 +52,7 @@ async def test_invalid_dimension_or_revision_is_not_guessed(change, mocker):
     async def direct(_name, fn, *args, **kwargs):
         return fn(*args)
 
-    mocker.patch("runtime.model.service.run_blocking", side_effect=direct)
+    mocker.patch("runtime.model.inference.run_blocking", side_effect=direct)
     build = Mock()
     record = {
         "tenant_id": "tenant",

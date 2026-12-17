@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from runtime.sandbox_cancel import signal_distributed_cancel
+from runtime.sandbox.cancel import signal_distributed_cancel
 
 
 def test_config_cancel_uses_trusted_business_scope_without_runtime_pod_identity():

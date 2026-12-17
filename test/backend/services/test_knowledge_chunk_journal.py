@@ -9,7 +9,7 @@ from agentos.knowledge import KnowledgeFileReference
 from agentos.knowledge_chunk_mutation import ChunkMutationIntent
 from nexent.storage.errors import Conflict, InvalidInput, ScopeDenied
 from nexent.storage.models import OperationContext, WriteOutcome
-from runtime.knowledge_base.chunk_journal import ChunkMutationJournal
+from runtime.knowledge_base.chunk.journal import ChunkMutationJournal
 
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.knowledge_chunk_mutations import bind_chunk_mutations, metadata

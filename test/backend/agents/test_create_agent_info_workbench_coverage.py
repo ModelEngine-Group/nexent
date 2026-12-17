@@ -14,7 +14,7 @@ from agentos.protocol import AgentResource, EvaluationSkillTool
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure import skill_execution
 from infrastructure.skill_execution import capture_skill_files, skill_execution_revision
-from runtime.agentos import prepared_skills
+from runtime.agentos.prepared import skills as prepared_skills
 
 from test.backend.agents import test_create_agent_info as legacy
 

@@ -9,10 +9,10 @@ from unittest.mock import Mock
 import fakeredis
 import pytest
 from infrastructure.agent_stream_replay import CompactReplay
-from runtime.sandbox_coordination import SandboxRunBusy, SandboxRunCoordinator, SandboxRunLifecycle
-from runtime.sandbox_journal import SandboxCoordinationUnknown, SandboxRunJournal
-from runtime.sandbox_stream_state import SandboxStreamState
-from runtime.sandbox_workspace import KubernetesWorkspace
+from runtime.sandbox.coordination import SandboxRunBusy, SandboxRunCoordinator, SandboxRunLifecycle
+from runtime.sandbox.journal import SandboxCoordinationUnknown, SandboxRunJournal
+from runtime.sandbox.stream_state import SandboxStreamState
+from runtime.sandbox.workspace import KubernetesWorkspace
 
 from nexent.core.agents.sandbox_contracts import SandboxOwner
 

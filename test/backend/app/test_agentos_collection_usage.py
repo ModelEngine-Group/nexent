@@ -20,9 +20,9 @@ from management.api.knowledge_base.agentos_authorization import (
 )
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import VectorCollectionStatistics, VectorFieldStatistics
-from runtime.agentos.knowledge import create_knowledge_router
+from runtime.agentos.routers.knowledge import create_knowledge_router
 from runtime.agentos.middleware import AgentOSMiddleware
-from runtime.knowledge_base.collection_usage import KnowledgeCollectionUsageService
+from runtime.knowledge_base.collection.usage import KnowledgeCollectionUsageService
 
 from infrastructure.agentos_client import AgentOSClient
 from infrastructure.agentos_identity import sign_call

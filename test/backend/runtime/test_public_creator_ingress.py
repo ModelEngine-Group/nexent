@@ -18,8 +18,8 @@ from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from management.api.agent.creator import ingress as management_ingress
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
-from runtime.agentos import creator_local, creator_resume
-from runtime.api import creator_ingress as public_ingress
+from runtime.agentos.creator import local as creator_local, resume as creator_resume
+from runtime.api.agent import creator as public_ingress
 
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
@@ -88,7 +88,7 @@ def test_transient_creator_executes_without_management(mocker, monkeypatch, kind
     (ThreadQueueTimedOut("control-io", 2.5), RuntimeQueueTimeoutError, "THREAD_POOL_QUEUE_TIMEOUT", 3),
 ])
 async def test_persisted_creator_translates_control_io_rejection(mocker, failure, error_type, code, retry_after):
-    from runtime.agentos import creator_turn
+    from runtime.agentos.creator import turn as creator_turn
 
     mocker.patch.object(environment, "NEXENT_RECOVERY_MODE", "startup")
     run = mocker.patch.object(creator_turn, "run_blocking", side_effect=failure)
@@ -109,7 +109,7 @@ async def test_persisted_creator_translates_control_io_rejection(mocker, failure
 @pytest.mark.parametrize("kind", ["agent", "skill"])
 async def test_persisted_creator_uses_local_admission(mocker, kind):
     from contracts.agent import NL2SkillRunRequest
-    from runtime.agentos import creator_turn
+    from runtime.agentos.creator import turn as creator_turn
 
     schema, endpoint = (
         (NL2AgentRunRequest, public_ingress.run_agent_creator) if kind == "agent"

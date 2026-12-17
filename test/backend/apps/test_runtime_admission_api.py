@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, AgentOperation
 from infrastructure.agentos_identity import ServicePrincipal
-from runtime.agentos import prepared_run
+from runtime.agentos.prepared import run as prepared_run
 
 
 def test_authenticated_run_preserves_coordination_unavailable_status(monkeypatch):

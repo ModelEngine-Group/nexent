@@ -25,7 +25,7 @@ from nexent.storage.models import (
     VectorRecord,
     WriteOutcome,
 )
-from runtime.knowledge_base.chunk_admission import ChunkMutationAdmission
+from runtime.knowledge_base.chunk.admission import ChunkMutationAdmission
 from runtime.knowledge_base.sample import KnowledgeSampleService
 from runtime.knowledge_base.search import KnowledgeSearchService
 

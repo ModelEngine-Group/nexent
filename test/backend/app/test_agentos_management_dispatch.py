@@ -15,7 +15,7 @@ from infrastructure.rdb.agent_admission import AdmissionClaim
 from web.server import conversation_submission
 from management.services.agent.prepared import turn as prepared_turn
 from management.services.agent.runtime import client as runtime_client
-from runtime.agentos import prepared_run
+from runtime.agentos.prepared import run as prepared_run
 from runtime.agentos.middleware import AgentOSMiddleware
 from test.backend.app.test_agentos_prepared_run import payload
 from test.backend.app.test_agentos_raw_handoff import public_client

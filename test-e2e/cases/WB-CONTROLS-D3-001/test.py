@@ -20,7 +20,7 @@ from management.services.agent import workbench
 from agent_execution.snapshot.compiler import _export_resource
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
-from runtime.agentos import prepared_evaluation, prepared_skills
+from runtime.agentos.prepared import evaluation as prepared_evaluation, skills as prepared_skills
 
 
 pytestmark = [pytest.mark.case_id("WB-CONTROLS-D3-001"), pytest.mark.stage("D3")]

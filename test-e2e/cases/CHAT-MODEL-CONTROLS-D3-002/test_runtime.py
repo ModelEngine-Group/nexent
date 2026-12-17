@@ -15,7 +15,7 @@ from sqlalchemy import select, update, func
 from management.db.models import ModelRecord, ConversationRecord, ConversationMessage
 from model_controls.api import install_fixture_gateway_session
 from model_controls.runtime import runtime_fixture
-from runtime.api import conversation_run as public_runtime_api
+from runtime.api.agent import conversation as public_runtime_api
 
 pytestmark = [pytest.mark.case_id("CHAT-MODEL-CONTROLS-D3-002"), pytest.mark.stage("D3")]
 PATHS = [("/api/agent/run", False), ("/api/agent/run", True),
@@ -161,7 +161,7 @@ def test_cancel_retry_rejects_delayed_old_provider_output(runtime, path, workben
             runtime.provider.release.set()
             finished, _ = wait([old_run.thread_future], timeout=10)
             assert finished
-            from runtime.executions import agent_run_manager
+            from runtime.execution.registry import agent_run_manager
             deadline = time.monotonic() + 2
             while agent_run_manager.get_agent_run_info(stop_id, runtime.storage["owner"]) and time.monotonic() < deadline:
                 time.sleep(0.02)

@@ -30,7 +30,7 @@ from nexent.core.concurrency import (
     set_default_thread_manager,
 )
 from pydantic import ValidationError
-from runtime.agentos.knowledge import create_knowledge_router
+from runtime.agentos.routers.knowledge import create_knowledge_router
 from runtime.agentos.middleware import AgentOSMiddleware
 
 from infrastructure.agentos_client import AgentOSClient

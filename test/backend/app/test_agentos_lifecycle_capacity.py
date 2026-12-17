@@ -11,7 +11,7 @@ from agentos.protocol import AgentOperation
 from contracts.constants import environment
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
-from runtime.agentos import resume
+from runtime.agentos.lifecycle import commands as resume
 from runtime.agentos.middleware import AgentOSMiddleware
 
 ACTOR = ServicePrincipal("actor", "tenant")

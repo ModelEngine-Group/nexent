@@ -18,7 +18,7 @@ from agentos.knowledge import (
 from nexent.core.concurrency import RunCancellationScope
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, OperationCancelled
 from nexent.storage.models import ObjectRef, Revision
-from runtime.text_cleanse import RunTextCleanser
+from runtime.adapters.nexent.text_cleanse import RunTextCleanser
 
 from infrastructure.agentos_identity import ServicePrincipal
 
@@ -79,11 +79,11 @@ def setup_cleaner(mocker):
     stage_binding = MagicMock(return_value=(stage, ObjectRef(source.space, source.key)))
     output_binding = MagicMock(return_value=outputs)
     read = mocker.patch(
-        "runtime.text_cleanse.read_verified_object",
+        "runtime.adapters.nexent.text_cleanse.read_verified_object",
         return_value=artifact.model_dump_json().encode(),
     )
     chunks = mocker.patch(
-        "runtime.text_cleanse.chunk_text",
+        "runtime.adapters.nexent.text_cleanse.chunk_text",
         return_value=[{"content": "one"}, {"content": "two"}],
     )
     cleaner = RunTextCleanser(

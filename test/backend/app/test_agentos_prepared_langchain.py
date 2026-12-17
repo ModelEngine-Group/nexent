@@ -16,7 +16,7 @@ async def test_prepared_langchain_pins_plugin_and_authorized_binding(mocker, tmp
     from infrastructure import langchain_plugins
     from agent_execution.snapshot import langchain as langchain_tool
     from management.services.agent.preparation import tools
-    from runtime.agentos import prepared_langchain
+    from runtime.agentos.prepared import langchain as prepared_langchain
 
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-langchain-key")
     mocker.patch.object(langchain_plugins, "LANGCHAIN_PLUGIN_DIRECTORY", tmp_path)

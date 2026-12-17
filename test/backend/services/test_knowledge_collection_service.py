@@ -23,8 +23,8 @@ from nexent.storage.errors import (
     Unavailable,
 )
 from nexent.storage.models import VectorCollectionInfo
-from runtime.knowledge_base.collection_journal import KnowledgeCollectionJournal
-from runtime.knowledge_base.collection_service import KnowledgeCollectionService
+from runtime.knowledge_base.collection.journal import KnowledgeCollectionJournal
+from runtime.knowledge_base.collection.creation import KnowledgeCollectionService
 
 from test.backend.services.test_knowledge_chunk_creation import context
 from test.backend.services.test_knowledge_chunk_creation import (

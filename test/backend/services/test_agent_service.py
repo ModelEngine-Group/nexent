@@ -167,7 +167,7 @@ sys.modules["nexent.core.concurrency"] = _concurrency_module
 _concurrency_module.LanePolicy = MagicMock()
 _concurrency_module.ThreadManager = MagicMock()
 _thread_spec = importlib.util.spec_from_file_location(
-    "runtime.thread_management", Path(__file__).resolve().parents[3] / "backend/runtime/thread_management.py",
+    "runtime.execution.threads", Path(__file__).resolve().parents[3] / "backend/runtime/execution/threads.py",
 )
 _thread_lifecycle_module = importlib.util.module_from_spec(_thread_spec)
 _thread_spec.loader.exec_module(_thread_lifecycle_module)
@@ -180,7 +180,7 @@ _thread_lifecycle_module.runtime_thread_manager.submit = MagicMock(return_value=
 ))
 _thread_lifecycle_module.runtime_thread_manager.wait_until_started = AsyncMock()
 _thread_lifecycle_module.config_thread_manager = MagicMock()
-sys.modules["runtime.thread_management"] = _thread_lifecycle_module
+sys.modules["runtime.execution.threads"] = _thread_lifecycle_module
 sys.modules["management.thread_management"] = _thread_lifecycle_module
 sys.modules["nexent.core.agents"] = MagicMock()
 sys.modules["nexent.core.agents"].__path__ = [str(Path(__file__).resolve().parents[3] / "sdk/nexent/core/agents")]

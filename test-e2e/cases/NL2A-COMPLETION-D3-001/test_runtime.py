@@ -42,7 +42,7 @@ def owned_runtime(monkeypatch, *, native=False):
                 from infrastructure.rdb.model_record import ModelRecord
 
                 if native:
-                    from runtime.agentos import agent_creator_config
+                    from runtime.agentos.creator import config as agent_creator_config
 
                     monkeypatch.setattr(agent_creator_config, "NEXENT_AGENT_CORE", "jiuwen")
                 with runtime.storage["sessions"]() as session:

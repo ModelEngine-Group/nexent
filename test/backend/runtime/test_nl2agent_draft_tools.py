@@ -10,8 +10,8 @@ import pytest
 from agentos.protocol import NL2AgentToolCall
 from contracts.errors.exceptions import AgentDraftEditError
 from contracts.nl2agent_resources import MAX_REQUIREMENTS
-from runtime.agentos import nl2agent_draft_tools as tools
-from runtime.agentos import prepared_agent_creator
+from runtime.agentos.nl2agent import draft_tools as tools
+from runtime.agentos.prepared import agent_creator as prepared_agent_creator
 
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY

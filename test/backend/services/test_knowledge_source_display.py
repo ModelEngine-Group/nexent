@@ -108,7 +108,7 @@ async def test_parser_cannot_replace_source_or_add_competing_public_block(
 ):
     s = ingestion
     mocker.patch(
-        "runtime.knowledge_base.ingestion.chunk_text",
+        "runtime.knowledge_base.ingestion.text.chunk_text",
         return_value=[
             {
                 "content": "text",

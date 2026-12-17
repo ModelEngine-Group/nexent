@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from infrastructure.rdb import conversation_memory_completion as queue
-from runtime.agentos import memory_completion as completion
+from runtime.agentos.memory import completion
 
 JOB = queue.MemoryJob("a" * 32, queue.FINAL_ANSWER, 7, "b" * 32, 1, None)
 SOURCE = queue.MemorySource("tenant-a", "user-a", 42, 81, "final answer", "original query", 1)

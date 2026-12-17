@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from agentos.protocol import EmbeddingInvocation
 from pydantic import ValidationError
-from runtime.model import service as module
+from runtime.model import inference as module
 
 from infrastructure.agentos_identity import ServicePrincipal
 

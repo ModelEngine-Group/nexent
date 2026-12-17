@@ -11,8 +11,8 @@ from agentos.knowledge_collections import (
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied, Unavailable
 from nexent.storage.models import VectorCollectionStatistics, VectorFieldStatistics
 from pydantic import ValidationError
-from runtime.knowledge_base import collection_metadata
-from runtime.knowledge_base.collection_usage import KnowledgeCollectionUsageService
+from runtime.knowledge_base.collection import metadata as collection_metadata
+from runtime.knowledge_base.collection.usage import KnowledgeCollectionUsageService
 
 from test.backend.services.test_collection_metadata_runtime import (
     boundary,  # noqa: F401

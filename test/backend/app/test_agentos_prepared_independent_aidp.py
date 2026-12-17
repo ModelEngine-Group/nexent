@@ -17,7 +17,7 @@ async def test_independent_aidp_tool_rebuilds_a_reference_the_management_proxy_a
     from agent_execution.snapshot import local_tool
     from management.services.agent.preparation import tools
     from management.services.knowledge_base.providers import aidp as proxy
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     mocker.patch.object(environment, "JWT_SECRET", "fixture-agentos-key")
     mocker.patch.object(ind_aidp_images, "IND_AIDP_IMAGE_SIGNING_KEY", "fixture-image-signing-key")

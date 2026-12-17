@@ -29,7 +29,7 @@ from nexent.storage.models import (
     VectorCollectionStatistics,
     VectorFieldStatistics,
 )
-from runtime.knowledge_base import collection_metadata as module
+from runtime.knowledge_base.collection import metadata as module
 
 from infrastructure.agentos_identity import ServicePrincipal
 

@@ -32,7 +32,7 @@ async def persist_output(monkeypatch, info, output, *, metrics_run_id=None):
                                  "content": "Current task"}, "owner")
     info.conversation_id, info.user_id = conversation, "owner"
     reference = AgentRunReference(conversation_id=conversation, run_id=metrics_run_id or uuid.uuid4().hex)
-    from runtime.agentos.prepared_run import _execution_record
+    from runtime.agentos.prepared.run import _execution_record
 
     values = []
     for event in output:
@@ -96,7 +96,7 @@ async def persist_output(monkeypatch, info, output, *, metrics_run_id=None):
             import time
 
             from infrastructure.agentos_identity import ServicePrincipal
-            from runtime.agentos import conversation_projection
+            from runtime.agentos.conversation import projection as conversation_projection
 
             turn = SimpleNamespace(reference=reference, assistant_message_id=projected.assistant_message_id,
                                    user_id="owner", tenant_id="spike-tenant", message_source=MessageSource.CHAT,

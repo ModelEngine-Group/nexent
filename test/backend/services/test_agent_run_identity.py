@@ -6,7 +6,7 @@ import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
-from runtime.agentos import prepared_run
+from runtime.agentos.prepared import run as prepared_run
 from test.backend.app.test_agentos_prepared_run import ACTOR, RUN_ID, payload, runtime  # noqa: F401
 
 

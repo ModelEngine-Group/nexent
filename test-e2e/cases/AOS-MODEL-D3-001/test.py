@@ -32,9 +32,9 @@ from nexent.core.concurrency import (
 )
 from infrastructure.model_adapter import get_adapter_from_config
 from runtime.agentos.middleware import AgentOSMiddleware
-from runtime.agentos.model import create_model_router
+from runtime.agentos.routers.model import create_model_router
 from management.services.model import commands, health, registry
-from runtime.model.service import ModelService
+from runtime.model.inference import ModelService
 
 @contextmanager
 def serve(app):

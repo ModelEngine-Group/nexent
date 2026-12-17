@@ -24,7 +24,7 @@ def test_tfp_d1_004(monkeypatch):
     """TFP-D1-004: exact official identity and trusted factory source are required."""
     wrapper, ordinary, _, acquisitions, _ = make_wrapper(monkeypatch, execute=False)
     official = wrapper._tools["read_skill_config"]
-    from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+    from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
     from nexent.core.tools.read_skill_md_tool import ReadSkillMdTool
 
     for tool in (

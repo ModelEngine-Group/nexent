@@ -22,12 +22,12 @@ from fastapi.testclient import TestClient
 from management.api.agent.creator import routes as agent_creator_api
 from management.api.agent.creator import tools_callback as callback_api
 from management.services.agent.nl2agent import callback as nl2agent_callback
-from runtime.agentos import nl2agent_draft_tools
+from runtime.agentos.nl2agent import draft_tools as nl2agent_draft_tools
 from contracts.constants import environment
 from management.api.skill import creation as skill_app_creation
 from infrastructure.agentos_client import AgentOSClient
 from management.services.agent.runtime import client as runtime_client
-from runtime.agentos import ephemeral
+from runtime.agentos.lifecycle import ephemeral
 from runtime.agentos.middleware import AgentOSMiddleware
 from infrastructure import mcp_execution
 from infrastructure.system_configuration import runtime as system_configuration
@@ -36,7 +36,7 @@ from infrastructure import mcp_execution as mcp_addressing
 from model_controls.api import install_fixture_gateway_session
 from model_controls.database import database_fixture
 from model_controls.provider import Provider
-from runtime.thread_management import runtime_thread_manager
+from runtime.execution.threads import runtime_thread_manager
 from nexent.core.concurrency.helpers import shutdown_fallback_thread_manager
 from nexent.core.concurrency import ThreadManager
 from backend.tools.mcp.local_mcp_service import local_mcp_service
@@ -146,7 +146,8 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
     # disposable PostgreSQL fixture binds their repository dependencies.
     from management.api.agent import conversation_run
     from management.api.conversation import management as conversation_management
-    from runtime.agentos import prepared_run, resume
+    from runtime.agentos.prepared import run as prepared_run
+    from runtime.agentos.lifecycle import commands as resume
 
     importlib.import_module("management.services.agent.prepared.turn")
     async def load_defaults():
@@ -158,7 +159,7 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
     provider = Provider()
     try:
         with database_fixture(monkeypatch, provider) as storage, mcp_server() as mcp_url, TemporaryDirectory(prefix="model-controls-workspaces-") as workspace:
-            from runtime.agentos import prepared_evaluation
+            from runtime.agentos.prepared import evaluation as prepared_evaluation
             monkeypatch.setattr(prepared_evaluation, "AGENT_WORKSPACE_ROOT", workspace)
             manager = ThreadManager("model-controls-case", runtime_thread_manager._policies)
             manager.start()

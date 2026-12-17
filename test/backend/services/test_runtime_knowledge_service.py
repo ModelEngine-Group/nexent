@@ -16,7 +16,7 @@ from agentos.knowledge import (
 )
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 from nexent.storage.models import OperationContext
-from runtime.knowledge_base.service import KnowledgeService
+from runtime.knowledge_base.admission import KnowledgeService
 
 from infrastructure.agentos_identity import ServicePrincipal
 
@@ -26,7 +26,7 @@ def setup(mocker):
     async def direct(_name, fn, *args, lane, owner, **kwargs):
         return fn(*args, **kwargs)
 
-    mocker.patch("runtime.knowledge_base.service.run_blocking", side_effect=direct)
+    mocker.patch("runtime.knowledge_base.admission.run_blocking", side_effect=direct)
     payload = KnowledgeFileUpload(
         knowledge_id=1,
         file_id="a" * 32,

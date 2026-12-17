@@ -36,11 +36,11 @@ from contracts.nl2agent_resource_tools import (
     SearchInstalledResourcesInput,
     build_nl2a_wrapper,
 )
-from runtime.agentos.agent_creator_config import (
+from runtime.agentos.creator.config import (
     build_nl2agent_system_prompt,
     create_nl2agent_agent_config,
 )
-from runtime.agentos.prepared_agent_creator import _callback_tools
+from runtime.agentos.prepared.agent_creator import _callback_tools
 from backend.tools.mcp.local_mcp_service import local_mcp_service
 
 

@@ -304,7 +304,7 @@
       "path": "/api/agent-evaluations/trial-run",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/evaluation_trial.py",
+      "source": "backend/runtime/api/agent/evaluation.py",
       "route_id": "route-18f64bd84725a452",
       "credential_kinds": [
         "session"
@@ -447,7 +447,7 @@
       "path": "/api/agent/automations/runs/{run_id}/cancel",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/agent_automation.py",
+      "source": "backend/runtime/api/agent/automation.py",
       "route_id": "route-e95b67344aedbd9c",
       "credential_kinds": [
         "session"
@@ -513,7 +513,7 @@
       "path": "/api/agent/automations/{task_id}/run",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/agent_automation.py",
+      "source": "backend/runtime/api/agent/automation.py",
       "route_id": "route-3e8a2b46eec53820",
       "credential_kinds": [
         "session"
@@ -700,7 +700,7 @@
       "path": "/api/agent/nl2agent/run",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/creator_ingress.py",
+      "source": "backend/runtime/api/agent/creator.py",
       "route_id": "route-fd91b9ac9324dc2e",
       "credential_kinds": [
         "session"
@@ -744,7 +744,7 @@
       "path": "/api/agent/run",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/conversation_run.py",
+      "source": "backend/runtime/api/agent/conversation.py",
       "route_id": "route-fe4884ec2684ecae",
       "credential_kinds": [
         "session"
@@ -755,7 +755,7 @@
       "path": "/api/agent/run/submission",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/conversation_run.py",
+      "source": "backend/runtime/api/agent/conversation.py",
       "route_id": "route-efb8fd4f1ebfb31c",
       "credential_kinds": [
         "session"
@@ -777,7 +777,7 @@
       "path": "/api/agent/stop/{run_id}",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/agent_stop.py",
+      "source": "backend/runtime/api/agent/stop.py",
       "route_id": "route-8c19578cd9103a27",
       "credential_kinds": [
         "session"
@@ -4573,7 +4573,7 @@
       "path": "/api/nb/a2a/{endpoint_id}/message:send",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/northbound_a2a.py",
+      "source": "backend/runtime/api/northbound/a2a.py",
       "route_id": "route-d518b1bb25155772",
       "credential_kinds": [
         "api_key"
@@ -4584,7 +4584,7 @@
       "path": "/api/nb/a2a/{endpoint_id}/message:stream",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/northbound_a2a.py",
+      "source": "backend/runtime/api/northbound/a2a.py",
       "route_id": "route-8ce9b7f404de6d99",
       "credential_kinds": [
         "api_key"
@@ -4606,7 +4606,7 @@
       "path": "/api/nb/a2a/{endpoint_id}/v1",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/northbound_a2a.py",
+      "source": "backend/runtime/api/northbound/a2a.py",
       "route_id": "route-348b756ddefd2bf4",
       "credential_kinds": [
         "api_key"
@@ -4694,7 +4694,7 @@
       "path": "/api/nb/v1/chat/run",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/northbound_chat.py",
+      "source": "backend/runtime/api/northbound/chat.py",
       "route_id": "route-97400f6c2e7ed668",
       "credential_kinds": [
         "api_key"
@@ -4705,7 +4705,7 @@
       "path": "/api/nb/v1/chat/stop/{conversation_id}",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/northbound_chat.py",
+      "source": "backend/runtime/api/northbound/chat.py",
       "route_id": "route-a5ac95ac94272b85",
       "credential_kinds": [
         "api_key"
@@ -5711,7 +5711,7 @@
       "path": "/api/skills/nl2skill/run",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/creator_ingress.py",
+      "source": "backend/runtime/api/agent/creator.py",
       "route_id": "route-769b40d11003b69f",
       "credential_kinds": [
         "session"
@@ -7239,7 +7239,7 @@
       "path": "/nb/a2a/{endpoint_id}/message:send",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/northbound_a2a.py",
+      "source": "backend/runtime/api/northbound/a2a.py",
       "route_id": "route-9abf7557b97b4835",
       "credential_kinds": [
         "api_key"
@@ -7250,7 +7250,7 @@
       "path": "/nb/a2a/{endpoint_id}/message:stream",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/northbound_a2a.py",
+      "source": "backend/runtime/api/northbound/a2a.py",
       "route_id": "route-d1bc59a2e287e190",
       "credential_kinds": [
         "api_key"
@@ -7272,7 +7272,7 @@
       "path": "/nb/a2a/{endpoint_id}/v1",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/northbound_a2a.py",
+      "source": "backend/runtime/api/northbound/a2a.py",
       "route_id": "route-7b0756239bad92b1",
       "credential_kinds": [
         "api_key"
@@ -7384,7 +7384,7 @@
       "path": "/nb/v1/chat/run",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/northbound_chat.py",
+      "source": "backend/runtime/api/northbound/chat.py",
       "route_id": "route-91db5b7130233914",
       "credential_kinds": [
         "api_key"
@@ -7395,7 +7395,7 @@
       "path": "/nb/v1/chat/stop/{conversation_id}",
       "transport": "http",
       "target": "runtime",
-      "source": "backend/runtime/api/northbound_chat.py",
+      "source": "backend/runtime/api/northbound/chat.py",
       "route_id": "route-7ec828d9a246de8b",
       "credential_kinds": [
         "api_key"

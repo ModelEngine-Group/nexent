@@ -10,7 +10,7 @@ from agentos.protocol import (
     RunModelBinding,
 )
 from nexent.memory.models import MemorySearchRequest
-from runtime.agentos import memory_preparation as preparation
+from runtime.agentos.memory import preparation
 
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.memory_prompt import PromptMemorySettings

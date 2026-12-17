@@ -14,7 +14,7 @@ from agent_execution.snapshot import local_tool
 from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from test.common.local_agent_tools import create_local_tool
-from runtime.agentos import prepared_local_tool
+from runtime.agentos.prepared import local_tool as prepared_local_tool
 from test.backend.app.test_agentos_prepared_evaluation import model_record
 from test.backend.app.test_agentos_prepared_local_tool import stored_tool
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog

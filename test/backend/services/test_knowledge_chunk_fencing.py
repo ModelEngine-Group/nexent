@@ -24,8 +24,8 @@ from nexent.storage.models import (
     RecordQuery,
     StorageScope,
 )
-from runtime.knowledge_base.base_deletion import KnowledgeBaseDeletionJournal
-from runtime.knowledge_base.chunk_admission import ChunkMutationAdmission
+from runtime.knowledge_base.collection.deletion_journal import KnowledgeBaseDeletionJournal
+from runtime.knowledge_base.chunk.admission import ChunkMutationAdmission
 from runtime.knowledge_base.jobs import KnowledgeJobs
 
 from infrastructure.agentos_identity import ServicePrincipal

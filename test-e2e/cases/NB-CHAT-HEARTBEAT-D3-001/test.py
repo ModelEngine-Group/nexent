@@ -21,8 +21,9 @@ from gateway.utils.configuration import GatewaySettings
 from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agent_output.northbound import finish_chat_response, with_sse_heartbeat
 from infrastructure.agentos_identity import ServicePrincipal
-from runtime.agentos import conversation_ingress, northbound_ingress
-from runtime.api.northbound_chat import router as northbound_chat_router
+from runtime.agentos.conversation import ingress as conversation_ingress
+from runtime.agentos.northbound import ingress as northbound_ingress
+from runtime.api.northbound.chat import router as northbound_chat_router
 
 
 CASE_ID = "NB-CHAT-HEARTBEAT-D3-001"

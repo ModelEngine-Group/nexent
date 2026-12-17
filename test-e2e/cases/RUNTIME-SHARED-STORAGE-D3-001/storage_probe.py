@@ -68,7 +68,7 @@ def configured_roots():
 
 
 def workspace(roots, token, role):
-    from runtime.workspace import create_run_workspace
+    from infrastructure.workspace_paths import create_run_workspace
 
     path = Path(create_run_workspace(token, token_run_id(token, role), workspace_root=roots["workspace"]))
     if path != path.resolve():

@@ -1056,7 +1056,7 @@ def test_create_local_tool_class_not_found(nexent_agent_instance):
 
 def test_create_local_tool_knowledge_base_search_tool_success(nexent_agent_instance):
     """Runtime owns the knowledge implementation and its bound capabilities."""
-    from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+    from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
     searcher = MagicMock()
     metadata = {"knowledge_searcher": searcher, "display_name_to_index_map": {"KB": "kb"}, "allowed_index_names": ["kb"]}
     config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
@@ -1073,7 +1073,7 @@ def test_create_local_tool_knowledge_base_search_tool_success(nexent_agent_insta
 
 def test_create_local_tool_knowledge_base_search_tool_with_conflicting_params(nexent_agent_instance):
     """Retired model/storage constructor parameters are rejected."""
-    from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+    from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
 
     config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                         params={"index_names": ["kb"], "vdb_core": object()})
@@ -1084,7 +1084,7 @@ def test_create_local_tool_knowledge_base_search_tool_with_conflicting_params(ne
 
 def test_create_local_tool_knowledge_base_search_tool_with_none_defaults(nexent_agent_instance):
     """Runtime owns the knowledge implementation and its bound capabilities."""
-    from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+    from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
     metadata = {}
     config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                         params={"index_names": ["kb"], "top_k": 5}, metadata=metadata)
@@ -1101,7 +1101,7 @@ def test_create_local_tool_knowledge_base_search_tool_with_none_defaults(nexent_
 
 def test_create_local_tool_knowledge_base_with_display_name_map(nexent_agent_instance):
     """Runtime owns the knowledge implementation and its bound capabilities."""
-    from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+    from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
     searcher = MagicMock()
     metadata = {"knowledge_searcher": searcher, "display_name_to_index_map": {"KB": "kb"}, "allowed_index_names": ["kb"]}
     config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
@@ -1118,7 +1118,7 @@ def test_create_local_tool_knowledge_base_with_display_name_map(nexent_agent_ins
 
 def test_create_local_tool_knowledge_base_with_document_paths_from_metadata(nexent_agent_instance):
     """Runtime owns the knowledge implementation and its bound capabilities."""
-    from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+    from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
     searcher = MagicMock()
     metadata = {"knowledge_searcher": searcher, "display_name_to_index_map": {"KB": "kb"}, "allowed_index_names": ["kb"]}
     config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
@@ -1135,7 +1135,7 @@ def test_create_local_tool_knowledge_base_with_document_paths_from_metadata(nexe
 
 def test_create_local_tool_knowledge_base_without_metadata_calls_set_document_paths_none(nexent_agent_instance):
     """Runtime owns the knowledge implementation and its bound capabilities."""
-    from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+    from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
     metadata = {}
     config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                         params={"index_names": ["kb"], "top_k": 5}, metadata=metadata)
@@ -1152,7 +1152,7 @@ def test_create_local_tool_knowledge_base_without_metadata_calls_set_document_pa
 
 def test_create_local_tool_knowledge_base_with_empty_display_name_map(nexent_agent_instance):
     """Runtime owns the knowledge implementation and its bound capabilities."""
-    from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+    from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
     searcher = MagicMock()
     metadata = {"knowledge_searcher": searcher, "display_name_to_index_map": {}, "allowed_index_names": ["kb"]}
     config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
@@ -1169,7 +1169,7 @@ def test_create_local_tool_knowledge_base_with_empty_display_name_map(nexent_age
 
 def test_create_local_tool_knowledge_base_without_metadata(nexent_agent_instance):
     """Runtime owns the knowledge implementation and its bound capabilities."""
-    from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+    from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
     metadata = {}
     config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                         params={"index_names": ["kb"], "top_k": 5}, metadata=metadata)
@@ -3041,7 +3041,7 @@ class TestCreateLocalToolKnowledgeBase:
 
     def test_create_local_tool_knowledge_base_success(self, nexent_agent_instance):
         """Runtime owns the knowledge implementation and its bound capabilities."""
-        from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+        from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
         searcher = MagicMock()
         metadata = {"knowledge_searcher": searcher, "display_name_to_index_map": {"KB": "kb"}, "allowed_index_names": ["kb"]}
         config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
@@ -3057,7 +3057,7 @@ class TestCreateLocalToolKnowledgeBase:
 
     def test_create_local_tool_knowledge_base_missing_metadata(self, nexent_agent_instance):
         """Runtime owns the knowledge implementation and its bound capabilities."""
-        from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+        from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
         metadata = {}
         config = ToolConfig(class_name="KnowledgeBaseSearchTool", name="knowledge_base_search", source="local",
                             params={"index_names": ["kb"], "top_k": 5}, metadata=metadata)

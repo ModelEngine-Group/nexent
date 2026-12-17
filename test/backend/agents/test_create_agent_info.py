@@ -408,8 +408,8 @@ async def _run_memory_task(_lane, _spec, fn, *args, **kwargs):
     return await asyncio.to_thread(fn, *args, **kwargs)
 
 
-sys.modules['runtime.thread_management'] = _create_stub_module(
-    "runtime.thread_management",
+sys.modules['runtime.execution.threads'] = _create_stub_module(
+    "runtime.execution.threads",
     runtime_thread_manager=types.SimpleNamespace(run=_run_memory_task, submit=MagicMock()),
 )
 _concurrency_mod.get_current_thread_manager = lambda: None

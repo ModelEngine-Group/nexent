@@ -14,7 +14,7 @@ sys.path[:0] = [str(ROOT / "sdk"), str(ROOT / "backend"), str(ROOT / "test-e2e/i
 
 from jiuwen_bridge_runtime import run_worker, stop_infrastructure
 from management.services.agent.preparation import core_policy
-from runtime.agentos import prepared_agent_creator
+from runtime.agentos.prepared import agent_creator as prepared_agent_creator
 from nexent.core.agents.contracts.config import AgentConfig
 
 pytestmark = [pytest.mark.case_id("AGENT-CORE-GLOBAL-D3-001"), pytest.mark.stage("D3")]
@@ -172,7 +172,7 @@ def test_global_creator_native_mcp_card_and_history(monkeypatch, protocol):
     from management.services.conversation.creator.checkpoints import checkpoint_creator_stream
     from management.services.conversation.service import get_conversation_history_service, save_message
     from nexent.core.agents.contracts.config import ToolConfig
-    from runtime.agentos import nl2agent_draft_tools
+    from runtime.agentos.nl2agent import draft_tools as nl2agent_draft_tools
 
     actor = ServicePrincipal("owner", "spike-tenant")
     payload = PreparedAgentCreatorRun.model_validate({

@@ -15,7 +15,7 @@ from nexent.core.model_service.profiles.outlet_storage import encode_resolved_mo
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
 from nexent.core.model_service.profiles.runtime_parameters import merge_runtime_parameters
 from nexent.core.model_service.registry import model_service_references
-from runtime.agentos import prepared_evaluation
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 from runtime.model import parameters
 from test.backend.services.test_conversation_model_preferences_service import profile
 

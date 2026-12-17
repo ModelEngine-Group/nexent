@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from contracts.errors.exceptions import AgentRunConcurrencyExceededError
-from runtime.executions import AgentRunManager
+from runtime.execution.registry import AgentRunManager
 
 
 @pytest.fixture

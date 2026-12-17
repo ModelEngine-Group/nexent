@@ -7,7 +7,7 @@ import pytest
 from agentos.knowledge import KnowledgeBaseInspect
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 from nexent.storage.models import FieldPatch, PageRequest, RecordQuery, StorageScope
-from runtime.knowledge_base.manifest import KnowledgeManifestService
+from runtime.knowledge_base.files.manifest import KnowledgeManifestService
 
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.knowledge_jobs import FILES, bind_knowledge_manifest

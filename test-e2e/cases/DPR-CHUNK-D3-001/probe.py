@@ -33,7 +33,7 @@ def runtime_only():
 
     sys.meta_path.insert(0, ForbiddenImports())
     from agentos.knowledge import CleanseArtifact
-    from runtime.knowledge_base.chunking import chunk_text
+    from runtime.knowledge_base.ingestion.chunking import chunk_text
 
     cases = json.load(sys.stdin)
     for case in cases:
@@ -166,7 +166,7 @@ def reference():
     proof["source_hashes"] = {
         path: hashlib.sha256(Path(path).read_bytes()).hexdigest()
         for path in (
-            "/proof/backend/runtime/knowledge_base/chunking.py",
+            "/proof/backend/runtime/knowledge_base/ingestion/chunking.py",
             "/proof/backend/management/services/file/cleanse/projection.py",
             "/proof/sdk/nexent/data_process/core.py",
             "/proof/sdk/nexent/data_process/unstructured_processor.py",

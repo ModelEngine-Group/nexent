@@ -18,8 +18,8 @@ from nexent.core.concurrency import LanePolicy, ManagedTaskSpec, ThreadManager
 from nexent.core.concurrency.cancellation import RunCancellationScope, RunTerminated
 from nexent.storage.errors import ScopeDenied
 from PIL import Image
-from runtime import knowledge_images as module
-from runtime.images import WebImageFilter
+from runtime.media import knowledge as module
+from runtime.media.filters import WebImageFilter
 
 
 @pytest_asyncio.fixture

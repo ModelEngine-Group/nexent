@@ -15,7 +15,7 @@ from nexent.storage.errors import (
     ScopeDenied,
 )
 from nexent.storage.models import DeleteReceipt, WriteReceipt
-from runtime.knowledge_base.chunk_write import ChunkMutationService
+from runtime.knowledge_base.chunk.write import ChunkMutationService
 
 from test.backend.services.test_knowledge_chunk_creation import (
     context,

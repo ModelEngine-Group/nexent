@@ -4,8 +4,8 @@ from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
-from runtime.sandbox_coordination import SandboxRunBusy, SandboxRunCoordinator
-from runtime.sandbox_journal import SandboxCoordinationUnknown, SandboxRunJournal
+from runtime.sandbox.coordination import SandboxRunBusy, SandboxRunCoordinator
+from runtime.sandbox.journal import SandboxCoordinationUnknown, SandboxRunJournal
 
 from nexent.core.agents.sandbox_contracts import SandboxOwner
 

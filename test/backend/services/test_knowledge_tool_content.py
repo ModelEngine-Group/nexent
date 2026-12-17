@@ -20,7 +20,7 @@ from agentos.knowledge import (
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 from nexent.storage.models import OperationContext
 from pydantic import ValidationError
-from runtime.knowledge_base.tool_search import KnowledgeToolSearch
+from runtime.knowledge_base.tools.retrieval import KnowledgeToolSearch
 
 from test.backend.services.test_knowledge_mutable_search import change
 from test.backend.services.test_knowledge_search import (
@@ -125,7 +125,7 @@ def test_data_revisions_refuse_ambiguous_or_invalid_scope(values):
 
 
 async def test_filtered_legacy_image_can_be_persisted_without_inventing_file_id(service):
-    from runtime.knowledge_base.sdk_tool import RuntimeKnowledgeTool
+    from runtime.knowledge_base.tools.sdk import RuntimeKnowledgeTool
 
     locator = KnowledgeLegacyImageLocator(knowledge_id=1, chunk_key="old", index_uuid="index", sequence=5, primary_term=1)
     reference = KnowledgeLegacyImageRequest(**locator.model_dump(), image_ref=ObjectReference(
@@ -141,7 +141,7 @@ async def test_filtered_legacy_image_can_be_persisted_without_inventing_file_id(
 
 
 def test_sdk_legacy_pin_deadline_is_not_reported_as_success():
-    from runtime.knowledge_base.sdk_tool import RuntimeKnowledgeTool
+    from runtime.knowledge_base.tools.sdk import RuntimeKnowledgeTool
 
     locator = KnowledgeLegacyImageLocator(knowledge_id=1, chunk_key="old", index_uuid="index", sequence=5, primary_term=1)
     lookup = AsyncMock(return_value=[hit().model_copy(update={"legacy_image": locator})])

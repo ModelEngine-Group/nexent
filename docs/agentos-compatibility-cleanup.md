@@ -6,7 +6,7 @@
 
 | 实现 | 复核结果 | 当前承接 |
 | --- | --- | --- |
-| Runtime `legacy_admission.py` | 无产品调用方，旧线程池接纳链已退出 | `prepared_run.py`、`ephemeral.py` 与当前运行管理器 |
+| Runtime `legacy_admission.py` | 无产品调用方，旧线程池接纳链已退出 | `runtime/agentos/prepared/run.py`、`runtime/agentos/lifecycle/ephemeral.py` 与当前运行管理器 |
 | Runtime `legacy_tracking.py` | 无产品调用方，旧会话 channel 登记已退出 | 持久 run_id、execution 状态与 RunJournal |
 | Runtime `legacy_producer.py` | 无产品调用方，旧 SSE 生产任务已退出 | Runtime 当前独立 producer，Management 事件投影 |
 | Runtime `admission.py` | 只服务退役的兼容会话入口 | Management 会话提交与 Runtime 标准快照接纳 |
@@ -25,7 +25,7 @@ KB 搜索工具的图片筛选也已改为 Runtime 注入的本地 image_filtere
 
 | 实现 | 保留依据 | 删除条件 |
 | --- | --- | --- |
-| `runtime/agentos/legacy_resume.py` | Management 在无法找到新式 prepared turn 时仍调用，只读重放旧会话输出 | 完成旧数据和存量运行迁移，移除唯一当前调用方并验证历史会话读取 |
+| `runtime/agentos/conversation/legacy_replay.py` | Management 在无法找到新式 prepared turn 时仍调用，只读重放旧会话输出 | 完成旧数据和存量运行迁移，移除唯一当前调用方并验证历史会话读取 |
 | `infrastructure/legacy_stream_replay.py`、`rdb/conversation_state.py` 的历史续传读取 | 上一项仍使用，包含真实归属校验及旧单元位置 | 与历史续传同批退役，不能直接丢弃旧消息 |
 | Management `background_compatibility.py` | 当前后台派发在缺少自动化来源记录时仍使用；执行已通过标准 AgentOS | 完成后台来源记录补齐或明确不再支持该业务来源，保留 run_id 与消息幂等 |
 | Management `prepared_turn.py` 的历史 receipt、消息状态及游标适配 | 已存历史消息仍可能没有 Management streaming_owner 或新 admission 记录 | 完成数据迁移与对应历史回归 |

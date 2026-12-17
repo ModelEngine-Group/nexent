@@ -47,9 +47,9 @@ from nexent.storage.models import (
     WriteReceipt,
 )
 from requests.exceptions import ConnectionError as RequestsConnectionError
-from runtime.knowledge_base import dispatch
+from runtime.knowledge_base.ingestion import dispatch
 from runtime.knowledge_base.jobs import KnowledgeJobs
-from runtime.knowledge_base.worker import KnowledgeUploadWorker
+from runtime.knowledge_base.ingestion.worker import KnowledgeUploadWorker
 
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.knowledge_jobs import (
@@ -202,7 +202,7 @@ async def setup(mocker, request):
         yield records
 
     mocker.patch(
-        "runtime.knowledge_base.worker.knowledge_runtime_ports",
+        "runtime.knowledge_base.ingestion.worker.knowledge_runtime_ports",
         side_effect=record_ports,
     )
     worker = KnowledgeUploadWorker(

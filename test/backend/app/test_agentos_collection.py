@@ -22,7 +22,7 @@ from management.api.knowledge_base import agentos_authorization
 from management.services.knowledge_base.collection.authorization import (
     authorize_collection,
 )
-from runtime.agentos.knowledge import create_knowledge_router
+from runtime.agentos.routers.knowledge import create_knowledge_router
 from runtime.agentos.middleware import AgentOSMiddleware
 
 from infrastructure.agentos_client import AgentOSClient

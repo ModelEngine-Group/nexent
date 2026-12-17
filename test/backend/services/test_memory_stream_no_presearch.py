@@ -24,7 +24,7 @@ from nexent.memory.embedding_model import EmbeddingModelInfo
 from nexent.memory.models import MemoryLayer, MemorySearchContext, MemorySearchResult
 from agentos.protocol import AgentResource, PreparedMemorySearch, ToolBinding
 from infrastructure.agentos_identity import ServicePrincipal
-from runtime.agentos import prepared_memory, prepared_run
+from runtime.agentos.prepared import memory as prepared_memory, run as prepared_run
 from .test_agent_run_final_answers import stream_capture
 
 

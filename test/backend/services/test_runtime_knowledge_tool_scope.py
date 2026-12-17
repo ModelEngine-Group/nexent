@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 from contracts.knowledge_tool import knowledge_tool_info
-from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
 
 
 @pytest.mark.parametrize("raw,expected", [(None, 3), ("7", 7), (2.9, 2), (True, 1), (False, 3), ("0", 1), (0, 3), (200, 100), (-4, 1)])

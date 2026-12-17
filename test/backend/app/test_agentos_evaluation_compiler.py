@@ -26,7 +26,7 @@ from management.services.agent import workbench
 from management.services.agent.preparation import compiler, evaluation_snapshot, run
 from test.common.local_agent_tools import create_local_tool
 from nexent.core.concurrency import LanePolicy, ThreadManager
-from runtime.agentos import prepared_evaluation
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 
 from test.backend.app.test_agentos_prepared_evaluation import evaluation_payload, model_record
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog

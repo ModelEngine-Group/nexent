@@ -34,7 +34,7 @@ def stored_tool(mocker):
 async def test_local_tool_compiles_and_rebinds_without_sending_connection_fields(mocker, stored_tool, requested):
     from agent_execution.snapshot import local_tool
     from management.services.agent.preparation import tools
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     params = [{**item, "default": 2} if item["name"] == "top_k" else item for item in stored_tool["params"]]
     mocker.patch.object(tools, "discover_langchain_tools", return_value=[])
@@ -86,7 +86,7 @@ async def test_local_tool_compiles_and_rebinds_without_sending_connection_fields
 @pytest.mark.parametrize(("change", "status"), [("revoked", 404), ("changed", 409), ("covered_default", 409)])
 def test_local_tool_refuses_removed_or_changed_binding(mocker, stored_tool, change, status):
     from agent_execution.snapshot import local_tool
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     tool = ToolConfig(
         class_name="DifySearchTool", name="dify_search", description="Search", output_type="string",
@@ -114,7 +114,7 @@ def test_local_tool_refuses_removed_or_changed_binding(mocker, stored_tool, chan
 def test_local_tool_rejects_unsupported_signed_search_overrides(mocker, stored_tool, overrides):
     from infrastructure.local_tool_execution import build_local_tool
     from agent_execution.snapshot import local_tool
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     tool = build_local_tool(stored_tool, "zh", None, None)
     mocker.patch.object(local_tool, "_rerank_bindings", return_value=(None, None))
@@ -174,7 +174,7 @@ async def test_request_connection_overrides_use_an_encrypted_scoped_reference(mo
     from infrastructure.local_tool_execution import build_local_tool
     from agent_execution.snapshot import local_tool
     from management.services.agent.preparation import tools
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     overrides = {"server_url": "https://request-private.invalid/v1", "api_key": "request-private-secret"}
     # The compiler receives effective instance defaults from its bound-tool query.
@@ -225,7 +225,7 @@ def test_nested_agent_snapshot_retains_request_parameter_owner(mocker, stored_to
     from agent_execution.snapshot import local_tool
     from management.services.agent.preparation import evaluation_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     from agent_execution.preparation.model_config import create_model_config_from_record
     from infrastructure.local_tool_execution import (
@@ -283,7 +283,7 @@ def test_nested_agent_snapshot_retains_request_parameter_owner(mocker, stored_to
 def test_local_deepseek_reconstruction_uses_runtime_language(mocker, stored_tool):
     from infrastructure.local_tool_execution import build_local_tool, local_tool_revision
     from agent_execution.snapshot import local_tool
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     row = {
         **stored_tool, "name": "deepseek_search", "class_name": "DeepSeekSearchTool",
@@ -307,7 +307,7 @@ def test_local_deepseek_reconstruction_uses_runtime_language(mocker, stored_tool
 
 
 def test_local_tool_credential_override_is_rejected_before_repository_access(mocker):
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     lookup = mocker.patch.object(prepared_local_tool, "read_bound_local_tools")
     binding = ToolBinding(tool_id="dify_search", version="1", credential_ref="injected")
@@ -325,7 +325,7 @@ def test_skill_derived_local_tool_is_pinned_to_authorized_contributors(mocker, s
     from contracts.errors.exceptions import ValidationError
     from infrastructure.local_tool_execution import build_local_tool
     from agent_execution.snapshot import local_tool
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     row = {
         **{key: value for key, value in stored_tool.items() if key != "tool_instance_id"},
@@ -379,7 +379,7 @@ def test_workspace_and_ssh_tools_restore_persisted_parameters_without_exposing_t
 ):
     from infrastructure.local_tool_execution import build_local_tool
     from agent_execution.snapshot import local_tool
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     params = {"init_path": str(tmp_path)}
     if name == "terminal":
@@ -415,7 +415,7 @@ def test_workspace_and_ssh_tools_restore_persisted_parameters_without_exposing_t
 def test_web_search_installs_runtime_image_filter_after_rebinding(mocker, stored_tool, name, class_name, key_name):
     """UT-BE-DPR-WEB-IMAGE-02: export, rebind and SDK installation use a local port."""
     from agent_execution.snapshot import local_tool
-    from runtime.agentos import prepared_local_tool
+    from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     row = {**stored_tool, "name": name, "class_name": class_name, "instance_params": {}, "params": [
         {"name": key_name, "default": "synthetic-key"},

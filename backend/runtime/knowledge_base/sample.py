@@ -23,9 +23,9 @@ from agentos.knowledge_chunk_projection import public_chunk_value
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput, ScopeDenied
 from nexent.storage.models import OperationContext
-from runtime.knowledge_base.chunk_view import ChunkReadView, validate_read_ports
+from runtime.knowledge_base.chunk.view import ChunkReadView, validate_read_ports
 from runtime.knowledge_base.data_revision import knowledge_data_revision
-from runtime.knowledge_base.publication import published_files, published_job
+from runtime.knowledge_base.files.publication import published_files, published_job
 
 from agent_execution.preparation.model_config import normalize_model_revision
 from infrastructure.knowledge_runtime import knowledge_search_ports

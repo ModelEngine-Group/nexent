@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from agentos.knowledge import KnowledgeSearchHit
-from runtime.knowledge_base.sdk_tool import RuntimeKnowledgeTool
+from runtime.knowledge_base.tools.sdk import RuntimeKnowledgeTool
 
 
 def test_sdk_bridge_preserves_reference_identity_and_has_no_storage_adapter():
@@ -65,7 +65,7 @@ def test_active_query_cancellation_exits_and_does_not_start_another_query():
 
 def test_real_sdk_preserves_citation_identity_in_search_content():
     from nexent.core.utils.observer import ProcessType
-    from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+    from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
 
     hit = KnowledgeSearchHit(knowledge_id=1, file_id="a" * 32, file_version=2, chunk_id="chunk", content="fact",
                              filename="report.txt", score=.8, score_kind="runtime.hybrid", location={"page_number": 2})
@@ -87,7 +87,7 @@ def test_real_sdk_preserves_citation_identity_in_search_content():
 @pytest.mark.parametrize("select_first_image", [True, False])
 def test_repeated_search_reuses_citations_and_only_publishes_new_sources(select_first_image):
     from nexent.core.utils.observer import ProcessType
-    from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
+    from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
 
     text = KnowledgeSearchHit(
         knowledge_id=92, file_id="a" * 32, file_version=0, chunk_id="text",

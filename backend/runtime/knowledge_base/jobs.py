@@ -33,7 +33,7 @@ from nexent.storage.models import (
     Revision,
     WriteOutcome,
 )
-from runtime.knowledge_base.chunk_journal import (
+from runtime.knowledge_base.chunk.journal import (
     ChunkMutationJournal,
     assert_knowledge_open,
 )

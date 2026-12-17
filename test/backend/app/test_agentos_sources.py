@@ -13,7 +13,7 @@ from management.api.knowledge_base.agentos_authorization import (
     create_knowledge_authorization_router,
 )
 from nexent.storage.errors import ScopeDenied
-from runtime.agentos.knowledge import create_knowledge_router
+from runtime.agentos.routers.knowledge import create_knowledge_router
 from runtime.agentos.middleware import AgentOSMiddleware
 
 from infrastructure.agentos_client import AgentOSClient

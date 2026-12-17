@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from agentos.protocol import AgentStop
 from infrastructure.agentos_identity import ServicePrincipal
-from runtime.agentos import resume
+from runtime.agentos.lifecycle import commands as resume
 
 
 @pytest.mark.asyncio

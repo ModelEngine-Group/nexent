@@ -8,7 +8,7 @@ from agentos.protocol import RunInput
 from contracts.conversation import HistoryItem
 from infrastructure.agentos_identity import ServicePrincipal
 from agent_execution.snapshot.input import build_evaluation_input
-from runtime.agentos.prepared_attachments import materialize_evaluation_input
+from runtime.agentos.prepared.attachments import materialize_evaluation_input
 
 
 @pytest.mark.parametrize(
