@@ -8,9 +8,13 @@ implementations:
 notes: Owned browser conversation through existing d4_chat preparation; runner owns
   cleanup. Review/revise/regenerate/reconfirm/direct/cancel use the ordinary agent/run
   and existing HITL answers. Requires this feature deployed together in Management/Runtime/Web.
+  Chat preparation signs in as the configured tenant administrator, resolves an existing
+  tenant model, and creates a disposable published Agent. It consumes no super-admin,
+  tenant/group reconciliation, or mutable shared model anchor. Keep chat group and
+  registered resource cleanup.
 preparation:
   families: []
-  anchors: true
+  anchors: false
   special_assets: false
   d4_groups:
   - chat

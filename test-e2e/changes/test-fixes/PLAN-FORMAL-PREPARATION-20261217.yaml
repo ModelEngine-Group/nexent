@@ -1,0 +1,31 @@
+schema_version: '1.0'
+change:
+  change_id: PLAN-FORMAL-PREPARATION-20261217
+  change_type: test-fix
+  title: Scope Planning formal preparation to actual tenant dependencies
+  description: Remove unrelated full anchor reconciliation from AGT-025 and PW-CHAT-03;
+    explicitly start owned MCP services for the runtime failure proof and retain configured
+    administrator/model, chat preparation and cleanup. Keep all existing behavioral
+    and acceptance obligations. Execute both real runtimes through the official campaign.
+  affected_features:
+    existing:
+    - F-059
+    - V5-PW-CHAT-03
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified:
+    - AGT-025
+    - PW-CHAT-03
+    retired: []
+  notes: 'Proof gap: whole-anchor bootstrap requires unavailable SU even though actual
+    selected scripts only use tenant_a_admin and configured model. Preserve both original
+    contracts and controlled fault wire evidence. D3 families=[] is self-owned; D4
+    chat group owns its published Agent. Local credentials/evidence remain outside
+    Git. Semantic completeness and actual run receipts are reviewed separately. Runner
+    self-tests live at test-e2e/infra/tools/tests/test_suite_services.py and are separate
+    from both product traditional UT and formal Cases. No product Python changes;
+    preserve previous traditional UT evidence.'

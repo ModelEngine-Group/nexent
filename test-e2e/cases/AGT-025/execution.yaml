@@ -8,11 +8,14 @@ implementations:
   file: test-e2e/infra/automation/shared/case_evidence.py
   selector: AGT-025
 notes: Owned real-model Planning with observable deterministic MCP failure, repeated
-  twice; transport timeout coverage is not claimed.
+  twice; transport timeout coverage is not claimed. Uses configured tenant administrator
+  and existing LLM; owns every draft and MCP registration. No tenant/group/model anchor
+  reconciliation or super-admin is consumed. The worker explicitly owns mcp-server
+  startup/wire/cleanup.
 timeout_seconds: 900
 preparation:
   families: []
-  anchors: true
+  anchors: false
   special_assets: false
   d4_groups: []
 acceptance_bindings:
@@ -22,3 +25,5 @@ acceptance_bindings:
   - test_optional_planning_request_types
   AC-03:
   - test_structural_plan_revision_reconfirms_and_preserves_facts
+required_mock_services:
+- mcp-server
