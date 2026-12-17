@@ -21,6 +21,7 @@ from runtime.agentos.model import create_model_router
 from runtime.agentos.model_administration import create_model_administration_router
 from runtime.agentos.prepared_run import create_prepared_run_router
 from runtime.agentos.resume import create_run_lifecycle_router
+from runtime.model.embedding_http import embedding_http_lifespan
 from runtime.model.service import ModelService
 from runtime.agentos.conversation_projection import recover_pending_turns
 from runtime.agentos.first_conversation import recover_first_turns
@@ -94,6 +95,13 @@ async def recover_runtime_state():
 
 @asynccontextmanager
 async def runtime_lifespan(_app):
+    # Keep shared HTTP connections available until all Runtime producers drain.
+    async with embedding_http_lifespan(), _runtime_services(_app):
+        yield
+
+
+@asynccontextmanager
+async def _runtime_services(_app):
     if runtime_thread_manager.state is ManagerState.CREATED:
         runtime_thread_manager.start()
     set_default_thread_manager(runtime_thread_manager)

@@ -259,7 +259,11 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     shutdown_order.attach_mock(manager.shutdown, "thread_manager")
 
     async def exercise():
+        from runtime.model.embedding_http import current_embedding_pool
+
+        assert current_embedding_pool() is None
         async with application.runtime_lifespan(application.app):
+            assert current_embedding_pool() is not None
             warmup.assert_called_once_with(core)
             assert manager.tasks[-2:] == [
                 ("control-io", "sandbox-owner-startup"),
@@ -269,6 +273,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
             assert first_turn_events == ["started"]
             assert memory_events == ["started"]
             assert automation_events == ["started"]
+        assert current_embedding_pool() is None
 
     if warmup_fails:
         with pytest.raises(ImportError, match="missing native dependency"):

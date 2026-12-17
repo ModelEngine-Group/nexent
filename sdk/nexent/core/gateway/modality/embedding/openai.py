@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import List
+from typing import AsyncContextManager, Callable, List
 
 import httpx
 import requests
@@ -84,8 +84,11 @@ class OpenAICompatibleEmbeddingAdapter(EmbeddingAdapter):
 
             return self._retry(attempts, base_timeout, retry_timeout_step, _do, "OpenAI")
 
-    async def get_embeddings_with_deadline(self, inputs, *, timeout: float):
-        """Perform one request with a deadline for the complete HTTP response."""
+    async def get_embeddings_with_deadline(
+        self, inputs, *, timeout: float,
+        client_provider: Callable[[str, bool], AsyncContextManager[httpx.AsyncClient]] | None = None,
+    ):
+        """Borrow a managed client or own a standalone client for one bounded attempt."""
         data = self._prepare_input(inputs)
         body = {**(self._context.extra_body or {}), **data}
         with record_model_call("embedding", self._model_name, display_name=self._model_name):
@@ -96,8 +99,18 @@ class OpenAICompatibleEmbeddingAdapter(EmbeddingAdapter):
                 observation.dispatch()
             try:
                 async with asyncio.timeout(timeout):
-                    async with httpx.AsyncClient(verify=self._ssl_verify, trust_env=False, timeout=timeout) as client:
-                        response = await client.post(self._base_url, headers=self._headers, json=body)
+                    lease = (
+                        client_provider(self._base_url, self._ssl_verify) if client_provider is not None
+                        else httpx.AsyncClient(verify=self._ssl_verify, trust_env=False, timeout=timeout)
+                    )
+                    async with lease as client:
+                        pool_timeout = client.timeout.pool
+                        request_timeout = httpx.Timeout(
+                            timeout, pool=min(timeout, pool_timeout) if pool_timeout is not None else timeout,
+                        )
+                        response = await client.post(
+                            self._base_url, headers=self._headers, json=body, timeout=request_timeout,
+                        )
                         response.raise_for_status()
                         try:
                             payload = response.json()
