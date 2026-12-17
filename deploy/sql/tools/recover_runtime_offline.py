@@ -1,5 +1,14 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+# Recover interrupted tasks and expired executions, mark interrupted model
+# checks failed and remove orphaned agent workspaces under the deployment lock.
+# Scale business Deployments to zero and wait for their Pods to exit first.
+# Run in a one-off Management Pod with the release DB, Redis, workspace PVC
+# and permission to list Pods and Deployments (deploy/k8s/helm/nexent/README.md):
+#   python -m deploy.sql.tools.recover_runtime_offline \
+#     --namespace "$NAMESPACE" --release "$RELEASE"
+# Keep the release paused if recovery fails.
+
 """Recover abandoned work after an operator has stopped the application release."""
 
 import argparse

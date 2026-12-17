@@ -1,4 +1,13 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+# Inspect source files, vectors, tasks and Runtime state for one knowledge base.
+# Use an operator with edit access and a new private JSONL report path.
+# Run in the Management image:
+#   python -m deploy.sql.tools.maintain_legacy_knowledge_base inspect \
+#     --tenant-id "$TENANT" --user-id "$USER_ID" --knowledge-id "$KB_ID" --output "$REPORT"
+# For archive-tasks and migrate-chunk, stop legacy processing first.
+# See docs/knowledge-maintenance.md for write operations and revision checks.
+
 """Selected KB inventories and explicit migration of standalone legacy chunks."""
 
 import argparse

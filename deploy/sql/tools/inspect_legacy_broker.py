@@ -1,4 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+# Record pending legacy broker and file counts in a new private JSON receipt.
+# Stop legacy publishers and workers first. Use an active SU account.
+# Run in the Management image:
+#   python -m deploy.sql.tools.inspect_legacy_broker --tenant-id "$TENANT" \
+#     --user-id "$USER_ID" --legacy-quiesced --output "$RECEIPT"
+# Add --include-result-inventory to include result records.
+
 """Record legacy broker and file counts after publishers and workers have stopped."""
 
 import argparse

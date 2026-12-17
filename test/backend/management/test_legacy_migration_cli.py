@@ -10,7 +10,7 @@ from contracts.knowledge_ingestion import (
     LegacyIngestionSnapshot,
     canonical_legacy_file_id,
 )
-from deploy.sql.tools import knowledge_migration as module
+from deploy.sql.tools import migrate_legacy_knowledge_file as module
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, ScopeDenied
 
 from test.backend.services.test_knowledge_ingestion_contract import intent

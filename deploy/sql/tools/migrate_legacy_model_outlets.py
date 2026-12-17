@@ -1,5 +1,10 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+# Preview legacy LLM outlet snapshots in the Management image:
+#   python -m deploy.sql.tools.migrate_legacy_model_outlets --batch-size 100
+# Review the summary, then add --apply to persist missing snapshots.
+# Existing canonical rows are preserved.
+
 """Preview or apply the one-time LLM outlet migration with sanitized summaries.
 
 The existing schema is sufficient. If an older deployment has the optional

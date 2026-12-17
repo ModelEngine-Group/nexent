@@ -1,4 +1,14 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+# Plan migration of one historical source file with the operator's edit access.
+# Stop and drain legacy processing before confirming --legacy-quiesced.
+# Run in the Management image with a new private plan path:
+#   python -m deploy.sql.tools.migrate_legacy_knowledge_file plan \
+#     --tenant-id "$TENANT" --user-id "$USER_ID" --knowledge-id "$KB_ID" \
+#     --file-id "$FILE_ID" --legacy-quiesced --output "$PLAN"
+# Review the plan before execute. See docs/knowledge-maintenance.md for
+# publication checks, file ID mapping and restoration.
+
 """Explicit legacy source migration with read-only receipt inspection."""
 
 import argparse
