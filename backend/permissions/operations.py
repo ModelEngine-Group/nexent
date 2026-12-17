@@ -3,6 +3,7 @@
 
 from fastapi import HTTPException
 
+from permissions.roles import is_operations_or_super_admin, is_super_admin
 from permissions.rbac import has_permission
 from permissions.tenant_scope import resolve_tenant_scope
 
@@ -11,7 +12,7 @@ ACTIONS = ("read", "create", "update", "delete")
 
 def operations_scope(user, tenant_id=None, permission="ops.dashboard:read"):
     roles = user.effective_roles
-    if not has_permission(roles, permission) or not set(roles) & {"OPS", "SU"}:
+    if not has_permission(roles, permission) or not is_operations_or_super_admin(roles):
         raise HTTPException(status_code=403, detail="Operations permission required")
     return resolve_tenant_scope(
         user, tenant_id, allow_all_tenants=True, denied_detail="Operations are limited to your tenant",
@@ -21,7 +22,7 @@ def operations_scope(user, tenant_id=None, permission="ops.dashboard:read"):
 def authorization_metadata(user):
     operations_scope(user)
     return {
-        "scope": "all_tenants" if "SU" in user.effective_roles else "current_tenant",
+        "scope": "all_tenants" if is_super_admin(user.effective_roles) else "current_tenant",
         "tenant_id": user.tenant_id,
         "permissions": {
             module: [action for action in ACTIONS if has_permission(user.effective_roles, f"ops.{module}:{action}")]

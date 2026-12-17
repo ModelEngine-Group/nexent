@@ -24,8 +24,10 @@ async def test_monitoring_requires_an_ops_session_and_a_signed_gateway_hop(monke
     monkeypatch.setattr("gateway.identity.downstream.signing_key", lambda: secret)
     monkeypatch.setattr(ops_application, "OPS_MONITORING_ENABLED", True)
     monkeypatch.setattr(ops_application, "trajectory_enabled", lambda: False)
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {"OPS": {"ops.dashboard:read", "ops.dashboard:update"}})
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    permitted = frozenset({"ops.dashboard:read", "ops.dashboard:update"})
+    monkeypatch.setattr(
+        rbac, "_points_for", lambda roles_arg, tenant_id=None: permitted
+    )
     monkeypatch.setattr(monitoring, "read_models", lambda *args, **kwargs: (
         [], [], [], {"data_as_of": None, "coverage_state": "uncovered", "is_stale": False},
     ))
@@ -131,8 +133,9 @@ async def test_nb_monitoring_reuses_ops_handlers_behind_the_api_key_hop(monkeypa
 @pytest.mark.asyncio
 async def test_nb_monitoring_routes_every_declared_route_through_the_signed_hop(monkeypatch):
     """All 24 /nb/ops routes traverse the gateway API-key hop and answer enveloped."""
-    from unittest.mock import Mock
+    from unittest.mock import AsyncMock, Mock
 
+    monkeypatch.setattr("infrastructure.redis.run_state.runtime_state_service.consume_rate_limit_async", AsyncMock())
     secret = "isolated-nb-ops-gateway-signature"
     actor = {"kind": "api_key", "user_id": "partner-user", "tenant_id": "tenantA", "roles": []}
     day = "2026-11-18"

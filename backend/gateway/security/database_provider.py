@@ -1,10 +1,16 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Gateway identity policy over an infrastructure database snapshot."""
 
+import re
+
 from gateway.identity.protocol import IdentityError
 from gateway.identity.token_codec import is_local_session_id
 from gateway.security.management_client import IdentityUnavailable
 from infrastructure.rdb.identity import IdentityRejected, IdentityStoreUnavailable
+
+CUSTOM_ROLE_PATTERN = re.compile(r"^R\d+$")
+BUILTIN_ROLE_ORDER = ("SU", "ADMIN", "DEV", "USER", "OPS", "ASSET_OWNER")
+SPECIAL_ROLES = ("SU", "ASSET_OWNER")
 
 
 class DatabaseIdentityProvider:
@@ -28,12 +34,26 @@ class DatabaseIdentityProvider:
         values = account.get("user_roles")
         if values is None:
             values = [account.get("user_role")] if account.get("user_role") else []
-        allowed = ("SU", "ADMIN", "DEV", "USER", "OPS", "ASSET_OWNER")
-        if (not isinstance(values, (list, tuple)) or not values
-                or any(not isinstance(value, str) or value not in allowed for value in values)
-                or (set(values) & {"SU", "ASSET_OWNER"} and len(set(values)) != 1)):
+        # The gateway only checks the format: which roles exist and what they may
+        # do is decided by the management service against the permission table.
+        if not isinstance(values, (list, tuple)) or not values:
             raise IdentityError("Invalid account roles")
-        roles = [value for value in allowed if value in values]
+        normalized = []
+        for value in values:
+            if not isinstance(value, str) or not value.strip():
+                raise IdentityError("Invalid account roles")
+            code = value.strip().upper()
+            if code in BUILTIN_ROLE_ORDER or CUSTOM_ROLE_PATTERN.match(code):
+                if code not in normalized:
+                    normalized.append(code)
+            else:
+                raise IdentityError("Invalid account roles")
+        special = set(normalized) & set(SPECIAL_ROLES)
+        if special and len(normalized) != 1:
+            raise IdentityError("Invalid account roles")
+        roles = [value for value in BUILTIN_ROLE_ORDER if value in normalized] + [
+            value for value in normalized if CUSTOM_ROLE_PATTERN.match(value)
+        ]
         role = roles[0]
         tenant_id = membership.get("tenant_id")
         if kind == "session" and not tenant_id:

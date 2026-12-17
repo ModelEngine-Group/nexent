@@ -58,7 +58,6 @@ import {
   mergeCustomParamsForEditing,
 } from "../../../models/components/model/ModelAdvancedSettings";
 import type { ModelOverrideMap } from "../../../models/components/model/ModelOverrideModal";
-import { canManageModels } from "@/lib/auth";
 import { formatModelTokenLabel } from "@/lib/modelTokenLabel";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useDeployment } from "@/components/providers/deploymentProvider";
@@ -375,7 +374,7 @@ export default function AgentPrompt({
 }: AgentPromptProps) {
   const { t } = useTranslation("common");
   const form = Form.useFormInstance();
-  const { user } = useAuthorizationContext();
+  const { user, hasPermission } = useAuthorizationContext();
   const { llmModels: selectableLlmModels, isSuccess: modelListLoaded } =
     useModelList();
   const { isSpeedMode } = useDeployment();
@@ -471,7 +470,7 @@ export default function AgentPrompt({
       agentId === null ||
       modelInitialization.current.complete ||
       isReadOnly ||
-      (!canManageModels(user?.roles ?? user?.role) && !isSpeedMode)
+      (!hasPermission("model:use") && !isSpeedMode)
     )
       return;
 
@@ -697,8 +696,12 @@ export default function AgentPrompt({
     setConfiguringModelId(null);
   };
 
-  const canManage = canManageModels(user?.roles ?? user?.role);
-  const isModelSelectionDisabled = isReadOnly || (!canManage && !isSpeedMode);
+  const canUseModel = hasPermission("model:use");
+  const canManageModelParams = hasPermission("model:edit");
+  const isModelSelectionDisabled =
+    isReadOnly || (!canUseModel && !isSpeedMode);
+  const isModelParamsDisabled =
+    isReadOnly || (!canManageModelParams && !isSpeedMode);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
@@ -824,7 +827,7 @@ export default function AgentPrompt({
               defaultValue: "模型参数覆盖",
             })}
             disabled={
-              isModelSelectionDisabled || !editedAgent.model_ids?.length
+              isModelParamsDisabled || !editedAgent.model_ids?.length
             }
             onClick={() =>
               setConfiguringModelId(editedAgent.model_ids?.[0] ?? null)
@@ -1103,7 +1106,7 @@ export default function AgentPrompt({
           modelId={configuringModel.id}
           name={configuringModel.displayName || configuringModel.name}
           value={modelParamsOverride[String(configuringModel.id)] ?? {}}
-          disabled={isModelSelectionDisabled}
+          disabled={isModelParamsDisabled}
           onClose={() => setConfiguringModelId(null)}
           onApply={(entry) => {
             const updated = { ...modelParamsOverride };
@@ -1146,7 +1149,7 @@ export default function AgentPrompt({
             temperature: (configuringModel as any)?.temperature,
             top_p: (configuringModel as any)?.topP,
           }}
-          disabled={isModelSelectionDisabled}
+          disabled={isModelParamsDisabled}
         />
       )}
     </div>

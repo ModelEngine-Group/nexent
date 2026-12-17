@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from typing import Any, Dict, List, Optional
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints, field_validator, model_validator
@@ -94,7 +95,7 @@ class UserDeleteRequest(BaseModel):
 class ApiUserBatchCreateRequest(BaseModel):
     """Request model for creating API-only users in one transaction."""
 
-    role: Literal["DEV", "USER"] = "USER"
+    role: str = Field("USER", min_length=1, max_length=30)
     group_id: Optional[int] = Field(None, ge=1)
     count: int = Field(1, ge=1, le=100)
 
@@ -499,6 +500,46 @@ class InvitationUseResponse(BaseModel):
     group_ids: Optional[List[int]] = Field(None, description="Associated group IDs")
 
 
+class RoleListRequest(BaseModel):
+    """Request model for listing roles."""
+
+    tenant_id: str = Field(..., min_length=1, description="Tenant ID")
+    search: Optional[str] = Field(None, description="Search by role name")
+    role_type: str = Field("all", pattern="^(all|builtin|custom)$", description="Role type filter")
+    page: Optional[int] = Field(None, ge=1)
+    page_size: Optional[int] = Field(None, ge=1, le=100)
+    sort_by: Optional[str] = Field(None, pattern="^(user_count|create_time|update_time)$")
+    sort_order: str = Field("asc", pattern="^(asc|desc)$")
+
+
+class RoleCreateRequest(BaseModel):
+    """Request model for creating a custom role."""
+
+    tenant_id: str = Field(..., min_length=1)
+    role_name: str = Field(..., max_length=50)
+    description: Optional[str] = Field(None, max_length=200)
+    permissions: List[str] = Field(default_factory=list)
+    menus: List[str] = Field(default_factory=list)
+    hidden_tabs: List[str] = Field(default_factory=list)
+    user_ids: List[str] = Field(default_factory=list)
+
+
+class RoleUpdateRequest(BaseModel):
+    """Request model for updating a custom role."""
+
+    tenant_id: str = Field(..., min_length=1)
+    role_name: Optional[str] = Field(None, max_length=50)
+    description: Optional[str] = Field(None, max_length=200)
+    permissions: Optional[List[str]] = None
+    menus: Optional[List[str]] = None
+    hidden_tabs: Optional[List[str]] = None
+
+
+class RoleUserBindingRequest(BaseModel):
+    """Request model for adding members to a role."""
+
+    tenant_id: str = Field(..., min_length=1)
+    user_ids: List[str] = Field(..., min_length=1)
 MAX_BULK_USERS = 500
 
 

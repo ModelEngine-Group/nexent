@@ -1,5 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import { hasRole } from "@/lib/roles";
+import { isOrdinaryUser } from "@/lib/roles";
 import { useMemo } from "react";
 
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
@@ -14,8 +14,8 @@ export interface AidpGroupOption {
 export const useAidpGroupOptions = () => {
   const { user } = useAuthorizationContext();
   const { can, isReady } = usePermission();
-  const canReadGroups = can("group:read");
-  const isUser = hasRole(user, "USER");
+  const canReadGroups = can("group:view");
+  const isUser = isOrdinaryUser(user);
   const canConfigureGroupPermissions = Boolean(user) && !isUser;
   const tenantId = user?.tenantId ?? null;
   const groupQuery = useGroupList(canReadGroups ? tenantId : null);

@@ -6,6 +6,7 @@ import logging
 from contracts.errors.exceptions import NotFoundException
 from contracts.roles import ORDINARY_ROLES, roles_from_record
 from infrastructure.rdb.client import get_db_session
+from management.db.identity.custom_role import role_options
 from management.db.identity.membership import (
     api_only_account,
     get_user_tenant_by_user_id,
@@ -23,7 +24,14 @@ def assignable_roles(actor_id, user_id):
     check_managed_target(actor, target)
     locked = ["ADMIN"] if actor_id == user_id and "ADMIN" in roles_from_record(target) else []
     with get_db_session() as session:
-        grantable = frozenset({"DEV", "USER"}) if api_only_account(session, user_id) else ORDINARY_ROLES
+        api_only = api_only_account(session, user_id)
+    base = frozenset({"DEV", "USER"}) if api_only else ORDINARY_ROLES
+    custom = {
+        option["role_id"]
+        for option in role_options(target["tenant_id"])
+        if not option["is_builtin"]
+    }
+    grantable = base | custom
     return {
         "grantable_roles": sorted(grantable),
         "revocable_roles": sorted(grantable - set(locked)),

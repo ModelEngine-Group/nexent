@@ -106,7 +106,7 @@ def _install_stubs():
 
     # ---- management.services.permission.identity.session ------------------------------------------------
     _utils_pkg = _register_package("utils")
-    _au_mod = mk_mod("management.services.permission.identity.session", get_current_user_id=MagicMock(name="get_current_user_id"))
+    _au_mod = mk_mod("management.services.permission.identity.session", get_current_user_id=MagicMock(name="get_current_user_id"), authenticate=lambda: None)
     _utils_pkg.auth_utils = _au_mod
     return _ErrorCode, _AppException, _UnauthorizedError
 

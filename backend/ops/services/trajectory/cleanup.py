@@ -5,6 +5,7 @@ import time
 from datetime import timedelta
 
 from contracts.constants.constants import MAX_TRAJECTORY_CLEANUP_DAYS
+from permissions.roles import is_super_admin
 from infrastructure.trace.trajectory_audit import cleanup_audit
 from infrastructure.trace.trajectory_io import (
     TrajectoryConflict,
@@ -20,7 +21,7 @@ from .primitives import QueryError
 def cleanup(service, actor, before_days, cursor=None, tenant_id=None):
     if type(before_days) is not int or not 1 <= before_days <= MAX_TRAJECTORY_CLEANUP_DAYS:
         raise QueryError("invalid_before_days")
-    if actor.role == "SU" and not tenant_id:
+    if is_super_admin(actor.role) and not tenant_id:
         raise QueryError("cleanup_tenant_required")
     tenant = tenant_id or actor.tenant_id
     authorize(service.catalog, actor, tenant)

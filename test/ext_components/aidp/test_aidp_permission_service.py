@@ -220,6 +220,24 @@ class TestResolvePermission:
         assert decision.is_management_role is True
         assert decision.matched_group_ids == ()
 
+    def test_custom_roles_combine_group_access_with_granted_actions(self, patched, monkeypatch):
+        patched["get_role"].return_value = ("R123",)
+        patched["get_groups"].return_value = [2]
+        record = _record(owner_user_id="other", ingroup_permission="EDIT", group_ids=[2])
+        monkeypatch.setattr(svc, "_get_permission_record", lambda **kwargs: record)
+        points = {"aidp_kb:view"}
+        monkeypatch.setattr(svc, "has_permission",
+                            lambda roles, code, tenant_id: tenant_id == "t" and code in points)
+        assert svc.require_permission("kb", "u", "t", "READ").matched_group_ids == (2,)
+        with pytest.raises(AidpKbPermissionDeniedError):
+            svc.require_permission("kb", "u", "t", "EDIT")
+        points.add("aidp_kb:delete")
+        assert svc.require_permission("kb", "u", "t", "EDIT", action="delete")
+        points.add("aidp_kb:full_scope")
+        assert svc._resolve_permission(record, "u", "t", user_groups=[]).is_management_role
+        record["ingroup_permission"] = "PRIVATE"
+        assert svc._resolve_permission(record, "u", "t").permission is None
+
     def test_unknown_role_cannot_access_shared_kb_even_with_group_intersection(self, patched):
         patched["get_role"].return_value = "UNKNOWN"
 

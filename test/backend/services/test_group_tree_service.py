@@ -1,12 +1,13 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Unit tests for the group hierarchy: pure path helpers, tree, create/move/delete rules."""
-import types
 import importlib.machinery
+import sys
+import types
 from contextlib import contextmanager
 from types import SimpleNamespace
-import sys
+from unittest.mock import MagicMock, patch
+
 import pytest
-from unittest.mock import patch, MagicMock
 
 # Mock external dependencies before importing
 sys.modules['psycopg2'] = MagicMock()
@@ -26,7 +27,13 @@ patch('nexent.storage.minio_config.MinIOStorageConfig.validate',
 patch('infrastructure.object_storage.client.MinioClient',
       return_value=minio_client_mock).start()
 
-from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, UnauthorizedError, ValidationError
+from contracts.errors.exceptions import (
+    ForbiddenError,
+    NotFoundException,
+    TenantResourceLimitError,
+    UnauthorizedError,
+    ValidationError,
+)
 from management.services.permission.identity.group_tree import (
     MAX_GROUP_LEVEL,
     is_descendant,
@@ -479,15 +486,15 @@ def test_delete_empty_group_succeeds(mock_get_user, mock_query, mock_remove_empt
 # Role gate on all four write operations
 # ──────────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("operation, args", [
-    (create_group, {"tenant_id": "t1", "group_name": "G", "user_id": "user-1"}),
-    (update_group, {"group_id": 5, "updates": {"group_name": "G"}, "user_id": "user-1"}),
-    (move_group, {"group_id": 5, "new_parent_id": 2, "user_id": "user-1"}),
-    (delete_group, {"group_id": 5, "user_id": "user-1"}),
+@pytest.mark.parametrize("operation, args, expected_error", [
+    (create_group, {"tenant_id": "t1", "group_name": "G", "user_id": "user-1"}, ForbiddenError),
+    (update_group, {"group_id": 5, "updates": {"group_name": "G"}, "user_id": "user-1"}, UnauthorizedError),
+    (move_group, {"group_id": 5, "new_parent_id": 2, "user_id": "user-1"}, UnauthorizedError),
+    (delete_group, {"group_id": 5, "user_id": "user-1"}, UnauthorizedError),
 ])
 @patch(f'{SERVICE}.get_user_tenant_by_user_id')
-def test_non_admin_write_operations_rejected(mock_get_user, operation, args):
+def test_non_admin_write_operations_rejected(mock_get_user, operation, args, expected_error):
     mock_get_user.return_value = {"user_id": "user-1", "tenant_id": "t1", "user_role": "USER"}
 
-    with pytest.raises(UnauthorizedError, match="not authorized"):
+    with pytest.raises(expected_error, match="not authorized"):
         operation(**args)

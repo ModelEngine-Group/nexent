@@ -4,7 +4,6 @@
 from typing import Any
 
 from contracts.constants.constants import (
-    CAN_EDIT_ALL_USER_ROLES,
     PERMISSION_EDIT,
 )
 from contracts.errors.exceptions import (
@@ -17,6 +16,7 @@ from infrastructure.agent_debug_access import (
     authorize_debug_version as authorize_debug_version,
     has_agent_group_access,
 )
+from permissions.rbac import has_permission
 from management.db.agent.repository import (
     is_system_agent,
     query_agent_records_for_nl2agent,
@@ -52,7 +52,7 @@ def require_agent_draft_edit(
         user_role=user_role,
         agent=draft,
         user_id=user_id,
-        can_edit_all=can_edit_all,
+        can_edit_all=has_permission(user_role, "agent:full_scope"),
     )
     if permission != PERMISSION_EDIT:
         raise AgentDraftEditError("agent_read_only")

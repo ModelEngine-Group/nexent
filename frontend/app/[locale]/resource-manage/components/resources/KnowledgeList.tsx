@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 "use client";
-import { hasRole } from "@/lib/roles";
+import { isSuperAdmin, isTenantAdmin } from "@/lib/roles";
 
 import React, { useMemo, useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
@@ -86,12 +86,11 @@ export default function KnowledgeList({
   >(null);
 
   // Get actual user role from auth context
-  const { user } = useAuthorizationContext();
+  const { user, hasPermission } = useAuthorizationContext();
   const userRole = user?.roles ?? user?.role;
-  // Only ADMIN can edit per-KB soft quotas
-  const isAdmin = hasRole(userRole, "ADMIN");
-  // SU and ADMIN can both manage tenant hard limit
-  const canManageQuota = hasRole(userRole, "ADMIN") || hasRole(userRole, "SU");
+  // A role with kb:full_scope can manage quotas and per-KB soft limits.
+  const isAdmin = hasPermission("kb:full_scope");
+  const canManageQuota = hasPermission("kb:full_scope");
 
   // Fetch groups for group selection
   const { data: groupData } = useGroupList(tenantId);
@@ -717,7 +716,7 @@ export default function KnowledgeList({
                 icon={<SettingOutlined className="h-4 w-4" />}
                 onClick={() => setQuotaModalVisible(true)}
               >
-                {hasRole(userRole, "SU")
+                {isSuperAdmin(userRole)
                   ? t("quota.allocateStorage", "Allocate Storage")
                   : t("quota.quotaManagement", "Quota Management")}
               </Button>
@@ -758,7 +757,7 @@ export default function KnowledgeList({
           />
 
           {/* Quota modal: SU gets simple tenant allocation; ADMIN gets full quota management */}
-          {hasRole(userRole, "SU") && (
+          {isSuperAdmin(userRole) && (
             <SuQuotaModal
               open={quotaModalVisible}
               tenantId={tenantId}
@@ -770,7 +769,7 @@ export default function KnowledgeList({
               onUsageChange={handleQuotaUsageChange}
             />
           )}
-          {hasRole(userRole, "ADMIN") && (
+          {isTenantAdmin(userRole) && !isSuperAdmin(userRole) && (
             <QuotaSettingsModal
               open={quotaModalVisible}
               tenantId={tenantId}

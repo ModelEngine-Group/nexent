@@ -141,7 +141,7 @@ test("account menu retains identity, profile and external links without copyrigh
   render(<AvatarDropdown rail />);
   await openMenu();
   expect(screen.getByText("Admin")).toBeVisible();
-  expect(screen.getByText("auth.admin")).toBeVisible();
+  expect(screen.getByText("user.role.admin")).toBeVisible();
   expect(screen.getByRole("link", { name: "profile.title" })).toHaveAttribute(
     "href",
     "/zh/users"

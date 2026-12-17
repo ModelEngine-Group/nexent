@@ -20,7 +20,7 @@ from contracts.constants.environment import (
 from contracts.memory import DreamingRunRequest, DreamingScheduleRequest
 from contracts.roles import roles_from_record
 from management.services.permission.identity.session import get_current_user_id
-from management.db.identity.role_permission import check_role_permission
+from permissions.rbac import has_permission
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.db.memory import dreaming as memory_dreaming_db
 from management.services.automation.scheduler import (
@@ -49,12 +49,10 @@ def _resolve_target_user(
         return caller_user_id, tenant_id
     caller = get_user_tenant_by_user_id(caller_user_id) or {}
     caller_role = roles_from_record(caller)
-    if not check_role_permission(
-        caller_role,
-        permission_category="RESOURCE",
-        permission_type="DREAMING",
-        permission_subtype=tenant_capability,
-    ):
+    required_point = (
+        "mem.tenant:view" if tenant_capability == "VIEW_TENANT" else "mem.tenant:edit"
+    )
+    if not has_permission(caller_role, required_point):
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Resource not found")
     target = get_user_tenant_by_user_id(target_user_id) or {}
     if target.get("tenant_id") != tenant_id:

@@ -24,7 +24,7 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
 )
 from contracts.knowledge import KnowledgeBaseResolution
-from contracts.roles import has_any_role
+from permissions.roles import is_super_admin
 from contracts.skill import SkillResolution
 from contracts.tag import TagAssignmentFilter
 from management.services.permission.identity.session import get_current_user_context, get_current_user_id, get_current_user_info
@@ -95,7 +95,7 @@ async def get_agent_repository_icon_api(
 
 
 def _require_super_admin(user_role: str) -> None:
-    if not has_any_role(user_role, {'SU'}):
+    if not is_super_admin(user_role):
         raise UnauthorizedError("Super admin role is required")
 
 
@@ -366,7 +366,8 @@ async def update_agent_repository_status_api(
             f"Unauthorized agent repository status update attempt "
             f"(id={agent_repository_id}, status={status}): {str(e)}"
         )
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
+        # This is a business authorization denial, not an expired session.
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(e))
     except ValueError as e:
         logger.warning(f"Invalid agent repository status update (id={agent_repository_id}, status={status}): {str(e)}")
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))

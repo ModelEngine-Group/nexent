@@ -14,8 +14,7 @@ from fastapi.responses import JSONResponse
 
 from contracts.constants.constants import (
     ASSET_OWNER_TENANT_ID,
-    PERSONAL_KB_CAPACITY_MANAGE_PERMISSION,
-    PERSONAL_KB_CAPACITY_READ_PERMISSION,
+    PERSONAL_KB_CAPACITY_PERMISSION,
     QUOTA_PAYLOAD_DESCRIPTION,
     TARGET_TENANT_ID_DESCRIPTION,
 )
@@ -24,8 +23,9 @@ from contracts.errors.exceptions import (
     PlatformQuotaConflictError,
     TokenExpiredError,
 )
-from contracts.roles import has_any_role, roles_from_record
-from management.services.permission.identity.session import authenticate, get_current_user_id
+from contracts.roles import roles_from_record
+from permissions.rbac import has_permission
+from permissions.roles import is_ordinary_user, is_su_or_asset_owner
 from management.services.knowledge_base.quota_formatting import bytes_to_readable
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.services.permission.identity.session import authenticate, get_current_user_id
@@ -74,10 +74,10 @@ def _get_user_role(authorization: Optional[str]) -> str:
 def _require_admin_or_su(authorization: Optional[str]) -> str:
     """Require ADMIN, SU, or ASSET_OWNER role. Returns the role string."""
     role = _get_user_role(authorization)
-    if not has_any_role(role, {'SU','ADMIN','ASSET_OWNER'}):
+    if not has_permission(role, "kb:full_scope"):
         raise HTTPException(
             status_code=HTTPStatus.FORBIDDEN,
-            detail="This operation requires ADMIN, SU, or ASSET_OWNER role",
+            detail="This operation requires the kb:full_scope permission",
         )
     return role
 
@@ -85,7 +85,7 @@ def _require_admin_or_su(authorization: Optional[str]) -> str:
 def _require_platform_quota_manager(authorization: Optional[str]) -> str:
     """Require a role that can manage platform-level quotas."""
     role = _get_user_role(authorization)
-    if not has_any_role(role, {'SU','ASSET_OWNER'}):
+    if not is_su_or_asset_owner(role):
         raise HTTPException(
             status_code=HTTPStatus.FORBIDDEN,
             detail="This operation requires SU or ASSET_OWNER role",
@@ -127,7 +127,7 @@ def get_tenant_quota(
         user_id, auth_tenant_id = get_current_user_id(authorization)
         # Use auth tenant_id if accessing own tenant; SU can see any
         role = _get_user_role(authorization)
-        if not has_any_role(role, {'SU','ASSET_OWNER'}) and tenant_id != auth_tenant_id:
+        if not is_su_or_asset_owner(role) and tenant_id != auth_tenant_id:
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN,
                 detail="Cannot access quota config for another tenant",
@@ -175,7 +175,7 @@ def update_tenant_quota(
         role = _require_admin_or_su(authorization)
 
         # Non-SU users can only modify their own tenant
-        if not has_any_role(role, {'SU','ASSET_OWNER'}) and tenant_id != auth_tenant_id:
+        if not is_su_or_asset_owner(role) and tenant_id != auth_tenant_id:
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN,
                 detail="Cannot modify quota config for another tenant",
@@ -192,14 +192,14 @@ def update_tenant_quota(
             hard_limit_info = service.get_hard_limit()
             if not hard_limit_info.get("hard_limit_editable", True):
                 # Only allow SU to modify SU-set limits
-                if not has_any_role(role, {'SU','ASSET_OWNER'}):
+                if not is_su_or_asset_owner(role):
                     raise HTTPException(
                         status_code=HTTPStatus.FORBIDDEN,
                         detail="Tenant hard quota is managed by the platform administrator",
                     )
 
             # SU sets tenant hard limit → mark as non-editable for tenant admin
-            if has_any_role(role, {'SU','ASSET_OWNER'}):
+            if is_su_or_asset_owner(role):
                 QuotaService.set_tenant_hard_limit(
                     tenant_id,
                     limit_gb=hard_limit_gb,
@@ -267,7 +267,7 @@ def delete_tenant_quota(
         user_id, auth_tenant_id = get_current_user_id(authorization)
         role = _require_admin_or_su(authorization)
 
-        if not has_any_role(role, {'SU','ASSET_OWNER'}) and tenant_id != auth_tenant_id:
+        if not is_su_or_asset_owner(role) and tenant_id != auth_tenant_id:
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN,
                 detail="Cannot modify quota config for another tenant",
@@ -309,7 +309,7 @@ def get_tenant_quota_usage(
     try:
         user_id, auth_tenant_id = get_current_user_id(authorization)
         role = _get_user_role(authorization)
-        if not has_any_role(role, {'SU','ASSET_OWNER'}) and tenant_id != auth_tenant_id:
+        if not is_su_or_asset_owner(role) and tenant_id != auth_tenant_id:
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN,
                 detail="Cannot access usage data for another tenant",
@@ -317,7 +317,7 @@ def get_tenant_quota_usage(
 
         service = QuotaService(tenant_id, user_id)
         usage = service.get_usage(force_refresh=force_refresh, detail=detail)
-        if detail and has_any_role(role, {'USER','DEV'}):
+        if detail and is_ordinary_user(role):
             manageable_index_names = _get_manageable_index_names(tenant_id, user_id)
             usage["breakdown"] = [
                 item for item in usage.get("breakdown", []) if item.get("index_name") in manageable_index_names
@@ -538,7 +538,7 @@ def get_personal_self_capacity(
 
 @personal_quota_router.get("/users")
 def list_personal_capacity_users(
-    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_READ_PERMISSION, alternative="resource.inventory:read")),
+    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_PERMISSION, alternative="resource.inventory:read")),
     tenant_id: Optional[str] = Query(None, description=TARGET_TENANT_ID_DESCRIPTION),
     page: int = Query(1, ge=1, description="Page number starting from 1"),
     page_size: int = Query(20, ge=1, le=100, description="Page size from 1 to 100"),
@@ -592,7 +592,7 @@ def list_personal_capacity_users(
 @personal_quota_router.get("/users/{user_id}/kbs")
 def get_personal_capacity_kbs(
     user_id: str = Path(..., description="User ID"),
-    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_READ_PERMISSION, alternative="resource.inventory:read")),
+    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_PERMISSION, alternative="resource.inventory:read")),
     tenant_id: Optional[str] = Query(None, description=TARGET_TENANT_ID_DESCRIPTION),
     page: int = Query(1, ge=1, description="Page number starting from 1"),
     page_size: int = Query(20, ge=1, le=100, description="Page size from 1 to 100"),
@@ -621,7 +621,7 @@ def get_personal_capacity_kbs(
 
 @personal_quota_router.get("/summary")
 def get_personal_capacity_summary(
-    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_READ_PERMISSION, alternative="resource.inventory:read")),
+    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_PERMISSION, alternative="resource.inventory:read")),
     tenant_id: Optional[str] = Query(None, description=TARGET_TENANT_ID_DESCRIPTION),
 ):
     """Return aggregate personal KB capacity stats for a tenant."""
@@ -646,7 +646,7 @@ def get_personal_capacity_summary(
 def set_personal_user_quota(
     user_id: str = Path(..., description="User ID"),
     payload: Dict[str, Any] = Body(..., description=QUOTA_PAYLOAD_DESCRIPTION),
-    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_MANAGE_PERMISSION)),
+    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_PERMISSION)),
     tenant_id: Optional[str] = Query(None, description=TARGET_TENANT_ID_DESCRIPTION),
 ):
     """Set or clear a user's personal KB quota."""
@@ -682,7 +682,7 @@ def set_personal_user_quota(
 
 @personal_quota_router.get("/default-quota")
 def get_personal_default_quota(
-    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_READ_PERMISSION, alternative="resource.inventory:read")),
+    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_PERMISSION, alternative="resource.inventory:read")),
     tenant_id: Optional[str] = Query(None, description=TARGET_TENANT_ID_DESCRIPTION),
 ):
     """Get the tenant default personal KB quota."""
@@ -713,7 +713,7 @@ def get_personal_default_quota(
 @personal_quota_router.put("/default-quota")
 def set_personal_default_quota(
     payload: Dict[str, Any] = Body(..., description=QUOTA_PAYLOAD_DESCRIPTION),
-    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_MANAGE_PERMISSION)),
+    current_user: CurrentUser = Depends(require(PERSONAL_KB_CAPACITY_PERMISSION)),
     tenant_id: Optional[str] = Query(None, description=TARGET_TENANT_ID_DESCRIPTION),
 ):
     """Set or clear the tenant default personal KB quota."""

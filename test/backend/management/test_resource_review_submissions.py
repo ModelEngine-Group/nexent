@@ -48,7 +48,7 @@ def application(**updates):
         (("USER", "ADMIN"), "agent", True, 3),
         (("USER", "DEV"), "agent", False, 4),
         (("SU",), "mcp", True, 2),
-        (("SU",), "agent", False, 4),
+        (("SU",), "agent", True, 3),
         ((), "mcp", False, 4),
     ],
 )

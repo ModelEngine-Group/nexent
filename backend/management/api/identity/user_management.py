@@ -14,6 +14,9 @@ from management.services.permission.identity.session import validate_token, get_
 from management.services.permission.identity.authentication import check_auth_service_health, signup_user_with_invitation, signin_user, refresh_user_token, get_user_info, create_token, list_tokens_by_user, delete_token, update_password, get_provider_username, update_own_username
 from management.services.permission.identity.users import delete_user_and_cleanup
 from management.services.monitor.audit import record_security_event
+from contracts.errors.exceptions import AccountConflictError, AppException, IncorrectInviteCodeException, NoInviteCodeException, TenantResourceLimitError, UnauthorizedError, UserRegistrationException, ValidationError, tenant_resource_limit_error_payload
+from contracts.identity import UpdatePasswordRequest, UserSignInRequest, UserSignUpRequest
+from permissions.roles import is_tenant_admin
 from contracts.errors.exceptions import (
     AccountConflictError, AppException, IncorrectInviteCodeException, InvalidUsernameError, NoInviteCodeException,
     TenantResourceLimitError, UnauthorizedError, UserRegistrationException, UsernameConflictError, ValidationError,
@@ -332,7 +335,7 @@ async def revoke_user_account(request: Request):
         _, _, user_role = get_current_user_context(authorization)
 
         # Disallow admin revocation by this endpoint
-        if has_any_role(user_role, {'ADMIN','SU'}):
+        if is_tenant_admin(user_role):
             raise HTTPException(status_code=HTTPStatus.FORBIDDEN,
                                 detail="Admin account cannot be deleted via this endpoint")
 

@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
-import { isOperationsOnly, hasRole } from "@/lib/roles";
+import { isOperationsOnly, isSuperAdmin, isTenantAdmin } from "@/lib/roles";
 
 import {
   useState,
@@ -19,6 +19,8 @@ import { authEvents, authzEventUtils } from "@/lib/authEvents";
 import { AUTH_EVENTS } from "@/const/auth";
 import { OPS_PAGES } from "@/const/navigationPages";
 import { getEffectiveRoutePath } from "@/lib/auth";
+import { useDeployment } from "@/components/providers/deploymentProvider";
+import { filterEmptyTabRoutes } from "@/lib/resourceTabs";
 import {
   redirectToRequiredPasswordChange,
   REQUIRED_PASSWORD_CHANGE_PATH,
@@ -37,6 +39,8 @@ export function useAuthorization(): AuthorizationContextType {
   const router = useRouter();
   const pathname = usePathname();
   const isNotFound = useContext(NotFoundRouteContext);
+  const { enableInvitation, enableAidpKnowledge, isSpeedMode } =
+    useDeployment();
 
   // Authorization state
   const [user, setUser] = useState<User | null>(null);
@@ -81,37 +85,51 @@ export function useAuthorization(): AuthorizationContextType {
   });
 
   // Apply authorization data to state
-  const applyAuthzData = useCallback((data: AuthInfoResponse) => {
-    const { user: userData } = data;
-    if (!userData) {
-      log.warn("No user data in authorization response");
-      return false;
-    }
+  const applyAuthzData = useCallback(
+    (data: AuthInfoResponse) => {
+      const { user: userData } = data;
+      if (!userData) {
+        log.warn("No user data in authorization response");
+        return false;
+      }
 
-    const { permissions, accessiblePages, groupIds, ...userInfo } = userData;
-    if (!permissions || !accessiblePages) {
-      log.warn("Missing permissions or accessiblePages", {
-        hasPermissions: !!permissions,
-        hasAccessiblePages: !!accessiblePages,
+      const { permissions, accessiblePages, groupIds, ...userInfo } = userData;
+      if (!permissions || !accessiblePages) {
+        log.warn("Missing permissions or accessiblePages", {
+          hasPermissions: !!permissions,
+          hasAccessiblePages: !!accessiblePages,
+        });
+        return false;
+      }
+
+      const accessibleRoutes = filterEmptyTabRoutes(
+        resolveAccessibleRoutes(accessiblePages),
+        (code) => permissions.includes(code),
+        {
+          enableInvitation,
+          enableAidpKnowledge,
+          isSpeedMode,
+          tenantAdmin: isTenantAdmin(userInfo),
+          ownTenant: true,
+          hiddenTabs: userInfo.hiddenTabs,
+        }
+      );
+      setUser(userInfo as User);
+      setGroupIds(groupIds);
+      setPermissions(permissions);
+      setAccessibleRoutes(accessibleRoutes);
+      setIsAuthzReady(true);
+
+      authzEventUtils.emitPermissionsReady({
+        ...userInfo,
+        permissions,
+        accessibleRoutes,
       });
-      return false;
-    }
 
-    const accessibleRoutes = resolveAccessibleRoutes(accessiblePages);
-    setUser(userInfo as User);
-    setGroupIds(groupIds);
-    setPermissions(permissions);
-    setAccessibleRoutes(accessibleRoutes);
-    setIsAuthzReady(true);
-
-    authzEventUtils.emitPermissionsReady({
-      ...userInfo,
-      permissions,
-      accessibleRoutes,
-    });
-
-    return true;
-  }, []);
+      return true;
+    },
+    [enableInvitation, enableAidpKnowledge, isSpeedMode]
+  );
 
   // Clear authorization data from state
   const clearAuthzData = useCallback(() => {
@@ -213,7 +231,12 @@ export function useAuthorization(): AuthorizationContextType {
   // Support prefix matching so nested routes such as /evaluation/{id} are
   // covered by /evaluation.
   const isWithinAccessiblePrefix = accessibleRoutes.some(
-    (route) => route !== "/" && cleanPath.startsWith(route + "/")
+    (route) =>
+      route !== "/" &&
+      !(
+        route === "/knowledges" && cleanPath.startsWith("/knowledges/ontology")
+      ) &&
+      cleanPath.startsWith(route + "/")
   );
 
   const hasRouteAccess =
@@ -224,7 +247,7 @@ export function useAuthorization(): AuthorizationContextType {
     accessibleRoutes.includes(cleanPath) ||
     isWithinAccessiblePrefix;
   const hasAccess =
-    hasRouteAccess && (!isSystemConfigRoute || hasRole(user, "SU"));
+    hasRouteAccess && (!isSystemConfigRoute || isSuperAdmin(user));
 
   // Route guard
   useLayoutEffect(() => {
@@ -306,7 +329,7 @@ export function useAuthorization(): AuthorizationContextType {
       ) {
         return (
           accessibleRoutes.includes(OPS_PAGES.configuration.path) &&
-          hasRole(user, "SU")
+          isSuperAdmin(user)
         );
       }
       return accessibleRoutes.includes(route);
@@ -326,7 +349,7 @@ export function useAuthorization(): AuthorizationContextType {
   );
 
   const getAccessibleGroupIds = useCallback((): number[] => {
-    const canSelectAllGroups = hasRole(user, "SU") || hasRole(user, "ADMIN");
+    const canSelectAllGroups = isTenantAdmin(user);
     return canSelectAllGroups
       ? allGroupIds
       : allGroupIds.filter((id) => groupIds.includes(id));

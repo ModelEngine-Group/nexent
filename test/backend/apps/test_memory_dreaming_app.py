@@ -82,12 +82,12 @@ def test_ac078_target_user_requires_permission_and_same_tenant(monkeypatch):
         memory_dreaming_app, "get_user_tenant_by_user_id",
         lambda user_id: {"user_role": "USER"} if user_id == "caller" else {"tenant_id": "t"},
     )
-    monkeypatch.setattr(memory_dreaming_app, "check_role_permission", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(memory_dreaming_app, "has_permission", lambda *_args, **_kwargs: False)
     with pytest.raises(HTTPException) as denied:
         memory_dreaming_app._resolve_target_user(None, "target", tenant_capability="VIEW_TENANT")
     assert denied.value.status_code == 404
 
-    monkeypatch.setattr(memory_dreaming_app, "check_role_permission", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(memory_dreaming_app, "has_permission", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(
         memory_dreaming_app, "get_user_tenant_by_user_id",
         lambda user_id: {"user_role": "ADMIN"} if user_id == "caller" else {"tenant_id": "other"},

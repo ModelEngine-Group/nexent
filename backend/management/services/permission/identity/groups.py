@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from contracts.constants.constants import DEFAULT_GROUP_ID
 from contracts.errors.exceptions import (
+    ForbiddenError,
     NotFoundException,
     TenantResourceLimitError,
     UnauthorizedError,
@@ -35,7 +36,6 @@ from management.db.identity.group import (
     query_group_users,
     query_groups,
     query_groups_by_tenant,
-    query_groups_by_user,
     remove_empty_group,
     remove_group_subtrees,
     remove_user_from_group,
@@ -44,14 +44,16 @@ from management.db.identity.group import (
 )
 from management.db.identity.user_tenant import get_user_tenant_by_user_id, get_user_tenant_in_tenant
 from management.services.permission.identity import tenants as tenant_service
-from management.services.permission.identity.display import enrich_cas_usernames
+from management.services.permission.identity.display import enrich_cas_usernames, enrich_role_names
+from permissions.roles import is_super_admin, is_tenant_admin
+
 
 logger = logging.getLogger(__name__)
 
 
 def _is_platform_admin(user_info: Dict[str, Any]) -> bool:
     """SU is the platform administrator and may manage the groups of any tenant."""
-    return has_any_role(roles_from_record(user_info), {"SU"})
+    return is_super_admin(roles_from_record(user_info))
 
 
 def _require_group_in_tenant(
@@ -351,8 +353,8 @@ def create_group(tenant_id: str, group_name: str, group_description: Optional[st
             raise NotFoundException(f"User {user_id} not found")
 
         user_role = roles_from_record(user_info)
-        if not has_any_role(user_role, GROUP_MANAGE_ROLES):
-            raise UnauthorizedError(f"User role {user_role} not authorized to create groups")
+        if not is_tenant_admin(user_role):
+            raise ForbiddenError(f"User role {user_role} not authorized to create groups")
 
         # The requested tenant is fixed to the caller's before the members
         # and the parent are examined.
@@ -402,7 +404,7 @@ def update_group(group_id: int, updates: Dict[str, Any], user_id: str) -> bool:
         raise NotFoundException(f"User {user_id} not found")
 
     user_role = roles_from_record(user_info)
-    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+    if not is_tenant_admin(user_role):
         raise UnauthorizedError(f"User role {user_role} not authorized to update groups")
 
     # Check if group exists
@@ -432,7 +434,7 @@ def delete_group(group_id: int, user_id: str) -> bool:
         raise NotFoundException(f"User {user_id} not found")
 
     user_role = roles_from_record(user_info)
-    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+    if not is_tenant_admin(user_role):
         raise UnauthorizedError(f"User role {user_role} not authorized to delete groups")
 
     # Check if group exists
@@ -458,7 +460,7 @@ def move_group(group_id: int, new_parent_id: Optional[int], user_id: str) -> Dic
         raise NotFoundException(f"User {user_id} not found")
 
     user_role = roles_from_record(user_info)
-    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+    if not is_tenant_admin(user_role):
         raise UnauthorizedError(f"User role {user_role} not authorized to move groups")
 
     # ADMIN may only move within their own tenant; the parent is checked by move_group_subtree.
@@ -502,7 +504,7 @@ def batch_delete_groups(
         raise NotFoundException(f"User {user_id} not found")
 
     user_role = roles_from_record(user_info)
-    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+    if not is_tenant_admin(user_role):
         raise UnauthorizedError(f"User role {user_role} not authorized to delete groups")
 
     # A tenant administrator may only delete groups of their own tenant. The
@@ -573,7 +575,7 @@ def batch_move_groups(group_ids: List[int], new_parent_id: Optional[int], user_i
         raise NotFoundException(f"User {user_id} not found")
 
     user_role = roles_from_record(user_info)
-    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+    if not is_tenant_admin(user_role):
         raise UnauthorizedError(f"User role {user_role} not authorized to move groups")
 
     # Check the parent's tenant up front so a foreign parent fails before any group moves.
@@ -740,7 +742,7 @@ def remove_group_members(group_id: int, user_ids: List[str], current_user_id: st
         raise NotFoundException(f"User {current_user_id} not found")
 
     user_role = roles_from_record(user_info)
-    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+    if not is_tenant_admin(user_role):
         raise UnauthorizedError(f"User role {user_role} not authorized to manage group memberships")
 
     # An ADMIN may only change the members of a group of their own tenant.
@@ -801,6 +803,7 @@ def get_group_users(group_id: int, *, tenant_id: str | None = None) -> List[Dict
                     "roles": list(roles_from_record(user_info))
                 })
 
+    enrich_role_names(filtered_users)
     return enrich_cas_usernames(filtered_users, {"cas_username": "id"})
 
 

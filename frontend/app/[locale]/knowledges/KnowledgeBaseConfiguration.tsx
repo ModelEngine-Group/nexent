@@ -441,7 +441,7 @@ function DataConfig({ isActive }: DataConfigProps) {
           ) {
             return;
           }
-          if (knowledgeBase?.id === urlKnowledgeBaseId) {
+          if (knowledgeBase && knowledgeBase.id === urlKnowledgeBaseId) {
             setActiveKnowledgeBase(knowledgeBase);
             void fetchDocuments(knowledgeBase.id, false, knowledgeBase.source);
           } else {

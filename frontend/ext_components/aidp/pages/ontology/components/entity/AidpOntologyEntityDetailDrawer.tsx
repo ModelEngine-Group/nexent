@@ -2,6 +2,7 @@
 
 "use client";
 
+import { usePermission } from "@/hooks/permission/usePermission";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Descriptions, Drawer, Tag, Tooltip } from "antd";
@@ -44,6 +45,7 @@ const propertyTypeLabel = (
 const AidpOntologyEntityDetailDrawer: React.FC<
   AidpOntologyEntityDetailDrawerProps
 > = ({ open, entity, onClose, onEdit, onDelete }) => {
+  const { can } = usePermission();
   const { t } = useTranslation();
   const properties = entity?.properties ?? [];
 
@@ -71,8 +73,7 @@ const AidpOntologyEntityDetailDrawer: React.FC<
       destroyOnHidden
       mask={false}
       title={entity ? entity.display_name || entity.api_name : ""}
-      extra={
-        entity ? (
+      extra={can("aidp_ontology:edit") && entity ? (
           <div className={styles.headerActions}>
             <Tooltip title={t("aidpKnowledge.ontologyEdit")}>
               <Button

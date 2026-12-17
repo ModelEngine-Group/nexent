@@ -21,7 +21,6 @@ import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
-import { AIDP_ONTOLOGY_MANAGER_ROLES } from "@/ext_components/aidp/shared/utils/aidpOntologyRoles";
 import {
   AIDP_METADATA_DEFAULT_PAGE_SIZE,
   AIDP_METADATA_PAGE_SIZE_OPTIONS,
@@ -62,12 +61,11 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
   const { t } = useTranslation();
   const { message } = App.useApp();
   const confirm = useConfirmModal();
-  const { user, isAuthzReady } = useAuthorizationContext();
-  const canManage =
-    !!user && AIDP_ONTOLOGY_MANAGER_ROLES.has(user.role) && isAuthzReady;
+  const { hasPermission, isAuthzReady } = useAuthorizationContext();
+  const canManage = isAuthzReady && hasPermission("aidp_ontology:edit");
   const [editForm] = Form.useForm<MetadataFieldFormValues>();
   const [createForm] = Form.useForm<MetadataFieldFormValues>();
-  const [createOpen, setCreateOpen] = useState(autoOpenCreate);
+  const [createOpen, setCreateOpen] = useState(canManage && autoOpenCreate);
   const [editing, setEditing] = useState<AidpOntologyMetadataField | null>(
     null
   );
@@ -431,7 +429,10 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       },
       canManage ? 32 : 0
     );
-  const resizableColumns = columns.map((column, index) => {
+  const permittedColumns = canManage
+    ? columns
+    : columns.filter((column) => column.key !== "actions");
+  const resizableColumns = permittedColumns.map((column, index) => {
     const key = columnKeys[index];
     const nextKey = columnKeys[index + 1];
     return {
@@ -506,35 +507,39 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
             icon={<ReloadOutlined spin={query.isFetching} />}
             onClick={() => void query.refetch()}
           />
-          <Button
-            loading={saving}
-            disabled={!canManage || selectedFields.length === 0}
-            onClick={handleBatchUnbind}
-          >
-            {t("aidpKnowledge.ontologyMetadataUnbind")}
-          </Button>
-          <Button
-            loading={saving}
-            disabled={!canManage || selectedFields.length === 0}
-            onClick={handleBatchDelete}
-          >
-            {t("aidpKnowledge.ontologyMetadataDelete")}
-          </Button>
-          <Tooltip
-            title={
-              atLimit
-                ? t("aidpKnowledge.ontologyMetadataFieldLimitReached")
-                : undefined
-            }
-          >
-            <Button
-              type="primary"
-              disabled={!canManage || atLimit}
-              onClick={openCreate}
-            >
-              {t("aidpKnowledge.ontologyMetadataFieldCreate")}
-            </Button>
-          </Tooltip>
+          {canManage && (
+            <>
+              <Button
+                loading={saving}
+                disabled={selectedFields.length === 0}
+                onClick={handleBatchUnbind}
+              >
+                {t("aidpKnowledge.ontologyMetadataUnbind")}
+              </Button>
+              <Button
+                loading={saving}
+                disabled={selectedFields.length === 0}
+                onClick={handleBatchDelete}
+              >
+                {t("aidpKnowledge.ontologyMetadataDelete")}
+              </Button>
+              <Tooltip
+                title={
+                  atLimit
+                    ? t("aidpKnowledge.ontologyMetadataFieldLimitReached")
+                    : undefined
+                }
+              >
+                <Button
+                  type="primary"
+                  disabled={atLimit}
+                  onClick={openCreate}
+                >
+                  {t("aidpKnowledge.ontologyMetadataFieldCreate")}
+                </Button>
+              </Tooltip>
+            </>
+          )}
         </div>
       </div>
 

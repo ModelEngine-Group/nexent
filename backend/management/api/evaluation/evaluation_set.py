@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 from contracts.evaluation import BatchDeleteRequest, GenerateCasesRequest, UpdateCaseRequest
-from contracts.constants.constants import CASE_ANSWER_MAX_LEN, CASE_QUERY_MAX_LEN, MAX_EVALUATION_SETS, SET_NAME_MAX_LEN, SET_NAME_MIN_LEN
+from contracts.constants.constants import MODEL_USE_PERMISSION, CASE_ANSWER_MAX_LEN, CASE_QUERY_MAX_LEN, MAX_EVALUATION_SETS, SET_NAME_MAX_LEN, SET_NAME_MIN_LEN
 from contracts.errors.exceptions import AppException, UnauthorizedError
 import io
 import logging
@@ -8,7 +8,7 @@ from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Body, File, Form, Header, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Header, Query, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from nexent.core.concurrency import ManagedTaskSpec
 from pydantic import BaseModel, Field
@@ -17,6 +17,7 @@ from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import CASE_ANSWER_MAX_LEN, CASE_QUERY_MAX_LEN, MAX_EVALUATION_SETS, SET_NAME_MAX_LEN, SET_NAME_MIN_LEN
 from contracts.errors.exceptions import AppException, UnauthorizedError
+from permissions.depends import require
 from management.services.evaluation.sets import (
     _generate_cases_async,
     _update_generation_status,
@@ -448,7 +449,7 @@ def _resolve_target_set(
     return meta["evaluation_set_id"], True
 
 
-@router.post("/generate-cases-async")
+@router.post("/generate-cases-async", dependencies=[Depends(require(MODEL_USE_PERMISSION))])
 async def generate_cases_async_api(
     payload: GenerateCasesRequest,
     authorization: str | None = Header(None),

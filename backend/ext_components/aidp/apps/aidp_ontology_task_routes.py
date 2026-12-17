@@ -12,7 +12,8 @@ from fastapi import APIRouter, Path, Query, Request
 from fastapi.responses import JSONResponse
 from nexent.core.concurrency import run_blocking
 
-from ext_components.aidp.apps.aidp_mgmt_common import _auth, _credentials
+from ext_components.aidp.apps.aidp_ontology_validation import _ontology_auth
+from ext_components.aidp.apps.aidp_mgmt_common import _credentials
 from ext_components.aidp.services.aidp_ontology_task_service import (
     get_task_impl,
     list_tasks_impl,
@@ -30,7 +31,7 @@ async def list_aidp_tasks(
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     task_type: Annotated[str | None, Query(max_length=64)] = None,
 ) -> JSONResponse:
-    await _auth(request)
+    await _ontology_auth(request, "view")
     server_url, api_key = _credentials()
     envelope = await run_blocking(
         "aidp-task-list",
@@ -51,7 +52,7 @@ async def get_aidp_task(
     request: Request,
     task_id: Annotated[str, Path(..., min_length=1, max_length=64)],
 ) -> JSONResponse:
-    await _auth(request)
+    await _ontology_auth(request, "view")
     server_url, api_key = _credentials()
     result = await run_blocking(
         "aidp-task-get",

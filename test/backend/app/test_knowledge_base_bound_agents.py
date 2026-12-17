@@ -63,6 +63,24 @@ def preview(request, monkeypatch):
         yield client, prefix, collect, auth, worker_mock, permission
 
 
+@pytest.mark.parametrize("agents", [[], [{"agent_id": 7, "display_name": "Private agent"}, {"agent_id": 8, "display_name": "Shared agent"}]])
+def test_preview_uses_existing_business_route_and_returns_contract(preview, agents):
+    client, prefix, collect, auth, worker, permission = preview
+    expected = {"agents": agents}
+    collect.return_value = expected
+    response = client.get(f"{prefix}/missing-kb/bound_agents", headers={"Authorization": "Bearer fixture"})
+    assert response.status_code == 200
+    assert response.json() == expected
+    collect.assert_called_once_with(["missing-kb"], tenant_id="t1")
+    auth.assert_called_once_with("Bearer fixture")
+    if prefix == "/indices":
+        permission.assert_called_once_with("missing-kb", "u1", "t1")
+    else:
+        permission.assert_called_once_with("missing-kb", "u1", "t1", required="EDIT", action="delete")
+    worker.assert_awaited_once()
+    assert worker.call_args.args[1] is collect
+
+
 @pytest.mark.parametrize("preview", ["local"], indirect=True)
 @pytest.mark.parametrize("role,tenant,status", [("DEV", "t1", 200), ("DEV", "selected-tenant", 403),
                                                  ("ADMIN", "selected-tenant", 403), ("SU", "selected-tenant", 200)])

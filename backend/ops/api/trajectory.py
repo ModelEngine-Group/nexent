@@ -6,7 +6,7 @@ import logging
 from typing import Annotated, Literal
 
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.roles import has_any_role
+from permissions.roles import is_operations_or_super_admin, is_super_admin
 from contracts.trajectory import CleanupRequest, CleanupScheduleRequest, RecordsQuery
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -75,9 +75,9 @@ async def dispatch(
         user, tenant, roles = get_current_user_context(authorization)
         if not user:
             raise QueryError("unauthenticated", 401)
-        if not has_any_role(roles, {"OPS", "SU"}):
+        if not is_operations_or_super_admin(roles):
             raise QueryError("administrator_required", 403)
-        actor = Actor(user, tenant, "SU" if has_any_role(roles, {"SU"}) else "OPS")
+        actor = Actor(user, tenant, "SU" if is_super_admin(roles) else "OPS")
         token = CURRENT_CANCEL.set(cancel_event)
         try:
             return operation(get_service() if needs_service else None, actor)

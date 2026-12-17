@@ -37,13 +37,15 @@ async def test_native_signin_checks_password_and_local_membership(monkeypatch, a
     monkeypatch.setattr(auth, "get_account_by_username", username_lookup)
     monkeypatch.setattr(auth, "require_active_account", lambda uid: account)
     monkeypatch.setattr(
-        auth, "get_user_tenant_by_user_id", lambda uid: {"user_role": "DEV"}
+        auth, "get_user_tenant_by_user_id", lambda uid: {"user_role": "DEV", "tenant_id": "tenant-1"}
     )
     monkeypatch.setattr(
         auth,
         "build_token_response",
         lambda uid, version: {"access_token": "signed", "refresh_token": "new-refresh"},
     )
+    monkeypatch.setattr(auth, "role_names_for", lambda roles: {"DEV": "Developer"})
+    monkeypatch.setattr(auth, "permissions_for_roles", lambda roles, tenant: {"model:use", "kb:view"})
     email = None if by_username else "USER@example.com"
     identifier = {"username": "  Example User "} if by_username else {}
     data = await auth.signin_user(email, "Password123", **identifier)
@@ -56,6 +58,8 @@ async def test_native_signin_checks_password_and_local_membership(monkeypatch, a
         "email": "user@example.com",
         "role": "DEV",
         "roles": ["DEV"],
+        "role_names": {"DEV": "Developer"},
+        "permissions": ["kb:view", "model:use"],
         "must_change_password": False,
     }
     assert data["data"]["session"]["refresh_token"] == "new-refresh"

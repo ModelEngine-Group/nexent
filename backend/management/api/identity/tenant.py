@@ -11,7 +11,7 @@ from fastapi import APIRouter, Body, Header, HTTPException, Request
 from http import HTTPStatus
 from starlette.responses import JSONResponse
 
-from contracts.roles import has_any_role
+from permissions.roles import is_super_admin
 from contracts.constants.constants import SU_ROLES
 from contracts.identity import PaginationRequest, TenantCreateRequest, TenantUpdateRequest
 from management.services.monitor.audit import record_security_event
@@ -45,7 +45,7 @@ async def create_tenant_endpoint(
     try:
         # Get verified identity; only super administrators may create tenants
         user_id, operator_tenant_id, role = get_current_user_context(authorization)
-        if not has_any_role(role, SU_ROLES):
+        if not is_super_admin(role):
             raise ForbiddenError("Only super administrators can create tenants")
 
         # Create tenant
@@ -254,7 +254,7 @@ async def delete_tenant_endpoint(
     """
     try:
         user_id, operator_tenant_id, role = get_current_user_context(authorization)
-        if not has_any_role(role, SU_ROLES):
+        if not is_super_admin(role):
             raise ForbiddenError("Only super administrators can delete tenants")
 
         # Perform tenant deletion with all associated resources

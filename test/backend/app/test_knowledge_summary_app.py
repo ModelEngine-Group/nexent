@@ -127,6 +127,9 @@ from management.api.knowledge_base.knowledge_summary import router
 # Create a test app and client
 app = FastAPI()
 app.include_router(router)
+from permissions.depends import authenticate
+from permissions.models import CurrentUser
+app.dependency_overrides[authenticate] = lambda: CurrentUser("u1", "t1", "DEV")
 client = TestClient(app)
 
 

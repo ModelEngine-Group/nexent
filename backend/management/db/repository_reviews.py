@@ -2,7 +2,8 @@
 
 """Authorized review-table queries and legacy repository mappings."""
 
-from contracts.roles import has_any_role
+from permissions.rbac import has_permission
+from permissions.roles import is_super_admin
 from management.db.agent.models import AgentRepository
 from management.db.mcp.models import McpMarketRecord
 from management.db.resource_review_model import ResourceReview
@@ -37,10 +38,13 @@ REVIEW_MODELS = {
 def scope_conditions(resource_type, user_id, tenant_id, role):
     r = ResourceReview
     conditions = [r.delete_flag == "N", r.resource_type == resource_type]
-    global_mcp = resource_type == "mcp" and has_any_role(role, {"SU", "SUPER_ADMIN"})
+    global_mcp = resource_type == "mcp" and is_super_admin(role)
     if not global_mcp:
         conditions.append(r.tenant_id == tenant_id)
-    if not has_any_role(role, {"ADMIN"}) and not global_mcp:
+    if not global_mcp and not any(
+        has_permission(role, f"{resource_type}_market:{action}", tenant_id=tenant_id)
+        for action in ("audit", "full_scope")
+    ):
         conditions.append(r.submitted_user_id == user_id)
     return conditions
 

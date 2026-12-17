@@ -435,7 +435,7 @@ export default function PublishedServiceDetailModal({
               </h3>
               {isEditing ? (
                 <div className="space-y-4">
-                  <Can permission="kb.groups:read">
+                  <Can permission="kb:view">
                     <Form.Item name="ingroup_permission" className="mb-0">
                       <Select
                         value={draft.ingroupPermission ?? "READ_ONLY"}
@@ -461,7 +461,7 @@ export default function PublishedServiceDetailModal({
                       />
                     </Form.Item>
                   </Can>
-                  <Can permission="group:read">
+                  <Can permission="group:view">
                     <Form.Item name="group_ids" className="mb-0">
                       <Select
                         mode="multiple"

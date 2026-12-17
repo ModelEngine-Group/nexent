@@ -141,6 +141,9 @@ def client():
     app = FastAPI()
     app.add_middleware(ExceptionHandlerMiddleware)
     app.include_router(router)
+    from permissions.depends import authenticate
+    from permissions.models import CurrentUser
+    app.dependency_overrides[authenticate] = lambda: CurrentUser("u1", "t1", "DEV")
     from fastapi.testclient import TestClient
 
     return TestClient(app)
