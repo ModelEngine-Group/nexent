@@ -60,17 +60,20 @@ def _changed_lines(base: str, path: str) -> set[int]:
 
 
 def check_coverage(report: Path, baseline: Path, base: str) -> bool:
-    base_report = json.loads(baseline.read_text(encoding="utf-8"))
-    if not base_report.get("commit_file_url", "").rstrip("/").endswith(f"/commit/{base}/tree"):
-        raise ValueError("Codecov baseline does not match the PR merge base")
-    if not base_report.get("totals", {}).get("lines") or not base_report["files"]:
-        raise ValueError("Codecov baseline contains no project coverage")
+    if baseline.suffix == ".xml":
+        base_files = {name: (sum(lines.values()), len(lines)) for name, lines in _coverage_lines(baseline).items()}
+    else:
+        base_report = json.loads(baseline.read_text(encoding="utf-8"))
+        if not base_report.get("commit_file_url", "").rstrip("/").endswith(f"/commit/{base}/tree"):
+            raise ValueError("Codecov baseline does not match the PR merge base")
+        base_files = {row["name"]: (row["totals"]["hits"], row["totals"]["lines"]) for row in base_report["files"]}
+    if not any(total for _, total in base_files.values()):
+        raise ValueError("Baseline contains no project coverage")
 
     paths = [p.decode("utf-8", "surrogateescape") for p in _git(
         "diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--",
     ).split(b"\0") if p]
     head = _coverage_lines(report)
-    base_files = {row["name"]: (row["totals"]["hits"], row["totals"]["lines"]) for row in base_report["files"]}
     current = _module_totals({name: (sum(lines.values()), len(lines)) for name, lines in head.items()})
     previous = _module_totals(base_files)
     changed_sources = {path for path in paths if _source_module(path)}

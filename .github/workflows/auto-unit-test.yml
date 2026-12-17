@@ -328,6 +328,15 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+      - name: Download the tested base coverage report
+        if: github.event_name == 'pull_request' && needs.plan.outputs.mode != 'skip' && needs.plan.outputs.baseline_run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.plan.outputs.baseline_run }}
+          name: ut-shard-coverage
+          path: ${{ runner.temp }}/ut-baseline-report
+
       - name: Check patch coverage and affected modules
         id: coverage-gate
         if: github.event_name == 'pull_request' && needs.plan.outputs.mode != 'skip'
@@ -336,10 +345,17 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           base=$(git rev-parse HEAD^1)
-          totals="$RUNNER_TEMP/base-totals.json"
-          curl --fail --silent --show-error --retry 3 --retry-all-errors --max-time 30 \
-            "https://api.codecov.io/api/v2/github/$REPOSITORY/totals/?sha=$base&flag=unittests" -o "$totals"
-          python3 test/ut_coverage_gate.py test/coverage.xml "$totals" "$base" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Checking coverage against $base"
+          baseline="$RUNNER_TEMP/ut-baseline-report/coverage.xml"
+          if [[ ! -s "$baseline" ]]; then
+            # Older base runs uploaded to Codecov before the workflow saved XML artifacts.
+            baseline="$RUNNER_TEMP/base-totals.json"
+            owner="${REPOSITORY%/*}"
+            repo="${REPOSITORY#*/}"
+            curl --fail --silent --show-error --retry 3 --retry-all-errors --max-time 25 \
+              "https://api.codecov.io/api/v2/github/$owner/repos/$repo/totals/?sha=$base&flag=unittests" -o "$baseline"
+          fi
+          python3 test/ut_coverage_gate.py test/coverage.xml "$baseline" "$base" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
 
       - name: Set up cached Codecov CLI
