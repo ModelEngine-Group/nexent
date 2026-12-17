@@ -1,0 +1,97 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { Button, Spin } from "antd";
+import { ArrowLeft, ChevronLeft, ChevronRight, X } from "lucide-react";
+
+interface GraphPanelProps {
+  side: "stats" | "detail";
+  title: string;
+  open: boolean;
+  stacked: boolean;
+  loading: boolean;
+  onToggle: (open: boolean) => void;
+  back?: { label: string; onClick: () => void };
+  badge?: ReactNode;
+  children: ReactNode;
+}
+
+export default function GraphPanel({
+  side,
+  title,
+  open,
+  stacked,
+  loading,
+  onToggle,
+  back,
+  badge,
+  children,
+}: GraphPanelProps) {
+  const { t } = useTranslation();
+  const left = side === "stats";
+  const Chevron = left ? ChevronRight : ChevronLeft;
+  if (!open) {
+    const expand = t(
+      left
+        ? "aidpKnowledge.graphExpandStats"
+        : "aidpKnowledge.graphExpandDetail"
+    );
+    return (
+      <button
+        type="button"
+        aria-label={expand}
+        title={expand}
+        onClick={() => onToggle(true)}
+        className={`absolute z-20 flex flex-col items-center gap-1 border border-gray-200 bg-white px-1.5 py-3 text-xs text-gray-700 shadow-sm hover:bg-gray-50 ${left ? "left-0 rounded-r-lg border-l-0" : "right-0 rounded-l-lg border-r-0"} ${stacked ? "top-3" : "top-1/2 -translate-y-1/2"}`}
+      >
+        <Chevron size={14} aria-hidden />
+        <span className="[writing-mode:vertical-rl]">
+          {t(
+            left
+              ? "aidpKnowledge.graphPanelStats"
+              : "aidpKnowledge.graphPanelDetail"
+          )}
+        </span>
+      </button>
+    );
+  }
+  return (
+    <aside
+      aria-label={title}
+      className={`absolute z-20 flex max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-lg border border-gray-200 bg-white text-sm text-gray-900 shadow-lg ${left ? "left-3" : "right-3"} ${stacked ? "bottom-14 max-h-[min(240px,50%)] w-full" : "top-3 max-h-[calc(100%-4.5rem)]"} ${!stacked ? (left ? "w-[300px]" : "w-[330px]") : ""}`}
+    >
+      <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-gray-100 py-2 pl-4 pr-3">
+        {back && (
+          <Button
+            type="text"
+            size="small"
+            aria-label={back.label}
+            title={back.label}
+            icon={<ArrowLeft size={16} />}
+            onClick={back.onClick}
+          />
+        )}
+        <h3 className="min-w-0 truncate text-sm font-semibold">{title}</h3>
+        {badge}
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {loading && <Spin size="small" />}
+          <Button
+            type="text"
+            size="small"
+            aria-label={t(
+              left
+                ? "aidpKnowledge.graphCloseStats"
+                : "aidpKnowledge.graphCloseDetail"
+            )}
+            icon={<X size={15} />}
+            onClick={() => onToggle(false)}
+          />
+        </div>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere]">
+        {children}
+      </div>
+    </aside>
+  );
+}

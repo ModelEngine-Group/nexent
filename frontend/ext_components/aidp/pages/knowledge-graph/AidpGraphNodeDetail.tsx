@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { useState } from "react";
+import { ExpandableText, TechnicalInfo } from "./GraphDetailFields";
 import { useTranslation } from "react-i18next";
 import { useParams, useRouter } from "next/navigation";
 import { Alert, Button, Select, Tag, Tooltip } from "antd";
@@ -31,6 +31,7 @@ interface NodeDetailProps {
   score?: string;
   links: NodeLink[];
   onNavigate: (id: string) => void;
+  onRelation: (id: string) => void;
   sources: AidpGraphNode[];
   highlightedText?: string;
   onToggleNearby: () => void;
@@ -38,65 +39,8 @@ interface NodeDetailProps {
   detailError: boolean;
 }
 
-function ExpandableText({
-  text,
-  highlight,
-}: {
-  text: string;
-  highlight?: string;
-}) {
+function NodeTechnicalInfo({ node }: { node: AidpGraphNode }) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
-  const index = highlight ? text.indexOf(highlight) : -1;
-  const start = index > 80 ? index - 80 : 0;
-  const offset =
-    start > 0 && /[\uDC00-\uDFFF]/.test(text[start]) ? start - 1 : start;
-  const preview = Array.from(text.slice(offset, offset + 322))
-    .slice(0, 160)
-    .join("");
-  const clipped = preview.length < text.length;
-  const display =
-    clipped && !expanded
-      ? (offset ? "…" : "") +
-        preview +
-        (offset + preview.length < text.length ? "…" : "")
-      : text;
-  const match = highlight ? display.indexOf(highlight) : -1;
-  return (
-    <div className="whitespace-pre-wrap text-sm leading-6 [overflow-wrap:anywhere]">
-      {match >= 0 && highlight ? (
-        <>
-          {display.slice(0, match)}
-          <mark>{highlight}</mark>
-          {display.slice(match + highlight.length)}
-        </>
-      ) : (
-        display
-      )}
-      {clipped && (
-        <Button
-          type="link"
-          size="small"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
-        >
-          {t(
-            expanded
-              ? "aidpKnowledge.graphCollapseText"
-              : "aidpKnowledge.graphExpandText"
-          )}
-        </Button>
-      )}
-    </div>
-  );
-}
-
-const isPresent = (value: unknown) =>
-  value != null && value !== "" && (!Array.isArray(value) || value.length > 0);
-
-function TechnicalInfo({ node }: { node: AidpGraphNode }) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
   const p = node.properties;
   const labels: Record<string, string> = {
     doc_id: t("aidpKnowledge.graphNodeDocId"),
@@ -135,51 +79,14 @@ function TechnicalInfo({ node }: { node: AidpGraphNode }) {
     displayed.add("term_code");
     if (p.is_standard === true) displayed.add("is_standard");
   }
-  const valueText = (value: unknown): string => {
-    if (typeof value === "boolean")
-      return t(value ? "common.yes" : "common.no");
-    if (Array.isArray(value)) return value.map(valueText).join(", ");
-    return typeof value === "object" ? JSON.stringify(value) : String(value);
-  };
   return (
-    <details
-      className="border-t border-gray-100 pt-3"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary className="cursor-pointer text-sm font-medium text-gray-600">
-        {t("aidpKnowledge.graphTechnicalInfo")}
-      </summary>
-      {open && (
-        <dl className="mt-2 space-y-2 text-xs [overflow-wrap:anywhere]">
-          <div>
-            <dt className="flex items-center justify-between text-gray-500">
-              {t("aidpKnowledge.graphTechnicalNodeId")}
-              <CopyButton
-                size="sm"
-                content={node.id}
-                tooltipText={{
-                  copy: t("aidpKnowledge.graphCopyNodeId"),
-                  copied: t("copyButton.copied"),
-                }}
-              />
-            </dt>
-            <dd className="font-mono leading-5">{node.id}</dd>
-          </div>
-          {Object.entries(p)
-            .filter(([key, value]) => !displayed.has(key) && isPresent(value))
-            .map(([key, value]) => (
-              <div key={key}>
-                <dt className="mb-1 text-gray-500">
-                  {Object.hasOwn(labels, key) ? labels[key] : key}
-                </dt>
-                <dd>
-                  <ExpandableText text={valueText(value)} />
-                </dd>
-              </div>
-            ))}
-        </dl>
-      )}
-    </details>
+    <TechnicalInfo
+      kind="node"
+      id={node.id}
+      properties={p}
+      displayed={displayed}
+      labels={labels}
+    />
   );
 }
 
@@ -190,6 +97,7 @@ export default function AidpGraphNodeDetail({
   score,
   links,
   onNavigate,
+  onRelation,
   sources,
   highlightedText,
   onToggleNearby,
@@ -409,8 +317,13 @@ export default function AidpGraphNodeDetail({
           )}
         </div>
       </section>
-      <GraphNodeLinks nodeId={node.id} links={links} onNavigate={onNavigate} />
-      <TechnicalInfo node={node} />
+      <GraphNodeLinks
+        node={node}
+        links={links}
+        onNavigate={onNavigate}
+        onRelation={onRelation}
+      />
+      <NodeTechnicalInfo node={node} />
     </div>
   );
 }

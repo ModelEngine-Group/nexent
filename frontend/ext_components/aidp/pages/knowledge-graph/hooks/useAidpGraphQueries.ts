@@ -9,13 +9,13 @@ import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnow
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import type {
   AidpGraphEdge,
-  AidpGraphNode,
   AidpGraphTripleItem,
   AidpGraphTriplePage,
   AidpGraphAliasChange,
   AidpGraphTripleType,
 } from "@/ext_components/aidp/shared/types/graph";
 import log from "@/lib/logger";
+import { chunkText, isChunk, nodeSource } from "../utils/graphNodeDetail";
 
 // Keep repeated clicks and tab switches cheap while bounding the lifetime of
 // cached subgraphs. Explicit refresh and writes invalidate this KB immediately.
@@ -75,13 +75,16 @@ export const useAidpGraphStatistics = (
 
 /** Load only missing details for the visible panel. Repeated click events
  * (including those preceding a double-click) share the same query. */
-export const useGraphNodeDetail = (id: string, node: AidpGraphNode | null) => {
+export const useGraphNodeDetail = (
+  id: string,
+  nodeId: string | undefined,
+  fetchMissing: boolean
+) => {
   const scope = useAidpQueryScope();
-  const nodeId = node?.id;
   return useQuery({
     ...graphReadOptions,
     queryKey: [...scope.key, "graph", id, "node", nodeId],
-    enabled: scope.enabled && !!nodeId,
+    enabled: scope.enabled && !!nodeId && fetchMissing,
     queryFn: async () => {
       if (!nodeId) return null;
       const result = await aidpKnowledgeService.getGraphNodes(id, {
@@ -95,6 +98,7 @@ export const useGraphNodeDetail = (id: string, node: AidpGraphNode | null) => {
 
 export const useGraphEdgeDetail = (id: string, edge: AidpGraphEdge | null) => {
   const scope = useAidpQueryScope();
+  const client = useQueryClient();
   return useQuery({
     ...graphReadOptions,
     queryKey: [...scope.key, "graph", id, "edge", edge?.id],
@@ -107,7 +111,62 @@ export const useGraphEdgeDetail = (id: string, edge: AidpGraphEdge | null) => {
         tailNodeId: edge.target,
         relationFilter: { relation: edge.relation },
       });
-      return result.edges.find((item) => item.id === edge.id) ?? null;
+      const match = result.edges.find(
+        (item) =>
+          item.id === edge.id &&
+          item.source === edge.source &&
+          item.target === edge.target &&
+          item.relation === edge.relation
+      );
+      if (!match) return null;
+      const nodes = result.nodes.filter(
+        (node) => node.id === match.source || node.id === match.target
+      );
+      // Keep endpoint attributes returned by Edges for subsequent node clicks.
+      for (const node of nodes) {
+        const key = [...scope.key, "graph", id, "node", node.id];
+        if (Object.keys(node.properties).length && !client.getQueryData(key))
+          client.setQueryData(key, node);
+      }
+      return { edge: match, nodes };
+    },
+  });
+};
+
+// Mounted only for an explicitly opened source row. Opaque IDs cannot
+// be sent to the numeric document chunk endpoint.
+export const useGraphSource = (
+  id: string,
+  chunkId: string,
+  enabled: boolean
+) => {
+  const scope = useAidpQueryScope();
+  return useQuery({
+    ...graphReadOptions,
+    queryKey: [...scope.key, "graph", id, "source", chunkId],
+    enabled: enabled && scope.enabled && !!id && !!chunkId,
+    queryFn: async ({ signal }) => {
+      if (
+        /^(0|[1-9]\d*)$/.test(chunkId) &&
+        Number.isSafeInteger(Number(chunkId))
+      ) {
+        const chunk = await aidpKnowledgeService.getChunk(id, chunkId, signal);
+        if (String(chunk.chunk_id) !== chunkId) return null;
+        return { name: chunk.file_name, text: chunk.chunk_text };
+      }
+      const result = await aidpKnowledgeService.getGraphSubgraph(id, {
+        seed_node_ids: [],
+        chunk_id: chunkId,
+        hop: 1,
+        edge_limit_begin: 0,
+        edge_limit_count: 100,
+      });
+      const matches = result.nodes.filter(
+        (n) => isChunk(n) && nodeSource(n).chunk === chunkId
+      );
+      if (matches.length !== 1) return null;
+      const node = matches[0];
+      return { name: nodeSource(node).name, text: chunkText(node) };
     },
   });
 };

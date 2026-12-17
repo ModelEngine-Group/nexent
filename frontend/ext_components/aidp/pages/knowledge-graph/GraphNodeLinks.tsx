@@ -6,15 +6,22 @@ import { Button, Input, Tooltip } from "antd";
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  GitBranch,
   ChevronRight,
   Search,
 } from "lucide-react";
 
 import { useGraphRelationNames } from "./hooks/useGraphRelationNames";
-import { isChunk, nodeSource, type NodeLink } from "./utils/graphNodeDetail";
+import {
+  aliasRole,
+  isChunk,
+  nodeSource,
+  type NodeLink,
+} from "./utils/graphNodeDetail";
 
 interface NodeLinksProps {
-  nodeId: string;
+  node: NodeLink["node"];
+  onRelation: (edgeId: string) => void;
   links: NodeLink[];
   onNavigate: (id: string) => void;
 }
@@ -27,12 +34,14 @@ function linkName(node: NodeLink["node"]) {
 }
 
 export default function GraphNodeLinks({
-  nodeId,
+  node: current,
+  onRelation,
   links,
   onNavigate,
 }: NodeLinksProps) {
   const { t } = useTranslation();
   const relations = useGraphRelationNames();
+  const nodeId = current.id;
   const [filter, setFilter] = useState("");
   const [limit, setLimit] = useState(PREVIEW);
   const [pageSizes, setPageSizes] = useState<Record<string, number>>({});
@@ -48,12 +57,10 @@ export default function GraphNodeLinks({
               ? "aidpKnowledge.graphSubtypes"
               : "aidpKnowledge.graphSupertypes"
           );
-        case "alias_of":
-          return t(
-            incoming
-              ? "aidpKnowledge.graphAliasValue"
-              : "aidpKnowledge.graphAliasStandard"
-          );
+        case "alias_of": {
+          const role = aliasRole(node, current);
+          return role ? t(role) : relations.label(relation);
+        }
         case "node_2_event":
           return incoming
             ? t("aidpKnowledge.graphParticipants")
@@ -85,14 +92,14 @@ export default function GraphNodeLinks({
         continue;
       const key = JSON.stringify([relation, incoming, title]);
       if (!groups.has(key)) groups.set(key, { title, items: new Map() });
-      groups.get(key)?.items.set(node.id, link);
+      groups.get(key)?.items.set(link.edgeId, link);
     }
     return Array.from(groups, ([key, group]) => ({
       key,
       title: group.title,
       items: Array.from(group.items.values()),
     }));
-  }, [filter, links, nodeId, relations, t]);
+  }, [filter, links, nodeId, relations, t, current]);
 
   return (
     <section className="space-y-2 border-t border-gray-100 pt-3">
@@ -156,34 +163,67 @@ export default function GraphNodeLinks({
                       : "mt-2 flex items-center gap-1 text-xs text-gray-500"
                   }
                 >
-                  {relationLabel}
+                  {compact ? (
+                    <button
+                      type="button"
+                      aria-label={t("aidpKnowledge.graphOpenRelation", {
+                        relation: title,
+                        node: linkName(items[0].node),
+                      })}
+                      onClick={() => onRelation(items[0].edgeId)}
+                      className="flex w-full items-center rounded py-1.5 text-left text-[var(--color-brand)] hover:bg-[var(--color-hover)]"
+                    >
+                      {relationLabel}
+                    </button>
+                  ) : (
+                    relationLabel
+                  )}
                   {!compact && (
                     <span className="rounded bg-gray-50 px-1 tabular-nums">
                       {items.length}
                     </span>
                   )}
                 </div>
-                {items.slice(0, size).map(({ node }) => (
-                  <Tooltip
-                    key={node.id}
-                    title={node.name === node.id ? node.type : node.name}
-                    placement="left"
+                {items.slice(0, size).map(({ node, edgeId }) => (
+                  <div
+                    className="flex min-w-0 flex-1 items-center"
+                    key={edgeId}
                   >
-                    <button
-                      type="button"
-                      data-node-id={node.id}
-                      disabled={node.id === nodeId}
-                      onClick={() => onNavigate(node.id)}
-                      className="flex min-w-0 w-full items-center gap-1 rounded px-1 py-1.5 text-left text-sm text-gray-900 hover:text-[var(--color-brand)] hover:bg-[var(--color-hover)] disabled:text-gray-500"
+                    {!compact && (
+                      <Tooltip title={t("aidpKnowledge.graphEdgeDetailTitle")}>
+                        <Button
+                          type="text"
+                          size="small"
+                          aria-label={t("aidpKnowledge.graphOpenRelation", {
+                            relation: title,
+                            node: linkName(node),
+                          })}
+                          icon={<GitBranch size={14} />}
+                          onClick={() => onRelation(edgeId)}
+                        />
+                      </Tooltip>
+                    )}
+                    <Tooltip
+                      title={node.name === node.id ? node.type : node.name}
+                      placement="left"
                     >
-                      <span className="min-w-0 flex-1 truncate">
-                        {linkName(node) || t("aidpKnowledge.graphUnnamedNode")}
-                      </span>
-                      {node.id !== nodeId && (
-                        <ChevronRight size={14} aria-hidden />
-                      )}
-                    </button>
-                  </Tooltip>
+                      <button
+                        type="button"
+                        data-node-id={node.id}
+                        disabled={node.id === nodeId}
+                        onClick={() => onNavigate(node.id)}
+                        className="flex min-w-0 w-full items-center gap-1 rounded px-1 py-1.5 text-left text-sm text-gray-900 hover:text-[var(--color-brand)] hover:bg-[var(--color-hover)] disabled:text-gray-500"
+                      >
+                        <span className="min-w-0 flex-1 truncate">
+                          {linkName(node) ||
+                            t("aidpKnowledge.graphUnnamedNode")}
+                        </span>
+                        {node.id !== nodeId && (
+                          <ChevronRight size={14} aria-hidden />
+                        )}
+                      </button>
+                    </Tooltip>
+                  </div>
                 ))}
               </div>
               {items.length > size && (

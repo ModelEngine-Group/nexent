@@ -27,3 +27,18 @@ export interface GraphLegendItem {
   label: string;
   color: string;
 }
+
+// Use the existing canvas colors for the statistics legend as well.
+export function graphNodeColor(type: string): string {
+  switch (type) {
+    case "entity":
+      return "#6BB6F2";
+    case "event":
+      return "#F5C542";
+    case "text":
+    case "original_text":
+      return "#9B6DFF";
+    default:
+      return GRAPH_UNKNOWN_COLOR;
+  }
+}

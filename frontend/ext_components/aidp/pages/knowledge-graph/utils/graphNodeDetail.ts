@@ -6,6 +6,7 @@ import type {
 } from "@/ext_components/aidp/shared/types/graph";
 
 export interface NodeLink {
+  edgeId: string;
   node: AidpGraphNode;
   relation: string;
   incoming: boolean;
@@ -33,15 +34,20 @@ export function indexVisibleGraph(
     if (row) row.push(link);
     else links.set(id, [link]);
   };
-  for (const { source, target, relation } of edges) {
+  for (const { id: edgeId, source, target, relation } of edges) {
     const from = byId.get(source);
     const to = byId.get(target);
     if (!from || !to) continue;
-    add(source, { node: to, relation, incoming: false });
+    add(source, { edgeId, node: to, relation, incoming: false });
     if (source !== target)
-      add(target, { node: from, relation, incoming: true });
+      add(target, { edgeId, node: from, relation, incoming: true });
   }
-  return { byId, links, chunks };
+  return {
+    byId,
+    links,
+    chunks,
+    edgesById: new Map(edges.map((edge) => [edge.id, edge])),
+  };
 }
 
 export function nodeText(value: unknown): string {
@@ -102,4 +108,24 @@ export function loadedSources(
     if (matching.length === 1) sources.set(matching[0].id, matching[0]);
   }
   return Array.from(sources.values());
+}
+
+// alias_of may be returned in both directions. An arrow alone does not
+// identify a canonical term.
+export function aliasRole(node: AidpGraphNode, other: AidpGraphNode) {
+  const current = node.properties.is_standard === true;
+  const peer = other.properties.is_standard === true;
+  if (current === peer) return undefined;
+  return current
+    ? "aidpKnowledge.graphAliasStandard"
+    : "aidpKnowledge.graphAliasValue";
+}
+
+export function chunkText(node: AidpGraphNode) {
+  return (
+    nodeText(node.properties.text) ||
+    (node.name !== node.id && node.name !== nodeSource(node).name
+      ? node.name
+      : "")
+  );
 }

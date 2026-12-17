@@ -10,8 +10,9 @@ import React, {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useGraphRelationNames } from "./hooks/useGraphRelationNames";
-import { ArrowLeft } from "lucide-react";
+import GraphPanel from "./GraphPanel";
+import GraphStatistics from "./GraphStatistics";
+import AidpGraphEdgeDetail, { EdgeBadge } from "./AidpGraphEdgeDetail";
 import AidpGraphNodeDetail from "./AidpGraphNodeDetail";
 import {
   indexVisibleGraph,
@@ -31,13 +32,7 @@ import {
   Tag,
   Tooltip,
 } from "antd";
-import {
-  CloseOutlined,
-  LeftOutlined,
-  ReloadOutlined,
-  RightOutlined,
-  SearchOutlined,
-} from "@ant-design/icons";
+import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 
 import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
 import type {
@@ -56,7 +51,7 @@ import {
   useGraphInvalidation,
 } from "./hooks/useAidpGraphQueries";
 import { projectGraph, type GraphView } from "./utils/graphView";
-import { GRAPH_UNKNOWN_COLOR } from "./utils/graphColors";
+import { graphNodeColor } from "./utils/graphColors";
 import {
   GRAPH_MAX_NODES,
   collapsibleNodeIds,
@@ -74,7 +69,10 @@ interface AidpGraphCanvasTabProps {
   initialChunkId?: string | null;
 }
 
-const UNKNOWN = "-";
+interface GraphVisit {
+  item: AidpGraphSelection;
+  view: GraphView;
+}
 
 const NODE_DETAIL_REQUIRED_KEYS: Record<string, string[]> = {
   entity: ["chunk_ids"],
@@ -101,19 +99,6 @@ const needsNodeDetail = (node: AidpGraphNode): boolean => {
   return required.some((key) => node.properties[key] === undefined);
 };
 
-const displayValue = (value: unknown): string => {
-  if (value === undefined || value === null || value === "") return UNKNOWN;
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return UNKNOWN;
-  }
-};
-
 /**
  * "Graph canvas" tab: a full-bleed canvas with floating, collapsible panels.
  *
@@ -132,7 +117,6 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
   initialChunkId,
 }) => {
   const { t } = useTranslation();
-  const relations = useGraphRelationNames();
   const [hopOverride, setHopOverride] = useState<number | null>(null);
   const expansionHop = hopOverride ?? defaultHop;
   const canvas = useAidpGraphCanvas(
@@ -164,7 +148,7 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [selection, setSelection] = useState<AidpGraphSelection | null>(null);
-  const [history, setHistory] = useState<string[]>([]);
+  const [history, setHistory] = useState<GraphVisit[]>([]);
   const [searchKeyword, setSearchKeyword] = useState("");
   const [searchTopk, setSearchTopk] = useState(10);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -180,10 +164,10 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
   const [fitSignal, setFitSignal] = useState(0);
   const canvasInsets = useMemo(
     () => ({
-      left: statsOpen ? 330 : stacked ? 38 : 98,
+      left: stacked ? 38 : statsOpen ? 330 : 98,
       right: detailOpen && !stacked ? 360 : stacked ? 38 : 106,
       top: 16,
-      bottom: stacked && detailOpen ? 310 : 56,
+      bottom: stacked && (detailOpen || statsOpen) ? 310 : 56,
     }),
     [detailOpen, statsOpen, stacked]
   );
@@ -289,33 +273,22 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     [canvas.edges, canvas.nodes, nodeLevels]
   );
 
-  const nodeColors = useMemo(() => {
-    const colors: Record<string, string> = {};
-    for (const node of canvas.nodes) {
-      const type = node.type || "unknown";
-      colors[node.id] =
-        type === "entity"
-          ? "#6BB6F2"
-          : type === "event"
-            ? "#F5C542"
-            : type === "original_text" || type === "text"
-              ? "#9B6DFF"
-              : GRAPH_UNKNOWN_COLOR;
-    }
-    return colors;
-  }, [canvas.nodes]);
+  const nodeColors = useMemo(
+    () =>
+      Object.fromEntries(
+        canvas.nodes.map((node) => [node.id, graphNodeColor(node.type)])
+      ),
+    [canvas.nodes]
+  );
 
   const currentNode =
     selection?.kind === "node" ? visible.byId.get(selection.id) : null;
   const currentEdge =
-    selection?.kind === "edge"
-      ? canvas.edges.find((edge) => edge.id === selection.id)
-      : null;
+    selection?.kind === "edge" ? visible.edgesById.get(selection.id) : null;
   const nodeDetail = useGraphNodeDetail(
     knowledgeBaseId,
-    detailOpen && currentNode && needsNodeDetail(currentNode)
-      ? currentNode
-      : null
+    detailOpen ? currentNode?.id : undefined,
+    !!currentNode && needsNodeDetail(currentNode)
   );
   const edgeDetail = useGraphEdgeDetail(
     knowledgeBaseId,
@@ -323,7 +296,18 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
       ? currentEdge
       : null
   );
-  const selectedEdge = edgeDetail.data ?? currentEdge;
+  const selectedEdge = edgeDetail.data?.edge ?? currentEdge;
+  const endpoint = (id: string) => {
+    const local = loaded.byId.get(id);
+    const extra = edgeDetail.data?.nodes.find((node) => node.id === id);
+    if (!extra || !local) return local ?? extra;
+    return {
+      ...local,
+      ...extra,
+      name: extra.name === id ? local.name : extra.name,
+      properties: { ...local.properties, ...extra.properties },
+    };
+  };
   const searchMatch = currentNode
     ? searchResults?.find((node) => node.id === currentNode.id)
     : undefined;
@@ -332,8 +316,9 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     const node = nodeDetail.data || currentNode;
     return {
       ...node,
+      name: node.name === node.id ? currentNode.name : node.name,
       properties: {
-        ...currentNode?.properties,
+        ...currentNode.properties,
         ...searchMatch?.properties,
         ...nodeDetail.data?.properties,
       },
@@ -345,27 +330,41 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     [selectedNode, loaded]
   );
   const previousIndex = history.findLastIndex(
-    (id) => id !== currentNode?.id && loaded.byId.has(id)
+    ({ item }) =>
+      (item.id !== selection?.id || item.kind !== selection?.kind) &&
+      (item.kind === "node"
+        ? loaded.byId.has(item.id)
+        : loaded.edgesById.has(item.id))
   );
-  const navigateToNode = (id: string, back = false) => {
-    if (!currentNode || currentNode.id === id) return;
-    setHistory((previous) =>
-      back
-        ? previous.slice(0, previousIndex)
-        : [...previous.slice(-49), currentNode.id]
-    );
-    if (mode.kind === "near") changeView({ kind: "near", id });
-    else if (!visible.byId.has(id)) changeView({ kind: "all" });
-    setSelection({ kind: "node", id, reveal: true });
+  const previous = history[previousIndex];
+  const navigate = (next: AidpGraphSelection) => {
+    if (
+      !selection ||
+      (selection.kind === next.kind && selection.id === next.id)
+    )
+      return;
+    setHistory((visits) => [
+      ...visits.slice(-49),
+      { item: selection, view: mode },
+    ]);
+    if (next.kind === "node") {
+      if (mode.kind === "near") changeView({ kind: "near", id: next.id });
+      else if (!visible.byId.has(next.id)) changeView({ kind: "all" });
+    }
+    setSelection(next);
   };
-
-  const nodeName = useCallback(
-    (nodeId: string): string =>
-      visible.byId.get(nodeId)?.name ||
-      searchResults?.find((node) => node.id === nodeId)?.name ||
-      nodeId,
-    [visible.byId, searchResults]
-  );
+  const navigateToNode = (id: string) =>
+    navigate({ kind: "node", id, reveal: true });
+  const goBack = () => {
+    if (!previous) return;
+    setHistory(history.slice(0, previousIndex));
+    if (previous.view !== mode) changeView(previous.view);
+    setSelection({ ...previous.item, reveal: true });
+  };
+  const previousName =
+    previous?.item.kind === "node"
+      ? loaded.byId.get(previous.item.id)?.name
+      : undefined;
 
   const selectedSearchNodes = useMemo(
     () =>
@@ -503,44 +502,12 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     ? getAidpErrorMessage(searchError, t, t("aidpKnowledge.graphSearchFailed"))
     : undefined;
 
-  const fullNodeTypes = Object.entries(statsQuery.data?.node_statistics || {});
-  const fullEdgeTypes = Object.entries(statsQuery.data?.edge_statistics || {});
-
-  const renderPropertyEntries = (entries: [string, unknown][]) => {
-    if (entries.length === 0) {
-      return (
-        <p className="text-xs text-gray-500">
-          {t("aidpKnowledge.graphNoAttributes")}
-        </p>
-      );
-    }
-    return (
-      <dl className="grid grid-cols-1 gap-x-3 gap-y-2">
-        {entries.map(([key, value]) => (
-          <div key={key} className="min-w-0">
-            <dt className="break-all text-[11px] leading-5 text-gray-500">
-              {key === "is_terminology"
-                ? t("aidpKnowledge.graphEdgeIsTerminology")
-                : key === "text"
-                  ? t("aidpKnowledge.graphEdgeText")
-                  : key}
-            </dt>
-            <dd className="break-words text-xs leading-5 text-gray-900">
-              {typeof value === "boolean"
-                ? t(value ? "common.yes" : "common.no")
-                : displayValue(value)}
-            </dd>
-          </div>
-        ))}
-      </dl>
-    );
-  };
-
   const nodeTypeName = useCallback(
     (type: string) => {
       switch (type) {
         case "entity":
           return t("aidpKnowledge.graphNodeTypeEntity");
+        case "text":
         case "original_text":
           return t("aidpKnowledge.graphNodeTypeChunk");
         case "event":
@@ -840,268 +807,103 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
             </div>
           )}
 
-          {statsOpen ? (
-            <aside className="absolute left-3 top-3 z-20 flex max-h-[calc(100%-1.5rem)] w-[300px] max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-lg border border-gray-200 bg-white/95 shadow-xl backdrop-blur">
-              <div className="flex items-center justify-between border-b border-gray-100 px-3 py-2">
-                <h3 className="text-xs font-semibold text-gray-800">
-                  {t("aidpKnowledge.graphStatsTitle")}
-                </h3>
-                <Button
-                  type="text"
-                  size="small"
-                  aria-label={t("aidpKnowledge.graphCloseStats")}
-                  icon={<CloseOutlined />}
-                  onClick={() => setStatsOpen(false)}
-                />
-              </div>
-              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-                <section>
-                  <h4 className="mb-2 text-[11px] font-medium text-gray-600">
-                    {t("aidpKnowledge.graphBasicInfo")}
-                  </h4>
-                  <dl className="space-y-1 text-[11px]">
-                    {[
-                      [
-                        t("aidpKnowledge.graphKnowledgeScope"),
-                        knowledgeScope || UNKNOWN,
-                      ],
-                      [
-                        t("aidpKnowledge.graphTotalNodes"),
-                        statsQuery.data?.total_node_count ?? UNKNOWN,
-                      ],
-                      [
-                        t("aidpKnowledge.graphTotalEdges"),
-                        statsQuery.data?.total_edge_count ?? UNKNOWN,
-                      ],
-                      [
-                        t("aidpKnowledge.graphDocumentCount"),
-                        documentCount ?? UNKNOWN,
-                      ],
-                      [
-                        t("aidpKnowledge.graphChunkCount"),
-                        chunkCount ?? UNKNOWN,
-                      ],
-                    ].map(([label, value]) => (
-                      <div
-                        key={String(label)}
-                        className="flex items-center justify-between gap-2"
-                      >
-                        <dt className="text-gray-500">{label}</dt>
-                        <dd className="truncate text-gray-900">
-                          {String(value)}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                  {statsError && (
-                    <p className="mt-1 text-[10px] text-red-600">
-                      {statsError}
-                    </p>
-                  )}
-                </section>
+          <GraphPanel
+            side="stats"
+            open={statsOpen}
+            stacked={stacked}
+            loading={statsQuery.isFetching}
+            title={t("aidpKnowledge.graphStatsTitle")}
+            badge={
+              <Tooltip title={t("aidpKnowledge.graphFullStatisticsHint")}>
+                <Tag className="!m-0" color="blue">
+                  {t("aidpKnowledge.graphViewAll")}
+                </Tag>
+              </Tooltip>
+            }
+            onToggle={(open) => {
+              if (open && compact) setDetailOpen(false);
+              setStatsOpen(open);
+            }}
+          >
+            <GraphStatistics
+              data={statsQuery.data}
+              error={statsError}
+              onRetry={() => void statsQuery.refetch()}
+              documentCount={documentCount}
+              chunkCount={chunkCount}
+              knowledgeScope={knowledgeScope}
+              nodeTypeName={nodeTypeName}
+              loadedNodes={canvas.nodes.length}
+              loadedEdges={canvas.edges.length}
+            />
+          </GraphPanel>
 
-                <section>
-                  <h4 className="mb-2 text-[11px] font-medium text-gray-600">
-                    {t("aidpKnowledge.graphNodeTypes")}
-                  </h4>
-                  {fullNodeTypes.length === 0 ? (
-                    <p className="text-[11px] text-gray-400">{UNKNOWN}</p>
-                  ) : (
-                    <div className="flex flex-wrap gap-1">
-                      {fullNodeTypes.slice(0, 6).map(([type, count]) => (
-                        <span
-                          key={type}
-                          className="inline-flex items-center gap-1 rounded border border-gray-200 px-1.5 py-0.5 text-[11px] text-gray-700"
-                        >
-                          <i
-                            className="h-1.5 w-1.5 rounded-full"
-                            style={{
-                              backgroundColor:
-                                type === "entity"
-                                  ? "#6BB6F2"
-                                  : type === "event"
-                                    ? "#F5C542"
-                                    : "#9B6DFF",
-                            }}
-                          />
-                          {nodeTypeName(type)} {count}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </section>
-
-                <section>
-                  <h4 className="mb-1 text-[11px] font-medium text-gray-600">
-                    {t("aidpKnowledge.graphEdgeTypes")}
-                  </h4>
-                  {fullEdgeTypes.length === 0 ? (
-                    <p className="text-[11px] text-gray-400">{UNKNOWN}</p>
-                  ) : (
-                    <div className="flex flex-wrap gap-1">
-                      {fullEdgeTypes.slice(0, 6).map(([relation, count]) => (
-                        <Tooltip
-                          key={relation}
-                          title={relations.full(relation)}
-                        >
-                          <span className="inline-flex max-w-full gap-1 rounded border border-gray-200 px-1.5 py-0.5 text-[11px] text-gray-700">
-                            <span className="truncate">
-                              {relations.label(relation)}
-                            </span>{" "}
-                            {count}
-                          </span>
-                        </Tooltip>
-                      ))}
-                    </div>
-                  )}
-                </section>
+          <GraphPanel
+            key={selection ? selection.kind + ":" + selection.id : "empty"}
+            side="detail"
+            open={detailOpen}
+            stacked={stacked}
+            loading={nodeDetail.isFetching || edgeDetail.isFetching}
+            title={
+              selectedNode
+                ? t("aidpKnowledge.graphNodeDetailTitle")
+                : selectedEdge
+                  ? t("aidpKnowledge.graphEdgeDetailTitle")
+                  : t("aidpKnowledge.graphPanelDetail")
+            }
+            badge={selectedEdge ? <EdgeBadge edge={selectedEdge} /> : null}
+            back={
+              previous && (selectedNode || selectedEdge)
+                ? {
+                    label: t(
+                      previous.item.kind === "edge"
+                        ? "aidpKnowledge.graphBackToEdge"
+                        : "aidpKnowledge.graphBackToNode"
+                    ),
+                    onClick: goBack,
+                  }
+                : undefined
+            }
+            onToggle={setDetailOpen}
+          >
+            {selectedNode ? (
+              <AidpGraphNodeDetail
+                node={selectedNode}
+                typeName={nodeTypeName(selectedNode.type)}
+                knowledgeBaseId={knowledgeBaseId}
+                score={searchScore(searchMatch)}
+                links={visible.links.get(selectedNode.id) ?? []}
+                onNavigate={navigateToNode}
+                onRelation={(id) => navigate({ kind: "edge", id })}
+                sources={sources}
+                highlightedText={previousName}
+                nearby={mode.kind === "near"}
+                onToggleNearby={() =>
+                  changeView(
+                    mode.kind === "near"
+                      ? { kind: "all" }
+                      : { kind: "near", id: selectedNode.id }
+                  )
+                }
+                detailError={nodeDetail.isError}
+              />
+            ) : selectedEdge ? (
+              <AidpGraphEdgeDetail
+                edge={selectedEdge}
+                source={endpoint(selectedEdge.source)}
+                target={endpoint(selectedEdge.target)}
+                nodeTypeName={nodeTypeName}
+                chunks={loaded.chunks}
+                knowledgeBaseId={knowledgeBaseId}
+                onNavigate={navigateToNode}
+                detailError={edgeDetail.isError}
+              />
+            ) : (
+              <div className="flex h-32 items-center justify-center text-center text-xs text-gray-500">
+                {t("aidpKnowledge.graphDetailEmpty")}
               </div>
-            </aside>
-          ) : (
-            <button
-              type="button"
-              className="absolute left-0 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-1 rounded-r-lg border border-l-0 border-gray-200 bg-white px-1.5 py-3 text-xs text-gray-700 shadow-lg hover:bg-gray-50"
-              title={t("aidpKnowledge.graphExpandStats")}
-              aria-label={t("aidpKnowledge.graphExpandStats")}
-              onClick={() => {
-                if (compact) setDetailOpen(false);
-                setStatsOpen(true);
-              }}
-            >
-              <RightOutlined />
-              <span className="[writing-mode:vertical-rl]">
-                {t("aidpKnowledge.graphPanelStats")}
-              </span>
-            </button>
-          )}
-
-          {detailOpen ? (
-            <aside
-              className={`absolute right-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-lg border border-gray-200 bg-white shadow-lg ${stacked ? "bottom-14 max-h-[min(240px,50%)] w-full" : "top-3 max-h-[calc(100%-4.5rem)] w-[330px]"}`}
-            >
-              <div className="flex items-center justify-between gap-2 border-b border-gray-100 px-3 py-2">
-                {selectedNode && previousIndex >= 0 && (
-                  <Button
-                    type="text"
-                    size="small"
-                    aria-label={t("aidpKnowledge.graphBackToNode")}
-                    title={t("aidpKnowledge.graphBackToNode")}
-                    icon={<ArrowLeft size={16} />}
-                    onClick={() => navigateToNode(history[previousIndex], true)}
-                  />
-                )}
-                <h3 className="min-w-0 flex-1 text-sm font-semibold text-gray-800">
-                  {selectedNode
-                    ? t("aidpKnowledge.graphNodeDetailTitle")
-                    : selectedEdge
-                      ? t("aidpKnowledge.graphEdgeDetailTitle")
-                      : t("aidpKnowledge.graphPanelDetail")}
-                </h3>
-                {(nodeDetail.isFetching || edgeDetail.isFetching) && (
-                  <Spin size="small" />
-                )}
-                <Button
-                  type="text"
-                  size="small"
-                  aria-label={t("aidpKnowledge.graphCloseDetail")}
-                  icon={<CloseOutlined />}
-                  onClick={() => setDetailOpen(false)}
-                />
-              </div>
-              <div
-                key={selection?.id}
-                className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
-              >
-                {selectedNode ? (
-                  <AidpGraphNodeDetail
-                    node={selectedNode}
-                    typeName={nodeTypeName(selectedNode.type)}
-                    knowledgeBaseId={knowledgeBaseId}
-                    score={searchScore(searchMatch)}
-                    links={visible.links.get(selectedNode.id) ?? []}
-                    onNavigate={navigateToNode}
-                    sources={sources}
-                    highlightedText={
-                      previousIndex >= 0
-                        ? loaded.byId.get(history[previousIndex])?.name
-                        : undefined
-                    }
-                    nearby={mode.kind === "near"}
-                    onToggleNearby={() =>
-                      changeView(
-                        mode.kind === "near"
-                          ? { kind: "all" }
-                          : { kind: "near", id: selectedNode.id }
-                      )
-                    }
-                    detailError={nodeDetail.isError}
-                  />
-                ) : selectedEdge ? (
-                  <>
-                    <section>
-                      <h4 className="mb-2 text-[11px] font-medium text-gray-600">
-                        {t("aidpKnowledge.graphEdgeInfo")}
-                      </h4>
-                      <dl className="space-y-1">
-                        {[
-                          [t("aidpKnowledge.graphEdgeId"), selectedEdge.id],
-                          [
-                            t("aidpKnowledge.graphEdgeSource"),
-                            nodeName(selectedEdge.source),
-                          ],
-                          [
-                            t("aidpKnowledge.graphEdgeRelation"),
-                            relations.full(selectedEdge.relation),
-                          ],
-                          [
-                            t("aidpKnowledge.graphEdgeTarget"),
-                            nodeName(selectedEdge.target),
-                          ],
-                        ].map(([label, value]) => (
-                          <div
-                            key={String(label)}
-                            className="flex items-start justify-between gap-2"
-                          >
-                            <dt className="shrink-0 text-[11px] text-gray-500">
-                              {label}
-                            </dt>
-                            <dd className="break-all text-right text-xs text-gray-900">
-                              {String(value)}
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
-                    </section>
-                    <section className="border-t border-gray-100 pt-2">
-                      <h4 className="mb-1 text-[11px] font-medium text-gray-600">
-                        {t("aidpKnowledge.graphAttributes")}
-                      </h4>
-                      {renderPropertyEntries(
-                        Object.entries(selectedEdge.properties || {})
-                      )}
-                    </section>
-                  </>
-                ) : (
-                  <div className="flex h-32 items-center justify-center text-center text-xs text-gray-500">
-                    {t("aidpKnowledge.graphDetailEmpty")}
-                  </div>
-                )}
-              </div>
-            </aside>
-          ) : (
-            <button
-              type="button"
-              className="absolute right-0 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-1 rounded-l-lg border border-r-0 border-gray-200 bg-white px-1.5 py-3 text-xs text-gray-700 shadow-lg hover:bg-gray-50"
-              title={t("aidpKnowledge.graphExpandDetail")}
-              aria-label={t("aidpKnowledge.graphExpandDetail")}
-              onClick={() => setDetailOpen(true)}
-            >
-              <LeftOutlined />
-              <span className="[writing-mode:vertical-rl]">
-                {t("aidpKnowledge.graphPanelDetail")}
-              </span>
-            </button>
-          )}
+            )}
+          </GraphPanel>
 
           {graphError && (
             <div className="absolute bottom-20 left-1/2 z-40 w-[min(560px,calc(100%-2rem))] -translate-x-1/2">
