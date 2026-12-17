@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import json
+import runpy
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -153,6 +154,32 @@ def test_batch_preserves_no_tests_collected_failure(miniature_project):
     assert result["returncode"] == pytest.ExitCode.NO_TESTS_COLLECTED
     assert "No tests collected from: test/backend/test_empty.py" in result["stdout"]
     assert "1 passed" in result["stdout"]
+
+
+def test_module_results_accept_relative_coverage_paths(miniature_project):
+    project = miniature_project
+    test_dir = project / "test"
+    config = test_dir / ".coveragerc"
+    config.write_text("[run]\nrelative_files = true\nbranch = true\nsource = backend\n", encoding="utf-8")
+    measured = coverage.Coverage(data_file=str(test_dir / ".coverage"), config_file=str(config))
+    with measured.collect():
+        runpy.run_path(str(project / "backend" / "decision.py"))["choose"](True, False)
+    measured.save()
+    expected = "backend/decision.py"
+    assert expected in measured.get_data().measured_files()
+
+    output = project / "artifacts" / "ut-module-enabled"
+    files = ["test/backend/test_enabled.py"]
+    result = {"files": files, "stdout": "1 passed in 0.01s", "returncode": 0}
+    run_all_test._write_module_results(output, test_dir, project, [result])
+
+    data = coverage.CoverageData(basename=str(output / "coverage.data"))
+    data.read()
+    assert data.measured_files() == measured.get_data().measured_files()
+    assert data.arcs(expected) == measured.get_data().arcs(expected)
+    receipt = json.loads((output / "receipt.json").read_text(encoding="utf-8"))
+    assert receipt["files"] == files
+    assert receipt["counts"]["passed"] == 1
 
 
 def test_module_merge_preserves_branch_data_and_rejects_incomplete_results(miniature_project):

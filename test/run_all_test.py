@@ -484,7 +484,7 @@ def _write_module_results(output: Path, current_dir: Path, project_root: Path, r
     source.read()
     portable = coverage.CoverageData(basename=str(output / "coverage.data"))
     portable.erase()
-    portable.update(source, map_path=lambda name: Path(name).relative_to(project_root).as_posix())
+    portable.update(source, map_path=lambda name: (project_root / name).relative_to(project_root).as_posix())
     portable.write()
     counts = {key: 0 for key in ("total", "passed", "failed", "skipped")}
     files = []

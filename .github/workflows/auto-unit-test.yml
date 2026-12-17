@@ -47,8 +47,7 @@ on:
       - 'test/**'
       - 'test-e2e/cases/**/*.py'
       - 'test-e2e/infra/automation/**/*.py'
-      - '.github/workflows/auto-unit-test.yml'
-      - '.github/workflows/docker-build-push-*.yml'
+      - '.github/workflows/**'
   push:
     branches: [develop, 'release/**', 'hotfix/**']
     paths:
@@ -74,11 +73,35 @@ jobs:
     name: Plan UT modules
     runs-on: ubuntu-latest
     outputs:
+      run_ut: ${{ steps.scope.outputs.run_ut }}
       modules: ${{ steps.modules.outputs.modules }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The PR checkout is a merge commit. Its first parent is the tested base.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      - name: Decide whether to run unit tests
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          run_ut=true
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            # Keep this list aligned with the UT-sensitive PR trigger paths.
+            changed=$(git diff --no-renames --name-only HEAD^1 HEAD -- \
+              backend infrastructure sdk \
+              deploy/common deploy/tests deploy/offline deploy/docker deploy/k8s deploy/env deploy/images deploy/sql \
+              test ':(glob)test-e2e/cases/**/*.py' ':(glob)test-e2e/infra/automation/**/*.py' \
+              .github/workflows/auto-unit-test.yml ':(glob).github/workflows/docker-build-push-*.yml')
+            if [[ -z "$changed" ]]; then
+              run_ut=false
+            fi
+          fi
+          echo "run_ut=$run_ut" >> "$GITHUB_OUTPUT"
+
       - name: Verify test ownership and generate job matrix
         id: modules
+        if: steps.scope.outputs.run_ut == 'true'
         env:
           SINGLE_JOB: ${{ inputs.pytest_single_job }}
         run: |
@@ -92,6 +115,7 @@ jobs:
   test-modules:
     name: UT / ${{ matrix.module }}
     needs: plan
+    if: needs.plan.outputs.run_ut == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -240,20 +264,25 @@ jobs:
       CODECOV_CLI_VERSION: "11.3.2"
       SINGLE_JOB: ${{ inputs.pytest_single_job }}
     steps:
-      - name: Require the plan and every module to pass
+      - name: Verify the UT workflow result
         env:
           PLAN_RESULT: ${{ needs.plan.result }}
           MODULE_RESULT: ${{ needs.test-modules.result }}
+          RUN_UT: ${{ needs.plan.outputs.run_ut }}
         run: |
-          if [[ "$PLAN_RESULT" != success || "$MODULE_RESULT" != success ]]; then
-            echo "::error::UT plan finished with status $PLAN_RESULT and module jobs with status $MODULE_RESULT"
+          if [[ "$PLAN_RESULT" == success && "$RUN_UT" == false && "$MODULE_RESULT" == skipped ]]; then
+            echo "This pull request does not change UT-sensitive files."
+          elif [[ "$PLAN_RESULT" != success || "$RUN_UT" != true || "$MODULE_RESULT" != success ]]; then
+            echo "::error::UT plan finished with status $PLAN_RESULT (run_ut=$RUN_UT) and module jobs with status $MODULE_RESULT"
             exit 1
           fi
 
       - name: Checkout tested revision
+        if: needs.plan.outputs.run_ut == 'true'
         uses: actions/checkout@v4
 
       - name: Download module results
+        if: needs.plan.outputs.run_ut == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ inputs.pytest_single_job && 'ut-module-all' || '' }}
@@ -262,12 +291,13 @@ jobs:
           merge-multiple: false
 
       - name: Install uv
-        if: inputs.pytest_single_job != true
+        if: needs.plan.outputs.run_ut == 'true' && inputs.pytest_single_job != true
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
         with:
           version: "0.13.6"
 
       - name: Merge branch coverage and verify the full suite ran
+        if: needs.plan.outputs.run_ut == 'true'
         run: |
           if [[ "$SINGLE_JOB" == true ]]; then
             cp "$RUNNER_TEMP/ut-modules/coverage.xml" test/coverage.xml
@@ -279,6 +309,7 @@ jobs:
           test -s test/coverage.xml
 
       - name: Publish merged coverage report
+        if: needs.plan.outputs.run_ut == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ut-shard-coverage
@@ -287,6 +318,7 @@ jobs:
           overwrite: true
 
       - name: Set up cached Codecov CLI
+        if: needs.plan.outputs.run_ut == 'true'
         id: codecov-cli
         env:
           CODECOV_OS: ${{ inputs.codecov_os || (runner.arch == 'ARM64' && 'linux-arm64' || 'linux') }}
@@ -332,6 +364,7 @@ jobs:
           echo "binary=$binary" >> "$GITHUB_OUTPUT"
 
       - name: Upload coverage to Codecov
+        if: needs.plan.outputs.run_ut == 'true'
         # codecov/codecov-action@v7
         uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f
         with:
