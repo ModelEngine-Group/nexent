@@ -34,6 +34,8 @@ async def test_one_batch_for_concurrent_runs_and_wake_only_the_matching_generati
     try:
         await asyncio.wait_for(checking.wait(), 1)
         read.assert_awaited_once_with(tuple(runs))
+        with pytest.raises(RuntimeError, match="already watching"):
+            await asyncio.wait_for(monitor.wait(first), 1)
         monitor.notify(RunIdentity("other-tenant", first.user_id, first.conversation_id, first.run_id))
         await asyncio.sleep(0)
         assert not any(task.done() for task in waits)

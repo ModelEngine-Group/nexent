@@ -33,6 +33,16 @@ async def test_clients_are_scoped_and_eviction_never_closes_a_lease(monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_duplicate_lifespan_preserves_the_active_pool():
+    async with embedding_http.embedding_http_lifespan() as owner:
+        with pytest.raises(RuntimeError, match="already started"):
+            async with embedding_http.embedding_http_lifespan():
+                pytest.fail("A second lifespan must not replace the active pool")
+        assert embedding_http.current_embedding_pool() is owner
+    assert embedding_http.current_embedding_pool() is None
+
+
+@pytest.mark.asyncio
 async def test_lifespan_releases_clients_on_failure_and_allows_restart():
     with pytest.raises(RuntimeError, match="startup failed"):
         async with embedding_http.embedding_http_lifespan() as pool:
