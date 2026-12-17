@@ -1,9 +1,15 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Contracts for bundled official skill archives."""
 
+import ast
+import re
 import stat
 from pathlib import Path
 from zipfile import ZipFile
 
+import pytest
+import yaml
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 ANTHROPIC_SKILLS = {
@@ -26,6 +32,35 @@ WORKBENCH_OFFICIAL_SKILLS = {
     "canvas-design",
     "analyze-image",
 }
+
+
+@pytest.mark.parametrize(("package", "tool"), [
+    ("search-knowledge-base", "knowledge_base_search"),
+    ("search-datamate", "datamate_search"),
+    ("search-dify", "dify_search"),
+    ("search-idata", "idata_search"),
+])
+def test_knowledge_skill_uses_canonical_search_arguments(package, tool):
+    path = REPOSITORY_ROOT / "deploy/docker/assets/official-skills-zip" / f"{package}.zip"
+    with ZipFile(path) as archive:
+        schema = yaml.safe_load(archive.read(f"{package}/config/schema.yaml"))
+        defaults = yaml.safe_load(archive.read(f"{package}/config/config.yaml"))
+        assert schema["index_names"]["type"] == "array"
+        assert defaults["index_names"] == []
+        assert {"dataset_ids", "kds_list"}.isdisjoint(schema)
+        assert {"dataset_ids", "kds_list"}.isdisjoint(defaults)
+        for member in ("SKILL.md", "examples.md"):
+            guide = archive.read(f"{package}/{member}").decode()
+            calls = [
+                node for code in re.findall(r"<code>(.*?)</code>", guide, re.S)
+                for node in ast.walk(ast.parse(code.strip()))
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == tool
+            ]
+            assert calls, member
+            for call in calls:
+                supplied = {keyword.arg for keyword in call.keywords}
+                assert "query" in supplied
+                assert supplied <= {"query", "index_names"}
 
 
 def test_workbench_official_skill_packages_exist():

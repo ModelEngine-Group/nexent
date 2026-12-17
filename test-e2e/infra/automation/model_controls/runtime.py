@@ -9,7 +9,7 @@ import socket
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from functools import partial
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -30,6 +30,7 @@ from runtime.agentos import ephemeral
 from runtime.agentos.middleware import AgentOSMiddleware
 from infrastructure import mcp_execution
 from infrastructure.system_configuration import runtime as system_configuration
+from infrastructure.redis.agent_events import journal_follower
 from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
 from management.services.mcp import addressing as mcp_addressing
 from model_controls.api import install_fixture_gateway_session
@@ -37,7 +38,9 @@ from model_controls.database import database_fixture
 from model_controls.provider import Provider
 from runtime.thread_management import runtime_thread_manager
 from nexent.core.concurrency.helpers import shutdown_fallback_thread_manager
-from nexent.core.concurrency import ThreadManager
+from nexent.core.concurrency import (
+    ThreadManager, clear_default_thread_manager, get_default_thread_manager, set_default_thread_manager,
+)
 from tool_collection.mcp.local_mcp_service import local_mcp_service
 
 
@@ -229,14 +232,29 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
                 redis_client=lambda: grant_client, sessions=storage["sessions"],
             ))
             app.include_router(skill_app_creation.skill_creator_router, prefix="/api")
-            runtime = FastAPI(root_path="/api")
+
+            @asynccontextmanager
+            async def runtime_lifespan(_app):
+                # Match Runtime startup so signed runs have the run-finalization lane.
+                previous = get_default_thread_manager()
+                set_default_thread_manager(manager)
+                try:
+                    yield
+                finally:
+                    clear_default_thread_manager(manager)
+                    if previous is not None:
+                        set_default_thread_manager(previous)
+                    # Each fixture starts its own event loop. Close its Redis pool on that loop.
+                    await journal_follower.close()
+
+            runtime = FastAPI(root_path="/api", lifespan=runtime_lifespan)
             runtime.add_middleware(AgentOSMiddleware)
             runtime.include_router(ephemeral.create_ephemeral_run_router())
             if not creator_only:
                 runtime.include_router(prepared_run.create_prepared_run_router())
                 runtime.include_router(resume.create_run_lifecycle_router())
             monkeypatch.setattr(environment, "JWT_SECRET", "model-controls-fixture-agentos-key")
-            with serve_fixture(runtime) as runtime_url, TestClient(app) as http:
+            with serve_fixture(runtime, lifespan="on") as runtime_url, TestClient(app) as http:
                 monkeypatch.setattr(runtime_client, "_agentos_client", lambda: AgentOSClient(
                     runtime_url, lambda **kwargs: httpx.AsyncClient(trust_env=False, **kwargs),
                 ))

@@ -77,6 +77,7 @@ from infrastructure.rdb.conversation_record import (
 from infrastructure.rdb.conversation_staging import stage_turn as _stage_turn
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 from infrastructure.rdb.workbench_mounts import read_automation_workbench_mounts
+from infrastructure.workbench_credentials import conversation_mount_scope, open_workbench_config
 
 
 def _owned(session, conversation_id, user_id, tenant_id, *, lock=False):
@@ -192,7 +193,9 @@ def read_workbench_image_mounts(
             message.message_role == "assistant", message.delete_flag == "N",
         ))
         mounts = (
-            WorkbenchSessionConfig.model_validate(config).skill_mounts if config is not None
+            WorkbenchSessionConfig.model_validate(
+                open_workbench_config(config, conversation_mount_scope(user_id, lookup.conversation_id)),
+            ).skill_mounts if config is not None
             else read_automation_workbench_mounts(session, lookup, user_id, tenant_id)
         )
         return {mount.skill_id: mount.config_values for mount in mounts} if mounts is not None else None

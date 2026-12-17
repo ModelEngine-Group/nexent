@@ -1,0 +1,52 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: SKILL-OFFICIAL-SELECTION-D3-001
+  feature_id: F-072
+  requirement_ids: [OFFICIAL-SKILL-TOOL-BINDING-20261208]
+  business_rule_ids: [F-072-RULE-03, F-072-RULE-04, F-072-RULE-05]
+  title: Official Skill recommendation identity and mail execution
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Check Creator recommendations against installed bundles and run selected email operations.
+  preconditions:
+  - Disposable PostgreSQL and Redis and the supported Agent Cores are available.
+  test_data:
+    profile: mock
+    assets: Bundled ZIPs, generated tenant catalog, controlled model and mail transports.
+  steps:
+  - order: 1
+    action: Install all eleven official packages beside historical suffixed copies and inspect Creator candidates and binding facts.
+    expected: Exact pairs prefer the canonical Skill, unrelated Tools remain and aliases never inherit the canonical binding.
+  - order: 2
+    action: Evaluate receive, send and combined requests and change the mail operation selection.
+    expected: Only selected operations count as bound and only required operations are replaced.
+  - order: 3
+    action: Publish a mail Skill, change its draft, run published chat and mount it in Workbench with an independent selection.
+    expected: Both Cores invoke only permitted transports with the correct per-operation configuration.
+  expected_results:
+  - All canonical IDs replace their paired Tools without implicitly selecting the Skill.
+  - Operation-specific readiness follows the explicit selection.
+  - Published and mounted mail uses the correct isolated configuration.
+  forbidden_side_effects:
+  - No external message or mailbox access and no credential in the model transcript.
+  integration_boundary: [ZIP installation, PostgreSQL, Creator catalog and coverage, signed AgentOS preparation, both Cores and mail clients]
+  observations: [Candidate and bound IDs, selected operations, tool execution and transport calls]
+  cleanup: [Drop the owned schema and close the model and runtime workers. Restore mail transports after each test.]
+  acceptance:
+  - id: AC-CANONICAL
+    description: Creator preserves canonical identity and unrelated capabilities.
+    steps: [1]
+    expected_results: [1]
+  - id: AC-OPERATIONS
+    description: Receive and send are separate entitlements.
+    steps: [2]
+    expected_results: [2]
+  - id: AC-MAIL-RUNTIME
+    description: Published and Workbench runs observe the selected operation set.
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]

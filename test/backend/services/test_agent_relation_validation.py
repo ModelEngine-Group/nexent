@@ -6,14 +6,14 @@ import pytest
 
 from contracts.agent import AgentInfoRequest
 from contracts.authentication import AuthenticatedIdentity
-from contracts.errors.exceptions import AgentNotFoundError, AgentRelationConflict, AgentRelationValidationError, ForbiddenError
+from contracts.errors.exceptions import AgentDraftEditError, AgentNotFoundError, AgentRelationConflict, AgentRelationValidationError, ForbiddenError
 from management.services.agent import service
 
 
 @pytest.fixture
 def boundary(mocker):
     mocker.patch.object(service, 'is_system_agent', return_value=False)
-    mocker.patch.object(service, 'get_user_tenant_by_user_id', return_value={})
+    mocker.patch.object(service, 'require_agent_draft_edit', return_value={'agent_id': 1})
     lookup = mocker.patch.object(
         service, 'search_agent_info_by_agent_id', return_value={'agent_id': 1, 'created_by': 'user'}
     )
@@ -31,22 +31,23 @@ async def test_invalid_selection_stops_all_writes(boundary, payload):
         await service.update_agent_info_impl(AgentInfoRequest(agent_id=1, name='changed', **payload), AuthenticatedIdentity('user', 'tenant'))
     for write in writes:
         write.assert_not_called()
-    lookup.assert_called_once_with(1, 'tenant')
+    service.require_agent_draft_edit.assert_called_once_with(agent_id=1, tenant_id='tenant', user_id='user')
+    lookup.assert_not_called()
     children.assert_not_called()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('error_type', [AgentNotFoundError, RuntimeError])
 @pytest.mark.parametrize('payload', [{'related_agent_ids': [999]}, {'related_agents': [{'agent_id': 999, 'version_no': 3}]}])
-async def test_target_lookup_failure_stops_all_writes(boundary, mocker, error_type, payload):
+async def test_target_lookup_failure_stops_all_writes(boundary, error_type, payload):
     lookup, children, writes = boundary
-    lookup.side_effect = [lookup.return_value, error_type('not visible or unavailable')]
+    lookup.side_effect = error_type('not visible or unavailable')
     with pytest.raises(error_type):
         await service.update_agent_info_impl(AgentInfoRequest(agent_id=1, **payload), AuthenticatedIdentity('user', 'tenant'))
     for write in writes:
         write.assert_not_called()
     version_no = 3 if 'related_agents' in payload else 0
-    assert lookup.call_args_list == [mocker.call(1, 'tenant'), mocker.call(999, 'tenant', version_no=version_no)]
+    lookup.assert_called_once_with(999, 'tenant', version_no=version_no)
     children.assert_not_called()
 
 
@@ -145,8 +146,7 @@ async def test_invalid_conditional_update_does_not_authorize_or_write(conditiona
 
 @pytest.mark.asyncio
 async def test_conditional_update_requires_parent_edit_permission(boundary, conditional_update):
-    lookup, _, _ = boundary
-    lookup.return_value = {"agent_id": 1, "created_by": "other-user"}
+    service.require_agent_draft_edit.side_effect = AgentDraftEditError('agent_read_only')
     authorize, descendants, persist = conditional_update
     with pytest.raises(ForbiddenError, match="permission to edit"):
         await service.update_agent_info_impl(_conditional_request(), AuthenticatedIdentity("user", "tenant"))

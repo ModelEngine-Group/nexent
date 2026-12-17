@@ -1,0 +1,17 @@
+schema_version: '1.0'
+case_id: KB-SEARCH-SCOPE-D5-001
+implementations:
+  - framework: pytest
+    file: test.py
+    selector: KB-SEARCH-SCOPE-D5-001
+acceptance_bindings:
+  AC-01: [test_prepared_scope_rechecks_tenant_and_revoked_permission]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  Actor, catalog and adapter fixtures belong to this test only. The test uses
+  production Runtime authorization and records calls on an isolated provider
+  double. Pytest restores the fixture patches and creates no persistent resources.
