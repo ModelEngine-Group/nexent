@@ -35,6 +35,54 @@ journey("PW-CHAT-03", async (context) => {
         `SIMPLE-${token}`,
       );
   });
+  type Step = { id: string; title: string; status: string };
+  type Plan = { plan_id: string; steps: Step[] };
+  const persistedPlans = async () => {
+    const plans: Plan[] = [];
+    for (const message of await chat.persistedMessages()) {
+      if (message.role !== "assistant" || !Array.isArray(message.message))
+        continue;
+      for (const unit of message.message) {
+        if (unit.type !== "plan" && unit.type !== "plan_step_update") continue;
+        const payload =
+          typeof unit.content === "string"
+            ? JSON.parse(unit.content)
+            : unit.content;
+        if (unit.type === "plan") {
+          expect(Array.isArray(payload.steps)).toBe(true);
+          plans.push(structuredClone(payload));
+        } else {
+          const current = plans.at(-1);
+          expect(
+            current,
+            "progress must follow an actual plan snapshot",
+          ).toBeTruthy();
+          const step = current!.steps.find(
+            (item) => item.id === payload.step_id,
+          );
+          expect(step, "progress must target a known step").toBeTruthy();
+          step!.status = payload.status;
+        }
+      }
+    }
+    expect(plans.length).toBeGreaterThan(0);
+    return plans;
+  };
+  const visibleSteps = () =>
+    page
+      .getByRole("region", { name: "执行计划" })
+      .locator("li")
+      .evaluateAll((items) =>
+        items.map((item) => ({
+          title: item.querySelector("[title]")?.getAttribute("title"),
+          completed: Boolean(item.querySelector(".line-through")),
+        })),
+      );
+  const projectedSteps = (plan: Plan) =>
+    plan.steps.map((step) => ({
+      title: step.title,
+      completed: step.status === "completed",
+    }));
   await executeFixedScenario(context, {
     preconditions: [
       async () => {
@@ -142,13 +190,30 @@ journey("PW-CHAT-03", async (context) => {
         return "confirmed plan started and progress advanced without another confirmation card";
       },
       async () => {
+        const completedBeforeStop = (await visibleSteps())
+          .filter((step) => step.completed)
+          .map((step) => step.title);
         await chat.stopGeneration();
+        const stoppedPlan = (await persistedPlans()).at(-1)!;
+        expect(
+          stoppedPlan.steps.some((step) => step.status !== "completed"),
+        ).toBe(true);
+        for (const title of completedBeforeStop)
+          expect(
+            stoppedPlan.steps.some(
+              (step) => step.title === title && step.status === "completed",
+            ),
+          ).toBe(true);
         const title = await chat.currentThreadTitle();
         await page.reload({ waitUntil: "domcontentloaded" });
         await chat.openThread(title);
         const plan = page.getByRole("region", { name: "执行计划" });
         await expect(plan).toBeVisible({ timeout: 120000 });
         await expect(plan.locator("li")).toHaveCount(planItems);
+        await expect.poll(visibleSteps).toEqual(projectedSteps(stoppedPlan));
+        await page.screenshot({
+          path: join(contract.caseDir, "stopped-plan-restored.png"),
+        });
         return "Stop and refresh restored actual progress without completing unfinished work";
       },
       async () => {
@@ -182,7 +247,13 @@ journey("PW-CHAT-03", async (context) => {
         ).toBeVisible();
         expect(requests).toBe(before);
         await page.reload({ waitUntil: "domcontentloaded" });
+        await expect(
+          page.getByRole("status").filter({ hasText: "已取消本次计划操作" }),
+        ).toBeVisible();
         expect(requests).toBe(before);
+        await page.screenshot({
+          path: join(contract.caseDir, "cancelled-plan-restored.png"),
+        });
         return "cancel stayed local and refresh did not execute the proposal";
       },
       async () => {
@@ -206,6 +277,7 @@ journey("PW-CHAT-03", async (context) => {
         await expect(
           review().getByText("已完成", { exact: true }),
         ).toBeVisible();
+        const originalPlans = await persistedPlans();
         const before = requests;
         const request = runRequest();
         await card()
@@ -217,8 +289,17 @@ journey("PW-CHAT-03", async (context) => {
           (item: { questionId: string }) =>
             item.questionId.startsWith("plan_content_"),
         );
+        const candidate: Plan = JSON.parse(content.value);
+        const original = originalPlans
+          .filter((plan) => plan.steps.length === 2)
+          .at(-1)!;
+        expect(original).toBeTruthy();
+        const newStepIds = candidate.steps
+          .filter((step) => !original.steps.some((old) => old.id === step.id))
+          .map((step) => step.id);
+        expect(newStepIds.length).toBeGreaterThan(0);
         expect(
-          JSON.parse(content.value).steps.some(
+          candidate.steps.some(
             (step: { status?: string }) => step.status === "completed",
           ),
         ).toBe(true);
@@ -228,7 +309,22 @@ journey("PW-CHAT-03", async (context) => {
           card().getByRole("button", { name: "已提交", exact: true }),
         ).toBeDisabled();
         const finalPlan = page.getByRole("region", { name: "执行计划" });
+        const executed = (await persistedPlans()).at(-1)!;
+        for (const step of candidate.steps.filter(
+          (item) => item.status === "completed" || item.status === "skipped",
+        ))
+          expect(
+            executed.steps.find((item) => item.id === step.id)?.status,
+          ).toBe(step.status);
+        for (const id of newStepIds)
+          expect(executed.steps.find((item) => item.id === id)?.status).toBe(
+            "completed",
+          );
+        await expect.poll(visibleSteps).toEqual(projectedSteps(executed));
         await expect(finalPlan.locator("li .line-through")).not.toHaveCount(0);
+        await page.screenshot({
+          path: join(contract.caseDir, "major-plan-executed.png"),
+        });
         return "major update_plan revision reconfirmed through ordinary run, retaining completed work";
       },
     ],

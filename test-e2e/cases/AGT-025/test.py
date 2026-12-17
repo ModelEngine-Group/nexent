@@ -258,7 +258,7 @@ async def test_optional_planning_request_types(tenant_a_admin):
         ('Summarize: The team checked the inputs, reviewed the output and archived the report.', False),
         ('Calculate 17 times 23. Return the result.', False),
         ('Rewrite this sentence formally: please send the notes today.', False),
-        ('Write a short example project plan document for a fictional book club. Only produce the document; do not implement it.', False),
+        ('Write a short example project plan document in inline Markdown for a fictional book club. Only produce the document in chat; do not implement it.', False),
         ('Coordinate an actual staged software release across API, UI and migration work. '
          'The acceptance goals are compatibility, rollback verification and an evidence-backed release report. '
          'Track the dependent deliverables visibly and obtain my decision before starting implementation.', True),
