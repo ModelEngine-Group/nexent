@@ -49,8 +49,7 @@ export interface AidpGraphSubgraph {
 /**
  * Whole-graph statistics read from AIDP.
  *
- * `node_statistics` / `edge_statistics` are top-k maps, not exhaustive type
- * lists; the UI must label them accordingly.
+ * AIDP determines which types are returned. Totals cover the whole graph.
  */
 export interface AidpGraphStatistics {
   total_node_count: number;

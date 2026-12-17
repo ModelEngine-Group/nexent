@@ -310,6 +310,26 @@ def _isolated_imports(monkeypatch):
 class TestAidpGraphRoutes:
     """Graph routes proxy to the graph service with KB READ / EDIT checks."""
 
+    @pytest.mark.parametrize("body", [{}, {"edge_statistics_topk": 100}])
+    def test_statistics_only_forwards_explicit_limits(self, monkeypatch, body):
+        lookup = MagicMock(return_value={"total_node_count": 0, "total_edge_count": 0})
+        monkeypatch.setattr(aidp_mgmt_app, "get_graph_statistics_impl", lookup)
+        monkeypatch.setattr(aidp_mgmt_app.perms, "require_permission", MagicMock())
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/statistics", headers=_bearer(), json=body
+        )
+        assert response.status_code == HTTPStatus.OK
+        lookup.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", None, body.get("edge_statistics_topk"))
+
+    def test_statistics_rejects_invalid_explicit_limit(self, monkeypatch):
+        lookup = MagicMock()
+        monkeypatch.setattr(aidp_mgmt_app, "get_graph_statistics_impl", lookup)
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/statistics", headers=_bearer(), json={"edge_statistics_topk": 0}
+        )
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        lookup.assert_not_called()
+
     @pytest.mark.parametrize("limit_key", ["edge_limit", "edge_limit_count"])
     def test_subgraph_route_requires_read_and_delegates(self, monkeypatch, limit_key):
         from ext_components.aidp.apps import aidp_mgmt_app as module

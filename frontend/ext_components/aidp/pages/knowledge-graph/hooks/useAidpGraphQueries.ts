@@ -62,13 +62,13 @@ export const useGraphInvalidation = (id: string) => {
 export const useAidpGraphStatistics = (
   id: string,
   enabled: boolean,
-  topk = 20
+  edgeTopk?: number
 ) => {
   const scope = useAidpQueryScope();
   return useQuery({
     ...graphReadOptions,
-    queryKey: [...scope.key, "graph", id, "statistics", topk],
-    queryFn: () => aidpKnowledgeService.getGraphStatistics(id, 3, topk),
+    queryKey: [...scope.key, "graph", id, "statistics", edgeTopk],
+    queryFn: () => aidpKnowledgeService.getGraphStatistics(id, edgeTopk),
     enabled: scope.enabled && enabled && !!id,
   });
 };

@@ -468,10 +468,10 @@ class GraphNodesRequest(BaseModel):
 
 
 class GraphStatisticsRequest(BaseModel):
-    """Whole-graph statistics request; type details are top-k only."""
+    """Only explicit limits are forwarded to AIDP."""
 
-    node_statistics_topk: int = Field(3, ge=1, le=10)
-    edge_statistics_topk: int = Field(20, ge=1, le=100)
+    node_statistics_topk: int | None = Field(None, ge=1, le=10)
+    edge_statistics_topk: int | None = Field(None, ge=1, le=100)
 
 
 class GraphSearchNodesRequest(BaseModel):
@@ -937,7 +937,7 @@ async def get_graph_statistics(
     kds_id: Annotated[str, Path(description="Knowledge base ID")],
     body: GraphStatisticsRequest,
 ) -> JSONResponse:
-    """Read whole-graph counts; type/relation detail lists are top-k only."""
+    """Read whole-graph counts and the type distributions provided by AIDP."""
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="READ")
     server_url, api_key = _credentials()

@@ -373,20 +373,16 @@ class AidpKnowledgeService {
     );
   }
 
-  /**
-   * Read whole-graph counts. The type/relation maps are top-k only.
-   */
+  /** The canvas uses AIDP defaults. Triple filtering can request a wider relation list. */
   async getGraphStatistics(
     id: string,
-    nodeStatisticsTopk = 3,
-    edgeStatisticsTopk = 20
+    edgeStatisticsTopk?: number
   ): Promise<AidpGraphStatistics> {
     return this.postGraph<AidpGraphStatistics>(
       API_ENDPOINTS.aidpMgmt.kbGraphStatistics(id),
-      {
-        node_statistics_topk: nodeStatisticsTopk,
-        edge_statistics_topk: edgeStatisticsTopk,
-      }
+      edgeStatisticsTopk === undefined
+        ? {}
+        : { edge_statistics_topk: edgeStatisticsTopk }
     );
   }
 

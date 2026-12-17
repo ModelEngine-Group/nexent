@@ -634,28 +634,27 @@ def get_graph_statistics_impl(
     server_url: str,
     api_key: str,
     kds_id: str,
-    node_statistics_topk: int = 3,
-    edge_statistics_topk: int = 20,
+    node_statistics_topk: int | None = None,
+    edge_statistics_topk: int | None = None,
 ) -> Dict[str, Any]:
-    """Read whole-graph counts; type/relation details are top-k only."""
-    if node_statistics_topk < 1 or node_statistics_topk > 10:
-        raise AppException(
-            ErrorCode.COMMON_PARAMETER_INVALID,
-            "Graph node statistics topk must be between 1 and 10",
-        )
-    if edge_statistics_topk < 1 or edge_statistics_topk > 100:
-        raise AppException(
-            ErrorCode.COMMON_PARAMETER_INVALID,
-            "Graph edge statistics topk must be between 1 and 100",
-        )
-    data = _graph_request(server_url, api_key, "statistics", kds_id, {
-        "node_statistics_topk": node_statistics_topk, "edge_statistics_topk": edge_statistics_topk,
-    })
-    result = _normalize_statistics(data)
-    for key, limit in (("node_statistics", node_statistics_topk), ("edge_statistics", edge_statistics_topk)):
-        ranked = sorted(result[key].items(), key=lambda item: item[1], reverse=True)
-        result[key] = dict(ranked[:limit])
-    return result
+    """Let AIDP choose the distribution size unless a caller requests a limit."""
+    payload = {}
+    if node_statistics_topk is not None:
+        if not 1 <= node_statistics_topk <= 10:
+            raise AppException(
+                ErrorCode.COMMON_PARAMETER_INVALID,
+                "Graph node statistics topk must be between 1 and 10",
+            )
+        payload["node_statistics_topk"] = node_statistics_topk
+    if edge_statistics_topk is not None:
+        if not 1 <= edge_statistics_topk <= 100:
+            raise AppException(
+                ErrorCode.COMMON_PARAMETER_INVALID,
+                "Graph edge statistics topk must be between 1 and 100",
+            )
+        payload["edge_statistics_topk"] = edge_statistics_topk
+    data = _graph_request(server_url, api_key, "statistics", kds_id, payload)
+    return _normalize_statistics(data)
 
 
 def search_graph_nodes_impl(

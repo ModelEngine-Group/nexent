@@ -164,11 +164,7 @@ export default function GraphStatistics({
             format={format}
           />
           <Distribution
-            title={
-              Object.keys(data.edge_statistics).length >= 20
-                ? t("aidpKnowledge.graphEdgeTypesTop", { count: 20 })
-                : t("aidpKnowledge.graphEdgeTypes")
-            }
+            title={t("aidpKnowledge.graphEdgeTypes")}
             counts={data.edge_statistics}
             total={data.total_edge_count}
             label={relations.label}

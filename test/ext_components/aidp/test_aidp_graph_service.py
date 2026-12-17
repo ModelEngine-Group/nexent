@@ -218,7 +218,7 @@ class TestFixedGraphContract:
         client.post.return_value = httpx.Response(200, json={"nodes": []}, request=request)
         args = ("http://aidp", "key", "9")
         for service, kwargs, operation, payload in (
-            (graph_module.get_graph_statistics_impl, {}, "Statistics", {"node_statistics_topk": 3, "edge_statistics_topk": 20}),
+            (graph_module.get_graph_statistics_impl, {}, "Statistics", {}),
             (graph_module.get_graph_subgraph_impl, {"seed_node_ids": []}, "Subgraph", {"hop": 1, "edge_limit_begin": 0, "edge_limit_count": 100}),
             (graph_module.get_graph_subgraph_impl, {"seed_node_ids": ["entity:x"], "hop": 2},
              "Subgraph", {"seed_node_ids": ["entity:x"], "hop": 2, "edge_limit_begin": 0, "edge_limit_count": 100}),
@@ -302,14 +302,18 @@ class TestFixedGraphContract:
         assert [edge["target"] for edge in result["edges"]] == ["d"]
         assert {node["id"] for node in result["nodes"]} == {"a", "d"}
 
-    def test_statistics_preserve_totals(self, graph_module, monkeypatch):
-        captured = self._capture(graph_module, monkeypatch, {
-            "total_edge_count": 33, "edge_statistics": {"contains": 1, "uses": 4},
-        })
-        stats = graph_module.get_graph_statistics_impl("http://aidp", "key", "9", edge_statistics_topk=1)
-        assert captured["payload"] == {"node_statistics_topk": 3, "edge_statistics_topk": 1}
-        assert stats["edge_statistics"] == {"uses": 4}
-        assert stats["total_edge_count"] == 33
+    @pytest.mark.parametrize("limits", [{}, {"edge_statistics_topk": 100}, {"node_statistics_topk": 3}])
+    def test_statistics_preserve_all_returned_types_and_totals(self, graph_module, monkeypatch, limits):
+        response = {
+            "total_node_count": 50,
+            "total_edge_count": 200,
+            "node_statistics": {"entity": 30, "event": 10, "original_text": 8, "other": 2},
+            "edge_statistics": {f"relation_{index}": 1 for index in range(137)},
+        }
+        captured = self._capture(graph_module, monkeypatch, response)
+        stats = graph_module.get_graph_statistics_impl("http://aidp", "key", "9", **limits)
+        assert captured["payload"] == limits
+        assert stats == response
 
     def test_nodes_request_and_attrs_normalization(self, graph_module, monkeypatch):
         captured = self._capture(
