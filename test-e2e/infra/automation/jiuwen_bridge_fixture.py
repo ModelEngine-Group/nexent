@@ -4,20 +4,14 @@
 
 import asyncio
 import json
-import tomllib
 from contextlib import asynccontextmanager
 from importlib import import_module, metadata
 from pathlib import Path
 
 import pytest
+import tomllib
+from jiuwen_model_profile import profile_for as _profile_for
 from packaging.requirements import Requirement
-
-from nexent.core.model_service.profiles.composition import compose_provider_model_policy
-from nexent.core.model_service.profiles.contracts import VersionedReference
-from nexent.core.model_service.profiles.outlet_resolution import construct_resolved_model_profile
-from nexent.core.model_service.profiles.resolved_profile import ConnectionRules, ContextConfiguration, OutletConnection
-from nexent.core.model_service.profiles.resolver import load_profile_catalog
-from nexent.core.model_service.registry import model_service_references
 from shared.asset_registry import AssetDependencyError
 
 
@@ -47,40 +41,11 @@ def jiuwen_a2a_runtime():
         ) from exc
 
 
-def profile_for(url, protocol):
-    """Construct a real resolved profile using the upstream public catalog."""
-    registry = dict(model_service_references())
-    catalog = load_profile_catalog()
-    bindings = {key: registry[key][0].model_dump() for key in (
-        "protocol", "auth", "adapter", "code_converter", "native_converter",
-    )}
-    policy = compose_provider_model_policy(
-        catalog, provider_key="alibaba-cn", request_model_id="qwen3.5-plus", model_profile_key=None,
-        base_bindings=bindings, base_instruction=VersionedReference(ref="system_only_v1", version=1),
-        registered_references=registry, submitted_values={"enable_thinking": False},
-    )
-    profile = construct_resolved_model_profile(
-        policy, catalog, tenant_id="spike-tenant", display_name="spike-outlet", model_type="llm",
-        provider_id="alibaba", connection=OutletConnection(
-            base_url=url + "/v1", ssl_verify=True, timeout_seconds=5, concurrency_limit=None,
-            credential_ref={"kind": "model_record", "model_id": None},
-        ), connection_rules=ConnectionRules(
-            credential_kind="model_record", relative_path="/chat/completions", method="POST", headers={},
-        ), context_configuration=ContextConfiguration(
-            output_reserve_tokens=None, tokenizer_family=None, capacity_source="profile",
-            capability_profile_version=None,
-        ), registered_references=registry,
-    )
-    data = profile.model_dump()
-    data["outlet_id"] = 7
-    data["connection"]["credential_ref"]["model_id"] = 7
-    if protocol != "native":
-        data["capabilities"]["tools"]["status"] = "unsupported" if protocol == "text" else "unknown"
-    return type(profile).model_validate(data)
+profile_for = _profile_for
 
 
 @asynccontextmanager
-async def provider(scenario, protocol, *, scheduled_proposal=None):
+async def provider(scenario, protocol, *, scheduled_proposal=None, native_arguments=(), native_tool="add"):
     """Real local HTTP/SSE, single event loop, no external credentials or threads."""
     state = {"requests": [], "server_errors": [], "first_fragment_no_tool": None, "tool_calls": []}
 
@@ -115,13 +80,27 @@ async def provider(scenario, protocol, *, scheduled_proposal=None):
                 await writer.drain()
                 return
             call = {"id": "provider-call-1", "type": "function", "function": {
-                "name": "add", "arguments": '{"a":2,"b":3}' if scenario != "bad_args" else '{"a":',
+                "name": native_tool, "arguments": '{"a":2,"b":3}' if scenario != "bad_args" else '{"a":',
             }}
+            if native_arguments:
+                ordinal = len(state["requests"])
+                first = ordinal <= len(native_arguments)
+                if first:
+                    call["id"] = f"provider-call-{ordinal}"
+                    call["function"]["arguments"] = native_arguments[ordinal - 1]
             if scenario.startswith("turn_metrics_"):
                 content = "<final_answer>done</final_answer>" if scenario.endswith("smolagents") else "done"
                 calls = []
             elif scenario == "artifact":
-                content, calls = '<final_answer>\n<skill>\nExample <code>print(1)</code>\n</skill>\n<file path="scripts/example.py">\nprint(1)\n</file>\n<summary>\ndone\n</summary>\n</final_answer>', []
+                content = (
+                    '<final_answer>\n<skill_metadata>\n'
+                    '{"name":"bridge-fixture","description":"Controlled Skill","tags":["fixture"]}'
+                    '\n</skill_metadata>\n'
+                    '<skill>\nExample <code>print(1)</code>\n</skill>\n'
+                    '<file path="scripts/example.py">\nprint(1)\n</file>\n'
+                    '<summary>\ndone\n</summary>\n</final_answer>'
+                )
+                calls = []
             elif scenario == "cancel":
                 content, calls = "PARTIAL_BEFORE_CANCEL", []
             elif scenario == "plain":

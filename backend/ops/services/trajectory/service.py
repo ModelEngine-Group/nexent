@@ -24,6 +24,7 @@ from .archive import Archive
 from .cache import ByteCache
 from .coverage import conversation_coverage
 from .nodes import build_nodes
+from .pre_call import PRE_CALL
 from .primitives import Budget, QueryError, fingerprint
 from .versions import apply_builtin_versions
 
@@ -170,6 +171,7 @@ class TrajectoryService:
                 check=budget.check,
                 defer_previews=True,
                 archived_bodies="body_blocks" in run,
+                run_core_type=run.get("core_type"),
             )
         except TrajectoryReadBudgetExceeded as error:
             raise QueryError("query_budget_exceeded", 503, retry_after=2) from error
@@ -286,7 +288,12 @@ class TrajectoryService:
         budget = self.budget()
         with self.archive.opened(row, trajectory_id, budget, state) as (fd, meta, run):
             nodes, root, coverage = self._load_opened(actor, row, fd, meta, run, budget)
-            ordered = sorted(nodes, key=lambda n: (n["started_at"] or "", n["id"]))
+            ordered = sorted(nodes, key=lambda n: (
+                (n["started_at"] or "").removesuffix("Z"),
+                n["id"] != root,
+                n["name"] != PRE_CALL,
+                n["id"],
+            ))
             index = state.get("position", 0)
             if node_id:
                 index = next(

@@ -1,0 +1,16 @@
+schema_version: '1.0'
+case_id: SKILL-OFFICIAL-MEDIA-D3-001
+timeout_seconds: 300
+implementations:
+- framework: pytest
+  file: test_runtime.py
+  selector: test_
+acceptance_bindings:
+  AC-IMAGE-MODEL: [test_official_image_analysis_uses_pinned_vlm]
+  AC-TEXT-MODEL: [test_official_text_analysis_uses_pinned_llm]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The Skill ownership case uses disposable PostgreSQL and Redis and owns a bucket on a disposable loopback MinIO instance. Supply NEXENT_TEST_MEDIA_MINIO_URL, NEXENT_TEST_MEDIA_MINIO_USER and NEXENT_TEST_MEDIA_MINIO_PASSWORD in the test environment. The model and extraction servers and workers are owned by the case.

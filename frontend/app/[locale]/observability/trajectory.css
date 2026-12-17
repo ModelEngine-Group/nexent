@@ -294,6 +294,7 @@
 .trajectory-timeline {
   min-width: 0;
   overflow: auto;
+  overflow-anchor: none;
   border-right: 1px solid #f0f0f0;
   scrollbar-gutter: stable;
   padding-right: 12px;
@@ -818,6 +819,10 @@
 }
 .trajectory-model-content pre {
   white-space: pre-wrap;
+}
+.markdown-body.trajectory-model-content pre > code {
+  white-space: inherit;
+  overflow-wrap: anywhere;
 }
 .trajectory-model-content > :last-child {
   margin-bottom: 0;

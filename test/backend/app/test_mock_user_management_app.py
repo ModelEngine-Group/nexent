@@ -176,6 +176,12 @@ class TestRequestValidation:
         )
         assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
 
+    @pytest.mark.parametrize("fields", [{}, {"email": "test@example.com", "username": "tester"}])
+    def test_signin_rejects_missing_or_multiple_identifiers(self, fields):
+        response = client.post("/user/signin", json={"password": "fixture", **fields})
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        assert response.json() == {"detail": "Provide exactly one login identifier"}
+
 class TestIntegrationFlow:
     """Test complete user flow integration"""
 

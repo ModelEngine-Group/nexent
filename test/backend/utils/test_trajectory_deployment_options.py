@@ -7,6 +7,17 @@ from unittest.mock import Mock
 import pytest
 
 
+@pytest.mark.parametrize(("setting", "expected"), [(None, False), ("TrUe", True), ("false", False)])
+def test_full_trajectory_export_requires_explicit_environment_opt_in(monkeypatch, setting, expected):
+    monkeypatch.setattr("dotenv.load_dotenv", lambda **kwargs: False)
+    if setting is None:
+        monkeypatch.delenv("OTEL_EXPORT_TRAJECTORY_CONTENT", raising=False)
+    else:
+        monkeypatch.setenv("OTEL_EXPORT_TRAJECTORY_CONTENT", setting)
+    config = runpy.run_module("contracts.constants.environment", run_name="trajectory_deployment_test")
+    assert config["OTEL_EXPORT_TRAJECTORY_CONTENT"] is expected
+
+
 @pytest.mark.parametrize(
     ('variables', 'provider', 'enabled', 'local', 'reads'),
     [

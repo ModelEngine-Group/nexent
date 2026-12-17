@@ -6,7 +6,7 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../.."))
 
 import pytest
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -711,11 +711,28 @@ def test_remove_user_from_all_groups_success(monkeypatch, mock_session):
     # Verify the filter was called
     query.filter.assert_called_once()
     # Verify update was called with correct parameters
-    mock_update.assert_called_once_with({
-        "delete_flag": "Y",
-        "updated_by": "admin_user",
-        "update_time": "NOW()"
-    })
+    mock_update.assert_called_once()
+    update = mock_update.call_args.args[0]
+    assert update["delete_flag"] == "Y"
+    assert update["updated_by"] == "admin_user"
+    assert update["update_time"] is sqlalchemy_mock.func.now.return_value
+
+
+def test_remove_user_from_all_groups_joins_managed_deletion_transaction(monkeypatch, mock_session):
+    """Reuse the caller-owned session, including when no groups are updated."""
+    session, query = mock_session
+    query.filter.return_value.update.return_value = 0
+    session_factory = MagicMock(return_value=nullcontext(session))
+    monkeypatch.setattr("management.db.identity.group.get_db_session", session_factory)
+
+    assert remove_user_from_all_groups("user_without_groups", "admin", db_session=session) == 0
+
+    session_factory.assert_called_once_with(session)
+    values = query.filter.return_value.update.call_args.args[0]
+    assert values["delete_flag"] == "Y"
+    assert values["updated_by"] == "admin"
+    session.commit.assert_not_called()
+    session.rollback.assert_not_called()
 
 
 def test_remove_user_from_all_groups_database_error(monkeypatch, mock_session):

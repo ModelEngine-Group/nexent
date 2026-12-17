@@ -57,7 +57,7 @@ Managed mode is configured on the deployment side; there is no UI entry:
 
 - In managed mode, the knowledge retrieval tool `aidp_search` is injected automatically into managed agents; it **does not appear in the tool pool** and requires no manual connection setup
 - The retrieval scope is constrained twice: the agent's configured knowledge bases ∩ the current user's accessible knowledge bases; knowledge bases specified in the conversation scope are subject to the same permission check
-- Runtime parameters: the LLM only provides **query** (the search term) and an optional **kds_list** (temporarily scoped knowledge bases, up to 10)
+- Runtime parameters: the LLM only provides **query** (the search term) and an optional **index_names** (temporarily scoped knowledge bases, up to 10)
 
 ## 2. Standalone mode (ind_aidp)
 
@@ -74,7 +74,7 @@ Standalone mode connects directly to an independently deployed AIDP service with
 | **server_url** | AIDP service address (must be an http/https URL without embedded credentials) |
 | **api_key** | AIDP API key (shown as a password field) |
 | **tenant_id** | AIDP tenant ID, `aidp` by default |
-| **kds_list** | Select from the synced list of knowledge bases (up to 10) |
+| **index_names** | Select from the synced list of knowledge bases (up to 10) |
 
 4. To adjust retrieval behavior, expand the **Retrieval settings** section (see below); it shows "Default configuration" initially and "Customized" after changes, with a "Reset to default" button
 5. Select **Save Configuration**
@@ -106,4 +106,4 @@ The knowledge base selector paginates server-side (10 per page), supports search
 Both modes share the same runtime parameters:
 
 - **query**: the search query
-- **kds_list** (optional): knowledge base IDs for this call; defaults to the tool-configured knowledge bases, up to 10
+- **index_names** (optional): knowledge base IDs for this call; defaults to the tool-configured knowledge bases, up to 10

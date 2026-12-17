@@ -527,6 +527,28 @@ def test_update_knowledge_record_partial_update(monkeypatch, mock_session):
     session.commit.assert_called_once()
 
 
+@pytest.mark.parametrize("previous", ["READ_ONLY", "PRIVATE"])
+def test_update_knowledge_record_revokes_group_grants_only_when_made_private(monkeypatch, mock_session, previous):
+    session, query = mock_session
+    record = MockKnowledgeRecord(ingroup_permission=previous)
+    query.filter.return_value.first.return_value = record
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    monkeypatch.setattr("management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
+
+    assert update_knowledge_record({
+        "index_name": record.index_name, "ingroup_permission": "PRIVATE", "group_ids": "", "user_id": "editor",
+    })
+    assert record.ingroup_permission == "PRIVATE" and record.group_ids == ""
+    if previous == "READ_ONLY":
+        statement, params = session.execute.call_args.args
+        assert "scope = 'groups' AND delete_flag = 'N'" in str(statement)
+        assert params == {"tenant_id": record.tenant_id, "resource_id": record.index_name, "actor_id": "editor"}
+    else:
+        session.execute.assert_not_called()
+    session.commit.assert_called_once()
+
+
 def test_update_knowledge_record_not_found(monkeypatch, mock_session):
     """Test updating non-existent knowledge record"""
     session, query = mock_session

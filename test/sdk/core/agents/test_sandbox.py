@@ -618,7 +618,7 @@ class TestSandboxSkillScriptRunner:
             SimpleNamespace(container=None, _nexent_backend="local")
         )
 
-        with pytest.raises(RuntimeError, match="require a Docker sandbox"):
+        with pytest.raises(RuntimeError, match="configured sandbox executor is unavailable"):
             runner(
                 manager=MagicMock(),
                 skill_name="report",
@@ -836,7 +836,9 @@ class TestSandboxSkillScriptRunner:
             network_enabled=True,
         )
 
+        check = MagicMock()
         result = runner(
+            check_cancelled=check,
             manager=MagicMock(),
             skill_name="docx",
             script_path="outputs/build.js",
@@ -846,6 +848,7 @@ class TestSandboxSkillScriptRunner:
             source="workspace",
         )
 
+        assert check.call_count == 2
         assert result == "built\n"
         command = container.exec_run.call_args_list[-1].args[0]
         assert command[:4] == ["timeout", "--signal=KILL", "45", "node"]
@@ -1185,6 +1188,28 @@ class TestHostToolBridge:
         try:
             proxy_code = bridge.proxy_code({"host_add": object()})
             assert f"http://nexent-runtime:{bridge.port}/invoke" in proxy_code
+        finally:
+            bridge.close()
+
+    def test_host_tool_proxy_returns_public_rejection_without_traceback(self):
+        from nexent.core.agents.sandbox_callbacks import SandboxCallbackPublicError
+        from unittest.mock import Mock
+
+        log = Mock()
+        bridge = sandbox_module._ToolBridge(log)
+        try:
+            namespace = {}
+            tool = Mock(side_effect=SandboxCallbackPublicError(
+                "missing file", internal_message="private details", status_code=404,
+            ))
+            bridge.register({"upload": tool})
+            exec(bridge.proxy_code({"upload": tool}, bridge_host="127.0.0.1"), namespace)
+            with bridge.execution_context() as execution_id:
+                with pytest.raises(RuntimeError, match="missing file") as error:
+                    namespace["_nexent_make_host_tool"]("upload", execution_id)()
+            assert "private details" not in str(error.value)
+            assert error.value.__cause__.code == 404
+            log.exception.assert_not_called()
         finally:
             bridge.close()
 
@@ -1537,8 +1562,8 @@ class TestPoolManagerLogic:
     def _build_pool(self):
         return SandboxPoolManager.get_instance()
 
-    def test_acquire_session_creates_fresh_each_time_no_pooling(self):
-        """For SESSION scope, no executor is ever returned to the pool."""
+    def test_acquire_session_creates_fresh_each_time_no_pooling(self, monkeypatch):
+        """For SESSION scope, each Docker executor is released without pooling."""
         pm = self._build_pool()
         logger = sandbox_module.logging.getLogger("test_sandbox")
         cfg = SandboxConfig(
@@ -1546,9 +1571,19 @@ class TestPoolManagerLogic:
             scope=SandboxScope.SESSION,
             docker_image="img:latest",
         )
-        ex1 = pm.acquire(cfg, logger)
-        pm.release(ex1, logger)
-        assert pm._pools == {}  # never pooled
+        first = SimpleNamespace(cleanup=MagicMock())
+        second = SimpleNamespace(cleanup=MagicMock())
+        build_executor = MagicMock(side_effect=[first, second])
+        monkeypatch.setattr(pm, "_build_executor", build_executor)
+
+        for expected in (first, second):
+            executor = pm.acquire(cfg, logger)
+            assert executor is expected
+            pm.release(executor, logger)
+            expected.cleanup.assert_called_once()
+            assert pm._pools == {}
+
+        assert build_executor.call_count == 2
 
     def test_system_owner_does_not_install_host_tool_bridge(self, monkeypatch):
         pm = self._build_pool()
@@ -3900,12 +3935,16 @@ class TestBuildSessionDockerExecutor:
             SimpleNamespace(get=MagicMock(side_effect=RuntimeError("not ready"))),
         )
         monkeypatch.setattr(sandbox_module, "_is_containerized_runtime", lambda: False)
-        monkeypatch.setattr(
-            sandbox_module.time,
-            "monotonic",
-            MagicMock(side_effect=[0, 0, 11]),
-        )
-        monkeypatch.setattr(sandbox_module.time, "sleep", MagicMock())
+        # Keep the deadline local to the sandbox. Other threads also read the
+        # process-wide monotonic clock, so a fixed sequence of ticks is racy.
+        now = 0.0
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        clock = SimpleNamespace(monotonic=lambda: now, sleep=advance)
+        monkeypatch.setattr(sandbox_module, "time", clock)
 
         with pytest.raises(RuntimeError, match="did not become ready"):
             pm._build_session_docker_executor(
@@ -3917,6 +3956,8 @@ class TestBuildSessionDockerExecutor:
                 MagicMock(),
                 {},
             )
+        assert now >= 10
+        container.remove.assert_called_once_with(force=True)
 
     def test_owner_cleanup_runs_when_group_construction_fails(self, monkeypatch):
         pm = SandboxPoolManager.get_instance()
@@ -4590,7 +4631,11 @@ class TestReleaseImmedateWithSharedContainer:
 class TestBuildDockerExecutorNetworkModes:
     """Test Docker network mode configurations."""
 
-    def test_host_runtime_uses_concrete_bridge_gateway_for_host_tools(self, monkeypatch):
+    @pytest.mark.parametrize("host_tools_exist", [True, False])
+    @pytest.mark.parametrize("drive", ["", "C:"])
+    def test_session_callback_mapping_for_current_or_later_workers(self, monkeypatch, host_tools_exist, drive):
+        monkeypatch.setattr(sandbox_module, "Path", MagicMock())
+        sandbox_module.Path.return_value.resolve.return_value.drive = drive
         pool = SandboxPoolManager.get_instance()
         executor = SimpleNamespace(__call__=MagicMock(return_value="ok"))
         captured = {}
@@ -4622,13 +4667,15 @@ class TestBuildDockerExecutorNetworkModes:
         result = pool._build_docker_executor(
             SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SESSION),
             MagicMock(),
-            host_tools_exist=True,
+            host_tools_exist=host_tools_exist,
         )
 
         assert result is executor
-        assert captured["extra_hosts"] == {
-            "host.docker.internal": "172.18.0.1"
-        }
+        if drive:
+            assert "extra_hosts" not in captured
+            bridge_network.reload.assert_not_called()
+        else:
+            assert captured["extra_hosts"] == {"host.docker.internal": "172.18.0.1"}
 
     def test_containerized_runtime_omits_unneeded_host_gateway_mapping(self, monkeypatch):
         pool = SandboxPoolManager.get_instance()
@@ -5389,6 +5436,20 @@ class TestTargetedSandboxCoverage:
             pool._build_system_docker_executor(
                 SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM), MagicMock(), {}
             )
+
+    @pytest.mark.parametrize("cleanup_error", [None, RuntimeError("secondary cleanup failure")])
+    def test_bridge_setup_error_releases_session_kernel_and_preserves_cause(self, mocker, cleanup_error):
+        pool = SandboxPoolManager.get_instance()
+        config = SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SESSION)
+        executor = SimpleNamespace(cleanup=MagicMock(side_effect=cleanup_error))
+        mocker.patch.object(sandbox_module, "_is_containerized_runtime", return_value=True)
+        mocker.patch.object(pool, "_build_session_docker_executor", return_value=executor)
+        failure = RuntimeError("host bridge setup failed")
+        mocker.patch.object(sandbox_module, "_install_host_tool_bridge", side_effect=failure)
+        with pytest.raises(RuntimeError) as exc:
+            pool._build_docker_executor(config, MagicMock(), host_tools_exist=True)
+        assert exc.value is failure
+        executor.cleanup.assert_called_once_with()
 
     def test_docker_network_failure_and_host_bridge_installation(self, monkeypatch):
         pool = SandboxPoolManager.get_instance()

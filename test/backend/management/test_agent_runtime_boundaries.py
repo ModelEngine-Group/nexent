@@ -278,6 +278,22 @@ def test_ut_be_arb_002_runtime_modules_have_no_business_or_environment_reads():
                 assert node.attr not in {"getenv", "environ"}, path
 
 
+@pytest.mark.parametrize("required", [False, True])
+def test_factory_uses_deployment_remote_isolation_policy(monkeypatch, required):
+    factory = load_file("backend/runtime/adapters/nexent/factory.py", "arb_factory_isolation")
+    monkeypatch.setattr(factory.environment, "NEXENT_SANDBOX_REQUIRE_REMOTE_ISOLATION", required)
+
+    result = factory.build_run_info(
+        query="hello",
+        model_config_list=[],
+        agent_config={"name": "test", "description": "", "tools": [], "model_name": "test"},
+        require_remote_isolation=not required,
+    )
+
+    assert result.require_remote_isolation is required
+    assert "require_remote_isolation" not in result.model_dump()
+
+
 def test_ut_be_arb_003_registry_keeps_owner_and_cancels_local_resources():
     module = load_file("backend/runtime/executions.py", "arb_executions")
     registry = module.LocalExecutionRegistry()

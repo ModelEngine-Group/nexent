@@ -1,6 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Project a conversation without letting historical matches replace its latest state."""
 
+from contracts.trajectory import filter_values
+
+
 def sum_usage(items):
     usages = [item.get("usage") for item in items]
     if not any(usages):
@@ -70,7 +73,7 @@ def project(
                 for node in nodes
                 if node["kind"] == "model"
                 and node.get("ttft_ms") is not None
-                and (not filters.get("model") or node.get("model") == filters["model"])
+                and (not filters.get("model") or node.get("model") in filter_values(filters["model"]))
             )
     latest = (
         dict(executions[-1])
@@ -128,7 +131,7 @@ def project(
     if latest["availability"] not in {"available", "partial"}:
         latest["status"] = None
     state = latest["status"] or latest["availability"]
-    if filters.get("status") and filters["status"] != state:
+    if filters.get("status") and state not in filter_values(filters["status"]):
         return None, [], []
     # Missing archives only match predicates proven by their retained metadata.
     if not matched_count and not matches(latest, [], execution_filters):

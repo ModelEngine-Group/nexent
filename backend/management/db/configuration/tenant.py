@@ -95,14 +95,14 @@ def get_tenant_config_info(tenant_id: str, user_id: str, select_key: str):
         return record_info
 
 
-def tenant_exists(tenant_id: str) -> bool:
+def tenant_exists(tenant_id: str, *, db_session=None) -> bool:
     """Return whether a real tenant identity row (TENANT_ID config) exists.
 
     The identity row is written atomically with tenant creation and soft-deleted
     by the cascade delete, so it is the authoritative existence signal. A
     stale TENANT_NAME-only row does not make a tenant exist.
     """
-    with get_db_session() as session:
+    with (get_db_session() if db_session is None else get_db_session(db_session)) as session:
         result = (
             session.query(TenantConfig.tenant_id)
             .filter(
@@ -218,7 +218,7 @@ def create_tenant_with_default_group(
     tenant_name: str,
     created_by: Optional[str] = None,
 ) -> int:
-    """Create the tenant configuration and its default group atomically."""
+    """Create the tenant, default group and tag libraries atomically."""
     with get_db_session() as session:
         session.execute(
             text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
@@ -276,6 +276,10 @@ def create_tenant_with_default_group(
                     updated_by=created_by,
                 ),
             ]
+        )
+        session.execute(
+            text("SELECT nexent.provision_unified_tag_management(:tenant_id, :actor)"),
+            {"tenant_id": tenant_id, "actor": created_by or "system"},
         )
         return default_group_id
 
