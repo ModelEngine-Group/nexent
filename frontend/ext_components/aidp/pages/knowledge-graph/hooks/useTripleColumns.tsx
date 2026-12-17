@@ -4,7 +4,6 @@ import React from "react";
 import { useTranslation } from "react-i18next";
 import { Tag, Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { ArrowLeftOutlined, ArrowRightOutlined } from "@ant-design/icons";
 
 import type {
   AidpGraphMappingRecord,
@@ -45,8 +44,7 @@ function NameCell({
 export function useTripleColumns(
   terminologyRows: AidpGraphTerminologyRecord[],
   ordinaryRows: AidpGraphOrdinaryTripleRecord[],
-  mappingRows: AidpGraphMappingRecord[],
-  aliasEdges: boolean
+  mappingRows: AidpGraphMappingRecord[]
 ) {
   const { t } = useTranslation();
   const relations = useGraphRelationNames();
@@ -73,12 +71,7 @@ export function useTripleColumns(
     width: 240,
     render: (_: unknown, record: AidpGraphTerminologyRecord) => {
       const term = record[side];
-      const badge = record.standard_side
-        ? record.standard_side === side
-          ? standardLabel
-          : aliasLabel
-        : undefined;
-      return <NameCell name={term.term} code={term.term_code} badge={badge} />;
+      return <NameCell name={term.term} code={term.term_code} />;
     },
   });
   const terminology: ColumnsType<AidpGraphTerminologyRecord> = [
@@ -157,69 +150,22 @@ export function useTripleColumns(
     });
   }
 
-  // AliasMappings/Query supplies roles directly, but no directed graph edge.
-  const unknown = (row: AidpGraphMappingRecord) =>
-    aliasEdges && row.direction_known === false;
-  const roleCell = (row: AidpGraphMappingRecord) => ({
-    colSpan: unknown(row) ? 0 : 1,
-  });
   const mappings: ColumnsType<AidpGraphMappingRecord> = [
     {
       title: standardLabel,
       key: "standard",
-      width: 220,
-      onCell: (row) => ({ colSpan: unknown(row) ? 3 : 1 }),
-      render: (_, row) =>
-        unknown(row) ? (
-          <div className="flex items-center gap-2">
-            <Tag className="m-0">
-              {t("aidpKnowledge.graphUnknownDirection")}
-            </Tag>
-            <span className="truncate" title={row.source}>
-              {row.source || row.entity || DASH}
-            </span>
-            <ArrowRightOutlined />
-            <span className="truncate" title={row.target}>
-              {row.target || row.standard || DASH}
-            </span>
-          </div>
-        ) : (
-          <NameCell name={row.standard} code={row.standard_code} />
-        ),
+      width: 240,
+      render: (_, row) => (
+        <NameCell name={row.standard} code={row.standard_code} />
+      ),
+    },
+    {
+      title: aliasLabel,
+      key: "entity",
+      width: 200,
+      render: (_, row) => <NameCell name={row.entity} />,
     },
   ];
-  if (aliasEdges) {
-    mappings.push({
-      title: t("aidpKnowledge.graphMappingDirection"),
-      key: "direction",
-      width: 120,
-      align: "center",
-      onCell: roleCell,
-      render: (_, row) => {
-        if (!row.standard_side) return DASH;
-        const forward = row.standard_side === "source";
-        const label = forward
-          ? t("aidpKnowledge.graphStandardToAlias")
-          : t("aidpKnowledge.graphAliasToStandard");
-        return (
-          <Tooltip title={label}>
-            {forward ? (
-              <ArrowRightOutlined aria-label={label} />
-            ) : (
-              <ArrowLeftOutlined aria-label={label} />
-            )}
-          </Tooltip>
-        );
-      },
-    });
-  }
-  mappings.push({
-    title: aliasLabel,
-    key: "entity",
-    width: 200,
-    onCell: roleCell,
-    render: (_, row) => <NameCell name={row.entity} />,
-  });
   if (mappingRows.some((row) => row.score != null)) {
     mappings.push({
       title: t("aidpKnowledge.graphMappingScore"),
@@ -227,33 +173,6 @@ export function useTripleColumns(
       dataIndex: "score",
       width: 100,
       render: (score: number | null) => score ?? DASH,
-    });
-  }
-  if (mappingRows.some((row) => row.is_confirmed != null)) {
-    mappings.push({
-      title: t("aidpKnowledge.graphMappingConfirmed"),
-      key: "confirmed",
-      dataIndex: "is_confirmed",
-      width: 110,
-      render: (confirmed: boolean | null) =>
-        confirmed == null
-          ? DASH
-          : confirmed
-            ? t("aidpKnowledge.graphConfirmed")
-            : t("aidpKnowledge.graphUnconfirmed"),
-    });
-  }
-  if (mappingRows.some((row) => row.confirm_source || row.confrim_source)) {
-    mappings.push({
-      title: t("aidpKnowledge.graphMappingConfirmSource"),
-      key: "confirm_source",
-      width: 130,
-      render: (_, row) => {
-        const source = row.confirm_source || row.confrim_source;
-        if (source === "manual") return t("aidpKnowledge.graphManualSource");
-        if (source === "auto") return t("aidpKnowledge.graphAutoSource");
-        return source || DASH;
-      },
     });
   }
   return { terminology, ordinary, mappings, renderRelation };

@@ -337,22 +337,8 @@ class AidpKnowledgeService {
 
   async queryGraphTriples(
     id: string,
-    { lookup, ...request }: AidpGraphTriplePage
+    request: AidpGraphTriplePage
   ): Promise<AidpGraphTripleQueryResult> {
-    if (lookup && request.group === "mappings") {
-      const result = await this.queryGraphAliasMappings(id, {
-        ...lookup,
-        limit_offset: (request.page - 1) * request.page_size,
-        limit_count: request.page_size,
-      });
-      return {
-        terminology: [],
-        ordinary: [],
-        ...result,
-        has_more: result.mappings.length === request.page_size,
-        source: "mappings",
-      };
-    }
     return this.postGraph<AidpGraphTripleQueryResult>(
       API_ENDPOINTS.aidpMgmt.kbGraphTriplesQuery(id),
       request

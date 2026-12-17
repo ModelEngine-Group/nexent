@@ -32,27 +32,43 @@ class TestEdgeColumns:
         assert page["total_edge_count"] == 80
         return page[group]
 
-    def test_reverse_rows_preserve_direction_and_share_operation_roles(self):
-        term = endpoint("Standard", is_standard=True, term_code="T1")
-        alias = endpoint("Alias", is_standard=False)
-        first, last = self.read("mappings", [
-            row(term, "alias_of", alias, weight=0), row(alias, "alias_of", term, score=0, confirmed=False),
-        ])
-        assert (first["source"], first["target"]) == ("Standard", "Alias")
-        assert (last["source"], last["target"]) == ("Alias", "Standard")
-        for mapping in (first, last):
-            assert mapping["standard"] == "Standard" and mapping["standard_code"] == "T1"
-            assert mapping["entity"] == "Alias" and mapping["direction_known"]
-        assert first["score"] is None and first["is_confirmed"] is None
-        assert last["score"] == 0 and last["is_confirmed"] is False
+    def test_mapping_roles_follow_the_row_even_when_optional_flags_are_missing(self):
+        alias = endpoint("Alias")
+        term = endpoint("Standard", term_code="T1")
+        mapping, = self.read("mappings", [row(alias, "alias_of", term, weight=1, score=0, is_confirmed=False)])
+        assert (mapping["entity"], mapping["standard"]) == ("Alias", "Standard")
+        assert mapping["standard_code"] == "T1" and mapping["direction_known"]
+        assert mapping["score"] == 0 and mapping["is_confirmed"] is False
+        assert self.request.call_args.args[-1]["relation_filter"] == {"relation": "alias_of"}
 
-    @pytest.mark.parametrize("left,right", [(True, True), (False, False), (None, None), (None, True), (1, False)])
-    def test_ambiguous_roles(self, left, right):
+    @pytest.mark.parametrize("left,right", [(True, False), (True, True), (False, False)])
+    def test_conflicting_endpoint_flags_never_reverse_a_write(self, left, right):
         link = row(endpoint("A", is_standard=left), "alias_of", endpoint("B", is_standard=right))
-        mapping, = self.read("mappings", [link])
-        assert (mapping["source"], mapping["target"]) == ("A", "B")
-        assert not mapping["direction_known"]
-        assert mapping["entity"] is None and mapping["standard"] is None
+        self.request.return_value = {"edges": [link]}
+        with pytest.raises(AppException):
+            self.service.query_graph_triples_impl("url", "key", "9", group="mappings")
+
+    @pytest.mark.parametrize("filters", [{"entity_name": "B"}, {"standard_name": "A"}, {"is_confirmed": True}])
+    def test_mapping_filters_must_match_endpoints_and_state(self, filters):
+        self.request.return_value = {"edges": [row(endpoint("A"), "alias_of", endpoint("B"), is_confirmed=False)]}
+        with pytest.raises(AppException):
+            self.service.query_graph_triples_impl("url", "key", "9", group="mappings", **filters)
+        self.request.assert_called_once()
+
+    @pytest.mark.parametrize("filters", [
+        {"entity_name": "A"}, {"is_confirmed": False}, {"relation": "alias_of"},
+        {"relation": ["uses", " alias_of "]},
+    ])
+    def test_ordinary_filter_cannot_route_to_mapping_table(self, filters):
+        with pytest.raises(AppException):
+            self.service.query_graph_triples_impl("url", "key", "9", group="ordinary", **filters)
+        self.request.assert_not_called()
+
+    @pytest.mark.parametrize("total", [0, 40])
+    def test_empty_page_preserves_top_level_total(self, total):
+        self.request.return_value = {"edges": [], "total_count": total}
+        page = self.service.query_graph_triples_impl("url", "key", "9", page=5, page_size=10, group="mappings")
+        assert page["total_edge_count"] == total and not page["has_more"]
 
     def test_nullable_relation_and_sparse_properties(self):
         first, second = self.read("ordinary", [
@@ -72,11 +88,14 @@ class TestEdgeColumns:
         }
         assert record["chunk_ids"] == ["1", "2"]
 
-    def test_terminology_alias_readable_but_not_deletable(self):
-        link = row(endpoint("A", is_standard=False), "alias_of", endpoint("B", is_standard=True), is_terminology=True)
-        record, = self.read("terminology", [link])
-        assert record["source"]["term"] == "A" and record["target"]["term"] == "B"
-        assert not record["can_delete"]
+    def test_terminology_excludes_aliases_at_source_and_blocks_alias_delete(self):
+        self.request.return_value = {"edges": [row(endpoint("A"), "alias_of", endpoint("B"), is_terminology=True)]}
+        with pytest.raises(AppException):
+            self.service.query_graph_triples_impl("url", "key", "9", group="terminology")
+        assert self.request.call_args.args[-1]["relation_filter"] == {
+            "is_terminology": True, "relation": {"ne": "alias_of"},
+        }
+        record = {"source": {"term": "A"}, "relation": "alias_of", "target": {"term": "B"}}
         with pytest.raises(AppException):
             self.service.delete_graph_triples_impl("url", "key", "9", [record])
         self.request.assert_called_once()
@@ -90,17 +109,12 @@ class TestEdgeColumns:
         ])
         assert len(records) == 2 and not any(record["can_delete"] for record in records)
 
-    def test_same_nodes_do_not_leak_roles_to_other_rows(self):
-        alias = endpoint("Alias", is_standard=False)
-        standard = endpoint("Standard", is_standard=True)
-        missing = endpoint("Standard")
-        first, second = self.read("mappings", [
-            row(missing, "alias_of", alias, score="nan", confirmed="unknown"),
-            row(standard, "alias_of", alias, confirm_source="manual"),
-        ])
-        assert first["direction_known"] is False
-        assert first["score"] is None and first["is_confirmed"] is None
-        assert second["standard"] == "Standard" and second["is_confirmed"] is None
+    def test_fallback_mapping_is_read_only_and_weight_does_not_supply_score(self):
+        alias = endpoint("Alias")
+        alias["name"] = alias["id"]
+        mapping, = self.read("mappings", [row(alias, "alias_of", endpoint("Standard"), weight=1)])
+        assert not mapping["direction_known"] and mapping["entity"] is None
+        assert mapping["score"] is None and mapping["is_confirmed"] is None
 
     def test_maximum_relation_list(self):
         names = [f"r{i}" for i in range(50)]

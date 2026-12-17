@@ -429,7 +429,10 @@ class GraphTripleQueryRequest(BaseModel):
     relation: str | Annotated[List[str], Field(min_length=1, max_length=50)] | None = None
 
     page: int = Field(1, ge=1)
-    page_size: int = Field(20, ge=1, le=200)
+    page_size: int = Field(20, ge=1, le=1000)
+    entity_name: Optional[str] = None
+    standard_name: Optional[str] = None
+    is_confirmed: Optional[bool] = None
 
 
 class GraphAddTriplesRequest(BaseModel):
@@ -815,6 +818,7 @@ async def query_graph_triples(
         result = await run_blocking(
             "aidp-graph-triples-query", query_graph_triples_impl,
             server_url, api_key, kds_id, body.page, body.page_size, body.group, body.relation,
+            **body.model_dump(include={"entity_name", "standard_name", "is_confirmed"}, exclude_none=True),
             lane="control-io", owner="config",
         )
     except GraphValidationError as exc:

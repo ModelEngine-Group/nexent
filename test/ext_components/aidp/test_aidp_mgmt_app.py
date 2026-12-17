@@ -352,6 +352,21 @@ class TestAidpGraphRoutes:
         )
         assert required == ["READ"]
 
+    def test_triple_mapping_request_passes_exact_names_and_false(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_mgmt_app as module
+
+        query = MagicMock(return_value={"mappings": [], "total_edge_count": 0})
+        monkeypatch.setattr(module, "query_graph_triples_impl", query)
+        monkeypatch.setattr(module.perms, "require_permission", MagicMock())
+        filters = {"entity_name": "UPS", "standard_name": "Power", "is_confirmed": False}
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/9/graph/triples/query", headers=_bearer(),
+            json={"group": "mappings", "page": 2, "page_size": 10, **filters},
+        )
+        assert response.status_code == 200
+        query.assert_called_once_with(SERVER_URL, API_KEY, "9", 2, 10, "mappings", None, **filters)
+        assert module.perms.require_permission.call_args.kwargs["required"] == "READ"
+
     @pytest.mark.parametrize("filters", [{}, {"relation": ["uses", "runs"]}])
     def test_triple_page_preserves_provider_validation(self, monkeypatch, filters):
         from ext_components.aidp.apps import aidp_mgmt_app as module

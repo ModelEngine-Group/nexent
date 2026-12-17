@@ -338,7 +338,9 @@ def _normalize_graph_payload(payload: Any) -> Dict[str, Any]:
     }
     total_edge_count = None
     if isinstance(payload, dict):
-        total_edge_count = payload.get("total_edge_count")
+        total_edge_count = payload.get("total_count")
+        if total_edge_count is None:
+            total_edge_count = payload.get("total_edge_count")
     if total_edge_count is None and rows and isinstance(rows[0], dict):
         total_edge_count = rows[0].get("total_count")
     if total_edge_count is not None:
@@ -481,13 +483,21 @@ def _validate_page_window(limit_begin: int, limit_count: int) -> None:
 # ==================== Public operations ====================
 
 
-def _matches_edge_filters(edge: dict, filters: dict) -> bool:
-    """Reject ignored filters instead of silently showing unrelated rows."""
+def _matches_edge_filters(edge: dict, endpoints: tuple, filters: dict) -> bool:
+    """Check the provider window without dropping rows or changing the count."""
+    head, tail = endpoints
     for key, expected in filters.items():
-        actual = edge.get(key, edge["properties"].get(key))
+        if key in ("entity_name", "standard_name") and filters.get("relation") == "alias_of":
+            node = head if key == "entity_name" else tail
+            actual = node["name"] if node else None
+        else:
+            actual = edge.get(key, edge["properties"].get(key))
         if key == "is_terminology" and actual is None and expected is not None:
             actual = False
-        if actual not in (expected if isinstance(expected, list) else [expected]):
+        if isinstance(expected, dict):
+            if set(expected) != {"ne"} or actual == expected["ne"]:
+                return False
+        elif actual not in (expected if isinstance(expected, list) else [expected]):
             return False
     return True
 
@@ -530,13 +540,13 @@ def query_graph_edges_impl(
     if page_edge_count > edge_limit_count:
         raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "AIDP returned more edges than requested")
     result = _normalize_graph_payload(data)
-    # Paging follows the provider window, even when rows are deduplicated or hidden.
+    # Keep the provider window and reject ignored filters rather than repaginating locally.
     result["page_edge_count"] = page_edge_count
     if any(
         (head_node_id and edge["source"] != head_node_id)
         or (tail_node_id and edge["target"] != tail_node_id)
-        or not _matches_edge_filters(edge, filters)
-        for edge in result["edges"]
+        or not _matches_edge_filters(edge, endpoints, filters)
+        for edge, endpoints in zip(result["edges"], result["endpoints"])
     ):
         raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "AIDP returned edges outside the requested filters")
     if not contains_count:
@@ -760,11 +770,22 @@ _LEGACY_STRUCTURAL_RELATIONS = {
 }
 
 
-def _triple_filter(group: str | None, relation: str | List[str] | None) -> dict:
-    if group == "terminology":
-        return {"is_terminology": True}
+def _triple_filter(
+    group: str | None, relation: str | List[str] | None,
+    entity_name: str | None, standard_name: str | None, is_confirmed: bool | None,
+) -> dict:
     if group == "mappings":
-        return {"relation": "alias_of"}
+        filters: Dict[str, Any] = {"relation": "alias_of"}
+        for key, value in (("entity_name", entity_name), ("standard_name", standard_name)):
+            if value and value.strip():
+                filters[key] = value.strip()
+        if is_confirmed is not None:
+            filters["is_confirmed"] = is_confirmed
+        return filters
+    if any(value is not None for value in (entity_name, standard_name, is_confirmed)):
+        raise AppException(ErrorCode.COMMON_PARAMETER_INVALID, "Alias filters require the mappings group")
+    if group == "terminology":
+        return {"is_terminology": True, "relation": {"ne": "alias_of"}}
     if group is None:
         return {}
     if group == "ordinary" and relation is None:
@@ -773,11 +794,21 @@ def _triple_filter(group: str | None, relation: str | List[str] | None) -> dict:
     if group != "ordinary" or not 1 <= len(candidates) <= 50 or any(not name.strip() for name in candidates):
         raise AppException(ErrorCode.COMMON_PARAMETER_INVALID, "Provide 1 to 50 non-empty relation names")
     names = list(dict.fromkeys(name.strip() for name in candidates))
+    if "alias_of" in names:
+        raise AppException(ErrorCode.COMMON_PARAMETER_INVALID, "Use the mappings group for alias_of")
     return {"relation": names[0] if len(names) == 1 else names, "is_terminology": False}
 
 
-def _mapping_from_edge(head: dict, tail: dict, attrs: dict) -> dict:
-    side = _standard_side(head, tail) if _has_names(head, tail) else None
+def _mapping_from_edge(head: dict, tail: dict, attrs: dict, *, legacy: bool) -> dict:
+    # The alias_of equality filter reads the mapping table in alias-to-standard order.
+    if legacy:
+        side = _standard_side(head, tail)
+    else:
+        if head["properties"].get("is_standard") is True or tail["properties"].get("is_standard") is False:
+            raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "Unexpected AIDP alias mapping endpoint roles")
+        side = "target"
+    if not _has_names(head, tail):
+        side = None
     standard, alias = (head, tail) if side == "source" else (tail, head)
     # The raw direction is independent of the roles used by AliasMappings writes.
     return {
@@ -799,12 +830,17 @@ def query_graph_triples_impl(
     page_size: int = 20,
     group: str | None = None,
     relation: str | List[str] | None = None,
+    *,
+    entity_name: str | None = None,
+    standard_name: str | None = None,
+    is_confirmed: bool | None = None,
 ) -> Dict[str, Any]:
     """Project one provider page. Only old clients without a group get mixed records."""
     offset = (page - 1) * page_size
     graph = query_graph_edges_impl(
         server_url, api_key, kds_id, edge_limit_begin=offset, edge_limit_count=page_size,
-        relation_filter=_triple_filter(group, relation), contains_count=True,
+        relation_filter=_triple_filter(group, relation, entity_name, standard_name, is_confirmed),
+        contains_count=True,
     )
     nodes = {node["id"]: node for node in graph["nodes"]}
     groups: Dict[str, list] = {"terminology": [], "ordinary": [], "mappings": []}
@@ -814,13 +850,14 @@ def query_graph_triples_impl(
         attrs, name = edge["properties"], edge["relation"]
         common = {"edge_id": edge["id"], "relation": name, "status": _optional_text(attrs.get("status"))}
         if group == "mappings" or (group is None and name == "alias_of"):
-            groups["mappings"].append({**common, **_mapping_from_edge(head, tail, attrs)})
+            mapping = _mapping_from_edge(head, tail, attrs, legacy=group is None)
+            groups["mappings"].append({**common, **mapping})
         elif group == "terminology" or (group is None and attrs.get("is_terminology") is True):
             named = _has_names(head, tail)
             groups["terminology"].append({
                 **common, "source": _term_reference(head), "target": _term_reference(tail),
                 "group_id": _optional_text(attrs.get("group_id")), "is_terminoligy": True,
-                "standard_side": _standard_side(head, tail) if name == "alias_of" and named else None,
+                "standard_side": None,
                 "can_delete": bool(name) and name != "alias_of" and named,
             })
         elif group == "ordinary" or name not in _LEGACY_STRUCTURAL_RELATIONS:

@@ -412,7 +412,7 @@ class TestTripleQueryAdapter:
         data = graph_module.query_graph_triples_impl("url", "key", "9", 2, 10, "terminology")
         request.assert_called_once_with("url", "key", "edges_query", "9", {
             "edge_limit_begin": 10, "edge_limit_count": 10, "contains_count": True,
-            "relation_filter": {"is_terminology": True},
+            "relation_filter": {"is_terminology": True, "relation": {"ne": "alias_of"}},
         })
         assert data["total_edge_count"] == 23 and data["has_more"]
         assert data["terminology"][0]["source"] == {"term": "A", "term_code": "a1"}
@@ -454,20 +454,21 @@ class TestTripleQueryAdapter:
             with pytest.raises(AppException):
                 graph_module.query_graph_triples_impl("url", "key", "9", group="ordinary", relation=relation)
 
-    def test_alias_pair_keeps_edge_total_and_unknown_confirmation(self, graph_module, monkeypatch):
-        link = self.row("alias_of", confirm_source="auto", weight=0.9)
-        link["tail"]["attrs"] = {"is_standard": False}
-        reverse = dict(link, head=link["tail"], tail=link["head"])
-        captured = self._capture_query(graph_module, monkeypatch, {"edges": [link, reverse]})
-        data = graph_module.query_graph_triples_impl("url", "key", "9", group="mappings")
-        assert captured["payload"]["relation_filter"] == {"relation": "alias_of"}
-        assert len(data["mappings"]) == 2 and data["total_edge_count"] == 23
-        row = data["mappings"][0]
-        assert row["entity"] == "B" and row["standard"] == "A" and row["direction_known"]
-        assert row["score"] is None and row["is_confirmed"] is None
-        assert row["confirm_source"] == "auto"
-        link["head"]["attrs"] = {}
-        assert not graph_module.query_graph_triples_impl("url", "key", "9", group="mappings")["mappings"][0]["direction_known"]
+    def test_mapping_name_and_pending_filter(self, graph_module, monkeypatch):
+        link = self.row("alias_of", score=0.87, weight=1, is_confirmed=False)
+        link["head"]["attrs"] = {"is_standard": False}
+        link["tail"]["attrs"] = {"is_standard": True}
+        captured = self._capture_query(graph_module, monkeypatch, {"edges": [link], "total_count": 1})
+        data = graph_module.query_graph_triples_impl(
+            "url", "key", "9", group="mappings", entity_name=" A ", standard_name="B", is_confirmed=False,
+        )
+        assert captured["payload"]["relation_filter"] == {
+            "relation": "alias_of", "entity_name": "A", "standard_name": "B", "is_confirmed": False,
+        }
+        assert data["total_edge_count"] == 1 and not data["has_more"]
+        record, = data["mappings"]
+        assert (record["standard"], record["entity"]) == ("B", "A")
+        assert record["score"] == 0.87 and record["is_confirmed"] is False
 
     def test_legacy_read_separates_groups(self, graph_module, monkeypatch):
         self._capture_query(graph_module, monkeypatch, {"edges": [

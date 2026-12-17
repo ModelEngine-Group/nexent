@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""AIDP-TRIPLES-EDGES-D2-001: verify the ordinary triple consumer's HTTP contract."""
+"""AIDP-TRIPLES-EDGES-D2-001: verify the triple management HTTP contract."""
 
 import json
 
@@ -23,6 +23,13 @@ def test_ordinary_edges_protocol(monkeypatch):
                 "total_count": 5 if len(requests) == 1 else 1,
             }
         ]
+        if len(requests) == 3:
+            rows[0]["edge"] = {"id": "t", "relation": "custom", "attrs": {"is_terminology": True}}
+            return httpx.Response(200, json={"edges": rows, "total_count": 41000})
+        if len(requests) == 4:
+            rows[0].pop("total_count")
+            rows[0]["edge"] = {"id": "m", "relation": "alias_of", "attrs": {"score": 0, "is_confirmed": False}}
+            return httpx.Response(200, json={"edges": rows, "total_count": 1})
         if len(requests) == 1:
             rows.insert(0, {
                 **rows[0], "edge": {"id": "e1", "relation": "text_conclude", "attrs": {}},
@@ -55,3 +62,19 @@ def test_ordinary_edges_protocol(monkeypatch):
         })]
         assert filtered["ordinary"] == [fact]
         assert filtered["total_edge_count"] == 1 and filtered["has_more"] is False
+
+        terms = graph.query_graph_triples_impl(*args, group="terminology")
+        assert terms["total_edge_count"] == 41000 and terms["terminology"][0]["relation"] == "custom"
+        mappings = graph.query_graph_triples_impl(
+            *args, group="mappings", entity_name="A", standard_name="B", is_confirmed=False,
+        )
+        mapping, = mappings["mappings"]
+        assert (mapping["entity"], mapping["standard"], mapping["score"]) == ("A", "B", 0)
+        assert mapping["is_confirmed"] is False and mappings["total_edge_count"] == 1
+        window = {"edge_limit_begin": 0, "edge_limit_count": 20, "contains_count": True}
+        assert requests[2:] == [
+            ("POST", path, {**window, "relation_filter": {"is_terminology": True, "relation": {"ne": "alias_of"}}}),
+            ("POST", path, {**window, "relation_filter": {
+                "relation": "alias_of", "entity_name": "A", "standard_name": "B", "is_confirmed": False,
+            }}),
+        ]

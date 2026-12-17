@@ -63,7 +63,6 @@ export interface AidpGraphTripleMutationResult {
 interface DirectedEdge {
   edge_id?: string;
   relation: string | null;
-  standard_side?: "source" | "target" | null;
 }
 
 export interface AidpGraphTerminologyRecord extends DirectedEdge {
@@ -90,7 +89,7 @@ export interface AidpGraphMappingRecord extends DirectedEdge {
   source?: string;
   target?: string;
   standard_code?: string | null;
-  /** Paired edges without a unique standard endpoint are read-only. */
+  /** False for incomplete rows that cannot safely identify a write target. */
   direction_known?: boolean;
   entity: string | null;
   standard: string | null;
@@ -105,10 +104,11 @@ export interface AidpGraphTriplePage {
   page: number;
   page_size: number;
   relation?: string | string[];
-  lookup?: { term: string } | { entity: string };
+  standard_name?: string;
+  entity_name?: string;
 }
 
-/** One page of edges or directed alias records, never a full inventory. */
+/** One page of triples or alias mappings, never a full inventory. */
 export interface AidpGraphTripleQueryResult {
   terminology: AidpGraphTerminologyRecord[];
   ordinary: AidpGraphOrdinaryTripleRecord[];

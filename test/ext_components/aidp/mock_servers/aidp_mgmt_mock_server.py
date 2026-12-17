@@ -4500,12 +4500,12 @@ def _graph_edge_payload(edge: Dict[str, Any]) -> Dict[str, Any]:
         if key not in _GRAPH_EDGE_META_KEYS
     }
     attrs.setdefault("weight", 1.0)
-    attrs["is_terminology"] = edge.get("edge_kind") == "terminology"
     if edge.get("edge_kind") == "alias":
-        attrs.setdefault(
-            "confirm_source",
-            "manual" if edge.get("confirmed") else "auto",
-        )
+        confirmed = bool(attrs.pop("confirmed", False))
+        attrs.update(is_confirmed=confirmed, confirm_source="manual" if confirmed else None)
+        attrs.setdefault("score", 1.0 if confirmed else 0.85)
+    else:
+        attrs["is_terminology"] = edge.get("edge_kind") == "terminology"
     return {
         "id": edge.get("edge_id"),
         "relation": edge.get("relation"),
@@ -4516,7 +4516,6 @@ def _graph_edge_payload(edge: Dict[str, Any]) -> Dict[str, Any]:
 def _graph_edge_rows(
     graph: Dict[str, Any],
     edges: List[Dict[str, Any]],
-    total_count: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     nodes = _graph_nodes_by_id(graph)
     rows = []
@@ -4529,7 +4528,6 @@ def _graph_edge_rows(
             "head": _graph_node_payload(head),
             "edge": _graph_edge_payload(edge),
             "tail": _graph_node_payload(tail),
-            "total_count": total_count,
         })
     return rows
 
@@ -4592,24 +4590,50 @@ def graph_query_edges(
     if graph is None:
         return _graph_fail(40402, "knowledge graph is not enabled or initialised")
 
+    nodes = _graph_nodes_by_id(graph)
+    filters = body.relation_filter or {}
+    mapping_query = filters.get("relation") == "alias_of"
+
     def matches(edge):
         fields = {**_graph_edge_payload(edge)["attrs"], "relation": edge["relation"]}
-        return all(
-            fields.get(key) in (value if isinstance(value, list) else [value])
-            for key, value in (body.relation_filter or {}).items()
-        )
+        if mapping_query:
+            fields.update(
+                entity_name=nodes[edge["head_node_id"]]["name"],
+                standard_name=nodes[edge["tail_node_id"]]["name"],
+            )
+        for key, expected in filters.items():
+            if mapping_query and key not in {"relation", "entity_name", "standard_name", "is_confirmed", "confirm_source"}:
+                continue
+            actual = fields.get(key)
+            if isinstance(expected, dict):
+                if set(expected) != {"ne"} or actual == expected["ne"]:
+                    return False
+            elif actual not in (expected if isinstance(expected, list) else [expected]):
+                return False
+        return True
 
-    nodes = _graph_nodes_by_id(graph)
-    edges = [
-        edge for edge in graph.get("edges", [])
-        if (not body.head_node_id or _graph_public_id(nodes[edge["head_node_id"]]) == body.head_node_id)
-        and (not body.tail_node_id or _graph_public_id(nodes[edge["tail_node_id"]]) == body.tail_node_id)
-        and matches(edge)
-    ]
-    total = len(edges) if body.contains_count else None
+    edges = []
+    for edge in graph.get("edges", []):
+        if (edge.get("edge_kind") == "alias") != mapping_query:
+            continue
+        if mapping_query:
+            # Writes store standard first. Edges exposes one row from alias to standard.
+            alias, standard = edge["tail_node_id"], edge["head_node_id"]
+            edge = {**edge, "head_node_id": alias, "tail_node_id": standard,
+                    "edge_id": f"{_graph_public_id(nodes[alias])}__alias_of__{_graph_public_id(nodes[standard])}"}
+        if body.head_node_id and _graph_public_id(nodes[edge["head_node_id"]]) != body.head_node_id:
+            continue
+        if body.tail_node_id and _graph_public_id(nodes[edge["tail_node_id"]]) != body.tail_node_id:
+            continue
+        if matches(edge):
+            edges.append(edge)
+
     start = body.edge_limit_begin
     page = edges[start:start + body.edge_limit_count]
-    return JSONResponse(content={"edges": _graph_edge_rows(graph, page, total_count=total)})
+    result = {"edges": _graph_edge_rows(graph, page)}
+    if body.contains_count:
+        result["total_count"] = len(edges)
+    return JSONResponse(content=result)
 
 
 def _find_node_by_name(graph: Dict[str, Any], name: str) -> Optional[Dict[str, Any]]:
