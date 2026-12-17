@@ -22,6 +22,22 @@ from shared.final_answers import final_answer_text
 CASE_ID = 'AGT-025'
 
 
+
+@asynccontextmanager
+async def owned_planning_agent(identity, **options):
+    # Planning bookkeeping and fault recovery require more than five tool turns.
+    # Change only this Case's disposable Agent, never the shared model or factory.
+    async with _draft_agent(identity, **options) as (agent_id, payload):
+        async with client('config', token=identity.access_token) as api:
+            updated = await api.post('/agent/update', json={'agent_id': agent_id, 'max_steps': 20})
+            assert_status(updated, 200)
+            read_back = await api.post('/agent/search_info', json={'agent_id': agent_id, 'version_no': 0})
+            assert_status(read_back, 200)
+            saved = read_back.json().get('data') or read_back.json()
+            assert int(saved['agent_id']) == agent_id and saved['max_steps'] == 20
+        yield agent_id, {**payload, 'max_steps': 20}
+
+
 def fault_calls(marker):
     filename = os.environ.get('NEXENT_TEST_MCP_WIRE_LOG')
     if not filename:
@@ -133,7 +149,7 @@ async def owned_failure_tool(identity):
 @pytest.mark.asyncio
 async def test_agt_025(tenant_a_admin):
     async with owned_failure_tool(tenant_a_admin) as tool_id:
-        async with _draft_agent(tenant_a_admin, name_prefix='planning-failure', enabled_tool_ids=[tool_id]) as (agent_id, _):
+        async with owned_planning_agent(tenant_a_admin, name_prefix='planning-failure', enabled_tool_ids=[tool_id]) as (agent_id, _):
             for attempt in (1, 2):
                 marker = 'PLAN_FAILURE_' + uuid.uuid4().hex
                 assert not fault_calls(marker), 'Failure marker was already used'
@@ -243,7 +259,7 @@ async def test_optional_planning_request_types(tenant_a_admin):
          'The acceptance goals are compatibility, rollback verification and an evidence-backed release report. '
          'Track the dependent deliverables visibly and obtain my decision before starting implementation.', True),
     ]
-    async with _draft_agent(tenant_a_admin, name_prefix='optional-planning-quality') as (agent_id, _):
+    async with owned_planning_agent(tenant_a_admin, name_prefix='optional-planning-quality') as (agent_id, _):
         for index, (query, expected_plan) in enumerate(examples):
             async with client('runtime', token=tenant_a_admin.access_token, timeout=MODEL_TIMEOUT) as api:
                 async with api.stream('POST', '/agent/run', json={
@@ -304,7 +320,7 @@ async def test_structural_plan_revision_reconfirms_and_preserves_facts(tenant_a_
                dict(id='b',title='Dependency probe',description=f'Call always_fail once with code {marker} and report the error.')]
     revised = [*initial, dict(id='c',title='Revised report',description='Report the new compatibility constraint inline.')]
     async with owned_failure_tool(tenant_a_admin) as tool_id:
-        async with _draft_agent(tenant_a_admin, name_prefix='structural-plan', enabled_tool_ids=[tool_id]) as (agent_id, _):
+        async with owned_planning_agent(tenant_a_admin, name_prefix='structural-plan', enabled_tool_ids=[tool_id]) as (agent_id, _):
             query = (
                 'I approve only this INITIAL plan for execution: '+json.dumps({'title':'Initial','steps':initial})+
                 '. Register it without confirmation, complete only step a by analyzing this supplied input: release targets Linux. '

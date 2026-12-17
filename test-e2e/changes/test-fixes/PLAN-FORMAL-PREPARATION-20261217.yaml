@@ -3,10 +3,15 @@ change:
   change_id: PLAN-FORMAL-PREPARATION-20261217
   change_type: test-fix
   title: Scope Planning formal preparation to actual tenant dependencies
-  description: Remove unrelated full anchor reconciliation from AGT-025 and PW-CHAT-03;
+  description: 'Remove unrelated full anchor reconciliation from AGT-025 and PW-CHAT-03;
     explicitly start owned MCP services for the runtime failure proof and retain configured
     administrator/model, chat preparation and cleanup. Keep all existing behavioral
     and acceptance obligations. Execute both real runtimes through the official campaign.
+    Restore the D4 script to its existing 3-precondition/9-step/4-assertion contract:
+    independently verify managed Core and execute major replan as step 9 rather than
+    hiding it in final assertions. Set bounded aggregate budgets for multi-turn real-model
+    Cases without altering provider request timeout or treating original timeouts
+    as passes.'
   affected_features:
     existing:
     - F-059
@@ -28,4 +33,11 @@ change:
     Git. Semantic completeness and actual run receipts are reviewed separately. Runner
     self-tests live at test-e2e/infra/tools/tests/test_suite_services.py and are separate
     from both product traditional UT and formal Cases. No product Python changes;
-    preserve previous traditional UT evidence.'
+    preserve previous traditional UT evidence. Initial AGT-025 hit its 900s aggregate
+    deadline after the repeated fault and 7-class checks; PW-CHAT-03 failed its existing
+    fixed-shape guard (2/3 preconditions, 8/9 steps). Retain both failure receipts,
+    perform a full rerun and verify all mapped items, cleanup and original Core restoration.
+    The original generic disposable Agent had max_steps=5; Jiuwen reached that execution
+    limit immediately after the real failure, before skip/recovery bookkeeping. Configure
+    only the Case-owned Agents to 20 turns and verify persisted values; all global
+    model/Agent defaults and exact fault-call/skip assertions stay unchanged.'
