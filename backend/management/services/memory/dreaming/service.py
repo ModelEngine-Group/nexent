@@ -10,16 +10,14 @@ from typing import Any, Dict, List, Optional
 from contracts.constants.environment import (
     DREAMING_LONG_TERM_LENGTH_TOLERANCE_PERCENT,
     DREAMING_LONG_TERM_MAX_CHARS,
-    DREAMING_MAX_AGE_DAYS,
     DREAMING_SOURCE_LIMIT,
-    DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS,
     DREAMING_SUMMARIZATION_MAX_ATTEMPTS,
     LIGHT_SLEEP_WINDOW_DAYS,
     MIN_PROMOTION_SCORE,
     MIN_RECALL_COUNT,
     MIN_UNIQUE_QUERIES,
-    RECENCY_HALF_LIFE_DAYS,
 )
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from management.db.memory import dreaming as memory_dreaming_db
 from management.db.memory import long_term as memory_long_term_db
 from management.db.memory import record as memory_record_db
@@ -113,9 +111,17 @@ class MemoryDreamingService:
         return [record for record in records if allowed[str(record.get("agent_id") or "")]]
 
     def _run_rem(
-        self, tenant_id: str, records: List[dict], stats: Dict[int, Dict[str, Any]],
+        self,
+        tenant_id: str,
+        records: List[dict],
+        stats: Dict[int, Dict[str, Any]],
+        max_age_days: int | None = None,
     ) -> List[Any]:
-        cutoff = _utcnow() - timedelta(days=DREAMING_MAX_AGE_DAYS)
+        if max_age_days is None:
+            max_age_days = int(
+                get_config_snapshot().get("DREAMING_MAX_AGE_DAYS")
+            )
+        cutoff = _utcnow() - timedelta(days=max_age_days)
         candidates = []
         for record in records:
             created_at = record.get("create_time")
@@ -162,7 +168,14 @@ class MemoryDreamingService:
         run_id: int,
         decisions: List[Any],
         config_snapshot: Optional[Dict[str, Any]] = None,
+        summarization_backoff_base_seconds: float | None = None,
     ) -> Optional[Dict[str, Any]]:
+        if summarization_backoff_base_seconds is None:
+            summarization_backoff_base_seconds = float(
+                get_config_snapshot().get(
+                    "DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS"
+                )
+            )
         active = memory_long_term_db.get_active(tenant_id, "user", user_id)
         parent_units = []
         if active and active.get("content", "").strip():
@@ -210,7 +223,7 @@ class MemoryDreamingService:
             max_attempts=effective_summarization_max_attempts,
             run_id=run_id,
             agent_id=agent_id,
-            backoff_base_seconds=DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS,
+            backoff_base_seconds=summarization_backoff_base_seconds,
         )
         if not dreaming_allowed(tenant_id, user_id):
             raise DreamingDisabledError
@@ -288,6 +301,14 @@ class MemoryDreamingService:
     ) -> Dict[str, Any]:
         if not tenant_id or not user_id or not agent_id:
             raise DreamingRunError("tenant_id, user_id and agent_id are required")
+        configuration = get_config_snapshot()
+        max_age_days = int(configuration.get("DREAMING_MAX_AGE_DAYS"))
+        recency_half_life_days = int(
+            configuration.get("RECENCY_HALF_LIFE_DAYS")
+        )
+        summarization_backoff_base_seconds = float(
+            configuration.get("DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS")
+        )
         if run_id is None:
             if trigger_source == "manual":
                 run_id = memory_dreaming_db.create_audit(tenant_id, user_id, agent_id)
@@ -324,7 +345,9 @@ class MemoryDreamingService:
                     run_id,
                     {"current_phase": "rem", "light_count": len(stats)},
                 )
-                candidates = self._run_rem(tenant_id, records, stats)
+                candidates = self._run_rem(
+                    tenant_id, records, stats, max_age_days=max_age_days
+                )
                 memory_dreaming_db.update_audit(
                     run_id,
                     {"current_phase": "deep", "rem_count": len(candidates)},
@@ -362,7 +385,7 @@ class MemoryDreamingService:
                         min_recall_count=effective_min_recall,
                         min_unique_queries=effective_min_queries,
                     ),
-                    recency_half_life_days=RECENCY_HALF_LIFE_DAYS,
+                    recency_half_life_days=recency_half_life_days,
                 )
                 memory_dreaming_db.update_audit(
                     run_id, {"current_phase": "summarization"}
@@ -382,7 +405,13 @@ class MemoryDreamingService:
                 version = None
                 if promoted_count:
                     version = self._build_version(
-                        tenant_id, user_id, agent_id, run_id, decisions, config_snapshot,
+                        tenant_id,
+                        user_id,
+                        agent_id,
+                        run_id,
+                        decisions,
+                        config_snapshot,
+                        summarization_backoff_base_seconds=summarization_backoff_base_seconds,
                     )
                 results = [
                     {

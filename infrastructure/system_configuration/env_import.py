@@ -41,9 +41,35 @@ ENV_IMPORT_KEYS = (
     "LLM_INCLUDE_LOGPROBS",
     "MAX_SKILLS_PER_TENANT",
     "MAX_SKILL_UPLOAD_SIZE_MB",
+    "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS",
+    "AGENT_AUTOMATION_MAX_CONCURRENT_RUNS",
+    "AGENT_AUTOMATION_LEASE_SECONDS",
+    "AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS",
+    "DREAMING_SCHEDULER_POLL_SECONDS",
+    "DREAMING_SCHEDULER_LEASE_SECONDS",
+    "DREAMING_SCHEDULER_MAX_CONCURRENCY",
+    "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS",
+    "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS",
+    "DOCUMENT_DELETE_DRAIN_TIMEOUT_S",
+    "DOCUMENT_DELETE_RETRY_INTERVAL_S",
+    "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS",
+    "MMR_LAMBDA",
+    "MMR_CANDIDATE_TOP_K",
+    "MMR_FINAL_TOP_K",
+    "MMR_DUPLICATE_THRESHOLD",
+    "MEMORY_TOKEN_BUDGET",
+    "RECENCY_HALF_LIFE_DAYS",
+    "DREAMING_MAX_AGE_DAYS",
+    "DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS",
+    "HIDE_HOME_PAGE",
+    "TAG_DOCUMENT_PROJECTION_ENABLED",
+    "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS",
 )
 
 CREATE_SCHEMA_SQL = "CREATE SCHEMA IF NOT EXISTS nexent"
+
+_STRICT_TRUE_BOOLEAN_KEYS = frozenset({"LLM_INCLUDE_LOGPROBS"})
+_EXTENDED_TRUE_VALUES = frozenset({"true", "1", "yes", "on"})
 
 # The import runs before the SQL migrations, so on a fresh install it owns the
 # table. This DDL is copied verbatim from the historical seed migration; the
@@ -93,9 +119,12 @@ def _parse_environment_value(key: str, raw_value: str) -> ConfigValue:
     """Parse one environment value with the kind and range declared by the catalog."""
     kind = DEFAULT_CATALOG.definition(key).kind
     if kind == "boolean":
-        # Mirror the historical environment read: only 'true' enables the flag,
-        # every other spelling already meant false before the upgrade.
-        return raw_value.lower() == "true"
+        # Preserve each flag's historical parser. LLM_INCLUDE_LOGPROBS only
+        # accepted 'true'; the newer visibility flags also accepted common
+        # truthy spellings before they became managed settings.
+        if key in _STRICT_TRUE_BOOLEAN_KEYS:
+            return raw_value.lower() == "true"
+        return raw_value.lower() in _EXTENDED_TRUE_VALUES
     try:
         parsed = int(raw_value) if kind == "integer" else float(raw_value)
     except ValueError as error:

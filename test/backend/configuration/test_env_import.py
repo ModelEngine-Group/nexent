@@ -363,6 +363,29 @@ def test_boolean_follows_the_historical_environment_semantics(raw_value, expecte
         assert environment_value("LLM_INCLUDE_LOGPROBS") is expected
 
 
+@pytest.mark.parametrize("key", ["HIDE_HOME_PAGE", "TAG_DOCUMENT_PROJECTION_ENABLED"])
+@pytest.mark.parametrize(
+    "raw_value,expected",
+    [
+        ("true", True),
+        ("TRUE", True),
+        ("1", True),
+        ("yes", True),
+        ("on", True),
+        ("0", False),
+        ("false", False),
+        ("maybe", False),
+    ],
+)
+def test_visibility_flags_preserve_the_extended_environment_semantics(
+    key, raw_value, expected
+):
+    from infrastructure.system_configuration.env_import import environment_value
+
+    with _environment({key: raw_value}):
+        assert environment_value(key) is expected
+
+
 def test_number_kind_accepts_decimals():
     session = _Session(_rows())
 

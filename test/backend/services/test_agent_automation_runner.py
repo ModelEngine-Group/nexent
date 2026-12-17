@@ -38,6 +38,10 @@ def _load_runner_with_stubs(monkeypatch):
     monkeypatch.setitem(sys.modules, "management.services.conversation.service", conversation_service)
     sys.modules.pop("management.services.automation.runner", None)
     runner_module = importlib.import_module("management.services.automation.runner")
+    configuration = types.SimpleNamespace(
+        get=lambda key: {"AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800}[key],
+    )
+    monkeypatch.setattr(runner_module, "get_config_snapshot", lambda: configuration)
     monkeypatch.setattr(runner_module, "get_conversation", lambda *args, **kwargs: {"selected_model_id": 102})
     monkeypatch.setattr(runner_module, "validate_selected_model", Mock())
     monkeypatch.setattr(runner_module, "_bound_agent_deleted", lambda agent_id, tenant_id: False)

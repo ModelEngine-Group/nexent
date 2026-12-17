@@ -2,6 +2,7 @@
 """Redis-triggered, database-reconciled immutable system configuration snapshots."""
 
 import asyncio
+import inspect
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
@@ -16,6 +17,10 @@ logger = logging.getLogger(__name__)
 
 CONFIGURATION_CHANNEL = "nexent:system-configuration"
 CONFIGURATION_CHANGED = "configuration_changed"
+SnapshotListener = Callable[
+    [SystemConfigurationSnapshot | None, SystemConfigurationSnapshot],
+    Awaitable[None] | None,
+]
 
 
 class ConfigurationNotReadyError(RuntimeError):
@@ -41,6 +46,7 @@ class SystemConfigurationRuntime:
         self._task: asyncio.Task | None = None
         self._redis = None
         self._pubsub = None
+        self._listeners: dict[object, SnapshotListener] = {}
 
     @staticmethod
     def _default_redis_factory():
@@ -70,6 +76,16 @@ class SystemConfigurationRuntime:
         """Validate and publish a snapshot for synchronous command consumers."""
         self._snapshot = DEFAULT_CATALOG.build_snapshot(values)
 
+    def add_listener(self, listener: SnapshotListener) -> Callable[[], None]:
+        """Register a listener that is called only after a changed snapshot is published."""
+        token = object()
+        self._listeners[token] = listener
+
+        def unsubscribe() -> None:
+            self._listeners.pop(token, None)
+
+        return unsubscribe
+
     async def refresh(self) -> bool:
         async with self._refresh_lock:
             try:
@@ -80,8 +96,26 @@ class SystemConfigurationRuntime:
                     "System configuration refresh failed; retaining the last valid snapshot"
                 )
                 return False
-            self._snapshot = snapshot
+            previous, self._snapshot = self._snapshot, snapshot
+            if previous is None or previous.values != snapshot.values:
+                await self._notify_listeners(previous, snapshot)
             return True
+
+    async def _notify_listeners(
+        self,
+        previous: SystemConfigurationSnapshot | None,
+        current: SystemConfigurationSnapshot,
+    ) -> None:
+        for listener in tuple(self._listeners.values()):
+            try:
+                result = listener(previous, current)
+                if inspect.isawaitable(result):
+                    await result
+            except Exception:  # noqa: BLE001 - a listener cannot invalidate the snapshot
+                logger.exception(
+                    "System configuration listener failed: %s",
+                    getattr(listener, "__qualname__", type(listener).__name__),
+                )
 
     async def poll_once(self, pubsub) -> None:
         message = await pubsub.get_message(
@@ -208,6 +242,13 @@ def get_config_snapshot() -> SystemConfigurationSnapshot:
     if _process_runtime is None:
         raise ConfigurationNotReadyError("System configuration runtime has not started")
     return _process_runtime.get_snapshot()
+
+
+def add_configuration_listener(listener: SnapshotListener) -> Callable[[], None]:
+    """Subscribe a running process to successful snapshot changes."""
+    if _process_runtime is None or not _process_runtime.is_ready:
+        raise ConfigurationNotReadyError("System configuration runtime has not started")
+    return _process_runtime.add_listener(listener)
 
 
 def load_system_configuration() -> None:

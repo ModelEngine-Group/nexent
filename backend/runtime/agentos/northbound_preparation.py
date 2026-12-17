@@ -10,10 +10,7 @@ from time import monotonic
 from anyio import CancelScope
 from contracts.agent import AgentRequest
 from contracts.agentos import MAX_REQUEST_BYTES, CompatibilityConversationRun
-from contracts.constants.environment import (
-    NORTHBOUND_EXTERNAL_URL,
-    NORTHBOUND_IDEMPOTENCY_TTL_SECONDS,
-)
+from contracts.constants.environment import NORTHBOUND_EXTERNAL_URL
 from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
 from contracts.errors.exceptions import (
     AgentNotFoundError,
@@ -36,6 +33,7 @@ from infrastructure.object_storage.read_access import build_attachment_proxy_url
 from infrastructure.rdb.agent_snapshot_records import read_northbound_agent_version
 from infrastructure.rdb.conversation_state import conversation_belongs_to
 from infrastructure.redis.run_state import runtime_state_service
+from infrastructure.system_configuration.runtime import get_config_snapshot
 
 logger = logging.getLogger(__name__)
 _LOCAL_RESERVATIONS: dict[str, float] = {}
@@ -49,7 +47,9 @@ _METADATA_ERRORS = {
 
 
 async def _reserve(key: str) -> None:
-    ttl = NORTHBOUND_IDEMPOTENCY_TTL_SECONDS
+    ttl = int(
+        get_config_snapshot().get("NORTHBOUND_IDEMPOTENCY_TTL_SECONDS")
+    )
     if runtime_state_service.enabled:
         try:
             acquired = await runtime_state_service.acquire_idempotency_async(key, ttl)

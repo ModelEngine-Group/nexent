@@ -37,8 +37,16 @@ class _Session:
         self.rollback = Mock()
         self.close = Mock()
 
-    def scalars(self, _statement):
-        return _ScalarResult(self.rows)
+    def scalars(self, statement):
+        sql = statement.compile(compile_kwargs={"literal_binds": True})
+        if "configuration_key IN" in str(sql):
+            managed_keys = set(EXPECTED_DEFAULTS)
+            rows = [
+                row for row in self.rows if row.configuration_key in managed_keys
+            ]
+        else:
+            rows = self.rows
+        return _ScalarResult(rows)
 
     def execute(self, statement, parameters=None):
         self.statements.append((str(statement), parameters))
@@ -70,6 +78,20 @@ def test_load_snapshot_rejects_missing_and_duplicate_active_keys():
     duplicated = _rows() + _rows({"MAX_TENANT_COUNT": 5})
     with pytest.raises(_validation_error(), match="MAX_TENANT_COUNT"):
         _repository().load_snapshot(_Session(duplicated))
+
+
+def test_load_snapshot_ignores_active_keys_outside_the_catalog():
+    rows = _rows() + [
+        SimpleNamespace(
+            configuration_id=999,
+            configuration_key="FUTURE_BATCH_KEY",
+            configuration_value=1,
+        )
+    ]
+
+    snapshot = _repository().load_snapshot(_Session(rows))
+
+    assert snapshot.to_dict() == EXPECTED_DEFAULTS
 
 
 def test_consumer_snapshot_uses_the_read_only_database_role():

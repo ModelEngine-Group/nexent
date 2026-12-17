@@ -50,6 +50,30 @@ ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
 
 
+@pytest.fixture(autouse=True)
+def _automation_configuration(monkeypatch):
+    snapshot = SimpleNamespace(
+        get=lambda key: {"AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800}[key]
+    )
+    for module in (automation_admission, automation_completion):
+        monkeypatch.setattr(module, "get_config_snapshot", lambda: snapshot)
+
+
+def test_runtime_default_timeout_reads_changed_snapshot(monkeypatch):
+    values = {"AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800}
+    snapshot = SimpleNamespace(get=lambda key: values[key])
+    monkeypatch.setattr(
+        automation_completion,
+        "get_config_snapshot",
+        lambda: snapshot,
+    )
+
+    assert automation_completion._timeout_seconds({}) == 1800.0
+    values["AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS"] = 3600
+    assert automation_completion._timeout_seconds({}) == 3600.0
+    assert automation_completion._timeout_seconds({"timeout_seconds": 60}) == 60.0
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("failure", "remaining", "outcome"), [
     (agent_automation.AgentRunConcurrencyExceededError(), 10, "rejected"),

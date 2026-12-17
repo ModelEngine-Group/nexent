@@ -50,6 +50,8 @@ def _catalog_items(snapshot: SystemConfigurationSnapshot, keys=None) -> list[dic
             "description_key": item.description_key,
             "unit_key": item.unit_key,
             "effect_key": item.effect_key,
+            "minimum": item.minimum,
+            "maximum": item.maximum,
             "recommendation_available": item.recommendation_rule is not None,
         }
         for item in DEFAULT_CATALOG.definitions

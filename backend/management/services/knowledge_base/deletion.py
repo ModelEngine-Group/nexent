@@ -20,8 +20,6 @@ from typing import Any, Dict, Optional
 from fastapi import Depends, Path, Query
 
 from contracts.constants.environment import (
-    DOCUMENT_DELETE_DRAIN_TIMEOUT_S,
-    DOCUMENT_DELETE_RETRY_INTERVAL_S,
     REDIS_BACKEND_URL,
     REDIS_URL,
 )
@@ -51,6 +49,7 @@ from management.services.knowledge_base.storage import (
     resolve_storage_reference,
 )
 from management.services.knowledge_base.task_state import get_redis_service
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from nexent.core.concurrency import run_blocking
 from nexent.vector_database.base import VectorDatabaseCore
 
@@ -446,6 +445,9 @@ class KnowledgeBaseDocumentDeletionService(KnowledgeBaseManagementService):
             "object_name"
         )
         if lifecycle_record and lifecycle_record.get("object_name"):
+            drain_timeout = float(
+                get_config_snapshot().get("DOCUMENT_DELETE_DRAIN_TIMEOUT_S")
+            )
             drained = await run_blocking(
                 "knowledge-document-drain",
                 service_cls._wait_for_document_tasks,
@@ -454,7 +456,7 @@ class KnowledgeBaseDocumentDeletionService(KnowledgeBaseManagementService):
                 index_name=index_name,
                 path_or_url=path_or_url,
                 lifecycle_record=lifecycle_record,
-                timeout_seconds=DOCUMENT_DELETE_DRAIN_TIMEOUT_S,
+                timeout_seconds=drain_timeout,
             )
             if not drained:
                 return {
@@ -633,7 +635,10 @@ class KnowledgeBaseDocumentDeletionService(KnowledgeBaseManagementService):
                         path_or_url,
                         exc,
                     )
-                await asyncio.sleep(max(0.2, DOCUMENT_DELETE_RETRY_INTERVAL_S))
+                retry_interval = float(
+                    get_config_snapshot().get("DOCUMENT_DELETE_RETRY_INTERVAL_S")
+                )
+                await asyncio.sleep(max(0.2, retry_interval))
         except asyncio.CancelledError:
             raise
         finally:
