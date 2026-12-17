@@ -59,6 +59,8 @@ def storage(monkeypatch):
                 assert connection.scalar(text("SELECT to_regnamespace(:schema)"), {"schema": schema}) is None
 
 
+@pytest.mark.case_id("MEM-RECORD-D3-002")
+@pytest.mark.stage("D3")
 @pytest.mark.asyncio
 async def test_top_k_uses_postgres_eligibility(storage, monkeypatch):
     factory, core, index, model = storage

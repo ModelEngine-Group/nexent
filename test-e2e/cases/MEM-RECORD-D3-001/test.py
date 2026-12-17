@@ -9,6 +9,8 @@ from shared.factories.memory import _create_agent_memory, cleanup_owned_memory
 from shared.http import MODEL_TIMEOUT, assert_status, client
 
 
+@pytest.mark.case_id("MEM-RECORD-D3-001")
+@pytest.mark.stage("D3")
 @pytest.mark.asyncio
 async def test_record_search_respects_lifecycle(tenant_a_user):
     marker = f"Memory lifecycle {uuid4().hex}"
