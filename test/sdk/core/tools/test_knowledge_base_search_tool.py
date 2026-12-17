@@ -150,6 +150,9 @@ tools_common_mod.SearchResultTextMessage = SearchResultTextMessage
 tools_common_mod.ToolCategory = _ToolCategory
 tools_common_mod.ToolSign = _ToolSign
 tools_common_mod.build_knowledge_search_response = build_knowledge_search_response
+tools_common_mod.knowledge_search_inputs = _real_tools_common.knowledge_search_inputs
+tools_common_mod.parse_knowledge_indices = _real_tools_common.parse_knowledge_indices
+tools_common_mod.validate_knowledge_query = _real_tools_common.validate_knowledge_query
 tools_common_mod.resolve_knowledge_search_scope = (
     _real_tools_common.resolve_knowledge_search_scope
 )
@@ -1037,11 +1040,11 @@ class TestAllowedIndexNamesWhitelist:
         assert 'not configured or unavailable: ["Missing KB"]' in result["notice"]
 
     @pytest.mark.parametrize(
-        ("requested", "expected_used", "expected_ignored", "fallback"),
+        ("requested", "expected_used", "expected_ignored", "rejected"),
         [
             (["kb1", "kb2"], ["kb1", "kb2"], [], False),
             (["kb1", "kb-missing"], ["kb1"], ["kb-missing"], False),
-            (["kb-missing"], ["kb1", "kb2", "kb3"], ["kb-missing"], True),
+            (["kb-missing"], [], ["kb-missing"], True),
         ],
     )
     def test_forward_corrects_requested_scope(
@@ -1049,7 +1052,7 @@ class TestAllowedIndexNamesWhitelist:
         requested,
         expected_used,
         expected_ignored,
-        fallback,
+        rejected,
         mock_observer,
         mock_vdb_core,
         mock_embedding_model,
@@ -1067,14 +1070,17 @@ class TestAllowedIndexNamesWhitelist:
 
         response = json.loads(tool.forward("test query", index_names=requested))
 
-        call_kwargs = mock_vdb_core.hybrid_search.call_args.kwargs
-        assert call_kwargs["index_names"] == expected_used
+        if expected_used:
+            call_kwargs = mock_vdb_core.hybrid_search.call_args.kwargs
+            assert call_kwargs["index_names"] == expected_used
+        else:
+            mock_vdb_core.hybrid_search.assert_not_called()
         if expected_ignored:
             assert "not configured or unavailable" in response["notice"]
             for ignored_index in expected_ignored:
                 assert ignored_index in response["notice"]
-            if fallback:
-                assert "broadened to all available configured knowledge bases" in response["notice"]
+            if rejected:
+                assert "search was not executed" in response["notice"]
             else:
                 assert "remaining available knowledge bases" in response["notice"]
         else:

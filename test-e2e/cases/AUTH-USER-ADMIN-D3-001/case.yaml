@@ -1,0 +1,64 @@
+schema_version: '1.0'
+stage: D3
+module: AUTH-IDENTITY
+case:
+  case_id: AUTH-USER-ADMIN-D3-001
+  feature_id: AUTH-USER-ADMIN
+  business_rule_ids:
+  - AUTH-USER-ADMIN-RULE-01
+  title: Required password change across Gateway and Management
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: A verified session or API key for an account awaiting password change
+    is limited to the six password recovery routes. Changing the password clears the
+    flag and replaces the current session while revoking prior sessions.
+  preconditions:
+  - Owned synthetic accounts in isolated PostgreSQL with user management schema applied.
+  test_data:
+    profile: Local isolated PostgreSQL with unique synthetic identities.
+  steps:
+  - order: 1
+    action: Authenticate a flagged user and resolve account status from PostgreSQL.
+    expected: Login and current user information report the restriction.
+  - order: 2
+    action: Call protected routes, try an incorrect old password, and log out a separate restricted session.
+    expected: Gateway denies protected routes for sessions and API keys. A failed change keeps
+      the flag set and protected routes blocked. Logout works before password change.
+  - order: 3
+    action: Change the password and use the replacement session.
+    expected: The flag clears, the replacement session works, and other sessions fail.
+  expected_results: &id001
+  - Login and current user information report the restriction.
+  - Gateway denies protected routes for sessions and API keys. A failed change keeps
+    the flag set and protected routes blocked. Logout works before password change.
+  - The flag clears, the replacement session works, and other sessions fail.
+  forbidden_side_effects:
+  - Existing data outside the synthetic fixture must stay untouched.
+  acceptance:
+  - id: AC-01
+    description: Required password change across Gateway and Management
+    steps:
+    - 1
+    - 2
+    - 3
+    expected_results:
+    - 1
+    - 2
+    - 3
+    forbidden_side_effects:
+    - 1
+  contract:
+    protocol: HTTP API
+    request_expectations:
+    - Authenticate a flagged user and resolve account status from PostgreSQL.
+    - Call protected routes, try an incorrect old password, and log out a separate restricted session.
+    - Change the password and use the replacement session.
+    response_expectations: *id001
+  integration_boundary:
+  - Gateway -> PostgreSQL identity snapshot -> Management password route.
+  observations:
+  - Gateway and upstream HTTP responses, persisted flag, credential revocation.
+  cleanup:
+  - Close Gateway and remove the isolated PostgreSQL fixture.

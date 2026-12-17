@@ -192,13 +192,12 @@ export default function KnowledgeSelectorDrawer({
     }
   }, [isOpen, selectedIds]);
 
-  // Clear selection when knowledge bases list becomes empty
-  // This handles cases where the URL/API key is changed and no knowledge bases are available
+  // A pending lookup has no rows yet. Preserve the saved choices until it resolves.
   useEffect(() => {
-    if (isOpen && knowledgeBases.length === 0 && selectedIds.length > 0) {
+    if (isOpen && !isLoading && knowledgeBases.length === 0 && selectedIds.length > 0) {
       setTempSelectedIds([]);
     }
-  }, [isOpen, knowledgeBases, selectedIds]);
+  }, [isOpen, isLoading, knowledgeBases, selectedIds]);
 
   // Get allowed sources for the tool type
   const allowedSources = useMemo(() => {

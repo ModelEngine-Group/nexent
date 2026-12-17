@@ -53,8 +53,11 @@ class Phase:
     def __init__(self, attributes=None, span=None):
         self.attributes = attributes
         self.span = span
+        self.failed = False
 
     def set_attribute(self, key, value):
+        if key == "nexent.business_status" and value == "failed":
+            self.failed = True
         try:
             if self.attributes is not None:
                 self.attributes[key] = value
@@ -114,7 +117,9 @@ def trace_phase(name, *, input_value=None, attributes=None):
     if input_value is not None:
         phase._body("input", input_value)
     try:
-        with trace.use_span(span, record_exception=False, set_status_on_exception=False) if span else nullcontext():
+        # Timing-only spans must not take ownership of existing agent events or child calls.
+        active = span if values["nexent.node.kind"] == "phase" else None
+        with trace.use_span(active, record_exception=False, set_status_on_exception=False) if active else nullcontext():
             try:
                 yield phase
             except BaseException as error:
@@ -129,7 +134,9 @@ def trace_phase(name, *, input_value=None, attributes=None):
                 raise
             else:
                 if span is not None:
-                    _status(span, Status(StatusCode.OK))
+                    _status(span, Status(StatusCode.ERROR if phase.failed else StatusCode.OK))
+                if phase.failed and record is not None:
+                    record["status"] = "error"
     finally:
         finished_ns = time.time_ns()
         for key, value in duration_attributes(started, time.perf_counter()).items():
@@ -143,6 +150,11 @@ def trace_phase(name, *, input_value=None, attributes=None):
                 span.end(end_time=max(started_ns, finished_ns))
             except Exception:
                 _gap(trace.get_current_span())
+
+
+def runtime_detail(name):
+    """Keep internal timing spans in the archive without creating standalone timeline rows."""
+    return trace_phase(name, attributes={"nexent.node.kind": "context"})
 
 
 def capture_preparation(function):

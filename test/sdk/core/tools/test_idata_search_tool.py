@@ -44,6 +44,13 @@ def idata_tool(mock_observer: MessageObserver) -> IdataSearchTool:
         return tool
 
 
+def test_disjoint_scope_skips_idata_retrieval(idata_tool):
+    notice = json.loads(idata_tool.forward("query", index_names=["other"]))
+
+    assert "No requested knowledge bases are available" in notice
+    idata_tool._mock_http_client.post.assert_not_called()
+
+
 def _build_search_response(chunks=None, retrieval_data_count=1):
     """Helper function to build mock search response"""
     if chunks is None:
@@ -242,6 +249,12 @@ class TestBuildDownloadUrl:
         """Test download URL building with empty document_id"""
         url = idata_tool._build_download_url("", "kb1")
         assert url == ""
+
+    def test_build_download_url_uses_only_an_unambiguous_searched_id(self, idata_tool):
+        assert idata_tool._build_download_url("doc1", "") == ""
+        url = idata_tool._build_download_url("doc1", "", ["kb2"])
+        assert "knowledgeBaseId=kb2" in url
+        assert idata_tool._build_download_url("doc1", "kb1", ["kb2"]) == ""
 
     def test_build_download_url_no_dataset_ids(self, mock_observer: MessageObserver):
         """Test download URL building when dataset_ids is empty"""

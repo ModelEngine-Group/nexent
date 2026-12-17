@@ -57,7 +57,7 @@ def _merge_locale(original: dict, changes: dict, locale: str) -> dict:
                 raise ValueError("Invalid branding title")
     result = original.copy()
     for key in original.keys() & changes.keys():
-        if key in {"homeLogo", "tabLogo", "FILE_UPLOAD_SIZE_LIMIT"}:
+        if key in {"homeLogo", "tabLogo", "FILE_UPLOAD_SIZE_LIMIT", "DISABLE_FILE_PREVIEW"}:
             continue
         if key in {"productName", "homeTitle", "tabTitle"}:
             result[key] = changes[key].strip()
@@ -99,10 +99,11 @@ def _write_images(directory: Path, uploads: Mapping[str, BinaryIO], remove_home:
 
 
 class BrandingStore:
-    def __init__(self, root: Path, defaults: Path, limit: int):
+    def __init__(self, root: Path, defaults: Path, limit: int, disable_preview: bool = False):
         self.root = root.resolve()
         self.defaults = defaults
         self.limit = limit
+        self.disable_preview = disable_preview
         self.pending = self.root / ".nexent-branding-write"
 
     def _path(self, name: str) -> Path:
@@ -163,6 +164,7 @@ class BrandingStore:
             if name in LOCALES.values():
                 data = _read_locale(path)
                 data["FILE_UPLOAD_SIZE_LIMIT"] = self.limit
+                data["DISABLE_FILE_PREVIEW"] = self.disable_preview
                 return BrandingAsset(json.dumps(data, ensure_ascii=False).encode("utf-8"),
                                      "application/json; charset=utf-8")
             return BrandingAsset(path.read_bytes(), "image/jpeg" if path.suffix == ".jpg" else "image/png")
@@ -200,6 +202,7 @@ class BrandingStore:
                     if home is not None:
                         data["homeLogo"] = home
                     data["FILE_UPLOAD_SIZE_LIMIT"] = self.limit
+                    data["DISABLE_FILE_PREVIEW"] = self.disable_preview
                     _write_json(staged / name, data)
                 names = [name for name in ASSETS if (staged / name).is_file()]
                 if home == "":
@@ -210,7 +213,12 @@ class BrandingStore:
 
 
 def configured_store() -> BrandingStore:
-    from contracts.constants.environment import FILE_UPLOAD_SIZE_LIMIT, PROJECT_CONFIG_DIR
+    from contracts.constants.environment import (
+        DISABLE_FILE_PREVIEW,
+        FILE_UPLOAD_SIZE_LIMIT,
+        PROJECT_CONFIG_DIR,
+    )
 
     defaults = Path(__file__).resolve().parents[4] / "frontend/public"
-    return BrandingStore(PROJECT_CONFIG_DIR, defaults, upload_limit(FILE_UPLOAD_SIZE_LIMIT))
+    return BrandingStore(PROJECT_CONFIG_DIR, defaults, upload_limit(FILE_UPLOAD_SIZE_LIMIT),
+                         disable_preview=DISABLE_FILE_PREVIEW)

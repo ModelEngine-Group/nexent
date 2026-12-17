@@ -25,6 +25,7 @@ from infrastructure.rdb.conversation_message_write import insert_conversation_me
 from infrastructure.rdb.conversation_staging import _create_staged_conversation
 from infrastructure.rdb.conversation_record import ConversationRecord
 from infrastructure.rdb.conversation_state import tenant_membership_matches
+from infrastructure.workbench_credentials import conversation_mount_scope, protect_workbench_config
 
 FIRST_QUEUED = "first_queued"
 FIRST_PREPARING = "first_preparing"
@@ -39,6 +40,7 @@ class FirstTurnJob:
     reference: AgentRunReference
     source: SavedUserTurn
     lease: str
+    agent_id: int | None = None
 
 
 def _scope(actor, key):
@@ -118,10 +120,16 @@ def enqueue_first_turn(payload, request, actor, agent_id, title):
         if request.annotations is not None:
             first_message["annotations"] = [value.model_dump(mode="json") for value in request.annotations]
         message_id = insert_conversation_message(session, first_message, user)
+        stored_payload = payload.model_dump(mode="json")
+        if initial_config is not None:
+            stored_payload["request"]["workbench"] = protect_workbench_config(
+                initial_config, conversation_mount_scope(user, conversation_id),
+            )
         row.conversation_id = conversation_id
         row.prepared_user_turn = {
-            "first_payload": payload.model_dump(mode="json"),
+            "first_payload": stored_payload,
             "first_user_message_id": message_id,
+            "first_agent_id": agent_id,
         }
         return _receipt(row), first_message["content"]
 
@@ -150,19 +158,19 @@ def take_queued_turns(limit):
                 ServicePrincipal(row.created_by, row.tenant_id),
                 AgentRunReference(conversation_id=row.conversation_id, run_id=row.run_id),
                 SavedUserTurn(data["first_user_message_id"], 0, MessageSource.CHAT.value),
-                lease,
+                lease, data.get("first_agent_id"),
             ))
         return jobs
 
 
-def fail_queued_turn(job, error_code):
+def fail_queued_turn(job, error_code) -> bool:
     with get_db_session() as session:
         row = session.scalar(select(admission).where(
             *_scope(job.actor, job.payload.idempotency_key), admission.run_id == job.reference.run_id,
             admission.status == FIRST_PREPARING,
         ).with_for_update())
         if row is None or row.prepared_user_turn.get("first_lease") != job.lease:
-            return
+            return False
         insert_conversation_message(session, {
             "conversation_id": job.reference.conversation_id, "message_idx": 1,
             "role": "assistant", "content": "",
@@ -171,6 +179,7 @@ def fail_queued_turn(job, error_code):
         row.prepared_user_turn = {
             "first_user_message_id": job.source.message_id, "first_error_code": error_code,
         }
+        return True
 
 
 def stop_queued_turn(actor, run_id):

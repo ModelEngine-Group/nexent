@@ -32,9 +32,9 @@ on:
         required: false
         default: ''
   pull_request:
-    branches: [develop, 'release/**', 'hotfix/**']
+    branches: [develop, 'release/**', 'hotfix/**', 'ci/ut-coverage-base-4640']
   push:
-    branches: [develop, 'release/**', 'hotfix/**']
+    branches: [develop, 'release/**', 'hotfix/**', 'ci/ut-coverage-base-4640']
 
 jobs:
   plan:

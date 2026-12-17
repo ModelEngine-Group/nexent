@@ -11,6 +11,8 @@ from contracts.errors.exceptions import ForbiddenError, NotFoundException
 from contracts.roles import has_any_role, primary_role, roles_from_record
 from management.db.conversation.repository import soft_delete_all_conversations_by_user
 from management.db.identity.account import delete_account
+from management.db.identity.cas_session import revoke_cas_sessions_by_account_id
+from management.db.identity.local_session import revoke_local_sessions_by_user
 from management.db.identity.group import (
     query_group_ids_by_users,
     query_groups_by_users,
@@ -23,6 +25,7 @@ from management.db.identity.token import soft_delete_tokens_by_user
 from management.db.identity.user_tenant import (
     get_user_tenant_by_user_id,
     get_users_by_tenant_id,
+    mark_user_membership_deleted,
     soft_delete_user_tenant_by_user_id,
 )
 from management.db.knowledge_base.repository import (
@@ -82,6 +85,7 @@ def get_users(tenant_id: str, page: Optional[int] = 1, page_size: Optional[int] 
         {
             "id": r["user_id"],
             "username": r.get("user_email"),
+            **({"display_name": r["display_name"]} if r.get("display_name") else {}),
             "role": r["user_role"],
             "roles": list(roles_from_record(r)),
             "tenant_id": r["tenant_id"],
@@ -231,6 +235,38 @@ async def _delete_private_knowledge_bases(user_id: str, tenant_id: str) -> Optio
     return cleanup_result
 
 
+def _remove_user_data(user_id: str, actor_id: str, db_session=None):
+    """Share the existing cleanup operations with transactional managed deletion."""
+    operations = (
+        (remove_user_from_all_groups, (user_id, actor_id), {}),
+        (soft_delete_all_configs_by_user_id, (user_id,), {"actor": user_id}),
+        (soft_delete_all_conversations_by_user, (user_id,), {}),
+        (soft_delete_all_oauth_accounts_by_user_id, (user_id, user_id), {}),
+        (soft_delete_tokens_by_user, (user_id, user_id), {}),
+    )
+    for operation, args, options in operations:
+        if db_session is not None:
+            operation(*args, **options, db_session=db_session)
+        else:
+            try:
+                operation(*args, **options)
+            except Exception:
+                logger.exception("Database cleanup failed for user %s", user_id)
+    if db_session is not None:
+        revoke_local_sessions_by_user(user_id, db_session=db_session)
+        revoke_cas_sessions_by_account_id(user_id, actor_id, db_session=db_session)
+        delete_account(user_id, db_session=db_session)
+    else:
+        delete_account(user_id)
+
+
+def delete_managed_user_records(user_id: str, actor_id: str, db_session) -> None:
+    """Delete a prevalidated target using the caller's batch transaction."""
+    if not mark_user_membership_deleted(db_session, user_id, actor_id):
+        raise NotFoundException("User no longer belongs to the selected tenant")
+    _remove_user_data(user_id, actor_id, db_session)
+
+
 async def delete_user_and_cleanup(user_id: str, tenant_id: str, *, actor_id: str = None, membership_removed: bool = False) -> None:
     """
     Permanently delete user account and all related data.
@@ -258,46 +294,7 @@ async def delete_user_and_cleanup(user_id: str, tenant_id: str, *, actor_id: str
             logger.error(f"Failed core deletion for user {user_id}: {e}")
             raise
 
-        try:
-            remove_user_from_all_groups(user_id, actor_id or user_id)
-        except Exception:
-            logger.exception("Failed group cleanup for user %s", user_id)
-
-        # 2) Soft-delete memory configs
-        try:
-            soft_delete_all_configs_by_user_id(user_id, actor=user_id)
-            logger.debug("\tMemory user configs deleted.")
-        except Exception as e:
-            logger.error(f"Failed deleting configs for user {user_id}: {e}")
-
-        # 3) Soft-delete conversations
-        try:
-            deleted_convs = soft_delete_all_conversations_by_user(user_id)
-            logger.debug(f"\t{deleted_convs} conversations deleted.")
-        except Exception as e:
-            logger.error(f"Failed deleting conversations for user {user_id}: {e}")
-
-        # 4) Memory record cleanup: in the new Memory system this is performed
-        # by ``MemoryService.forget_user`` (PG + ES purge). The legacy
-        # mem0-era ``clear_memory`` path has been removed; the new path will
-        # be wired in once the storage layer lands in Phase 2.
-        # 5) Soft-delete OAuth account bindings
-        try:
-            deleted_oauth = soft_delete_all_oauth_accounts_by_user_id(user_id, user_id)
-            logger.debug(f"\t{deleted_oauth} OAuth account bindings deleted.")
-        except Exception as e:
-            logger.error(f"Failed deleting OAuth accounts for user {user_id}: {e}")
-
-        # 6) Revoke all API keys before the identity is removed.
-        try:
-
-            soft_delete_tokens_by_user(user_id, user_id)
-            logger.debug("\tUser API keys revoked.")
-        except Exception as e:
-            logger.error(f"Failed revoking API keys for user {user_id}: {e}")
-
-        # Disable credentials even if a preceding best-effort resource cleanup failed.
-        delete_account(user_id)
+        _remove_user_data(user_id, actor_id or user_id)
 
         # 7) Delete PRIVATE personal KBs created by the user. Shared KBs
         # created by the user are intentionally left untouched.

@@ -53,6 +53,17 @@ def capture(tmp_path):
     assert manager.snapshot().active_count == 0
 
 
+@pytest.mark.parametrize("core", [None, "jiuwen", "smolagents", "invalid"])
+def test_archive_only_records_known_core(capture, core):
+    if core is not None:
+        capture.metadata.extra_metadata["core_type"] = core
+    with capture.tracer.start_as_current_span("agent.run"):
+        pass
+    assert capture.processor.force_flush(5000)
+    run, = capture.store.manifest(capture.identity)["runs"]
+    assert run["core_type"] == (core if core in ("jiuwen", "smolagents") else None)
+
+
 def requests(capture):
     result = []
     for path in capture.store.root.rglob("*.otlp.jsonl"):

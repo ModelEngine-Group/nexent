@@ -12,6 +12,7 @@ from nexent.core.agents.mcp_citation import wrap_mcp_tool_with_citation
 from nexent.core.agents.resources.compatibility.smolagents_tools import from_langchain
 from nexent.core.agents.resources.tool_parameters import apply_mcp_tool_parameters
 from nexent.core.agents.resources.tool_user_context import apply_user_context_to_mcp_tool
+from nexent.core.utils.tools_common_message import KNOWLEDGE_TOOL_SCOPE_FIELDS
 
 
 logger = logging.getLogger(__name__)
@@ -209,7 +210,8 @@ class ToolResources:
                 tools_obj = tool_class(**params)
                 if hasattr(tools_obj, 'observer'):
                     tools_obj.observer = self.observer
-            if tool_config.inputs and hasattr(tools_obj, "inputs"):
+            if (tool_config.inputs and hasattr(tools_obj, "inputs")
+                    and tool_class.name not in KNOWLEDGE_TOOL_SCOPE_FIELDS):
                 parsed_inputs = tool_config.inputs
                 if isinstance(parsed_inputs, str):
                     try:
@@ -294,6 +296,8 @@ class ToolResources:
                 kwargs["authorized_skill_names"] = params["authorized_skill_names"]
             if params.get("isolated_skills_root"):
                 kwargs["isolated_skills_root"] = True
+            if params.get("shared_config_skill_names"):
+                kwargs["shared_config_skill_names"] = params["shared_config_skill_names"]
             return ReadSkillMdTool(**kwargs)
         elif class_name == "ReadSkillConfigTool":
             from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
@@ -381,6 +385,11 @@ class ToolResources:
             tool_obj = self.create_builtin_tool(tool_config)
         else:
             raise ValueError(f"unsupported tool source: {source}")
+        if class_name == "RunSkillScriptTool" and source in {"builtin", "local"}:
+            from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
+
+            if type(tool_obj) is RunSkillScriptTool:
+                tool_obj.requires_isolation = True
         mapping = getattr(self, "workspace_mapping", None)
         if mapping is not None and class_name in {
             "CreateFileTool", "ReadFileTool", "DeleteFileTool", "DownloadFromS3Tool", "UploadToS3Tool",

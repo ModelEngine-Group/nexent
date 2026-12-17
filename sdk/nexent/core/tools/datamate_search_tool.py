@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 import logging
 from typing import Optional, List, Union
@@ -11,7 +13,15 @@ from ..gateway.modality import RerankAdapter
 from ..utils.observer import MessageObserver, ProcessType
 from ..utils.pydantic_utils import unwrap_field_info
 from ..utils.constants import RERANK_OVERSEARCH_MULTIPLIER
-from ..utils.tools_common_message import SearchResultTextMessage, ToolCategory, ToolSign
+from ..utils.tools_common_message import (
+    SearchResultTextMessage,
+    ToolCategory,
+    ToolSign,
+    empty_knowledge_scope_notice,
+    knowledge_search_inputs,
+    resolve_external_knowledge_ids,
+    validate_knowledge_query,
+)
 
 # Get logger instance
 logger = logging.getLogger("datamate_search_tool")
@@ -30,13 +40,7 @@ class DataMateSearchTool(Tool):
 
     description_zh = "基于你的查询词在 DataMate 知识库中进行搜索，返回最相关的搜索结果。适用于检索 DataMate 知识库中存储的领域专业知识、文档和信息。当用户询问与专业知识、技术文档、领域专长或任何已在 DataMate 知识库中建立索引的信息相关的问题时，请使用此工具。"
 
-    inputs = {
-        "query": {
-            "type": "string",
-            "description": "The search query to perform.",
-            "description_zh": "要执行的搜索查询词"
-        },
-    }
+    inputs = knowledge_search_inputs()
 
     init_param_descriptions = {
         "server_url": {
@@ -154,7 +158,7 @@ class DataMateSearchTool(Tool):
 
         self.kb_page = max(1, int(kb_page or 1))
         self.kb_page_size = max(1, min(int(kb_page_size or 20), 100))
-        self.observer = observer
+        self.observer = unwrap_field_info(observer)
 
         self.record_ops = 1  # To record serial number
 
@@ -204,15 +208,11 @@ class DataMateSearchTool(Tool):
             "base_url": base_url
         }
 
-    def forward(
-        self,
-        query: str,
-    ) -> str:
-        """Execute DataMate search.
-
-        Args:
-            query: Search query text.
-        """
+    def forward(self, query: str, index_names: Optional[List[str]] = None) -> str:
+        validate_knowledge_query(query)
+        knowledge_base_ids = resolve_external_knowledge_ids(self.index_names, index_names)
+        if not knowledge_base_ids:
+            return empty_knowledge_scope_notice(index_names)
 
         # Tool running chunk is emitted by the SDK tool-call bridge in
         # core_agent.py so it is consistent across direct and code_action
@@ -224,15 +224,10 @@ class DataMateSearchTool(Tool):
 
         logger.info(
             f"DataMateSearchTool called with query: '{query}', base_url: '{self.server_base_url}', "
-            f"top_k: {self.top_k}, threshold: {self.threshold}, index_names: {self.index_names}"
+            f"top_k: {self.top_k}, threshold: {self.threshold}, index_names: {knowledge_base_ids}"
         )
 
         try:
-            # Step 1: Determine knowledge base IDs to search
-            knowledge_base_ids = self.index_names
-            if len(knowledge_base_ids) == 0:
-                return json.dumps("No knowledge base selected. No relevant information found.", ensure_ascii=False)
-
             # Compute effective top_k for initial search:
             # When rerank is enabled, retrieve more candidates to allow rerank to select the best ones.
             effective_top_k = (

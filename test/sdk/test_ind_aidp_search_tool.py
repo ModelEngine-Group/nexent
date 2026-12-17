@@ -25,10 +25,6 @@ def make_tool(**overrides):
     return IndependentAidpSearchTool(**params)
 
 
-def test_query_and_optional_kds_list_are_exposed_to_the_model():
-    assert set(IndependentAidpSearchTool.inputs) == {"query", "kds_list"}
-
-
 def test_default_tenant_and_fixed_kds_payload():
     tool = make_tool()
     payload = tool._payload("question")
@@ -74,30 +70,44 @@ def test_invalid_response_shape_is_rejected():
 
 
 @pytest.mark.parametrize(
-    ("requested", "expected_used", "expected_ignored", "fallback"),
+    ("requested", "expected_used", "expected_ignored", "rejected"),
     [
         (["kb-1", "kb-2"], ["kb-1", "kb-2"], [], False),
         (["kb-1", "kb-missing"], ["kb-1"], ["kb-missing"], False),
-        (["kb-missing"], ["kb-1", "kb-2"], ["kb-missing"], True),
+        (["kb-missing"], [], ["kb-missing"], True),
     ],
 )
-def test_forward_corrects_requested_scope(requested, expected_used, expected_ignored, fallback):
+def test_forward_corrects_requested_scope(requested, expected_used, expected_ignored, rejected):
     tool = make_tool(kds_list=["kb-1", "kb-2"])
     tool._execute_request = MagicMock(return_value=[])
 
     response = json.loads(tool.forward("question", kds_list=requested))
+    assert tool.kds_list == ["kb-1", "kb-2"]
 
-    tool._execute_request.assert_called_once_with("question", expected_used)
+    if expected_used:
+        tool._execute_request.assert_called_once_with("question", expected_used)
+    else:
+        tool._execute_request.assert_not_called()
     if expected_ignored:
         assert "not configured or unavailable" in response["notice"]
         for ignored_kb in expected_ignored:
             assert ignored_kb in response["notice"]
-        if fallback:
-            assert "broadened to all available configured knowledge bases" in response["notice"]
+        if rejected:
+            assert "search was not executed" in response["notice"]
         else:
             assert "remaining available knowledge bases" in response["notice"]
     else:
         assert "Search was executed in the requested knowledge bases" in response["notice"]
+
+
+def test_forward_rejects_more_than_ten_indices_before_retrieval(mocker):
+    tool = make_tool()
+    retrieve = mocker.patch.object(tool, "_execute_request")
+
+    with pytest.raises(ValueError, match="index_names supports up to 10"):
+        tool.forward("question", index_names=[f"kb-{number}" for number in range(11)])
+
+    retrieve.assert_not_called()
 
 
 def test_parse_kds_list_json_string_and_validation():

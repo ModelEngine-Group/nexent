@@ -17,6 +17,7 @@ import {
   getTokenExpiresAt,
 } from "@/lib/session";
 import { getEffectiveRoutePath } from "@/lib/auth";
+import { redirectToRequiredPasswordChange } from "@/lib/passwordChange";
 import {
   buildAuthenticationReturnPath,
   isAnonymousConversationSharePath,
@@ -144,6 +145,11 @@ export function useAuthenticationState(): AuthenticationStateReturn {
           setSession(data.session);
           setIsAuthenticated(true);
 
+          if (data.user?.mustChangePassword) {
+            redirectToRequiredPasswordChange();
+            return;
+          }
+
           // Delay to ensure UI updates
           setTimeout(() => {
             if (showSuccessMessage) {
@@ -165,14 +171,21 @@ export function useAuthenticationState(): AuthenticationStateReturn {
 
   // Register method
   const register = useCallback(
-    async (email: string, password: string, inviteCode: string) => {
+    async (
+      email: string,
+      password: string,
+      inviteCode: string,
+      username?: string
+    ) => {
       setIsLoading(true);
 
       try {
         const { data, error } = await authService.signUp(
           email,
           password,
-          inviteCode
+          inviteCode,
+          true,
+          username
         );
 
         if (error) {

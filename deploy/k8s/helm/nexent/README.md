@@ -404,8 +404,11 @@ the observability center. For direct Helm deployments, use
 
 To export new traces to a third-party provider, include the `monitoring`
 component and select a provider in the deployment script. Local capture keeps its
-own setting. With both enabled, Runtime records full traces locally and applies
-the existing remote sampling and content settings to the third-party export.
+own setting. By default, Runtime applies the remote sampling and content settings
+to the third-party export. To send new Agent trajectories with the same spans
+and redacted bodies as the local archive, set `OTEL_EXPORT_TRAJECTORY_CONTENT=true`
+in `deploy/env/monitoring.env` or use `--set global.monitoring.exportTrajectoryContent=true`
+with Helm. This requires both local capture and remote trace export.
 Omit the `monitoring` component to turn off remote export.
 
 If a saved deployment profile used the former `local_file` option, the script
