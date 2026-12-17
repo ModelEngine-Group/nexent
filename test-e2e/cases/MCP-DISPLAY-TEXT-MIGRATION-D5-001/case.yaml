@@ -21,13 +21,13 @@ case:
   steps:
     - order: 1
       action: Create the isolated nexent schema and execute the actual display-text migration SQL with psql.
-      expected: Table ag_tool_display_text_t exists with the documented columns and both non-unique indexes; 68 seed rows cover all 34 tools in zh and en with text_source seed, tool_id null and delete_flag N.
+      expected: Table ag_tool_display_text_t exists with the documented columns and both non-unique indexes; 68 seed rows cover all 34 tools in zh and en with name_source and description_source seed, tool_id null and delete_flag N.
     - order: 2
       action: Execute the same migration SQL again and compare the active seed rows and their row versions.
       expected: Replay inserts zero rows, leaves exactly one active row per (tool_name, locale) and does not rewrite existing seed rows (xmin unchanged).
     - order: 3
       action: Create the table, clear seed rows, pre-insert an active manual read_file/zh row, then execute the migration SQL.
-      expected: The manual read_file/zh row keeps its custom values and text_source manual; read_file/en and every other tool are seeded; no seed row duplicates the manual (tool_name, locale).
+      expected: The manual read_file/zh row keeps its custom values and name_source/description_source manual; read_file/en and every other tool are seeded; no seed row duplicates the manual (tool_name, locale).
   expected_results:
     - Table structure and both indexes match the migration; every built-in tool has zh and en seed name and description with exactly one of tool_id/tool_name non-null.
     - Repeated execution is idempotent with no duplicate active (tool_name, locale) rows and no unchanged-row rewrites.
