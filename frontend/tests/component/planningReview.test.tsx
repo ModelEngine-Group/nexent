@@ -9,12 +9,16 @@ import {
   toCardQuestions,
 } from "@/lib/clarification";
 import {
+  formatPlanFollowup,
   matchReviewPlan,
   parsePlanContent,
   parseReviewPlan,
   preparePlanAnswers,
   reviewAnswers,
 } from "@/lib/planning";
+
+import zhCopy from "@/public/locales/zh/common.json";
+import enCopy from "@/public/locales/en/common.json";
 
 const id = "00000000-0000-4000-8000-000000000001";
 const plan = parseReviewPlan(
@@ -203,3 +207,87 @@ it("preserves terminal facts in revised review and serializes them for the next 
     )
   ).toBeNull();
 });
+
+it.each([zhCopy, enCopy])(
+  "renders readable plan decisions and retains structured terminal facts",
+  (copy) => {
+    const translate = (key: string) =>
+      typeof (copy as Record<string, unknown>)[key] === "string"
+        ? String((copy as Record<string, unknown>)[key])
+        : key;
+    const progress = {
+      ...plan,
+      steps: [
+        {
+          id: "done",
+          title: "Verified input",
+          description: "The source has been checked",
+          status: "completed" as const,
+        },
+        {
+          id: "skip",
+          title: "Unneeded export",
+          description: "No export is required",
+          status: "skipped" as const,
+        },
+        {
+          id: "next",
+          title: "Report",
+          description: "Write the remaining report",
+        },
+      ],
+    };
+    const execute = preparePlanAnswers(progress, reviewAnswers(progress));
+    const message = formatPlanFollowup(
+      progress,
+      execute.action,
+      execute.answers,
+      translate
+    );
+    expect(message).toContain(translate("chat.planReview.executeInstruction"));
+    expect(message).toContain(progress.title);
+    expect(message).toContain("1. Verified input");
+    expect(message).toContain("The source has been checked");
+    expect(message).toContain(translate("chat.planReview.followup.completed"));
+    expect(message).toContain(translate("chat.planReview.followup.skipped"));
+    expect(message).toContain(translate("chat.planReview.followup.remaining"));
+    expect(message).not.toContain('{"title":');
+    expect(JSON.parse(execute.answers[1].value as string)).toEqual({
+      title: progress.title,
+      steps: progress.steps,
+    });
+
+    const feedback = "Use a shorter report.\nKeep the verified input.";
+    const revised = preparePlanAnswers(progress, [
+      { ...reviewAnswers(progress)[0], value: "revise_plan" },
+      { ...reviewAnswers(progress)[1], value: feedback },
+    ]);
+    const revision = formatPlanFollowup(
+      progress,
+      revised.action,
+      revised.answers,
+      translate
+    );
+    expect(revision).toContain(feedback);
+    expect(revision).toContain(translate("chat.planReview.reviseInstruction"));
+    expect(revision).not.toContain(
+      translate("chat.planReview.executeInstruction")
+    );
+    expect(revised.answers[1].value).toBe(feedback);
+
+    const direct = preparePlanAnswers(progress, [
+      { ...reviewAnswers(progress)[0], value: "execute_direct" },
+      reviewAnswers(progress)[1],
+    ]);
+    const bypass = formatPlanFollowup(
+      progress,
+      direct.action,
+      direct.answers,
+      translate
+    );
+    expect(bypass).toBe(translate("chat.planReview.directInstruction"));
+    expect(bypass).not.toContain(progress.title);
+    expect(direct.enablePlan).toBe(false);
+    expect(direct.answers[1].value).toBe("");
+  }
+);

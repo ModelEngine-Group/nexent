@@ -161,3 +161,39 @@ export function preparePlanAnswers(
     ),
   };
 }
+
+/** Render a user-facing request; structured answers remain the original HITL payload. */
+export function formatPlanFollowup(
+  plan: ReviewPlan,
+  action: "execute_plan" | "execute_direct" | "revise_plan",
+  answers: ClarificationAnswer[],
+  translate: (key: string) => string
+): string {
+  if (action === "execute_direct")
+    return translate("chat.planReview.directInstruction");
+  if (action === "revise_plan") {
+    const feedback = answers.find(
+      (answer) => answer.questionId === `plan_content_${plan.planId}`
+    )?.value;
+    if (typeof feedback !== "string" || !feedback.trim())
+      throw new Error("Nonempty feedback is required");
+    return [
+      translate("chat.planReview.followup.revise"),
+      `${translate("chat.planReview.followup.plan")} ${plan.title}`,
+      `${translate("chat.planReview.followup.feedback")}\n${feedback}`,
+      translate("chat.planReview.reviseInstruction"),
+    ].join("\n\n");
+  }
+  return [
+    translate("chat.planReview.executeInstruction"),
+    `${translate("chat.planReview.followup.plan")} ${plan.title}`,
+    ...plan.steps.map((step, index) =>
+      [
+        `${index + 1}. ${step.title}`,
+        `   ${step.description}`,
+        `   ${translate("chat.planReview.followup.stepId")} ${step.id} · ${translate("chat.planReview.followup.status")} ${translate(`chat.planReview.followup.${step.status ?? "pending"}`)}`,
+      ].join("\n")
+    ),
+    translate("chat.planReview.followup.remaining"),
+  ].join("\n\n");
+}

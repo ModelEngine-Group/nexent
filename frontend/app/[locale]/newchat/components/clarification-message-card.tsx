@@ -5,6 +5,7 @@
 import { PlanReview } from "@/components/interaction/plan-review";
 import { useState } from "react";
 import {
+  formatPlanFollowup,
   matchReviewPlan,
   preparePlanAnswers,
   reviewAnswers,
@@ -68,29 +69,28 @@ export function ClarificationMessageCard({
       throw new Error(t("chat.clarification.unavailable"));
     }
     let enablePlan: boolean | undefined;
-    let planAction: string | undefined;
+    let planFollowup: string | undefined;
     if (review) {
       try {
         const prepared = preparePlanAnswers(review, answers);
         answers = prepared.answers;
         enablePlan = prepared.enablePlan;
-        planAction = prepared.action;
+        planFollowup = formatPlanFollowup(
+          review,
+          prepared.action,
+          answers,
+          (key) => String(t(key))
+        );
       } catch {
         throw new Error(t("chat.planReview.invalid"));
       }
     }
-    const query =
-      formatClarificationQuery(form, answers, i18n.language) +
-      (review
-        ? "\n" +
-          t(
-            planAction === "revise_plan"
-              ? "chat.planReview.reviseInstruction"
-              : enablePlan
-                ? "chat.planReview.executeInstruction"
-                : "chat.planReview.directInstruction"
-          )
-        : "");
+    const clarificationQuery = formatClarificationQuery(
+      form,
+      answers,
+      i18n.language
+    );
+    const query = planFollowup ?? clarificationQuery;
     if (creation && selectCreationMode(form, answers)) {
       const messages = thread.getState().messages;
       const sourceIndex = messages.findIndex(

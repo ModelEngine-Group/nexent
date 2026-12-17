@@ -118,6 +118,9 @@ it("submits an exact-budget plan with its complete content and formatted instruc
   expect(
     JSON.parse(message.metadata.custom.clarificationResponse.answers[1].value)
   ).toEqual(content);
+  expect(message.content[0].text).not.toContain('{"title":');
+  expect(message.content[0].text).toContain(content.title);
+  expect(message.content[0].text).toContain(content.steps[0].description);
   expect(message.runConfig.custom.enablePlan).toBe(true);
 });
 
