@@ -1226,7 +1226,7 @@ def test_worker_submission_failure_keeps_a_persisted_evaluation_pending(service_
     bind_import_attribute(service_module, "update_agent_evaluation_status", update)
     future = MagicMock()
     future.cancelled.return_value = False
-    future.exception.return_value = EvaluationSubmissionError(500, "Failed to submit agent evaluation run")
+    future.exception.return_value = EvaluationSubmissionError("Failed to submit agent evaluation run")
 
     service_module._make_background_done_callback("t1", "u1", 99)(future)
 
@@ -2674,7 +2674,7 @@ class TestSetupNoSetAndExecute:
         from management.services.evaluation.dispatch import EvaluationSubmissionError
 
         self._wire(service_module, models=[_make_eval_model(99, "llm")])
-        service_module._dispatch_agent_evaluation_run.side_effect = EvaluationSubmissionError(500)
+        service_module._dispatch_agent_evaluation_run.side_effect = EvaluationSubmissionError("Failed to submit agent evaluation run")
         update = MagicMock()
         bind_import_attribute(service_module, "update_agent_evaluation_status", update)
 

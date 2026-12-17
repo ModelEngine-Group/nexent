@@ -36,10 +36,7 @@ from fastapi import (
     Request,
 )
 from fastapi.responses import JSONResponse
-from management.db.knowledge_base.repository import (
-    get_knowledge_record,
-)
-from infrastructure.rdb.model_records import get_model_by_model_id
+from management.services.knowledge_base.common import embedding_model_status
 from management.services.file.service import check_file_access
 from management.services.knowledge_base.chunk.browser import KnowledgeChunkBrowser
 from management.services.knowledge_base.chunk.creation import create_manual_chunk
@@ -452,64 +449,10 @@ def _get_embedding_model_status(index_name, authorization):
         user_id, tenant_id = get_current_user_id(authorization)
         require_knowledge_base_read_permission(index_name, user_id, tenant_id)
 
-        # Get the knowledge base record by index_name
-        knowledge_record = get_knowledge_record(
-            {
-                "index_name": index_name,
-                "tenant_id": tenant_id,
-                "include_asset_owner_assets": True,
-            }
-        )
-
-        if not knowledge_record:
+        status = embedding_model_status(index_name, tenant_id)
+        if status is None:
             raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=f"Knowledge base '{index_name}' not found")
-
-        # Check if model_id exists
-        model_id = knowledge_record.get("embedding_model_id")
-        embedding_model_name = knowledge_record.get("embedding_model_name")
-
-        # Get model info if model_id exists
-        model_info = None
-        if model_id:
-            model = get_model_by_model_id(model_id, tenant_id)
-            if model:
-                model_info = {
-                    "model_id": model.get("model_id"),
-                    "model_name": model.get("model_name"),
-                    "display_name": model.get("display_name"),
-                    "model_type": model.get("model_type"),
-                }
-
-        # Determine status
-        if model_id and model_info:
-            status = "configured"
-            message = f"Embedding model '{model_info.get('display_name', model_info.get('model_name'))}' is configured"
-            needs_config = False
-        elif embedding_model_name:
-            # Has model name but no model_id (legacy data)
-            status = "legacy"
-            message = "This knowledge base was created with an older version. Please select an embedding model to ensure proper functionality."
-            needs_config = True
-        else:
-            # No model configured at all
-            status = "missing"
-            message = "No embedding model configured. Please select an embedding model."
-            needs_config = True
-
-        # Get actual internal index_name from the database record
-        actual_index_name = knowledge_record.get("index_name")
-
-        return {
-            "status": status,
-            "needs_config": needs_config,
-            "index_name": actual_index_name,
-            "knowledge_name": knowledge_record.get("knowledge_name"),
-            "model_id": model_id,
-            "embedding_model_name": embedding_model_name,
-            "model_info": model_info,
-            "message": message,
-        }
-
+        return status
     except HTTPException:
         raise
     except TokenExpiredError as e:

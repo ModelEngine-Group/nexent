@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Confirm owned automation proposals in response to an adjacent invitation."""
 
+from infrastructure.rdb import automation_proposal_store
 import asyncio
 import json
 import logging
@@ -11,7 +12,6 @@ from infrastructure.automation_chat_confirmation import (
     route_chat_confirmation as resolve_chat_reply,
 )
 from management.services.model.runtime_api import invoke_chat_prompt
-from management.db.automation import repository
 from infrastructure.rdb.conversation_admission_state import previous_automation_invitation
 from management.services.automation.intent.service import resolve_automation_model_id
 from infrastructure.automation_prompt_text import detect_instruction_language
@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 async def _scoped_proposals(conversation_id, tenant_id, user_id):
     return await run_blocking(
-        "automation-confirmation-proposals", repository.list_confirmation_proposals,
+        "automation-confirmation-proposals", automation_proposal_store.list_confirmation_proposals,
         conversation_id, tenant_id, user_id, lane="control-io", owner="management",
     )
 

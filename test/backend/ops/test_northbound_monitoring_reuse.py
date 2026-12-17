@@ -295,16 +295,16 @@ def test_session_mount_keeps_the_internal_contract(nb_client, monkeypatch):
 # API-key usage accounting: same ledger, same writer, fail-open.
 # ---------------------------------------------------------------------------
 
-def test_accounting_shims_keep_one_definition():
-    """Management re-exports point at the shared implementations, not copies."""
+def test_management_uses_shared_accounting():
+    """Management records API usage through the shared ledger."""
     from web.server.northbound import record_api_key_usage as shared_record
     from infrastructure.rdb import token_usage as shared_module
     from management.db.identity import models as management_models
     from management.db.identity import token as management_token
     from management.api.identity import dependency as management_northbound
 
-    assert management_models.UserTokenUsageLog is shared_module.UserTokenUsageLog
-    assert management_token.log_token_usage is shared_module.log_token_usage
+    assert not hasattr(management_models, "UserTokenUsageLog")
+    assert not hasattr(management_token, "log_token_usage")
     assert management_northbound.record_api_key_usage is shared_record
     # One table, registered once, on the shared base.
     assert shared_module.UserTokenUsageLog.__tablename__ == "user_token_usage_log_t"

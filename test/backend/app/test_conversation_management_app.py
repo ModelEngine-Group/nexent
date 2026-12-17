@@ -72,7 +72,7 @@ def conversation_mocks():
     """Provide fresh mocks for each conversation management test"""
     with patch('management.api.conversation.management.get_current_user_id') as mock_get_current_user_id, \
             patch('management.api.conversation.management.create_new_conversation') as mock_create_new_conv, \
-            patch('management.api.conversation.management.get_conversation_list_page') as mock_get_conv_list, \
+            patch('management.services.conversation.service.get_conversation_list_page') as mock_get_conv_list, \
             patch('management.api.conversation.management.rename_conversation_service') as mock_rename_conv, \
             patch('management.api.conversation.management.branch_conversation_service') as mock_branch_conv, \
             patch('management.api.conversation.management.logging') as mock_logging, \

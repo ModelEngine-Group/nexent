@@ -45,8 +45,6 @@ from infrastructure.rdb.conversation_message_write import (
     insert_conversation_message,
 )
 from infrastructure.rdb.conversation_projection import (
-    persist_assistant_run_batch as persist_assistant_run_batch,
-    persist_prepared_assistant_projection as persist_prepared_assistant_projection,
     save_history_summary_in_session,
     serialize_unit_content as _serialize_unit_content,
 )

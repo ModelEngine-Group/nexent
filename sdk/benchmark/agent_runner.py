@@ -31,7 +31,7 @@ import paths  # noqa: E402, F401 - side-effect: adds sdk/, backend/ to sys.path
 from agent_execution.preparation.prompt_catalog import (
     load_agent_prompt_bundle,
 )
-from infrastructure.agent_context_inputs import (
+from agent_execution.preparation.context_inputs import (
     build_context_inputs,
 )
 

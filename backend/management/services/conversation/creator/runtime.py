@@ -1,6 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Creator worker ownership and recoverable subscriptions, independent of HTTP."""
 
+from contracts.constants import environment
+from infrastructure.rdb.agent_execution import active_creator_owner
+from infrastructure.rdb.conversation_state import conversation_belongs_to
 import asyncio
 import json
 import logging
@@ -20,7 +23,7 @@ from contracts.errors.exceptions import (
 from infrastructure.agent_stream_channels import streaming_channel_manager
 from infrastructure.local_execution_registry import LocalExecutionRegistry
 from management.thread_management import config_thread_manager as runtime_thread_manager
-from infrastructure.agent_output import creator_replay
+from agent_execution.output import creator_replay
 from infrastructure.agent_output.creator_events import creator_sse_chunks, creator_terminal_status
 from management.db.conversation.repository import (
     checkpoint_creator_message,
@@ -410,3 +413,22 @@ async def shutdown_creator_streams(timeout):
         await asyncio.wait(pending, timeout=max(0, deadline - time.monotonic()))
     pending_settlements = await shutdown_creator_settlements(deadline - time.monotonic())
     return pending_settlements + sum(not task.done() for task in pending)
+
+
+async def stop_owned_creator(payload, actor) -> bool:
+    owned = await run_blocking(
+        "creator-stop-owner", conversation_belongs_to, payload.conversation_id, user_id=actor.user_id,
+        tenant_id=actor.tenant_id, lane="control-io", owner="management",
+    )
+    if not owned:
+        raise PermissionError()
+    generation = payload.generation
+    if environment.NEXENT_RECOVERY_MODE == "fixed_replicas":
+        target = await run_blocking(
+            "verify-creator-generation", active_creator_owner, payload.conversation_id, actor.user_id, actor.tenant_id,
+            lane="control-io", owner="management",
+        )
+        if target is None or target[0] != "management" or (generation and target[1] != generation):
+            return False
+        generation = target[1]
+    return await stop_creator(payload.conversation_id, actor.user_id, generation)

@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from nexent.core.concurrency import run_blocking
 from runtime.agentos.persisted_agent_preparation import compile_persisted_snapshot
 
-from infrastructure.agent_context_inputs import prepend_current_time
+from agent_execution.preparation.context_inputs import prepend_current_time
 from infrastructure.agent_output.a2a import a2a_agent_adapter as adapter
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.a2a_execution_records import read_published_a2a_endpoint

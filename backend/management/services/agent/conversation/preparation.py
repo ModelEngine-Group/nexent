@@ -28,7 +28,7 @@ from agentos.runtime_metadata import validate_runtime_metadata
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.conversation.repository import resolve_conversation_runtime_metadata
 from infrastructure.agent_output.agentos_events import knowledge_scope_event_content
-from infrastructure.agent_context_inputs import prepend_current_time
+from agent_execution.preparation.context_inputs import prepend_current_time
 from management.services.agent.preparation.request import apply_workbench_runtime_plan
 from management.services.conversation.service import (
     create_new_conversation,

@@ -194,7 +194,7 @@ def _mock_impls(**overrides):
         "generate_agent_evaluation_report_impl": MagicMock(
             return_value=(b"%PDF-1.4 fake", 0)
         ),
-        "update_annotation_schema_ids": MagicMock(return_value=1),
+        "set_enabled_annotation_schemas": MagicMock(side_effect=lambda run, tenant, ids: ids),
     }
     defaults.update(overrides)
     for name, mock in defaults.items():
@@ -536,10 +536,10 @@ class TestUpdateAnnotationSchemas:
         )
         assert response.status_code == 200
         assert response.json()["data"] == [1, 2]
-        app.update_annotation_schema_ids.assert_called_once_with(1, "t1", [1, 2])
+        app.set_enabled_annotation_schemas.assert_called_once_with(1, "t1", [1, 2])
 
     def test_500_on_exception(self, client):
-        _mock_impls(update_annotation_schema_ids=MagicMock(side_effect=RuntimeError("x")))
+        _mock_impls(set_enabled_annotation_schemas=MagicMock(side_effect=RuntimeError("x")))
         response = client.put(
             "/agent-evaluations/1/annotation-schemas",
             json={"schema_ids": [1]},
@@ -558,7 +558,7 @@ class TestUpdateAnnotationSchemas:
 
     def test_app_exception_propagates(self, client):
         _mock_impls(
-            update_annotation_schema_ids=MagicMock(
+            set_enabled_annotation_schemas=MagicMock(
                 side_effect=_exc(_code("COMMON_RESOURCE_NOT_FOUND"), "missing")
             )
         )

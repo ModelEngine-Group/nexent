@@ -31,13 +31,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from contracts.constants.environment import MEMORY_PROVIDER_PLUGINS_DIR
-from infrastructure.rdb import memory_provider_config as memory_provider_config_db
-from infrastructure.rdb import memory_provider_config_param as memory_provider_config_param_db
+from management.services.memory.providers.configuration import provider_test_inputs, record_test_result
 from nexent.memory.models import (
     MemoryIngestRequest,
     MemoryIngestUnit,
     MemorySearchRequest,
-    ProviderErrorCode,
 )
 from nexent.memory.providers.retry import (
     DegradableProviderError,
@@ -243,19 +241,6 @@ def delete_provider(
 # ---------------------------------------------------------------------------
 
 
-def _extract_error_code(exc: Exception) -> str:
-    """Extract a ProviderErrorCode string from a provider exception."""
-    if isinstance(exc, (NonRetryableProviderError, RetryableProviderError, DegradableProviderError)):
-        if exc.error and exc.error.code:
-            return exc.error.code.value
-    return ProviderErrorCode.UNKNOWN.value
-
-
-def _update_last_error_code(provider_id: int, error_code: Optional[str]) -> None:
-    """Persist the test result error code (None on success)."""
-    memory_provider_config_db.update_provider_config(provider_id, {"last_error_code": error_code})
-
-
 @router.post("/providers/{provider_id}/test-search")
 async def test_search(
     payload: TestSearchRequest,
@@ -268,14 +253,14 @@ async def test_search(
     """
     user_id, tenant_id = get_current_user_id(authorization)
 
-    config = memory_provider_config_db.get_provider_config(provider_id)
-    if config is None:
+    inputs = provider_test_inputs(provider_id, tenant_id)
+    if inputs is None:
         raise HTTPException(
             status_code=HTTPStatus.NOT_FOUND,
             detail="Provider configuration not found",
         )
 
-    params = memory_provider_config_param_db.get_params(provider_id)
+    config, params = inputs
     provider_service = _get_provider_service()
 
     search_request = MemorySearchRequest(
@@ -289,7 +274,7 @@ async def test_search(
     try:
         provider = provider_service.build_provider(config, params)
         results = await provider.search(search_request, limit=payload.top_k)
-        _update_last_error_code(provider_id, None)
+        record_test_result(provider_id)
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content={
@@ -298,18 +283,17 @@ async def test_search(
             },
         )
     except (NonRetryableProviderError, RetryableProviderError, DegradableProviderError) as exc:
-        error_code = _extract_error_code(exc)
-        _update_last_error_code(provider_id, error_code)
+        record_test_result(provider_id, exc)
         raise HTTPException(
             status_code=HTTPStatus.BAD_REQUEST,
             detail=f"Provider test-search failed: {exc}",
         )
     except ValueError as exc:
-        _update_last_error_code(provider_id, ProviderErrorCode.INVALID_PAYLOAD.value)
+        record_test_result(provider_id, exc)
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
     except Exception as exc:
         logger.error("test_search unexpected error: %s", exc, exc_info=True)
-        _update_last_error_code(provider_id, ProviderErrorCode.UNKNOWN.value)
+        record_test_result(provider_id, exc)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Provider test-search failed with unexpected error",
@@ -328,14 +312,14 @@ async def test_ingest(
     """
     user_id, tenant_id = get_current_user_id(authorization)
 
-    config = memory_provider_config_db.get_provider_config(provider_id)
-    if config is None:
+    inputs = provider_test_inputs(provider_id, tenant_id)
+    if inputs is None:
         raise HTTPException(
             status_code=HTTPStatus.NOT_FOUND,
             detail="Provider configuration not found",
         )
 
-    params = memory_provider_config_param_db.get_params(provider_id)
+    config, params = inputs
     provider_service = _get_provider_service()
 
     try:
@@ -356,24 +340,23 @@ async def test_ingest(
     try:
         provider = provider_service.build_provider(config, params)
         result = await provider.ingest(ingest_request)
-        _update_last_error_code(provider_id, None)
+        record_test_result(provider_id)
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content=result.model_dump(),
         )
     except (NonRetryableProviderError, RetryableProviderError, DegradableProviderError) as exc:
-        error_code = _extract_error_code(exc)
-        _update_last_error_code(provider_id, error_code)
+        record_test_result(provider_id, exc)
         raise HTTPException(
             status_code=HTTPStatus.BAD_REQUEST,
             detail=f"Provider test-ingest failed: {exc}",
         )
     except ValueError as exc:
-        _update_last_error_code(provider_id, ProviderErrorCode.INVALID_PAYLOAD.value)
+        record_test_result(provider_id, exc)
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
     except Exception as exc:
         logger.error("test_ingest unexpected error: %s", exc, exc_info=True)
-        _update_last_error_code(provider_id, ProviderErrorCode.UNKNOWN.value)
+        record_test_result(provider_id, exc)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Provider test-ingest failed with unexpected error",

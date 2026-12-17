@@ -14,7 +14,6 @@ from infrastructure.rdb.client import get_db_session
 # The usage writer lives in the shared storage adapter layer (re-exported
 # here) because northbound accounting is performed by every /nb-exposing
 # service, not only management.
-from infrastructure.rdb.token_usage import log_token_usage as log_token_usage
 from infrastructure.rdb.account_record import UserTenant
 from infrastructure.rdb.credential_records import UserTokenInfo
 from infrastructure.rdb.token_usage import UserTokenUsageLog

@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Prepared-turn model preflight runs before conversation and journal writes."""
 
+from infrastructure.rdb import agent_snapshot_records
 from unittest.mock import AsyncMock
 
 import pytest
@@ -8,7 +9,6 @@ from fastapi import HTTPException
 
 from contracts.agent import AgentRequest
 from contracts.errors.exceptions import RunModelControlsError
-from management.db.agent import repository
 from management.services.agent.prepared import turn as prepared_turn
 from management.services.agent.preparation import evaluation_snapshot, run
 from management.services.model.run import controls as run_controls
@@ -29,7 +29,7 @@ async def test_model_preflight_rejection_precedes_conversation_writes(mocker, fl
     def check(stage, actual_request, tenant, lookup):
         assert actual_request.model_id == 9
         assert tenant == ACTOR[1]
-        assert lookup is repository.search_agent_info_by_agent_id
+        assert lookup is agent_snapshot_records.search_agent_info_by_agent_id
         stages.append(stage)
         if stage == rejected_stage:
             raise RunModelControlsError("model_controls_invalid")

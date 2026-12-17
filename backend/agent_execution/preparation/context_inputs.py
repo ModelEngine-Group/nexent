@@ -7,7 +7,6 @@ from zoneinfo import ZoneInfo
 
 from nexent.core.agents.contracts.context import ContextItemInput
 from nexent.core.agents.prompt.user_context import (
-    CURRENT_TIME_MARKER,
     has_current_time_marker,
     render_user_context,
 )
@@ -84,11 +83,4 @@ def prepend_current_time(
             )
         except Exception:
             pass
-    return query
-
-
-def strip_current_time_prefix(query: str | None) -> str | None:
-    """Remove only the current runtime marker appended after the request."""
-    if query:
-        return CURRENT_TIME_MARKER.sub("", query, count=1)
     return query

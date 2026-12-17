@@ -42,7 +42,7 @@ def setup_paths() -> dict:
 
     Adds the following to sys.path (idempotent):
         - sdk_dir        (for ``from nexent import ...``)
-        - project_root   (for ``from infrastructure.agent_context_inputs import ...``)
+        - project_root   (for ``from agent_execution.preparation.context_inputs import ...``)
         - backend_dir    (for ``from management.services.agent.preparation.context import ...``)
     """
     project_root = _find_project_root()

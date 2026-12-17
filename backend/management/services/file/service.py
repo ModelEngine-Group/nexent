@@ -729,3 +729,14 @@ from infrastructure.object_storage.read_access import validate_s3_url_access, va
 from management.services.model.media import (
     get_llm_model,
 )
+
+
+async def partner_download_url(object_name: str, expires: int):
+    """Verify that the object exists before signing a partner-facing link."""
+    from management.db.file.attachment import get_file_size_from_minio_strict
+
+    size = await run_blocking("partner-download-size", get_file_size_from_minio_strict, object_name,
+                              lane="control-io", owner="management.file")
+    if size is None:
+        raise NotFoundException("Storage object does not exist")
+    return await get_file_url_impl(object_name=object_name, expires=expires, external=True)

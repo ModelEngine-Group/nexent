@@ -6,7 +6,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
+from contracts.errors.exceptions import AgentBackgroundError
 
 from agentos.errors import RuntimeServiceUnavailableError
 from infrastructure.local_execution_registry import LocalExecutionRegistry
@@ -49,7 +49,7 @@ async def test_background_keeps_the_projection_marker_only_after_preparation(dis
 @pytest.mark.asyncio
 async def test_cancelled_background_never_writes_or_opens_another_run(dispatch):
     dispatch.record["status"] = "CANCELED"
-    with pytest.raises(HTTPException) as caught:
+    with pytest.raises(AgentBackgroundError) as caught:
         await background.dispatch_background(PAYLOAD, ACTOR)
 
     assert caught.value.status_code == 409

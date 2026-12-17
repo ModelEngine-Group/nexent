@@ -15,7 +15,7 @@ from contracts.nl2agent_resources import (
     ResourceLinkRequest,
 )
 from management.services.agent.nl2agent import drafts as legacy
-from infrastructure import nl2agent_resource_flow as flow
+from agent_execution.nl2agent import resource_flow as flow
 from infrastructure.redis.nl2agent_state import (
     ResourceScope,
     ResourceState,
@@ -23,11 +23,6 @@ from infrastructure.redis.nl2agent_state import (
     require_current_card,
 )
 from contracts.nl2agent_resource_tools import ResourceCandidate
-
-from infrastructure.nl2agent_resource_flow import (
-    VerificationBatchRetry as VerificationBatchRetry,
-    coverage_rows as coverage_rows,
-)
 
 
 async def _installed(scope):

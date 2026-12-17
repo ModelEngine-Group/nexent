@@ -27,6 +27,7 @@ sys.path.insert(0, backend_dir)
 # Isolate service and persistence boundaries before loading the real routers.
 _STUB_SYMBOLS = {
     "management.services.evaluation.runs": (
+        "set_enabled_annotation_schemas",
         "create_agent_evaluation_run_impl", "delete_agent_evaluation_run_impl",
         "generate_analysis_report_impl", "get_agent_evaluation_run_impl",
         "get_evaluation_stats_impl", "list_agent_evaluation_cases_impl",
@@ -41,7 +42,6 @@ _STUB_SYMBOLS = {
         "get_evaluation_set_impl", "list_evaluation_set_cases_impl", "list_evaluation_sets_impl",
         "update_evaluation_set_case_impl",
     ),
-    "management.db.evaluation.runs": ("update_annotation_schema_ids",),
     "permission.authentication.session": ("get_current_user_id", "get_current_user_info", "generate_internal_runtime_jwt"),
     "management.services.evaluation.spreadsheet": (
         "build_evaluation_set_excel_template_bytes", "parse_evaluation_cases_from_excel",

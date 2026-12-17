@@ -8,6 +8,8 @@ for API responses.
 
 from __future__ import annotations
 
+from nexent.memory.models import ProviderErrorCode
+from nexent.memory.providers.retry import DegradableProviderError, NonRetryableProviderError, RetryableProviderError
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -386,3 +388,23 @@ def _mask_value(value: str) -> str:
     if len(value) <= 8:
         return "***"
     return f"{value[:3]}***{value[-4:]}"
+
+
+def provider_test_inputs(provider_id: int, tenant_id: str):
+    """Resolve unmasked plugin parameters only for the authenticated tenant."""
+    config = memory_provider_config_db.get_provider_config(provider_id)
+    if not config or config["tenant_id"] != tenant_id:
+        return None
+    return config, memory_provider_config_param_db.get_params(provider_id)
+
+
+def record_test_result(provider_id: int, error: Exception | None = None) -> None:
+    if error is None:
+        code = None
+    elif isinstance(error, (NonRetryableProviderError, RetryableProviderError, DegradableProviderError)):
+        code = error.error.code.value if error.error and error.error.code else ProviderErrorCode.UNKNOWN.value
+    elif isinstance(error, ValueError):
+        code = ProviderErrorCode.INVALID_PAYLOAD.value
+    else:
+        code = ProviderErrorCode.UNKNOWN.value
+    memory_provider_config_db.update_provider_config(provider_id, {"last_error_code": code})

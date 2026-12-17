@@ -120,20 +120,18 @@ sys.modules["nexent.memory.providers.retry"] = retry_mod
 
 services_pkg = types.ModuleType("services")
 ext_provider_svc_mod = types.ModuleType("management.services.memory.providers.service")
-config_svc_mod = types.ModuleType("management.services.memory.providers.configuration")
 plugin_loader_mod = types.ModuleType("infrastructure.memory.plugins")
 ext_provider_svc_mod.MemoryExternalProviderService = MagicMock
-config_svc_mod.MemoryProviderConfigService = MagicMock
 plugin_loader_mod.PluginLoader = MagicMock
 sys.modules["services"] = services_pkg
 sys.modules["management.services.memory.providers.service"] = ext_provider_svc_mod
-sys.modules["management.services.memory.providers.configuration"] = config_svc_mod
 sys.modules["infrastructure.memory.plugins"] = plugin_loader_mod
 
 auth_utils_mod = types.ModuleType("permission.authentication.session")
 auth_utils_mod.get_current_user_id = MagicMock(return_value=("u1", "t1"))
 sys.modules["permission.authentication.session"] = auth_utils_mod
 
+from management.services.memory.providers import configuration
 from management.api.memory import provider as memory_provider_app
 
 
@@ -184,22 +182,21 @@ def test_ac_005_config_factory_loads_builtin_and_external_plugins_once():
     assert provider_service is provider_service_type.return_value
 
 
-def test_extract_error_code_defaults_to_unknown():
-    assert memory_provider_app._extract_error_code(RuntimeError("boom")) == "unknown"
-    assert (
-        memory_provider_app._extract_error_code(NonRetryableProviderError("bad"))
-        == "unknown"
-    )
+@pytest.mark.parametrize("error", [RuntimeError("boom"), NonRetryableProviderError("bad")])
+def test_unknown_provider_error(error):
+    with patch.object(configuration, "memory_provider_config_db") as db:
+        configuration.record_test_result(1, error)
+        db.update_provider_config.assert_called_once_with(1, {"last_error_code": "unknown"})
 
 
 @contextmanager
 def _provider_runtime(provider_service):
     """Patch the dependencies shared by provider search and ingest endpoints."""
-    with patch.object(memory_provider_app, "memory_provider_config_db") as config_db, \
-         patch.object(memory_provider_app, "memory_provider_config_param_db") as param_db, \
+    with patch.object(configuration, "memory_provider_config_db") as config_db, \
+         patch.object(configuration, "memory_provider_config_param_db") as param_db, \
          patch.object(memory_provider_app, "_get_provider_service", return_value=provider_service), \
          patch.object(memory_provider_app, "_get_plugin_loader", return_value=_mock_plugin_loader()):
-        config_db.get_provider_config.return_value = {"provider_config_id": 1}
+        config_db.get_provider_config.return_value = {"provider_config_id": 1, "tenant_id": "t1"}
         param_db.get_params.return_value = {"plugin.name": "mem0"}
         config_db.update_provider_config.return_value = True
         yield config_db
@@ -578,7 +575,7 @@ def test_list_plugins(client):
 
 
 def test_test_search_provider_not_found(client):
-    with patch.object(memory_provider_app, "memory_provider_config_db") as m_db, \
+    with patch.object(configuration, "memory_provider_config_db") as m_db, \
          patch.object(memory_provider_app, "_get_plugin_loader", return_value=_mock_plugin_loader()):
         m_db.get_provider_config.return_value = None
 
@@ -591,7 +588,7 @@ def test_test_search_provider_not_found(client):
 
 
 def test_test_ingest_provider_not_found(client):
-    with patch.object(memory_provider_app, "memory_provider_config_db") as m_db, \
+    with patch.object(configuration, "memory_provider_config_db") as m_db, \
          patch.object(memory_provider_app, "_get_plugin_loader", return_value=_mock_plugin_loader()):
         m_db.get_provider_config.return_value = None
 
@@ -601,3 +598,19 @@ def test_test_ingest_provider_not_found(client):
             headers={"Authorization": "Bearer test"},
         )
         assert response.status_code == 404
+
+
+@pytest.mark.parametrize(("operation", "payload"), [
+    ("test-search", {"query": "hello", "top_k": 5}),
+    ("test-ingest", {"units": [{"content": "hello"}]}),
+])
+def test_foreign_provider_is_hidden_before_loading_credentials(client, operation, payload):
+    provider = MagicMock()
+    with _provider_runtime(provider) as db:
+        db.get_provider_config.return_value = {"provider_config_id": 1, "tenant_id": "foreign"}
+        response = client.post(f"/memory/providers/1/{operation}", json=payload,
+                               headers={"Authorization": "Bearer test"})
+        assert response.status_code == 404
+        configuration.memory_provider_config_param_db.get_params.assert_not_called()
+        provider.build_provider.assert_not_called()
+        db.update_provider_config.assert_not_called()

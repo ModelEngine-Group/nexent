@@ -43,7 +43,7 @@ from runtime.agentos.persisted_agent_preparation import (
     resolve_native_conversation_knowledge,
 )
 
-from infrastructure.agent_context_inputs import prepend_current_time
+from agent_execution.preparation.context_inputs import prepend_current_time
 from agent_execution.preparation.debug_access import authorize_debug_version
 from agent_execution.preparation.knowledge_scope import resolve_runtime_workbench_knowledge
 from agent_execution.preparation.model_config import validate_selected_record

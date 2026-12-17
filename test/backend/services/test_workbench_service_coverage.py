@@ -1,4 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from infrastructure import workbench_plan
 from types import SimpleNamespace
 
 import pytest
@@ -344,7 +345,7 @@ def test_attach_runtime_knowledge_tree_returns_immutable_copy():
         origin="PERSISTED",
     )
     plan = workbench_service.ResolvedAgentPlan(
-        root=workbench_service.PublishedRootDescriptor(
+        root=workbench_plan.PublishedRootDescriptor(
             identity=identity,
             published_snapshot={"agent_id": 7},
         ),

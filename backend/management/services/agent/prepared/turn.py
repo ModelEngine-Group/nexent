@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Own prepared public turns and reconcile Runtime output through signed AgentOS."""
 
+from contracts.conversation import NO_ASSISTANT_MESSAGE
+from infrastructure.rdb import conversation_admission_state
 import json
 import logging
 from dataclasses import dataclass
@@ -36,7 +38,7 @@ from management.db.conversation.repository import get_conversation
 from infrastructure.rdb.conversation_projection import get_prepared_projection_receipt
 from infrastructure.agent_output.agentos_events import knowledge_scope_event_content, present_legacy_journal
 from management.services.agent.runtime.events import present_public_resume
-from infrastructure.agent_context_inputs import strip_current_time_prefix
+from nexent.core.agents.prompt.user_context import strip_current_time_prefix
 from management.services.agent.preparation.evaluation_snapshot import prepare_conversation_snapshot, prepare_native_knowledge
 from management.services.agent.prepared.projection import acknowledge_projection, resume_assistant_projection
 from management.services.automation.confirmation import route_chat_confirmation
@@ -151,7 +153,7 @@ async def stage_conversation_turn(
         retry_user = saved_user is None and request.retry_user_message_id is not None
         if retry_user:
             saved_user = await _io(
-                "prepared-turn-retry-source", store.read_retry_user_turn,
+                "prepared-turn-retry-source", conversation_admission_state.read_retry_user_turn,
                 conversation_id, user_id, tenant_id, request.retry_user_message_id, request.retry_message_index,
                 strip_current_time_prefix(request.query), request.minio_files,
             )
@@ -470,7 +472,7 @@ async def resolve_cursorless_resume(conversation_id, user_id, tenant_id, client)
 
 async def resume_cursorless(conversation_id, user_id, tenant_id, client):
     current = await resolve_cursorless_resume(conversation_id, user_id, tenant_id, client)
-    if current == store.NO_ASSISTANT_MESSAGE:
+    if current == NO_ASSISTANT_MESSAGE:
         return JSONResponse({"status": None, "message": "Stream already None: no_assistant_message"})
     if isinstance(current, str):
         return JSONResponse({"status": current, "message": f"Stream already {current}: backend_{current}"})
@@ -642,3 +644,10 @@ async def reconcile_turn(turn, client):
             raise
         failure_status = "stopped" if state.status == "stopped" else "failed"
         await _io("prepared-turn-log-expired", store.close_turn, turn, failure_status=failure_status)
+
+
+def read_owned_turn(reference, user_id, tenant_id):
+    try:
+        return store.read_prepared_turn(reference, user_id, tenant_id)
+    except AdmissionScopeError as exc:
+        raise PermissionError() from exc

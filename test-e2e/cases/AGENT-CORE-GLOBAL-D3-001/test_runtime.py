@@ -62,7 +62,7 @@ def test_global_core_real_protocol(monkeypatch, protocol, mode):
         assert all(not request.get("tools") for request in state["requests"])
         result = next(item["content"] for item in output if item.get("type") == "final_answer")
         assert "<code>print(1)</code>" in result and '<file path="scripts/example.py">\nprint(1)\n</file>' in result
-        from infrastructure.agent_output.skill_stream_parser import SkillStreamParser
+        from agent_execution.output.skill_stream_parser import SkillStreamParser
         parser = SkillStreamParser()
         events = [event for chunk in output for event in parser.process(chunk)] + parser.flush()
         assert "<code>print(1)</code>" in "".join(event.get("content", "") for event in events if event["type"] == "skill_body")

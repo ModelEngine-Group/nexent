@@ -2,6 +2,7 @@
 
 """Read-only shared identity and Workbench version selection."""
 
+from agent_execution.preparation import prompt_catalog
 from unittest.mock import MagicMock
 
 import pytest
@@ -70,4 +71,4 @@ def test_empty_tenant_rejected_before_lookup(monkeypatch, tenant):
     ("USER", '{"zh":"中文","en":"English"}', '{"zh":"中文","en":"English"}'),
 ])
 def test_localized_frozen_workbench_prompt(origin, prompt, expected):
-    assert module.localized_system_prompt({"agent_origin": origin, "prompt": prompt}, "en") == expected
+    assert prompt_catalog.localized_system_prompt({"agent_origin": origin, "prompt": prompt}, "en") == expected

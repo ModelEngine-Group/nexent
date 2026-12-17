@@ -72,8 +72,8 @@ def test_managed_delete_denial_never_calls_cleanup(client, mocker, target):
     }
     actor_id = "deleted-actor" if target == "unavailable" else "actor"
     mocker.patch.object(user, "get_current_user_id", return_value=(actor_id, "a"))
-    mocker.patch.object(user, "get_user_tenant_by_user_id", side_effect=users.get)
-    cleanup = mocker.patch.object(user, "delete_user_and_cleanup")
+    mocker.patch("management.services.identity.users.get_user_tenant_by_user_id", side_effect=users.get)
+    cleanup = mocker.patch("management.services.identity.users.delete_user_and_cleanup")
 
     response = client.delete(f"/users/{target}")
 

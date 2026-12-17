@@ -12,13 +12,12 @@ from pydantic import ValidationError as PydanticValidationError
 
 from contracts.constants.environment import JWT_EXPIRY_SECONDS
 from contracts.identity import OAuthCompleteRequest
-from management.db.identity.oauth_account import get_oauth_account_by_provider
 from management.services.identity.oauth import (
     complete_pending_oauth_account,
     create_or_update_oauth_account,
     ensure_user_tenant_exists,
     exchange_code_for_provider_token,
-    find_account_user_id_by_email,
+    resolve_oauth_login,
     generate_pending_oauth_token,
     get_authorize_url,
     get_enabled_providers,
@@ -159,36 +158,28 @@ async def callback(
         if link_user_id:
             user_id = link_user_id
         else:
-            # First check if this OAuth account is already bound to a user
-            existing_binding = get_oauth_account_by_provider(provider, provider_user_id)
-            if existing_binding:
-                user_id = existing_binding["user_id"]
-            else:
-                user_id = None
-                if email:
-                    user_id = find_account_user_id_by_email(email)
-
-                if not user_id:
-                    pending_token = generate_pending_oauth_token(
-                        provider=provider,
-                        provider_user_id=provider_user_id,
-                        provider_email=email,
-                        provider_username=username,
-                    )
-                    return JSONResponse(
-                        status_code=HTTPStatus.OK,
-                        content={
-                            "message": "OAuth account information required",
-                            "data": {
-                                "requires_account_completion": True,
-                                "pending_token": pending_token,
-                                "provider": provider,
-                                "provider_username": username,
-                                "provider_email": email,
-                                "email_required": not bool(email),
-                            },
+            user_id = resolve_oauth_login(provider, provider_user_id, email)
+            if not user_id:
+                pending_token = generate_pending_oauth_token(
+                    provider=provider,
+                    provider_user_id=provider_user_id,
+                    provider_email=email,
+                    provider_username=username,
+                )
+                return JSONResponse(
+                    status_code=HTTPStatus.OK,
+                    content={
+                        "message": "OAuth account information required",
+                        "data": {
+                            "requires_account_completion": True,
+                            "pending_token": pending_token,
+                            "provider": provider,
+                            "provider_username": username,
+                            "provider_email": email,
+                            "email_required": not bool(email),
                         },
-                    )
+                    },
+                )
 
         require_active_account(user_id)
         ensure_user_tenant_exists(user_id=user_id, email=email)

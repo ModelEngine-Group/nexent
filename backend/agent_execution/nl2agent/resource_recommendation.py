@@ -16,7 +16,7 @@ from contracts.nl2agent_resource_tools import (
 )
 
 from infrastructure.nl2agent_binding_facts import _bound_config_ready, selection_values
-from infrastructure.nl2agent_knowledge_ranking import merge_selection, rank_knowledge
+from agent_execution.nl2agent.knowledge_ranking import merge_selection, rank_knowledge
 
 logger = logging.getLogger(__name__)
 

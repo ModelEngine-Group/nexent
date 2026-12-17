@@ -561,7 +561,7 @@ def test_signed_automation_preparation_preserves_legacy_and_rejects_wrong_run(
     application.include_router(automation_ingress.router)
     task = {"task_id": 8, "conversation_id": 7}
     mocker.patch.object(automation_ingress.agent_automation_facade, "_get_owned_task", return_value=task)
-    lookup = mocker.patch.object(automation_ingress, "get_run", return_value=admitted)
+    lookup = mocker.patch("infrastructure.rdb.automation_execution.get_run", return_value=admitted)
     adopted = mocker.patch.object(automation_ingress.agent_automation_runner, "prepare_admitted_manual_run")
     legacy = mocker.patch.object(automation_ingress.agent_automation_runner, "prepare_manual_run",
                                  return_value=({"run_id": 99}, None, 0.0))
@@ -635,7 +635,7 @@ def test_signed_snapshot_callback_rejects_a_stale_task_revision(monkeypatch, moc
     application.include_router(automation_ingress.router)
     task = {"task_id": 8, "conversation_id": 7, "instruction": "requirements changed"}
     mocker.patch.object(automation_ingress.agent_automation_facade, "_get_owned_task", return_value=task)
-    mocker.patch.object(automation_ingress, "get_run", return_value={
+    mocker.patch("infrastructure.rdb.automation_execution.get_run", return_value={
         "trigger_type": "MANUAL", "task_id": 8, "conversation_id": 7, "user_message_id": 21,
     })
     prepare = mocker.patch.object(automation_ingress.agent_automation_runner, "prepare_admitted_manual_run")

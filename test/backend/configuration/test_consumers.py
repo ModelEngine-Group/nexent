@@ -137,7 +137,7 @@ def test_identity_limit_uses_snapshot_instead_of_import_time_constant(mocker):
 
 
 async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
-    from infrastructure import agent_model_catalog
+    from agent_execution.preparation import model_catalog as agent_model_catalog
 
     main_record = {
         "model_id": None,
@@ -171,7 +171,7 @@ async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
 
 
 async def test_resolved_model_bindings_capture_current_logprobs_flag(mocker):
-    from infrastructure import agent_model_catalog
+    from agent_execution.preparation import model_catalog as agent_model_catalog
     from test.sdk.core.model_service.conftest import (
         openai_profile as resolved_profile_fixture,
     )

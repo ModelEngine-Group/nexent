@@ -37,9 +37,9 @@ from runtime.agentos.nl2agent_prompt import (
 from runtime.thread_management import runtime_thread_manager
 
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.nl2agent_receipt import extract_nl2agent_receipt
-from infrastructure.nl2agent_resource_ranking import _rank_resource_catalog
-from infrastructure.nl2agent_resource_recommendation import (
+from agent_execution.nl2agent.receipt import extract_nl2agent_receipt
+from agent_execution.nl2agent.resource_ranking import _rank_resource_catalog
+from agent_execution.nl2agent.resource_recommendation import (
     Nl2AgentResourceError,
     recommend_installable_resources,
     recommend_installed_resources,

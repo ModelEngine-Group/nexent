@@ -10,7 +10,7 @@ from typing import Annotated, Any, Dict, Literal, Optional
 from fastapi import APIRouter, Header, HTTPException, Path, Query, Request
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 
-from management.db.conversation.repository import get_conversation_list_page
+from management.services.conversation.service import conversation_history_page
 from management.services.conversation.service import (
     branch_conversation_service,
     create_new_conversation,
@@ -246,14 +246,8 @@ async def list_conversations_endpoint(
         user_id, tenant_id = get_current_user_id(authorization)
         if not user_id:
             raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail="Unauthorized access, Please login first")
-        conversations = get_conversation_list_page(
-            user_id=user_id,
-            today_start_ms=today_start_ms,
-            week_start_ms=week_start_ms,
-            limit=limit,
-            offset=offset,
-            **({"conversation_type": conversation_type} if conversation_type is not None else {}),
-            **({"cursor": cursor} if cursor is not None else {}),
+        conversations = conversation_history_page(
+            user_id, today_start_ms, week_start_ms, limit, offset, conversation_type, cursor,
         )
         return ConversationResponse(code=0, message="success", data=conversations)
     except ValueError as exc:

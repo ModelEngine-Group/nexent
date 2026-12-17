@@ -21,7 +21,7 @@ from runtime.agentos.persisted_agent_preparation import (
     compile_workbench_snapshot,
 )
 
-from infrastructure.agent_context_inputs import prepend_current_time
+from agent_execution.preparation.context_inputs import prepend_current_time
 from agent_execution.preparation.knowledge_scope import resolve_root_version
 from agent_execution.snapshot.input import export_conversation_history
 from infrastructure.agentos_identity import ServicePrincipal

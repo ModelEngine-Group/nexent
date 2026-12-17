@@ -19,6 +19,7 @@ with (
     patch("nexent.storage.minio_config.MinIOStorageConfig.validate", lambda self: None),
 ):
     from management.db.conversation import repository
+    from infrastructure.rdb import conversation_projection
     from management.db.models import (
         ConversationMessage,
         ConversationMessageUnit,
@@ -40,6 +41,7 @@ def session_scope():
 
 
 repository.get_db_session = session_scope
+conversation_projection.get_db_session = session_scope
 migration = Path("/opt/deploy/sql/migrations/v2.9.0_018_knowledge_source_reference.sql")
 try:
     with engine.begin() as connection:
@@ -134,7 +136,7 @@ try:
     )
 
     def persist(identity, sources):
-        return repository.persist_assistant_run_batch(
+        return conversation_projection.persist_assistant_run_batch(
             message_id=identity,
             conversation_id=1,
             message_content="answer",

@@ -631,7 +631,7 @@ class TestCommunityDownload:
     """Test POST /mcp-tools/community/{market_id}/download"""
 
     @patch('management.api.mcp.management.get_current_user_info')
-    @patch('management.api.mcp.management.increment_mcp_market_download_count')
+    @patch('management.services.repository.mcp.service.increment_mcp_market_download_count')
     def test_download_success(self, mock_inc, mock_auth):
         """Test successful download count increment."""
         mock_auth.return_value = ("uid", "tid", "en")
@@ -641,7 +641,7 @@ class TestCommunityDownload:
         mock_inc.assert_called_once_with(1)
 
     @patch('management.api.mcp.management.get_current_user_info')
-    @patch('management.api.mcp.management.increment_mcp_market_download_count')
+    @patch('management.services.repository.mcp.service.increment_mcp_market_download_count')
     def test_download_unauthorized(self, mock_inc, mock_auth):
         """Test download returns 401 on UnauthorizedError."""
         mock_auth.side_effect = UnauthorizedError("unauthorized")
@@ -649,7 +649,7 @@ class TestCommunityDownload:
         assert resp.status_code == HTTPStatus.UNAUTHORIZED
 
     @patch('management.api.mcp.management.get_current_user_info')
-    @patch('management.api.mcp.management.increment_mcp_market_download_count')
+    @patch('management.services.repository.mcp.service.increment_mcp_market_download_count')
     def test_download_server_error(self, mock_inc, mock_auth):
         """Test download returns 500 on unexpected error."""
         mock_auth.return_value = ("uid", "tid", "en")
@@ -966,7 +966,7 @@ class TestMcpMarketAuditEntries:
         assert "secret review text" not in messages[0]
 
     @patch('management.api.mcp.management.get_current_user_info')
-    @patch('management.api.mcp.management.increment_mcp_market_download_count')
+    @patch('management.services.repository.mcp.service.increment_mcp_market_download_count')
     def test_download_emits_audit_entry(self, mock_incr, mock_auth, caplog):
         """Successful install records who downloaded which market listing."""
         import logging

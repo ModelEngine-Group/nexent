@@ -20,6 +20,7 @@ MIGRATED_MODULES = {
     'agent/nl2agent/resource_flow.py',
     'agent/nl2agent/receipts.py',
     'a2a/catalog.py',
+    'a2a/registry.py',
     'a2a/http_client.py',
     'a2a/nacos.py',
     'a2a/service.py',
@@ -582,3 +583,36 @@ def test_shared_agent_execution_and_management_service_boundaries():
         check_imports(MANAGEMENT_SERVICES / name, ("fastapi.", "starlette.", "management.api."))
     for name in ("config", "dreaming", "record", "long_term"):
         check_imports(BACKEND_ROOT / "management/api/memory" / f"{name}.py", ("management.db.", "infrastructure.rdb."))
+
+
+def test_business_modules_do_not_reexport_same_name_imports():
+    violations = []
+    for source in BACKEND_ROOT.rglob("*.py"):
+        if source.name == "__init__.py" or any(part.startswith(".") for part in source.relative_to(BACKEND_ROOT).parts):
+            continue
+        for node in ast.parse(source.read_bytes()).body:
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                for alias in node.names:
+                    if alias.name == alias.asname:
+                        violations.append((str(source.relative_to(BACKEND_ROOT)), node.lineno, alias.name))
+    assert not violations
+
+
+def test_management_api_does_not_import_database_modules():
+    violations = []
+    for source in (BACKEND_ROOT / "management" / "api").rglob("*.py"):
+        for node in ast.walk(ast.parse(source.read_bytes())):
+            if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                continue
+            prefix = ""
+            if isinstance(node, ast.ImportFrom):
+                if node.level:
+                    package = source.relative_to(BACKEND_ROOT).parts[:-node.level]
+                    prefix = ".".join(package) + "."
+                if node.module:
+                    prefix += node.module + "."
+            for alias in node.names:
+                target = (prefix + alias.name).removeprefix("backend.")
+                if (target + ".").startswith(("management.db.", "infrastructure.rdb.")):
+                    violations.append((str(source.relative_to(BACKEND_ROOT)), node.lineno, target))
+    assert not violations

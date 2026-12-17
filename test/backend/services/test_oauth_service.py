@@ -1009,3 +1009,18 @@ class TestGetAuthorizeUrlEdgeCases(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_oauth_login_prefers_existing_provider_binding():
+    with patch.object(oauth_service_module, "get_oauth_account_by_provider") as binding, \
+            patch.object(oauth_service_module, "find_account_user_id_by_email") as lookup:
+        binding.return_value = {"user_id": "bound-user"}
+        assert oauth_service_module.resolve_oauth_login("provider", "subject", "user@example.org") == "bound-user"
+        binding.assert_called_once_with("provider", "subject")
+        lookup.assert_not_called()
+        binding.return_value = None
+        assert oauth_service_module.resolve_oauth_login("provider", "subject", None) is None
+        lookup.assert_not_called()
+        lookup.return_value = "email-user"
+        assert oauth_service_module.resolve_oauth_login("provider", "subject", "user@example.org") == "email-user"
+        lookup.assert_called_once_with("user@example.org")

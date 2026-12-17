@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Skill visibility and configuration contract regression tests."""
 
+from infrastructure import workbench_skill_execution
 from copy import deepcopy
 from unittest.mock import Mock
 
@@ -42,7 +43,7 @@ def test_visible_result_matches_previous_enrich_then_filter_policy(service, mock
     for row in rows:
         # The old implementation enriched every row before using this policy.
         enriched = service._enrich_configs_from_yaml(dict(row, tool_ids=[row["skill_id"], 7, 7]))
-        if permission.can_view_skill(skill=enriched, user_id="user", user_role=role, user_group_ids=set(groups)):
+        if workbench_skill_execution.can_view_skill(skill=enriched, user_id="user", user_role=role, user_group_ids=set(groups)):
             enriched["permission"] = permission.resolve_skill_permission(
                 skill=enriched, user_id="user", user_role=role, user_group_ids=set(groups))
             expected.append(enriched)

@@ -2,6 +2,8 @@
 
 """Read the current resumable turn without reviving an older assistant message."""
 
+from contracts.conversation import NO_ASSISTANT_MESSAGE
+from infrastructure.rdb import conversation_admission_state
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -114,7 +116,7 @@ def test_cursorless_resume_requires_a_unique_owned_legacy_receipt(database, rece
 
 
 def test_cursorless_resume_does_not_return_an_assistant_behind_the_head(database, receipt_table):
-    assert store.read_cursorless_resume(42, "actor", "tenant") == store.NO_ASSISTANT_MESSAGE
+    assert store.read_cursorless_resume(42, "actor", "tenant") == NO_ASSISTANT_MESSAGE
     with database.sessions() as session:
         add_assistant(session)
         add_receipt(session, "a" * 32)
@@ -167,9 +169,9 @@ def test_confirmation_resolves_only_the_structurally_linked_adjacent_draft(datab
             created_by="actor", updated_by="actor", delete_flag="N",
         ))
     expected = 7 if defect is None else None
-    assert store.previous_automation_invitation(42, "tenant", "actor", 2) == expected
-    assert store.previous_automation_invitation(42, "tenant", "other", 2) is None
-    assert store.previous_automation_invitation(42, "tenant", "actor", 4) is None
+    assert conversation_admission_state.previous_automation_invitation(42, "tenant", "actor", 2) == expected
+    assert conversation_admission_state.previous_automation_invitation(42, "tenant", "other", 2) is None
+    assert conversation_admission_state.previous_automation_invitation(42, "tenant", "actor", 4) is None
 
 
 def test_cursorless_resume_enforces_ownership_and_workbench_feature(database, monkeypatch):
@@ -208,7 +210,7 @@ def test_confirmation_applies_metadata_at_the_staged_version(database, advance):
         assert database.creates == []
     else:
         confirmed = store.confirm_turn(turn)
-        assert store.automation_source(confirmed) == {
+        assert conversation_admission_state.automation_source(confirmed) == {
             "task_id": 5, "source_message_id": 23, "user_message": "hello",
         }
     with database.sessions() as session:
@@ -235,9 +237,9 @@ def test_admission_recovery_reads_the_same_staged_turn(database, consumer):
     if consumer == "cursorless":
         pending = store.read_cursorless_resume(42, "actor", "tenant")
     elif consumer == "automation":
-        pending = store.automation_turn(REFERENCE, "actor", "tenant")
-        assert store.automation_turn(REFERENCE, "actor", "other") is None
-        assert store.automation_source(turn) is None
+        pending = conversation_admission_state.automation_turn(REFERENCE, "actor", "tenant")
+        assert conversation_admission_state.automation_turn(REFERENCE, "actor", "other") is None
+        assert conversation_admission_state.automation_source(turn) is None
     elif consumer == "background":
         pending = store.read_background_turn("scope", REFERENCE, "actor", "tenant")
         assert store.read_background_turn("different-scope", REFERENCE, "actor", "tenant") is None

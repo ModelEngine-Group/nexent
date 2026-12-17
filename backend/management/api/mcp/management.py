@@ -20,7 +20,8 @@ from management.services.repository.mcp.service import (
     update_community_mcp_service,
     delete_community_mcp_service,
 )
-from management.db.mcp.market import increment_mcp_market_download_count
+from functools import partial
+from management.services.repository.mcp.service import record_market_download
 from contracts.errors.exceptions import ForbiddenError
 from contracts.tool import McpBatchDeleteRequest
 from management.services.mcp.service import delete_mcp_service
@@ -585,14 +586,7 @@ async def increment_community_mcp_download_count_api(
     """Increment the download counter when a user installs a community MCP."""
     try:
         user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
-        increment_mcp_market_download_count(market_id)
-        record_security_event(
-            "mcp_market_download",
-            request=http_request,
-            user_id=user_id,
-            tenant_id=tenant_id,
-            details={"market_id": market_id},
-        )
+        record_market_download(market_id, user_id, tenant_id, audit=partial(record_security_event, request=http_request))
         return JSONResponse(status_code=HTTPStatus.OK, content={"status": "success", "data": None})
     except UnauthorizedError as exc:
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))

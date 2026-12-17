@@ -11,16 +11,14 @@ from starlette.responses import StreamingResponse
 from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest
 from agentos.protocol import MAX_REQUEST_BYTES, ManagementOperation
 from agentos.creator_ingress import CreatorIngressRequest
-from contracts.roles import roles_from_record
 from infrastructure.redis.creator_ingress import creator_stream_bus
 from management.api.agent.creator.routes import open_nl2agent_response
 from management.api.system.agentos_request import read_agentos_callback
 from management.api.skill.creation import open_nl2skill_response
-from management.db.identity.user_tenant import get_user_tenant_in_tenant
+from management.services.agent.authorization import can_create_resource
 from management.services.agent.creator.draft_commands import apply_owned_prompt
-from infrastructure.agent_output.creator_stream import bind_creator_trajectory
+from agent_execution.output.creator_stream import bind_creator_trajectory
 from nexent.core.concurrency import run_blocking
-from permission.rbac import has_permission
 
 router = APIRouter()
 CREATOR_APIS = {
@@ -34,15 +32,11 @@ async def project_creator_run(request: Request):
     payload, actor = await read_agentos_callback(
         request, ManagementOperation.PREPARE_CREATOR_RUN, CreatorIngressRequest, max_bytes=MAX_REQUEST_BYTES,
     )
-    membership = await run_blocking(
-        "creator-runtime-permission", get_user_tenant_in_tenant, actor.user_id, actor.tenant_id,
+    permission = f"{payload.kind}:create"
+    allowed = await run_blocking(
+        "creator-runtime-permission", can_create_resource, actor.user_id, actor.tenant_id, permission,
         lane="control-io", owner="management",
     )
-    permission = f"{payload.kind}:create"
-    try:
-        allowed = has_permission(roles_from_record(membership), permission)
-    except ValueError:
-        allowed = False
     if not allowed:
         raise HTTPException(status_code=403, detail=f"Missing required permission: {permission}")
     schema, open_projection = CREATOR_APIS[payload.kind]

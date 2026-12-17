@@ -2,6 +2,7 @@
 
 """Unit tests for ASSET_OWNER visibility helpers."""
 
+from agent_execution.preparation import debug_access
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -63,7 +64,7 @@ class TestCanViewSkill:
 class TestResolveAgentListPermission:
     def test_asset_owner_agent_read_only_for_non_asset_owner_role(self):
         agent = {"tenant_id": ASSET_OWNER_TENANT_ID, "created_by": "user1", "ingroup_permission": PERMISSION_EDIT}
-        result = aov.resolve_agent_list_permission(
+        result = debug_access.resolve_agent_list_permission(
             user_role="ADMIN",
             agent=agent,
             user_id="user1",
@@ -73,7 +74,7 @@ class TestResolveAgentListPermission:
 
     def test_asset_owner_role_creator_gets_edit_on_asset_owner_agent(self):
         agent = {"tenant_id": ASSET_OWNER_TENANT_ID, "created_by": "user1", "ingroup_permission": PERMISSION_READ}
-        result = aov.resolve_agent_list_permission(
+        result = debug_access.resolve_agent_list_permission(
             user_role=ASSET_OWNER_ROLE,
             agent=agent,
             user_id="user1",
@@ -83,7 +84,7 @@ class TestResolveAgentListPermission:
 
     def test_regular_agent_creator_gets_edit(self):
         agent = {"tenant_id": "tenant_a", "created_by": "user1", "ingroup_permission": PERMISSION_READ}
-        result = aov.resolve_agent_list_permission(
+        result = debug_access.resolve_agent_list_permission(
             user_role="USER",
             agent=agent,
             user_id="user1",
@@ -93,7 +94,7 @@ class TestResolveAgentListPermission:
 
     def test_regular_agent_uses_ingroup_permission_when_not_creator(self):
         agent = {"tenant_id": "tenant_a", "created_by": "other", "ingroup_permission": PERMISSION_READ}
-        result = aov.resolve_agent_list_permission(
+        result = debug_access.resolve_agent_list_permission(
             user_role="USER",
             agent=agent,
             user_id="user1",

@@ -12,13 +12,7 @@ from pydantic import BaseModel, Field
 
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, UnauthorizedError
-from management.db.evaluation.annotation import (
-    batch_upsert_annotations,
-    create_annotation_schema,
-    delete_annotations_by_evaluation_schema,
-    list_annotation_schemas,
-)
-from management.services.evaluation.annotations import annotation_stats, delete_schema, update_schema
+from management.services.evaluation.annotations import TenantAnnotations
 from permission.authentication.session import get_current_user_id
 
 
@@ -42,7 +36,7 @@ router = APIRouter(prefix="/evaluation-annotations")
 async def list_schemas_api(authorization: str | None = Header(None)):
     try:
         _, tenant_id = get_current_user_id(authorization)
-        data = list_annotation_schemas(tenant_id=tenant_id)
+        data = TenantAnnotations(tenant_id).schemas()
         return _ok(data)
     except AppException:
         raise
@@ -60,14 +54,7 @@ async def create_schema_api(
 ):
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        data = create_annotation_schema(
-            tenant_id=tenant_id,
-            user_id=user_id,
-            name=payload.name,
-            description=payload.description,
-            annotation_type=payload.annotation_type,
-            options=payload.options,
-        )
+        data = TenantAnnotations(tenant_id).create_schema(user_id, payload)
         return _ok(data)
     except UnauthorizedError:
         raise AppException(ErrorCode.COMMON_UNAUTHORIZED, "Authentication required")
@@ -88,7 +75,7 @@ async def update_schema_api(
 ):
     try:
         _, tenant_id = get_current_user_id(authorization)
-        data = update_schema(schema_id, tenant_id, name=name, description=description, options=options)
+        data = TenantAnnotations(tenant_id).update_schema(schema_id, name=name, description=description, options=options)
         return _ok(data)
     except UnauthorizedError:
         raise AppException(ErrorCode.COMMON_UNAUTHORIZED, "Authentication required")
@@ -106,7 +93,7 @@ async def delete_schema_api(
 ):
     try:
         _, tenant_id = get_current_user_id(authorization)
-        delete_schema(schema_id, tenant_id)
+        TenantAnnotations(tenant_id).delete_schema(schema_id)
         return _ok()
     except UnauthorizedError:
         raise AppException(ErrorCode.COMMON_UNAUTHORIZED, "Authentication required")
@@ -129,9 +116,7 @@ async def get_annotations_api(
 ):
     try:
         _, tenant_id = get_current_user_id(authorization)
-        from management.db.evaluation.annotation import list_annotations_by_evaluation_id
-
-        data = list_annotations_by_evaluation_id(tenant_id=tenant_id, agent_evaluation_id=agent_evaluation_id)
+        data = TenantAnnotations(tenant_id).annotations(agent_evaluation_id)
         return _ok(data)
     except UnauthorizedError:
         raise AppException(ErrorCode.COMMON_UNAUTHORIZED, "Authentication required")
@@ -150,11 +135,7 @@ async def batch_upsert_annotations_api(
 ):
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        batch_upsert_annotations(
-            tenant_id=tenant_id,
-            user_id=user_id,
-            annotations=payload.annotations,
-        )
+        TenantAnnotations(tenant_id).save_annotations(user_id, payload)
         return _ok()
     except UnauthorizedError:
         raise AppException(ErrorCode.COMMON_UNAUTHORIZED, "Authentication required")
@@ -179,12 +160,7 @@ async def delete_annotations_api(
     """
     try:
         _, tenant_id = get_current_user_id(authorization)
-        deleted = delete_annotations_by_evaluation_schema(
-            tenant_id=tenant_id,
-            agent_evaluation_id=agent_evaluation_id,
-            schema_id=schema_id,
-        )
-        return _ok({"deleted": deleted})
+        return _ok(TenantAnnotations(tenant_id).clear_schema(agent_evaluation_id, schema_id))
     except UnauthorizedError:
         raise AppException(ErrorCode.COMMON_UNAUTHORIZED, "Authentication required")
     except AppException:
@@ -202,7 +178,7 @@ async def get_annotation_stats_api(
 ):
     try:
         _, tenant_id = get_current_user_id(authorization)
-        data = annotation_stats(tenant_id, agent_evaluation_id, schema_id)
+        data = TenantAnnotations(tenant_id).annotation_stats(agent_evaluation_id, schema_id)
         return _ok(data)
     except UnauthorizedError:
         raise AppException(ErrorCode.COMMON_UNAUTHORIZED, "Authentication required")

@@ -20,7 +20,7 @@ from jiuwen_bridge_runtime import stop_infrastructure
 from jiuwen_context_runtime import context_database
 from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
-from infrastructure.agent_context_inputs import build_context_inputs
+from agent_execution.preparation.context_inputs import build_context_inputs
 from agent_execution.preparation.prompt_catalog import load_agent_prompt_bundle
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo

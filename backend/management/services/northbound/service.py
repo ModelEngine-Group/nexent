@@ -924,3 +924,16 @@ async def generate_conversation_title(
         model_id=model_id,
     )
     return {"message": "success", "data": title, "requestId": ctx.request_id}
+
+
+def record_chat_outcome(payload, actor):
+    if payload.reservation_key:
+        asyncio.create_task(_release_idempotency_after_delay(payload.reservation_key))
+    if payload.accepted and payload.token_id and payload.token_id > 0:
+        try:
+            log_token_usage(
+                token_id=payload.token_id, call_function_name=payload.operation, related_id=payload.conversation_id,
+                created_by=actor.user_id, metadata=payload.metadata,
+            )
+        except Exception as exc:  # noqa: BLE001 - accounting must not interrupt a run or cancellation
+            logger.warning("Northbound chat accounting unavailable: %s", type(exc).__name__)

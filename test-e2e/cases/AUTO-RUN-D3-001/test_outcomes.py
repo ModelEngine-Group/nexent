@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from starlette.responses import StreamingResponse
 
 from shared.automation_run_fixture import run_store
+from infrastructure.rdb import automation_execution, workbench_mounts
 from shared.factories.redis_target import deployed_redis_urls
 
 from agentos.protocol import AgentRunReference, WorkbenchSkillLookup
@@ -198,7 +199,7 @@ async def test_stream_result_and_own_message_identity(run_store, runtime, wire, 
     assert result["status"] == expected
     assert result["assistant_message_id"] != previous
     assert_identity(run_store, result, assistant=mode != "preparation_failed")
-    task = runs.get_task(run_store.task["task_id"], ACTOR.tenant_id, ACTOR.user_id)
+    task = automation_execution.get_task(run_store.task["task_id"], ACTOR.tenant_id, ACTOR.user_id)
     assert task["consecutive_failures"] == (0 if expected == "SUCCEEDED" else 1)
     assert task["last_run_status"] == expected
     if mode != "preparation_failed":
@@ -287,11 +288,11 @@ async def test_workbench_execution_prepares_owned_scope_and_projects_result(
         skill_id, version = 44, 2
         snapshot = {
             **task["runtime_snapshot"],
-            runs.WORKBENCH_EXECUTION_KEY: {
+            workbench_mounts.WORKBENCH_EXECUTION_KEY: {
                 "config": {**config, "skill_mounts": [{"skill_id": skill_id}]}, "version": version,
             },
         }
-        task = runs.update_task(task["task_id"], ACTOR.tenant_id, ACTOR.user_id, {"runtime_snapshot": snapshot})
+        task = automation_execution.update_task(task["task_id"], ACTOR.tenant_id, ACTOR.user_id, {"runtime_snapshot": snapshot})
 
     root = SimpleNamespace(agent_id=7, version_no=2)
     plan = SimpleNamespace(root=SimpleNamespace(identity=root), child_mounts=(), root_skills=())
@@ -330,7 +331,7 @@ async def test_workbench_execution_prepares_owned_scope_and_projects_result(
     assistant = next(row for row in run_store.rows(ConversationMessage)
                      if row["message_id"] == result["assistant_message_id"])
     assert assistant["conversation_id"] == 1 and assistant["message_content"] == ANSWER
-    task = runs.get_task(run_store.task["task_id"], ACTOR.tenant_id, ACTOR.user_id)
+    task = automation_execution.get_task(run_store.task["task_id"], ACTOR.tenant_id, ACTOR.user_id)
     assert task["fire_count"] == int(trigger == "SCHEDULED")
     if trigger == "SCHEDULED":
         assert task["next_fire_at"] > run_store.task["next_fire_at"]
@@ -351,7 +352,7 @@ async def test_automation_uses_current_saved_model(run_store, runtime, monkeypat
     config = {"schema_version": 4, "mode": "generic_chat"}
     snapshot = {"model_id": 101}
     if workbench_mode:
-        snapshot[runs.WORKBENCH_EXECUTION_KEY] = {"config": config, "version": 2}
+        snapshot[workbench_mounts.WORKBENCH_EXECUTION_KEY] = {"config": config, "version": 2}
         root = SimpleNamespace(identity=SimpleNamespace(agent_id=7, version_no=2))
         plan = SimpleNamespace(root=root, child_mounts=(), root_skills=())
         monkeypatch.setattr(workbench, "ENABLE_AGENT_WORKBENCH", True)
@@ -366,7 +367,7 @@ async def test_automation_uses_current_saved_model(run_store, runtime, monkeypat
             conversation.workbench_config = config
             conversation.workbench_config_version = 2
     task_id = run_store.task["task_id"]
-    runs.update_task(task_id, ACTOR.tenant_id, ACTOR.user_id, {"runtime_snapshot": snapshot, "timeout_seconds": 5})
+    automation_execution.update_task(task_id, ACTOR.tenant_id, ACTOR.user_id, {"runtime_snapshot": snapshot, "timeout_seconds": 5})
     if selection == "switched":
         assert model_records.delete_model_record(101, ACTOR.user_id, ACTOR.tenant_id)
     elif selection == "deleted":
@@ -396,7 +397,7 @@ async def test_automation_uses_current_saved_model(run_store, runtime, monkeypat
     if manual_run is not None:
         for field in ("run_id", "status", "error_code", "assistant_message_id"):
             assert manual_run[field] == result[field]
-    task = runs.get_task(task_id, ACTOR.tenant_id, ACTOR.user_id)
+    task = automation_execution.get_task(task_id, ACTOR.tenant_id, ACTOR.user_id)
     assert task["fire_count"] == int(trigger == "SCHEDULED")
     if selection == "switched":
         assert result["status"] == "SUCCEEDED"

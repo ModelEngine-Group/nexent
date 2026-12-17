@@ -12,9 +12,8 @@ from agentos.automation_ingress import (
     AutomationManualPreparation,
     AutomationRunCancellation,
 )
-from contracts.errors.exceptions import AgentAutomationError, AutomationCapabilityBindingInvalidError, AutomationNotFoundError
-from infrastructure.automation_execution import automation_task_revision
-from infrastructure.rdb.automation_execution import get_run
+from contracts.errors.exceptions import AgentAutomationError
+from management.services.automation.service import admitted_manual_run
 from management.api.system.agentos_request import read_agentos_callback
 from management.api.automation.agent_automation import _map_error, _public_run
 from management.services.automation.runner import agent_automation_runner
@@ -38,18 +37,10 @@ async def prepare_automation_run(request: Request) -> AutomationManualAdmission:
             run, snapshot, remaining = await agent_automation_runner.prepare_manual_run(task)
         else:
             admitted = await run_blocking(
-                "manual-automation-run-binding", get_run, payload.run_id, actor.tenant_id, actor.user_id,
+                "manual-automation-run-binding", admitted_manual_run, task, payload.run_id,
+                actor.tenant_id, actor.user_id, payload.source,
                 lane="control-io", owner="management",
             )
-            if admitted is None or (admitted["trigger_type"], admitted["task_id"], admitted["conversation_id"]) != (
-                "MANUAL", task["task_id"], task["conversation_id"],
-            ):
-                raise AutomationNotFoundError("Automation run not found.")
-            if payload.source is not None and (
-                admitted.get("user_message_id") != payload.source.message_id
-                or automation_task_revision(task) != payload.source.task_revision
-            ):
-                raise AutomationCapabilityBindingInvalidError("Automation preparation has changed.")
             options = {"source": payload.source} if payload.source is not None else {}
             run, snapshot, remaining = await agent_automation_runner.prepare_admitted_manual_run(task, admitted, **options)
     except AgentAutomationError as exc:

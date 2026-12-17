@@ -53,7 +53,7 @@ from infrastructure.agentos_client import AgentOSClient
 from infrastructure.agent_output.agentos_events import active_run_error_response, debug_preparation_events
 from management.services.agent.runtime.events import present_ephemeral_stream, present_public_resume
 from nexent.core.concurrency import run_blocking
-from infrastructure.agent_output.creator_stream import bind_creator_trajectory
+from agent_execution.output.creator_stream import bind_creator_trajectory
 
 logger = logging.getLogger(__name__)
 
@@ -209,7 +209,7 @@ async def forward_conversation_run(
     if payload.user_message == "saved":
         if request.is_debug or payload.resume or (request.conversation_id or 0) <= 0:
             raise HTTPException(status_code=422, detail={"code": "AGENTOS_INVALID_SAVED_USER_REQUEST"})
-        from infrastructure.agent_context_inputs import strip_current_time_prefix
+        from nexent.core.agents.prompt.user_context import strip_current_time_prefix
 
         message_index = 2 * sum(item.role == "user" for item in request.history or [])
         try:

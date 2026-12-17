@@ -10,7 +10,7 @@ from runtime.agentos.nl2agent_catalog import project_creator_catalog
 
 from infrastructure.nl2agent_binding_facts import verified_binding_facts
 from infrastructure.nl2agent_draft_validation import AGENT_DRAFT_FIELD_ORDER
-from infrastructure.nl2agent_prompt_workflow import (
+from agent_execution.nl2agent.prompt_workflow import (
     binding_revision,
     read_pending_prompt,
     refresh_prompt_basis,

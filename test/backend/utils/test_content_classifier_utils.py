@@ -4,7 +4,7 @@
 
 import pytest
 
-from infrastructure.agent_output.skill_content_classifier import (
+from agent_execution.output.skill_content_classifier import (
     ContentClassifier,
 )
 

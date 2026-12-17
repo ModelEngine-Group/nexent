@@ -45,7 +45,7 @@ def _stub_northbound_caller(mocker):
             token_id=7,
         ),
     )
-    mocker.patch("management.api.northbound.routes.get_user_role_by_tenant", return_value="ADMIN")
+    mocker.patch("management.services.permission.api_keys.get_user_role_by_tenant", return_value="ADMIN")
 
 
 def test_api_users_batch_create_records_audit_entry(caplog, mocker):

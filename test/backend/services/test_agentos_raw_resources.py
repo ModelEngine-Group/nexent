@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Preserve authorized knowledge and Workbench resources in debug handoff."""
 
+from infrastructure import workbench_plan
 import json
 from unittest.mock import AsyncMock
 
@@ -38,7 +39,7 @@ async def test_debug_exports_authorized_scope_and_mount_plan(preparation, mocker
     if use_workbench:
         root = workbench.RuntimeAgentIdentity("agent:7:v0", 7, 0, "draft", "Draft", "SYSTEM")
         plan = workbench.ResolvedAgentPlan(
-            workbench.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None), (),
+            workbench_plan.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None), (),
         )
         mocker.patch.object(run_controls, "validate_agent_model_selection")
         mocker.patch.object(run_controls, "preflight_agent_turn_controls")

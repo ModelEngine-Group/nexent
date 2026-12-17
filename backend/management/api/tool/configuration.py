@@ -21,7 +21,7 @@ from contracts.tool import (
 )
 from fastapi import APIRouter, Body, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from management.db.identity.user_tenant import get_user_email_map
+from management.services.tool.configuration import replace_tool_labels
 from web.server.security_audit import record_security_event
 from permission.authentication.session import get_current_user_id
 from management.services.tool.configuration import (
@@ -350,23 +350,15 @@ async def update_tool_labels_api(
     """
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        from management.db.tool.repository import update_tool_labels
-
-        updated = update_tool_labels(tool_id, tenant_id, labels, user_id)
-        if not updated:
+        updated = replace_tool_labels(tool_id, tenant_id, labels, user_id)
+        if updated is None:
             raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Tool not found or access denied")
-        updated_by_name = get_user_email_map([user_id]).get(user_id, "")
-        from management.services.identity.display import load_cas_identities
-
-        cas_identity = load_cas_identities([user_id]).get(user_id, {})
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content={
                 "message": "Labels updated successfully",
                 "status": "success",
-                "labels": labels,
-                "updated_by_name": updated_by_name,
-                "updated_by_cas_username": cas_identity.get("cas_username"),
+                **updated,
             },
         )
     except HTTPException:

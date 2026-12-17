@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Management half of direct Runtime conversation admission."""
 
+from contracts.conversation import NO_ASSISTANT_MESSAGE
 from anyio import CancelScope
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError as RequestValidationError
@@ -24,7 +25,6 @@ from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.errors.exceptions import RunModelControlsError, WorkbenchError
 from agentos.errors import RuntimeServiceUnavailableError
 from infrastructure.agent_output.agentos_events import debug_preparation_events
-from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.redis.workbench_debug_grant import (
     WorkbenchDebugGrantUnavailable,
     release_workbench_debug_grant,
@@ -127,7 +127,7 @@ async def resolve_cursorless_conversation(request: Request) -> CursorlessConvers
     current = await prepared_turn.resolve_cursorless_resume(
         payload.conversation_id, actor.user_id, actor.tenant_id, client,
     )
-    if current == prepared_turn.store.NO_ASSISTANT_MESSAGE:
+    if current == NO_ASSISTANT_MESSAGE:
         return CursorlessConversationResume(kind="empty")
     if isinstance(current, str):
         return CursorlessConversationResume(kind="settled", status=current)
@@ -213,8 +213,8 @@ async def release_debug_conversation(request: Request):
 async def _read_turn(reference, actor):
     try:
         return await run_blocking(
-            "agentos-prepared-turn", prepared_turn.store.read_prepared_turn, reference, actor.user_id,
+            "agentos-prepared-turn", prepared_turn.read_owned_turn, reference, actor.user_id,
             actor.tenant_id, lane="control-io", owner="management",
         )
-    except AdmissionScopeError as exc:
+    except PermissionError as exc:
         raise HTTPException(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"}) from exc

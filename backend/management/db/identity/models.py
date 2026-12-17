@@ -17,7 +17,6 @@ from infrastructure.rdb.base import SCHEMA, TableBase
 # The usage ledger backs northbound accounting from every exposing service,
 # so the model lives in the shared storage adapter layer. Re-exported here so
 # the existing management call sites keep working.
-from infrastructure.rdb.token_usage import UserTokenUsageLog as UserTokenUsageLog
 
 
 class PartnerMappingId(TableBase):

@@ -2,6 +2,7 @@
 
 """Cover Workbench policy and the authorized inputs sent to Runtime."""
 
+from infrastructure import workbench_plan
 import json
 from dataclasses import asdict
 from types import SimpleNamespace
@@ -38,7 +39,7 @@ def plan():
     child = workbench.RuntimeAgentIdentity("agent:8:v5", 8, 5, "writer", "Writer", "PERSISTED")
     skill = workbench.ResolvedSkillMount(9, "skill-a", "A skill", (), {}, files=(("SKILL.md", b"# Skill"),))
     return workbench.ResolvedAgentPlan(
-        workbench.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None),
+        workbench_plan.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None),
         (skill,), child_mounts=(child,),
     )
 

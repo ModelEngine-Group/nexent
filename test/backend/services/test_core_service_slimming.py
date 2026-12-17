@@ -42,7 +42,7 @@ def dependency(monkeypatch, name, **attributes):
      "hello\n\n[Current time: 2026-08-31 00:00:00]\n\nRun workspace: /run/1"),
 ])
 def test_ac002_append_runtime_time(monkeypatch, query, zone, expected):
-    module = load_source(monkeypatch, "infrastructure/agent_context_inputs.py", "slimming_time")
+    module = load_source(monkeypatch, "backend/agent_execution/preparation/context_inputs.py", "slimming_time")
     assert module.prepend_current_time(
         query, zone, now=datetime(2026, 8, 31, tzinfo=timezone.utc)
     ) == expected
@@ -54,8 +54,9 @@ def test_ac002_append_runtime_time(monkeypatch, query, zone, expected):
     ("hello\n\n[当前时间: now]\n\nRun workspace: /run/1", "hello\n\nRun workspace: /run/1"),
 ])
 def test_ac002_strip_runtime_time(monkeypatch, query, expected):
-    module = load_source(monkeypatch, "infrastructure/agent_context_inputs.py", "slimming_time")
-    assert module.strip_current_time_prefix(query) == expected
+    from nexent.core.agents.prompt.user_context import strip_current_time_prefix
+
+    assert strip_current_time_prefix(query) == expected
 
 
 def _project_python_files(root):

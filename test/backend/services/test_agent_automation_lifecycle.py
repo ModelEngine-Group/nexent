@@ -1,4 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from infrastructure.rdb import automation_execution
+from infrastructure.rdb import automation_proposal_store
 import os
 import sys
 from datetime import datetime, timezone
@@ -94,7 +96,7 @@ async def test_chat_proposal_confirm_and_manual_run_appends_same_conversation(mo
         fake_generate_task_content,
     )
     monkeypatch.setattr(
-        facade_module.agent_automation_db,
+        automation_execution,
         "get_task_by_conversation",
         lambda conversation_id, user_id: next(
             (
@@ -127,11 +129,11 @@ async def test_chat_proposal_confirm_and_manual_run_appends_same_conversation(mo
         proposal["confirmed_task_id"] = task["task_id"]
         return task
 
-    monkeypatch.setattr(facade_module.agent_automation_db, "create_proposal", fake_create_proposal)
-    monkeypatch.setattr(facade_module.agent_automation_db, "get_proposal", lambda *args: proposals.get(1))
+    monkeypatch.setattr(automation_proposal_store, "create_proposal", fake_create_proposal)
+    monkeypatch.setattr(automation_proposal_store, "get_proposal", lambda *args: proposals.get(1))
     monkeypatch.setattr(facade_module.agent_automation_db, "update_proposal_task", fake_update_proposal_task)
-    monkeypatch.setattr(facade_module.agent_automation_db, "create_task_from_proposal", fake_create_task_from_proposal)
-    monkeypatch.setattr(facade_module.agent_automation_db, "create_task", fake_create_task)
+    monkeypatch.setattr(automation_proposal_store, "create_task_from_proposal", fake_create_task_from_proposal)
+    monkeypatch.setattr(automation_execution, "create_task", fake_create_task)
 
     service = AgentAutomationFacade()
     proposal = await service.create_proposal(
@@ -161,7 +163,7 @@ async def test_chat_proposal_confirm_and_manual_run_appends_same_conversation(mo
     assert task["conversation_id"] == 321
     assert task["agent_id"] == 7
     assert len(tasks) == 1
-    monkeypatch.setattr(facade_module.agent_automation_db, "get_task", lambda task_id, *_: tasks.get(task_id))
+    monkeypatch.setattr(automation_execution, "get_task", lambda task_id, *_: tasks.get(task_id))
     repeated = await service.confirm_proposal(proposal["proposal_id"], AutomationProposalConfirmRequest(), "tenant", "user")
     assert repeated["task_id"] == task["task_id"]
 
@@ -244,10 +246,10 @@ async def test_chat_proposal_confirm_and_manual_run_appends_same_conversation(mo
     )
     monkeypatch.setattr(runner_module.agent_automation_db, "has_active_run_for_conversation", lambda *args: False)
     monkeypatch.setattr(runner_module.agent_automation_db, "create_run", fake_create_run)
-    monkeypatch.setattr(runner_module.agent_automation_db, "update_run", fake_update_run)
-    monkeypatch.setattr(runner_module.agent_automation_db, "get_run", lambda *args: runs.get(21))
-    monkeypatch.setattr(runner_module.agent_automation_db, "get_task", lambda *args: tasks.get(11))
-    monkeypatch.setattr(runner_module.agent_automation_db, "update_task", fake_update_task)
+    monkeypatch.setattr(automation_execution, "update_run", fake_update_run)
+    monkeypatch.setattr(automation_execution, "get_run", lambda *args: runs.get(21))
+    monkeypatch.setattr(automation_execution, "get_task", lambda *args: tasks.get(11))
+    monkeypatch.setattr(automation_execution, "update_task", fake_update_task)
 
     run = await runner_module.AgentAutomationRunner().execute_task(
         task,

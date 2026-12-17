@@ -2,7 +2,6 @@
 """Signed preparation, audit and reservation callbacks for Runtime northbound chat."""
 
 import asyncio
-import logging
 from http import HTTPStatus
 
 from fastapi import APIRouter, HTTPException, Request
@@ -28,13 +27,11 @@ from agentos.northbound_chat import (
 from infrastructure.redis.run_state import runtime_state_service
 from management.api.agent.ingress.conversation import stage_authorized_conversation
 from management.api.system.agentos_request import read_agentos_callback
-from infrastructure.rdb.token_usage import log_token_usage
 from management.services.northbound import service as northbound
 from management.services.agent.prepared import turn as prepared_turn
 from management.services.agent.runtime.client import _agentos_client
 
 router = APIRouter()
-logger = logging.getLogger(__name__)
 
 
 @router.post(ManagementOperation.PREPARE_NORTHBOUND_CHAT.value, include_in_schema=False)
@@ -92,16 +89,7 @@ async def record_northbound_chat(request: Request):
     payload, actor = await read_agentos_callback(
         request, ManagementOperation.NORTHBOUND_CHAT_AUDIT, NorthboundChatAudit, max_bytes=MAX_REQUEST_BYTES,
     )
-    if payload.reservation_key:
-        asyncio.create_task(northbound._release_idempotency_after_delay(payload.reservation_key))
-    if payload.accepted and payload.token_id and payload.token_id > 0:
-        try:
-            log_token_usage(
-                token_id=payload.token_id, call_function_name=payload.operation, related_id=payload.conversation_id,
-                created_by=actor.user_id, metadata=payload.metadata,
-            )
-        except Exception as exc:  # noqa: BLE001 - accounting must not interrupt a run or cancellation
-            logger.warning("Northbound chat accounting unavailable: %s", type(exc).__name__)
+    northbound.record_chat_outcome(payload, actor)
     return {}
 
 

@@ -1,13 +1,13 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Relevance gates reject partial lexical matches without curated word lists."""
 
-from infrastructure.nl2agent_resource_ranking import _resource_similarity
-from infrastructure.nl2agent_resource_ranking import _score_resource_requirement
+from agent_execution.nl2agent.resource_ranking import _resource_similarity
+from agent_execution.nl2agent.resource_ranking import _score_resource_requirement
 import pytest
-from infrastructure import nl2agent_resource_ranking as ranking
+from agent_execution.nl2agent import resource_ranking as ranking
 
 from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
-from infrastructure import nl2agent_resource_flow as shared_flow
+from agent_execution.nl2agent import resource_flow as shared_flow
 from management.services.agent.nl2agent import drafts as service
 from contracts.nl2agent_resource_tools import ResourceRequirement
 

@@ -20,7 +20,7 @@ from management.db.agent.version import update_agent_snapshot
 from infrastructure.rdb.model_records import get_model_by_model_id
 from management.services.agent.preparation.compiler import create_agent_config
 from management.services.agent.preparation.inputs import join_minio_file_description_to_query
-from infrastructure.agent_model_catalog import load_agent_model_catalog
+from agent_execution.preparation.model_catalog import load_agent_model_catalog
 from nexent.core.concurrency import run_blocking
 from agent_execution.preparation.run_budget import _OPERATOR_OVERRIDE_FIELDS
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig

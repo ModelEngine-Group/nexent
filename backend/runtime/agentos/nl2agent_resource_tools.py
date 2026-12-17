@@ -17,9 +17,9 @@ from contracts.nl2agent_resources import (
     RequirementDiscoveryInput,
     VerificationCheck,
 )
-from infrastructure import nl2agent_resource_flow as flow
+from agent_execution.nl2agent import resource_flow as flow
 from infrastructure.nl2agent_binding_facts import verified_binding_facts
-from infrastructure.nl2agent_resource_recommendation import Nl2AgentResourceError, recommend_installed_resources
+from agent_execution.nl2agent.resource_recommendation import Nl2AgentResourceError, recommend_installed_resources
 from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY
 from infrastructure.rdb.nl2agent_binding_records import read_creator_binding_records, read_creator_catalog_records
 from infrastructure.rdb.nl2agent_drafts import authorize_creator_draft

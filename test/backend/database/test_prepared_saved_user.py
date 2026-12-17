@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Preserve an owned saved user turn while Management accepts its execution."""
 
+from infrastructure.rdb import conversation_admission_state
 import json
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -244,7 +245,7 @@ def answered_source(database, mocker):
 
 
 def explicit_retry(tenant="tenant", index=0):
-    return store.read_retry_user_turn(42, "actor", tenant, 23, index, "hello", [{"name": "file.txt"}])
+    return conversation_admission_state.read_retry_user_turn(42, "actor", tenant, 23, index, "hello", [{"name": "file.txt"}])
 
 
 def stage_retry(source):

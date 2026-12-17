@@ -31,13 +31,13 @@ async def _inline_io(_name, function, *args):
 
 async def confirm_proposal(
     proposal_id: int, request: AutomationProposalConfirmRequest, tenant_id: str, user_id: str,
-    *, store, enrich_task, update_card, resolve_capabilities, create_task, clock, read=_inline_io,
+    *, store, tasks, enrich_task, update_card, resolve_capabilities, create_task, clock, read=_inline_io,
 ) -> dict:
     proposal = await read("automation-confirmation-proposal", store.get_proposal, proposal_id, tenant_id, user_id)
     if proposal and proposal["status"] == AutomationProposalStatus.ACCEPTED.value:
         confirmed_task_id = proposal.get("confirmed_task_id")
         if confirmed_task_id:
-            existing_task = await read("automation-confirmation-task", store.get_task, confirmed_task_id, tenant_id, user_id)
+            existing_task = await read("automation-confirmation-task", tasks.get_task, confirmed_task_id, tenant_id, user_id)
             if existing_task is not None:
                 task = await read("automation-confirmation-enrich", enrich_task, existing_task, tenant_id, user_id)
                 await read("automation-confirmation-card", update_card, proposal, task, user_id)

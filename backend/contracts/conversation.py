@@ -407,3 +407,6 @@ def decode_agent_conversation_cursor(
         return activity.astimezone(timezone.utc), value[1]
     except (ValueError, TypeError, UnicodeError, OverflowError) as exc:
         raise ValueError("Invalid agent conversation cursor") from exc
+
+
+NO_ASSISTANT_MESSAGE = "no_assistant_message"

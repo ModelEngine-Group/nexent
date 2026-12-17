@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from infrastructure.rdb import conversation_admission_state
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -47,7 +48,7 @@ async def test_callback_confirms_owned_turn_and_uses_its_stored_message(mocker, 
         return fn(*args)
 
     mocker.patch.object(agentos_callback, "run_blocking", side_effect=inline)
-    mocker.patch.object(agentos_callback.store, "automation_turn", return_value=turn)
+    mocker.patch.object(conversation_admission_state, "automation_turn", return_value=turn)
     confirm = mocker.patch.object(agentos_callback.store, "confirm_turn", return_value=turn)
     mocker.patch.object(agentos_callback, "_read_context", return_value=context)
     runtime = SimpleNamespace(inspect_run=AsyncMock(return_value=SimpleNamespace(
@@ -73,7 +74,7 @@ async def test_callback_confirms_owned_turn_and_uses_its_stored_message(mocker, 
 
 def test_callback_uses_the_admitted_turns_message_boundary_for_confirmation(mocker):
     turn = SimpleNamespace(reference=REFERENCE, message_index=9, tenant_id="tenant", user_id="actor")
-    mocker.patch.object(agentos_callback.store, "automation_source", return_value={
+    mocker.patch.object(conversation_admission_state, "automation_source", return_value={
         "agent_id": 7, "user_message": "好", "source_message_id": 91, "confirm_from_chat": True,
         "confirmation_action": "confirm", "confirmation_proposal_id": 17,
     })

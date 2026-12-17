@@ -10,11 +10,11 @@ from contextlib import suppress
 from contracts.constants.environment import APP_VERSION, RUNTIME_RUN_TTL_SECONDS
 from contracts.conversation import ConversationTarget, MessageRequest
 from contracts.errors.exceptions import AgentRunAlreadyActiveError, ForbiddenError, RuntimeCoordinationUnavailableError
-from infrastructure.agent_output.creator_history import (
+from agent_execution.output.creator_history import (
     creator_history_context,
     validate_creator_card_action,
 )
-from infrastructure.agent_output.creator_stream import CreatorStream as _CreationStream
+from agent_execution.output.creator_stream import CreatorStream as _CreationStream
 from infrastructure.rdb.agent_execution import ACTIVE
 from infrastructure.redis.run_state import creator_runtime_state_service as runtime_state_service
 from management.db.conversation.repository import get_conversation_history

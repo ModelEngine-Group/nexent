@@ -19,7 +19,7 @@ def install_auth(monkeypatch, *, allowed=True, tenant_id="tenant-from-auth"):
         "get_current_user_context",
         lambda authorization: ("user-from-auth", tenant_id, "ADMIN"),
     )
-    monkeypatch.setattr(tag_app, "check_role_permission", lambda *args: allowed)
+    monkeypatch.setattr("management.services.tag.library.check_role_permission", lambda *args: allowed)
 
 
 def definition_payload():

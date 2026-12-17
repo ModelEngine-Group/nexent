@@ -12,6 +12,7 @@ from contracts.constants import environment
 from agentos.northbound_a2a import NorthboundA2APrepare, NorthboundA2AResult, NorthboundA2ATask
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from management.api.agent.ingress import a2a as a2a_ingress
+from management.services.a2a import service as a2a_service
 
 ACTOR = ServicePrincipal("actor", "tenant")
 
@@ -38,8 +39,8 @@ def client(monkeypatch):
 def test_get_and_project_reject_tasks_outside_the_signed_scope(client, mocker, different_field, different_value):
     task = {"endpoint_id": "agent", "caller_tenant_id": "tenant", "caller_user_id": "actor"}
     task[different_field] = different_value
-    mocker.patch.object(a2a_ingress.repository, "get_task", return_value=task)
-    finish = mocker.patch.object(a2a_ingress.repository, "finish_task", return_value=False)
+    mocker.patch.object(a2a_service.a2a_agent_db, "get_task", return_value=task)
+    finish = mocker.patch.object(a2a_service.a2a_agent_db, "finish_task", return_value=False)
     lookup = mocker.patch.object(a2a_ingress.a2a_server_service, "get_task")
     write = mocker.patch.object(a2a_ingress.a2a_server_service, "_store_agent_response")
     cases = (
@@ -64,7 +65,7 @@ def test_repeated_projection_sets_terminal_state_and_stores_only_one_message(cli
     session = MagicMock()
     session.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = task
     session.query.return_value.filter.return_value.count.return_value = 1
-    mocker.patch.object(a2a_ingress.repository, "_get_db_session").return_value.__enter__.return_value = session
+    mocker.patch.object(a2a_service.a2a_agent_db, "_get_db_session").return_value.__enter__.return_value = session
     operation = ManagementOperation.PROJECT_NORTHBOUND_A2A
     body = NorthboundA2AResult(endpoint_id="agent", task_id="one", text="result").model_dump_json().encode()
     token = sign_call(operation, body, ACTOR)
@@ -102,7 +103,7 @@ def test_owned_continuation_keeps_task_receipt_when_snapshot_is_unavailable(clie
     message = {"message": {"taskId": "one", "parts": [{"text": "continue"}]}}
     service = a2a_ingress.a2a_server_service
     mocker.patch.object(service.adapter, "parse_a2a_message", return_value=message)
-    read = mocker.patch.object(a2a_ingress.repository, "get_task", return_value={
+    read = mocker.patch.object(a2a_service.a2a_agent_db, "get_task", return_value={
         "endpoint_id": "agent", "caller_tenant_id": ACTOR.tenant_id, "caller_user_id": ACTOR.user_id,
     })
     prepared = SimpleNamespace(task_id="one", context_id="context", is_complex=True)
@@ -126,7 +127,7 @@ def test_owned_continuation_keeps_task_receipt_when_snapshot_is_unavailable(clie
 
 @pytest.mark.parametrize("deleted", [False, True])
 def test_get_task_handles_disappearance_after_ownership_check(client, mocker, deleted):
-    mocker.patch.object(a2a_ingress.repository, "get_task", return_value={
+    mocker.patch.object(a2a_service.a2a_agent_db, "get_task", return_value={
         "endpoint_id": "agent", "caller_tenant_id": ACTOR.tenant_id, "caller_user_id": ACTOR.user_id,
     })
     lookup = mocker.patch.object(a2a_ingress.a2a_server_service, "get_task", return_value={"id": "one"},
@@ -145,7 +146,7 @@ def test_projection_without_task_records_endpoint_result(client, mocker, failed)
     service = a2a_ingress.a2a_server_service
     record_success = mocker.patch.object(service, "_store_agent_response")
     record_failure = mocker.patch.object(service, "_store_error_response")
-    finish = mocker.patch.object(a2a_ingress.repository, "finish_task")
+    finish = mocker.patch.object(a2a_service.a2a_agent_db, "finish_task")
 
     result = post(client, ManagementOperation.PROJECT_NORTHBOUND_A2A,
                   NorthboundA2AResult(endpoint_id="agent", task_id=None, text="result", failed=failed))

@@ -1,4 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from infrastructure.rdb import automation_execution
+from infrastructure.rdb import workbench_mounts
 import asyncio
 import logging
 from dataclasses import dataclass, replace
@@ -99,7 +101,7 @@ class AgentAutomationRunner:
         except asyncio.CancelledError:
             if run.get("projection_message_index") is not None or run.get("_background_outcome_unknown"):
                 raise
-            current = agent_automation_db.get_run(run["run_id"], task["tenant_id"], task["user_id"])
+            current = automation_execution.get_run(run["run_id"], task["tenant_id"], task["user_id"])
             caller = asyncio.current_task()
             # Only a durable user cancellation may become a normal domain result.
             # Shutdown, lease loss and cancellation of the caller still propagate.
@@ -148,7 +150,7 @@ class AgentAutomationRunner:
         }
         occurrence_started = False
         if trigger_type == "SCHEDULED" and lease_owner:
-            with agent_automation_db.task_run_transaction(
+            with automation_execution.task_run_transaction(
                 task["task_id"], task["tenant_id"], task["user_id"],
             ) as (session, current, _):
                 if not self._owns_occurrence(session, current, scheduled, lease_owner):
@@ -246,11 +248,11 @@ class AgentAutomationRunner:
                 lane="control-io", owner="management",
             )
         message_index = turn["assistant_message_index"]
-        saved = agent_automation_db.update_run(run["run_id"], {
+        saved = automation_execution.update_run(run["run_id"], {
             "generated_prompt": generated_prompt, "user_message_id": turn["user_message_id"],
         }, run["user_id"], expected_statuses=[AutomationRunStatus.RUNNING.value], tenant_id=run["tenant_id"])
         if saved is None:
-            return agent_automation_db.get_run(run["run_id"], run["tenant_id"], run["user_id"]) or run
+            return automation_execution.get_run(run["run_id"], run["tenant_id"], run["user_id"]) or run
         run.update(saved)
 
         agent_request = AgentRequest(
@@ -263,7 +265,7 @@ class AgentAutomationRunner:
             tool_params=stored_snapshot.get("tool_params"),
             enable_automation_tool=False,
         )
-        execution = agent_automation_db.workbench_execution_config(
+        execution = workbench_mounts.workbench_execution_config(
             stored_snapshot, conversation.get("workbench_config"), conversation.get("workbench_config_version"),
         )
         workbench = None
@@ -350,13 +352,13 @@ class AgentAutomationRunner:
             failed = self._fail_run(run, task, "AUTOMATION_RUN_FAILED", "Agent resources could not be prepared for AgentOS.")
             return failed, None, 0.0
         if not self._bind_run_projection(run, prepared):
-            current = agent_automation_db.get_run(run["run_id"], run["tenant_id"], run["user_id"]) or run
+            current = automation_execution.get_run(run["run_id"], run["tenant_id"], run["user_id"]) or run
             return current, None, 0.0
         return run, prepared.snapshot, max(0.0, deadline - asyncio.get_running_loop().time())
 
     async def complete_manual_run(self, request, user_id: str, tenant_id: str) -> dict:
         run = await run_blocking(
-            "manual-automation-result", agent_automation_db.get_run, request.run_id, tenant_id, user_id,
+            "manual-automation-result", automation_execution.get_run, request.run_id, tenant_id, user_id,
             lane="control-io", owner="management",
         )
         reference = request.reference
@@ -367,7 +369,7 @@ class AgentAutomationRunner:
         if run.get("projection_message_index") is None:
             return run
         task = await run_blocking(
-            "manual-automation-task", agent_automation_db.get_task, run["task_id"], tenant_id, user_id,
+            "manual-automation-task", automation_execution.get_task, run["task_id"], tenant_id, user_id,
             lane="control-io", owner="management",
         )
         if task is None:
@@ -415,7 +417,7 @@ class AgentAutomationRunner:
                 )
             finally:
                 try:
-                    current = agent_automation_db.get_run(run["run_id"], run["tenant_id"], run["user_id"])
+                    current = automation_execution.get_run(run["run_id"], run["tenant_id"], run["user_id"])
                     if current is not None:
                         run.update(current)
                 except (SQLAlchemyError, RuntimeError):
@@ -434,7 +436,7 @@ class AgentAutomationRunner:
             })
 
         if not self._bind_run_projection(run, prepared):
-            return agent_automation_db.get_run(run["run_id"], run["tenant_id"], run["user_id"]) or run
+            return automation_execution.get_run(run["run_id"], run["tenant_id"], run["user_id"]) or run
         reference = AgentRunReference(run_id=run["runtime_run_id"], conversation_id=run["conversation_id"])
         client = _agentos_client()
         try:
@@ -453,7 +455,7 @@ class AgentAutomationRunner:
     @staticmethod
     def _bind_run_projection(run: dict, prepared: PreparedAutomationInput) -> bool:
         snapshot = prepared.snapshot
-        pending = agent_automation_db.update_run(run["run_id"], {
+        pending = automation_execution.update_run(run["run_id"], {
             "projection_message_index": prepared.message_index,
             "projection_memory_agent_id": snapshot.resource.agent_id if snapshot.memory_enabled else None,
         }, run["user_id"], expected_statuses=[AutomationRunStatus.RUNNING.value], tenant_id=run["tenant_id"])
@@ -489,7 +491,7 @@ class AgentAutomationRunner:
             return
         user_id, tenant_id = run["user_id"], run["tenant_id"]
         task = await run_blocking(
-            "automation-projection-task", agent_automation_db.get_task,
+            "automation-projection-task", automation_execution.get_task,
             run["task_id"], tenant_id, user_id, lane="control-io", owner="management",
         )
         if task is None:
@@ -540,7 +542,7 @@ class AgentAutomationRunner:
 
     def _finish_prepared_projection(self, run, task, projected: ProjectedRun | None):
         return finish_prepared_projection(
-            run, task, projected, finish_run=self._finish_run, store=agent_automation_db,
+            run, task, projected, finish_run=self._finish_run, store=automation_execution,
         )
 
     async def cancel_for_conversation(self, conversation_id: int, user_id: str, tenant_id: str) -> None:
@@ -563,7 +565,7 @@ class AgentAutomationRunner:
                     and _parse_dt(task["next_fire_at"]) == _parse_dt(scheduled)
                     and task.get("lock_owner") == lease_owner
                     and task.get("lock_until") is not None
-                    and agent_automation_db.lease_is_unexpired(session, _parse_dt(task["lock_until"])))
+                    and automation_execution.lease_is_unexpired(session, _parse_dt(task["lock_until"])))
 
     def cancel_run_by_user(self, run, task):
         transitioned = []
@@ -597,7 +599,7 @@ class AgentAutomationRunner:
         if run.get("projection_message_index") is not None:
             return self._finish_prepared_run_state(run, task, status, extra)
         result, won = finish_legacy_run(
-            run, task, status, extra, user_cancel=user_cancel, store=agent_automation_db,
+            run, task, status, extra, user_cancel=user_cancel, store=automation_execution,
             clock=_utcnow, occurrence_is_owned=self._owns_occurrence, advance_schedule=self._advance_scheduled_task,
         )
         if won and transitioned is not None:
@@ -612,7 +614,7 @@ class AgentAutomationRunner:
         extra: Dict[str, Any],
     ) -> Dict[str, Any]:
         return finish_prepared_run_state(
-            run, task, status, extra, store=agent_automation_db, clock=_utcnow,
+            run, task, status, extra, store=automation_execution, clock=_utcnow,
             advance_schedule=self._advance_scheduled_task,
         )
 
@@ -638,7 +640,7 @@ class AgentAutomationRunner:
                     lease_owner,
                 )
             return updated
-        return agent_automation_db.update_task(
+        return automation_execution.update_task(
             task["task_id"],
             task["tenant_id"],
             task["user_id"],

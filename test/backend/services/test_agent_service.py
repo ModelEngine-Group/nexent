@@ -664,7 +664,7 @@ from management.services.conversation.service import (
     update_unit_status,
     update_message_status,
 )
-from infrastructure.agent_context_inputs import (
+from agent_execution.preparation.context_inputs import (
     prepend_current_time,
 )
 from infrastructure.agent_output.stream import (
@@ -13046,7 +13046,7 @@ def test_inject_user_timezone_time_with_valid_timezone():
 
     request = MagicMock()
     request.headers = {"x-user-timezone": "Asia/Shanghai"}
-    with patch("infrastructure.agent_context_inputs.ZoneInfo", return_value=timezone.utc):
+    with patch("agent_execution.preparation.context_inputs.ZoneInfo", return_value=timezone.utc):
         result = prepend_current_time(
             "What time is it?", request.headers.get("x-user-timezone")
         )

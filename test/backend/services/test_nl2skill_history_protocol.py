@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from infrastructure.agent_output.skill_stream_parser import SkillStreamParser
+from agent_execution.output.skill_stream_parser import SkillStreamParser
 
 
 def native(kind, content, **metadata):

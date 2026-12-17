@@ -6,8 +6,8 @@ import pytest
 from pydantic import ValidationError
 
 from contracts.nl2agent_resources import RequirementDiscoveryInput, RequirementEdit, ResourceCardAction, VerificationCheck
-from infrastructure import nl2agent_resource_flow as shared_flow
-from infrastructure.nl2agent_resource_recommendation import _recommended_resource
+from agent_execution.nl2agent import resource_flow as shared_flow
+from agent_execution.nl2agent.resource_recommendation import _recommended_resource
 from management.services.agent.nl2agent import resource_flow as flow
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 

@@ -58,7 +58,7 @@ from contracts.errors.exceptions import ManagementReadBusyError
 from pydantic import ValidationError as PydanticValidationError
 from contracts.constants.constants import NORTHBOUND_SERVICE_NAME
 from contracts.knowledge import HybridSearchRequest
-from management.db.identity.user_tenant import get_user_role_by_tenant
+from management.services.permission.api_keys import api_key_actor
 from management.services.a2a.service import (
     A2AServerServiceError,
     AgentNotEnabledError,
@@ -138,10 +138,6 @@ async def health_check():
     return {"status": "healthy", "service": "northbound-api"}
 
 
-def _role_for_context(user_id: str, tenant_id: str) -> tuple[str, ...]:
-    return get_user_role_by_tenant(user_id, tenant_id)
-
-
 def _raise_api_key_http_exception(exc: Exception) -> None:
     if isinstance(exc, ForbiddenError):
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc))
@@ -198,9 +194,7 @@ async def create_api_users_batch_endpoint(
     ctx = await _get_northbound_context(request)
     try:
         data = create_api_users_batch(
-            actor_user_id=ctx.user_id,
-            actor_tenant_id=ctx.tenant_id,
-            actor_role=_role_for_context(ctx.user_id, ctx.tenant_id),
+            **api_key_actor(ctx.user_id, ctx.tenant_id),
             role=payload.role,
             group_id=payload.group_id,
             count=payload.count,
@@ -230,9 +224,7 @@ async def refresh_api_key_endpoint(payload: ApiKeyTargetRequest, request: Reques
     ctx = await _get_northbound_context(request)
     try:
         data = refresh_user_api_key(
-            actor_user_id=ctx.user_id,
-            actor_tenant_id=ctx.tenant_id,
-            actor_role=_role_for_context(ctx.user_id, ctx.tenant_id),
+            **api_key_actor(ctx.user_id, ctx.tenant_id),
             user_id=payload.user_id,
             email=str(payload.email) if payload.email else None,
         )
@@ -261,9 +253,7 @@ async def revoke_api_key_endpoint(
     try:
         target = ApiKeyTargetRequest(user_id=user_id, email=email)
         data = revoke_user_api_keys(
-            actor_user_id=ctx.user_id,
-            actor_tenant_id=ctx.tenant_id,
-            actor_role=_role_for_context(ctx.user_id, ctx.tenant_id),
+            **api_key_actor(ctx.user_id, ctx.tenant_id),
             user_id=target.user_id,
             email=str(target.email) if target.email else None,
         )

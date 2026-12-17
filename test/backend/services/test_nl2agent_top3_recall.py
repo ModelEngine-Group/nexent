@@ -10,7 +10,7 @@ import pytest
 from contracts.constants import environment
 from contracts.configuration import parse_similarity_threshold
 from contracts.nl2agent_resources import RequirementDiscoveryInput, VerificationCheck
-from infrastructure import nl2agent_resource_flow as shared_flow
+from agent_execution.nl2agent import resource_flow as shared_flow
 from management.services.agent.nl2agent import resource_flow as flow
 
 

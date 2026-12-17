@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from management.db.conversation.repository import get_conversation_list_page
 import asyncio
 import json
 import logging
@@ -7,7 +8,7 @@ import logging
 from contracts.conversation import MessageSource
 from agentos.knowledge import validate_knowledge_source_reference
 
-from infrastructure.agent_context_inputs import (
+from nexent.core.agents.prompt.user_context import (
     strip_current_time_prefix,
 )
 from datetime import datetime
@@ -997,7 +998,7 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                 config = history_data.get("workbench_config")
                 if (history_data.get("agent_system_key") == "nl2skill_main"
                         or isinstance(config, dict) and config.get("mode") == "skill_create"):
-                    from infrastructure.agent_output.skill_stream_parser import project_skill_history_units
+                    from agent_execution.output.skill_stream_parser import project_skill_history_units
 
                     message_units = project_skill_history_units(message_units)
                 message_content, message_units, invalid_runtime_answer = project_runtime_history(
@@ -1404,3 +1405,16 @@ def save_skill_files_to_conversation(
             conversation_id,
         )
         return False
+
+
+def conversation_history_page(user_id, today_start_ms, week_start_ms, limit, offset, conversation_type, cursor):
+    """Keep absent filters out of the legacy offset query and preserve the keyset cursor."""
+    return get_conversation_list_page(
+        user_id=user_id,
+        today_start_ms=today_start_ms,
+        week_start_ms=week_start_ms,
+        limit=limit,
+        offset=offset,
+        **({"conversation_type": conversation_type} if conversation_type is not None else {}),
+        **({"cursor": cursor} if cursor is not None else {}),
+    )

@@ -186,8 +186,8 @@ def test_management_creator_rejects_invalid_membership_or_request_before_opening
     mocker, monkeypatch, roles, allowed, status,
 ):
     monkeypatch.setattr(environment, "JWT_SECRET", "test-creator-permission")
-    mocker.patch.object(management_ingress, "run_blocking", return_value={"user_roles": roles})
-    mocker.patch.object(management_ingress, "has_permission", return_value=allowed)
+    mocker.patch("management.services.agent.authorization.get_user_tenant_in_tenant", return_value={"user_roles": roles})
+    mocker.patch("management.services.agent.authorization.has_permission", return_value=allowed)
     projection = AsyncMock()
     monkeypatch.setitem(management_ingress.CREATOR_APIS, "agent", (NL2AgentRunRequest, projection))
     app = FastAPI()

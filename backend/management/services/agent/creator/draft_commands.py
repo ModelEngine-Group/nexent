@@ -30,7 +30,7 @@ from infrastructure.nl2agent_draft_validation import (
     Nl2AgentCompletionError,
     Nl2AgentDraftSaveError,
 )
-from infrastructure.nl2agent_receipt import extract_nl2agent_receipt
+from agent_execution.nl2agent.receipt import extract_nl2agent_receipt
 from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY
 from infrastructure.nl2agent_tool_scope import (
     NL2AgentToolScope,

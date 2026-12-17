@@ -36,7 +36,7 @@ async def _inline_io(_name, function, *args):
 
 
 async def create_proposal(
-    request: AutomationProposalCreateRequest, tenant_id: str, user_id: str, *, store,
+    request: AutomationProposalCreateRequest, tenant_id: str, user_id: str, *, store, tasks,
     source_message_id: int | None, force_llm: bool, analyze, generate_content, resolve_capabilities,
     prepare_conversation, validate_schedule, clock, persist_exchange=None, read=_inline_io,
 ) -> dict:
@@ -99,7 +99,7 @@ async def create_proposal(
         ))
 
     conversation_id = await read("automation-proposal-conversation", prepare_conversation, request, task_content.title, user_id)
-    if await read("automation-proposal-task", store.get_task_by_conversation, conversation_id, user_id):
+    if await read("automation-proposal-task", tasks.get_task_by_conversation, conversation_id, user_id):
         raise AutomationConversationAlreadyBoundError("Conversation already has an active automation task.")
 
     resolution = await resolve_capabilities(

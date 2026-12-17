@@ -2,6 +2,7 @@
 
 """Business operations for fixed tenant tag libraries."""
 
+from infrastructure.rdb.role_permissions import check_role_permission
 import logging
 from uuid import uuid4
 
@@ -795,3 +796,8 @@ class TagManagementService:
         from management.services.knowledge_base.tag_projection import retry_pending_document_projections
 
         return retry_pending_document_projections(tenant_id=tenant_id, limit=limit)
+
+
+def require_tag_management(role) -> None:
+    if not check_role_permission(role, "RESOURCE", "TAG_LIBRARY", "MANAGE"):
+        raise PermissionError("Tag library management permission is required")

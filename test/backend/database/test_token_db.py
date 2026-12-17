@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from infrastructure.rdb import token_usage
 import inspect
 from unittest.mock import patch
 
@@ -340,7 +341,7 @@ class TestLogTokenUsage:
 
     def test_log_token_usage_success(self, mock_db_session):
         """Test successful token usage logging."""
-        result = token_db.log_token_usage(
+        result = token_usage.log_token_usage(
             token_id=1,
             call_function_name="run_chat",
             related_id=123,
@@ -353,7 +354,7 @@ class TestLogTokenUsage:
 
     def test_log_token_usage_without_metadata(self, mock_db_session):
         """Test token usage logging without metadata."""
-        result = token_db.log_token_usage(
+        result = token_usage.log_token_usage(
             token_id=1,
             call_function_name="get_agent_info_list",
             related_id=None,

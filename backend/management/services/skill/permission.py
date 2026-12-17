@@ -6,11 +6,7 @@ from typing import Any, Dict, Optional
 
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT
 from contracts.errors.exceptions import ForbiddenError
-from infrastructure.workbench_skill_execution import (
-    _to_group_id_set,
-    can_view_skill as can_view_skill,
-    resolve_skill_permission,
-)
+from infrastructure.workbench_skill_execution import _to_group_id_set, resolve_skill_permission
 from contracts.roles import has_any_role, roles_from_record
 from management.db.identity.group import query_group_ids_by_user
 from infrastructure.rdb.membership import get_user_tenant_by_user_id

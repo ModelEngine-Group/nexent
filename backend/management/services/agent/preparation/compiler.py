@@ -22,7 +22,7 @@ from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent
 from infrastructure.rdb.model_records import get_model_by_model_id
 from management.services.knowledge_base.summary.metadata import run_summary_metadata
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.agent_context_inputs import build_context_inputs
+from agent_execution.preparation.context_inputs import build_context_inputs
 from agent_execution.preparation.context_policy import (
     build_agent_context_policy,
     read_tenant_context_policy,

@@ -2,6 +2,7 @@
 
 """Keep the released creator, per-request tools, and edited draft separate."""
 
+from infrastructure.redis import nl2agent_prompt_state
 import json
 from contextvars import ContextVar
 from copy import deepcopy
@@ -12,7 +13,7 @@ import pytest
 from contracts.agent import NL2AgentRunRequest, SystemAgentRef
 from agentos.protocol import AgentVersionReference
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from infrastructure.agent_output import creator_stream
+from agent_execution.output import creator_stream
 from infrastructure.agentos_identity import ServicePrincipal
 from agent_execution.preparation.model_config import create_model_config_from_record
 from management.api.agent.creator import routes as creator
@@ -176,7 +177,7 @@ async def test_confirmed_full_creation_uses_verified_prompt_basis(
     if needs_basis:
         capture_basis.assert_awaited_once()
         key, update = capture_basis.await_args.args
-        assert key == nl2agent_prompt_service.PromptScope(
+        assert key == nl2agent_prompt_state.PromptScope(
             scope.tenant_id, scope.user_id, scope.agent_id, scope.conversation_id, scope.run_id,
             suffix=f"run:{scope.run_id}",
         )

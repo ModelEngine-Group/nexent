@@ -36,7 +36,7 @@ from infrastructure.redis.nl2agent_state import (
     require_current_run,
     update_resource_state,
 )
-from infrastructure.nl2agent_resource_ranking import MINIMUM_RESOURCE_SCORE, _score_resource_requirement
+from agent_execution.nl2agent.resource_ranking import MINIMUM_RESOURCE_SCORE, _score_resource_requirement
 
 logger = logging.getLogger(__name__)
 

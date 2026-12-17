@@ -14,9 +14,6 @@ def split_repo_name(full_name: str):
     return "", full_name
 
 
-from nexent.core.model_service.compatibility.model_names import add_repo_to_name as add_repo_to_name
-
-
 def split_display_name(full_name: str):
     """
     Split model_name into a display name.

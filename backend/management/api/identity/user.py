@@ -25,11 +25,9 @@ from permission.authentication.session import (
     get_current_user_context,
     get_current_user_id,
 )
-from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from web.server.security_audit import record_security_event
 from management.services.identity.roles import assignable_roles
-from management.services.identity.users import delete_user_and_cleanup, get_users_for_requester, update_user_for_requester
-from permission.role_assignment import check_managed_target
+from management.services.identity.users import delete_managed_user, get_users_for_requester, update_user_for_requester
 
 logger = logging.getLogger("user_app")
 router = APIRouter(prefix="/users", tags=["users"])
@@ -189,21 +187,7 @@ async def delete_user_endpoint(
         # Get current user ID from token for access control
         current_user_id, operator_tenant_id = get_current_user_id(authorization)
 
-        # Get user tenant ID for cleanup operations
-        user_tenant = get_user_tenant_by_user_id(user_id)
-        if not user_tenant:
-            raise ValueError(f"User {user_id} not found")
-
-        tenant_id = user_tenant["tenant_id"]
-
-        actor = get_user_tenant_by_user_id(current_user_id)
-        if not actor:
-            raise UnauthorizedError("User not found")
-        check_managed_target(actor, user_tenant)
-        if current_user_id == user_id:
-            raise RoleAssignmentConflict("Cannot delete your own managed identity")
-        # Perform complete user cleanup
-        await delete_user_and_cleanup(user_id, tenant_id, actor_id=current_user_id)
+        tenant_id = await delete_managed_user(user_id, current_user_id)
 
         logger.info(f"Permanently deleted user {user_id} by admin {current_user_id}")
 

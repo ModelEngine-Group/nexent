@@ -6,7 +6,7 @@ from uuid import uuid4
 from contracts.constants.constants import CONFIG_SERVICE_NAME
 from contracts.constants.environment import MAX_KNOWLEDGE_FILE_SIZE_BYTES
 from contracts.knowledge_ingestion import INGESTION_DATASET
-from fastapi import UploadFile
+from starlette.datastructures import UploadFile
 from management.services.file.local_source_staging import LocalSourceStaging
 from management.services.knowledge_base.file.authorization import (
     KnowledgeFileAuthorization,

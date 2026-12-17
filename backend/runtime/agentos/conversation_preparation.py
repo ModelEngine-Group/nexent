@@ -56,10 +56,8 @@ from runtime.agentos.resume import find_active
 from starlette.responses import Response
 
 from web.server.conversation_submission import submit_conversation
-from infrastructure.agent_context_inputs import (
-    prepend_current_time,
-    strip_current_time_prefix,
-)
+from agent_execution.preparation.context_inputs import prepend_current_time
+from nexent.core.agents.prompt.user_context import strip_current_time_prefix
 from agent_execution.preparation.knowledge_scope import (
     resolve_root_version,
     resolve_runtime_workbench_knowledge,

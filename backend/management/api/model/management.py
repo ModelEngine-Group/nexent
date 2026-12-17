@@ -73,7 +73,6 @@ from permission.authentication.session import authenticate, get_current_user_id
 from management.utils.managed_read import managed_read
 from management.utils.model_credentials import sanitize_model_credentials as _sanitize_model_credentials
 from contracts.errors.exceptions import ManagementReadBusyError
-from infrastructure.rdb.model_records import get_model_by_model_id
 from management.services.model.capacity import (
     _record_capacity_suggestion_accept,
     get_capacity_coverage,

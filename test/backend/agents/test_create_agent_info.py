@@ -625,7 +625,8 @@ import management.services.agent.preparation.run as run_preparation
 import management.services.agent.preparation.tools as tool_preparation
 from agent_execution.preparation import run_budget as model_budget
 import agent_execution.preparation.model_config as model_bindings
-from infrastructure import agent_model_catalog, model_capacity_catalog
+from agent_execution.preparation import model_catalog as agent_model_catalog
+from infrastructure import model_capacity_catalog
 
 preparation_compiler.get_agent_prompt_template = MagicMock()
 run_preparation.urljoin = MagicMock()
@@ -634,7 +635,7 @@ run_preparation.urljoin = MagicMock()
 from management.services.agent.preparation.tools import discover_langchain_tools
 from management.services.agent.preparation.tools import create_tool_config_list
 from management.services.agent.preparation.compiler import create_agent_config
-from infrastructure.agent_model_catalog import load_agent_model_catalog
+from agent_execution.preparation.model_catalog import load_agent_model_catalog
 from management.services.agent.preparation.tools import filter_mcp_servers_and_tools
 from management.services.agent.preparation.inputs import join_minio_file_description_to_query
 from management.services.agent.preparation.inputs import prepare_prompt_templates
@@ -4196,9 +4197,9 @@ class TestCreateModelConfigList:
         mock_model_config.reset_mock()
         monkeypatch.setattr("agent_execution.preparation.model_config.ModelConfig", mock_model_config)
 
-        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
-                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
-                patch('infrastructure.agent_model_catalog.get_model_name_from_config') as mock_get_model_name, \
+        with patch('agent_execution.preparation.model_catalog.get_model_records') as mock_get_records, \
+                patch('agent_execution.preparation.model_catalog.get_bound_model') as mock_manager, \
+                patch('agent_execution.preparation.model_catalog.get_model_name_from_config') as mock_get_model_name, \
                 patch('agent_execution.preparation.model_config.add_repo_to_name') as mock_add_repo:
 
             # Mock database records
@@ -4277,8 +4278,8 @@ class TestCreateModelConfigList:
         mock_model_config.reset_mock()
         monkeypatch.setattr("agent_execution.preparation.model_config.ModelConfig", mock_model_config)
         capability = {"status": "supported", "levels": ["low", "high"], "default": "high"}
-        with patch('infrastructure.agent_model_catalog.get_model_records') as records, \
-                patch('infrastructure.agent_model_catalog.get_bound_model') as manager, \
+        with patch('agent_execution.preparation.model_catalog.get_model_records') as records, \
+                patch('agent_execution.preparation.model_catalog.get_bound_model') as manager, \
                 patch('agent_execution.preparation.model_config.get_model_name_from_config', return_value="default"), \
                 patch('agent_execution.preparation.model_config.add_repo_to_name', return_value="openai/o3"), \
                 patch('agent_execution.preparation.model_config._resolve_reasoning_capability', return_value=capability):
@@ -4310,8 +4311,8 @@ class TestCreateModelConfigList:
         # Reset mock call count before test
         mock_model_config.reset_mock()
 
-        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
-                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
+        with patch('agent_execution.preparation.model_catalog.get_model_records') as mock_get_records, \
+                patch('agent_execution.preparation.model_catalog.get_bound_model') as mock_manager, \
                 patch('agent_execution.preparation.model_config.get_model_name_from_config') as mock_get_model_name:
 
             # Mock empty database records
@@ -4345,8 +4346,8 @@ class TestCreateModelConfigList:
         # Reset mock call count before test
         mock_model_config.reset_mock()
 
-        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
-                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
+        with patch('agent_execution.preparation.model_catalog.get_model_records') as mock_get_records, \
+                patch('agent_execution.preparation.model_catalog.get_bound_model') as mock_manager, \
                 patch('agent_execution.preparation.model_config.get_model_name_from_config') as mock_get_model_name:
 
             # Mock empty database records

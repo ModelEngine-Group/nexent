@@ -27,7 +27,7 @@ from agent_execution.snapshot.compiler import compile_snapshot
 from agent_execution.snapshot.input import export_conversation_history
 from agent_execution.snapshot.models import export_model_binding as _export_model
 from management.db.conversation.repository import get_conversation, get_historical_context
-from infrastructure.agent_context_inputs import prepend_current_time
+from agent_execution.preparation.context_inputs import prepend_current_time
 from management.services.configuration.user.memory import get_memory_switch
 from nexent.core.concurrency import run_blocking
 

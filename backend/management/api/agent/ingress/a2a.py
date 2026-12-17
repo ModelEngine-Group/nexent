@@ -13,7 +13,7 @@ from agentos.northbound_a2a import (
     NorthboundA2ATask,
 )
 from management.api.system.agentos_request import read_agentos_callback
-from management.db.a2a import repository
+from management.services.a2a.service import owned_task, project_a2a_result
 from management.services.a2a.service import (
     AgentNotEnabledError,
     EndpointNotFoundError,
@@ -28,10 +28,8 @@ router = APIRouter()
 
 
 def _owned_task(endpoint_id, task_id, actor):
-    task = repository.get_task(task_id)
-    if task is None or (
-        task.get("endpoint_id"), task.get("caller_tenant_id"), task.get("caller_user_id")
-    ) != (endpoint_id, actor.tenant_id, actor.user_id):
+    task = owned_task(endpoint_id, task_id, actor)
+    if task is None:
         raise HTTPException(status_code=404, detail={"code": "A2A_TASK_NOT_FOUND"})
     return task
 
@@ -91,14 +89,6 @@ async def project_result(request: Request) -> dict:
     payload, actor = await read_agentos_callback(
         request, ManagementOperation.PROJECT_NORTHBOUND_A2A, NorthboundA2AResult, max_bytes=MAX_REQUEST_BYTES,
     )
-    if payload.task_id is not None:
-        found = repository.finish_task(
-            payload.task_id, payload.endpoint_id, actor.tenant_id, actor.user_id, payload.text, failed=payload.failed,
-        )
-        if not found:
-            raise HTTPException(status_code=404, detail={"code": "A2A_TASK_NOT_FOUND"})
-    elif payload.failed:
-        a2a_server_service._store_error_response(None, payload.text, payload.endpoint_id)
-    else:
-        a2a_server_service._store_agent_response(None, payload.text, payload.endpoint_id)
+    if not project_a2a_result(payload, actor):
+        raise HTTPException(status_code=404, detail={"code": "A2A_TASK_NOT_FOUND"})
     return {}

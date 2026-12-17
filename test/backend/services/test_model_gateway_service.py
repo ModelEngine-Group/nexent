@@ -6,6 +6,7 @@ the VLM config-fetch helpers. Heavy database / utils / consts modules
 are stubbed before import so only the gateway bridge logic is exercised.
 """
 
+from infrastructure import model_adapter
 from test.common.contract_stubs import install_business_constant_stubs
 import os
 import sys
@@ -244,7 +245,7 @@ def test_build_adapter_fresh_constructs_without_gateway_cache():
     with mock.patch.object(bridge, "get_registry") as mock_get_registry:
         mock_get_registry.return_value.has.return_value = True
         mock_get_registry.return_value.resolve.return_value = dummy_class
-        result = mgs.build_adapter_fresh({"model_factory": "openai"}, "vlm", "vlm", "t1")
+        result = model_adapter.build_adapter_fresh({"model_factory": "openai"}, "vlm", "vlm", "t1")
 
     assert result == dummy_class.return_value
     dummy_class.assert_called_once()

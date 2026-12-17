@@ -6,7 +6,6 @@ from sqlalchemy import String, and_, cast, func, or_, text, tuple_, update
 from sqlalchemy.orm import aliased
 
 from infrastructure.rdb.agent_snapshot_records import read_child_agent_relations, resolve_child_agent_version
-from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id as search_agent_info_by_agent_id
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.nl2agent_drafts import agent_draft_operation_lock as _shared_agent_draft_operation_lock
 from infrastructure.rdb.orm import as_dict, filter_property

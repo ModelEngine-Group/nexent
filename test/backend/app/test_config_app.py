@@ -309,9 +309,11 @@ class TestConfigAppRouterConfiguration:
 
         recover_config_tasks = MagicMock()
         schedule_upload_cleanup = AsyncMock()
-        startup_recovery_module = types.ModuleType(
-            "management.services.system.recovery"
+        recovery_spec = importlib.util.spec_from_file_location(
+            "management.services.system.recovery", Path(backend_dir) / "management/services/system/recovery.py"
         )
+        startup_recovery_module = importlib.util.module_from_spec(recovery_spec)
+        recovery_spec.loader.exec_module(startup_recovery_module)
         startup_recovery_module.recover_config_tasks = recover_config_tasks
         startup_recovery_module.recover_northbound_tasks = MagicMock()
         startup_recovery_module.schedule_interrupted_upload_cleanup = (

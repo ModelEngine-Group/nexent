@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from infrastructure.rdb import automation_proposal_store
 import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -36,7 +37,7 @@ def owned_confirmation(mocker):
 
     mocker.patch.object(confirmation, "run_blocking", side_effect=run_inline)
     mocker.patch.object(confirmation, "previous_automation_invitation", return_value=7)
-    lookup = mocker.patch.object(confirmation.repository, "list_confirmation_proposals", return_value=[])
+    lookup = mocker.patch.object(automation_proposal_store, "list_confirmation_proposals", return_value=[])
     confirm = mocker.patch.object(confirmation.agent_automation_facade, "confirm_proposal", return_value={"task_id": 71})
     return context, lookup, confirm
 

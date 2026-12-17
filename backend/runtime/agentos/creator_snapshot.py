@@ -12,7 +12,7 @@ from nexent.core.model_service.registry import model_service_references
 from agentos.protocol import PreparedAgentCreatorRun, PreparedSkillCreatorRun, RunModelBinding
 from contracts.errors.exceptions import ModelOutletValidationError, RunModelControlsError
 from agent_execution.preparation.model_config import model_record_revision, validate_selected_record
-from infrastructure.agent_output.skill_creation import _extract_target_files, _normalize_draft_snapshot
+from agent_execution.output.skill_creation import _extract_target_files, _normalize_draft_snapshot
 from agent_execution.preparation.run_budget import _resolve_context_budget, _resolve_input_budget
 from agent_execution.snapshot.input import build_evaluation_input
 from infrastructure.nl2agent_draft_validation import Nl2AgentDraftSaveError, _parse_nl2agent_card_action_agent_id

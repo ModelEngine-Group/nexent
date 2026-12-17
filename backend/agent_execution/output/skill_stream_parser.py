@@ -6,7 +6,7 @@ from copy import deepcopy
 import json
 from typing import Any
 
-from infrastructure.agent_output.skill_content_classifier import ContentClassifier
+from agent_execution.output.skill_content_classifier import ContentClassifier
 
 
 PARSABLE_MODEL_TYPES = frozenset(

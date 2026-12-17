@@ -644,7 +644,7 @@ async def test_create_index_documents_success(vdb_core_mock, auth_data):
     # Setup mocks
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record", return_value={"is_multimodal": "N"}), \
+            patch("management.services.knowledge_base.common.get_knowledge_record", return_value={"is_multimodal": "N"}), \
             patch("management.api.knowledge_base.vectordatabase.index_documents") as mock_index, \
             patch("management.services.model.resolver.get_embedding_model_by_id", return_value=MagicMock()):
 
@@ -703,7 +703,7 @@ async def test_create_index_documents_forbidden_for_read_only(vdb_core_mock, aut
 async def test_create_index_documents_uses_multimodal_embedding(vdb_core_mock, auth_data):
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record", return_value={"is_multimodal": "Y"}), \
+            patch("management.services.knowledge_base.common.get_knowledge_record", return_value={"is_multimodal": "Y"}), \
             patch("management.services.model.resolver.get_embedding_model_by_id") as mock_get_embedding, \
             patch("management.api.knowledge_base.vectordatabase.index_documents") as mock_index:
 
@@ -733,7 +733,7 @@ async def test_create_index_documents_exception(vdb_core_mock, auth_data):
     # Setup mocks
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record", return_value={"is_multimodal": "N"}), \
+            patch("management.services.knowledge_base.common.get_knowledge_record", return_value={"is_multimodal": "N"}), \
             patch("management.api.knowledge_base.vectordatabase.index_documents") as mock_index, \
             patch("management.services.model.resolver.get_embedding_model_by_id", return_value=MagicMock()):
 
@@ -785,7 +785,7 @@ async def test_create_index_documents_embedding_model_exception(vdb_core_mock, a
     # Setup mocks - need knowledge record with model_id to trigger get_embedding_model_by_id call
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record") as mock_get_record, \
+            patch("management.services.knowledge_base.common.get_knowledge_record") as mock_get_record, \
             patch("management.api.knowledge_base.vectordatabase.index_documents", new_callable=AsyncMock) as mock_index:
 
         index_name = "test_index"
@@ -818,7 +818,7 @@ async def test_create_index_documents_validation_exception(vdb_core_mock, auth_d
     # Setup mocks
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record", return_value={"is_multimodal": "N"}), \
+            patch("management.services.knowledge_base.common.get_knowledge_record", return_value={"is_multimodal": "N"}), \
             patch("management.api.knowledge_base.vectordatabase.index_documents") as mock_index, \
             patch("management.services.model.resolver.get_embedding_model_by_id", return_value=MagicMock()):
 
@@ -2246,7 +2246,7 @@ async def test_create_index_documents_delegates_saved_model_preparation_to_stand
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.index_documents") as mock_index, \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record") as mock_get_knowledge_record, \
+            patch("management.services.knowledge_base.common.get_knowledge_record") as mock_get_knowledge_record, \
             patch("management.services.model.resolver.get_embedding_model_by_id") as mock_get_embedding:
 
         index_name = "test_index"
@@ -2298,7 +2298,7 @@ async def test_create_index_documents_delegates_unbound_model_validation(vdb_cor
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.index_documents") as mock_index, \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record") as mock_get_knowledge_record, \
+            patch("management.services.knowledge_base.common.get_knowledge_record") as mock_get_knowledge_record, \
             patch("management.services.model.resolver.get_embedding_model_by_id") as mock_get_embedding:
 
         index_name = "test_index"
@@ -2341,7 +2341,7 @@ async def test_create_index_documents_delegates_missing_resource_validation(vdb_
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.index_documents") as mock_index, \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record", return_value=None), \
+            patch("management.services.knowledge_base.common.get_knowledge_record", return_value=None), \
             patch("management.services.model.resolver.get_embedding_model_by_id") as mock_get_embedding:
 
         index_name = "test_index"
@@ -2373,7 +2373,7 @@ async def test_create_index_documents_with_empty_string_model_name(vdb_core_mock
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.index_documents") as mock_index, \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record") as mock_get_knowledge_record, \
+            patch("management.services.knowledge_base.common.get_knowledge_record") as mock_get_knowledge_record, \
             patch("management.services.model.resolver.get_embedding_model_by_id") as mock_get_embedding:
 
         index_name = "test_index"
@@ -2441,13 +2441,13 @@ async def test_summary_settings_domain_errors_preserve_public_status(auth_data,e
 @pytest.mark.asyncio
 async def test_get_embedding_model_status_configured(auth_data):
     with patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record", return_value={
+            patch("management.services.knowledge_base.common.get_knowledge_record", return_value={
                 "index_name": "idx_internal",
                 "knowledge_name": "kb1",
                 "embedding_model_id": 7,
                 "embedding_model_name": "m1",
             }), \
-            patch("management.api.knowledge_base.vectordatabase.get_model_by_model_id", return_value={
+            patch("management.services.knowledge_base.common.get_model_by_model_id", return_value={
                 "model_id": 7,
                 "model_name": "m1",
                 "display_name": "Model One",
@@ -2464,7 +2464,7 @@ async def test_get_embedding_model_status_configured(auth_data):
 @pytest.mark.asyncio
 async def test_get_embedding_model_status_legacy_and_missing_and_not_found(auth_data):
     with patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record", return_value={
+            patch("management.services.knowledge_base.common.get_knowledge_record", return_value={
                 "index_name": "idx_legacy",
                 "knowledge_name": "kb_legacy",
                 "embedding_model_id": None,
@@ -2476,7 +2476,7 @@ async def test_get_embedding_model_status_legacy_and_missing_and_not_found(auth_
     assert legacy_resp.json()["needs_config"] is True
 
     with patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record", return_value={
+            patch("management.services.knowledge_base.common.get_knowledge_record", return_value={
                 "index_name": "idx_missing",
                 "knowledge_name": "kb_missing",
                 "embedding_model_id": None,
@@ -2488,7 +2488,7 @@ async def test_get_embedding_model_status_legacy_and_missing_and_not_found(auth_
     assert missing_resp.json()["needs_config"] is True
 
     with patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record", return_value=None):
+            patch("management.services.knowledge_base.common.get_knowledge_record", return_value=None):
         not_found_resp = client.get("/indices/not-exist/embedding-model-status", headers=auth_data["auth_header"])
     assert not_found_resp.status_code == 404
 
@@ -2689,7 +2689,7 @@ async def test_create_index_documents_personal_kb_quota_exceeded(
         "management.api.knowledge_base.vectordatabase.get_current_user_id",
         return_value=(auth_data["user_id"], auth_data["tenant_id"]),
     ), patch(
-        "management.api.knowledge_base.vectordatabase.get_knowledge_record",
+        "management.services.knowledge_base.common.get_knowledge_record",
         return_value={"ingroup_permission": "PRIVATE"},
     ), patch(
         "management.api.knowledge_base.vectordatabase.prepare_document_admission",
@@ -2724,7 +2724,7 @@ async def test_create_index_documents_personal_kb_quota_unavailable(
         "management.api.knowledge_base.vectordatabase.get_current_user_id",
         return_value=(auth_data["user_id"], auth_data["tenant_id"]),
     ), patch(
-        "management.api.knowledge_base.vectordatabase.get_knowledge_record",
+        "management.services.knowledge_base.common.get_knowledge_record",
         return_value={"ingroup_permission": "PRIVATE"},
     ), patch(
         "management.api.knowledge_base.vectordatabase.prepare_document_admission",
@@ -2759,7 +2759,7 @@ async def test_create_index_documents_skips_personal_quota_for_shared_kb(
         "management.api.knowledge_base.vectordatabase.get_current_user_id",
         return_value=(auth_data["user_id"], auth_data["tenant_id"]),
     ), patch(
-        "management.api.knowledge_base.vectordatabase.get_knowledge_record",
+        "management.services.knowledge_base.common.get_knowledge_record",
         return_value={"ingroup_permission": "PUBLIC"},
     ), patch(
         "management.services.model.resolver.get_embedding_model_by_id",
@@ -2828,7 +2828,7 @@ async def test_get_embedding_model_status_preserves_read_permission_error(auth_d
         "management.api.knowledge_base.vectordatabase.require_knowledge_base_read_permission",
         side_effect=HTTPException(status_code=403, detail="private KB"),
     ), patch(
-        "management.api.knowledge_base.vectordatabase.get_knowledge_record"
+        "management.services.knowledge_base.common.get_knowledge_record"
     ) as mock_get_record:
         response = client.get(
             "/indices/private-kb/embedding-model-status",

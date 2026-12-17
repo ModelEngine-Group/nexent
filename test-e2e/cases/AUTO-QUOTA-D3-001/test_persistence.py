@@ -128,7 +128,7 @@ def test_mixed_source_quota_activity_and_cursor(persistence):
         "owner", status="streaming", message_source=MessageSource.AUTOMATION,
     )
     assert db.get_conversation(1, "owner")["last_activity_time"] == current.isoformat() + "Z"
-    db.persist_assistant_run_batch(
+    conversation_projection.persist_assistant_run_batch(
         placeholder, 1, "completed answer", "completed", [], [], [], [], [], "owner", "tenant",
     )
     with sessions() as session:

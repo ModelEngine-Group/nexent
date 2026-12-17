@@ -21,11 +21,10 @@ from typing import Callable, Optional
 
 from fastapi import APIRouter, Depends, Path as PathParam, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from starlette.concurrency import run_in_threadpool
 
 from contracts.authentication import AuthenticatedIdentity
 from contracts.northbound_exposure import nb_exposed
-from contracts.errors.exceptions import ForbiddenError, NotFoundException
+from contracts.errors.exceptions import ForbiddenError
 from management.api.identity.dependency import unified_identity
 from management.api.identity.gate_policies import (
     northbound_envelope_factory,
@@ -106,7 +105,7 @@ async def nb_get_storage_file(
     event loop nor memory carries the whole object.
     """
     # Late import: keeps the MinIO stack out of module import time.
-    from management.services.file.service import get_file_stream_raw_impl, get_file_url_impl
+    from management.services.file.service import get_file_stream_raw_impl, partner_download_url
     from management.api.file.http import _build_object_etag, build_content_disposition_header
 
     if not _partner_file_access(object_name, ctx.user_id, ctx.tenant_id):
@@ -149,16 +148,8 @@ async def nb_get_storage_file(
             },
         )
 
-    # Presigning skips storage, so check existence here to avoid 200 + dead URL.
-    # The probe is a synchronous MinIO round trip; keep it off the event loop.
-    from management.db.file.attachment import get_file_size_from_minio_strict
-
-    if await run_in_threadpool(get_file_size_from_minio_strict, object_name) is None:
-        return _error_response(NotFoundException("Storage object does not exist"), request)
     try:
-        # Partner direct links need the external signing authority; internal
-        # proxy consumers keep the default internal authority (same-origin).
-        result = await get_file_url_impl(object_name=object_name, expires=expires, external=True)
+        result = await partner_download_url(object_name, expires)
     except Exception as exc:
         return _error_response(exc, request)
     return envelope(result)

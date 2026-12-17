@@ -122,7 +122,7 @@ def test_replay_rate_limit_is_charged_to_signed_tenant(client, mocker, limited):
 @pytest.mark.parametrize(("accepted", "log_error"), [(False, False), (True, False), (True, True)])
 def test_audit_releases_reservation_and_tolerates_usage_log_failure(client, mocker, accepted, log_error):
     release = mocker.patch.object(northbound_ingress.northbound, "_release_idempotency_after_delay")
-    record = mocker.patch.object(northbound_ingress, "log_token_usage",
+    record = mocker.patch.object(northbound_ingress.northbound, "log_token_usage",
                                  side_effect=RuntimeError("database") if log_error else None)
     payload = NorthboundChatAudit(operation="run_chat", conversation_id=42, token_id=4,
                                  metadata={"team": "demo"}, reservation_key="reserved", accepted=accepted)

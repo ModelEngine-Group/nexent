@@ -13,7 +13,7 @@ from nexent.core.prompts import load_prompt
 from agent_execution.preparation.prompt_catalog import (
     load_agent_prompt_bundle,
 )
-from infrastructure.agent_context_inputs import (
+from agent_execution.preparation.context_inputs import (
     build_context_inputs,
 )
 
@@ -362,7 +362,7 @@ def test_ut_be_dpr_009_shared_loader_is_a_thin_template_provider():
 def test_ut_be_dpr_009_context_adapter_requires_an_explicit_bundle():
     """UT-BE-DPR-009: Backend cannot reload Management templates implicitly."""
     context_source = (
-        Path(__file__).parents[3] / "infrastructure" / "agent_context_inputs.py"
+        Path(__file__).parents[3] / "backend" / "agent_execution" / "preparation" / "context_inputs.py"
     ).read_text(encoding="utf-8")
 
     assert "agent_execution.preparation.prompt_catalog" not in context_source

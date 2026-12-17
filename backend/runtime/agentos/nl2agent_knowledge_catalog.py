@@ -7,7 +7,7 @@ from contracts.constants import environment
 from permission.dac import resolve_knowledge_permissions
 
 from agent_execution.preparation.knowledge_scope import resolve_aidp_access_snapshot
-from infrastructure.nl2agent_knowledge_ranking import aidp_knowledge_metadata
+from agent_execution.nl2agent.knowledge_ranking import aidp_knowledge_metadata
 from infrastructure.rdb.knowledge_search_records import (
     read_knowledge_search_actor,
     read_knowledge_search_records,

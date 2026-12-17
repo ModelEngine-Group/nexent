@@ -792,3 +792,8 @@ async def reject_community_mcp_service(
         new_status=STATUS_REJECTED,
         content=content,
     )
+
+
+def record_market_download(market_id: int, user_id: str, tenant_id: str, *, audit):
+    increment_mcp_market_download_count(market_id)
+    audit("mcp_market_download", user_id=user_id, tenant_id=tenant_id, details={"market_id": market_id})

@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Shared storage operations for a staged conversation turn."""
 
+from contracts.conversation import NO_ASSISTANT_MESSAGE
 import json
 from copy import deepcopy
 from dataclasses import dataclass
@@ -56,7 +57,6 @@ class LegacyTerminalMessage:
     status: str
 
 
-NO_ASSISTANT_MESSAGE = "no_assistant_message"
 _TERMINAL_RESUME_STATUSES = ("completed", "failed", "stopped")
 
 

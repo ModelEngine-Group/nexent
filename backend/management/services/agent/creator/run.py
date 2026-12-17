@@ -12,9 +12,9 @@ from redis.exceptions import RedisError
 
 from contracts.agent import NL2AgentRunRequest
 from agentos.protocol import PreparedAgentCreatorRun
-from infrastructure.agent_output.creator_stream import with_creator_progress
+from agent_execution.output.creator_stream import with_creator_progress
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.nl2agent_creator_card import apply_creator_card
+from agent_execution.nl2agent.creator_card import apply_creator_card
 from infrastructure.redis.nl2agent_state import ResourceScope
 from infrastructure.agent_output.agentos_events import iter_sse_frames
 from infrastructure.nl2agent_draft_validation import (

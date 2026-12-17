@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Resolve old and prepared conversation runs without leaving Runtime."""
 
+from contracts.conversation import NO_ASSISTANT_MESSAGE
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -83,7 +84,7 @@ async def resolve_cursorless_plan(conversation_id, actor) -> CursorlessConversat
     )
     if isinstance(current, (store.LegacyResumeReceipt, store.LegacyTerminalMessage)):
         current = await _inspect_legacy(conversation_id, current, actor)
-    if current == store.NO_ASSISTANT_MESSAGE:
+    if current == NO_ASSISTANT_MESSAGE:
         return CursorlessConversationResume(kind="empty")
     if isinstance(current, str):
         return CursorlessConversationResume(kind="settled", status=current)

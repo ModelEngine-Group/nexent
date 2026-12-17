@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from management.db.evaluation.runs import update_annotation_schema_ids
 from typing import Any
 
 from agentos.protocol import EvaluationAgentResult
@@ -375,3 +376,14 @@ from infrastructure.evaluation_scoring import (
     validate_code_evaluator,
 )
 from management.services.evaluation.scoring import _call_one_llm_evaluator, _score_with_evaluators
+
+
+def set_enabled_annotation_schemas(agent_evaluation_id: int, tenant_id: str, schema_ids: list[int]):
+    update_annotation_schema_ids(agent_evaluation_id, tenant_id, schema_ids)
+    logger.info(
+        "Updated annotation schemas: tenant=%s run_id=%s schema_ids=%s",
+        tenant_id,
+        agent_evaluation_id,
+        sorted(schema_ids),
+    )
+    return schema_ids

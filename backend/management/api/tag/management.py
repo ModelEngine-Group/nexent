@@ -43,7 +43,7 @@ from contracts.tag import (
     ToolTagAssignmentBatchRequest,
 )
 from permission.authentication.session import get_current_user_context
-from infrastructure.rdb.role_permissions import check_role_permission
+from management.services.tag.library import require_tag_management
 from management.services.tag.library import TagManagementService
 from management.services.tag.resources import AuthenticatedCaller
 
@@ -52,8 +52,10 @@ router = APIRouter(prefix="/tag-libraries", tags=["tag-libraries"])
 
 def _require_manage_context(authorization: str | None) -> tuple[str, str, str]:
     user_id, tenant_id, role = get_current_user_context(authorization)
-    if not check_role_permission(role, "RESOURCE", "TAG_LIBRARY", "MANAGE"):
-        raise HTTPException(status_code=403, detail="Tag library management permission is required")
+    try:
+        require_tag_management(role)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     return user_id, tenant_id, role
 
 

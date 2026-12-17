@@ -2,6 +2,7 @@
 
 """Reconcile retained scheduled executions with their owned Runtime receipts."""
 
+from infrastructure.rdb import automation_execution
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -32,7 +33,7 @@ def setup(mocker):
               "tenant_id": TENANT, "task_id": 6, "status": "RUNNING", "started_at": now,
               "projection_message_index": 3, "projection_memory_agent_id": 7, "user_message_id": 25}
     task = {"task_id": 6, "timeout_seconds": 120}
-    read_task = mocker.patch.object(runner.agent_automation_db, "get_task", return_value=task)
+    read_task = mocker.patch.object(automation_execution, "get_task", return_value=task)
     client = SimpleNamespace(
         inspect_run=AsyncMock(), stop_run=AsyncMock(), resume=AsyncMock(), acknowledge_projection=AsyncMock(),
     )
@@ -152,12 +153,12 @@ def test_final_projection_preserves_terminal_state_and_concurrent_task_pause(moc
     task = {"task_id": 6, "user_id": ACTOR, "tenant_id": TENANT, "status": "ACTIVE",
             "fire_count": 3, "consecutive_failures": 4, "next_fire_at": now}
     recovered = {"run_id": 9, "status": "FAILED"} if kind == "stale-receipt" else None
-    read = mocker.patch.object(runner.agent_automation_db, "get_run", return_value=recovered)
-    mocker.patch.object(runner.agent_automation_db, "get_task", return_value={
+    read = mocker.patch.object(automation_execution, "get_run", return_value=recovered)
+    mocker.patch.object(automation_execution, "get_task", return_value={
         **task, "status": "PAUSED" if kind == "pause-race" else "ACTIVE",
     })
     finish = mocker.patch.object(
-        runner.agent_automation_db, "finish_prepared_run",
+        automation_execution, "finish_prepared_run",
         side_effect=lambda run, values, task_values: None if recovered else values,
     )
     service = runner.AgentAutomationRunner()

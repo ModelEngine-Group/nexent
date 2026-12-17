@@ -16,7 +16,6 @@ from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.workbench_plan import (
-    PublishedRootDescriptor as PublishedRootDescriptor,
     ResolvedAgentPlan,
     ResolvedSkillMount,
     RootRuntimeOverlay,
@@ -25,7 +24,6 @@ from infrastructure.workbench_plan import (
     create_workbench_plan,
     resolve_runtime_workbench_plan,
     resolve_workbench_agent_mounts,
-    runtime_skill_snapshot as runtime_skill_snapshot,
 )
 from infrastructure.workbench_skill_execution import resolve_skill_config, select_workbench_skill_ids
 from contracts.constants.constants import (
@@ -473,3 +471,14 @@ def resolve_workbench_knowledge(
         request_tool_params=request.tool_params, runtime_agent_tree=tree,
     )
     return knowledge, tools
+
+
+def resolve_skill_mounts(lookup, actor):
+    """Debug grants and published agent versions have separate sources of authority."""
+    from agentos.protocol import WorkbenchDebugSkillLookup
+    from infrastructure.rdb.workbench_mounts import read_workbench_skill_mounts
+    from infrastructure.redis.workbench_debug_grant import read_workbench_debug_grant
+
+    if isinstance(lookup, WorkbenchDebugSkillLookup):
+        return read_workbench_debug_grant(lookup, actor)
+    return read_workbench_skill_mounts(lookup, actor.user_id, actor.tenant_id)

@@ -30,6 +30,7 @@ from infrastructure.automation_schedule import (
     compute_next_fire_at,
     validate_schedule_policy,
 )
+from infrastructure.rdb import automation_execution
 from infrastructure.rdb import automation_proposal_store as proposals
 from infrastructure.rdb import conversation_admission_state as conversations
 from infrastructure.rdb.automation_agent_identity import resolve_agent_display_names
@@ -128,7 +129,7 @@ async def _create_from_turn(
         )
 
     return await create_proposal(
-        request, tenant_id, user_id, store=proposals, source_message_id=source_message_id, force_llm=force_llm,
+        request, tenant_id, user_id, store=proposals, tasks=automation_execution, source_message_id=source_message_id, force_llm=force_llm,
         analyze=analyze_intent, generate_content=partial(generate_task_content, user_id=user_id),
         resolve_capabilities=resolve_capabilities, prepare_conversation=prepare_conversation,
         validate_schedule=lambda trigger: validate_schedule_policy(trigger, _now()), clock=_now, read=_run_io,
@@ -146,7 +147,7 @@ async def execute_automation_proposal(
         return await propose_from_tool(context, partial(_create_from_turn, resolve_capabilities=resolve_capabilities))
 
     confirm = partial(
-        confirm_proposal, store=proposals, enrich_task=_name_task, update_card=_write_confirmation_card,
+        confirm_proposal, store=proposals, tasks=automation_execution, enrich_task=_name_task, update_card=_write_confirmation_card,
         resolve_capabilities=resolve_capabilities, clock=_now, read=_run_io,
         create_task=partial(_create_confirmed_task, resolve_capabilities=resolve_capabilities),
     )

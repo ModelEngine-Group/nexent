@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Run status and identity must survive failures after message creation."""
 
+from infrastructure.rdb import automation_execution
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -41,11 +42,11 @@ def execution(monkeypatch):
     monkeypatch.setattr(module, "validate_bindings_available", validate)
     monkeypatch.setattr(module.agent_automation_db, "has_active_run_for_conversation", lambda *a: False)
     monkeypatch.setattr(module.agent_automation_db, "create_run", create)
-    monkeypatch.setattr(module.agent_automation_db, "update_run", update)
-    monkeypatch.setattr(module.agent_automation_db, "get_run", lambda *a: dict(stored))
-    monkeypatch.setattr(module.agent_automation_db, "get_task", lambda *a: _base_task())
-    monkeypatch.setattr(module.agent_automation_db, "update_task", lambda *a, **k: {})
-    monkeypatch.setattr(module.agent_automation_db, "finish_prepared_run", finish_prepared_run)
+    monkeypatch.setattr(automation_execution, "update_run", update)
+    monkeypatch.setattr(automation_execution, "get_run", lambda *a: dict(stored))
+    monkeypatch.setattr(automation_execution, "get_task", lambda *a: _base_task())
+    monkeypatch.setattr(automation_execution, "update_task", lambda *a, **k: {})
+    monkeypatch.setattr(automation_execution, "finish_prepared_run", finish_prepared_run)
     monkeypatch.setattr(module, "automation_conversation_adapter", SimpleNamespace(
         append_run_prompt=append, append_run_assistant=lambda *a, **k: 202,
     ))

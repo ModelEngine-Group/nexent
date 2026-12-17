@@ -13,7 +13,7 @@ def test_ut_be_fps_015_main_agent_backend_does_not_load_prompt_fragments():
         for relative in (
             "backend/management/services/agent/preparation/compiler.py",
             "backend/management/services/knowledge_base/scope.py",
-            "infrastructure/agent_context_inputs.py",
+            "backend/agent_execution/preparation/context_inputs.py",
             "backend/agent_execution/preparation/prompt_catalog.py",
         )
     }

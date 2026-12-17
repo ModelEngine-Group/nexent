@@ -227,3 +227,36 @@ async def schedule_interrupted_upload_cleanup(upload_owner_service: str, *, thre
     _upload_cleanup_tasks.add(task)
     task.add_done_callback(_upload_cleanup_tasks.discard)
     return task
+
+
+async def watch_creator_execution_leases(config_thread_manager):
+    from sqlalchemy.exc import SQLAlchemyError
+    from infrastructure.rdb.agent_execution import recover_management_creators, renew_execution_leases
+    from nexent.core.concurrency import ManagedTaskSpec
+
+    while True:
+        try:
+            await config_thread_manager.run(
+                "control-io",
+                ManagedTaskSpec(task_name="renew-creator-execution-leases", owner="management.api.system.application"),
+                renew_execution_leases,
+            )
+            await config_thread_manager.run(
+                "control-io", ManagedTaskSpec(task_name="recover-management-creators", owner="management.api.system.application"),
+                recover_management_creators,
+            )
+        except (RuntimeError, SQLAlchemyError):
+            logger.exception("Creator execution lease renewal failed")
+        await asyncio.sleep(5)
+
+
+async def recover_model_configuration(mode, migrate_legacy_outlets):
+    from nexent.core.concurrency import run_blocking
+
+    if mode == "startup":
+        from infrastructure.rdb.model_records import fail_detecting_models_on_startup
+
+        await run_blocking("recover-model-connectivity", fail_detecting_models_on_startup,
+                           lane="control-io", owner="management.model")
+    migration = await run_blocking("model-outlet-upgrade", migrate_legacy_outlets)
+    logger.info("LLM outlet upgrade: migrated=%s failed=%s", migration["migrated"], migration["failed"])

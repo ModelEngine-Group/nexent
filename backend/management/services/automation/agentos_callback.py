@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Resolve a signed Runtime proposal callback against its authorized public turn."""
 
+from infrastructure.rdb import conversation_admission_state
 from agentos.protocol import AgentRunLookup, AgentRunReference
 from contracts.errors.exceptions import AppException
 from agentos.errors import RuntimeUpstreamError
@@ -16,14 +17,14 @@ from nexent.core.concurrency import run_blocking
 
 
 def _read_context(turn) -> AutomationToolRuntimeContext | None:
-    return read_proposal_context(turn, store.automation_source)
+    return read_proposal_context(turn, conversation_admission_state.automation_source)
 
 
 async def create_automation_proposal(reference: AgentRunReference, actor: ServicePrincipal) -> dict | None:
     async def read(name, fn, *args):
         return await run_blocking(name, fn, *args, lane="control-io", owner="management")
 
-    turn = await read("agentos-automation-turn", store.automation_turn, reference, actor.user_id, actor.tenant_id)
+    turn = await read("agentos-automation-turn", conversation_admission_state.automation_turn, reference, actor.user_id, actor.tenant_id)
     if turn is None:
         return None
     try:

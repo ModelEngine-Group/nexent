@@ -8,7 +8,6 @@ from sqlalchemy.dialects import postgresql
 
 from contracts.errors.exceptions import AutomationNotFoundError
 from infrastructure.rdb import automation_proposal_store
-from management.db.automation import repository
 from infrastructure.rdb.automation_proposal import AgentAutomationProposal
 
 
@@ -42,7 +41,7 @@ def test_confirmation_claims_the_owned_proposal_and_writes_receipt_in_the_task_s
 
     create_task = mocker.patch.object(automation_proposal_store, "create_task", side_effect=create)
 
-    assert repository.create_task_from_proposal(TASK, DRAFT, "user") == task
+    assert automation_proposal_store.create_task_from_proposal(TASK, DRAFT, "user") == task
 
     query = session.scalar.call_args.args[0].compile(dialect=postgresql.dialect())
     assert str(query).endswith("FOR UPDATE")
@@ -62,7 +61,7 @@ def test_duplicate_confirmation_reuses_the_existing_owned_task(confirmation_tran
     get_task = mocker.patch.object(automation_proposal_store, "get_task", return_value=task)
     create_task = mocker.patch.object(automation_proposal_store, "create_task")
 
-    assert repository.create_task_from_proposal(TASK, DRAFT, "user") == task
+    assert automation_proposal_store.create_task_from_proposal(TASK, DRAFT, "user") == task
 
     get_task.assert_called_once_with(19, "tenant", "user", db_session=session)
     create_task.assert_not_called()
@@ -85,7 +84,7 @@ def test_confirmation_rejects_unavailable_or_edited_drafts(confirmation_transact
 
     message = "proposal changed" if invalid_draft == "edited" else "no longer pending"
     with pytest.raises(AutomationNotFoundError, match=message):
-        repository.create_task_from_proposal(TASK, DRAFT, "user")
+        automation_proposal_store.create_task_from_proposal(TASK, DRAFT, "user")
 
     if invalid_draft == "deleted_receipt":
         get_task.assert_called_once_with(19, "tenant", "user", db_session=session)
@@ -100,6 +99,6 @@ def test_task_insert_failure_leaves_the_proposal_pending(confirmation_transactio
     mocker.patch.object(automation_proposal_store, "create_task", side_effect=RuntimeError("task write failed"))
 
     with pytest.raises(RuntimeError, match="task write failed"):
-        repository.create_task_from_proposal(TASK, DRAFT, "user")
+        automation_proposal_store.create_task_from_proposal(TASK, DRAFT, "user")
 
     assert (proposal.status, proposal.confirmed_task_id) == ("PENDING", None)

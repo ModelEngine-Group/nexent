@@ -23,8 +23,7 @@ async def test_assignment_route_uses_authenticated_context_not_library_manage_pe
         lambda authorization: ("user-a", "tenant-a", "DEV"),
     )
     monkeypatch.setattr(
-        tag_management_app,
-        "check_role_permission",
+        "management.services.tag.library.check_role_permission",
         lambda *args: pytest.fail("assignment route must not require library MANAGE"),
     )
 

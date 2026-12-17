@@ -1053,3 +1053,26 @@ class A2AServerService:
 
 # Singleton instance
 a2a_server_service = A2AServerService()
+
+
+def owned_task(endpoint_id, task_id, actor):
+    task = a2a_agent_db.get_task(task_id)
+    if task is None or (
+        task.get("endpoint_id"), task.get("caller_tenant_id"), task.get("caller_user_id")
+    ) != (endpoint_id, actor.tenant_id, actor.user_id):
+        return None
+    return task
+
+
+def project_a2a_result(payload, actor) -> bool:
+    if payload.task_id is not None:
+        found = a2a_agent_db.finish_task(
+            payload.task_id, payload.endpoint_id, actor.tenant_id, actor.user_id, payload.text, failed=payload.failed,
+        )
+        if not found:
+            return False
+    elif payload.failed:
+        a2a_server_service._store_error_response(None, payload.text, payload.endpoint_id)
+    else:
+        a2a_server_service._store_agent_response(None, payload.text, payload.endpoint_id)
+    return True

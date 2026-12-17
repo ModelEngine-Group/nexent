@@ -14,7 +14,7 @@ from contracts.errors.exceptions import AppException, UnauthorizedError
 from agentos.errors import RuntimeUpstreamError
 
 # AppException is caught by global middleware (maps ErrorCode to HTTP status)
-from management.db.evaluation.runs import update_annotation_schema_ids
+from management.services.evaluation.runs import set_enabled_annotation_schemas
 from management.services.evaluation.runs import (
     create_agent_evaluation_run_impl,
     delete_agent_evaluation_run_impl,
@@ -445,14 +445,7 @@ async def update_annotation_schemas_api(
     """
     try:
         _, tenant_id = get_current_user_id(authorization)
-        update_annotation_schema_ids(agent_evaluation_id, tenant_id, schema_ids)
-        logger.info(
-            "update_annotation_schemas_api OK: tenant=%s run_id=%s schema_ids=%s",
-            tenant_id,
-            agent_evaluation_id,
-            sorted(schema_ids),
-        )
-        return _ok(schema_ids)
+        return _ok(set_enabled_annotation_schemas(agent_evaluation_id, tenant_id, schema_ids))
     except AppException:
         raise
 

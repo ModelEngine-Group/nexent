@@ -1,6 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 
+from management.db.identity.user_tenant import get_user_tenant_in_tenant
+from permission.rbac import has_permission
+from contracts.roles import roles_from_record
 from typing import Any
 
 from contracts.constants.constants import (
@@ -19,10 +22,6 @@ from management.db.agent.repository import (
 )
 from management.db.identity.user_tenant import get_user_role_by_tenant
 from agent_execution.preparation.debug_access import resolve_agent_list_permission
-
-from agent_execution.preparation.debug_access import (
-    authorize_debug_version as authorize_debug_version,
-)
 
 
 def require_agent_draft_edit(
@@ -68,3 +67,11 @@ def require_external_relation_edit(local_agent_id: int, tenant_id: str, user_id:
         raise AgentNotFoundError("agent not found") from exc
     if is_system_agent(local_agent_id, tenant_id) is True:
         raise ForbiddenError("System Agent is managed by the platform")
+
+
+def can_create_resource(user_id: str, tenant_id: str, permission: str) -> bool:
+    membership = get_user_tenant_in_tenant(user_id, tenant_id)
+    try:
+        return has_permission(roles_from_record(membership), permission)
+    except ValueError:
+        return False

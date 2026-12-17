@@ -2,6 +2,7 @@
 
 """Shared business logic for tenant API user and API key management."""
 
+from management.db.identity.user_tenant import get_user_role_by_tenant
 import uuid
 from typing import Any, Dict, List, Optional
 
@@ -203,3 +204,12 @@ def list_tenant_api_keys(
         for item in result.get("items", []):
             item.pop("access_key", None)
     return result
+
+
+def api_key_actor(user_id: str, tenant_id: str) -> dict:
+    """Bind the complete tenant role set to the authenticated API-key actor."""
+    return {
+        "actor_user_id": user_id,
+        "actor_tenant_id": tenant_id,
+        "actor_role": get_user_role_by_tenant(user_id, tenant_id),
+    }

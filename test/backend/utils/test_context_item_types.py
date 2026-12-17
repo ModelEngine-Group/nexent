@@ -12,7 +12,7 @@ from nexent.core.agents.context.models import normalize_context_inputs
 from agent_execution.preparation.prompt_catalog import (
     load_agent_prompt_bundle,
 )
-from infrastructure.agent_context_inputs import (
+from agent_execution.preparation.context_inputs import (
     build_context_inputs as _runtime_build_context_inputs,
 )
 

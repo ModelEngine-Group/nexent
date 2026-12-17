@@ -2,9 +2,7 @@
 """Durably claim evaluation work before submitting a Management worker."""
 
 import logging
-from http import HTTPStatus
 
-from fastapi import HTTPException
 from nexent.core.concurrency import ManagedTaskSpec
 
 from contracts.errors.exceptions import AppException
@@ -19,7 +17,15 @@ from management.thread_management import config_thread_manager
 logger = logging.getLogger(__name__)
 
 
-class EvaluationSubmissionError(HTTPException):
+class EvaluationRunMissing(LookupError):
+    """The requested run is unavailable in the caller's tenant."""
+
+
+class EvaluationStateConflict(RuntimeError):
+    """The current run state does not allow dispatch."""
+
+
+class EvaluationSubmissionError(RuntimeError):
     """The Management worker could not be scheduled."""
 
 
@@ -30,15 +36,9 @@ def dispatch_agent_evaluation_run(agent_evaluation_id: int, user_id: str, tenant
             tenant_id=tenant_id,
         )
     except AppException as exc:
-        raise HTTPException(
-            status_code=HTTPStatus.NOT_FOUND,
-            detail=str(exc),
-        ) from exc
+        raise EvaluationRunMissing(str(exc)) from exc
     if not run:
-        raise HTTPException(
-            status_code=HTTPStatus.NOT_FOUND,
-            detail="Agent evaluation run not found",
-        )
+        raise EvaluationRunMissing("Agent evaluation run not found")
 
     status = run.get("status")
     if status in (EvalRunStatus.COMPLETED, EvalRunStatus.FAILED):
@@ -68,10 +68,7 @@ def dispatch_agent_evaluation_run(agent_evaluation_id: int, user_id: str, tenant
                     "already_running": True,
                     "agent_evaluation_id": agent_evaluation_id,
                 }
-            raise HTTPException(
-                status_code=HTTPStatus.CONFLICT,
-                detail="Agent evaluation run is no longer pending",
-            )
+            raise EvaluationStateConflict("Agent evaluation run is no longer pending")
     elif status == EvalRunStatus.RUNNING:
         return {
             "accepted": True,
@@ -79,10 +76,7 @@ def dispatch_agent_evaluation_run(agent_evaluation_id: int, user_id: str, tenant
             "agent_evaluation_id": agent_evaluation_id,
         }
     else:
-        raise HTTPException(
-            status_code=HTTPStatus.CONFLICT,
-            detail=f"Unsupported evaluation status: {status}",
-        )
+        raise EvaluationStateConflict(f"Unsupported evaluation status: {status}")
 
     try:
         from management.services.evaluation.execution import execute_agent_evaluation_run
@@ -108,10 +102,7 @@ def dispatch_agent_evaluation_run(agent_evaluation_id: int, user_id: str, tenant
             release_agent_evaluation_claim(agent_evaluation_id, tenant_id, user_id)
         except Exception:
             logger.exception("Failed to release evaluation claim: run_id=%s", agent_evaluation_id)
-        raise EvaluationSubmissionError(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail="Failed to submit agent evaluation run",
-        ) from exc
+        raise EvaluationSubmissionError("Failed to submit agent evaluation run") from exc
 
     logger.info(
         "Dispatched evaluation run in Management: run_id=%s tenant=%s user=%s",

@@ -9,9 +9,9 @@ import pytest
 from sqlalchemy import event
 
 from shared.automation_run_fixture import run_store
+from infrastructure.rdb import automation_execution, conversation_projection
 from infrastructure.rdb import automation_messages as messages
 from management.db.automation import repository as runs
-from management.db.conversation import repository as conversations
 from management.services.automation.runner import AgentAutomationRunner, _parse_dt
 from management.db.models import AgentAutomationRun, ConversationMessage, ConversationMessageUnit, ConversationRecord
 
@@ -25,47 +25,39 @@ def create(run_id, role="user", **kwargs):
 
 
 @pytest.mark.parametrize("fault", ["unit", "association", "assistant_association"])
-def test_message_and_run_reference_rollback_together(run_store, monkeypatch, fault):
+def test_message_and_run_reference_rollback_together(run_store, fault):
     run_id = run_store.new_run()["run_id"]
     if fault == "assistant_association":
         create(run_id)
     before = run_store.rows(ConversationMessage)
     activity = run_store.rows(ConversationRecord)[0]["last_activity_time"]
-    if fault == "unit":
-        original = conversations.create_message_unit
 
-        def fail(*args, **kwargs):
-            original(*args, **kwargs)
-            raise RuntimeError("injected unit failure")
+    def fail_write(connection, cursor, statement, parameters, context, many):
+        if fault == "unit":
+            if statement.startswith("INSERT") and ConversationMessageUnit.__tablename__ in statement:
+                raise RuntimeError("injected unit failure")
+        elif statement.startswith("UPDATE") and AgentAutomationRun.__tablename__ in statement:
+            raise RuntimeError("injected association failure")
 
-        monkeypatch.setattr(conversations, "create_message_unit", fail)
-    else:
-        def fail_association(connection, cursor, statement, parameters, context, many):
-            if statement.startswith("UPDATE") and "agent_automation_run_t" in statement:
-                raise RuntimeError("injected association failure")
-
-        with run_store.sessions() as session:
-            engine = session.bind
-        event.listen(engine, "before_cursor_execute", fail_association)
+    with run_store.sessions() as session:
+        engine = session.bind
+    event.listen(engine, "after_cursor_execute", fail_write)
     try:
         with pytest.raises(RuntimeError, match="injected"):
             create(run_id, "assistant" if fault == "assistant_association" else "user")
     finally:
-        if fault != "unit":
-            event.remove(engine, "before_cursor_execute", fail_association)
+        event.remove(engine, "after_cursor_execute", fail_write)
     assert run_store.rows(ConversationMessage) == before
     assert run_store.rows(ConversationRecord)[0]["last_activity_time"] == activity
-    run = runs.get_run(run_id, "tenant", "owner")
+    run = automation_execution.get_run(run_id, "tenant", "owner")
     assert run["assistant_message_id"] is None
     if fault != "assistant_association":
         assert run["user_message_id"] is None
         assert run_store.rows(ConversationMessageUnit) == []
-    if fault == "unit":
-        monkeypatch.setattr(conversations, "create_message_unit", original)
     role = "assistant" if fault == "assistant_association" else "user"
     identity = create(run_id, role)
     assert create(run_id, role) == identity
-    assert runs.get_run(run_id, "tenant", "owner")[
+    assert automation_execution.get_run(run_id, "tenant", "owner")[
         "assistant_message_id" if role == "assistant" else "user_message_id"
     ] == identity
 
@@ -100,15 +92,15 @@ def test_cancel_races_message_binding_without_orphan_or_late_completion(run_stor
 
     def cancel():
         gate.wait(timeout=5)
-        return runs.cancel_run(run_id, "tenant", "owner", "controlled cancellation")
+        return automation_execution.cancel_run(run_id, "tenant", "owner", "controlled cancellation")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         written, canceled = pool.submit(writer), pool.submit(cancel)
         identity = written.result(timeout=8)
         assert canceled.result(timeout=8)["status"] == "CANCELED"
-    run = runs.get_run(run_id, "tenant", "owner")
+    run = automation_execution.get_run(run_id, "tenant", "owner")
     assert run["user_message_id" if role == "user" else "assistant_message_id"] == identity
-    assert runs.update_run(run_id, {"status": "SUCCEEDED"}, "owner", expected_statuses=["RUNNING"]) is None
+    assert automation_execution.update_run(run_id, {"status": "SUCCEEDED"}, "owner", expected_statuses=["RUNNING"]) is None
     linked = {run["user_message_id"], run["assistant_message_id"]} - {None}
     assert {row["message_id"] for row in run_store.rows(ConversationMessage)} == linked
     with pytest.raises(ValueError, match="no longer active"):
@@ -123,19 +115,19 @@ def test_cancel_and_projection_commit_keep_links_and_terminal_status(run_store):
 
     def finalize():
         gate.wait(timeout=5)
-        conversations.persist_assistant_run_batch(
+        conversation_projection.persist_assistant_run_batch(
             assistant_id, 1, "completed output", "completed", [], [], [], [], [], "owner", "tenant",
         )
-        return runs.update_run(run_id, {"status": "SUCCEEDED"}, "owner", expected_statuses=["RUNNING"])
+        return automation_execution.update_run(run_id, {"status": "SUCCEEDED"}, "owner", expected_statuses=["RUNNING"])
 
     def cancel():
         gate.wait(timeout=5)
-        return runs.cancel_run(run_id, "tenant", "owner", "controlled cancellation")
+        return automation_execution.cancel_run(run_id, "tenant", "owner", "controlled cancellation")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         completion, cancellation = pool.submit(finalize), pool.submit(cancel)
         finished, canceled = completion.result(timeout=8), cancellation.result(timeout=8)
-    result = runs.get_run(run_id, "tenant", "owner")
+    result = automation_execution.get_run(run_id, "tenant", "owner")
     assert result["status"] == ("CANCELED" if canceled else "SUCCEEDED")
     assert bool(finished) != bool(canceled)
     assert (result["user_message_id"], result["assistant_message_id"]) == (prompt_id, assistant_id)
@@ -159,7 +151,7 @@ def test_binding_rejects_foreign_and_deleted_records(run_store, invalid):
 def scheduled(store):
     task = store.task
     now = datetime.now(timezone.utc)
-    runs.update_task(task["task_id"], "tenant", "owner", {
+    automation_execution.update_task(task["task_id"], "tenant", "owner", {
         "lock_owner": "fixture", "lock_until": now + timedelta(minutes=1),
     })
     run = runs.create_run(dict(task_id=task["task_id"], tenant_id="tenant", user_id="owner",
@@ -172,17 +164,17 @@ def scheduled(store):
 def test_cancel_advances_once_and_preserves_manual_and_paused_schedule(run_store, mode):
     task = run_store.task
     if mode == "once":
-        runs.update_task(task["task_id"], "tenant", "owner", {"schedule_config": {
+        automation_execution.update_task(task["task_id"], "tenant", "owner", {"schedule_config": {
             "mode": "ONCE", "rule_type": "AT", "timezone": "UTC",
             "start_at": task["next_fire_at"],
         }})
     run = run_store.new_run() if mode == "manual" else scheduled(run_store)
     if mode == "paused":
-        runs.update_task(task["task_id"], "tenant", "owner", {"status": "PAUSED"})
+        automation_execution.update_task(task["task_id"], "tenant", "owner", {"status": "PAUSED"})
     runner = AgentAutomationRunner()
     result, won = runner.cancel_run_by_user(run, task)
     assert won and result["status"] == "CANCELED"
-    after = runs.get_task(task["task_id"], "tenant", "owner")
+    after = automation_execution.get_task(task["task_id"], "tenant", "owner")
     assert after["fire_count"] == (0 if mode == "manual" else 1)
     assert after["last_run_status"] == "CANCELED"
     assert after["consecutive_failures"] == 0
@@ -195,12 +187,12 @@ def test_cancel_advances_once_and_preserves_manual_and_paused_schedule(run_store
         assert after["status"] == ("PAUSED" if mode == "paused" else "ACTIVE")
     assert runner.cancel_run_by_user(run, task)[1] is False
     assert runner._finish_run(run, task, "SUCCEEDED", {})["status"] == "CANCELED"
-    assert runs.get_task(task["task_id"], "tenant", "owner") == after
+    assert automation_execution.get_task(task["task_id"], "tenant", "owner") == after
 
 
 def test_finalization_rolls_back_run_and_task_together(run_store):
     run = scheduled(run_store)
-    before = runs.get_task(run_store.task["task_id"], "tenant", "owner")
+    before = automation_execution.get_task(run_store.task["task_id"], "tenant", "owner")
     with run_store.sessions() as session:
         engine = session.bind
 
@@ -214,8 +206,8 @@ def test_finalization_rolls_back_run_and_task_together(run_store):
             AgentAutomationRunner().cancel_run_by_user(run, run_store.task)
     finally:
         event.remove(engine, "before_cursor_execute", fail)
-    assert runs.get_run(run["run_id"], "tenant", "owner")["status"] == "RUNNING"
-    assert runs.get_task(run_store.task["task_id"], "tenant", "owner") == before
+    assert automation_execution.get_run(run["run_id"], "tenant", "owner")["status"] == "RUNNING"
+    assert automation_execution.get_task(run_store.task["task_id"], "tenant", "owner") == before
     assert AgentAutomationRunner().cancel_run_by_user(run, run_store.task)[1]
 
 
@@ -231,7 +223,7 @@ def test_concurrent_terminal_winners_advance_one_occurrence(run_store):
         futures = [pool.submit(finish, status) for status in ("CANCELED", "SUCCEEDED")]
         results = [future.result(timeout=8) for future in futures]
     assert results[0]["status"] == results[1]["status"]
-    task = runs.get_task(run_store.task["task_id"], "tenant", "owner")
+    task = automation_execution.get_task(run_store.task["task_id"], "tenant", "owner")
     assert task["fire_count"] == 1 and task["last_run_status"] == results[0]["status"]
     assert _parse_dt(task["next_fire_at"]) > datetime.now(timezone.utc)
 
@@ -268,27 +260,27 @@ def test_terminal_result_preserves_paused_or_reclaimed_task(run_store, state):
         "lock_owner": "replacement" if state == "lost_lease" else "fixture",
         "lock_until": datetime.now(timezone.utc) + timedelta(seconds=-1 if state == "expired_lease" else 60),
     }
-    before = runs.update_task(run_store.task["task_id"], "tenant", "owner", changes)
-    before_run = runs.get_run(run["run_id"], "tenant", "owner")
+    before = automation_execution.update_task(run_store.task["task_id"], "tenant", "owner", changes)
+    before_run = automation_execution.get_run(run["run_id"], "tenant", "owner")
     result = AgentAutomationRunner()._finish_run(run, run_store.task, "SUCCEEDED", {})
-    after = runs.get_task(run_store.task["task_id"], "tenant", "owner")
+    after = automation_execution.get_task(run_store.task["task_id"], "tenant", "owner")
     if state == "paused":
         assert result["status"] == "SUCCEEDED"
         assert after["status"] == "PAUSED" and after["fire_count"] == 1
         return
 
     assert result == before_run
-    assert runs.get_run(run["run_id"], "tenant", "owner") == before_run
+    assert automation_execution.get_run(run["run_id"], "tenant", "owner") == before_run
     assert after == before
     claimed = runs.claim_due_tasks("next-worker", batch_size=1, lease_seconds=60)
     if state == "lost_lease":
         assert claimed == []
-        assert runs.get_task(run_store.task["task_id"], "tenant", "owner") == before
+        assert automation_execution.get_task(run_store.task["task_id"], "tenant", "owner") == before
         return
 
     assert [task["task_id"] for task in claimed] == [run_store.task["task_id"]]
     assert claimed[0]["lock_owner"] == "next-worker"
-    recovered = runs.get_run(run["run_id"], "tenant", "owner")
+    recovered = automation_execution.get_run(run["run_id"], "tenant", "owner")
     assert recovered["status"] == "TIMEOUT"
     assert recovered["error_code"] == "AUTOMATION_LEASE_EXPIRED"
     assert recovered["finished_at"] is not None

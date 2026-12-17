@@ -2,7 +2,7 @@
 
 """Exercise versioned resource cards and completion through the real creator runtime."""
 
-from infrastructure import nl2agent_resource_flow as shared_flow
+from agent_execution.nl2agent import resource_flow as shared_flow
 import json
 import socket
 import threading
@@ -34,7 +34,7 @@ PATH = "/api/agent/nl2agent/run"
 
 
 def assessed_check(state, key, accepted):
-    from infrastructure.nl2agent_resource_flow import _candidates_in_batch
+    from agent_execution.nl2agent.resource_flow import _candidates_in_batch
 
     return {"requirement_id": key, "accepted": accepted, "assessments": [
         {"candidate_ref": item["candidate_ref"], "satisfies": item["candidate_ref"] in accepted,

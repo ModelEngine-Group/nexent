@@ -2,6 +2,7 @@
 
 """Component proof across Skill selection, snapshots, tool records and SDK reading."""
 
+from infrastructure import workbench_plan
 from copy import deepcopy
 from pathlib import Path
 from shutil import copytree, rmtree
@@ -70,7 +71,7 @@ def test_effective_skill_identity_survives_component_chain(monkeypatch, tmp_path
             mounts, "tenant", ({"skill_id": 1},), user_id="viewer", published_tenant_id=ASSET_OWNER_TENANT_ID,
         )
         assert [skill.skill_id for skill in resolved] == [skill_id]
-        snapshot = workbench.runtime_skill_snapshot(SimpleNamespace(root_skills=resolved))
+        snapshot = workbench_plan.runtime_skill_snapshot(SimpleNamespace(root_skills=resolved))
         records = resource_resolver._resolve_runtime_tool_records(7, "tenant", runtime_skill_snapshot=snapshot)
         assert [(tool["tool_id"], tool["name"]) for tool in records] == [(tool_id, "analyze_image")]
         assert records[0]["params"] == [{"name": "region", "default": region}]

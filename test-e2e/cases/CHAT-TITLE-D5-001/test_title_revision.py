@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "infra/automation")
 from shared.postgres import apply_product_postgres_env, postgres_url
 
 apply_product_postgres_env()
+from infrastructure.rdb import conversation_message_write, conversation_projection
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -86,7 +87,7 @@ class TitleProbe:
         return response, committed
 
     def complete(self, status):
-        db.persist_assistant_run_batch(
+        conversation_projection.persist_assistant_run_batch(
             100, 1, "Assistant answer", status, [], [], [], [], [], "owner", "tenant",
         )
 
@@ -105,8 +106,10 @@ def probe(monkeypatch):
                 model.__table__.create(connection)
         value = TitleProbe(engine, schema, monkeypatch)
         monkeypatch.setattr(db, "get_db_session", value.sessions)
+        monkeypatch.setattr(conversation_projection, "get_db_session", value.sessions)
         monkeypatch.setattr(membership, "get_db_session", value.sessions)
         monkeypatch.setattr(db, "get_config_snapshot", lambda: DEFAULT_CATALOG.defaults)
+        monkeypatch.setattr(conversation_message_write, "get_config_snapshot", lambda: DEFAULT_CATALOG.defaults)
         monkeypatch.setattr(routes, "get_current_user_info", lambda **_k: ("owner", "tenant", "en"))
         with value.sessions() as session:
             previous = datetime.now(timezone.utc) - timedelta(days=1)

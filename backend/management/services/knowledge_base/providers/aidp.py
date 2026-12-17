@@ -20,7 +20,6 @@ from infrastructure.ind_aidp_images import (
     _decode_image_ref,
     _normalize_image_path,
     _validate_tenant_id,
-    create_ind_aidp_image_url_builder as create_ind_aidp_image_url_builder,
     ind_aidp_skill_revision,
     ind_aidp_workbench_revision,
 )

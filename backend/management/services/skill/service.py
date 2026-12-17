@@ -1466,19 +1466,3 @@ class SkillService(SkillArchiveOperations):
 
 
 # ============== Skill List Initialization ==============
-
-from management.services.skill.transfer import (
-    get_official_skills_with_status as get_official_skills_with_status,
-)
-from management.services.skill.transfer import (
-    init_skill_list_for_tenant as init_skill_list_for_tenant,
-)
-from management.services.skill.transfer import (
-    install_skills_for_tenant as install_skills_for_tenant,
-)
-from management.services.skill.transfer import (
-    install_skills_from_zip_for_tenant as install_skills_from_zip_for_tenant,
-)
-from management.services.skill.transfer import (
-    update_skill_list as update_skill_list,
-)

@@ -16,6 +16,11 @@ import uvicorn
 from fastapi import FastAPI, Request, Response
 from starlette.responses import StreamingResponse
 
+from contracts.conversation import NO_ASSISTANT_MESSAGE
+from infrastructure.rdb import automation_execution, conversation_admission_state, workbench_mounts
+from management.db.automation import repository as automation_repository
+from management.db.conversation import prepared_turn as turn_store
+from agent_execution.snapshot.input import build_evaluation_input
 from agentos.protocol import (
     TurnModelGeneration, AgentOperation, AgentResume, AgentRunReference, AgentStop, BackgroundRun,
     CompatibilityStop, EvaluationAgentResult, EvaluationAgentRun, PreparedAgentRun, PreparedEvaluationRun,
@@ -592,10 +597,10 @@ async def _assert_public_workbench_aidp_turn(monkeypatch, session_factory, runti
     monkeypatch.setattr(conversation_submission, "submit_conversation", claim)
     monkeypatch.setattr(prepared_turn, "run_blocking", inline)
     monkeypatch.setattr(prepared_turn, "set_conversation_admission", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(prepared_turn.store, "allocate_conversation_id", lambda: 63)
-    monkeypatch.setattr(prepared_turn.store, "stage_turn",
+    monkeypatch.setattr(turn_store, "allocate_conversation_id", lambda: 63)
+    monkeypatch.setattr(turn_store, "stage_turn",
                         lambda _scope, reference, *_args, **_kwargs: SimpleNamespace(reference=reference))
-    monkeypatch.setattr(prepared_turn.store, "confirm_turn", lambda turn: turn)
+    monkeypatch.setattr(turn_store, "confirm_turn", lambda turn: turn)
     monkeypatch.setattr(prepared_turn, "_stream_turn", stream)
     monkeypatch.setattr(runtime_client, "_agentos_client", lambda: runtime_client_instance)
     monkeypatch.setattr(conversation_run, "get_current_user_id", lambda _: ("user-a", "tenant-a"))
@@ -1369,7 +1374,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         for name in image_names
     ]
     case = EvaluationAgentRun(agent_id=7, version_no=2, query="question " + "q" * 11000, conversation_id=-42)
-    request_input = evaluation_snapshot.build_evaluation_input(
+    request_input = build_evaluation_input(
         case.query, image_files, [SimpleNamespace(role="user", content="earlier", minio_files=[{
             "name": "report.txt", "url": "s3://bucket/attachments/user-a/report.txt",
             "presigned_url": "previous-link-from-history",
@@ -1598,8 +1603,8 @@ async def _assert_resume_over_signed_http(monkeypatch):
     monkeypatch.setattr(resume, "active_execution", active)
     monkeypatch.setattr(resume, "read_execution", inspect)
     monkeypatch.setattr(prepared_turn, "run_blocking", control_io)
-    monkeypatch.setattr(prepared_turn.store, "read_cursorless_resume", read_resume)
-    monkeypatch.setattr(prepared_turn.store, "read_legacy_resume_index", read_index)
+    monkeypatch.setattr(turn_store, "read_cursorless_resume", read_resume)
+    monkeypatch.setattr(turn_store, "read_legacy_resume_index", read_index)
     monkeypatch.setattr(conversation_run, "get_current_user_id", lambda token: ("user-a", token))
     management = FastAPI()
     management.include_router(conversation_run.router)
@@ -1625,11 +1630,11 @@ async def _assert_resume_over_signed_http(monkeypatch):
             body = {"query": "", "conversation_id": 42}
             legacy = await browser.post("/agent/run?resume=true", json=body, headers={"Authorization": "tenant-a"})
             execution_status = "completed"
-            resolution = prepared_turn.store.LegacyResumeReceipt(run_id, 61, execution_status)
+            resolution = turn_store.LegacyResumeReceipt(run_id, 61, execution_status)
             monkeypatch.setattr(resume, "runtime_state_service", SimpleNamespace(enabled=False))
             closed = await browser.post("/agent/run?resume=true", json=body, headers={"Authorization": "tenant-a"})
             foreign = await browser.post("/agent/run?resume=true", json=body, headers={"Authorization": "tenant-b"})
-            resolution = prepared_turn.store.NO_ASSISTANT_MESSAGE
+            resolution = NO_ASSISTANT_MESSAGE
             empty = await browser.post("/agent/run?resume=true", json=body, headers={"Authorization": "tenant-a"})
         assert legacy.status_code == 200 and foreign.status_code == 403
         assert closed.status_code == 200 and closed.json() == {
@@ -1727,6 +1732,7 @@ async def test_runtime_public_stop_receives_gateway_identity(monkeypatch):
     stopped = AsyncMock(return_value=SimpleNamespace(
         run_id="a" * 32, status="running", cancellation_requested=True,
     ))
+    monkeypatch.setattr(agent_stop, "stop_queued_turn", lambda actor, run_id: False)
     monkeypatch.setattr(agent_stop, "stop_run", stopped)
     public = FastAPI()
     public.include_router(agent_stop.router, prefix="/api")
@@ -2148,7 +2154,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
             return {"user_message_id": 23, "history": [], "assistant_message_index": 1}
 
         monkeypatch.setattr(automation.automation_conversation_adapter, "append_run_prompt", append_prompt)
-        monkeypatch.setattr(automation.agent_automation_db, "update_run", record)
+        monkeypatch.setattr(automation_execution, "update_run", record)
         submission = await automation.AgentAutomationRunner()._execute_active_run(stored_run.copy(), task)
         assert submission["status"] == "RUNNING" and stored_run["projection_message_index"] == 1
         assert await asyncio.to_thread(finished.wait, 5)
@@ -2185,6 +2191,11 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
             return [{**artifacts[0], "presigned_url": "https://synthetic.test/ready"}]
 
         monkeypatch.setattr(runtime_client, "_agentos_client", lambda: agentos)
+        from management.services.agent.prepared import turn as prepared_turn
+
+        # Replay precedes projection in this fixture, so no persisted metrics exist yet.
+        monkeypatch.setattr(prepared_turn, "read_turn_metrics", lambda *_: None)
+        monkeypatch.setattr(turn_store, "pending_turn", lambda *_: None)
         monkeypatch.setattr(agentos_events, "enrich_file_uploads_with_presigned_urls", sign_outputs)
         monkeypatch.setattr(agentos_events, "run_blocking", control_io)
         monkeypatch.setattr(conversation_run, "get_current_user_id", lambda token: (actor.user_id, token))
@@ -2223,8 +2234,8 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
 
         monkeypatch.setattr(automation, "run_blocking", control_io)
         monkeypatch.setattr(automation, "get_prepared_projection_receipt", lambda **_: None)
-        monkeypatch.setattr(automation.agent_automation_db, "get_task", lambda *_: task)
-        monkeypatch.setattr(automation.agent_automation_db, "finish_prepared_run", finalize)
+        monkeypatch.setattr(automation_execution, "get_task", lambda *_: task)
+        monkeypatch.setattr(automation_execution, "finish_prepared_run", finalize)
         monkeypatch.setattr(resume, "read_execution", lambda run_id, user, tenant, cid, **_: {
             "conversation_id": cid, "status": "completed", "cancellation_requested": False,
         } if (run_id, user, tenant, cid) == (reference.run_id, actor.user_id, actor.tenant_id, 42) else None)
@@ -2515,7 +2526,7 @@ async def _assert_workbench_root_skills_over_signed_http(monkeypatch, tmp_path, 
         return function(*args)
 
     monkeypatch.setattr(workbench_callback, "run_blocking", blocking)
-    monkeypatch.setattr(workbench_callback, "read_workbench_skill_mounts", read_scope)
+    monkeypatch.setattr(workbench_mounts, "read_workbench_skill_mounts", read_scope)
     monkeypatch.setattr(prepared_workbench, "read_workbench_skill_mounts", read_scope)
     management = FastAPI(root_path="/api")
     management.add_middleware(GatewayIdentityMiddleware, audience="management", required=True)
@@ -2824,11 +2835,12 @@ async def _assert_public_prepared_turn_over_signed_http(
         return snapshot
 
     monkeypatch.setattr(prepared_turn, "prepare_conversation_snapshot", compile_snapshot)
-    monkeypatch.setattr(prepared_turn.store, "allocate_conversation_id", lambda: reference.conversation_id)
-    monkeypatch.setattr(prepared_turn.store, "next_message_index", lambda *_: 4)
-    monkeypatch.setattr(prepared_turn.store, "stage_turn", stage)
-    monkeypatch.setattr(prepared_turn.store, "confirm_turn", confirm)
-    monkeypatch.setattr(prepared_turn.store, "close_turn", close)
+    monkeypatch.setattr(turn_store, "allocate_conversation_id", lambda: reference.conversation_id)
+    monkeypatch.setattr(turn_store, "next_message_index", lambda *_: 4)
+    monkeypatch.setattr(turn_store, "stage_turn", stage)
+    monkeypatch.setattr(turn_store, "confirm_turn", confirm)
+    monkeypatch.setattr(turn_store, "close_turn", close)
+    monkeypatch.setattr(prepared_turn, "finalize_turn_metrics", lambda turn: None)
     monkeypatch.setattr(prepared_turn, "get_prepared_projection_receipt", lambda **_: None)
     monkeypatch.setattr(prepared_projection, "run_blocking", inline)
     monkeypatch.setattr(prepared_projection, "persist_prepared_assistant_projection", persist)
@@ -2926,7 +2938,7 @@ async def _assert_public_prepared_turn_over_signed_http(
                 def deny_runtime_http(**_options):
                     pytest.fail("A terminal cursorless resume must not contact Runtime")
 
-                monkeypatch.setattr(prepared_turn.store, "read_cursorless_resume", read_terminal)
+                monkeypatch.setattr(turn_store, "read_cursorless_resume", read_terminal)
                 monkeypatch.setattr(runtime_client, "_agentos_client",
                                     lambda: AgentOSClient(runtime_url, deny_runtime_http))
                 body = {"query": "", "conversation_id": reference.conversation_id}
@@ -3046,7 +3058,7 @@ async def _assert_northbound_prepared_turn(management, monkeypatch, reference, a
         stop_path = f"/nb/v1/chat/stop/{reference.conversation_id}"
         auth = {"Authorization": actor.tenant_id}
         with monkeypatch.context() as stop_patches:
-            stop_patches.setattr(prepared_turn.store, "pending_turn", lambda *requested: (
+            stop_patches.setattr(turn_store, "pending_turn", lambda *requested: (
                 pending if requested == scope and occupied["management"] else None
             ))
             stop_patches.setattr(resume, "active_execution", lambda *requested: (
@@ -3061,7 +3073,7 @@ async def _assert_northbound_prepared_turn(management, monkeypatch, reference, a
                 if occupied["allow_close"]:
                     occupied["management"] = False
 
-            stop_patches.setattr(prepared_turn.store, "close_turn", close_staged)
+            stop_patches.setattr(turn_store, "close_turn", close_staged)
             for blocker in ("runtime", "management"):
                 waiting = await caller.get(stop_path, headers=auth)
                 assert waiting.status_code == 409
@@ -3482,22 +3494,22 @@ async def _assert_automation_proposal_callback(monkeypatch):
         return {"proposal_id": 84, "title": "Weekly reminder"}
 
     monkeypatch.setattr(agentos_callback, "run_blocking", inline)
-    monkeypatch.setattr(agentos_callback.store, "automation_turn", owned_turn)
+    monkeypatch.setattr(conversation_admission_state, "automation_turn", owned_turn)
     confirm = Mock(return_value=confirmed)
-    monkeypatch.setattr(agentos_callback.store, "confirm_turn", confirm)
+    monkeypatch.setattr(turn_store, "confirm_turn", confirm)
     def read_source(current):
         if current is not confirmed:
             return None
         return {"agent_id": 7, "agent_version_no": 3, "source_message_id": 92,
                 "user_message": "Remind me every Monday"}
 
-    monkeypatch.setattr(agentos_callback.store, "automation_source", read_source)
+    monkeypatch.setattr(conversation_admission_state, "automation_source", read_source)
     monkeypatch.setattr(proposal.agent_automation_facade, "create_proposal", AsyncMock(side_effect=create))
     monkeypatch.setattr(automation_context, "run_blocking", inline)
-    monkeypatch.setattr(automation_context.store, "automation_turn", owned_turn)
-    monkeypatch.setattr(automation_context.store, "automation_source", read_source)
+    monkeypatch.setattr(conversation_admission_state, "automation_turn", owned_turn)
+    monkeypatch.setattr(conversation_admission_state, "automation_source", read_source)
     local_confirmation = Mock(return_value=confirmed)
-    monkeypatch.setattr(automation_context.store, "confirm_admitted_turn", local_confirmation)
+    monkeypatch.setattr(conversation_admission_state, "confirm_admitted_turn", local_confirmation)
     monkeypatch.setattr(automation_proposals, "_create_from_turn", create)
     monkeypatch.setattr(resume, "_control_io", inline)
     monkeypatch.setattr(resume, "read_execution", inspect)
@@ -3887,7 +3899,7 @@ async def test_saved_user_compatibility_over_signed_http(monkeypatch, fallback):
 ])
 @pytest.mark.asyncio
 async def test_background_management_handoff_over_signed_http(monkeypatch, mode):
-    from fastapi import HTTPException
+    from contracts.errors.exceptions import AgentBackgroundError
     from web.server.app_factory import create_app
     from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, ManagementOperation
     from infrastructure.rdb.conversation_admission_state import SavedUserTurn
@@ -3990,9 +4002,9 @@ async def test_background_management_handoff_over_signed_http(monkeypatch, mode)
 
     monkeypatch.setattr(background, "_io", control)
     monkeypatch.setattr(background, "conversation_belongs_to", owned)
-    monkeypatch.setattr(background.runs, "get_run_by_runtime_id", lookup)
-    monkeypatch.setattr(background.runs, "update_run", update)
-    monkeypatch.setattr(background.runs, "update_task", forbidden_finish)
+    monkeypatch.setattr(automation_repository, "get_run_by_runtime_id", lookup)
+    monkeypatch.setattr(automation_execution, "update_run", update)
+    monkeypatch.setattr(automation_execution, "update_task", forbidden_finish)
     monkeypatch.setattr(background.turns, "read_saved_user_turn_by_id", source)
     monkeypatch.setattr(background.turns, "read_saved_user_turn_head", head)
     def source_history(conversation, message, query, user, tenant):
@@ -4041,11 +4053,11 @@ async def test_background_management_handoff_over_signed_http(monkeypatch, mode)
         async with factory() as raw:
             unsigned = await raw.post(f"{runtime_url}/api{'/internal/agentos/v1/agent/background'}", json=payload.model_dump())
             assert unsigned.status_code == 404
-        with pytest.raises(HTTPException) as foreign:
+        with pytest.raises(AgentBackgroundError) as foreign:
             await background.dispatch_background(payload, ServicePrincipal(actor.user_id, "foreign-tenant"))
         assert foreign.value.status_code == 404
         if mode == "source-race":
-            with pytest.raises(HTTPException) as raced:
+            with pytest.raises(AgentBackgroundError) as raced:
                 await background.dispatch_background(payload, actor)
             assert raced.value.status_code == 409
         elif mode == "disconnect":
@@ -4058,7 +4070,7 @@ async def test_background_management_handoff_over_signed_http(monkeypatch, mode)
                     await task
             assert await asyncio.to_thread(stop_received.wait, 5)
         elif mode in {"unsupported", "unrecorded", "newer-history"}:
-            with pytest.raises(HTTPException) as rejected:
+            with pytest.raises(AgentBackgroundError) as rejected:
                 await background.dispatch_background(payload, actor)
             assert rejected.value.status_code == 422
         else:
@@ -4243,7 +4255,7 @@ async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypat
 @pytest.mark.parametrize("source_record", [False, True])
 @pytest.mark.asyncio
 async def test_background_without_automation_record_over_signed_agentos(monkeypatch, disconnect, source_record):
-    from fastapi import HTTPException
+    from contracts.errors.exceptions import AgentBackgroundError
     from web.server.app_factory import create_app
     from agentos.protocol import BODY_KEY, PRINCIPAL_KEY
     from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionRequestConflict
@@ -4323,21 +4335,21 @@ async def test_background_without_automation_record_over_signed_agentos(monkeypa
     monkeypatch.setattr(background, "conversation_belongs_to", owned)
     record = {"run_id": 5, "runtime_run_id": reference.run_id, "conversation_id": 42, "status": "RUNNING",
               "generated_prompt": None, "user_message_id": None} if source_record else None
-    monkeypatch.setattr(background.runs, "get_run_by_runtime_id", lambda *_args, **_kw: record.copy() if record else None)
+    monkeypatch.setattr(automation_repository, "get_run_by_runtime_id", lambda *_args, **_kw: record.copy() if record else None)
     def unproven_source(*_args):
-        raise compatible.store.PreparedTurnConflict
+        raise turn_store.PreparedTurnConflict
 
     monkeypatch.setattr(background.turns, "read_saved_user_turn_head", unproven_source)
-    monkeypatch.setattr(background.runs, "update_run", forbidden)
-    monkeypatch.setattr(background.runs, "update_task", forbidden)
+    monkeypatch.setattr(automation_execution, "update_run", forbidden)
+    monkeypatch.setattr(automation_execution, "update_task", forbidden)
     monkeypatch.setattr(compatible, "get_conversation", lambda *_args, **_kw: {})
     monkeypatch.setattr(compatible, "get_current_run_user_message_id", lambda *_args: None)
     monkeypatch.setattr(compatible, "prepare_conversation_snapshot", compile_run)
     monkeypatch.setattr(compatible, "claim_conversation_run", claim)
-    monkeypatch.setattr(compatible.store, "stage_turn", stage)
-    monkeypatch.setattr(compatible.store, "confirm_turn", confirm)
-    monkeypatch.setattr(compatible.store, "read_background_turn", lambda *_args: confirmed)
-    monkeypatch.setattr(compatible.store, "close_turn", lambda *_args: calls.append("close"))
+    monkeypatch.setattr(turn_store, "stage_turn", stage)
+    monkeypatch.setattr(turn_store, "confirm_turn", confirm)
+    monkeypatch.setattr(turn_store, "read_background_turn", lambda *_args: confirmed)
+    monkeypatch.setattr(turn_store, "close_turn", lambda *_args: calls.append("close"))
     monkeypatch.setattr(compatible, "get_prepared_projection_receipt", lambda **_kw: receipts.get(reference.run_id))
     monkeypatch.setattr(prepared_projection, "run_blocking", inline)
     monkeypatch.setattr(prepared_projection, "persist_prepared_assistant_projection", persist)
@@ -4392,12 +4404,11 @@ async def test_background_without_automation_record_over_signed_agentos(monkeypa
             retry = await background.dispatch_background(payload, actor)
             assert result.assistant_message_id == retry.assistant_message_id == 61 and retry.chunks == 0
             changed = payload.model_copy(update={"request": {**payload.request, "query": "changed"}})
-            from contracts.errors.exceptions import AgentBackgroundError
             with pytest.raises(AgentBackgroundError) as conflict:
                 await background.dispatch_background(changed, actor)
             assert conflict.value.status_code == 409
             assert calls.count("start") == calls.count("project") == 1
-        with pytest.raises(HTTPException) as foreign:
+        with pytest.raises(AgentBackgroundError) as foreign:
             await background.dispatch_background(payload, ServicePrincipal(actor.user_id, "foreign"))
         assert foreign.value.status_code == 404
     if record is not None:
@@ -4519,6 +4530,7 @@ asyncio.run(exercise())
 async def test_durable_creator_stop_crosses_the_owner_boundary(monkeypatch):
     from unittest.mock import AsyncMock
     from management.api.agent.creator import stop_callback as creator_stop_callback
+    from management.services.conversation.creator import runtime as creator_runtime
     from runtime.api import agent_stop
 
     actor = ServicePrincipal("operator", "tenant")
@@ -4530,9 +4542,9 @@ async def test_durable_creator_stop_crosses_the_owner_boundary(monkeypatch):
     sender = AsyncMock(side_effect=[True, ("management", generation)] * 2)
     receiver = AsyncMock(side_effect=[True, ("management", generation), True, ("runtime", "b" * 32)])
     monkeypatch.setattr(agent_stop, "run_blocking", sender)
-    monkeypatch.setattr(creator_stop_callback, "run_blocking", receiver)
+    monkeypatch.setattr(creator_runtime, "run_blocking", receiver)
     stop = AsyncMock(return_value=True)
-    monkeypatch.setattr(creator_stop_callback, "stop_creator", stop)
+    monkeypatch.setattr(creator_runtime, "stop_creator", stop)
     with serve(management) as url:
         monkeypatch.setattr(environment, "MANAGEMENT_AGENTOS_URL", url)
         assert await agent_stop._stop_legacy_creator(42, None, actor) is True

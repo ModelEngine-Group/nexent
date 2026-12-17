@@ -549,3 +549,10 @@ def unlink_account(user_id: str, provider: str) -> bool:
     if not success:
         raise OAuthLinkError(f"No linked {provider} account found")
     return True
+
+
+def resolve_oauth_login(provider: str, provider_user_id: str, email: Optional[str]) -> Optional[str]:
+    binding = get_oauth_account_by_provider(provider, provider_user_id)
+    if binding:
+        return binding["user_id"]
+    return find_account_user_id_by_email(email) if email else None

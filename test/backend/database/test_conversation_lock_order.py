@@ -28,7 +28,7 @@ def session(monkeypatch):
 
 
 def finalize():
-    return db.persist_assistant_run_batch(
+    return conversation_projection.persist_assistant_run_batch(
         message_id=10, conversation_id=1, message_content="answer",
         terminal_status="completed", message_units=[], search_records=[],
         image_urls=[], skill_files=[], automation_proposals=[],

@@ -438,8 +438,8 @@ class TestDeleteUserEndpoint:
     def test_delete_user_success(self):
         """Test successful user deletion with complete cleanup"""
         with patch('management.api.identity.user.get_current_user_id') as mock_get_user_id, \
-             patch('management.api.identity.user.get_user_tenant_by_user_id') as mock_get_tenant, \
-             patch('management.api.identity.user.delete_user_and_cleanup') as mock_cleanup:
+             patch('management.services.identity.users.get_user_tenant_by_user_id') as mock_get_tenant, \
+             patch('management.services.identity.users.delete_user_and_cleanup') as mock_cleanup:
 
             mock_get_user_id.return_value = ("deleter123", "tenant1")
             mock_get_tenant.side_effect = [
@@ -463,7 +463,7 @@ class TestDeleteUserEndpoint:
     def test_delete_user_validation_error(self):
         """Test user deletion with user not found"""
         with patch('management.api.identity.user.get_current_user_id') as mock_get_user_id, \
-             patch('management.api.identity.user.get_user_tenant_by_user_id') as mock_get_tenant:
+             patch('management.services.identity.users.get_user_tenant_by_user_id') as mock_get_tenant:
 
             mock_get_user_id.return_value = ("deleter123", "tenant1")
             mock_get_tenant.return_value = None  # User not found
@@ -480,8 +480,8 @@ class TestDeleteUserEndpoint:
     def test_delete_user_unexpected_error(self):
         """Test user deletion with unexpected error"""
         with patch('management.api.identity.user.get_current_user_id') as mock_get_user_id, \
-             patch('management.api.identity.user.get_user_tenant_by_user_id') as mock_get_tenant, \
-             patch('management.api.identity.user.delete_user_and_cleanup') as mock_cleanup:
+             patch('management.services.identity.users.get_user_tenant_by_user_id') as mock_get_tenant, \
+             patch('management.services.identity.users.delete_user_and_cleanup') as mock_cleanup:
 
             mock_get_user_id.return_value = ("deleter123", "tenant1")
             mock_get_tenant.side_effect = [
@@ -504,8 +504,8 @@ class TestDeleteUserEndpoint:
     def test_delete_user_success_records_audit_entry(self, caplog):
         """Test successful user deletion records a security audit entry with the target user/tenant"""
         with patch('management.api.identity.user.get_current_user_id') as mock_get_user, \
-             patch('management.api.identity.user.get_user_tenant_by_user_id') as mock_get_user_tenant, \
-             patch('management.api.identity.user.delete_user_and_cleanup') as mock_delete:
+             patch('management.services.identity.users.get_user_tenant_by_user_id') as mock_get_user_tenant, \
+             patch('management.services.identity.users.delete_user_and_cleanup') as mock_delete:
 
             mock_get_user.return_value = ("admin-1", "operator-tenant")
             mock_get_user_tenant.side_effect = [

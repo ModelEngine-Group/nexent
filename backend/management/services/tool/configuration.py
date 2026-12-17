@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from management.db.tool.repository import update_tool_labels
 import asyncio
 import importlib
 import inspect
@@ -498,3 +499,15 @@ from management.services.tool.validation import (
     _validate_mcp_tool_remote,
     validate_tool_impl,
 )
+
+
+def replace_tool_labels(tool_id, tenant_id, labels, user_id):
+    from management.services.identity.display import load_cas_identities
+
+    if not update_tool_labels(tool_id, tenant_id, labels, user_id):
+        return None
+    return {
+        "labels": labels,
+        "updated_by_name": get_user_email_map([user_id]).get(user_id, ""),
+        "updated_by_cas_username": load_cas_identities([user_id]).get(user_id, {}).get("cas_username"),
+    }

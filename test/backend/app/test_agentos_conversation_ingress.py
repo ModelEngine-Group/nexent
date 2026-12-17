@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from contracts.conversation import NO_ASSISTANT_MESSAGE
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, sentinel
 
@@ -24,7 +25,6 @@ from contracts.constants import environment
 from contracts.errors.exceptions import RunModelControlsError, WorkbenchError
 from agentos.errors import RuntimeServiceUnavailableError
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
-from infrastructure.rdb.agent_admission import AdmissionScopeError
 from management.api.agent.ingress import conversation as conversation_ingress
 
 ACTOR = ServicePrincipal("owner", "tenant")
@@ -107,7 +107,7 @@ def test_prepare_rejects_requests_outside_the_new_turn_boundary(client, monkeypa
 @pytest.mark.parametrize("owns", [False, True])
 def test_confirm_is_bound_to_reference_and_signed_actor(client, monkeypatch, owns):
     turn = SimpleNamespace(reference=REFERENCE)
-    lookup = AsyncMock(return_value=turn) if owns else AsyncMock(side_effect=AdmissionScopeError)
+    lookup = AsyncMock(return_value=turn) if owns else AsyncMock(side_effect=PermissionError)
     confirm = AsyncMock(return_value=turn)
     monkeypatch.setattr(conversation_ingress, "run_blocking", lookup)
     monkeypatch.setattr(conversation_ingress, "_agentos_client", lambda: None)
@@ -116,7 +116,7 @@ def test_confirm_is_bound_to_reference_and_signed_actor(client, monkeypatch, own
     response = post(client, ManagementOperation.CONFIRM_CONVERSATION, REFERENCE)
 
     lookup.assert_awaited_once_with(
-        "agentos-prepared-turn", conversation_ingress.prepared_turn.store.read_prepared_turn,
+        "agentos-prepared-turn", conversation_ingress.prepared_turn.read_owned_turn,
         REFERENCE, ACTOR.user_id, ACTOR.tenant_id, lane="control-io", owner="management",
     )
     if owns:
@@ -229,7 +229,7 @@ def test_confirmation_maps_missing_turn_and_runtime_failure(client, mocker, exis
 def test_resolve_cursorless_resume_keeps_distinct_legacy_and_prepared_plans(client, mocker, kind):
     cursor = AgentResume(**REFERENCE.model_dump())
     current = {
-        "empty": conversation_ingress.prepared_turn.store.NO_ASSISTANT_MESSAGE,
+        "empty": NO_ASSISTANT_MESSAGE,
         "settled": "completed",
         "pending": SimpleNamespace(assistant_message_id=None),
         "prepared": SimpleNamespace(assistant_message_id=19, reference=REFERENCE),

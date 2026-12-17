@@ -86,9 +86,7 @@ def oauth_callback_stub(mocker):
 
 def test_oauth_login_success_records_audit_entry(caplog, mocker, oauth_callback_stub):
     """A completed OAuth login records the signed-in user and provider details."""
-    mocker.patch.object(oauth_app_module, "get_oauth_account_by_provider",
-                        return_value={"provider": "github", "provider_user_id": "12345",
-                                      "user_id": "user-uuid-123"})
+    mocker.patch.object(oauth_app_module, "resolve_oauth_login", return_value="user-uuid-123")
 
     with caplog.at_level(logging.INFO, logger=AUDIT_LOGGER):
         response = client.get("/user/oauth/callback?provider=github&code=valid_code")

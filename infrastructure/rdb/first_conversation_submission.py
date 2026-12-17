@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from agentos.protocol import AgentRunReference, CompatibilityConversationRun
 from contracts.conversation import MessageSource
-from infrastructure.agent_context_inputs import strip_current_time_prefix
+from nexent.core.agents.prompt.user_context import strip_current_time_prefix
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import (
     AdmissionRequestConflict,

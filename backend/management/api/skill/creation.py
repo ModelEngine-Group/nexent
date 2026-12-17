@@ -15,7 +15,6 @@ from contracts.errors.exceptions import (
     RuntimeCoordinationUnavailableError, RuntimeQueueTimeoutError, WorkbenchError,
 )
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.rdb.conversation_state import conversation_belongs_to
 from management.services.conversation.creation_history import persist_creation_stream, prepare_creation_history
 from management.services.conversation.creator.execution import start_creation_turn
 from permission.authentication.session import get_current_user_info

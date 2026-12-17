@@ -46,7 +46,7 @@ from infrastructure.a2a_execution import (
     build_external_agent_config,
     extract_url_from_card,
 )
-from infrastructure.agent_context_inputs import build_context_inputs
+from agent_execution.preparation.context_inputs import build_context_inputs
 from agent_execution.preparation.context_policy import (
     build_agent_context_policy,
     read_tenant_context_policy,
@@ -58,7 +58,7 @@ from agent_execution.preparation.knowledge_scope import (
     resolve_tree_knowledge_scope,
     snapshot_runtime_knowledge_tree,
 )
-from infrastructure.agent_model_catalog import load_agent_model_catalog
+from agent_execution.preparation.model_catalog import load_agent_model_catalog
 from agent_execution.preparation.model_config import validate_selected_record
 from agent_execution.preparation.model_overrides import (
     apply_legacy_root_model_overrides,

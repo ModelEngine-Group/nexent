@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from infrastructure.agent_context_inputs import (
+from nexent.core.agents.prompt.user_context import (
     strip_current_time_prefix,
 )
 

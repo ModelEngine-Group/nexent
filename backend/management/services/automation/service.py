@@ -1,4 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from infrastructure.rdb import automation_execution
+from infrastructure.rdb import automation_proposal_store
+from infrastructure.rdb import workbench_mounts
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -87,11 +90,11 @@ def _enrich_tasks_with_agent_names(
             or f"Agent #{agent_id}"
         )
         public_task = task
-        if agent_automation_db.WORKBENCH_EXECUTION_KEY in snapshot:
+        if workbench_mounts.WORKBENCH_EXECUTION_KEY in snapshot:
             public_task = {
                 **task, "runtime_snapshot": {
                     key: value for key, value in snapshot.items()
-                    if key != agent_automation_db.WORKBENCH_EXECUTION_KEY
+                    if key != workbench_mounts.WORKBENCH_EXECUTION_KEY
                 },
             }
         enriched.append({
@@ -183,7 +186,7 @@ class AgentAutomationFacade:
         force_llm: bool = False,
     ) -> Dict[str, Any]:
         return await create_proposal(
-            request, tenant_id, user_id, store=agent_automation_db, source_message_id=source_message_id,
+            request, tenant_id, user_id, store=automation_proposal_store, tasks=automation_execution, source_message_id=source_message_id,
             force_llm=force_llm, analyze=automation_intent_analyzer.analyze,
             generate_content=automation_prompt_generator.generate_task_content,
             resolve_capabilities=resolve_agent_capabilities, prepare_conversation=_prepare_proposal_conversation,
@@ -198,7 +201,7 @@ class AgentAutomationFacade:
         tenant_id: str,
         user_id: str,
     ) -> Dict[str, Any]:
-        proposal = agent_automation_db.get_proposal(proposal_id, tenant_id, user_id)
+        proposal = automation_proposal_store.get_proposal(proposal_id, tenant_id, user_id)
         editable_statuses = {
             AutomationProposalStatus.PENDING.value,
             AutomationProposalStatus.ACCEPTED.value,
@@ -211,7 +214,7 @@ class AgentAutomationFacade:
             and expires_at
             and _as_utc(expires_at) <= _utcnow()
         ):
-            agent_automation_db.update_proposal_status(
+            automation_proposal_store.update_proposal_status(
                 proposal_id,
                 tenant_id,
                 user_id,
@@ -231,7 +234,7 @@ class AgentAutomationFacade:
         confirmed_task_id = None
         if proposal["status"] == AutomationProposalStatus.ACCEPTED.value:
             receipt = proposal.get("confirmed_task_id")
-            task = (agent_automation_db.get_task(receipt, tenant_id, user_id) if receipt
+            task = (automation_execution.get_task(receipt, tenant_id, user_id) if receipt
                     else self.get_task_for_conversation(proposal["conversation_id"], tenant_id, user_id))
             if not task:
                 raise AutomationNotFoundError("Confirmed automation task does not exist.")
@@ -307,7 +310,7 @@ class AgentAutomationFacade:
         user_id: str,
     ) -> Dict[str, Any]:
         return await confirm_proposal(
-            proposal_id, request, tenant_id, user_id, store=agent_automation_db,
+            proposal_id, request, tenant_id, user_id, store=automation_proposal_store, tasks=automation_execution,
             enrich_task=_enrich_task_with_agent_name, update_card=self._update_confirmed_card,
             resolve_capabilities=resolve_agent_capabilities, create_task=self.create_task, clock=_utcnow,
         )
@@ -338,7 +341,7 @@ class AgentAutomationFacade:
         if not conversation:
             raise AutomationNotFoundError("Conversation does not exist or is not accessible.")
 
-        if confirming_proposal is None and agent_automation_db.get_task_by_conversation(conversation_id, user_id):
+        if confirming_proposal is None and automation_execution.get_task_by_conversation(conversation_id, user_id):
             raise AutomationConversationAlreadyBoundError("Conversation already has an active automation task.")
 
         resolution = await resolve_agent_capabilities(
@@ -378,9 +381,9 @@ class AgentAutomationFacade:
         )
         try:
             if confirming_proposal is None:
-                task = agent_automation_db.create_task(task_data, user_id)
+                task = automation_execution.create_task(task_data, user_id)
             else:
-                task = agent_automation_db.create_task_from_proposal(task_data, confirming_proposal, user_id)
+                task = automation_proposal_store.create_task_from_proposal(task_data, confirming_proposal, user_id)
         except IntegrityError as exc:
             constraint_name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
             if constraint_name == "uq_agent_automation_conversation_active":
@@ -439,7 +442,7 @@ class AgentAutomationFacade:
 
     @staticmethod
     def _get_owned_task(task_id: int, tenant_id: str, user_id: str) -> Dict[str, Any]:
-        task = agent_automation_db.get_task(task_id, tenant_id, user_id)
+        task = automation_execution.get_task(task_id, tenant_id, user_id)
         if not task:
             raise AutomationNotFoundError("Automation task not found.")
         return task
@@ -454,7 +457,7 @@ class AgentAutomationFacade:
         tenant_id: str,
         user_id: str,
     ) -> Optional[Dict[str, Any]]:
-        task = agent_automation_db.get_task_by_conversation(conversation_id, user_id)
+        task = automation_execution.get_task_by_conversation(conversation_id, user_id)
         return _enrich_task_with_agent_name(task, tenant_id, user_id) if task else None
 
     async def patch_task(
@@ -510,13 +513,13 @@ class AgentAutomationFacade:
             if request.instruction is not None:
                 snapshot["original_instruction"] = request.instruction
             values["runtime_snapshot"] = snapshot
-        updated = agent_automation_db.update_task(task_id, tenant_id, user_id, values)
+        updated = automation_execution.update_task(task_id, tenant_id, user_id, values)
         if not updated:
             raise AutomationNotFoundError("Automation task not found.")
         return _enrich_task_with_agent_name(updated, tenant_id, user_id)
 
     def pause_task(self, task_id: int, tenant_id: str, user_id: str) -> Dict[str, Any]:
-        task = agent_automation_db.update_task(
+        task = automation_execution.update_task(
             task_id,
             tenant_id,
             user_id,
@@ -532,7 +535,7 @@ class AgentAutomationFacade:
         next_fire_at = compute_next_fire_at(trigger, _utcnow(), int(task.get("fire_count") or 0))
         if next_fire_at is None:
             raise AutomationScheduleInvalidError("Automation task has no future fire time.")
-        updated = agent_automation_db.update_task(task_id, tenant_id, user_id, {
+        updated = automation_execution.update_task(task_id, tenant_id, user_id, {
             "status": AutomationTaskStatus.ACTIVE.value,
             "next_fire_at": next_fire_at,
         })
@@ -587,11 +590,11 @@ class AgentAutomationFacade:
             return agent_automation_runner.cancel_run_by_user(run, task)
 
         return prepare_run_cancellation(
-            run_id, tenant_id, user_id, store=agent_automation_db, cancel_legacy=cancel_legacy,
+            run_id, tenant_id, user_id, store=automation_execution, cancel_legacy=cancel_legacy,
         )
 
     def delete_run(self, run_id: int, tenant_id: str, user_id: str) -> bool:
-        run = agent_automation_db.get_run(run_id, tenant_id, user_id)
+        run = automation_execution.get_run(run_id, tenant_id, user_id)
         if not run:
             raise AutomationNotFoundError("Automation run not found.")
 
@@ -623,7 +626,7 @@ class AgentAutomationFacade:
             limit=1,
         )
         latest_run = remaining_runs[0] if remaining_runs else None
-        agent_automation_db.update_task(
+        automation_execution.update_task(
             run["task_id"],
             tenant_id,
             user_id,
@@ -657,3 +660,20 @@ class AgentAutomationFacade:
 
 
 agent_automation_facade = AgentAutomationFacade()
+
+
+def admitted_manual_run(task, run_id, tenant_id, user_id, source):
+    from infrastructure.automation_execution import automation_task_revision
+    from contracts.errors.exceptions import AutomationCapabilityBindingInvalidError, AutomationNotFoundError
+
+    admitted = automation_execution.get_run(run_id, tenant_id, user_id)
+    if admitted is None or (admitted["trigger_type"], admitted["task_id"], admitted["conversation_id"]) != (
+        "MANUAL", task["task_id"], task["conversation_id"],
+    ):
+        raise AutomationNotFoundError("Automation run not found.")
+    if source is not None and (
+        admitted.get("user_message_id") != source.message_id
+        or automation_task_revision(task) != source.task_revision
+    ):
+        raise AutomationCapabilityBindingInvalidError("Automation preparation has changed.")
+    return admitted

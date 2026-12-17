@@ -28,8 +28,7 @@ from management.services.a2a.catalog import (
     AgentDiscoveryError,
 )
 from management.services.a2a.service import a2a_server_service
-from management.db.a2a import repository as a2a_agent_db
-from management.services.agent.authorization import require_external_relation_edit
+from management.services.a2a.registry import InvalidSecuritySelection, TenantAgentRegistry
 from permission.authentication.session import get_current_user_info
 from agentos.runtime_metadata import (
     validate_runtime_metadata,
@@ -185,63 +184,12 @@ async def update_external_agent_security_credentials(
     """Save the credential values required to call an external A2A agent."""
     try:
         user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
-        if not request.security_credentials and request.selected_security_requirement_index is None:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST,
-                detail="At least one security credential or a security requirement selection is required",
-            )
-        if any(not scheme_id or not value for scheme_id, value in request.security_credentials.items()):
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST, detail="Security credential names and values must be non-empty"
-            )
-        agent = a2a_agent_db.get_external_agent_by_id(
-            external_agent_id,
-            tenant_id,
-            include_security_credentials=True,
-        )
-        if not agent:
+        data = TenantAgentRegistry(tenant_id).configure_security(external_agent_id, user_id, request)
+        if data is None:
             raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=f"Agent {external_agent_id} not found")
-        supported_scheme_ids = set((agent.get("security_schemes") or {}).keys())
-        if not set(request.security_credentials).issubset(supported_scheme_ids):
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST,
-                detail="Security credentials must use scheme names declared by the Agent Card",
-            )
-        requirements = agent.get("security_requirements") or []
-        if request.selected_security_requirement_index is not None:
-            selected_index = request.selected_security_requirement_index
-            if selected_index >= len(requirements):
-                raise HTTPException(
-                    status_code=HTTPStatus.BAD_REQUEST, detail="Selected security requirement does not exist"
-                )
-            selected_schemes = (requirements[selected_index] or {}).get("schemes", {})
-            configured_credentials = dict(agent.get("security_credentials") or {})
-            configured_credentials.update(request.security_credentials)
-            if not selected_schemes or not set(selected_schemes).issubset(set(configured_credentials)):
-                raise HTTPException(
-                    status_code=HTTPStatus.BAD_REQUEST,
-                    detail="Credentials must satisfy the selected security requirement",
-                )
-        result = a2a_agent_db.update_external_agent_security_credentials(
-            external_agent_id=external_agent_id,
-            tenant_id=tenant_id,
-            user_id=user_id,
-            security_credentials=request.security_credentials,
-            selected_security_requirement_index=request.selected_security_requirement_index,
-        )
-        if not result:
-            raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=f"Agent {external_agent_id} not found")
-        agent = a2a_agent_db.get_external_agent_by_id(external_agent_id, tenant_id)
-        return JSONResponse(
-            status_code=HTTPStatus.OK,
-            content={
-                "status": "success",
-                "data": {
-                    "configured_security_scheme_ids": agent["configured_security_scheme_ids"],
-                    "selected_security_requirement_index": agent.get("selected_security_requirement_index"),
-                },
-            },
-        )
+        return JSONResponse(status_code=HTTPStatus.OK, content={"status": "success", "data": data})
+    except InvalidSecuritySelection as exc:
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as e:
@@ -355,12 +303,8 @@ async def add_external_agent_relation(
     try:
         user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
 
-        require_external_relation_edit(request_body.local_agent_id, tenant_id, user_id)
-        result = a2a_agent_db.add_external_agent_relation(
-            local_agent_id=request_body.local_agent_id,
-            external_agent_id=request_body.external_agent_id,
-            tenant_id=tenant_id,
-            user_id=user_id,
+        result = TenantAgentRegistry(tenant_id).add_relation(
+            request_body.local_agent_id, request_body.external_agent_id, user_id,
         )
 
         return JSONResponse(status_code=HTTPStatus.OK, content={"status": "success", "data": result})
@@ -388,10 +332,7 @@ async def remove_external_agent_relation(
     try:
         user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
 
-        require_external_relation_edit(local_agent_id, tenant_id, user_id)
-        result = a2a_agent_db.remove_external_agent_relation(
-            local_agent_id=local_agent_id, external_agent_id=external_agent_id, tenant_id=tenant_id
-        )
+        result = TenantAgentRegistry(tenant_id).remove_relation(local_agent_id, external_agent_id, user_id)
 
         if not result:
             raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Relation not found")
@@ -417,9 +358,7 @@ async def list_external_relations(
     try:
         _, tenant_id, _ = get_current_user_info(authorization, http_request)
 
-        relations = a2a_agent_db.list_external_relations_by_local_agent(
-            local_agent_id=local_agent_id, tenant_id=tenant_id
-        )
+        relations = TenantAgentRegistry(tenant_id).relations(local_agent_id)
 
         return JSONResponse(status_code=HTTPStatus.OK, content={"status": "success", "data": relations})
 
@@ -439,7 +378,7 @@ async def get_external_sub_agents(
     try:
         _, tenant_id, _ = get_current_user_info(authorization, http_request)
 
-        agents = a2a_agent_db.query_external_sub_agents(local_agent_id=local_agent_id, tenant_id=tenant_id)
+        agents = TenantAgentRegistry(tenant_id).sub_agents(local_agent_id)
 
         return JSONResponse(status_code=HTTPStatus.OK, content={"status": "success", "data": agents})
 
@@ -463,16 +402,7 @@ async def create_nacos_config(
     try:
         user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
 
-        result = a2a_agent_db.create_nacos_config(
-            name=request.name,
-            nacos_addr=request.nacos_addr,
-            tenant_id=tenant_id,
-            user_id=user_id,
-            nacos_username=request.nacos_username,
-            nacos_password=request.nacos_password,
-            namespace_id=request.namespace_id,
-            description=request.description,
-        )
+        result = TenantAgentRegistry(tenant_id).save_nacos(request, user_id)
 
         return JSONResponse(status_code=HTTPStatus.OK, content={"status": "success", "data": result})
 
@@ -491,7 +421,7 @@ async def list_nacos_configs(
     try:
         _, tenant_id, _ = get_current_user_info(authorization, http_request)
 
-        configs = a2a_agent_db.list_nacos_configs(tenant_id=tenant_id, is_active=is_active)
+        configs = TenantAgentRegistry(tenant_id).list_nacos(is_active)
 
         return JSONResponse(status_code=HTTPStatus.OK, content={"status": "success", "data": configs})
 
@@ -508,7 +438,7 @@ async def get_nacos_config(
     try:
         _, tenant_id, _ = get_current_user_info(authorization, http_request)
 
-        config = a2a_agent_db.get_nacos_config_by_id(config_id, tenant_id)
+        config = TenantAgentRegistry(tenant_id).get_nacos(config_id)
 
         if not config:
             raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=f"Nacos config {config_id} not found")
@@ -533,18 +463,7 @@ async def update_nacos_config(
     try:
         user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
 
-        result = a2a_agent_db.update_nacos_config(
-            config_id=config_id,
-            tenant_id=tenant_id,
-            user_id=user_id,
-            name=request.name,
-            nacos_addr=request.nacos_addr,
-            nacos_username=request.nacos_username,
-            nacos_password=request.nacos_password,
-            namespace_id=request.namespace_id,
-            description=request.description,
-            is_active=request.is_active,
-        )
+        result = TenantAgentRegistry(tenant_id).save_nacos(request, user_id, config_id=config_id)
 
         if not result:
             raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=f"Nacos config {config_id} not found")
@@ -566,7 +485,7 @@ async def delete_nacos_config(
     try:
         _, tenant_id, _ = get_current_user_info(authorization, http_request)
 
-        result = a2a_agent_db.delete_nacos_config(config_id, tenant_id)
+        result = TenantAgentRegistry(tenant_id).delete_nacos(config_id)
 
         if not result:
             raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=f"Nacos config {config_id} not found")

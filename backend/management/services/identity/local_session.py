@@ -1,5 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from management.db.identity.cas_session import revoke_cas_session_by_session_id
+from management.db.identity.local_session import revoke_local_session
 import hashlib
 import hmac
 import re
@@ -175,3 +177,13 @@ def rotate_local_session(access_token: str, refresh_token: str, request_id: str 
                "retry_until": now + timedelta(seconds=RETRY_SECONDS),
                "nonce": nonce, "now": now, "idle": idle, "access_exp": access_exp, "sid": sid, "uid": uid})
         return _response(uid, version, sid, replacement, now, access_exp, idle)
+
+
+def revoke_login_session(session_id: str | None, user_id: str | None) -> bool:
+    """Revoke the active session and indicate whether CAS logout is needed."""
+    if is_local_session_id(session_id):
+        revoke_local_session(session_id, user_id)
+    elif session_id:
+        revoke_cas_session_by_session_id(session_id, actor="user")
+        return True
+    return False

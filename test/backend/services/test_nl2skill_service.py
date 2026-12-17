@@ -11,7 +11,7 @@ import pytest
 from contracts.agent import NL2SkillRunRequest
 from management.services.skill import creation as skill_service
 from management.services.model import creator_snapshot
-from infrastructure.agent_output.skill_creation import (
+from agent_execution.output.skill_creation import (
     _assemble_draft_content,
     _decorate_event,
     _extract_target_files,

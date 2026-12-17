@@ -6,8 +6,8 @@ from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
 from agentos.protocol import ManagementOperation, WorkbenchDebugSkillLookup, WorkbenchSkillLookup, WorkbenchSkillMounts
-from infrastructure.rdb.workbench_mounts import read_workbench_skill_mounts
-from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavailable, read_workbench_debug_grant
+from management.services.agent.workbench import resolve_skill_mounts
+from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavailable
 from management.api.system.agentos_request import read_agentos_callback
 from nexent.core.concurrency import run_blocking
 
@@ -21,7 +21,7 @@ async def workbench_skill_mounts(request: Request, response: Response):
     lookup, actor = await read_agentos_callback(request, _OPERATION, WorkbenchSkillLookup)
     try:
         mounts = await run_blocking(
-            "agentos-workbench-mounts", read_workbench_skill_mounts, lookup, actor.user_id, actor.tenant_id,
+            "agentos-workbench-mounts", resolve_skill_mounts, lookup, actor,
             lane="control-io", owner="management",
         )
     except ValueError as exc:
@@ -39,7 +39,7 @@ async def workbench_debug_skill_mounts(request: Request, response: Response):
     lookup, actor = await read_agentos_callback(request, _DEBUG_OPERATION, WorkbenchDebugSkillLookup)
     try:
         mounts = await run_blocking(
-            "agentos-workbench-debug-mounts", read_workbench_debug_grant, lookup, actor,
+            "agentos-workbench-debug-mounts", resolve_skill_mounts, lookup, actor,
             lane="control-io", owner="management",
         )
     except (RedisError, SQLAlchemyError, ValueError, WorkbenchDebugGrantUnavailable) as exc:

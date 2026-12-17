@@ -21,10 +21,9 @@ from web.server.security_audit import record_security_event
 from contracts.errors.exceptions import AccountConflictError, AppException, IncorrectInviteCodeException, NoInviteCodeException, TenantResourceLimitError, UnauthorizedError, UserRegistrationException, ValidationError, tenant_resource_limit_error_payload
 from contracts.identity import UpdatePasswordRequest, UserSignInRequest, UserSignUpRequest
 from contracts.roles import has_any_role
-from management.db.identity.cas_session import revoke_cas_session_by_session_id
-from management.db.identity.local_session import revoke_local_session
 from management.services.identity.local_session import InvalidRefreshRequestId, RefreshConflict
 from permission.identity.token_codec import is_local_session_id
+from management.services.identity.local_session import revoke_login_session
 
 load_dotenv()
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -176,10 +175,7 @@ async def logout(request: Request):
                 pass
         if authorization:
             session_id = extract_session_id_from_authorization(authorization) if logout_user_id else None
-            if is_local_session_id(session_id):
-                revoke_local_session(session_id, logout_user_id)
-            elif session_id:
-                revoke_cas_session_by_session_id(session_id, actor="user")
+            if revoke_login_session(session_id, logout_user_id):
                 try:
                     cas_logout_url = build_logout_url()
                 except CasAuthenticationError as cas_err:

@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Unit tests for request-scoped Workbench root resolution."""
 
+from infrastructure import workbench_plan
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 
@@ -124,7 +125,7 @@ def test_empty_runtime_mounts_keep_published_agent_defaults(
         },
     )
     _, tree = workbench_service.resolve_workbench_config(_config(3), tenant_id="tenant")
-    snapshot = workbench_service.runtime_skill_snapshot(tree)
+    snapshot = workbench_plan.runtime_skill_snapshot(tree)
     assert [skill["name"] for skill in snapshot] == ["docx"]
     assert snapshot[0]["config_values"] == {"enabled": True}
 

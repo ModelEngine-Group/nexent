@@ -87,7 +87,7 @@ def test_finishing_projection_respects_task_lease_and_manual_schedule(database, 
         "run_id": 9, "task_id": 6, "tenant_id": "tenant", "user_id": "actor", "conversation_id": 42,
         "trigger_type": "MANUAL" if manual else "SCHEDULED", "status": "RUNNING", "_lease_owner": owner,
     }
-    result = repository.finish_prepared_run(
+    result = automation_execution.finish_prepared_run(
         staged, {"status": "SUCCEEDED", "projection_message_index": None, "assistant_message_id": 61},
         {"status": "FINISHED", "fire_count": 2, "last_fire_at": NOW, "last_run_status": "SUCCEEDED", "last_error": None},
     )

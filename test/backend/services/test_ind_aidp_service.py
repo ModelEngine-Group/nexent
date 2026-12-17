@@ -66,7 +66,7 @@ async def test_image_fetch_uses_resolved_instance_credentials(monkeypatch):
         "_resolve_image_credentials",
         lambda _, actor: ("https://independent-aidp.example", "instance-secret", "aidp", "kb/image.png"),
     )
-    builder = ind_aidp_service.create_ind_aidp_image_url_builder(
+    builder = ind_aidp_images.create_ind_aidp_image_url_builder(
         agent_id=1,
         tool_id=2,
         tenant_id="tenant-a",
@@ -85,7 +85,7 @@ async def test_image_fetch_uses_resolved_instance_credentials(monkeypatch):
 
 def test_image_ref_is_signed_and_does_not_contain_api_key(monkeypatch):
     monkeypatch.setattr(ind_aidp_images, "IND_AIDP_IMAGE_SIGNING_KEY", "signing-secret")
-    builder = ind_aidp_service.create_ind_aidp_image_url_builder(
+    builder = ind_aidp_images.create_ind_aidp_image_url_builder(
         agent_id=10,
         tool_id=20,
         tenant_id="tenant-a",
@@ -105,7 +105,7 @@ def test_image_ref_is_signed_and_does_not_contain_api_key(monkeypatch):
 
 def test_tampered_image_ref_is_rejected(monkeypatch):
     monkeypatch.setattr(ind_aidp_images, "IND_AIDP_IMAGE_SIGNING_KEY", "signing-secret")
-    builder = ind_aidp_service.create_ind_aidp_image_url_builder(
+    builder = ind_aidp_images.create_ind_aidp_image_url_builder(
         agent_id=1,
         tool_id=2,
         tenant_id="tenant-a",
@@ -407,7 +407,7 @@ def _make_image_ref(monkeypatch):
         "_resolve_image_credentials",
         lambda _, actor: ("https://independent-aidp.example", "secret", "aidp", "kb/a.png"),
     )
-    builder = ind_aidp_service.create_ind_aidp_image_url_builder(
+    builder = ind_aidp_images.create_ind_aidp_image_url_builder(
         agent_id=1, tool_id=2, tenant_id="tenant-a", version_no=0, aidp_tenant_id="aidp"
     )
     return builder("kb/a.png").rsplit("/", 1)[-1]

@@ -1243,9 +1243,9 @@ class TestErrorHandling:
 class TestUpdateToolLabelsAPI:
     """Test endpoint for updating tool labels"""
 
-    @patch('management.api.tool.configuration.get_user_email_map')
+    @patch('management.services.tool.configuration.get_user_email_map')
     @patch('management.api.tool.configuration.get_current_user_id')
-    @patch('management.db.tool.repository.update_tool_labels')
+    @patch('management.services.tool.configuration.update_tool_labels')
     def test_update_tool_labels_success(self, mock_update_labels, mock_get_user_id, mock_get_user_email_map):
         """Test successful labels update"""
         mock_get_user_id.return_value = ("user123", "tenant456")
@@ -1268,7 +1268,7 @@ class TestUpdateToolLabelsAPI:
         )
 
     @patch('management.api.tool.configuration.get_current_user_id')
-    @patch('management.db.tool.repository.update_tool_labels')
+    @patch('management.services.tool.configuration.update_tool_labels')
     def test_update_tool_labels_not_found(self, mock_update_labels, mock_get_user_id):
         """Test update labels returns 404 when tool not found"""
         mock_get_user_id.return_value = ("user123", "tenant456")
@@ -1284,7 +1284,7 @@ class TestUpdateToolLabelsAPI:
         assert "Tool not found" in data["detail"]
 
     @patch('management.api.tool.configuration.get_current_user_id')
-    @patch('management.db.tool.repository.update_tool_labels')
+    @patch('management.services.tool.configuration.update_tool_labels')
     def test_update_tool_labels_service_error(self, mock_update_labels, mock_get_user_id):
         """Test update labels returns 500 on service error"""
         mock_get_user_id.return_value = ("user123", "tenant456")

@@ -17,7 +17,8 @@ from io import BytesIO
 # Agent management is outside the HTTP boundary exercised in this module.
 with pytest.MonkeyPatch.context() as import_mocks:
     import_mocks.setitem(sys.modules, "management.services.agent.configuration", MagicMock())
-    from management.api.northbound.routes import _role_for_context, router
+    from management.api.northbound.routes import router
+    from management.services.permission.api_keys import api_key_actor
 from contracts.errors.exceptions import (
     AppException,
     ConversationNotFoundError,
@@ -67,8 +68,8 @@ def test_health_check():
 
 
 def test_role_for_context_preserves_all_database_roles():
-    with patch("management.api.northbound.routes.get_user_role_by_tenant", return_value=("DEV", "OPS")) as mock_role:
-        assert _role_for_context("user-1", "tenant-1") == ("DEV", "OPS")
+    with patch("management.services.permission.api_keys.get_user_role_by_tenant", return_value=("DEV", "OPS")) as mock_role:
+        assert api_key_actor("user-1", "tenant-1")["actor_role"] == ("DEV", "OPS")
 
     mock_role.assert_called_once_with("user-1", "tenant-1")
 
@@ -166,7 +167,7 @@ def test_create_api_users_batch_endpoint_is_exposed_by_northbound_router():
         "api_key": "nexent-complete-key",
     }]
     with patch('management.api.northbound.routes._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.routes._role_for_context', return_value="ADMIN"), \
+            patch('management.services.permission.api_keys.get_user_role_by_tenant', return_value="ADMIN"), \
             patch('management.api.northbound.routes.create_api_users_batch', return_value=created) as mock_create:
         mock_ctx.return_value = ctx
 
@@ -198,7 +199,7 @@ def test_create_api_users_batch_returns_tenant_limit_error():
         current_count=10000,
     )
     with patch("management.api.northbound.routes._get_northbound_context", new_callable=AsyncMock) as mock_ctx, \
-            patch("management.api.northbound.routes._role_for_context", return_value="ADMIN"), \
+            patch("management.services.permission.api_keys.get_user_role_by_tenant", return_value="ADMIN"), \
             patch("management.api.northbound.routes.create_api_users_batch", side_effect=limit_error):
         mock_ctx.return_value = ctx
 
@@ -224,7 +225,7 @@ def test_create_api_users_batch_returns_tenant_limit_error():
 def test_create_api_users_batch_endpoint_maps_validation_error():
     ctx = MagicMock(user_id="admin-1", tenant_id="tenant-1", request_id="req-123")
     with patch("management.api.northbound.routes._get_northbound_context", new_callable=AsyncMock) as mock_ctx, \
-            patch("management.api.northbound.routes._role_for_context", return_value="ADMIN"), \
+            patch("management.services.permission.api_keys.get_user_role_by_tenant", return_value="ADMIN"), \
             patch("management.api.northbound.routes.create_api_users_batch", side_effect=ValidationError("invalid group")):
         mock_ctx.return_value = ctx
         response = client.post(
@@ -246,7 +247,7 @@ def test_refresh_api_key_endpoint_is_exposed_by_northbound_router():
         "revoked_count": 1,
     }
     with patch('management.api.northbound.routes._get_northbound_context', new_callable=AsyncMock) as mock_ctx, \
-            patch('management.api.northbound.routes._role_for_context', return_value="SU"), \
+            patch('management.services.permission.api_keys.get_user_role_by_tenant', return_value="SU"), \
             patch('management.api.northbound.routes.refresh_user_api_key', return_value=refreshed):
         mock_ctx.return_value = ctx
 
@@ -263,7 +264,7 @@ def test_refresh_api_key_endpoint_is_exposed_by_northbound_router():
 def test_refresh_api_key_endpoint_returns_mapped_forbidden_error():
     ctx = MagicMock(user_id="admin-1", tenant_id="tenant-1", request_id="req-123")
     with patch("management.api.northbound.routes._get_northbound_context", new_callable=AsyncMock) as mock_ctx, \
-            patch("management.api.northbound.routes._role_for_context", return_value="ADMIN"), \
+            patch("management.services.permission.api_keys.get_user_role_by_tenant", return_value="ADMIN"), \
             patch("management.api.northbound.routes.refresh_user_api_key", side_effect=ForbiddenError("not allowed")):
         mock_ctx.return_value = ctx
         response = client.post(
@@ -279,7 +280,7 @@ def test_refresh_api_key_endpoint_returns_mapped_forbidden_error():
 def test_revoke_api_key_endpoint_forwards_email_target():
     ctx = MagicMock(user_id="admin-1", tenant_id="tenant-1", request_id="req-123")
     with patch("management.api.northbound.routes._get_northbound_context", new_callable=AsyncMock) as mock_ctx, \
-            patch("management.api.northbound.routes._role_for_context", return_value="ADMIN"), \
+            patch("management.services.permission.api_keys.get_user_role_by_tenant", return_value="ADMIN"), \
             patch("management.api.northbound.routes.revoke_user_api_keys", return_value={"revoked_count": 1}) as mock_revoke:
         mock_ctx.return_value = ctx
         response = client.delete(

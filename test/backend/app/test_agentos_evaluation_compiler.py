@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Exercise the production evaluation compiler through its AgentOS boundary."""
 
+from infrastructure import workbench_plan
 import json
 from dataclasses import asdict
 from types import SimpleNamespace
@@ -153,7 +154,7 @@ async def test_workbench_debug_runs_through_agentos(mocker, mode, child_ids, sco
         for child_id in child_ids
     )
     plan = workbench.ResolvedAgentPlan(
-        workbench.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None), (),
+        workbench_plan.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None), (),
         child_mounts=children,
     )
     resolve = mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(config, plan))
@@ -286,7 +287,7 @@ async def test_workbench_debug_checks_root_metadata_policy_before_dispatch(mocke
     mocker.patch.object(runtime_client, "ENABLE_AGENT_WORKBENCH", True)
     root = workbench.RuntimeAgentIdentity("agent:7:v2", 7, 2, "workbench_main", "Workbench", "SYSTEM")
     plan = workbench.ResolvedAgentPlan(
-        workbench.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None), (),
+        workbench_plan.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None), (),
     )
     config = WorkbenchSessionConfig(mode="generic_chat")
     mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(config, plan))
@@ -452,7 +453,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
             root = workbench.RuntimeAgentIdentity("agent:7:v2", 7, 2, "workbench_main", "Workbench", "SYSTEM")
             child = workbench.RuntimeAgentIdentity("agent:8:v5", 8, 5, "agent_8_v5", "Child", "PERSISTED")
             plan = workbench.ResolvedAgentPlan(
-                workbench.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None), (),
+                workbench_plan.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None), (),
                 child_mounts=(child,),
             )
             request.entrypoint = "workbench"
