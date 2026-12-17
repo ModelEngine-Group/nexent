@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 /**
  * Error message utility functions.
  *
@@ -246,12 +248,3 @@ export interface ApiResponse<T = any> {
   details?: any;
 }
 
-/**
- * Check if API response indicates success.
- *
- * @param response - The API response
- * @returns True if success
- */
-export const isApiSuccess = (response: ApiResponse): boolean => {
-  return response.code === 0;
-};

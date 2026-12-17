@@ -423,10 +423,6 @@ class NexentAgent(AgentResources):
                             self._check_sandbox_cancelled()
                             if deferred and self.workspace_path:
                                 self._pull_file_workspace_from_sandbox()
-                            has_worker = bool(
-                                agent_config.worker_agents
-                                or getattr(agent_config, "external_a2a_agents", [])
-                            )
                             host_tools_exist = has_host_tools or isinstance(
                                 getattr(self.observer, "execution_history", None), ExecutionHistory,
                             )
@@ -436,7 +432,6 @@ class NexentAgent(AgentResources):
                             python_executor = build_python_executor(
                                 config=effective_config,
                                 logger_=logger,
-                                worker_agents_exist=has_worker,
                                 host_tools_exist=host_tools_exist,
                                 cancellation_scope=self.cancellation_scope,
                                 **options,

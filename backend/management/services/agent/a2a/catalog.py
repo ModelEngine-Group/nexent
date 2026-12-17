@@ -509,7 +509,6 @@ class A2AClientService:
 
         source_type = agent.get("source_type")
         source_url = agent.get("source_url")
-        agent_url = agent.get("agent_url")
         base_url = agent.get("base_url")
 
         try:

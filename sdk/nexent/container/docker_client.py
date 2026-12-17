@@ -16,7 +16,7 @@ from docker.errors import APIError, DockerException, NotFound
 
 from nexent.utils.docker_logging import bounded_docker_log_config
 
-from .container_client_base import ContainerClient, ContainerConfig
+from .container_client_base import ContainerClient
 from .docker_config import DockerContainerConfig
 
 Client = None

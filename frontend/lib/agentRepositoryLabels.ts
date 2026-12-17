@@ -93,14 +93,6 @@ export function resolveAgentRepositoryTagForSubmit(
   return trimmed;
 }
 
-/**
- * Build searchable text for a tag (raw value + localized label).
- */
-export function getAgentRepositoryTagSearchText(tag: string, t: TFunction): string {
-  const label = getAgentRepositoryTagLabel(tag, t);
-  return `${tag} ${label}`.toLowerCase();
-}
-
 const REQUIREMENT_TYPE_I18N: Record<string, string> = {
   model: "agentRepository.copy.type.model",
   knowledge_base: "agentRepository.copy.type.knowledgeBase",

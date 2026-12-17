@@ -246,21 +246,6 @@ const skillRepositoryService = {
 
 export default skillRepositoryService;
 
-export async function uninstallSkillRepositoryCopy(
-  repositoryId: number,
-  skillId: number
-): Promise<void> {
-  const response = await fetchWithErrorHandling(
-    API_ENDPOINTS.skillRepository.uninstallCopy(repositoryId, skillId),
-    {
-      method: "DELETE",
-      headers: getAuthHeaders(),
-    }
-  );
-  if (!response.ok)
-    throw new Error(`Could not uninstall Skill copy (${response.status})`);
-}
-
 export async function deleteLocalRepositorySkill(
   skillId: number
 ): Promise<void> {

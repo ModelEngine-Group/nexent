@@ -7,7 +7,6 @@
  */
 
 import { message } from "antd";
-import { useTranslation } from "react-i18next";
 import { ErrorCode } from "./errorCode";
 import { DEFAULT_ERROR_MESSAGES } from "./errorMessage";
 import { handleSessionExpired } from "@/lib/session";
@@ -212,42 +211,6 @@ export const getI18nErrorMessage = (
 };
 
 /**
- * Hook to get error message with i18n support.
- *
- * @returns A function that takes an error code and returns the localized message
- */
-export const useErrorMessage = () => {
-  const { t } = useTranslation();
-
-  return (code: string | number) => getI18nErrorMessage(code, t);
-};
-
-/**
- * Handle API error and return user-friendly message.
- *
- * @param error - The error object (can be ApiError, Error, or any)
- * @param t - Optional translation function
- * @returns User-friendly error message
- */
-export const handleApiError = (
-  error: any,
-  t?: (key: string) => string
-): string => {
-  // Handle ApiError with code
-  if (error && typeof error === "object" && "code" in error) {
-    return getI18nErrorMessage(error.code as string | number, t);
-  }
-
-  // Handle standard Error
-  if (error instanceof Error) {
-    return error.message;
-  }
-
-  // Handle unknown error
-  return getI18nErrorMessage(ErrorCode.UNKNOWN_ERROR, t);
-};
-
-/**
  * Options for showing error to user
  */
 export interface ShowErrorOptions {
@@ -366,41 +329,3 @@ export const withErrorHandler = (
   };
 };
 
-/**
- * Check if error requires session refresh action.
- *
- * @param code - The error code
- * @returns True if user needs to re-login
- */
-export const requiresSessionRefresh = (code: string | number): boolean => {
-  const codeStr = String(code);
-  return codeStr === ErrorCode.TOKEN_EXPIRED || codeStr === ErrorCode.TOKEN_INVALID;
-};
-
-/**
- * Check if error is a validation error.
- *
- * @param code - The error code
- * @returns True if it's a validation error
- */
-export const isValidationError = (code: string | number): boolean => {
-  const codeStr = String(code);
-  return codeStr >= "000101" && codeStr < "000200";  // 00 Common - 01 Parameter & Validation
-};
-
-/**
- * Check if error is a resource not found error.
- *
- * @param code - The error code
- * @returns True if resource not found
- */
-export const isNotFoundError = (code: string | number): boolean => {
-  const codeStr = String(code);
-  return (
-    codeStr === ErrorCode.RESOURCE_NOT_FOUND ||
-    codeStr === ErrorCode.AGENT_NOT_FOUND ||
-    codeStr === ErrorCode.USER_NOT_FOUND ||
-    codeStr === ErrorCode.FILE_NOT_FOUND ||
-    codeStr === ErrorCode.KNOWLEDGE_NOT_FOUND
-  );
-};

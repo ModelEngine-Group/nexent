@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 /**
  * Agent debug error cache utilities
  * Persists debug errors in localStorage so users can see previous errors
@@ -101,17 +103,3 @@ export function clearCachedDebugError(agentId: number): void {
   }
 }
 
-/**
- * Clear all cached debug errors
- */
-export function clearAllCachedDebugErrors(): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-
-  try {
-    localStorage.removeItem(DEBUG_ERROR_CACHE_KEY);
-  } catch (error) {
-    console.warn("Failed to clear all cached debug errors:", error);
-  }
-}

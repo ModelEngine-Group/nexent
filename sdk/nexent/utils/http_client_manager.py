@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
 Shared HTTP Client Manager for connection pooling and lifecycle management.
 
@@ -36,7 +38,6 @@ socket exhaustion and port conflicts on Windows systems.
 """
 import logging
 import threading
-from contextlib import contextmanager
 from typing import Dict, Optional, Any
 from dataclasses import dataclass, field
 

@@ -189,7 +189,7 @@ def upload_fileobj(
     # Calculate file size if not provided
     if file_size is None:
         try:
-            current_pos = file_obj.tell()
+            file_obj.tell()  # Probe stream validity before seeking; raises on closed/invalid streams.
             file_obj.seek(0, os.SEEK_END)
             file_size = file_obj.tell()
             file_obj.seek(0)  # Seek to beginning for upload

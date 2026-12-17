@@ -8,7 +8,7 @@ import ResourcePublishedAt from "@/app/resource-space/components/ResourcePublish
 import { formatRegistryDate } from "@/lib/mcpTools";
 import type { ReactNode } from "react";
 import type { MenuProps } from "antd";
-import { Button, Dropdown, Tag } from "antd";
+import { Button, Dropdown } from "antd";
 import { Bot, Clock, Download, MoreHorizontal, Trash2 } from "lucide-react";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useTranslation } from "react-i18next";
@@ -17,27 +17,8 @@ import ResourceCard from "@/components/resource/ResourceCard";
 import { AgentCardTags } from "@/components/resource/AgentCardTags";
 import SkillTypeIcon from "@/components/skill/SkillTypeIcon";
 import type {
-  SkillRepositoryListingItem,
-  SkillRepositoryListingStatus,
+  SkillRepositoryListingItem
 } from "@/types/skillRepository";
-import {
-  getSkillRepositoryStatusLabel,
-  STATUS_COLORS,
-} from "./skillRepositoryShared";
-
-export function StatusTag({
-  status,
-}: {
-  status: SkillRepositoryListingStatus;
-}) {
-  const { t } = useTranslation("common");
-  return (
-    <Tag color={STATUS_COLORS[status]}>
-      {getSkillRepositoryStatusLabel(t, status)}
-    </Tag>
-  );
-}
-
 export function SkillRepositoryCard({
   listing,
   onDetailClick,

@@ -61,6 +61,3 @@ def registered_stop_response(run_id: int | str, user_id: str, stopped: bool) -> 
     return result
 
 
-def stop_registered_run(run_id: int | str, user_id: str) -> dict:
-    """Cancel Runtime's live run while preserving the legacy response shape."""
-    return registered_stop_response(run_id, user_id, agent_run_manager.stop_agent_run(run_id, user_id))

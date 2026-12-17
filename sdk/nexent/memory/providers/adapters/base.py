@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Base adapter for external memory providers.
 
 This module provides a base adapter class that external provider adapters
@@ -7,10 +9,9 @@ Nexent's internal models and the external provider's specific format.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from ...models import (
-    ExternalMemoryItem,
     MemoryIngestRequest,
     MemoryIngestResult,
     MemorySearchRequest,

@@ -5,7 +5,6 @@ from http import HTTPStatus
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response
-from pydantic import BaseModel
 
 from contracts.memory import ActivateVersionRequest, CreateVersionRequest
 from contracts.roles import has_any_role, roles_from_record
@@ -16,7 +15,6 @@ from management.services.memory.long_term import (
     LongTermMemoryError,
     get_memory_long_term_service,
 )
-from management.services.permission.identity.session import get_current_user_id
 
 router = APIRouter(prefix="/memory/long-term", tags=["long-term-memory"])
 Scope = Literal["tenant", "user"]

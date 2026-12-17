@@ -4,7 +4,6 @@ import json
 import logging
 import os
 from typing import Any, Dict, List
-
 from pydantic import Field
 from smolagents.tools import Tool
 

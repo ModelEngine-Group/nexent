@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import type { Dispatch, SetStateAction } from "react";
 import { conversationService } from "@/services/conversationService";
 import { storageService } from "@/services/storageService";
@@ -24,11 +26,6 @@ export const handleFileUpload = (
 
   return fileId;
 };
-
-/**
- * Handle image upload (reserved for future use)
- */
-export const handleImageUpload = (file: File, t: any): void => {};
 
 /**
  * Upload attachments to storage service

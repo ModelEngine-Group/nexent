@@ -7,7 +7,6 @@ import {
   toApiError,
 } from "./api";
 
-import { NAME_CHECK_STATUS } from "@/const/agentConfig";
 import { normalizeAidpCapParams } from "@/lib/aidpRetrievalConfig";
 import { canonicalKnowledgeToolParams } from "@/lib/managedKnowledgeTools";
 import { fetchWithAuth, getAuthHeaders } from "@/lib/auth";
@@ -22,7 +21,6 @@ import type {
   PublishedAgent,
   Skill,
 } from "@/types/agentConfig";
-import yaml from "js-yaml";
 import type { SkillFileNode } from "@/types/skill";
 import type { TagResourcePredicate } from "@/types/tagManagement";
 
@@ -676,41 +674,6 @@ export const searchToolConfig = async (toolId: number, agentId: number) => {
       success: false,
       data: null,
       message: "Failed to search tool configuration, please try again later",
-    };
-  }
-};
-
-/**
- * load last tool config
- * @param toolId tool id
- * @returns last tool config info
- */
-export const loadLastToolConfig = async (toolId: number) => {
-  try {
-    const response = await fetch(
-      `${API_ENDPOINTS.tool.loadConfig(toolId)}?schema_version=2`,
-      {
-        method: "GET",
-        headers: getAuthHeaders(),
-      }
-    );
-
-    if (!response.ok) {
-      throw new Error(`Request failed: ${response.status}`);
-    }
-
-    const data = await response.json();
-    return {
-      success: true,
-      data: data.message, // Backend returns config in message field
-      message: "",
-    };
-  } catch (error) {
-    log.error("Failed to load last tool configuration:", error);
-    return {
-      success: false,
-      data: null,
-      message: "Failed to load last tool configuration, please try again later",
     };
   }
 };
@@ -1426,70 +1389,6 @@ export const fetchAgentCallRelationship = async (agentId: number) => {
 };
 
 /**
- * Check if agent field value exists in the current tenant
- * @param fieldValue value to check
- * @param fieldName field name to check
- * @param excludeAgentId optional agent id to exclude from the check
- * @returns check result with status
- */
-const checkAgentField = async (
-  fieldValue: string,
-  fieldName: string,
-  excludeAgentId?: number
-): Promise<{ status: string; action?: string }> => {
-  try {
-    // Get all agents in current tenant
-    const response = await fetch(API_ENDPOINTS.agent.list, {
-      headers: getAuthHeaders(),
-    });
-    if (!response.ok) {
-      throw new Error(`request failed: ${response.status}`);
-    }
-    const data = await response.json();
-
-    // Check if agent field value already exists, excluding the specified agent if provided
-    const existingAgent = data.find(
-      (agent: any) =>
-        agent[fieldName] === fieldValue &&
-        (!excludeAgentId || agent.agent_id !== excludeAgentId)
-    );
-
-    if (existingAgent) {
-      return { status: NAME_CHECK_STATUS.EXISTS_IN_TENANT };
-    }
-    return { status: NAME_CHECK_STATUS.AVAILABLE };
-  } catch (error) {
-    return { status: NAME_CHECK_STATUS.CHECK_FAILED };
-  }
-};
-
-/**
- * Check if agent name exists in the current tenant
- * @param agentName agent name to check
- * @param excludeAgentId optional agent id to exclude from the check
- * @returns check result with status
- */
-export const checkAgentName = async (
-  agentName: string,
-  excludeAgentId?: number
-): Promise<{ status: string; action?: string }> => {
-  return checkAgentField(agentName, "name", excludeAgentId);
-};
-
-/**
- * Check if agent display name exists in the current tenant
- * @param displayName agent display name to check
- * @param excludeAgentId optional agent id to exclude from the check
- * @returns check result with status
- */
-export const checkAgentDisplayName = async (
-  displayName: string,
-  excludeAgentId?: number
-): Promise<{ status: string; action?: string }> => {
-  return checkAgentField(displayName, "display_name", excludeAgentId);
-};
-
-/**
  * Validate tool using /tool/validate endpoint
  * @param name tool name
  * @param source tool source
@@ -1734,24 +1633,6 @@ export const saveSkillInstance = async (
       message: apiError.message,
       error: apiError,
     };
-  }
-};
-
-/**
- * Scan local skills and update the skill list in database
- * @returns scan result
- */
-export const scanSkills = async () => {
-  try {
-    const response = await fetch(API_ENDPOINTS.skills.scan, {
-      method: "GET",
-      headers: getAuthHeaders(),
-    });
-    if (!response.ok) throw new Error();
-    return { success: true, message: "Skill scan completed" };
-  } catch (error) {
-    log.error("Failed to scan skills:", error);
-    return { success: false, message: "Failed to scan skills" };
   }
 };
 
@@ -2127,37 +2008,6 @@ export const fetchSkillFiles = async (
  * @param filePath file path relative to skill directory
  * @returns file content
  */
-export const getAgentByName = async (
-  agentName: string
-): Promise<{
-  agent_id: number;
-  latest_version_no: number | null;
-} | null> => {
-  try {
-    const response = await fetch(API_ENDPOINTS.agent.byName(agentName), {
-      method: "GET",
-      headers: getAuthHeaders(),
-    });
-    if (!response.ok) {
-      throw new Error(`Request failed: ${response.status}`);
-    }
-    const data = await response.json();
-    return {
-      agent_id: data.agent_id,
-      latest_version_no: data.latest_version_no ?? null,
-    };
-  } catch (error) {
-    log.error("Error fetching agent by name:", error);
-    return null;
-  }
-};
-
-/**
- * Fetch skill file content
- * @param skillName skill name
- * @param filePath file path relative to skill directory
- * @returns file content
- */
 export const fetchSkillFileContent = async (
   skillName: string,
   filePath: string
@@ -2187,71 +2037,6 @@ export const fetchSkillFileContent = async (
     content: typeof data.content === "string" ? data.content : "",
     encoding: typeof data.encoding === "string" ? data.encoding : undefined,
   };
-};
-
-/**
- * Delete a specific file within a skill directory
- * @param skillName skill name
- * @param filePath file path relative to skill directory
- * @returns delete result
- */
-export const deleteSkillTempFile = async (
-  skillName: string,
-  filePath: string
-): Promise<boolean> => {
-  try {
-    const encodedPath = encodeURIComponent(filePath);
-    const response = await fetch(
-      `${API_ENDPOINTS.skills.deleteFile(skillName, encodedPath)}`,
-      {
-        method: "DELETE",
-        headers: getAuthHeaders(),
-      }
-    );
-    if (!response.ok) {
-      log.warn(`Failed to delete skill temp file: ${response.status}`);
-      return false;
-    }
-    return true;
-  } catch (error) {
-    log.error("Error deleting skill temp file:", error);
-    return false;
-  }
-};
-
-/**
- * Get skill configuration from config.yaml
- * @param skillName skill name
- * @returns skill config object or null
- */
-/**
- * Fetch skill configuration (config.yaml)
- * @param skillName The skill name
- * @returns Parsed config object with temp_filename and progress info
- */
-export const fetchSkillConfig = async (
-  skillName: string
-): Promise<Record<string, unknown> | null> => {
-  try {
-    const response = await fetch(
-      `${API_ENDPOINTS.skills.fileContent(skillName, "config.yaml")}`,
-      { headers: getAuthHeaders() }
-    );
-    if (!response.ok) {
-      log.warn(`Failed to fetch skill config: ${response.status}`);
-      return null;
-    }
-    const data = await response.json();
-    const yamlContent = data.content;
-    if (!yamlContent) return null;
-
-    // Parse YAML string to object using js-yaml
-    const parsed = yaml.load(yamlContent) as Record<string, unknown>;
-    return parsed || null;
-  } catch (error) {
-    log.error("Error fetching skill config:", error);
-    return null;
-  }
 };
 
 /**

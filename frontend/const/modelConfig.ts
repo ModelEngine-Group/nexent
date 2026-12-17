@@ -3,9 +3,6 @@
 import { publicAsset } from "@/lib/publicAsset";
 
 export const APP_DISPLAY_NAME = "Nexent";
-export const APP_DISPLAY_DESCRIPTION =
-  "Nexent 是一个开源智能体平台，基于 MCP 工具生态系统，提供灵活的多模态问答、检索、数据分析、处理等能力。";
-
 // Model type constants
 export const MODEL_TYPES = {
   LLM: "llm",
@@ -150,26 +147,6 @@ export const MODEL_PROVIDER_LOGOS: Record<string, string> = {
   modelengine: "/modelengine.png",
 };
 
-// Provider official website links
-export const PROVIDER_LINKS: Record<string, string> = {
-  modelengine: "https://modelengine-ai.net/",
-  siliconflow: "https://siliconflow.ai/",
-  openai: "https://platform.openai.com/",
-  kimi: "https://platform.moonshot.ai/",
-  deepseek: "https://platform.deepseek.com/",
-  qwen: "https://bailian.console.aliyun.com/",
-  jina: "https://jina.ai/",
-  baai: "https://www.baai.ac.cn/",
-  dashscope: "https://dashscope.aliyun.com/",
-  tokenpony: "https://www.tokenpony.cn/",
-  volcengine: "https://www.volcengine.com/",
-  zhipu: "https://open.bigmodel.cn/",
-  anthropic: "https://www.anthropic.com/",
-  google: "https://ai.google.dev/gemini-api/docs/openai",
-  mistral: "https://docs.mistral.ai/",
-  xai: "https://docs.x.ai/",
-};
-
 // User role constants
 export const USER_ROLES = {
   OPS: "OPS",
@@ -188,10 +165,6 @@ export const MEMORY_TAB_KEYS = {
   USER_PERSONAL: "userPersonal",
   USER_AGENT: "userAgent",
 } as const;
-
-// Type for memory tab keys
-export type MemoryTabKey =
-  (typeof MEMORY_TAB_KEYS)[keyof typeof MEMORY_TAB_KEYS];
 
 // Layout configuration constants
 export const LAYOUT_CONFIG = {

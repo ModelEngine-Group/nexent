@@ -8,7 +8,6 @@ import type {
   ConversationModelPreferenceView,
   ProfileListRequest,
   ProfileListResponse,
-  ProfileProtocolsResponse,
   ModelProfileDraftRequest,
   ModelProfileDraftResponse,
   ModelOutletCreateRequest,
@@ -63,12 +62,6 @@ export async function listProviderProfiles(
     undefined,
     signal
   );
-}
-
-export async function listProfileProtocols(
-  signal?: AbortSignal
-): Promise<ProfileProtocolsResponse> {
-  return profileData(API_ENDPOINTS.model.profileProtocols, undefined, signal);
 }
 
 export async function previewModelProfile(

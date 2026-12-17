@@ -2,16 +2,8 @@
 
 """One-time legacy LLM snapshot construction; database ownership stays in the DAL."""
 
-from copy import deepcopy
 
-from contracts.errors.exceptions import ModelOutletValidationError
-from contracts.model import ModelProfilePreviewRequest
-from nexent.core.agents.contracts.config import ModelConfig
-from nexent.core.model_service.compatibility.legacy_config import legacy_agent_request_parameters, legacy_thinking_enabled
-from nexent.core.model_service.profiles.outlet_storage import decode_resolved_model_profile, encode_resolved_model_profile
-from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
 from nexent.core.model_service.registry import model_service_references
-from pydantic import ValidationError
 from management.services.model.profiles import build_outlet_draft
 from management.services.model.names import add_repo_to_name
 

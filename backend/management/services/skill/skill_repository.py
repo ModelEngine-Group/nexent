@@ -16,7 +16,6 @@ from contracts.constants.constants import (
     OWNERSHIP_ALL,
     OWNERSHIP_CREATED,
     OWNERSHIP_OTHERS,
-    PERMISSION_PRIVATE,
     PERMISSION_READ,
     RESOURCE_TYPE_SKILL_REPOSITORY,
     STATUS_NOT_SHARED,
@@ -38,7 +37,6 @@ from management.db.identity.user_tenant import get_user_email_map, get_user_tena
 from management.db.skill.catalog import (
     count_skill_repository_agent_references,
     get_skill_repository_by_id_and_publisher,
-    increment_skill_repository_downloads,
     list_skill_repository_by_skill_ids,
     list_skill_repository_skill_refs,
     list_skill_repository_summaries,

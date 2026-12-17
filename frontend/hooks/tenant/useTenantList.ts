@@ -1,14 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
-import { listTenants, Tenant } from "@/services/tenantService";
-import log from "@/lib/logger";
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-export interface TenantListResult {
-  data: Tenant[];
-  total: number;
-  page: number;
-  page_size: number;
-  total_pages: number;
-}
+import { useQuery } from "@tanstack/react-query";
+import { listTenants } from "@/services/tenantService";
+import log from "@/lib/logger";
 
 export function useTenantList(params?: {
   page?: number;

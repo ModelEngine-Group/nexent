@@ -41,11 +41,6 @@ export interface UserDetailResponse {
   message: string;
 }
 
-export interface CreateUserResponse {
-  data: User;
-  message: string;
-}
-
 /**
  * List users for a specific tenant
  * If page and pageSize are not provided, returns all users
@@ -91,25 +86,6 @@ export async function listUsers(
       throw error;
     }
     throw new ApiError(500, "Failed to fetch users");
-  }
-}
-
-/**
- * Get user details by user ID
- */
-export async function getUser(userId: string): Promise<User> {
-  try {
-    const response = await fetchWithAuth(API_ENDPOINTS.users.detail(userId), {
-      method: "GET",
-    });
-
-    const result: UserDetailResponse = await response.json();
-    return result.data;
-  } catch (error) {
-    if (error instanceof ApiError) {
-      throw error;
-    }
-    throw new ApiError(500, "Failed to fetch user details");
   }
 }
 

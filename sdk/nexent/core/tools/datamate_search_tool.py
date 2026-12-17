@@ -2,7 +2,7 @@
 
 import json
 import logging
-from typing import Optional, List, Union
+from typing import Optional, List
 
 from pydantic import Field
 from smolagents.tools import Tool

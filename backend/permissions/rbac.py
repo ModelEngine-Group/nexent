@@ -4,9 +4,9 @@
 
 import logging
 import threading
-from typing import Dict, Optional, Set
+from typing import Dict, Set
 
-from contracts.roles import normalize_roles, roles_from_record
+from contracts.roles import normalize_roles
 from management.db.identity.role_permission import get_all_role_permissions
 
 logger = logging.getLogger(__name__)

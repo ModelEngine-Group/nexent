@@ -54,15 +54,6 @@ export function useSkillRepositoryListings(
   });
 }
 
-export function useSkillRepositoryTagStats(enabled = true) {
-  return useQuery({
-    queryKey: [SKILL_REPOSITORY_TAG_STATS_QUERY_KEY],
-    queryFn: () => skillRepositoryService.fetchSkillRepositoryTagStats(),
-    staleTime: 60_000,
-    enabled,
-  });
-}
-
 export function useMyEditableSkills(
   params?: MyEditableSkillListParams,
   enabled = true
@@ -78,15 +69,6 @@ export function useMyEditableSkills(
     staleTime: 60_000,
     refetchOnMount: "always",
     enabled,
-  });
-}
-
-export function useMyEditableSkillCounts() {
-  return useQuery({
-    queryKey: [MY_EDITABLE_SKILL_COUNTS_QUERY_KEY],
-    queryFn: () => skillRepositoryService.fetchMyEditableSkillCounts(),
-    staleTime: 60_000,
-    refetchOnMount: "always",
   });
 }
 

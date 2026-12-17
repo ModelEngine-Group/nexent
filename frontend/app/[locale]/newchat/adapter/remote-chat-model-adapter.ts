@@ -1649,29 +1649,6 @@ export function collapseSubAgentParts(parts: any[]): any[] {
 }
 
 /**
- * Lookup helper exported for the conversation thread list adapter so the
- * historical message loader can use the same shape when reconstructing
- * sub-agent runs from persisted units.
- */
-export function makeSubAgentMetadata(input: {
-  subagentId: number | string;
-  runId: string;
-  agentName: string;
-  depth: number;
-  task?: string;
-  isRunning?: boolean;
-}): SubAgentPartMetadata {
-  return {
-    subagentId: input.subagentId,
-    runId: input.runId,
-    agentName: input.agentName,
-    depth: input.depth,
-    task: input.task,
-    isRunning: input.isRunning ?? true,
-  };
-}
-
-/**
  * Append a parsed `StepTokenCount` to the global streaming registry.
  */
 export function pushStepTokenCount(step: StepTokenCount): void {

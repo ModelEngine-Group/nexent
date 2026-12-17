@@ -18,7 +18,7 @@ All write operations are soft-delete aware (``delete_flag='N'``).
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from sqlalchemy import String, and_, cast
 

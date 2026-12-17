@@ -1,9 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from contracts.constants.constants import SOURCE_TYPE_NORMAL, SOURCE_TYPE_ROLLBACK, STATUS_ARCHIVED, STATUS_DISABLED, STATUS_RELEASED
 import logging
 from typing import Dict, List, Optional, Tuple
-from sqlalchemy import and_, or_, select, insert, update, delete, func, tuple_
+from sqlalchemy import and_, or_, insert, update, delete, func, tuple_
 from sqlalchemy.orm import aliased
 
 from infrastructure.rdb.agent_snapshot_records import query_current_version_no as query_current_version_no

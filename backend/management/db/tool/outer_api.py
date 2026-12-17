@@ -351,65 +351,6 @@ def delete_openapi_service(service_name: str, tenant_id: str, user_id: str) -> b
     return delete_service(service_name, tenant_id, user_id)
 
 
-# Deprecated functions - kept for compatibility but will be removed
-def create_outer_api_tool(tool_data: Dict[str, Any], tenant_id: str, user_id: str) -> Dict[str, Any]:
-    """Deprecated: Use create_openapi_service instead."""
-    logger.warning("create_outer_api_tool is deprecated, use create_openapi_service")
-    raise NotImplementedError("create_outer_api_tool is deprecated, use create_openapi_service")
-
-
-def batch_create_outer_api_tools(
-    tools_data: List[Dict[str, Any]], tenant_id: str, user_id: str
-) -> List[Dict[str, Any]]:
-    """Deprecated: Use upsert_openapi_service instead."""
-    logger.warning("batch_create_outer_api_tools is deprecated, use upsert_openapi_service")
-    raise NotImplementedError("batch_create_outer_api_tools is deprecated, use upsert_openapi_service")
-
-
-def query_outer_api_tools_by_tenant(tenant_id: str) -> List[Dict[str, Any]]:
-    """Deprecated: Use query_services_by_tenant instead."""
-    logger.warning("query_outer_api_tools_by_tenant is deprecated, use query_services_by_tenant")
-    raise NotImplementedError("query_outer_api_tools_by_tenant is deprecated, use query_services_by_tenant")
-
-
-def query_available_outer_api_tools(tenant_id: str) -> List[Dict[str, Any]]:
-    """Deprecated: Use query_available_services instead."""
-    logger.warning("query_available_outer_api_tools is deprecated, use query_available_services")
-    raise NotImplementedError("query_available_outer_api_tools is deprecated, use query_available_services")
-
-
-def query_outer_api_tool_by_id(tool_id: int, tenant_id: str) -> Optional[Dict[str, Any]]:
-    """Deprecated: Use query_service_by_id instead."""
-    logger.warning("query_outer_api_tool_by_id is deprecated, use query_service_by_id")
-    raise NotImplementedError("query_outer_api_tool_by_id is deprecated, use query_service_by_id")
-
-
-def query_outer_api_tool_by_name(name: str, tenant_id: str) -> Optional[Dict[str, Any]]:
-    """Deprecated: Use query_service_by_name instead."""
-    logger.warning("query_outer_api_tool_by_name is deprecated, use query_service_by_name")
-    raise NotImplementedError("query_outer_api_tool_by_name is deprecated, use query_service_by_name")
-
-
-def update_outer_api_tool(
-    tool_id: int, tool_data: Dict[str, Any], tenant_id: str, user_id: str
-) -> Optional[Dict[str, Any]]:
-    """Deprecated: Use update_service instead."""
-    logger.warning("update_outer_api_tool is deprecated, use update_service")
-    raise NotImplementedError("update_outer_api_tool is deprecated, use update_service")
-
-
-def delete_outer_api_tool(tool_id: int, tenant_id: str, user_id: str) -> bool:
-    """Deprecated: Use delete_service_by_id instead."""
-    logger.warning("delete_outer_api_tool is deprecated, use delete_service_by_id")
-    raise NotImplementedError("delete_outer_api_tool is deprecated, use delete_service_by_id")
-
-
-def delete_all_outer_api_tools(tenant_id: str, user_id: str) -> int:
-    """Deprecated: Use delete_all_services instead."""
-    logger.warning("delete_all_outer_api_tools is deprecated, use delete_all_services")
-    raise NotImplementedError("delete_all_outer_api_tools is deprecated, use delete_all_services")
-
-
 def create_openapi_service_with_tools(
     service_name: str,
     openapi_json: Dict[str, Any],
@@ -450,7 +391,3 @@ def sync_openapi_service(
     )
 
 
-def sync_outer_api_tools(tools_data: List[Dict[str, Any]], tenant_id: str, user_id: str) -> Dict[str, Any]:
-    """Deprecated: This function no longer operates at tool level."""
-    logger.warning("sync_outer_api_tools is deprecated, use upsert_openapi_service")
-    raise NotImplementedError("sync_outer_api_tools is deprecated, use upsert_openapi_service")

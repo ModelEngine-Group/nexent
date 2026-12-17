@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import functools
 import inspect
 import logging
@@ -132,11 +134,6 @@ class LoadSaveObjectManager:
         def decorator(func: Callable):
             @functools.wraps(func)
             def wrapper(*args, **kwargs):
-                # Find the tool instance (self) from bound args
-                tool_instance = None
-                if args:
-                    tool_instance = args[0]
-
                 def _transform_single_value(param_name: str, value: Any,
                                             transformer: Optional[Callable[[bytes], Any]]) -> Any:
                     if isinstance(value, str):

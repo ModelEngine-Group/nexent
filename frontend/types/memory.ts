@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 export interface MemoryItem {
   id: string
   memory: string
@@ -13,28 +15,8 @@ export interface MemoryGroup {
   items: MemoryItem[]
 }
 
-// Memory modal interfaces
-export interface MemoryDeleteModalProps {
-  visible: boolean;
-  targetTitle?: string | null;
-  onOk: () => void;
-  onCancel: () => void;
-}
-
-export interface MemoryManageModalProps {
-  visible: boolean;
-  onClose: () => void;
-  userRole?: "admin" | "user";
-}
-
 // Page size
 export const pageSize = 4
-
-// Label with icon function type
-export type LabelWithIconFunction = (
-  Icon: React.ElementType,
-  text: string
-) => React.JSX.Element;
 
 // Use memory hook options interface
 export interface UseMemoryOptions {

@@ -32,7 +32,6 @@ from ext_components.aidp.apps.aidp_ontology_models import (
     OntologyRelationRequest,
 )
 from ext_components.aidp.apps.aidp_ontology_validation import (
-    _bad_request,
     _domain_id_path,
     _require_ontology_manager,
 )

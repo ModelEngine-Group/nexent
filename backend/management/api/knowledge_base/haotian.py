@@ -13,7 +13,6 @@ from typing import Optional, Dict
 
 from fastapi import APIRouter, Header, HTTPException, Body
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
 
 from management.services.knowledge_base.providers.haotian import (
     fetch_haotian_knowledge_sets_impl,

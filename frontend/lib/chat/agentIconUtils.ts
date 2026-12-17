@@ -59,17 +59,6 @@ export function getAgentIcon(
   return SparklesIcon;
 }
 
-export function getAgentUploadedIconId(agent: {
-  agent_id: number;
-  icon_url?: string | null;
-}): number | null {
-  return agent.icon_url?.trim() &&
-    Number.isInteger(agent.agent_id) &&
-    agent.agent_id > 0
-    ? agent.agent_id
-    : null;
-}
-
 export function getAgentUploadedIconRevision(
   iconUrl?: string | null
 ): string | null {

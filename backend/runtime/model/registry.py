@@ -25,13 +25,11 @@ from infrastructure.model_reasoning import (
     _enrich_discovered_model_reasoning_capability,
 )
 from infrastructure.rdb.model_records import (
-    create_model_record,
     delete_model_record,
     get_created_model_ids,
     get_model_by_name_factory,
     get_models_by_display_name,
     get_models_by_tenant_factory_type,
-    update_model_record,
 )
 from runtime.model.probe import (
     _infer_model_factory,

@@ -44,8 +44,6 @@ from management.services.repository.agent.listing import (
     upload_agent_repository_icon_impl,
 )
 from management.services.repository.agent.sync import sync_official_agents
-from management.services.permission.identity.session import get_current_user_context, get_current_user_id
-from contracts.errors.exceptions import AgentToolImportError
 
 logger = logging.getLogger(__name__)
 agent_repository_router = APIRouter(prefix="/repository/agent")

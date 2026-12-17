@@ -13,11 +13,10 @@ from datetime import datetime
 from textwrap import dedent
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-from jinja2 import StrictUndefined, Template
 from rich.console import Group
 from rich.text import Text
 from smolagents.agents import ActionOutput, AgentError, CodeAgent, RunResult, handle_agent_output_types
-from smolagents.memory import ActionStep, FinalAnswerStep, PlanningStep, SystemPromptStep, TaskStep, ToolCall
+from smolagents.memory import ActionStep, FinalAnswerStep, PlanningStep, TaskStep, ToolCall
 from smolagents.models import CODEAGENT_RESPONSE_FORMAT, ChatMessage, MessageRole
 from smolagents.monitoring import YELLOW_HEX, LogLevel, Timing, TokenUsage
 from smolagents.utils import (

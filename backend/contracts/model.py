@@ -9,7 +9,6 @@ from enum import Enum
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictInt, model_validator
-from enum import Enum
 
 
 from nexent.core.model_service.profiles.configuration_inputs import ModelProfileSelection as ModelProfileSelection

@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 /**
  * Agent Label Mapper Utility
  * Provides unified label mapping for tool sources, agent types, and other labels
@@ -85,41 +87,5 @@ export function getAgentTypeLabel(type: string, t: TFunction): string {
     default:
       return type;
   }
-}
-
-/**
- * Map generic tag/label to localized label
- * Handles both tool sources and agent types
- * @param label - Tag or label name
- * @param t - Translation function from i18next
- * @returns Localized label
- */
-export function getGenericLabel(label: string, t: TFunction): string {
-  const labelLower = label?.toLowerCase() || "";
-  
-  // Check tool sources first
-  if (["local", "mcp", "langchain"].includes(labelLower)) {
-    return getToolSourceLabel(label, t);
-  }
-  
-  // Check agent types
-  if (["single agent", "multi agent"].includes(labelLower)) {
-    return getAgentTypeLabel(label, t);
-  }
-  
-  // Return original if no mapping found
-  return label;
-}
-
-/**
- * Map category to localized label (for tool categories)
- * @param category - Category name
- * @param t - Translation function from i18next
- * @returns Localized category label
- */
-export function getCategoryLabel(category: string, t: TFunction): string {
-  // For now, category mapping is the same as agent type mapping
-  // Can be extended if different mappings are needed
-  return getAgentTypeLabel(category, t);
 }
 

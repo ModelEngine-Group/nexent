@@ -151,21 +151,6 @@ export function resolveLanguageFromPath(filePath: string): string {
 }
 
 /**
- * Resolve a language ID with an explicit override. When `explicitLanguage` is
- * truthy it wins, otherwise we fall back to the path-based resolution. Empty
- * strings are treated as "use the path" to match how callers compose props.
- */
-export function resolveLanguage(
-  filePath: string,
-  explicitLanguage?: string | null
-): string {
-  if (explicitLanguage && explicitLanguage.trim()) {
-    return explicitLanguage.trim().toLowerCase();
-  }
-  return resolveLanguageFromPath(filePath);
-}
-
-/**
  * Whether the renderer should treat the file as code. Markdown is always
  * rendered through the Markdown pipeline, never through Shiki.
  */

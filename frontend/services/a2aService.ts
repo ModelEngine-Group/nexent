@@ -133,11 +133,6 @@ export interface A2AServerSettings {
   card_overrides?: Record<string, any>;
 }
 
-export interface NacosConnectivityTestResult {
-  success: boolean;
-  message: string;
-}
-
 // =============================================================================
 // A2A Client Service
 // =============================================================================

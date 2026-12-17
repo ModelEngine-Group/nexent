@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.errors.exceptions import MCPConnectionError, McpNameConflictError, McpNotFoundError, McpValidationError, UnauthorizedError
-from contracts.tool import CommunityListRequest, CommunityPublishRequest, CommunityReviewActionRequest, CommunityReviewListRequest, CommunityStatusUpdateRequest, CommunityUpdateRequest
+from contracts.errors.exceptions import McpNameConflictError, McpNotFoundError, McpValidationError, UnauthorizedError
+from contracts.tool import CommunityListRequest, CommunityPublishRequest, CommunityReviewListRequest, CommunityStatusUpdateRequest, CommunityUpdateRequest
 import logging
 from typing import Annotated, Optional
 
@@ -8,17 +8,13 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from http import HTTPStatus
 
-from contracts.errors.exceptions import MCPConnectionError, McpNameConflictError, McpNotFoundError, McpValidationError, UnauthorizedError
-from contracts.tool import CommunityListRequest, CommunityPublishRequest, CommunityReviewActionRequest, CommunityReviewListRequest, CommunityStatusUpdateRequest, CommunityUpdateRequest
 from management.services.repository.mcp.service import (
     list_community_mcp_services,
     list_community_mcp_tag_stats,
-    approve_community_mcp_service,
     change_mcp_market_status,
     list_community_mcp_review_services,
     list_my_community_mcp_services,
     publish_community_mcp_service,
-    reject_community_mcp_service,
     update_community_mcp_service,
     delete_community_mcp_service,
 )
@@ -152,7 +148,7 @@ async def list_community_mcp_review_services_api(
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
     except HTTPException:
         raise
-    except Exception as exc:
+    except Exception:
         logger.exception("Failed to list MCP community review services")
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -323,66 +319,6 @@ async def delete_community_mcp_service_legacy_api(
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Failed to delete MCP community service",
-        )
-
-
-@router.post("/community/review/approve")
-async def approve_community_mcp_service_api(
-    payload: CommunityReviewActionRequest,
-    authorization: Optional[str] = Header(None),
-    http_request: Request = None,
-):
-    """[Deprecated] Approve an MCP community submission. Use PATCH /community/{id}/status."""
-    try:
-        user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
-        await approve_community_mcp_service(
-            tenant_id=tenant_id,
-            user_id=user_id,
-            market_id=payload.review_id,
-            content=payload.content,
-        )
-        return JSONResponse(status_code=HTTPStatus.OK, content={"status": "success"})
-    except McpNotFoundError as exc:
-        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc))
-    except UnauthorizedError as exc:
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error(f"Failed to approve MCP community service: {exc}")
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail="Failed to approve MCP community service",
-        )
-
-
-@router.post("/community/review/reject")
-async def reject_community_mcp_service_api(
-    payload: CommunityReviewActionRequest,
-    authorization: Optional[str] = Header(None),
-    http_request: Request = None,
-):
-    """[Deprecated] Reject an MCP community submission. Use PATCH /community/{id}/status."""
-    try:
-        user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
-        await reject_community_mcp_service(
-            tenant_id=tenant_id,
-            user_id=user_id,
-            market_id=payload.review_id,
-            content=payload.content,
-        )
-        return JSONResponse(status_code=HTTPStatus.OK, content={"status": "success"})
-    except McpNotFoundError as exc:
-        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc))
-    except UnauthorizedError as exc:
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("Failed to reject MCP community service")
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail="Failed to reject MCP community service",
         )
 
 

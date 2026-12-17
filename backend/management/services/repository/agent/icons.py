@@ -45,6 +45,5 @@ def get_agent_repository_icon_impl(
 from management.services.repository.agent.common import (
     _repository_icon_object_name,
     _repository_icon_url,
-    _repository_image_id,
     _validate_create_listing_permission,
 )

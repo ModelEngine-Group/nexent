@@ -3942,7 +3942,6 @@ def _now() -> float:
 def build_python_executor(
     config: SandboxConfig,
     logger_: logging.Logger,
-    worker_agents_exist: bool = False,
     host_tools_exist: bool = False,
     session_container_group: Optional[_SessionDockerContainerGroup] = None,
     cancellation_scope: Optional[RunCancellationScope] = None,
@@ -3958,8 +3957,6 @@ def build_python_executor(
     Args:
         config: sandbox configuration.
         logger_: logger instance.
-        worker_agents_exist: Deprecated compatibility flag; worker orchestration
-            is proxied to the Runtime process.
         host_tools_exist: Whether Python needs the existing host callback bridge.
         session_container_group: Legacy internal Docker SESSION container group.
         cancellation_scope: Run cancellation checked during startup and execution.

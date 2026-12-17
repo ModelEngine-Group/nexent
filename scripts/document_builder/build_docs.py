@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Build a single merged Markdown + Word document from the Nexent VitePress docs.
 
 Architecture
@@ -133,81 +135,6 @@ def load_sidebar_order() -> dict[str, list[str]]:
 #
 # A top-level item with `items` creates an H1.
 # A direct `link:` creates a top-level document (no extra H1, it gets its own H1).
-
-
-def _extract_sidebar_sections(block: str, lang: str) -> dict[str, str]:
-    """Return {file_path: section_h2_name} for every link in the block.
-
-    Uses brace-depth tracking with a stack to determine the enclosing
-    object for each link.  A ``text:`` label is associated with the
-    next object opened at the current depth.  The stack automatically
-    scopes section names to the correct enclosing object.
-
-    Only the ``sidebar:`` block is considered (nav and socialLinks are
-    skipped by checking ``saw_sidebar``).
-    """
-
-    sidebar_idx = block.find("sidebar:")
-    if sidebar_idx == -1:
-        return {}
-
-    sections: dict[str, str] = {}
-    stack: list[tuple[int, str]] = [(0, "")]
-    depth = 0
-    pending_section: str = ""
-    saw_sidebar = False
-
-    for line in block[sidebar_idx:].splitlines():
-        cleaned = re.sub(r"//.*", "", line)
-        if "sidebar:" in cleaned:
-            saw_sidebar = True
-
-        text_match = re.search(r'\btext\s*:\s*"([^"]+)"', cleaned)
-        link_match = re.search(rf'\blink\s*:\s*["\'](/{lang}/[^"\']+)["\']', cleaned)
-
-        if text_match and saw_sidebar:
-            pending_section = text_match.group(1)
-
-        # Handle opening brace BEFORE the link on the same line so that a link
-        # at the same depth as a ``text:`` inherits the pending section.
-        for _ in range(cleaned.count("{")):
-            new_depth = depth + 1
-        # Inherited: scan the stack excluding the current (topmost) entry,
-        # which may be empty - find the nearest ancestor with a section name.
-        inherited = ""
-        for entry_depth, entry_section in reversed(stack[:-1]):
-            if entry_section:
-                inherited = entry_section
-                break
-            section = pending_section or inherited
-            pending_section = ""
-            stack.append((new_depth, section))
-            depth = new_depth
-
-        if link_match and saw_sidebar:
-            link_path = link_match.group(1)
-            if link_path.startswith(f"/{lang}/"):
-                suffix = link_path[len(f"/{lang}/"):]
-                if suffix.endswith("/"):
-                    suffix = suffix.rstrip("/")
-                    path = f"{suffix}/index.md"
-                else:
-                    path = f"{suffix}.md"
-                # Walk the stack upward: the link inherits from the nearest
-                # ancestor that has a section name (excluding the current depth).
-                inherited = ""
-                for entry_depth, entry_section in reversed(stack):
-                    if entry_depth == depth - 1 and entry_section:
-                        inherited = entry_section
-                        break
-                sections[path] = inherited
-
-        for _ in range(cleaned.count("}")):
-            if len(stack) > 1:
-                stack.pop()
-            depth -= 1
-
-    return sections
 
 
 def build_section_map() -> dict[str, dict[str, str]]:

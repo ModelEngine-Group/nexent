@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 export type EvaluationSet = {
   evaluation_set_id: number;
   tenant_id: string;
@@ -7,10 +9,6 @@ export type EvaluationSet = {
   case_count?: number | null;
   create_time?: string;
   update_time?: string;
-};
-
-export type EvaluationSetConfig = {
-  max_file_size_mb: number;
 };
 
 export type EvaluationSetCase = {
@@ -47,21 +45,6 @@ export type AgentEvaluationRun = {
   pass_count?: number | null;
   fail_count?: number | null;
   error_message?: string | null;
-  create_time?: string;
-};
-
-export type EvaluationHistoryItem = {
-  agent_evaluation_id: number;
-  agent_version_no: number;
-  evaluation_set_name?: string;
-  judge_model_name?: string;
-  status: AgentEvaluationRun["status"];
-  score_overall?: number | null;
-  case_count?: number | null;
-  pass_count?: number | null;
-  fail_count?: number | null;
-  progress_total?: number;
-  progress_done?: number;
   create_time?: string;
 };
 

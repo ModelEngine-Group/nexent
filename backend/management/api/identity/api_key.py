@@ -10,8 +10,6 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
-from contracts.errors.exceptions import ForbiddenError, NotFoundException, UnauthorizedError, ValidationError
-from contracts.identity import ApiKeyTargetRequest
 from management.services.permission.api_keys import (
     list_tenant_api_keys,
     refresh_user_api_key,

@@ -45,16 +45,6 @@ from fastapi.responses import (
 from management.services.permission.identity.session import generate_session_jwt, get_user_language
 from management.services.permission.identity.northbound import get_northbound_context as _get_northbound_context
 from pydantic import ValidationError as PydanticValidationError
-from contracts.a2a import JSONRPCRequest
-from contracts.agent import reject_legacy_agent_fields
-from contracts.authentication import NorthboundContext
-from contracts.constants.constants import ASSET_OWNER_TENANT_ID, NORTHBOUND_SERVICE_NAME, RATE_LIMIT_EXCEEDED_DETAIL
-from contracts.constants.environment import MINIO_ENDPOINT
-from contracts.conversation import GenerateTitleRequest
-from contracts.errors.exceptions import AppException, ConversationNotFoundError, ForbiddenError, LimitExceededError, NotFoundException, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
-from contracts.identity import ApiKeyTargetRequest, ApiUserBatchCreateRequest
-from contracts.knowledge import HybridSearchRequest, ProcessParams, VectorDatabaseType
-from contracts.tool import ToolParamsRequest
 from management.db.identity.user_tenant import get_user_role_by_tenant
 from management.db.knowledge_base.repository import get_index_name_by_knowledge_name
 from management.services.agent.a2a.service import (
@@ -85,7 +75,6 @@ from management.services.permission.api_keys import (
     revoke_user_api_keys,
 )
 from management.api.file.http import build_content_disposition_header, build_storage_proxy_url
-from pydantic import ValidationError as PydanticValidationError
 from management.services.northbound import (
     generate_conversation_title,
     get_agent_info_by_name_for_northbound,
@@ -681,7 +670,7 @@ async def download_knowledge_base_file(
             status_code=exc.http_status,
             detail="Failed to fetch the original file from AIDP",
         ) from exc
-    except Exception:
+    except Exception as exc:
         logger.exception(
             "Northbound AIDP file download failed: kds_id=%s file_uuid=%s "
             "user_id=%s",
@@ -894,7 +883,7 @@ async def get_list_indices(
         ctx = await _require_asset_owner_context(request)
         vdb_core = get_vector_db_core(db_type=VectorDatabaseType.ELASTICSEARCH)
         return ElasticSearchService.list_indices(pattern, True, ctx.tenant_id, ctx.user_id, vdb_core)
-    except LimitExceededError as e:
+    except LimitExceededError:
         logger.exception("Rate limit exceeded while listing knowledge bases")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
     except UnauthorizedError as e:
@@ -958,7 +947,7 @@ async def create_new_index(
     except AppException:
         # Preserve the standard error code/details for knowledge resource limits.
         raise
-    except LimitExceededError as e:
+    except LimitExceededError:
         logger.exception("Rate limit exceeded while creating index")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
     except UnauthorizedError as e:
@@ -989,7 +978,7 @@ async def delete_index(
     except AppException:
         # Preserve the EDS code/details for northbound clients.
         raise
-    except LimitExceededError as e:
+    except LimitExceededError:
         logger.exception("Rate limit exceeded while deleting index")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
     except UnauthorizedError as e:
@@ -1024,7 +1013,7 @@ async def get_index_files(
             "status": "success",
             "files": result.get("files", []),
         }
-    except LimitExceededError as e:
+    except LimitExceededError:
         logger.exception("Rate limit exceeded while listing files")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
     except UnauthorizedError as e:
@@ -1076,7 +1065,7 @@ async def get_index_chunks(
         )
     except ValueError as e:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))
-    except LimitExceededError as e:
+    except LimitExceededError:
         logger.exception("Rate limit exceeded while getting chunks")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
     except UnauthorizedError as e:
@@ -1129,7 +1118,7 @@ async def hybrid_search(
         )
     except ValueError as exc:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
-    except LimitExceededError as e:
+    except LimitExceededError:
         logger.exception("Rate limit exceeded while running hybrid search")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
     except UnauthorizedError as e:
@@ -1189,7 +1178,7 @@ async def delete_documents(
         raise HTTPException(
             status_code=HTTPStatus.BAD_REQUEST, detail="Invalid document deletion request"
         ) from exc
-    except LimitExceededError as e:
+    except LimitExceededError:
         logger.exception("Rate limit exceeded while deleting documents")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
     except UnauthorizedError as e:
@@ -1270,7 +1259,7 @@ async def upload_files(
             status_code=HTTPStatus.BAD_REQUEST,
             detail="No valid files uploaded",
         )
-    except LimitExceededError as e:
+    except LimitExceededError:
         logger.exception("Rate limit exceeded while uploading files")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
     except UnauthorizedError as e:
@@ -1477,7 +1466,7 @@ async def jsonrpc_handler(
                 }
             )
 
-    except EndpointNotFoundError as e:
+    except EndpointNotFoundError:
         return JSONResponse(
             {
                 "jsonrpc": "2.0",
@@ -1485,7 +1474,7 @@ async def jsonrpc_handler(
                 "id": payload.id,
             }
         )
-    except TaskNotFoundError as e:
+    except TaskNotFoundError:
         return JSONResponse(
             {
                 "jsonrpc": "2.0",
@@ -1493,7 +1482,7 @@ async def jsonrpc_handler(
                 "id": payload.id,
             }
         )
-    except UnsupportedOperationError as e:
+    except UnsupportedOperationError:
         return JSONResponse(
             {
                 "jsonrpc": "2.0",

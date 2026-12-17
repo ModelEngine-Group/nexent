@@ -19,8 +19,6 @@ import type {
 import { FILTER_ALL, McpTransportType } from "@/const/mcpTools";
 import { MCP_SEARCH_DEBOUNCE_MS, MCP_TOOLS_QUERY_KEYS } from "@/const/mcpTools";
 
-export type CommunityTransportFilter = McpTransportFilter;
-
 interface CommunityFilters {
   search: string;
   transport: McpTransportFilter;

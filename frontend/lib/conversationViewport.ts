@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 export const DEFAULT_CONVERSATION_PAGE_SIZE = 20;
 
 export interface ConversationListMetadata {
@@ -129,5 +131,3 @@ export class ConversationViewportCoordinator {
   }
 }
 
-export const newChatConversationViewport =
-  new ConversationViewportCoordinator();

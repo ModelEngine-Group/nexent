@@ -274,25 +274,6 @@ export async function listGroups(
 }
 
 /**
- * Get group details by group ID
- */
-export async function getGroup(groupId: number): Promise<Group> {
-  try {
-    const response = await fetchWithAuth(API_ENDPOINTS.groups.detail(groupId), {
-      method: "GET",
-    });
-
-    const result: GroupDetailResponse = await response.json();
-    return result.data;
-  } catch (error) {
-    if (error instanceof ApiError) {
-      throw error;
-    }
-    throw new ApiError(500, "Failed to fetch group details");
-  }
-}
-
-/**
  * Get group members
  */
 export async function getGroupMembers(groupId: number): Promise<User[]> {

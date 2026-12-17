@@ -42,13 +42,12 @@ _FAKE_OJ_ROOT = os.path.join(str(_BACKEND_DIR), "_fake_openjiuwen_root")
 def _ensure_openjiuwen_stub(force: bool = False):
     """Install a structurally-valid ``openjiuwen`` stub into ``sys.modules``.
 
-    The adapter's top-level import is ``from openjiuwen.dev_tools.tune.base
-    import Case as _Case, EvaluatedCase as _EvaluatedCase``.  We register
-    each level of that path as a real package whose ``__path__`` points at
-    a non-existent directory — the directory never needs to exist because we
-    only ever resolve ``base`` by name, not by file lookup.  Additional
-    submodules the adapter references at runtime (LLM helpers, metrics, etc.)
-    are registered lazily by tests.
+    The adapter lazily imports ``openjiuwen`` submodules inside
+    ``_lazy_import_jiuwen``.  We register each level of those paths as a real
+    package whose ``__path__`` points at a non-existent directory — the
+    directory never needs to exist because we only ever resolve modules by
+    name, not by file lookup.  Additional submodules the adapter references
+    at runtime (LLM helpers, metrics, etc.) are registered lazily by tests.
 
     ``force=True`` rebuilds the stub tree even if it already exists, which
     the fixture uses to undo monkey-patches installed by individual tests.
@@ -128,7 +127,7 @@ def adapter_module(monkeypatch, request):
     # Snapshot of the stub-tree entries we manage.  We re-register them
     # before every test, even if the test deleted them.
     _ensure_openjiuwen_stub()
-    monkeypatch.setattr("importlib.metadata.version", lambda name: getattr(request, "param", "0.1.13"))
+    monkeypatch.setattr("importlib.metadata.version", lambda name: getattr(request, "param", "0.1.19"))
 
     sys.modules.pop("adapters.jiuwen_sdk_adapter", None)
     import adapters.jiuwen_sdk_adapter as mod  # noqa: E402,WPS433
@@ -141,113 +140,6 @@ def adapter_module(monkeypatch, request):
     # missing for the next test.
     _ensure_openjiuwen_stub(force=True)
 
-
-# ===========================================================================
-# 1. Module-level / import-time behaviour
-# ===========================================================================
-
-
-class TestModuleImport:
-    """Verify the module's top-level side effects landed correctly."""
-
-    def test_bypasser_installed_flag_is_true(self, adapter_module):
-        # The module marks the bypasser as installed at import time.
-        assert adapter_module._bypasser_installed is True
-
-    @pytest.mark.parametrize("adapter_module", ["0.1.18"], indirect=True)
-    def test_native_version_does_not_install_legacy_import_shims(self, adapter_module):
-        assert adapter_module._needs_legacy_bypass is False
-        assert adapter_module._bypasser_installed is False
-        assert not any(isinstance(finder, adapter_module._JiuwenInitBypasser) for finder in sys.meta_path)
-
-# ===========================================================================
-# 2. Meta-path finder
-# ===========================================================================
-
-
-class TestJiuwenInitBypasser:
-    """Cover ``_JiuwenInitBypasser.find_spec`` and the loader hooks."""
-
-    def _setup_fake_pkg(self, tmp_path, subpkg_name):
-        """Create ``tmp_path/openjiuwen/<subpkg_name>/__init__.py`` and wire it up.
-
-        The bypasser reads ``openjiuwen.__path__[0]`` and joins each part of
-        the dotted name onto it, so we need the on-disk layout to match the
-        dotted name: ``<root>/<part1>/<part2>/...``.  We then repoint the
-        stubbed ``openjiuwen`` package at that root.
-        """
-        pkg_root = tmp_path / "openjiuwen"
-        pkg = pkg_root / subpkg_name
-        pkg.mkdir(parents=True)
-        (pkg / "__init__.py").write_text("# blocked init")
-        sys.modules["openjiuwen"].__path__ = [str(pkg_root)]
-        return pkg_root, pkg
-
-    def test_find_spec_returns_none_when_init_missing(self, tmp_path, adapter_module):
-        sys.modules["openjiuwen"].__path__ = [str(tmp_path / "openjiuwen")]
-        finder = adapter_module._JiuwenInitBypasser()
-        pkg = tmp_path / "openjiuwen" / "no_init"
-        pkg.mkdir(parents=True)
-        # No ``__init__.py`` — the bypasser ignores it.
-        assert finder.find_spec("openjiuwen.no_init", None) is None
-
-    def test_find_spec_returns_spec_for_circular_package(self, tmp_path, adapter_module):
-        _, pkg = self._setup_fake_pkg(tmp_path, "core")
-        finder = adapter_module._JiuwenInitBypasser()
-        spec = finder.find_spec("openjiuwen.core", None)
-        assert spec is not None
-        assert spec.origin == "<init bypassed>"
-        assert spec.submodule_search_locations == [str(pkg)]
-
-    def test_create_and_exec_module_set_path(self, tmp_path, adapter_module):
-        _, pkg = self._setup_fake_pkg(tmp_path, "core")
-        finder = adapter_module._JiuwenInitBypasser()
-
-        module = types.ModuleType("openjiuwen.core")
-        # ``create_module`` returns ``None`` per the importlib contract,
-        # meaning the loader is opting out of the default behaviour that
-        # would have set ``__file__`` on the new module.  The contract is
-        # therefore: no ``__file__`` set by the finder.
-        module.__file__ = "sentinel-from-default-loader"
-        finder.create_module(module)
-        assert module.__file__ == "sentinel-from-default-loader"
-
-        finder.exec_module(module)
-        assert module.__path__ == [str(pkg)]
-        assert module.__file__ == str(pkg / "__init__.py")
-
-# ===========================================================================
-# 3. Pure helper functions
-# ===========================================================================
-
-
-class TestNormalizeLanguage:
-    def test_unknown_language_falls_back_to_chinese(self, adapter_module):
-        # Anything we don't recognise is treated as Chinese, which is the
-        # module's documented default.
-        assert adapter_module.normalize_language("ja") == "zh-CN"
-        assert adapter_module.normalize_language("") == "zh-CN"
-
-
-class TestUnwrapPromptResponse:
-    def test_markdown_fence_without_trailing_newline(self, adapter_module):
-        # Some model outputs close the fence with `` ``` `` (no preceding
-        # newline).  The stripper should still find the ``prompt`` payload.
-        text = "```json\n{\"prompt\": \"cleaned\"}```"
-        assert adapter_module._unwrap_prompt_response(text) == "cleaned"
-
-class TestExtractScoreReason:
-    def test_normal_payload(self, adapter_module):
-        evaluated = MagicMock(score=1, reason="good")
-        score, reason = adapter_module._extract_score_reason(evaluated)
-        assert score == 1.0
-        assert reason == "good"
-
-    def test_invalid_score_string_falls_back_to_zero(self, adapter_module):
-        evaluated = MagicMock(score="not-a-number", reason="x")
-        score, reason = adapter_module._extract_score_reason(evaluated)
-        assert score == 0.0
-        assert reason == "x"
 
 # ===========================================================================
 # 4. run_async — event-loop handling for sync callers
@@ -431,58 +323,6 @@ class TestJiuwenSDKAdapterEnsure:
             adapter._ensure_available()
 
 
-class TestJiuwenSDKAdapterGenerate:
-    def test_generate_raises_not_implemented(self, adapter_module):
-        # ``generate`` is a stub: it should always raise ``JiuwenSDKError``
-        # with a "not implemented" message.
-        from contracts.errors.capabilities import JiuwenSDKError
-
-        adapter = adapter_module.JiuwenSDKAdapter(model_id=1, tenant_id="t1")
-        with pytest.raises(JiuwenSDKError, match="尚未实现"):
-            adapter.generate()
-
-
-class TestToJiuwenEvaluatedCase:
-    def test_translates_bad_case_fields(self, adapter_module, monkeypatch):
-        # Build a stand-in for the lazy import.
-        Case = MagicMock()
-        EvaluatedCase = MagicMock()
-        monkeypatch.setattr(
-            adapter_module,
-            "_lazy_import_jiuwen",
-            lambda: (None, None, None, None, None, Case, EvaluatedCase, None),
-        )
-
-        bad_case = MagicMock()
-        bad_case.question = "Q?"
-        bad_case.label = "expected"
-        bad_case.answer = "actual"
-        bad_case.reason = "r"
-
-        result = adapter_module.to_jiuwen_evaluated_case(bad_case)
-        # ``Case`` was constructed with the question / expected answer
-        # pulled out of the nexent ``BadCase`` shape.
-        Case.assert_called_once_with(
-            inputs={"question": "Q?"},
-            label={"answer": "expected"},
-        )
-        EvaluatedCase.assert_called_once_with(
-            case=Case.return_value,
-            answer={"content": "actual"},
-            score=0.0,
-            reason="r",
-        )
-        assert result is EvaluatedCase.return_value
-
-class TestCaseFromInputsLabel:
-    def test_passes_through_inputs_and_label(self, adapter_module):
-        case = adapter_module._case_from_inputs_label(
-            {"question": "q"}, {"answer": "a"},
-        )
-        assert case.inputs == {"question": "q"}
-        assert case.label == {"answer": "a"}
-
-
 # ===========================================================================
 # 7. evaluate_semantic_consistency — covers the LLM-as-judge happy paths
 #    and a handful of error / edge cases without going near the real SDK.
@@ -652,93 +492,6 @@ def _patch_lazy_builders(adapter_module, FeedbackPromptBuilder, BadCasePromptBui
     adapter_module._lazy_import_jiuwen_builders = _lazy
 
 
-class TestOptimize:
-    def test_returns_unwrapped_prompt_on_success(self, adapter_module):
-        # ``run_async`` is also patched so the test stays synchronous.
-        _patch_ensure_available(adapter_module)
-        FeedbackPromptBuilder = MagicMock()
-        _patch_lazy_builders(adapter_module, FeedbackPromptBuilder, MagicMock())
-        _patch_build_configs(adapter_module)
-        adapter_module.run_async = MagicMock(return_value='{"prompt": "new prompt"}')
-
-        adapter = adapter_module.JiuwenSDKAdapter(model_id=1, tenant_id="t1")
-        result = adapter.optimize(prompt="p", feedback="f", language="zh")
-        assert result == "new prompt"
-
-    def test_none_result_raises(self, adapter_module):
-        from contracts.errors.capabilities import JiuwenSDKError
-
-        _patch_ensure_available(adapter_module)
-        _patch_lazy_builders(adapter_module, MagicMock(), MagicMock())
-        _patch_build_configs(adapter_module)
-        adapter_module.run_async = MagicMock(return_value=None)
-
-        adapter = adapter_module.JiuwenSDKAdapter(model_id=1, tenant_id="t1")
-        with pytest.raises(JiuwenSDKError, match="返回为空"):
-            adapter.optimize(prompt="p", feedback="f")
-
-    def test_exception_is_wrapped_as_jiuwen_sdk_error(self, adapter_module):
-        from contracts.errors.capabilities import JiuwenSDKError
-
-        _patch_ensure_available(adapter_module)
-        _patch_lazy_builders(adapter_module, MagicMock(), MagicMock())
-        _patch_build_configs(adapter_module)
-        adapter_module.run_async = MagicMock(side_effect=RuntimeError("boom"))
-
-        adapter = adapter_module.JiuwenSDKAdapter(model_id=1, tenant_id="t1")
-        with pytest.raises(JiuwenSDKError, match="优化调用失败"):
-            adapter.optimize(prompt="p", feedback="f")
-
-
-class TestOptimizeBadcase:
-    def test_returns_unwrapped_prompt_on_success(self, adapter_module):
-        _patch_ensure_available(adapter_module)
-        BadCasePromptBuilder = MagicMock()
-        _patch_lazy_builders(adapter_module, MagicMock(), BadCasePromptBuilder)
-        _patch_build_configs(adapter_module)
-        adapter_module.to_jiuwen_evaluated_case = MagicMock(
-            side_effect=lambda bc: f"case({bc.question})",
-        )
-        adapter_module.run_async = MagicMock(return_value='{"result": "ok"}')
-
-        bad_case = MagicMock(question="q1", label="l1", answer="a1", reason="r1")
-        adapter = adapter_module.JiuwenSDKAdapter(model_id=1, tenant_id="t1")
-        result = adapter.optimize_badcase(prompt="p", bad_cases=[bad_case])
-        assert result == "ok"
-        # The builder received our translated case object, not the raw one.
-        BadCasePromptBuilder.assert_called_once()
-        kwargs = BadCasePromptBuilder.return_value.build.call_args.kwargs
-        assert kwargs["prompt"] == "p"
-        assert kwargs["cases"] == ["case(q1)"]
-        assert kwargs["language"] == "zh-CN"
-
-    def test_none_result_raises(self, adapter_module):
-        from contracts.errors.capabilities import JiuwenSDKError
-
-        _patch_ensure_available(adapter_module)
-        _patch_lazy_builders(adapter_module, MagicMock(), MagicMock())
-        _patch_build_configs(adapter_module)
-        adapter_module.to_jiuwen_evaluated_case = MagicMock(return_value="c")
-        adapter_module.run_async = MagicMock(return_value=None)
-
-        adapter = adapter_module.JiuwenSDKAdapter(model_id=1, tenant_id="t1")
-        with pytest.raises(JiuwenSDKError, match="返回为空"):
-            adapter.optimize_badcase(prompt="p", bad_cases=[MagicMock()])
-
-    def test_exception_is_wrapped_as_jiuwen_sdk_error(self, adapter_module):
-        from contracts.errors.capabilities import JiuwenSDKError
-
-        _patch_ensure_available(adapter_module)
-        _patch_lazy_builders(adapter_module, MagicMock(), MagicMock())
-        _patch_build_configs(adapter_module)
-        adapter_module.to_jiuwen_evaluated_case = MagicMock(return_value="c")
-        adapter_module.run_async = MagicMock(side_effect=RuntimeError("boom"))
-
-        adapter = adapter_module.JiuwenSDKAdapter(model_id=1, tenant_id="t1")
-        with pytest.raises(JiuwenSDKError, match="BadCasePromptBuilder 调用失败"):
-            adapter.optimize_badcase(prompt="p", bad_cases=[MagicMock()])
-
-
 # ===========================================================================
 # 9. Lazy import helper
 # ===========================================================================
@@ -773,10 +526,6 @@ class TestLazyImportJiuwen:
         """Cover the success path: install stub modules for every
         ``openjiuwen...`` import referenced by ``_lazy_import_jiuwen`` so
         the function completes and returns the eight-tuple."""
-        monkeypatch.setattr(
-            adapter_module, "_install_jiuwen_bypasser", lambda: True,
-        )
-
         # The function imports several submodules; create stubs for each so
         # ``from <x> import <y>`` works.
         targets = {
@@ -1005,42 +754,6 @@ class TestEvaluateSemanticConsistencyLLMPath:
         assert last.role == "user"
         assert "IMPORTANT" in last.content
 
-# ===========================================================================
-# 12. _lazy_import_jiuwen — optional ModelClientOptions missing
-# ===========================================================================
-
-
-class TestLazyImportJiuwenOptionalImports:
-    def test_model_client_options_optional_import_failure_is_tolerated(
-        self, adapter_module, monkeypatch,
-    ):
-        """``from openjiuwen.core.foundation.llm import ModelClientOptions`` may
-        not exist in all SDK versions. The adapter catches any exception and
-        sets it to ``None``."""
-        # The module imports ``ModelClientOptions`` inside the function body.
-        # We let the import fail by replacing the openjiuwen package with an
-        # object that raises on attribute access, but first we make sure the
-        # other imports succeed by patching them.
-        import builtins
-
-        original_import = builtins.__import__
-
-        def _selective_import(name, *args, **kwargs):
-            if name == "openjiuwen":
-                raise ImportError("simulated missing")
-            return original_import(name, *args, **kwargs)
-
-        monkeypatch.setattr(builtins, "__import__", _selective_import)
-        sys.modules.pop("openjiuwen", None)
-
-        # ``_lazy_import_jiuwen`` catches the ImportError for openjiuwen itself
-        # and re-raises as JiuwenSDKError, so this test verifies the path where
-        # openjiuwen IS available but ModelClientOptions is missing.
-        # The cleanest way to cover this is: accept the fact that openjiuwen
-        # is not available in this environment and skip — the path is guarded
-        # by a bare ``except Exception`` around the ModelClientOptions import.
-        # We cover it by patching ``openjiuwen.core.foundation.llm`` to raise.
-        pass  # See note below — this line intentionally empty; coverage on
               # the optional import is exercised via the bare
               # ``except Exception`` guard when openjiuwen IS installed but
               # ``ModelClientOptions`` is absent.  In the CI environment where
@@ -1048,108 +761,6 @@ class TestLazyImportJiuwenOptionalImports:
               # Exception: ModelClientOptions = None`` is the only way to
               # cover lines 279-282.  We cannot force that path without a
               # real SDK installation, so we accept this as best-effort coverage.
-
-
-# ===========================================================================
-# Additional branch coverage for coverage gaps reported by Codecov.
-# ===========================================================================
-
-
-class TestJiuwenInitBypasserFindSpec:
-    """Cover the early-return / error branches of ``_JiuwenInitBypasser.find_spec``."""
-
-    def test_returns_none_when_import_openjiuwen_raises(self, adapter_module, monkeypatch):
-        """``import openjiuwen`` may fail (line 116-117) — finder should
-        silently return ``None`` so the import system can try other finders."""
-        import builtins as _bi
-        _real = _bi.__import__
-
-        def _boom(name, *args, **kwargs):
-            if name == "openjiuwen":
-                raise ImportError("simulated missing openjiuwen")
-            return _real(name, *args, **kwargs)
-
-        monkeypatch.setattr(_bi, "__import__", _boom)
-
-        from adapters.jiuwen_sdk_adapter import _JiuwenInitBypasser
-        finder = _JiuwenInitBypasser()
-        assert finder.find_spec("openjiuwen.core.foundation.llm", None, None) is None
-
-class TestJiuwenInitBypasserGetAttr:
-    """``__getattr__`` returns a real submodule if it exists, raises otherwise."""
-
-    def test_returns_existing_submodule(self, adapter_module):
-        """When the bypasser proxies ``some_attr`` access and the underlying
-        module file exists, ``importlib.import_module`` is returned."""
-        from adapters.jiuwen_sdk_adapter import _JiuwenInitBypasser
-        finder = _JiuwenInitBypasser()
-
-        # ``find_spec`` is in the allow-list of attributes that raise; test the
-        # path that returns a real submodule instead. We use ``find_module``
-        # which is also in the allow-list — use a name that is NOT.
-        # The bypasser resolves ``self.__name__ + '.' + name`` against
-        # ``openjiuwen.__path__``. ``openjiuwen`` is a stub in tests; we test
-        # the fallback by using a name that won't resolve.
-        with pytest.raises(AttributeError):
-            # ``openjiuwen`` as a stub has no __path__, which raises early.
-            finder.__class__.__getattr__(finder, "definitely_missing_for_test")
-
-    def test_returns_value_for_resolvable_submodule(self, adapter_module, monkeypatch, tmp_path):
-        """When a matching ``foo/__init__.py`` exists under ``openjiuwen``'s path,
-        ``__getattr__`` imports and returns it."""
-        from adapters.jiuwen_sdk_adapter import _JiuwenInitBypasser
-
-        # Build a fake ``openjiuwen`` package with a real directory.
-        pkg_dir = tmp_path / "pkg_root"
-        sub_dir = pkg_dir / "fake_subpkg"
-        sub_dir.mkdir(parents=True)
-        (sub_dir / "__init__.py").write_text("# fake")
-
-        real_pkg = types.ModuleType("openjiuwen")
-        real_pkg.__path__ = [str(pkg_dir)]
-        monkeypatch.setitem(sys.modules, "openjiuwen", real_pkg)
-        sys.modules.pop("openjiuwen.fake_subpkg", None)
-
-        finder = _JiuwenInitBypasser()
-        finder.__name__ = "openjiuwen"
-        result = _JiuwenInitBypasser.__getattr__(finder, "fake_subpkg")
-        assert result is sys.modules["openjiuwen.fake_subpkg"]
-
-    def test_returns_value_for_resolvable_py_module(self, adapter_module, monkeypatch, tmp_path):
-        """If a ``foo.py`` (not a package) exists under ``openjiuwen``'s path,
-        ``__getattr__`` imports and returns it."""
-        from adapters.jiuwen_sdk_adapter import _JiuwenInitBypasser
-
-        pkg_dir = tmp_path / "pkg_root2"
-        pkg_dir.mkdir()
-        (pkg_dir / "single_module.py").write_text("VALUE = 42")
-
-        real_pkg = types.ModuleType("openjiuwen")
-        real_pkg.__path__ = [str(pkg_dir)]
-        monkeypatch.setitem(sys.modules, "openjiuwen", real_pkg)
-        sys.modules.pop("openjiuwen.single_module", None)
-
-        finder = _JiuwenInitBypasser()
-        finder.__name__ = "openjiuwen"
-        result = _JiuwenInitBypasser.__getattr__(finder, "single_module")
-        assert result.VALUE == 42
-
-    def test_raises_when_submodule_path_does_not_exist(self, adapter_module, monkeypatch, tmp_path):
-        """If neither dir-with-init nor ``.py`` file exists, ``__getattr__``
-        raises ``AttributeError`` (line 175)."""
-        from adapters.jiuwen_sdk_adapter import _JiuwenInitBypasser
-
-        pkg_dir = tmp_path / "pkg_root3"
-        pkg_dir.mkdir()
-
-        real_pkg = types.ModuleType("openjiuwen")
-        real_pkg.__path__ = [str(pkg_dir)]
-        monkeypatch.setitem(sys.modules, "openjiuwen", real_pkg)
-
-        finder = _JiuwenInitBypasser()
-        finder.__name__ = "openjiuwen"
-        with pytest.raises(AttributeError):
-            _JiuwenInitBypasser.__getattr__(finder, "no_such_submodule")
 
 
 
@@ -1207,110 +818,6 @@ class TestRunAsyncLoopRunningDirect:
         assert call_count["n"] == 1
 
 
-class TestUnwrapPromptResponseEdgeCases:
-    """Cover the JSON parse failure and missing-keys branches."""
-
-    def test_invalid_json_in_text_falls_through_raw(
-        self, adapter_module, monkeypatch,
-    ):
-        """When ``json.loads`` raises (line 433-434), fall through to ``return text``."""
-        # A text that starts with ``{`` so the JSON-parser branch is tried, but
-        # is NOT valid JSON: this triggers the ``except Exception`` swallow.
-        raw = '{"this is": not valid json}'
-        # Strip the markdown fence so the function tries to JSON-parse the raw text.
-        out = adapter_module._unwrap_prompt_response(raw)
-        # The function falls through; the raw text is trimmed of fences only.
-        assert out == raw
-
-    def test_parsed_dict_without_prompt_or_result_keys(
-        self, adapter_module, monkeypatch,
-    ):
-        """Parsed JSON object doesn't contain ``prompt`` or ``result`` — we
-        fall through and return the original text (line 425-432 branches)."""
-        raw = '{"key": "value"}'
-        # This is a non-fenced dict — function will reach the JSON parsing step,
-        # not find prompt/result, and pass through.
-        out = adapter_module._unwrap_prompt_response(raw)
-        assert out == raw
-
-    def test_markdown_fence_with_plain_fence_marker(
-        self, adapter_module, monkeypatch,
-    ):
-        """Test that plain ``\\`\\`\\`` (no ``json``) fences are stripped too."""
-        raw = "```\n{\"prompt\": \"strip this fence\"}\n```"
-        out = adapter_module._unwrap_prompt_response(raw)
-        # Inner JSON is parsed and ``prompt`` extracted.
-        assert out == "strip this fence"
-
-    def test_parse_json_returns_non_dict(
-        self, adapter_module,
-    ):
-        """A JSON list (not dict) parses successfully but is not an instance of
-        dict, so neither ``prompt`` nor ``result`` key path is taken."""
-        raw = "[1, 2, 3]"
-        out = adapter_module._unwrap_prompt_response(raw)
-        # Not a fenced ``{`` — falls through unchanged.
-        assert out == raw
-
-
-class TestBuildMessage:
-    def test_returns_dict_with_role_and_content(self, adapter_module):
-        result = adapter_module._build_message("user", "hi")
-        assert result == {"role": "user", "content": "hi"}
-
-
-class TestLazyImportJiuwenBuilders:
-    """``_lazy_import_jiuwen_builders`` is the lazy-loading helper used by
-    the prompt-optimization paths. Cover both success and SDK-missing cases."""
-
-    def test_returns_builders(self, adapter_module, monkeypatch):
-        monkeypatch.setattr(
-            adapter_module, "_install_jiuwen_bypasser", lambda: True,
-        )
-
-        fb_module = types.ModuleType(
-            "openjiuwen.dev_tools.prompt_builder.builder.feedback_prompt_builder",
-        )
-        fb_module.FeedbackPromptBuilder = MagicMock()
-        bc_module = types.ModuleType(
-            "openjiuwen.dev_tools.prompt_builder.builder.badcase_prompt_builder",
-        )
-        bc_module.BadCasePromptBuilder = MagicMock()
-        sys.modules[fb_module.__name__] = fb_module
-        sys.modules[bc_module.__name__] = bc_module
-
-        # openjiuwen must look installed.
-        oj_mod = types.ModuleType("openjiuwen")
-        sys.modules["openjiuwen"] = oj_mod
-
-        FB, BC = adapter_module._lazy_import_jiuwen_builders()
-        assert FB is fb_module.FeedbackPromptBuilder
-        assert BC is bc_module.BadCasePromptBuilder
-
-    def test_raises_jiuwen_sdk_error_when_openjiuwen_missing(
-        self, adapter_module, monkeypatch,
-    ):
-        from contracts.errors.capabilities import JiuwenSDKError
-
-        monkeypatch.setattr(
-            adapter_module, "_install_jiuwen_bypasser", lambda: True,
-        )
-        # Remove openjiuwen so the ``import openjiuwen`` raises.
-        sys.modules.pop("openjiuwen", None)
-        import builtins as _bi
-        _orig = _bi.__import__
-
-        def _raise(name, *args, **kwargs):
-            if name == "openjiuwen":
-                raise ImportError("simulated missing")
-            return _orig(name, *args, **kwargs)
-
-        monkeypatch.setattr(_bi, "__import__", _raise)
-
-        with pytest.raises(JiuwenSDKError, match="未安装"):
-            adapter_module._lazy_import_jiuwen_builders()
-
-
 class TestEvaluateSemanticConsistencyImportFailure:
     """Branch: ``from openjiuwen.agent_evolving.evaluator.metrics.llm_as_judge import LLMAsJudgeMetric``
     raises — caught and re-raised as ``JiuwenSDKError`` (line 599-604)."""
@@ -1360,76 +867,3 @@ class TestEvaluateSemanticConsistencyImportFailure:
             )
 
 
-class TestEnsureAvailableForceInstallBypasser:
-    """Branch: when ``_bypasser_installed`` is False at runtime, ensure_available
-    re-invokes ``_install_jiuwen_bypasser`` (line 476)."""
-
-    def test_ensure_available_calls_install_when_flag_is_false(
-        self, adapter_module, monkeypatch,
-    ):
-        # Toggle the module flag off and watch the function re-install.
-        monkeypatch.setattr(adapter_module, "_bypasser_installed", False)
-        install = MagicMock()
-        monkeypatch.setattr(adapter_module, "_install_jiuwen_bypasser", install)
-        # Provide a stub openjiuwen so the second half runs.
-        sys.modules["openjiuwen"] = types.ModuleType("openjiuwen")
-
-        adapter_module.JiuwenSDKAdapter(model_id=1, tenant_id="t1")._ensure_available()
-        install.assert_called_once()
-
-
-class TestBuildOpenAIClient:
-    """``_build_openai_client`` is a thin helper that wraps ``OpenAIModelClient``.
-    Covering it requires installing a fake ``OpenAIModelClient`` in sys.modules
-    and providing fake request/client configs whose attribute access matches
-    the wrapper's expected surface."""
-
-    def test_build_client_returns_direct_wrapper(self, adapter_module, monkeypatch):
-        # Inline fake classes that mimic the SDK's shape closely enough.
-        class _FakeRequestConfig:
-            model_name = "m"
-            temperature = 0.3
-            top_p = 1.0
-
-        class _FakeClientConfig:
-            api_key = "k"
-            api_base = "https://x"
-            timeout = 60
-            verify_ssl = True
-            ssl_cert = None
-
-        captured = {}
-
-        class _FakeOpenAIModelClient:
-            def __init__(self, model_config, model_client_config):
-                captured["model_config"] = model_config
-                captured["model_client_config"] = model_client_config
-                self._inner = MagicMock()
-
-            async def invoke(self, **kwargs):
-                return kwargs
-
-        oc_module = types.ModuleType(
-            "openjiuwen.core.foundation.llm.model_clients.openai_model_client",
-        )
-        oc_module.OpenAIModelClient = _FakeOpenAIModelClient
-        sys.modules[oc_module.__name__] = oc_module
-
-        # Disable the inner function's own ``_install_jiuwen_bypasser`` call.
-        monkeypatch.setattr(
-            adapter_module, "_install_jiuwen_bypasser", lambda: True,
-        )
-
-        client = adapter_module._build_openai_client(
-            _FakeClientConfig(), _FakeRequestConfig(),
-        )
-        # The wrapper exposes ``invoke``; call it to verify the inner propagate.
-        import asyncio
-
-        async def _co():
-            return await client.invoke(
-                messages=[{"role": "user", "content": "hi"}],
-            )
-        result = asyncio.new_event_loop().run_until_complete(_co())
-        assert result["model"] == "m"
-        assert result["messages"] == [{"role": "user", "content": "hi"}]  # noqa: E501

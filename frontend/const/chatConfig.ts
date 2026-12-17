@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
  import { resourcesCustom } from "@/app/i18n";
 
 // Chat related configuration
@@ -185,8 +187,6 @@ export const chatConfig = {
 export type Opinion =
   | (typeof chatConfig.opinion)[keyof typeof chatConfig.opinion]
   | null;
-export type MessageType =
-  (typeof chatConfig.messageTypes)[keyof typeof chatConfig.messageTypes];
 export type ContentType =
   (typeof chatConfig.contentTypes)[keyof typeof chatConfig.contentTypes];
 

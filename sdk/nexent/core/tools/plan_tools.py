@@ -17,7 +17,7 @@ import json
 import logging
 import uuid
 from enum import Enum
-from typing import Callable, List, Optional
+from typing import Callable, List
 
 from pydantic import Field
 from smolagents.tools import Tool

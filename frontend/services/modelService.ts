@@ -251,10 +251,6 @@ const authedFetch = async (
   return response;
 };
 
-// True for a modelService error caused by an expired session (HTTP 401).
-export const isSessionExpiredError = (error: unknown): boolean =>
-  error instanceof ModelError && error.code === 401;
-
 type ExistingModelForDuplicateCheck = {
   displayName: string;
   type?: ModelType;

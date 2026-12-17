@@ -7,7 +7,6 @@ from typing import Optional
 from fastapi import APIRouter, Header, HTTPException, Path
 from fastapi.responses import JSONResponse
 from fastapi import Body
-from pydantic import BaseModel
 from http import HTTPStatus
 
 from management.services.knowledge_base.providers.datamate import (
@@ -16,7 +15,6 @@ from management.services.knowledge_base.providers.datamate import (
     check_datamate_connection,
 )
 from management.services.permission.identity.session import get_current_user_id
-from contracts.errors.exceptions import DataMateConnectionError, TokenExpiredError
 
 router = APIRouter(prefix="/datamate")
 logger = logging.getLogger("datamate_app")

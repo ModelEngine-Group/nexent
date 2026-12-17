@@ -1,10 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 // Agent Configuration Types
-import type { Dispatch, SetStateAction } from "react";
 import type { MyAgentRepositoryInfoItem } from "@/types/agentRepository";
-
-import { ChatMessageType } from "./chat";
 
 export type AgentConfigUpdate = Partial<
   Pick<
@@ -456,110 +453,6 @@ export interface TreeNodeDatum {
 
 // ========== Component Props Interfaces ==========
 
-// Main component props interface for AgentSetupOrchestrator
-export interface AgentSetupOrchestratorProps {
-  businessLogic: string;
-  setBusinessLogic: (value: string) => void;
-  businessLogicError?: boolean;
-  selectedTools: Tool[];
-  setSelectedTools: Dispatch<SetStateAction<Tool[]>>;
-  isCreatingNewAgent: boolean;
-  setIsCreatingNewAgent: (value: boolean) => void;
-  mainAgentModel: string | null;
-  setMainAgentModel: (value: string | null) => void;
-  mainAgentModelId: number | null;
-  setMainAgentModelId: (value: number | null) => void;
-  mainAgentMaxStep: number;
-  setMainAgentMaxStep: (value: number) => void;
-  businessLogicModel: string | null;
-  setBusinessLogicModel: (value: string | null) => void;
-  businessLogicModelId: number | null;
-  setBusinessLogicModelId: (value: number | null) => void;
-  tools: Tool[];
-  subAgentList?: Agent[];
-  loadingAgents?: boolean;
-  mainAgentId: string | null;
-  setMainAgentId: (value: string | null) => void;
-  setSubAgentList: (agents: Agent[]) => void;
-  enabledAgentIds: number[];
-  setEnabledAgentIds: (ids: number[]) => void;
-  onEditingStateChange?: (isEditing: boolean, agent: any) => void;
-  onToolsRefresh: (showSuccessMessage?: boolean) => void | Promise<any>;
-  agentName?: string;
-  setAgentName?: (value: string) => void;
-  agentDescription?: string;
-  setAgentDescription?: (value: string) => void;
-  agentDisplayName?: string;
-  setAgentDisplayName?: (value: string) => void;
-  agentAuthor?: string;
-  setAgentAuthor?: (value: string) => void;
-  onDebug?: () => void;
-  getCurrentAgentId?: () => number | undefined;
-  onExportAgent?: () => void;
-  onDeleteAgent?: () => void;
-  editingAgent?: any;
-  onExitCreation?: () => void;
-  isEmbeddingConfigured?: boolean;
-  /** notify parent about unsaved state changes */
-  onUnsavedChange?: (dirty: boolean) => void;
-  /** register a save-all handler for parent to invoke */
-  registerSaveHandler?: (handler: () => Promise<void>) => void;
-  /** register a reload handler for parent to invoke */
-  registerReloadHandler?: (handler: () => Promise<void>) => void;
-}
-
-// SubAgentPool component props interface
-export interface SubAgentPoolProps {
-  onEditAgent: (agent: Agent) => void;
-  onCreateNewAgent: () => void;
-  onImportAgent: () => void;
-  onExitEditMode?: () => void;
-  subAgentList?: Agent[];
-  loadingAgents?: boolean;
-  isImporting?: boolean;
-  editingAgent?: Agent | null;
-  isCreatingNewAgent?: boolean;
-  onCopyAgent?: (agent: Agent) => void;
-  onExportAgent?: (agent: Agent) => void;
-  onDeleteAgent?: (agent: Agent) => void;
-}
-
-// ToolPool component props interface
-export interface ToolPoolProps {
-  selectedTools: Tool[];
-  onSelectTool: (tool: Tool, isSelected: boolean) => void;
-  onToolConfigSave?: (tool: Tool) => void;
-  tools?: Tool[];
-  loadingTools?: boolean;
-  mainAgentId?: string | null;
-  localIsGenerating?: boolean;
-  onToolsRefresh?: (showSuccessMessage?: boolean) => void | Promise<any>;
-  isEditingMode?: boolean;
-  isEmbeddingConfigured?: boolean;
-  agentUnavailableReasons?: string[];
-  toolConfigDrafts?: Record<string, ToolParam[]>;
-}
-
-// Simple prompt editor props interface
-export interface SimplePromptEditorProps {
-  value: string;
-  onChange: (value: string) => void;
-  height?: string | number;
-  bordered?: boolean;
-}
-
-// CollaborativeAgentDisplay component props interface
-export interface CollaborativeAgentDisplayProps {
-  availableAgents: Agent[];
-  selectedAgentIds: number[];
-  parentAgentId?: number;
-  onAgentIdsChange: (newAgentIds: number[]) => void;
-  isEditingMode: boolean;
-  isGeneratingAgent: boolean;
-  className?: string;
-  style?: React.CSSProperties;
-}
-
 // ToolConfigModal component props interface
 
 // ExpandEditModal component props interface
@@ -570,19 +463,6 @@ export interface ExpandEditModalProps {
   index: number;
   onClose: () => void;
   onSave: (content: string) => void;
-}
-
-// AgentDebugging component props interface
-export interface AgentDebuggingProps {
-  onAskQuestion: (question: string) => void;
-  onStop: () => void;
-  isStreaming: boolean;
-  messages: ChatMessageType[];
-}
-
-// DebugConfig component props interface
-export interface DebugConfigProps {
-  agentId?: number; // Make agentId an optional prop
 }
 
 // McpConfigModal component props interface
@@ -645,16 +525,6 @@ export interface LayoutConfig {
 }
 
 // ========== Event Interfaces ==========
-
-// Custom event types for agent configuration
-export interface AgentConfigCustomEvent extends CustomEvent {
-  detail: AgentConfigDataResponse;
-}
-
-// Agent refresh event
-export interface AgentRefreshEvent extends CustomEvent {
-  detail: any;
-}
 
 // ========== MCP Interfaces ==========
 

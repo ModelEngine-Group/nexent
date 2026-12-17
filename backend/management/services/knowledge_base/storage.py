@@ -7,7 +7,6 @@ helpers unless :func:`resolve_storage_context` returns a valid tenant-owned KB.
 """
 
 import logging
-from dataclasses import dataclass
 from typing import Any, Dict, Iterable, Optional
 from urllib.parse import urlparse
 

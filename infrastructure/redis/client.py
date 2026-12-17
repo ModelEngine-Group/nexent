@@ -57,7 +57,3 @@ def get_redis_client() -> Optional[redis.Redis]:
     return _redis_client
 
 
-def is_redis_available() -> bool:
-    """Check whether Redis is available (configured and reachable)."""
-    _ensure_initialized()
-    return _redis_client is not None

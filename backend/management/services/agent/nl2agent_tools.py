@@ -259,13 +259,6 @@ def _tool_actor() -> tuple[str, str]:
     return principal.user_id, principal.tenant_id
 
 
-def _policy_clarification_required() -> bool:
-    scope = _tool_scope.get()
-    if scope is not None:
-        return scope.policy_clarification
-    return get_http_request().headers.get(NL2AGENT_POLICY_CLARIFICATION_HEADER) == "true"
-
-
 def _resolve_agent_context_id(agent_id: int | None) -> int:
     """Resolve and validate the request-scoped Agent ID forwarded by NL2Agent."""
 

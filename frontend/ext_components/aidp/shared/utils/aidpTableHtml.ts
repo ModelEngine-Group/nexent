@@ -147,6 +147,3 @@ export const sanitizeAidpTableHtml = (raw: string): AidpTableHtml | null => {
   return { caption, table: clean };
 };
 
-/** Quick validity probe used by the editor's preview toggle. */
-export const isAidpTableHtmlValid = (raw: string): boolean =>
-  sanitizeAidpTableHtml(raw) !== null;

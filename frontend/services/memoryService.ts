@@ -622,21 +622,6 @@ export interface DreamingSchedule {
   summarization_max_attempts?: number | null;
 }
 
-export async function fetchDreamingAgents() {
-  const response = await fetchAllAgents();
-  const agents = (response as any)?.success ? (response as any).data : [];
-  return (agents || []).map((agent: any) => ({
-    value: String(agent.agent_id),
-    label: agent.display_name || agent.name || String(agent.agent_id),
-  }));
-}
-
-export async function fetchDreamingParameters(): Promise<DreamingParameters> {
-  return requestJson(API_ENDPOINTS.memory.dreaming.parameters, {
-    headers: getAuthHeaders(),
-  });
-}
-
 export async function fetchDreamingSchedule(
   targetUserId?: string
 ): Promise<DreamingSchedule> {

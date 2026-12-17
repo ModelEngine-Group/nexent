@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import logging
-from typing import Optional, Any
+from typing import Optional
 
 from contracts.constants.constants import AVATAR_URI, CUSTOM_ICON_URL, DATAMATE_URL, DEFAULT_GROUP_ID, ICON_TYPE, ICON_KEY, TENANT_NAME
 from contracts.constants.constants import MODEL_CONFIG_MAPPING

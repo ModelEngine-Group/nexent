@@ -19,13 +19,11 @@ from management.services.conversation.creator_execution import start_creation_tu
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.errors.exceptions import AgentDraftEditError, RunModelControlsError, UnauthorizedError
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.rdb.conversation_state import conversation_belongs_to
 from management.services.agent.creator_run import _apply_card_action, create_nl2agent_stream, prepare_nl2agent_snapshot
 from management.services.agent.nl2agent import Nl2AgentDraftSaveError, Nl2AgentResourceError
 from services.nl2agent_state_service import ResourceScope, ResourceStateError
 from contracts.nl2agent_resources import ResourceInstallationRequest, ResourceInstallationAttemptRequest, ResourceLinkRequest
 from contracts.nl2agent_resources import KnowledgeRecommendationsRequest
-from management.services.conversation.creation_history import persist_creation_stream, prepare_creation_history
 from management.services.permission.identity.session import get_current_user_info
 from nexent.core.concurrency import run_blocking
 from permissions.depends import require

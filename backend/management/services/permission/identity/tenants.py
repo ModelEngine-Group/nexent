@@ -22,63 +22,24 @@ from management.db.mcp.remote import get_mcp_records_by_tenant, delete_mcp_recor
 from management.db.identity.invitation import query_invitations_by_tenant, remove_invitation
 from management.db.tool.repository import delete_tools_by_agent_id
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID
-from contracts.constants.environment import CONTAINER_SKILLS_PATH, IS_SPEED_MODE, ENABLE_AGENT_WORKBENCH
-from contracts.constants.constants import DEFAULT_GROUP_ID, SU_ROLES, TENANT_ADMIN_ROLES, TENANT_ID, TENANT_NAME
-from contracts.errors.exceptions import ForbiddenError, NotFoundException, TenantResourceLimitError, UserRegistrationException, ValidationError
-from management.services.skill.transfer import install_skills_from_zip_for_tenant
 from contracts.constants.environment import CONTAINER_SKILLS_PATH
+from contracts.constants.constants import DEFAULT_GROUP_ID, SU_ROLES, TENANT_ADMIN_ROLES, TENANT_NAME
+from contracts.errors.exceptions import ForbiddenError, NotFoundException, TenantResourceLimitError, ValidationError
+from management.services.skill.transfer import install_skills_from_zip_for_tenant
 from contracts.errors.exceptions import (
-    ForbiddenError,
-    NotFoundException,
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
-    TenantResourceLimitError,
-    UserRegistrationException,
-    ValidationError,
 )
 from contracts.roles import has_any_role
-from management.db.agent.repository import (
-    delete_agent_by_id,
-    delete_agent_relationship,
-    query_all_agent_info_by_tenant_id,
-)
 from management.db.configuration.tenant import (
-    create_tenant_with_default_group,
-    delete_config_by_tenant_config_id,
-    get_all_configs_by_tenant_id,
-    get_all_tenant_ids,
     get_existing_tenant_ids,
-    get_single_config_info,
-    insert_config,
     tenant_exists,
-    update_config_by_tenant_config_id,
 )
-from management.db.identity.group import query_groups_by_tenant, remove_group
-from management.db.identity.invitation import (
-    query_invitations_by_tenant,
-    remove_invitation,
-)
-from management.db.identity.user_tenant import (
-    get_users_by_tenant_id,
-    soft_delete_users_by_tenant_id,
-)
-from management.db.knowledge_base.repository import (
-    delete_knowledge_record,
-    get_knowledge_info_by_tenant_id,
-)
-from management.db.mcp.remote import (
-    delete_mcp_record_by_name_and_url,
-    get_mcp_records_by_tenant,
-)
-from management.db.model.repository import delete_model_record, get_model_records
-from management.db.skill import repository as skill_db
-from management.db.tool.repository import delete_tools_by_agent_id
 from management.services.permission.identity import users as user_service
 from management.services.skill.transfer import (
     OFFICIAL_TOOL_PACKAGES,
     install_skills_for_tenant as install_by_ids,
 )
-from management.services.skill.transfer import install_skills_from_zip_for_tenant
 
 logger = logging.getLogger(__name__)
 

@@ -10,7 +10,6 @@ from typing import Any, Dict, Mapping, Optional
 from contracts.constants.environment import CAPACITY_SUGGESTION_ENABLED, CAPACITY_VISIBILITY_ENABLED, NEXENT_LITELLM_JSON
 from contracts.model import CapabilityProfileLike, CapacitySuggestionConfidence, CapacitySuggestionFields, CapacitySuggestionMatchKind, CapacitySuggestionResult, ProfileKey
 from infrastructure.model_provider import pick_provider_from_base_url
-from management.db.model.repository import get_model_records
 from management.db.model.repository import get_capacity_model_records
 from management.services.model.names import add_repo_to_name
 

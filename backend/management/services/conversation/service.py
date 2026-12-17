@@ -21,7 +21,6 @@ from contracts.agent import AgentRequest
 from contracts.conversation import (
     MESSAGE_ANNOTATIONS_UNIT_TYPE,
     MessageRequest,
-    MessageUnit,
     encode_history_cursor,
     normalize_message_annotations,
     parse_message_annotation_unit,
@@ -38,7 +37,6 @@ from management.db.model.repository import get_model_by_model_id
 from contracts.agentos import ChatOptions
 from management.clients.model import invoke_chat_prompt
 from management.db.conversation.repository import append_conversation_user_message, resolve_conversation_retry_user
-from management.services.model.adapter import get_llm_adapter_from_config
 from management.services.configuration.tenant.settings import tenant_config_manager
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 from management.services.model.text import remove_think_blocks

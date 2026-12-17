@@ -1,7 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Backend adapter for the SDK's durable lease scheduler — dreaming jobs."""
 
-import asyncio
 import logging
 from typing import Any, Dict, Hashable
 

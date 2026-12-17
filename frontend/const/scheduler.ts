@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 /**
  * Scheduler frequency constants
  * Options should be fetched from backend API: /api/indices/summary_frequency_options
@@ -8,15 +10,4 @@ export interface FrequencyOption {
   label: string;
 }
 
-export interface FrequencyOptionsResponse {
-  options: FrequencyOption[];
-  valid_values: (string | null)[];
-}
-
 // API endpoint to fetch frequency options
-import { withBasePath } from "@/lib/basePath";
-
-export const SUMMARY_FREQUENCY_OPTIONS_API = withBasePath("/api/indices/summary_frequency_options");
-
-// Type for summary frequency
-export type SummaryFrequency = string | null;

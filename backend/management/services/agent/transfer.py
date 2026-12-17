@@ -688,7 +688,7 @@ async def export_agent_with_skills_impl(
       - A dict with {"_zip": True, "data": bytes, "filename": str} when the agent has skills
       - ExportAndImportDataFormat as a plain dict when the agent has no skills
     """
-    user_id, tenant_id = identity.user_id, identity.tenant_id
+    _user_id, tenant_id = identity.user_id, identity.tenant_id
     if is_system_agent(agent_id, tenant_id) is True:
         raise ForbiddenError("System Agent cannot be exported")
 

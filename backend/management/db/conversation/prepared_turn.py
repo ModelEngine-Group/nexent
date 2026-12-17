@@ -86,10 +86,6 @@ def _owned(session, conversation_id, user_id, tenant_id, *, lock=False):
     return owned_conversation(session, conversation_id, user_id, lock=lock)
 
 
-def _turn_scope(turn):
-    return prepared_turn_scope(turn.reference, turn.user_id, turn.tenant_id)
-
-
 def allocate_conversation_id() -> int:
     """Reserve a sequence value without exposing a conversation before compilation."""
     sequence = ConversationRecord.__table__.c.conversation_id.default

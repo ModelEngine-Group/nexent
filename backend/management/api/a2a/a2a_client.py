@@ -9,12 +9,11 @@ from contracts.a2a import AddRelationRequest, ChatRequest, CreateNacosConfigRequ
 import asyncio
 import logging
 import uuid
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Annotated, Optional
 from http import HTTPStatus
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
 
 from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
 from contracts.errors.exceptions import AgentNotFoundError, AppException, ForbiddenError, RuntimeMetadataValidationError
@@ -25,7 +24,6 @@ from management.services.agent.a2a.catalog import (
     AgentCallError,
     AgentDiscoveryError,
 )
-from management.services.agent.a2a.service import a2a_server_service
 from management.db.a2a import repository as a2a_agent_db
 from management.services.agent.authorization import require_external_relation_edit
 from management.services.permission.identity.session import get_current_user_info
@@ -337,7 +335,6 @@ async def update_agent_protocol(
 # External Agent Relations (Sub-agent)
 # =============================================================================
 
-from pydantic import BaseModel
 
 
 @router.post("/relations")

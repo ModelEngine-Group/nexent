@@ -23,11 +23,6 @@ class NacosConnectionError(NacosClientError):
     pass
 
 
-class NacosServiceNotFoundError(NacosClientError):
-    """Raised when the requested service is not found in Nacos."""
-    pass
-
-
 class NacosClient:
     """Async client for Nacos service registry operations.
 
@@ -178,7 +173,6 @@ class NacosClient:
 
         Raises:
             NacosConnectionError: If connection to Nacos fails.
-            NacosServiceNotFoundError: If the service does not exist.
         """
         params = self._build_auth_params()
         service_name = service_name.strip()

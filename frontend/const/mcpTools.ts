@@ -32,18 +32,6 @@ export enum McpContainerStatus {
   UNKNOWN = "unknown",
 }
 
-export enum McpVersionFilterMode {
-  ALL = "all",
-  LATEST = "latest",
-  CUSTOM = "custom",
-}
-
-export enum McpServerStatus {
-  ACTIVE = "active",
-  DEPRECATED = "deprecated",
-  UNKNOWN = "unknown",
-}
-
 export enum McpDeploymentType {
   REMOTE_LINK = "remote_link",
   CONTAINER = "container",
@@ -70,15 +58,6 @@ export const MCP_PORT_RANGE = { MIN: 1, MAX: 65535 } as const;
 /** Debounce for all text-filter inputs on MCP browsers. */
 export const MCP_SEARCH_DEBOUNCE_MS = 350;
 
-/** Add MCP modal width when the local (custom) tab is active. */
-export const MCP_ADD_SERVICE_MODAL_WIDTH_LOCAL = 560;
-
-/** Add MCP modal width for registry / community browser tabs. */
-export const MCP_ADD_SERVICE_MODAL_WIDTH_MARKETS = 1100;
-
-/** Fixed content column width for the local add-MCP form (matches local tab modal). */
-export const MCP_ADD_SERVICE_LOCAL_SECTION_WIDTH_PX = 560;
-
 /** Modal `wrapClassName`: whole dialog scrolls; clears Ant Design max-height on content. */
 export const MCP_TOOLS_MODAL_WRAP_CLASS =
   "max-h-[100dvh] overflow-y-auto overflow-x-hidden py-6 [&_.ant-modal]:max-h-none [&_.ant-modal-content]:max-h-none";
@@ -96,11 +75,6 @@ export const MCP_TOOLS_MODAL_BODY_CHROME = {
   overflowY: "auto",
 } as const;
 
-export const MCP_TOOLS_MODAL_BODY_SCROLL_UNLOCK = {
-  maxHeight: "none",
-  overflow: "visible",
-} as const;
-
 export function mcpToolsModalChromeStyles(): NonNullable<ModalProps["styles"]> {
   return {
     mask: { ...MCP_TOOLS_MODAL_MASK_STYLE },
@@ -112,10 +86,6 @@ export function mcpToolsModalChromeStyles(): NonNullable<ModalProps["styles"]> {
 export const MCP_GRID_CARD_OUTER_STYLE = {
   height: "12rem",
 };
-
-/** Layout and chrome for MCP grid cards; pair with `MCP_GRID_CARD_OUTER_STYLE` for height. */
-export const MCP_GRID_CARD_OUTER =
-  "group flex w-full shrink-0 cursor-pointer flex-col overflow-hidden rounded-md border border-slate-200 bg-white p-4 shadow-sm transition hover:shadow-md";
 
 /**
  * Shared React Query cache keys for the MCP tools feature. Centralised so every

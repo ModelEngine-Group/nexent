@@ -2,15 +2,10 @@
 import { API_ENDPOINTS } from "@/services/api";
 import { fetchWithAuth } from "@/lib/auth";
 import type {
-  OperationsAuthorization,
   OperationsResource,
   OperationsResourcePage,
 } from "@/types/operations";
 
-export async function getOperationsAuthorization(): Promise<OperationsAuthorization> {
-  const response = await fetchWithAuth(API_ENDPOINTS.operations.authorization);
-  return (await response.json()).data;
-}
 export async function checkOperationsScope(
   module: string,
   tenantId?: string

@@ -18,15 +18,6 @@ if TYPE_CHECKING:
     from infrastructure.redis.run_state import RuntimeStateService
 
 
-async def cleanup_channel_later(
-    manager: StreamingChannelManager, conversation_id: int, user_id: str, delay: float = 5.0, expected_channel=None,
-) -> None:
-    """Leave the terminal channel available while subscribers receive the final frames."""
-    await asyncio.sleep(delay)
-    remove_options = {} if expected_channel is None else {"expected_channel": expected_channel}
-    await manager.remove_channel(conversation_id, user_id, **remove_options)
-
-
 def replay_legacy_stream(
     conversation_id: int,
     user_id: str,

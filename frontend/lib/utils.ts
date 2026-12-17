@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
 import { CircleCheck, XCircle, LoaderCircle } from "lucide-react"
@@ -70,22 +72,6 @@ export const getLocalizedDescription = (
   return description || '';
 };
 
-/**
- * Get bilingual description object for UI components
- * @param description English description
- * @param description_zh Chinese description (optional)
- * @returns Object with both descriptions
- */
-export const getBilingualDescription = (
-  description: string | undefined,
-  description_zh: string | undefined
-): { description: string; description_zh?: string } => {
-  return {
-    description: description || '',
-    ...(description_zh && { description_zh }),
-  };
-};
-
 // Get status priority
 function getStatusPriority(status: string): number {
   switch (status) {
@@ -108,24 +94,6 @@ function getStatusPriority(status: string): number {
   }
 }
 
-// Sort by status and date
-export function sortByStatusAndDate<T extends { status: string; create_time: string }>(items: T[]): T[] {
-  return [...items].sort((a, b) => {
-    // First sort by status priority
-    const statusPriorityA = getStatusPriority(a.status);
-    const statusPriorityB = getStatusPriority(b.status);
-    
-    if (statusPriorityA !== statusPriorityB) {
-      return statusPriorityA - statusPriorityB;
-    }
-    
-    // When the status is the same, sort by date (from new to old)
-    const dateA = new Date(a.create_time).getTime();
-    const dateB = new Date(b.create_time).getTime();
-    return dateB - dateA;
-  });
-}
-
 // Format file size
 export function formatFileSize(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -141,54 +109,6 @@ export interface SearchResultUrl {
   source_type?: string;
   url?: string;
   filename?: string;
-}
-
-export function formatUrl(result: SearchResultUrl): string {
-  try {
-    if (!result.source_type) return ""
-    
-    if (result.source_type === "url") {
-      if (!result.url || result.url === "#") return ""
-      return result.url.replace(/(^\w+:|^)\/\//, '').split('/')[0]
-    } else if (result.source_type === "file") {
-      if (!result.filename) return ""
-      return result.filename
-    }
-    return ""
-  } catch (error) {
-    return ""
-  }
-}
-
-/**
- * URL parameter retrieval utility function
- * @param paramName Parameter name
- * @param defaultValue Default value
- * @param transform Transform function (optional)
- * @returns Parameter value
- */
-export function getUrlParam<T>(
-  paramName: string, 
-  defaultValue: T, 
-  transform?: (value: string) => T
-): T {
-  if (typeof window === 'undefined') return defaultValue
-  
-  try {
-    const url = new URL(window.location.href)
-    const paramValue = url.searchParams.get(paramName)
-    
-    if (paramValue === null) return defaultValue
-    
-    if (transform) {
-      return transform(paramValue)
-    }
-    
-    return paramValue as unknown as T
-  } catch (error) {
-    log.warn(`Failed to get URL parameter ${paramName}:`, error)
-    return defaultValue
-  }
 }
 
 
@@ -220,34 +140,6 @@ export function getUrlParam<T>(
 
 // Connectivity status utilities
 export type ConnectivityStatusType = "checking" | "available" | "unavailable" | null;
-
-// Get the connectivity status icon
-export const getConnectivityIcon = (status: ConnectivityStatusType): React.ReactNode => {
-  switch (status) {
-    case "checking":
-      return React.createElement(LoaderCircle, { className: 'animate-spin', color: '#1890ff', size: 16 })
-    case "available":
-      return React.createElement(CircleCheck, { color: '#52c41a', size: 16 })
-    case "unavailable":
-      return React.createElement(XCircle, { color: '#ff4d4f', size: 16 })
-    default:
-      return null
-  }
-}
-
-// Get the connectivity status color
-export const getConnectivityColor = (status: ConnectivityStatusType): string => {
-  switch (status) {
-    case "checking":
-      return '#1890ff'
-    case "available":
-      return '#52c41a'
-    case "unavailable":
-      return '#ff4d4f'
-    default:
-      return '#d9d9d9'
-  }
-}
 
 export type ConnectivityMeta = {
   icon: React.ReactNode

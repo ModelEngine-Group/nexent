@@ -828,7 +828,6 @@ def forward(
     """
     start_time = time.time()
     task_id = self.request.id
-    # _warn_if_queue_mismatch("FORWARD TASK", "forward_q", self.request)
     original_source = source
     original_index_name = index_name
     filename = original_filename

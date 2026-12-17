@@ -8,14 +8,13 @@ They are NOT registered to any FastAPI app - only used by internal code.
 
 from contracts.a2a import ManagementA2AServerSettings as A2AServerSettings
 import logging
-from typing import Any, Dict, Optional
+from typing import Optional
 from typing_extensions import Annotated
 
 from http import HTTPStatus
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
 
 from management.services.agent.a2a.service import a2a_server_service, EndpointNotFoundError
 from management.services.permission.identity.session import get_current_user_info

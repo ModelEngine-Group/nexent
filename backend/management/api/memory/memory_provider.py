@@ -21,15 +21,13 @@ All endpoints scope results by ``tenant_id`` derived from the auth token.
 from __future__ import annotations
 
 from contracts.memory import ProviderConfigCreate, ProviderConfigUpdate, TestIngestRequest, TestSearchRequest
-from contracts.memory import ProviderConfigCreate, ProviderConfigUpdate, TestIngestRequest, TestSearchRequest
 
 import logging
 from http import HTTPStatus
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Path
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
 
 from contracts.constants.environment import MEMORY_PROVIDER_PLUGINS_DIR
 from management.db.memory import provider_config as memory_provider_config_db

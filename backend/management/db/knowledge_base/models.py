@@ -3,7 +3,6 @@
 from sqlalchemy import (
     TIMESTAMP,
     BigInteger,
-    Boolean,
     CheckConstraint,
     Column,
     Index,

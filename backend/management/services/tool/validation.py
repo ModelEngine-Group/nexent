@@ -256,7 +256,7 @@ def _validate_local_tool(
 
         if tool_name == "knowledge_base_search":
             index_names = instantiation_params.get("index_names", [])
-            is_multimodal = instantiation_params.pop("multimodal", False)
+            instantiation_params.pop("multimodal", None)
             allowed_index_names = None
             if user_id and tenant_id and index_names:
                 allowed_index_names = ElasticSearchService.filter_accessible_indices(
