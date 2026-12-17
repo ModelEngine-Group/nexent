@@ -68,6 +68,14 @@ type AgentListRow = Pick<
   version_label?: string | null;
 };
 
+/**
+ * Floor of the table width. Columns use percentage widths, so this floor is
+ * what keeps the narrowest ones (version, status) wide enough for their header
+ * and content in a narrow container; below it the table scrolls horizontally
+ * instead of squeezing the columns.
+ */
+const AGENT_TABLE_SCROLL_X = 1200;
+
 export default function AgentList({
   tenantId,
   readOnly = false,
@@ -306,7 +314,7 @@ export default function AgentList({
       title: t("agent.userGroup"),
       dataIndex: "group_ids",
       key: "group_names",
-      width: "20%",
+      width: "16%",
       render: (groupIds: number[]) => {
         const names = getGroupNames(groupIds);
         return (
@@ -329,7 +337,7 @@ export default function AgentList({
     {
       title: t("agent.version"),
       key: "version",
-      width: "10%",
+      width: "14%",
       render: (_: unknown, record: AgentListRow) => {
         const agentId = Number(record.id);
         const isPublished = record.is_published === true;
@@ -371,25 +379,31 @@ export default function AgentList({
           });
         }
 
+        const selectedLabel = options.find(
+          (option) => option.value === selectedVersionNo
+        )?.label;
+
         return (
-          <Select
-            placeholder={t("agent.version.select")}
-            value={selectedVersionNo}
-            loading={isLoading}
-            onDropdownVisibleChange={(open) =>
-              handleVersionDropdownOpen(agentId, open)
-            }
-            onChange={(value) => {
-              setSelection((previous) => ({
-                tenantId,
-                versions: new Map(
-                  previous.tenantId === tenantId ? previous.versions : []
-                ).set(agentId, value),
-              }));
-            }}
-            style={{ width: "100%" }}
-            options={options}
-          />
+          <Tooltip title={selectedLabel}>
+            <Select
+              placeholder={t("agent.version.select")}
+              value={selectedVersionNo}
+              loading={isLoading}
+              onDropdownVisibleChange={(open) =>
+                handleVersionDropdownOpen(agentId, open)
+              }
+              onChange={(value) => {
+                setSelection((previous) => ({
+                  tenantId,
+                  versions: new Map(
+                    previous.tenantId === tenantId ? previous.versions : []
+                  ).set(agentId, value),
+                }));
+              }}
+              style={{ width: "100%" }}
+              options={options}
+            />
+          </Tooltip>
         );
       },
     },
@@ -592,7 +606,7 @@ export default function AgentList({
             },
           }}
           locale={{ emptyText: t("space.noAgents") }}
-          scroll={{ y: "calc(100vh - 480px)" }}
+          scroll={{ x: AGENT_TABLE_SCROLL_X, y: "calc(100vh - 480px)" }}
           className="[&_.ant-table]:h-full"
         />
       </div>

@@ -33,6 +33,7 @@ import { useAuthorizationContext } from "@/components/providers/AuthorizationPro
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { useTablePageSize } from "@/hooks/useTablePageSize";
 import { PAGE_SIZE_OPTIONS } from "@/lib/pagination";
+import { headerColumnWidth } from "@/lib/tableColumnWidth";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import quotaService from "@/services/quotaService";
 import { type KnowledgeBase } from "@/types/knowledgeBase";
@@ -318,7 +319,7 @@ export default function KnowledgeList({
       title: t("tenantResources.knowledgeBase.sources"),
       dataIndex: "knowledge_sources",
       key: "knowledge_sources",
-      width: 80,
+      width: headerColumnWidth(t("tenantResources.knowledgeBase.sources")),
       render: (source: string) => (
         <Tag color="default">{source || t("common.unknown")}</Tag>
       ),
@@ -327,7 +328,10 @@ export default function KnowledgeList({
       title: t("tenantResources.knowledgeBase.permission"),
       dataIndex: "ingroup_permission",
       key: "ingroup_permission",
-      width: 100,
+      width: headerColumnWidth(
+        t("tenantResources.knowledgeBase.permission"),
+        100
+      ),
       render: (permission: string) => {
         const color =
           permission === "EDIT"
@@ -350,20 +354,26 @@ export default function KnowledgeList({
       title: t("tenantResources.knowledgeBase.documents"),
       dataIndex: "documentCount",
       key: "documentCount",
-      width: 60,
+      width: headerColumnWidth(
+        t("tenantResources.knowledgeBase.documents"),
+        60
+      ),
       render: (count: number) => count || 0,
     },
     {
       title: t("tenantResources.knowledgeBase.chunks"),
       dataIndex: "chunkCount",
       key: "chunkCount",
-      width: 60,
+      width: headerColumnWidth(t("tenantResources.knowledgeBase.chunks"), 60),
       render: (count: number) => count || 0,
     },
     {
       title: t("tenantResources.knowledgeBase.storeSize"),
       key: "source_size",
-      width: 140,
+      width: headerColumnWidth(
+        t("tenantResources.knowledgeBase.storeSize"),
+        140
+      ),
       render: (_: any, record: KnowledgeBase) => {
         const indexName = record.index_name || record.id;
         const quotaData = indexName ? quotaMap.get(indexName) : undefined;
@@ -486,7 +496,10 @@ export default function KnowledgeList({
     {
       title: t("tenantResources.knowledgeBase.esPhysicalSize"),
       key: "es_physical_size",
-      width: 140,
+      width: headerColumnWidth(
+        t("tenantResources.knowledgeBase.esPhysicalSize"),
+        140
+      ),
       render: (_: any, record: KnowledgeBase) => {
         const indexName = record.index_name || record.id;
         const quotaData = indexName ? quotaMap.get(indexName) : undefined;
@@ -499,7 +512,10 @@ export default function KnowledgeList({
       title: t("tenantResources.knowledgeBase.processSource"),
       dataIndex: "process_source",
       key: "process_source",
-      width: 80,
+      width: headerColumnWidth(
+        t("tenantResources.knowledgeBase.processSource"),
+        80
+      ),
       render: (source: string) => (
         <Tag color="default">{source || t("common.unknown")}</Tag>
       ),
@@ -508,7 +524,10 @@ export default function KnowledgeList({
       title: t("tenantResources.knowledgeBase.groupNames"),
       dataIndex: "group_ids",
       key: "group_names",
-      width: 200,
+      width: headerColumnWidth(
+        t("tenantResources.knowledgeBase.groupNames"),
+        200
+      ),
       render: (groupIds: number[]) => {
         const names = getGroupNames(groupIds);
         return (
@@ -532,7 +551,7 @@ export default function KnowledgeList({
       title: t("common.updated"),
       dataIndex: "updatedAt",
       key: "updatedAt",
-      width: 120,
+      width: headerColumnWidth(t("common.updated"), 120),
       render: (date: string) => formatDateTime(date),
     },
     {
@@ -615,6 +634,14 @@ export default function KnowledgeList({
       },
     },
   ];
+
+  // Headers keep their own line: every column is at least as wide as its label
+  // needs, and scroll.x stops a narrow container from squeezing them back.
+  const tableScrollX = columns.reduce(
+    (sum, column) =>
+      sum + (typeof column.width === "number" ? column.width : 0),
+    0
+  );
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -744,7 +771,7 @@ export default function KnowledgeList({
               },
             }}
             className="flex-1 [&_.ant-table]:h-full"
-            scroll={{ y: "calc(100vh - 560px)" }}
+            scroll={{ x: tableScrollX, y: "calc(100vh - 560px)" }}
           />
 
           {/* Edit Knowledge Base Modal */}
