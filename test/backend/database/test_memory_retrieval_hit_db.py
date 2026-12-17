@@ -418,8 +418,9 @@ def test_delete_hits_before_rolls_back_on_error(monkeypatch, mock_session_ctx):
 
 
 @pytest.mark.parametrize("agent_id", [None, "a1"])
+@pytest.mark.parametrize("through", [None, datetime(2026, 1, 8)])
 def test_ac078_aggregate_dreaming_stats_filters_and_accumulates(
-    monkeypatch, mock_session_ctx, agent_id,
+    monkeypatch, mock_session_ctx, agent_id, through,
 ):
     session, ctx = mock_session_ctx
     query = MagicMock()
@@ -441,7 +442,7 @@ def test_ac078_aggregate_dreaming_stats_filters_and_accumulates(
     since = datetime(2026, 1, 1)
 
     result = memory_retrieval_hit_db.aggregate_dreaming_stats(
-        "t1", "u1", agent_id, since=since,
+        "t1", "u1", agent_id, since=since, through=through,
     )
 
     assert result == [{
@@ -457,6 +458,7 @@ def test_ac078_aggregate_dreaming_stats_filters_and_accumulates(
     assert ("eq", "tenant_id", "t1") in filters
     assert ("eq", "user_id", "u1") in filters
     assert ("ge", "occurred_at", since) in filters
+    assert (("lt", "occurred_at", through) in filters) is (through is not None)
     assert ("isnot", "memory_id", None) in filters
     assert (("eq", "agent_id", "a1") in filters) is (agent_id is not None)
     raw_hits.assert_not_called()

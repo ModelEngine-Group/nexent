@@ -1,5 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -12,11 +14,12 @@ from contracts.agentos import (
     RunInput,
     RunModelBinding,
 )
-from nexent.memory.models import MemorySearchRequest
+from nexent.memory.models import MemorySearchRequest, MemorySearchResult
 from runtime.agentos import memory_preparation as preparation
 
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.memory_prompt import PromptMemorySettings
+from test.common.memory_trace import memory_trace
 
 ACTOR = ServicePrincipal("actor", "tenant")
 
@@ -203,3 +206,134 @@ async def test_eligible_payload_shows_only_scoped_preview_and_keeps_search_ids(m
     assert "trace-test-secret" not in str(span.attributes)
     assert span.attributes["output.mime_type"] == "application/json"
     provider.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_presearch_trace_distinguishes_rechecked_local_external_and_long_term(mocker, memory_trace):
+    settings = PromptMemorySettings(
+        long_term_items=[{"memory": "Prefers working near a window", "version_id": 22, "scope": "user"}],
+        external_top_k=2,
+    )
+    model = SimpleNamespace(model_id=3, get_index_name=lambda: "memory-index")
+    hits = [
+        {"memory_id": 7, "score": 0.95, "content": "Stale index text"},
+        {"memory_id": 8, "score": 0.8, "content": "Just disabled"},
+        {"memory_id": 9, "score": 0.2},
+    ]
+    store = SimpleNamespace(
+        embed_text=AsyncMock(return_value=[1.0, 0.0]),
+        index_service=SimpleNamespace(search_similar=MagicMock(return_value=hits)),
+    )
+    external = AsyncMock(return_value=[SimpleNamespace(
+        memory_id=None, external_id="external-fixture", content="Prefers a desk lamp", score=0.9,
+        source="test-provider", metadata={},
+    )])
+
+    async def optional(name, fn, *args, deadline):
+        return await asyncio.to_thread(fn, *args)
+
+    def current_records(request, ids):
+        assert request.tenant_id == ACTOR.tenant_id
+        return {i: {"content": "Prefers natural light", "status": "active",
+                    "memory_type": "short_term", "concept_tags": []} for i in ids if i == 7}
+
+    mocker.patch.object(preparation, "optional_memory_io", side_effect=optional)
+    mocker.patch.object(preparation, "read_prompt_memory_settings", return_value=settings)
+    mocker.patch.object(preparation, "read_active_agent_memory_ids", return_value=[7, 8])
+    mocker.patch.object(preparation, "read_prompt_memory_hits", side_effect=current_records)
+    mocker.patch.object(preparation, "_load_embedding", return_value=model)
+    mocker.patch.object(preparation, "remaining_time", return_value=0.5)
+    mocker.patch.object(preparation, "get_memory_store_service", return_value=store)
+    mocker.patch.object(preparation, "external_memory_provider",
+                        return_value=SimpleNamespace(search_all_enabled=external))
+    manager = mocker.patch.object(preparation, "get_current_thread_manager", return_value=MagicMock())
+
+    result = await preparation.prepare_prompt_memory(ACTOR, 7, 4, 42, "preferred natural light", deadline=10)
+
+    assert result.long_term_items == settings.long_term_items
+    assert "Prefers natural light" in result.search.result
+    assert "Just disabled" not in result.search.result
+    manager.return_value.submit.assert_called_once()
+    assert [item.memory_id for item in manager.return_value.submit.call_args.args[-1]] == [7]
+    assert store.index_service.search_similar.call_args.kwargs["eligible_ids"] == [7, 8]
+    external.assert_awaited_once()
+    assert external.call_args.kwargs["request"].top_k == 2
+
+    spans = memory_trace()
+    assert json.loads(spans["memory.presearch.embedding"].attributes["output.value"])["dimensions"] == 2
+    es = spans["memory.presearch.elasticsearch"]
+    assert [event.attributes["memory.record_id"] for event in es.events] == ["7", "8", "9"]
+    recheck = json.loads(spans["memory.presearch.postgresql_recheck"].attributes["output.value"])
+    assert recheck["no_longer_eligible"]["sample"] == ["8"]
+    assert recheck["excluded_before_recheck_count"] == 1
+    assert recheck["authorized"]["sample"][0]["content"] == "Prefers natural light"
+    output = json.loads(spans["memory.presearch"].attributes["output.value"])
+    assert output["long_term"]["sample"][0]["id"] == 22
+    assert output["short_term"]["sample"][0]["id"] == "7"
+    assert output["external"]["sample"][0]["id"] == "external-fixture"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["embedding", "expired"])
+async def test_unavailable_vector_skips_elasticsearch_and_records_outcome(mocker, memory_trace, failure):
+    request = MemorySearchRequest(query="question", tenant_id="tenant", user_id="actor", agent_id="7")
+    model = SimpleNamespace(model_id=3)
+    store = SimpleNamespace(
+        embed_text=AsyncMock(return_value=None if failure == "embedding" else [1.0]),
+        index_service=MagicMock(),
+    )
+
+    async def optional(name, fn, *args, deadline):
+        try:
+            return fn(*args)
+        except TimeoutError:
+            return None
+
+    mocker.patch.object(preparation, "optional_memory_io", side_effect=optional)
+    mocker.patch.object(preparation, "read_active_agent_memory_ids", return_value=[7])
+    mocker.patch.object(preparation, "read_prompt_memory_hits", return_value={})
+    mocker.patch.object(preparation, "_load_embedding", return_value=model)
+    mocker.patch.object(preparation, "remaining_time", return_value=0)
+    mocker.patch.object(preparation, "get_memory_store_service", return_value=store)
+
+    assert await preparation._vector_search(request, ACTOR, 10) is None
+    store.index_service.search_similar.assert_not_called()
+    outcome = "embedding_unavailable" if failure == "embedding" else "unavailable"
+    assert memory_trace()["memory.presearch.local"].attributes["memory.outcome"] == outcome
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["settings", "ranking", "empty"])
+async def test_presearch_degrades_without_discarding_authorized_long_term(mocker, memory_trace, failure):
+    settings = PromptMemorySettings(
+        long_term_items=[{"memory": "Prefers natural light", "version_id": 22, "scope": "user"}],
+        external_top_k=1,
+    )
+
+    async def optional(name, fn, *args, deadline):
+        if name == "prompt-memory-settings":
+            return settings if failure != "settings" else None
+        return []
+
+    mocker.patch.object(preparation, "optional_memory_io", side_effect=optional)
+    mocker.patch.object(preparation, "_vector_search", return_value=[
+        MemorySearchResult(memory_id=7, content="local", score=0.9, layer="agent")
+    ] if failure == "ranking" else [])
+    rank = mocker.patch.object(preparation, "_retrieval_pipeline")
+    rank.return_value.run.side_effect = RuntimeError("ranking unavailable")
+
+    result = await preparation.prepare_prompt_memory(ACTOR, 7, 4, 42, "question", deadline=10)
+    span = memory_trace()["memory.presearch"]
+    if failure == "settings":
+        assert result is None
+        assert span.attributes["memory.outcome"] == "settings_denied_or_unavailable"
+        rank.assert_not_called()
+    else:
+        assert result.long_term_items == settings.long_term_items
+        if failure == "ranking":
+            assert result.search is None
+            assert span.attributes["memory.outcome"] == "ranking_failed"
+        else:
+            assert result.search.result == "No relevant memories found."
+            assert json.loads(span.attributes["output.value"])["long_term"]["sample"][0]["id"] == 22
+            rank.assert_not_called()

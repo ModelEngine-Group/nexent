@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import json
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ from management.services.memory.dreaming.service import (
     DreamingRunError,
     MemoryDreamingService,
 )
+from test.common.memory_trace import memory_trace
 
 
 @pytest.fixture(autouse=True)
@@ -33,7 +35,7 @@ def lock(value):
         ({"long_term_length_tolerance_percent": 0}, "mechanical_fallback"),
     ],
 )
-def test_ac001_ac006_full_run_and_idempotency_key(monkeypatch, thresholds, generation_status):
+def test_ac001_ac006_full_run_and_idempotency_key(monkeypatch, thresholds, generation_status, memory_trace):
     now = datetime.utcnow()
     record = {
         "memory_id": 7,
@@ -156,6 +158,26 @@ def test_ac001_ac006_full_run_and_idempotency_key(monkeypatch, thresholds, gener
     assert finish_payload["published_version_id"] == 1
     assert finish_payload["decisions"] == result["decisions"]
     assert "result_json" not in finish_payload
+
+    spans = memory_trace()
+    evidence = json.loads(spans["memory.dreaming.evidence_window"].attributes["output.value"])
+    assert evidence["candidates"]["sample"] == [{"id": 7, "content": record["content"]}]
+    light = spans["memory.dreaming.light"]
+    assert json.loads(light.attributes["output.value"])["sample"][0]["hits"] == 4
+    assert light.events[0].attributes["memory.record_id"] == 7
+    rem = spans["memory.dreaming.rem"]
+    assert json.loads(rem.attributes["output.value"])["classified"]["sample"][0]["id"] == 7
+    assert rem.events[0].name == "memory.candidate"
+    deep = spans["memory.dreaming.deep"]
+    assert json.loads(deep.attributes["output.value"])["eligible"]["sample"][0]["id"] == 7
+    assert deep.events[0].name == "memory.decision"
+    batch = json.loads(spans["memory.dreaming.summary_batch"].attributes["output.value"])
+    assert batch["status"] == generation_status
+    published = json.loads(spans["memory.dreaming.publish"].attributes["output.value"])
+    assert published["version_id"] == 1
+    run = spans["memory.dreaming"]
+    assert json.loads(run.attributes["output.value"])["decisions"]["sample"][0]["event"] == "SELECT"
+    assert run.events[0].attributes["memory.record_id"] == 7
 
 
 @pytest.mark.parametrize("failing_read", ["list_memory_records", "aggregate_dreaming_stats"])

@@ -78,7 +78,8 @@ def _retrieval_pipeline() -> RetrievalPipeline:
 
 
 def _trace_result(item):
-    return {"id": str(getattr(item, "memory_id", None) or getattr(item, "id", "")),
+    record_id = getattr(item, "memory_id", None) or getattr(item, "external_id", None) or getattr(item, "id", "")
+    return {"id": str(record_id),
             "score": item.score, "content": memory_text(item.content)}
 
 def _authorized_search_results(request: MemorySearchRequest, raw_hits: list[dict]) -> list[MemorySearchResult]:

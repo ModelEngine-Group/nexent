@@ -9,6 +9,7 @@ import pytest
 from infrastructure.memory.extraction import FaMemoryExtractor
 from infrastructure.rdb import conversation_memory_completion as queue
 from runtime.agentos import memory_completion as completion
+from test.common.memory_trace import memory_trace
 
 JOB = queue.MemoryJob("a" * 32, queue.FINAL_ANSWER, 7, "b" * 32, 1, None)
 SOURCE = queue.MemorySource("tenant-a", "user-a", 42, 81, "final answer", "original query", 1)
@@ -177,3 +178,17 @@ async def test_extraction_does_not_reanchor_dates_mentioned_only_in_the_answer()
     assert await extractor.select_items("考虑下个月出游", "提醒一下之前的计划", turn_time=anchor) == [
         "考虑下个月出游",
     ]
+
+
+@pytest.mark.asyncio
+async def test_missing_extraction_model_settles_without_inference_or_write(worker, monkeypatch, memory_trace):
+    monkeypatch.setattr(completion, "read_memory_model_id", Mock(return_value=None))
+
+    await completion.process_memory_job(JOB)
+
+    worker.extractor.select_items.assert_not_awaited()
+    worker.extractor.store_item.assert_not_awaited()
+    worker.checkpoint.assert_not_called()
+    worker.settle.assert_called_once_with(JOB, retry=False)
+    span = memory_trace()["memory.completion.final_answer"]
+    assert span.attributes["memory.outcome"] == "no_extraction_model"

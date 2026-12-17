@@ -8,6 +8,7 @@ from nexent.memory.dreaming import (
     DreamingMemoryUnit,
     DreamingSummarizationOutput,
     build_user_memory_summary,
+    units_from_decisions,
 )
 
 
@@ -182,3 +183,42 @@ def test_summary_cannot_reduce_the_precision_of_a_dated_chinese_fact():
 
     assert result.summarization_status == "mechanical_fallback"
     assert "missing_event_dates:2026-12-10T07:30:42+08:00" in result.summarization_audit[0]["validation"]
+
+
+def test_negative_source_limit_rejected_before_processing():
+    with pytest.raises(ValueError, match="source_limit must be non-negative"):
+        units_from_decisions([], source_limit=-1)
+
+
+@pytest.mark.parametrize("first_result", ["reject_then_expire_during_backoff", "invalid_after_deadline"])
+def test_summary_does_not_start_inference_or_fallback_after_budget(monkeypatch, first_result):
+    from types import SimpleNamespace
+
+    from nexent.memory.dreaming import version_builder
+
+    now = 0.0
+    slept = []
+    attempts = []
+
+    def wait(seconds):
+        nonlocal now
+        slept.append(seconds)
+        now += seconds + 2
+
+    def summarize(request):
+        nonlocal now
+        attempts.append(request.attempt)
+        if first_result == "invalid_after_deadline":
+            now = 5
+        return DreamingSummarizationOutput(markdown="invalid without a heading")
+
+    monkeypatch.setattr(version_builder, "time", SimpleNamespace(monotonic=lambda: now, sleep=wait))
+    with pytest.raises(TimeoutError, match="budget expired"):
+        build_user_memory_summary(
+            parent_units=[], new_units=[_unit("new", "prefers natural light", new=True)],
+            max_attempts=1 if first_result == "invalid_after_deadline" else 2,
+            deadline=2, summarizer=summarize, backoff_base_seconds=1,
+        )
+
+    assert attempts == [1]
+    assert slept == ([] if first_result == "invalid_after_deadline" else [1])
