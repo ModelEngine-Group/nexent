@@ -15,7 +15,7 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
     ValidationError,
 )
-from contracts.roles import roles_from_record
+from contracts.roles import GROUP_MANAGE_ROLES, has_any_role, roles_from_record
 from infrastructure.rdb.client import get_db_session
 from management.db.configuration.tenant import (
     get_single_config_info,
@@ -26,9 +26,12 @@ from management.db.identity.group import (
     add_group,
     add_user_to_group,
     check_user_in_group,
+    count_subtree_users_by_tenant,
     count_users_by_group_ids,
     modify_group,
     move_group_subtree,
+    preview_group_subtree_deletion,
+    query_group_ids_by_user,
     query_group_tree,
     query_group_users,
     query_groups,
@@ -71,6 +74,24 @@ def _require_caller_tenant(tenant_id: str, user_info: Dict[str, Any]) -> None:
         raise NotFoundException(f"Tenant {tenant_id} not found")
 
 
+def _require_members_in_tenant(user_ids: List[str], tenant_id: str) -> None:
+    """Require every requested member to hold an active relationship with the group's tenant.
+
+    An unknown ID is refused the same way as a foreign one, so a membership row can
+    never outlive its user or cross a tenant boundary.
+    """
+    for member_id in dict.fromkeys(user_ids):
+        if not get_user_tenant_in_tenant(member_id, tenant_id):
+            raise ValidationError(f"User {member_id} does not belong to tenant {tenant_id}")
+
+
+def _require_group_management_role(user_info: Dict[str, Any]) -> None:
+    """Membership writes are administrative; a plain member role may not perform them."""
+    user_role = roles_from_record(user_info)
+    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+        raise UnauthorizedError(f"User role {user_role} not authorized to manage group memberships")
+
+
 def _require_groups_in_tenant(group_ids: List[int], user_info: Dict[str, Any]) -> None:
     """Require every requested group to exist in the caller's tenant before anything is written."""
     if _is_platform_admin(user_info):
@@ -84,16 +105,35 @@ def _require_groups_in_tenant(group_ids: List[int], user_info: Dict[str, Any]) -
 
 
 def _raise_delete_rejection(group_id: int, child_count: int, member_count: int) -> None:
-    """Raise the structured HAS_CHILDREN / HAS_MEMBERS rejection with counts from the locked check."""
-    if child_count > 0:
-        message = "Delete or move child groups first"
-        payload: Dict[str, Any] = {"reason": "HAS_CHILDREN", "message": message}
-    else:
+    """Raise the structured rejection reporting both blockers in one payload.
+
+    reason keeps the historical primary-blocker rule (HAS_CHILDREN wins) so
+    older clients keep working; child_count, member_count and member_names
+    carry the full picture for clients that read them.
+    """
+    member_names: List[str] = []
+    if member_count > 0:
         members = get_group_users(group_id)
         member_names = [member.get("username") or member.get("id") for member in members[:5]]
+    if child_count > 0:
+        message = "Delete or move child groups first"
+        if member_count > 0:
+            message = (
+                f"Group still has {child_count} child groups and {member_count} members: "
+                f"{', '.join(member_names)}. Delete or move the child groups and remove the members first"
+            )
+        payload: Dict[str, Any] = {
+            "reason": "HAS_CHILDREN",
+            "child_count": child_count,
+            "member_count": member_count,
+            "member_names": member_names,
+            "message": message,
+        }
+    else:
         message = f"Group still has {member_count} members: {', '.join(member_names)}. Remove them first"
         payload = {
             "reason": "HAS_MEMBERS",
+            "child_count": 0,
             "member_count": member_count,
             "member_names": member_names,
             "message": message,
@@ -189,10 +229,16 @@ def get_groups_by_tenant(tenant_id: str, page: Optional[int] = 1, page_size: Opt
 
 
 def get_group_tree(tenant_id: str) -> List[Dict[str, Any]]:
-    """Flat group rows with parent, path and direct member count, ordered by creation time."""
+    """Flat group rows ordered by creation time, with parent, path and member counts.
+
+    user_count is the direct member count; subtree_user_count is the distinct
+    member count of the group and all its descendants, matching the member
+    table's subtree scope. Both are computed with one batch query each.
+    """
     rows = query_group_tree(tenant_id)
     group_ids = [row["group_id"] for row in rows if row.get("group_id")]
     counts = count_users_by_group_ids(group_ids) if group_ids else {}
+    subtree_counts = count_subtree_users_by_tenant(tenant_id) if group_ids else {}
     return [
         {
             "group_id": row.get("group_id"),
@@ -201,6 +247,7 @@ def get_group_tree(tenant_id: str) -> List[Dict[str, Any]]:
             "parent_group_id": row.get("parent_group_id"),
             "group_path": row.get("group_path"),
             "user_count": counts.get(row.get("group_id"), 0),
+            "subtree_user_count": subtree_counts.get(row.get("group_id"), 0),
         }
         for row in rows
     ]
@@ -435,8 +482,19 @@ def move_group(group_id: int, new_parent_id: Optional[int], user_id: str) -> Dic
     }
 
 
-def batch_delete_groups(group_ids: List[int], user_id: str) -> Dict[str, Any]:
-    """Cascade delete of the requested roots and their active subtrees in one transaction."""
+def batch_delete_groups(
+    group_ids: List[int],
+    user_id: str,
+    expected_group_ids: Optional[List[int]] = None,
+    expected_member_binding_count: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Cascade delete of the requested roots and their active subtrees in one transaction.
+
+    When the caller passes the scope it confirmed (expected_group_ids and/or
+    expected_member_binding_count), the database layer re-validates it under the
+    tenant lock and refuses a changed scope with a structured SCOPE_CHANGED
+    rejection; passing neither keeps the historical unconditional behaviour.
+    """
     if not group_ids:
         raise ValidationError("group_ids is required for batch deletion")
 
@@ -453,7 +511,12 @@ def batch_delete_groups(group_ids: List[int], user_id: str) -> Dict[str, Any]:
     # check precedes the cascade, which looks groups up by ID alone.
     _require_groups_in_tenant(group_ids, user_info)
 
-    result = remove_group_subtrees(group_ids=group_ids, updated_by=user_id)
+    result = remove_group_subtrees(
+        group_ids=group_ids,
+        updated_by=user_id,
+        expected_group_ids=expected_group_ids,
+        expected_member_binding_count=expected_member_binding_count,
+    )
 
     logger.info(
         f"Batch deleted {result['deleted_count']} groups "
@@ -461,6 +524,41 @@ def batch_delete_groups(group_ids: List[int], user_id: str) -> Dict[str, Any]:
     )
 
     return {**result, "requested_count": len(group_ids)}
+
+
+def preview_groups_deletion(group_ids: List[int], user_id: str) -> Dict[str, Any]:
+    """Authoritative read-only impact of a cascade delete of the requested roots.
+
+    Authorization is the batch delete's: a group manager of the groups' tenant
+    (SU anywhere). Nothing is locked or written; the counts describe what
+    remove_group_subtrees would remove at read time, so a confirmation dialog
+    never has to estimate the subtree from a possibly stale local tree.
+    """
+    if not group_ids:
+        raise ValidationError("group_ids is required for deletion preview")
+
+    # Check user permission exactly like batch_delete_groups.
+    user_info = get_user_tenant_by_user_id(user_id)
+    if not user_info:
+        raise NotFoundException(f"User {user_id} not found")
+
+    user_role = roles_from_record(user_info)
+    if not has_any_role(user_role, GROUP_MANAGE_ROLES):
+        raise UnauthorizedError(f"User role {user_role} not authorized to preview group deletion")
+
+    # A tenant administrator may only preview groups of their own tenant; a
+    # foreign group is refused as not found before any subtree is read.
+    _require_groups_in_tenant(group_ids, user_info)
+
+    preview = preview_group_subtree_deletion(group_ids=group_ids)
+    # Display names follow get_group_users: the account email, overridden by
+    # the CAS username when one is known, falling back to the user ID.
+    sample = preview.pop("member_sample")
+    enrich_cas_usernames(sample, {"cas_username": "user_id"})
+    preview["member_names"] = [
+        row.get("cas_username") or row.get("username") or row.get("user_id") for row in sample
+    ]
+    return preview
 
 
 def batch_move_groups(group_ids: List[int], new_parent_id: Optional[int], user_id: str) -> Dict[str, Any]:
@@ -546,16 +644,23 @@ def add_user_to_single_group(group_id: int, user_id: str, current_user_id: str) 
     Raises:
         NotFoundException: When user or group not found
         UnauthorizedError: When user doesn't have permission
+        ValidationError: When the member does not belong to the group's tenant
     """
     # Check current user permission
     user_info = get_user_tenant_by_user_id(current_user_id)
     if not user_info:
         raise UnauthorizedError(f"User {current_user_id} not found")
 
+    _require_group_management_role(user_info)
+
     # Check if group exists
     group = query_groups(group_id)
     if not group:
         raise NotFoundException(f"Group {group_id} not found")
+
+    # An ADMIN may only change the members of a group of their own tenant.
+    _require_group_in_tenant(group, user_info)
+    _require_members_in_tenant([user_id], group["tenant_id"])
 
     # Check if user is already in group
     if check_user_in_group(user_id, group_id):
@@ -603,14 +708,15 @@ def remove_user_from_single_group(group_id: int, user_id: str, current_user_id: 
     if not user_info:
         raise UnauthorizedError(f"User {current_user_id} not found")
 
-    user_role = roles_from_record(user_info)
-    if not is_tenant_admin(user_role):
-        raise UnauthorizedError(f"User role {user_role} not authorized to manage group memberships")
+    _require_group_management_role(user_info)
 
     # Check if group exists
     group = query_groups(group_id)
     if not group:
         raise NotFoundException(f"Group {group_id} not found")
+
+    # An ADMIN may only change the members of a group of their own tenant.
+    _require_group_in_tenant(group, user_info)
 
     # Remove user from group
     success = remove_user_from_group(
@@ -734,14 +840,17 @@ def update_group_members(group_id: int, user_ids: List[str], current_user_id: st
         raise UnauthorizedError(f"User {current_user_id} not found")
 
     # Memberships are written by one call, so authorize the caller here.
-    user_role = roles_from_record(user_info)
-    if not is_tenant_admin(user_role):
-        raise UnauthorizedError(f"User role {user_role} not authorized to manage group memberships")
+    _require_group_management_role(user_info)
 
     # Check if group exists
     group = query_groups(group_id)
     if not group:
         raise NotFoundException(f"Group {group_id} not found")
+
+    # An ADMIN may only change the members of a group of their own tenant.
+    _require_group_in_tenant(group, user_info)
+    # Judge the whole list before the write so a refused list changes nothing.
+    _require_members_in_tenant(user_ids, group["tenant_id"])
 
     written = replace_group_members(group_id, user_ids, operator_id=current_user_id)
 

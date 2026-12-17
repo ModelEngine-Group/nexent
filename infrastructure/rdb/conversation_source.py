@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Conversation search citations and images persisted with an assistant response."""
 
-from sqlalchemy import TIMESTAMP, Column, Integer, Numeric, Sequence, String
+from sqlalchemy import TIMESTAMP, Column, Index, Integer, Numeric, Sequence, String, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 from infrastructure.rdb.base import SCHEMA, TableBase
@@ -12,7 +12,10 @@ class ConversationSourceImage(TableBase):
     Holds the search image source information of conversation messages
     """
     __tablename__ = "conversation_source_image_t"
-    __table_args__ = {"schema": SCHEMA}
+    __table_args__ = (
+        Index("idx_conversation_source_image_message", "message_id", postgresql_where=text("delete_flag = 'N'")),
+        {"schema": SCHEMA},
+    )
 
     image_id = Column(Integer, Sequence(
         "conversation_source_image_t_image_id_seq", schema=SCHEMA), primary_key=True, nullable=False)
@@ -34,7 +37,10 @@ class ConversationSourceSearch(TableBase):
     Holds the search text source information referenced by the response messages in the conversation
     """
     __tablename__ = "conversation_source_search_t"
-    __table_args__ = {"schema": SCHEMA}
+    __table_args__ = (
+        Index("idx_conversation_source_search_message", "message_id", postgresql_where=text("delete_flag = 'N'")),
+        {"schema": SCHEMA},
+    )
 
     search_id = Column(Integer, Sequence(
         "conversation_source_search_t_search_id_seq", schema=SCHEMA), primary_key=True, nullable=False)

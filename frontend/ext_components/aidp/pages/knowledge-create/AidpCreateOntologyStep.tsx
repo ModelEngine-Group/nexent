@@ -207,6 +207,7 @@ const AidpCreateOntologyStep: React.FC<AidpCreateOntologyStepProps> = ({
         />
       )}
       <AidpOntologyPreviewDrawer
+        key={previewDomainId}
         open={!!previewDomainId}
         domainId={previewDomainId}
         onClose={() => setPreviewDomainId(null)}

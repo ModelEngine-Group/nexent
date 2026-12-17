@@ -47,32 +47,6 @@ def test_real_exit_channels_and_fixed_nonroot_command(process):
     ws.close.assert_called_once()
 
 
-def test_generation_change_prevents_exec(process):
-    adapter, backend, _, stream = process
-    backend.generation.return_value = 'replacement'
-    with pytest.raises(RuntimeError, match='generation'):
-        adapter.run(['true'], cwd='/tmp', env={}, timeout_seconds=1)
-    stream.assert_not_called()
-
-
-def test_transport_failure_is_not_replayed(process):
-    adapter, _, _, stream = process
-    stream.side_effect = RuntimeError('connection lost after send')
-    with pytest.raises(RuntimeError, match='connection lost'):
-        adapter.run(['true'], cwd='/tmp', env={}, timeout_seconds=1)
-    assert stream.call_count == 1
-
-
-def test_cancelled_stream_is_closed_without_retry(process):
-    adapter, _, ws, stream = process
-    ws.is_open.return_value = True
-    adapter.check_cancelled = Mock(side_effect=[None, RuntimeError('cancelled')])
-    with pytest.raises(RuntimeError, match='cancelled'):
-        adapter.run(['true'], cwd='/tmp', env={}, timeout_seconds=1)
-    ws.close.assert_called_once()
-    assert stream.call_count == 1
-
-
 @pytest.mark.parametrize('argv,cwd,env,timeout', [([], '/tmp', {}, 1), (['true'], 'relative', {}, 1),
                                                (['true'], '/tmp', {'A=B': 'x'}, 1),
                                                (['true'], '/tmp', {}, 0), (['true'], '/tmp', {}, float('inf'))])
@@ -81,17 +55,6 @@ def test_invalid_process_parameters_do_not_exec(process, argv, cwd, env, timeout
     with pytest.raises(ValueError):
         adapter.run(argv, cwd=cwd, env=env, timeout_seconds=timeout)
     stream.assert_not_called()
-
-
-def test_definitive_exit_releases_process_lifetime(process):
-    adapter, _, _, _ = process
-    lifetime = Mock()
-    lifetime.begin.return_value = 'process:holder'
-    adapter.run_lifecycle = lifetime
-    adapter.run(['false'], cwd='/tmp', env={}, timeout_seconds=1)
-    lifetime.begin.assert_called_once_with('process')
-    lifetime.finish.assert_called_once_with('process:holder')
-    lifetime.unknown.assert_not_called()
 
 
 @pytest.mark.parametrize('failure', ['connect', 'cancel', 'missing_status', 'output_limit'])

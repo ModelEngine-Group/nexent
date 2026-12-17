@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import React, { useState } from "react";
 import type { TFunction } from "i18next";
 
@@ -58,7 +59,11 @@ interface AidpCreateKbSectionsProps {
 }
 
 type CollapsibleSection =
-  "graph" | "chunk" | "summary" | "vector" | "retrieval";
+  | "graph"
+  | "chunk"
+  | "summary"
+  | "vector"
+  | "retrieval";
 
 const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
   form,
@@ -78,6 +83,7 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
   graphTemplate,
   onRestorePrompt,
 }) => {
+  const { aidpPocMode } = useDeployment();
   const graphEnabled = Form.useWatch("is_exist_graph", form) === true;
   const captionEnabled = Form.useWatch("caption_enable", form) === true;
   const summaryEnabled = Form.useWatch("summary_enable", form) === true;
@@ -252,17 +258,19 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
               placeholder={t("aidpKnowledge.kbDescriptionPlaceholder")}
             />
           </Form.Item>
-          <Form.Item
-            name="sensitive_intercept_enable"
-            label={label(
-              t("aidpKnowledge.sensitiveIntercept"),
-              t("aidpKnowledge.sensitiveInterceptHint")
-            )}
-            className={styles.fullSpan}
-            valuePropName="checked"
-          >
-            <Switch aria-label={t("aidpKnowledge.sensitiveIntercept")} />
-          </Form.Item>
+          {aidpPocMode && (
+            <Form.Item
+              name="sensitive_intercept_enable"
+              label={label(
+                t("aidpKnowledge.sensitiveIntercept"),
+                t("aidpKnowledge.sensitiveInterceptHint")
+              )}
+              className={styles.fullSpan}
+              valuePropName="checked"
+            >
+              <Switch aria-label={t("aidpKnowledge.sensitiveIntercept")} />
+            </Form.Item>
+          )}
           {canConfigureGroupPermissions && (
             <>
               <div
@@ -570,55 +578,57 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
         </div>
       </section>
 
-      <section className={styles.formSection}>
-        {sectionHeading(
-          "summary",
-          t("aidpKnowledge.createSectionSummary"),
-          t("aidpKnowledge.createSummarySectionHint")
-        )}
-        <div id="aidp-create-summary-panel" hidden={!expanded.summary}>
-          <div className={styles.formGrid}>
-            <Form.Item
-              name="summary_enable"
-              label={label(
-                t("aidpKnowledge.createSummaryEnable"),
-                t("aidpKnowledge.createSummaryEnableHint")
-              )}
-              valuePropName="checked"
-            >
-              <Switch aria-label={t("aidpKnowledge.createSummaryEnable")} />
-            </Form.Item>
-            <Form.Item
-              name="summary_model"
-              label={label(
-                t("aidpKnowledge.createSummaryModel"),
-                t("aidpKnowledge.createSummaryModelHint")
-              )}
-              rules={[
-                {
-                  required: summaryEnabled,
-                  message: t("aidpKnowledge.createSummaryModelRequired"),
-                },
-              ]}
-            >
-              <Select
-                showSearch
-                allowClear
-                disabled={!summaryEnabled}
-                loading={llmModelsLoading}
-                notFoundContent={
-                  llmModelsLoading
-                    ? t("aidpKnowledge.createModelLoading")
-                    : t("aidpKnowledge.createModelNone")
-                }
-                placeholder={t("aidpKnowledge.createModelSearch")}
-                optionFilterProp="label"
-                options={llmModelOptions}
-              />
-            </Form.Item>
+      {aidpPocMode && (
+        <section className={styles.formSection}>
+          {sectionHeading(
+            "summary",
+            t("aidpKnowledge.createSectionSummary"),
+            t("aidpKnowledge.createSummarySectionHint")
+          )}
+          <div id="aidp-create-summary-panel" hidden={!expanded.summary}>
+            <div className={styles.formGrid}>
+              <Form.Item
+                name="summary_enable"
+                label={label(
+                  t("aidpKnowledge.createSummaryEnable"),
+                  t("aidpKnowledge.createSummaryEnableHint")
+                )}
+                valuePropName="checked"
+              >
+                <Switch aria-label={t("aidpKnowledge.createSummaryEnable")} />
+              </Form.Item>
+              <Form.Item
+                name="summary_model"
+                label={label(
+                  t("aidpKnowledge.createSummaryModel"),
+                  t("aidpKnowledge.createSummaryModelHint")
+                )}
+                rules={[
+                  {
+                    required: summaryEnabled,
+                    message: t("aidpKnowledge.createSummaryModelRequired"),
+                  },
+                ]}
+              >
+                <Select
+                  showSearch
+                  allowClear
+                  disabled={!summaryEnabled}
+                  loading={llmModelsLoading}
+                  notFoundContent={
+                    llmModelsLoading
+                      ? t("aidpKnowledge.createModelLoading")
+                      : t("aidpKnowledge.createModelNone")
+                  }
+                  placeholder={t("aidpKnowledge.createModelSearch")}
+                  optionFilterProp="label"
+                  options={llmModelOptions}
+                />
+              </Form.Item>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       <section className={styles.formSection}>
         {sectionHeading(

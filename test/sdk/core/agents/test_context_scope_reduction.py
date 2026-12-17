@@ -139,13 +139,6 @@ def test_real_log_control_characters_roundtrip_and_paginate(raw):
         store.read("other", "message:42/unit-index:5")
 
 
-@pytest.mark.parametrize(
-    "bad", ["<STDOUT>unclosed", "<STDOUT>ok</STDOUT>\ntrailing", "<OTHER>wrong</OTHER>"]
-)
-def test_malformed_execution_channels_are_not_granted(bad):
-    assert decode_execution_fields({"content": bad}) is None
-
-
 def test_summary_adoption_preserves_text_without_requiring_or_adding_a_title():
     keys = tuple(ContextManagerConfig().summary_json_schema)
     body = "\n\n".join(

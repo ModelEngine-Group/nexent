@@ -37,6 +37,9 @@ vi.mock("@/components/navigation/SideNavigation", () => ({
   SideNavigation: () => null,
 }));
 vi.mock("@/components/auth/AuthDialogs", () => ({ AuthDialogs: () => null }));
+vi.mock("@/components/providers/AuthenticationProvider", () => ({
+  useAuthenticationContext: () => ({ isLoginModalOpen: false }),
+}));
 vi.mock("@/components/quota/QuotaWarningMonitor", () => ({
   QuotaWarningMonitor: () => null,
 }));

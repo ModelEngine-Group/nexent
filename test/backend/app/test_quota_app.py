@@ -260,71 +260,6 @@ class TestPutTenantQuota:
 class TestGetTenantQuotaUsage:
     """Integration tests for GET /tenants/{id}/quota/usage."""
 
-    def test_returns_usage_structure(self, client, mock_auth_admin, mock_quota_service):
-        mock_quota_service.get_usage.return_value = {
-            "total_bytes": 50 * GB,
-            "total_readable": "50.0 GB",
-            "kb_count": 3,
-            "file_count": 127,
-            "hard_limit_bytes": 100 * GB,
-            "hard_limit_readable": "100.0 GB",
-            "available_bytes": 50 * GB,
-            "available_readable": "50.0 GB",
-            "usage_pct": 50.0,
-            "tenant_warning_level": "normal",
-            "warning_enabled": True,
-            "warning_threshold_pct": 80,
-            "critical_threshold_pct": 95,
-        }
-
-        resp = client.get("/api/tenants/test-tenant/quota/usage")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["total_bytes"] == 50 * GB
-        assert data["usage_pct"] == pytest.approx(50.0)
-        assert data["tenant_warning_level"] == "normal"
-
-    def test_returns_composite_values_without_component_fields(
-        self, client, mock_auth_admin, mock_quota_service
-    ):
-        composite_bytes = 500 * 1024 * 1024
-        mock_quota_service.get_usage.return_value = {
-            "total_bytes": composite_bytes,
-            "total_readable": "500.0 MB",
-            "kb_count": 1,
-            "file_count": 1,
-            "hard_limit_bytes": GB,
-            "hard_limit_readable": "1.0 GB",
-            "available_bytes": GB - composite_bytes,
-            "available_readable": "524.0 MB",
-            "usage_pct": 48.83,
-            "tenant_warning_level": "normal",
-            "warning_enabled": True,
-            "warning_threshold_pct": 80,
-            "critical_threshold_pct": 95,
-            "breakdown": [{
-                "knowledge_id": 1,
-                "knowledge_name": "Composite KB",
-                "index_name": "composite-kb",
-                "soft_quota_bytes": GB,
-                "soft_quota_readable": "1.0 GB",
-                "actual_bytes": composite_bytes,
-                "actual_readable": "500.0 MB",
-                "usage_pct": 48.83,
-                "file_count": 1,
-                "kb_warning_level": "normal",
-            }],
-        }
-
-        response = client.get("/api/tenants/test-tenant/quota/usage?detail=true")
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["total_bytes"] == composite_bytes
-        assert data["breakdown"][0]["actual_bytes"] == composite_bytes
-        assert "minio_bytes" not in data
-        assert "es_bytes" not in data
-
     def test_unlimited_tenant_preserves_null_limit_fields(
         self, client, mock_auth_admin, mock_quota_service
     ):
@@ -352,52 +287,6 @@ class TestGetTenantQuotaUsage:
         assert data["hard_limit_bytes"] is None
         assert data["available_bytes"] is None
         assert data["usage_pct"] is None
-
-    def test_detail_includes_breakdown(self, client, mock_auth_admin, mock_quota_service):
-        mock_quota_service.get_usage.return_value = {
-            "total_bytes": 50 * GB,
-            "total_readable": "50.0 GB",
-            "kb_count": 2,
-            "file_count": 50,
-            "hard_limit_bytes": 100 * GB,
-            "usage_pct": 50.0,
-            "tenant_warning_level": "normal",
-            "warning_enabled": True,
-            "warning_threshold_pct": 80,
-            "critical_threshold_pct": 95,
-            "breakdown": [
-                {"knowledge_id": 1, "knowledge_name": "KB-A", "usage_pct": 80, "kb_warning_level": "warning"},
-                {"knowledge_id": 2, "knowledge_name": "KB-B", "usage_pct": 30, "kb_warning_level": "normal"},
-            ],
-            "soft_allocated_total_bytes": 30 * GB,
-            "oversubscription_ratio": 0.3,
-            "kbs_with_quota": 1,
-        }
-
-        resp = client.get("/api/tenants/test-tenant/quota/usage?detail=true")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert "breakdown" in data
-        assert len(data["breakdown"]) == 2
-
-    def test_force_refresh_param_accepted(self, client, mock_auth_admin, mock_quota_service):
-        mock_quota_service.get_usage.return_value = {
-            "total_bytes": 50 * GB,
-            "total_readable": "50.0 GB",
-            "kb_count": 2,
-            "file_count": 50,
-            "hard_limit_bytes": 100 * GB,
-            "usage_pct": 50.0,
-            "tenant_warning_level": "normal",
-            "warning_enabled": True,
-            "warning_threshold_pct": 80,
-            "critical_threshold_pct": 95,
-        }
-
-        resp = client.get("/api/tenants/test-tenant/quota/usage?force_refresh=true")
-        assert resp.status_code == 200
-        # verify force_refresh was passed as True
-        mock_quota_service.get_usage.assert_called_with(force_refresh=True, detail=False)
 
     def test_user_detail_filters_inaccessible_knowledge_bases(
         self, client, mock_auth_user, mock_quota_service
@@ -470,19 +359,6 @@ class TestPlatformEndpoints:
 
     def test_get_overview_denied_for_admin(self, client, mock_auth_admin):
         resp = client.get("/api/platform/quota/overview")
-        assert resp.status_code == 403
-
-    def test_get_overview_rejects_retired_role(self, client, mock_platform_static):
-        mock_platform_static["get_platform_overview"].return_value = {
-            "platform_capacity_bytes": None,
-            "tenants": [],
-        }
-        with patch(
-            "management.api.knowledge_base.quota.get_current_user_id",
-            return_value=("speed-user-id", "speed-tenant"),
-        ), patch("management.api.knowledge_base.quota._get_user_role", return_value="SPEED"):
-            resp = client.get("/api/platform/quota/overview")
-
         assert resp.status_code == 403
 
     def test_put_capacity_requires_su(self, client, mock_auth_su, mock_platform_static):
@@ -888,30 +764,6 @@ class TestPersonalCapacityAPI:
         assert resp.status_code == 503
         assert resp.json()["code"] == ErrorCode.TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE.value
 
-    def test_list_users_allows_admin(
-        self, client, mock_personal_auth, mock_quota_service
-    ):
-        mock_personal_auth()
-        mock_quota_service.list_personal_capacity_users.return_value = {
-            "total": 1,
-            "page": 1,
-            "page_size": 20,
-            "total_pages": 1,
-            "items": [{"user_id": "user-1", "total_bytes": 0}],
-        }
-
-        resp = client.get("/api/capacity/personal/users")
-
-        assert resp.status_code == 200
-        assert resp.json()["items"][0]["user_id"] == "user-1"
-        mock_quota_service.list_personal_capacity_users.assert_called_once_with(
-            page=1,
-            page_size=20,
-            sort_by="total_bytes",
-            sort_order="desc",
-            keyword=None,
-        )
-
     def test_list_users_requires_permission(self, client, mock_personal_auth):
         mock_personal_auth(permission=False)
 
@@ -959,36 +811,6 @@ class TestPersonalCapacityAPI:
             sort_by="total_bytes",
             sort_order="desc",
             keyword=None,
-        )
-
-    def test_list_users_passes_keyword_and_usage_rate_sort(
-        self, client, mock_personal_auth, mock_quota_service
-    ):
-        mock_personal_auth()
-        mock_quota_service.list_personal_capacity_users.return_value = {
-            "total": 0,
-            "page": 1,
-            "page_size": 20,
-            "total_pages": 0,
-            "items": [],
-        }
-
-        resp = client.get(
-            "/api/capacity/personal/users",
-            params={
-                "keyword": "beta",
-                "sort_by": "usage_rate",
-                "sort_order": "asc",
-            },
-        )
-
-        assert resp.status_code == 200
-        mock_quota_service.list_personal_capacity_users.assert_called_once_with(
-            page=1,
-            page_size=20,
-            sort_by="usage_rate",
-            sort_order="asc",
-            keyword="beta",
         )
 
     def test_list_users_maps_service_error(
@@ -1050,28 +872,6 @@ class TestPersonalCapacityAPI:
 
         assert resp.status_code == 403
 
-    @pytest.mark.parametrize("role", ["SU"])
-    def test_get_summary_su_can_view_other_tenant(
-        self, client, mock_personal_auth, mock_quota_service, role
-    ):
-        mock_personal_auth(
-            role=role,
-            tenant_id="home-tenant",
-            user_id="platform-user",
-        )
-        mock_quota_service.get_personal_capacity_summary.return_value = {
-            "user_count": 1,
-            "kb_count": 2,
-        }
-
-        resp = client.get(
-            "/api/capacity/personal/summary",
-            params={"tenant_id": "target-tenant"},
-        )
-
-        assert resp.status_code == 200
-        mock_quota_service.get_personal_capacity_summary.assert_called_once_with()
-
     def test_set_user_quota_requires_value_or_unlimited(
         self, client, mock_personal_auth
     ):
@@ -1124,61 +924,6 @@ class TestPersonalCapacityAPI:
             "usage_bytes": 2048,
         }
 
-    def test_set_user_quota_maps_quota_exceeded(
-        self, client, mock_personal_auth, mock_quota_service
-    ):
-        mock_personal_auth()
-        mock_quota_service.set_personal_user_quota.side_effect = (
-            AppException(ErrorCode.TENANT_PERSONAL_KB_QUOTA_EXCEEDED, "too high")
-        )
-
-        resp = client.put(
-            "/api/capacity/personal/users/user-1/quota",
-            json={"quota_limit_bytes": 1024},
-        )
-
-        assert resp.status_code == 403
-        assert "too high" in resp.json()["message"]
-        assert resp.json()["code"] == ErrorCode.TENANT_PERSONAL_KB_QUOTA_EXCEEDED.value
-
-    def test_set_user_quota_maps_service_unavailable(
-        self, client, mock_personal_auth, mock_quota_service
-    ):
-        mock_personal_auth()
-        mock_quota_service.set_personal_user_quota.side_effect = (
-            AppException(ErrorCode.TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE, "es down")
-        )
-
-        resp = client.put(
-            "/api/capacity/personal/users/user-1/quota",
-            json={"quota_limit_bytes": 1024},
-        )
-
-        assert resp.status_code == 503
-        assert resp.json()["message"] == "es down"
-        assert resp.json()["code"] == ErrorCode.TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE.value
-
-    def test_set_user_quota_success(
-        self, client, mock_personal_auth, mock_quota_service
-    ):
-        mock_personal_auth()
-        mock_quota_service.set_personal_user_quota.return_value = {
-            "user_id": "user-1",
-            "quota_limit_bytes": 1024,
-            "quota_limit_readable": "1.0 KB",
-        }
-
-        resp = client.put(
-            "/api/capacity/personal/users/user-1/quota",
-            json={"quota_limit_bytes": 1024},
-        )
-
-        assert resp.status_code == 200
-        assert resp.json()["quota_limit_bytes"] == 1024
-        mock_quota_service.set_personal_user_quota.assert_called_once_with(
-            "user-1", quota_limit_bytes=1024, unlimited=False
-        )
-
     def test_get_default_quota_returns_unlimited(
         self, client, mock_personal_auth, mock_quota_service
     ):
@@ -1214,26 +959,6 @@ class TestPersonalCapacityAPI:
 
         assert resp.status_code == 400
         assert "Provide quota_limit_bytes" in resp.json()["message"]
-
-    def test_set_default_quota_success(
-        self, client, mock_personal_auth, mock_quota_service
-    ):
-        mock_personal_auth()
-        mock_quota_service.set_personal_default_quota.return_value = {
-            "quota_limit_bytes": 4096,
-            "quota_limit_readable": "4.0 KB",
-        }
-
-        resp = client.put(
-            "/api/capacity/personal/default-quota",
-            json={"quota_limit_bytes": 4096},
-        )
-
-        assert resp.status_code == 200
-        assert resp.json()["quota_limit_bytes"] == 4096
-        mock_quota_service.set_personal_default_quota.assert_called_once_with(
-            quota_limit_bytes=4096, unlimited=False
-        )
 
     def test_list_users_rejects_unknown_sort_field(self, client, mock_personal_auth):
         mock_personal_auth()

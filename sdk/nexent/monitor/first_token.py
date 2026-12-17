@@ -14,6 +14,22 @@ def _nonempty(value: Any) -> bool:
     return isinstance(value, str) and bool(value)
 
 
+def has_reasoning_output(delta: Any) -> bool:
+    """Count plaintext reasoning and summaries, never signatures or encrypted data."""
+    if _nonempty(_field(delta, "reasoning_content")) or _nonempty(_field(delta, "reasoning")):
+        return True
+    details = _field(delta, "reasoning_details")
+    if not isinstance(details, (list, tuple)):
+        return False
+    for detail in details:
+        kind = _field(detail, "type")
+        if kind == "reasoning.text" and _nonempty(_field(detail, "text")):
+            return True
+        if kind == "reasoning.summary" and _nonempty(_field(detail, "summary")):
+            return True
+    return False
+
+
 def stream_token_basis(chunk: Any) -> str | None:
     """Ignore role, usage, finish and tool identity chunks without output deltas."""
     choices = _field(chunk, "choices")
@@ -23,7 +39,7 @@ def stream_token_basis(chunk: Any) -> str | None:
         delta = _field(choice, "delta")
         if _nonempty(_field(delta, "content")):
             return "content"
-        if any(_nonempty(_field(delta, key)) for key in ("reasoning", "reasoning_content")):
+        if has_reasoning_output(delta):
             return "reasoning"
         calls = _field(delta, "tool_calls")
         if isinstance(calls, (list, tuple)) and any(

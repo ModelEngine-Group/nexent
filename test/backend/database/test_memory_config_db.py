@@ -2,6 +2,7 @@
 
 import sys
 import types
+from contextlib import contextmanager
 from unittest.mock import MagicMock
 
 import pytest
@@ -47,9 +48,17 @@ from management.db.memory.config import soft_delete_all_configs_by_user_id
 @pytest.fixture
 def mock_session_ctx():
     session = MagicMock(name="session")
-    ctx = MagicMock(name="ctx")
-    ctx.__enter__.return_value = session
-    ctx.__exit__.return_value = None
+
+    @contextmanager
+    def ctx():
+        try:
+            yield session
+        except Exception:
+            session.rollback()
+            raise
+        else:
+            session.commit()
+
     return session, ctx
 
 
@@ -62,7 +71,7 @@ def test_soft_delete_all_configs_by_user_id_success(monkeypatch, mock_session_ct
     mock_query.filter.return_value = mock_filter
     session.query.return_value = mock_query
 
-    monkeypatch.setattr("management.db.memory.config.get_db_session", lambda: ctx)
+    monkeypatch.setattr("management.db.memory.config.get_db_session", ctx)
 
     ok = soft_delete_all_configs_by_user_id("user-1", actor="user-1")
 
@@ -81,7 +90,7 @@ def test_soft_delete_all_configs_by_user_id_failure(monkeypatch, mock_session_ct
     mock_query.filter.return_value = mock_filter
     session.query.return_value = mock_query
 
-    monkeypatch.setattr("management.db.memory.config.get_db_session", lambda: ctx)
+    monkeypatch.setattr("management.db.memory.config.get_db_session", ctx)
 
     ok = soft_delete_all_configs_by_user_id("user-2", actor="user-2")
 

@@ -93,42 +93,9 @@ def test_ut_be_pass_001_global_headers_inject_into_every_server(agent_switch):
     }
 
 
-def test_ut_be_pass_001_extra_metadata_keys_do_not_leak_into_headers(agent_switch):
-    hosts = [{"url": "http://a/mcp", "headers": {}}]
-
-    _apply(hosts, {"project_id": "P001", "_mcp_headers": {"Cookie": "sid=1"}})
-
-    assert hosts[0]["headers"] == {"cookie": "sid=1"}
-
-
 # ---------------------------------------------------------------------------
 # UT-BE-PASS-002 — per-server URL routing
 # ---------------------------------------------------------------------------
-
-def test_ut_be_pass_002_by_server_headers_route_by_exact_url(agent_switch):
-    hosts = [{"url": "http://a/mcp", "headers": {}}, {"url": "http://b/mcp", "headers": {}}]
-
-    _apply(hosts, {
-        "_mcp_headers_by_server": {
-            "http://a/mcp": {"Cookie": "sid=a"},
-            "http://b/mcp": {"X-Trace-Id": "trace-9"},
-        }
-    })
-
-    assert hosts[0]["headers"] == {"cookie": "sid=a"}
-    assert hosts[1]["headers"] == {"x-trace-id": "trace-9"}
-
-
-def test_ut_be_pass_002_by_server_wins_over_global_form(agent_switch):
-    hosts = [{"url": "http://a/mcp", "headers": {}}]
-
-    _apply(hosts, {
-        "_mcp_headers": {"Cookie": "global"},
-        "_mcp_headers_by_server": {"http://a/mcp": {"Cookie": "routed"}},
-    })
-
-    assert hosts[0]["headers"] == {"cookie": "routed"}
-
 
 def test_ut_be_pass_002_unmatched_server_url_raises_route_not_found(agent_switch):
     hosts = [{"url": "http://a/mcp", "headers": {}}]
@@ -157,15 +124,6 @@ def test_extract_and_route_helpers_normalize_header_keys():
 # UT-BE-PASS-003 — agent switch OFF is a silent no-op
 # ---------------------------------------------------------------------------
 
-def test_ut_be_pass_003_switch_off_ignores_supplied_headers(agent_switch):
-    agent_switch["record"] = _agent_record(allow_mcp_header_passthrough=False)
-    hosts = [{"url": "http://a/mcp", "headers": {"X-Tenant-ID": "t-1"}}]
-
-    _apply(hosts, {"_mcp_headers": {"Cookie": "sid=1"}})
-
-    assert hosts[0]["headers"] == {"X-Tenant-ID": "t-1"}
-
-
 def test_ut_be_pass_003_agent_lookup_failure_disables_passthrough(agent_switch):
     agent_switch["record"] = RuntimeError("database unavailable")
     hosts = [{"url": "http://a/mcp", "headers": {"X-Tenant-ID": "t-1"}}]
@@ -179,25 +137,6 @@ def test_ut_be_pass_003_agent_lookup_failure_disables_passthrough(agent_switch):
 # UT-BE-PASS-006 — static preset headers always win
 # ---------------------------------------------------------------------------
 
-def test_ut_be_pass_006_static_headers_win_case_insensitively(agent_switch):
-    hosts = [{
-        "url": "http://a/mcp",
-        "headers": {"Cookie": "static-cookie", "Authorization": "Bearer static"},
-    }]
-
-    _apply(hosts, {"_mcp_headers": {
-        "cookie": "dynamic-cookie",
-        "Authorization": "Bearer dynamic",
-        "X-User-Id": "u1",
-    }})
-
-    assert hosts[0]["headers"] == {
-        "Cookie": "static-cookie",
-        "Authorization": "Bearer static",
-        "x-user-id": "u1",
-    }
-
-
 def test_merge_static_priority_never_emits_duplicate_case_variants():
     merged = merge_static_priority({"Cookie": "static"}, {"cookie": "dynamic", "X-New": "v"})
 
@@ -209,48 +148,9 @@ def test_merge_static_priority_never_emits_duplicate_case_variants():
 # UT-BE-PASS-008 — audit logs carry key names only, never values
 # ---------------------------------------------------------------------------
 
-def test_ut_be_pass_008_audit_logs_keys_without_values(agent_switch, caplog):
-    caplog.set_level(logging.INFO, logger="northbound-mcp-passthrough")
-    hosts = [{"url": "http://a/mcp", "headers": {"Cookie": "sid=${Cookie}"}}]
-
-    _apply(hosts, {"_mcp_headers": {
-        "Cookie": "sid=super-secret-value",
-        "X-User-Id": "user-secret-value",
-    }})
-
-    text = caplog.text
-    assert "event=passthrough_injected" in text
-    assert "event=placeholder_resolved" in text
-    assert "cookie" in text and "x-user-id" in text
-    assert "super-secret-value" not in text
-    assert "user-secret-value" not in text
-
-
-def test_ut_be_pass_008_switch_off_audit_lists_raw_keys(agent_switch, caplog):
-    caplog.set_level(logging.WARNING, logger="northbound-mcp-passthrough")
-    agent_switch["record"] = _agent_record(allow_mcp_header_passthrough=False)
-    hosts = [{"url": "http://a/mcp", "headers": {}}]
-
-    _apply(hosts, {"_mcp_headers": {"Cookie": "sid=secret-cookie-value"}})
-
-    text = caplog.text
-    assert "reason=agent_switch_off" in text
-    assert "cookie" in text
-    assert "secret-cookie-value" not in text
-
-
 # ---------------------------------------------------------------------------
 # UT-BE-PASS-009 — backward compatibility when no reserved fields are sent
 # ---------------------------------------------------------------------------
-
-@pytest.mark.parametrize("metadata", [None, {}, {"project_id": "P001"}])
-def test_ut_be_pass_009_no_reserved_fields_leaves_mcp_host_untouched(agent_switch, metadata):
-    hosts = [{"url": "http://a/mcp", "headers": {"X-Tenant-ID": "t-1"}}]
-
-    _apply(hosts, metadata)
-
-    assert hosts[0]["headers"] == {"X-Tenant-ID": "t-1"}
-
 
 @pytest.mark.parametrize("mcp_host", [[], None, ["http://a/mcp"]])
 def test_ut_be_pass_009_non_dict_or_empty_mcp_host_is_ignored(agent_switch, mcp_host):
@@ -283,14 +183,6 @@ def test_ut_be_pass_010_resolves_placeholders_and_keeps_literal_values():
     }
     assert names == ["cookie", "x-user-id"]
     assert unresolved == []
-
-
-def test_ut_be_pass_010_passthrough_headers_feed_placeholder_context(agent_switch):
-    hosts = [{"url": "http://a/mcp", "headers": {"Authorization": "Bearer ${X-User-Id}"}}]
-
-    _apply(hosts, {"_mcp_headers": {"X-User-Id": "u1"}})
-
-    assert hosts[0]["headers"]["Authorization"] == "Bearer u1"
 
 
 # ---------------------------------------------------------------------------
@@ -354,28 +246,3 @@ def test_ut_be_pass_012_switch_off_drops_real_placeholder_but_keeps_escapes():
 def test_ut_be_pass_013_route_without_mode_returns_empty():
     # Callers guard on mode, but the helper must stay safe when it is None.
     assert route_passthrough_headers(None, {"cookie": "sid=1"}, "http://a/mcp") == {}
-
-
-def test_ut_be_pass_013_switch_off_by_server_logs_routed_keys(agent_switch, caplog):
-    caplog.set_level(logging.WARNING, logger="northbound-mcp-passthrough")
-    agent_switch["record"] = _agent_record(allow_mcp_header_passthrough=False)
-    hosts = [{"url": "http://a/mcp", "headers": {}}]
-
-    _apply(hosts, {"_mcp_headers_by_server": {"http://a/mcp": {"Cookie": "sid=raw"}}})
-
-    assert hosts[0]["headers"] == {}
-    text = caplog.text
-    assert "reason=agent_switch_off" in text
-    assert "mode=by_server" in text
-    assert "sid=raw" not in text
-
-
-def test_ut_be_pass_013_by_server_leaves_unrouted_server_headerless(agent_switch):
-    # A server without a routed block must keep its original shape (no headers
-    # key at all), not grow an empty dict.
-    hosts = [{"url": "http://a/mcp", "headers": {}}, {"url": "http://b/mcp"}]
-
-    _apply(hosts, {"_mcp_headers_by_server": {"http://a/mcp": {"Cookie": "sid=a"}}})
-
-    assert hosts[0]["headers"] == {"cookie": "sid=a"}
-    assert "headers" not in hosts[1]

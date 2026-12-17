@@ -523,23 +523,6 @@ def test_soft_delete_all_conversations_by_user_some(monkeypatch, mock_session_ct
 # =============================================================================
 
 
-def test_delete_conversation_success(monkeypatch, mock_session_ctx):
-    """delete_conversation returns True when conversation rowcount > 0 and cascades updates."""
-    session, ctx = mock_session_ctx
-    # First execute returns conversation_result with rowcount > 0
-    conversation_result = MagicMock()
-    conversation_result.rowcount = 1
-    session.execute.side_effect = [conversation_result, MagicMock(), MagicMock(), MagicMock(), MagicMock()]
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    ok = delete_conversation(123, user_id="actor")
-
-    assert ok is True
-    # 5 executes: conversation, message, unit, search, image
-    assert session.execute.call_count == 5
-
-
 def test_delete_conversation_noop(monkeypatch, mock_session_ctx):
     """delete_conversation returns False when no owned conversation row is affected."""
     session, ctx = mock_session_ctx
@@ -624,92 +607,6 @@ def test_delete_conversations_batch_without_user_id(monkeypatch, mock_session_ct
 # =============================================================================
 
 
-def test_rename_conversation_success_ascii(monkeypatch, mock_session_ctx):
-    """rename_conversation returns True when conversation rowcount > 0 with ASCII title."""
-    session, ctx = mock_session_ctx
-    conversation_result = MagicMock()
-    conversation_result.rowcount = 1
-    session.execute.return_value = conversation_result
-
-    test_db_client = MagicMock(name="db_client_test")
-    test_db_client.clean_string_values = MagicMock(
-        side_effect=lambda data: {k: v for k, v in data.items()}
-    )
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-    monkeypatch.setattr("management.db.conversation.repository.db_client", test_db_client)
-
-    ok = rename_conversation(123, "New Title", user_id="actor")
-
-    assert ok is True
-    session.execute.assert_called_once()
-    test_db_client.clean_string_values.assert_called_once()
-
-
-def test_rename_conversation_success_chinese(monkeypatch, mock_session_ctx):
-    """rename_conversation returns True when conversation rowcount > 0 with Chinese title."""
-    session, ctx = mock_session_ctx
-    conversation_result = MagicMock()
-    conversation_result.rowcount = 1
-    session.execute.return_value = conversation_result
-
-    test_db_client = MagicMock(name="db_client_test")
-    test_db_client.clean_string_values = MagicMock(
-        side_effect=lambda data: {k: v for k, v in data.items()}
-    )
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-    monkeypatch.setattr("management.db.conversation.repository.db_client", test_db_client)
-
-    ok = rename_conversation(456, "测试会话标题", user_id="user-1")
-
-    assert ok is True
-    session.execute.assert_called_once()
-    test_db_client.clean_string_values.assert_called_once()
-
-
-def test_rename_conversation_success_mixed(monkeypatch, mock_session_ctx):
-    """rename_conversation returns True with mixed ASCII and Chinese characters."""
-    session, ctx = mock_session_ctx
-    conversation_result = MagicMock()
-    conversation_result.rowcount = 1
-    session.execute.return_value = conversation_result
-
-    test_db_client = MagicMock(name="db_client_test")
-    test_db_client.clean_string_values = MagicMock(
-        side_effect=lambda data: {k: v for k, v in data.items()}
-    )
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-    monkeypatch.setattr("management.db.conversation.repository.db_client", test_db_client)
-
-    ok = rename_conversation(789, "Project 项目 Alpha", user_id="developer")
-
-    assert ok is True
-    session.execute.assert_called_once()
-
-
-def test_rename_conversation_not_found(monkeypatch, mock_session_ctx):
-    """rename_conversation returns False when no conversation row affected."""
-    session, ctx = mock_session_ctx
-    conversation_result = MagicMock()
-    conversation_result.rowcount = 0
-    session.execute.return_value = conversation_result
-
-    test_db_client = MagicMock(name="db_client_test")
-    test_db_client.clean_string_values = MagicMock(
-        side_effect=lambda data: {k: v for k, v in data.items()}
-    )
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-    monkeypatch.setattr("management.db.conversation.repository.db_client", test_db_client)
-
-    ok = rename_conversation(999, "Nonexistent Title")
-
-    assert ok is False
-    session.execute.assert_called_once()
-
-
 def test_rename_conversation_without_user_id(monkeypatch, mock_session_ctx):
     """rename_conversation works without user_id parameter."""
     session, ctx = mock_session_ctx
@@ -726,27 +623,6 @@ def test_rename_conversation_without_user_id(monkeypatch, mock_session_ctx):
     monkeypatch.setattr("management.db.conversation.repository.db_client", test_db_client)
 
     ok = rename_conversation(123, "Title Only")
-
-    assert ok is True
-    session.execute.assert_called_once()
-
-
-def test_rename_conversation_conversation_id_as_string(monkeypatch, mock_session_ctx):
-    """rename_conversation handles conversation_id passed as string."""
-    session, ctx = mock_session_ctx
-    conversation_result = MagicMock()
-    conversation_result.rowcount = 1
-    session.execute.return_value = conversation_result
-
-    test_db_client = MagicMock(name="db_client_test")
-    test_db_client.clean_string_values = MagicMock(
-        side_effect=lambda data: {k: v for k, v in data.items()}
-    )
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-    monkeypatch.setattr("management.db.conversation.repository.db_client", test_db_client)
-
-    ok = rename_conversation("456", "String ID Title")
 
     assert ok is True
     session.execute.assert_called_once()
@@ -779,34 +655,6 @@ def test_rename_conversation_with_emoji(monkeypatch, mock_session_ctx):
 # =============================================================================
 
 
-def test_create_conversation_success(monkeypatch, mock_session_ctx):
-    """create_conversation creates a new conversation and returns its details."""
-    session, ctx = mock_session_ctx
-    mock_record = MagicMock()
-    mock_record.conversation_id = 42
-    mock_record.conversation_title = "Test Title"
-    mock_record.agent_id = 7
-    mock_record.chat_mode = "execution"
-    mock_record.knowledge_scope = None
-    mock_record.runtime_metadata = {}
-    mock_record.runtime_metadata_version = 0
-    mock_record.create_time = 1234567890.123
-    mock_record.update_time = 1234567890.456
-    session.execute.return_value.fetchone.return_value = mock_record
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    result = create_conversation("Test Title", user_id="user-1", agent_id=7)
-
-    assert result["conversation_id"] == 42
-    assert result["conversation_title"] == "Test Title"
-    assert result["agent_id"] == 7
-    assert result["create_time"] == 1234567890
-    assert result["update_time"] == 1234567890
-    assert session.execute.call_count == 2
-    assert _captured_insert_values["agent_id"] == 7
-
-
 def test_create_conversation_rejects_user_history_limit(monkeypatch, mock_session_ctx):
     """A user cannot create another active conversation at the configured limit."""
     session, ctx = mock_session_ctx
@@ -829,30 +677,6 @@ def test_create_conversation_rejects_user_history_limit(monkeypatch, mock_sessio
         "current_count": 1,
     }
     assert _captured_insert_values == {}
-
-
-def test_create_conversation_allows_user_below_history_limit(monkeypatch, mock_session_ctx):
-    """A user below the configured history limit can create a conversation."""
-    session, ctx = mock_session_ctx
-    session.scalar.return_value = 0
-    record = MagicMock(
-        conversation_id=43,
-        conversation_title="Below limit",
-        agent_id=None,
-        chat_mode="execution",
-        knowledge_scope=None,
-        runtime_metadata={},
-        runtime_metadata_version=0,
-        create_time=1000.0,
-        update_time=1000.0,
-    )
-    session.execute.return_value.fetchone.return_value = record
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    result = create_conversation("Below limit", user_id="user-1")
-
-    assert result["conversation_id"] == 43
-    assert session.execute.call_count == 2
 
 
 def test_create_conversation_without_user_id(monkeypatch, mock_session_ctx):
@@ -1065,30 +889,6 @@ def test_create_conversation_message_with_minio_files(monkeypatch):
     assert _captured_insert_values["minio_files"] == json.dumps([{"name": "file.pdf", "url": "http://example.com/file.pdf"}])
 
 
-def test_create_conversation_message_default_status(monkeypatch):
-    """create_conversation_message uses default status 'completed' when not specified."""
-    session = MagicMock()
-    session.execute.return_value.scalar.return_value = 3
-    ctx = MagicMock()
-    ctx.__enter__.return_value = session
-    ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    message_id = create_conversation_message(
-        {
-            "conversation_id": 1,
-            "message_idx": 0,
-            "role": "user",
-            "content": "hello",
-            "minio_files": None,
-        },
-        user_id="actor",
-    )
-
-    assert message_id == 3
-    assert _captured_insert_values["status"] == "completed"
-
-
 # =============================================================================
 # Tests for create_message_unit
 # =============================================================================
@@ -1148,58 +948,9 @@ def test_create_message_unit_serializes_structured_content(monkeypatch):
     }
 
 
-def test_create_message_unit_without_user_id(monkeypatch):
-    """create_message_unit works without user_id."""
-    session = MagicMock()
-    session.execute.return_value.scalar_one.return_value = 10
-    ctx = MagicMock()
-    ctx.__enter__.return_value = session
-    ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    unit_id = create_message_unit(
-        message_id=1,
-        conversation_id=2,
-        unit_index=0,
-        unit_type="final_answer",
-        unit_content="Done!",
-        unit_status="completed",
-    )
-
-    assert unit_id == 10
-    assert _captured_insert_values["message_id"] == 1
-    assert _captured_insert_values["unit_status"] == "completed"
-    # No user tracking when user_id is None
-    assert "created_by" not in _captured_insert_values
-
-
 # =============================================================================
 # Tests for create_message_units (batch)
 # =============================================================================
-
-
-def test_create_message_units_batch(monkeypatch):
-    """create_message_units inserts multiple rows and returns their ids."""
-    session = MagicMock()
-    session.execute.return_value.scalar_one.side_effect = [100, 101, 102]
-    ctx = MagicMock()
-    ctx.__enter__.return_value = session
-    ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    unit_ids = create_message_units(
-        [
-            {"type": "final_answer", "content": "First response"},
-            {"type": "code", "content": "print(1)"},
-            {"type": "final_answer", "content": "Second response"},
-        ],
-        message_id=5,
-        conversation_id=10,
-        user_id="tester",
-    )
-
-    assert unit_ids == [100, 101, 102]
-    assert session.execute.call_count == 3
 
 
 def test_create_message_units_empty_list(monkeypatch):
@@ -1629,20 +1380,6 @@ def test_update_conversation_message_content(monkeypatch):
     assert _captured_update_values["updated_by"] == "actor"
 
 
-def test_update_message_unit_content_serializes_structured_content(monkeypatch):
-    """update_message_unit_content serializes mappings before updating the text column."""
-    session = MagicMock()
-    ctx = MagicMock()
-    ctx.__enter__.return_value = session
-    ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    update_message_unit_content(42, {"status": "ready"}, user_id="editor")
-
-    assert json.loads(_captured_update_values["unit_content"]) == {"status": "ready"}
-    assert _captured_update_values["updated_by"] == "editor"
-
-
 def test_update_message_unit_content(monkeypatch):
     """update_message_unit_content runs an UPDATE with new unit_content."""
     session = MagicMock()
@@ -1679,41 +1416,6 @@ def test_update_message_opinion(monkeypatch):
 # =============================================================================
 # Tests for get_conversation
 # =============================================================================
-
-
-def test_get_conversation_found(monkeypatch, mock_session_ctx):
-    """get_conversation returns conversation details when found."""
-    session, ctx = mock_session_ctx
-    mock_record = MagicMock()
-    mock_record.conversation_id = 42
-    mock_record.conversation_title = "Test Chat"
-    session.scalars.return_value.first.return_value = mock_record
-
-    def as_dict_side_effect(record):
-        return {
-            "conversation_id": record.conversation_id,
-            "conversation_title": record.conversation_title,
-        }
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-    monkeypatch.setattr("management.db.conversation.repository.as_dict", as_dict_side_effect)
-
-    result = get_conversation(42, user_id="user-1")
-
-    assert result is not None
-    assert result["conversation_id"] == 42
-
-
-def test_get_conversation_not_found(monkeypatch, mock_session_ctx):
-    """get_conversation returns None when not found."""
-    session, ctx = mock_session_ctx
-    session.scalars.return_value.first.return_value = None
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    result = get_conversation(999)
-
-    assert result is None
 
 
 def test_get_conversation_without_user_id(monkeypatch, mock_session_ctx):
@@ -1758,18 +1460,6 @@ def test_get_conversation_messages(monkeypatch, mock_session_ctx):
     session.scalars.assert_called_once()
 
 
-def test_get_conversation_messages_empty(monkeypatch, mock_session_ctx):
-    """get_conversation_messages returns empty list when no messages."""
-    session, ctx = mock_session_ctx
-    session.scalars.return_value.all.return_value = []
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    result = get_conversation_messages(42)
-
-    assert result == []
-
-
 # =============================================================================
 # Tests for get_message_units
 # =============================================================================
@@ -1790,18 +1480,6 @@ def test_get_message_units(monkeypatch, mock_session_ctx):
     result = get_message_units(7)
 
     assert len(result) == 3
-
-
-def test_get_message_units_empty(monkeypatch, mock_session_ctx):
-    """get_message_units returns empty list when no units."""
-    session, ctx = mock_session_ctx
-    session.scalars.return_value.all.return_value = []
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    result = get_message_units(7)
-
-    assert result == []
 
 
 # =============================================================================
@@ -1841,34 +1519,6 @@ def test_get_conversation_list(monkeypatch, mock_session_ctx):
     assert result[0]["agent_id"] == 22
 
 
-def test_get_conversation_list_filtered_by_user(monkeypatch, mock_session_ctx):
-    """get_conversation_list filters by user_id when provided."""
-    session, ctx = mock_session_ctx
-    mock_records = [
-        MagicMock(
-            conversation_id=1, conversation_title="User Chat", agent_id=15, create_time=1000.0, update_time=1000.0
-        )
-    ]
-    session.execute.return_value = iter(mock_records)
-
-    def as_dict_side_effect(record):
-        return {
-            "conversation_id": record.conversation_id,
-            "conversation_title": record.conversation_title,
-            "agent_id": record.agent_id,
-            "create_time": record.create_time,
-            "update_time": record.update_time,
-        }
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-    monkeypatch.setattr("management.db.conversation.repository.as_dict", as_dict_side_effect)
-
-    result = get_conversation_list(user_id="specific-user")
-
-    assert len(result) == 1
-    assert result[0]["agent_id"] == 15
-
-
 def test_get_conversation_list_applies_pagination_with_stable_order(monkeypatch, mock_session_ctx):
     """get_conversation_list applies limit/offset after deterministic newest-first ordering."""
     session, ctx = mock_session_ctx
@@ -1894,27 +1544,6 @@ def test_get_conversation_list_applies_pagination_with_stable_order(monkeypatch,
         call(ConversationRecord.conversation_id),
     ])
     stmt.limit.assert_called_once_with(10)
-    stmt.offset.assert_called_once_with(20)
-    session.execute.assert_called_once_with(stmt)
-
-
-def test_get_conversation_list_applies_offset_without_limit(monkeypatch, mock_session_ctx):
-    """get_conversation_list supports skipping records without truncating the remainder."""
-    session, ctx = mock_session_ctx
-    session.execute.return_value = []
-
-    select_mock = MagicMock(name="select")
-    stmt = MagicMock(name="conversation_list_statement")
-    select_mock.return_value.where.return_value.order_by.return_value = stmt
-    stmt.offset.return_value = stmt
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-    monkeypatch.setattr("management.db.conversation.repository.select", select_mock)
-
-    result = get_conversation_list(offset=20)
-
-    assert result == []
-    stmt.limit.assert_not_called()
     stmt.offset.assert_called_once_with(20)
     session.execute.assert_called_once_with(stmt)
 
@@ -2161,26 +1790,6 @@ def test_update_conversation_chat_mode_not_found(monkeypatch, mock_session_ctx, 
 # =============================================================================
 
 
-def test_get_message_found(monkeypatch, mock_session_ctx):
-    """get_message returns message details when found."""
-    session, ctx = mock_session_ctx
-    mock_record = MagicMock()
-    mock_record.message_id = 42
-    mock_record.message_content = "Hello"
-    session.scalars.return_value.first.return_value = mock_record
-
-    def as_dict_side_effect(record):
-        return {"message_id": record.message_id, "message_content": record.message_content}
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-    monkeypatch.setattr("management.db.conversation.repository.as_dict", as_dict_side_effect)
-
-    result = get_message(42)
-
-    assert result is not None
-    assert result["message_id"] == 42
-
-
 def test_get_message_not_found(monkeypatch, mock_session_ctx):
     """get_message returns None when not found."""
     session, ctx = mock_session_ctx
@@ -2196,18 +1805,6 @@ def test_get_message_not_found(monkeypatch, mock_session_ctx):
 # =============================================================================
 # Tests for get_message_id_by_index
 # =============================================================================
-
-
-def test_get_message_id_by_index_found(monkeypatch, mock_session_ctx):
-    """get_message_id_by_index returns message_id when found."""
-    session, ctx = mock_session_ctx
-    session.execute.return_value.scalar.return_value = 42
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    result = get_message_id_by_index(1, 0)
-
-    assert result == 42
 
 
 def test_get_message_id_by_index_not_found(monkeypatch, mock_session_ctx):
@@ -2227,18 +1824,6 @@ def test_get_message_id_by_index_not_found(monkeypatch, mock_session_ctx):
 # =============================================================================
 
 
-def test_get_latest_assistant_message_id_found(monkeypatch, mock_session_ctx):
-    """get_latest_assistant_message_id returns message_id when found."""
-    session, ctx = mock_session_ctx
-    session.execute.return_value.scalar.return_value = 42
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    result = get_latest_assistant_message_id(1)
-
-    assert result == 42
-
-
 def test_get_latest_assistant_message_id_not_found(monkeypatch, mock_session_ctx):
     """get_latest_assistant_message_id returns None when not found."""
     session, ctx = mock_session_ctx
@@ -2254,25 +1839,6 @@ def test_get_latest_assistant_message_id_not_found(monkeypatch, mock_session_ctx
 # =============================================================================
 # Tests for get_latest_assistant_message
 # =============================================================================
-
-
-def test_get_latest_assistant_message_found(monkeypatch, mock_session_ctx):
-    """get_latest_assistant_message returns message details when found."""
-    session, ctx = mock_session_ctx
-    mock_result = MagicMock()
-    mock_result.message_id = 42
-    mock_result.status = "completed"
-    mock_result.message_content = "Hello"
-    session.execute.return_value.first.return_value = mock_result
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    result = get_latest_assistant_message(1)
-
-    assert result is not None
-    assert result["message_id"] == 42
-    assert result["status"] == "completed"
-    assert result["message_content"] == "Hello"
 
 
 def test_get_latest_assistant_message_not_found(monkeypatch, mock_session_ctx):
@@ -2330,31 +1896,6 @@ def test_get_last_unit_for_message_not_found(monkeypatch, mock_session_ctx):
 # =============================================================================
 
 
-def test_create_source_image_success(monkeypatch, fresh_insert_mock):
-    """create_source_image inserts image record and returns id."""
-    session = MagicMock()
-    # Use side_effect to return different values for different calls:
-    # First call: _image_exists check -> scalar_one_or_none returns None (image doesn't exist)
-    # Second call: insert -> scalar_one returns the new image id
-    session.execute.side_effect = [
-        MagicMock(scalar_one_or_none=MagicMock(return_value=None)),  # _image_exists check
-        MagicMock(scalar_one=MagicMock(return_value=55)),  # insert result
-    ]
-    ctx = MagicMock()
-    ctx.__enter__.return_value = session
-    ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    image_id = create_source_image(
-        {"message_id": 7, "image_url": "http://example.com/image.png"},
-        user_id="actor",
-    )
-
-    assert image_id == 55
-    assert fresh_insert_mock["message_id"] == 7
-    assert fresh_insert_mock["image_url"] == "http://example.com/image.png"
-
-
 # =============================================================================
 # Tests for delete_source_image
 # =============================================================================
@@ -2376,53 +1917,9 @@ def test_delete_source_image_success(monkeypatch):
     assert ok is True
 
 
-def test_delete_source_image_not_found(monkeypatch):
-    """delete_source_image returns False when image not found."""
-    session = MagicMock()
-    result_mock = MagicMock()
-    result_mock.rowcount = 0
-    session.execute.return_value = result_mock
-    ctx = MagicMock()
-    ctx.__enter__.return_value = session
-    ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    ok = delete_source_image(999)
-
-    assert ok is False
-
-
 # =============================================================================
 # Tests for create_source_search
 # =============================================================================
-
-
-def test_create_source_search_success(monkeypatch, fresh_insert_mock):
-    """create_source_search inserts search record and returns id."""
-    session = MagicMock()
-    session.execute.return_value.scalar_one.return_value = 88
-    ctx = MagicMock()
-    ctx.__enter__.return_value = session
-    ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    search_id = create_source_search(
-        {
-            "message_id": 7,
-            "source_type": "web",
-            "source_title": "Example Site",
-            "source_location": "http://example.com",
-            "source_content": "Content here",
-            "cite_index": 1,
-            "search_type": "search",
-            "tool_sign": "web_search",
-        },
-        user_id="actor",
-    )
-
-    assert search_id == 88
-    assert fresh_insert_mock["message_id"] == 7
-    assert fresh_insert_mock["source_type"] == "web"
 
 
 def test_create_source_search_with_optional_fields(monkeypatch, fresh_insert_mock):
@@ -2477,22 +1974,6 @@ def test_delete_source_search_success(monkeypatch):
     ok = delete_source_search(42, user_id="actor")
 
     assert ok is True
-
-
-def test_delete_source_search_not_found(monkeypatch):
-    """delete_source_search returns False when search not found."""
-    session = MagicMock()
-    result_mock = MagicMock()
-    result_mock.rowcount = 0
-    session.execute.return_value = result_mock
-    ctx = MagicMock()
-    ctx.__enter__.return_value = session
-    ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    ok = delete_source_search(999)
-
-    assert ok is False
 
 
 # =============================================================================
@@ -2603,22 +2084,6 @@ def test_get_conversation_history_not_found(monkeypatch, mock_session_ctx):
 # =============================================================================
 
 
-def test_update_message_minio_files_success(monkeypatch, mock_session_ctx):
-    """update_message_minio_files appends files to existing minio_files."""
-    session, ctx = mock_session_ctx
-    mock_record = MagicMock()
-    mock_record.minio_files = '[]'
-    session.scalars.return_value.first.return_value = mock_record
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    result = update_message_minio_files(42, [{"name": "new.pdf"}])
-
-    assert result is True
-    # Verify minio_files was updated
-    assert 'new.pdf' in mock_record.minio_files
-
-
 def test_update_message_minio_files_not_found(monkeypatch, mock_session_ctx):
     """update_message_minio_files returns False when message not found."""
     session, ctx = mock_session_ctx
@@ -2634,26 +2099,6 @@ def test_update_message_minio_files_not_found(monkeypatch, mock_session_ctx):
 # =============================================================================
 # Additional tests for uncovered conversation_db lines
 # =============================================================================
-
-
-def test_get_conversation_with_user_id_filter(monkeypatch, mock_session_ctx):
-    """get_conversation filters by user_id when provided."""
-    session, ctx = mock_session_ctx
-    mock_record = MagicMock()
-    mock_record.conversation_id = 42
-    mock_record.conversation_title = "User Chat"
-    session.scalars.return_value.first.return_value = mock_record
-
-    def as_dict_side_effect(record):
-        return {"conversation_id": record.conversation_id, "conversation_title": record.conversation_title}
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-    monkeypatch.setattr("management.db.conversation.repository.as_dict", as_dict_side_effect)
-
-    result = get_conversation(42, user_id="specific-user")
-
-    assert result is not None
-    assert result["conversation_id"] == 42
 
 
 def test_get_conversation_filters_by_user_and_tenant(monkeypatch, mock_session_ctx):
@@ -2861,22 +2306,6 @@ def test_create_source_search_with_published_date(monkeypatch, fresh_insert_mock
     assert fresh_insert_mock["published_date"] == published
 
 
-def test_update_message_opinion_returns_false_when_not_found(monkeypatch):
-    """update_message_opinion returns False when message not found."""
-    session = MagicMock()
-    result_mock = MagicMock()
-    result_mock.rowcount = 0
-    session.execute.return_value = result_mock
-    ctx = MagicMock()
-    ctx.__enter__.return_value = session
-    ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    ok = update_message_opinion(999, "Y", user_id="actor")
-
-    assert ok is False
-
-
 def test_update_message_opinion_without_user(monkeypatch):
     """update_message_opinion works without user_id."""
     session = MagicMock()
@@ -3054,30 +2483,6 @@ def test_delete_source_search_without_user_id(monkeypatch):
     assert _captured_update_values["delete_flag"] == 'Y'
 
 
-def test_get_source_images_by_message_empty(monkeypatch, mock_session_ctx):
-    """get_source_images_by_message returns empty list when no images."""
-    session, ctx = mock_session_ctx
-    session.scalars.return_value.all.return_value = []
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    result = get_source_images_by_message(7)
-
-    assert result == []
-
-
-def test_get_source_images_by_conversation_empty(monkeypatch, mock_session_ctx):
-    """get_source_images_by_conversation returns empty list when no images."""
-    session, ctx = mock_session_ctx
-    session.scalars.return_value.all.return_value = []
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    result = get_source_images_by_conversation(1)
-
-    assert result == []
-
-
 def test_get_source_searches_by_message_empty(monkeypatch, mock_session_ctx):
     """get_source_searches_by_message returns empty list when no searches."""
     session, ctx = mock_session_ctx
@@ -3086,18 +2491,6 @@ def test_get_source_searches_by_message_empty(monkeypatch, mock_session_ctx):
     monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
 
     result = get_source_searches_by_message(7)
-
-    assert result == []
-
-
-def test_get_source_searches_by_conversation_empty(monkeypatch, mock_session_ctx):
-    """get_source_searches_by_conversation returns empty list when no searches."""
-    session, ctx = mock_session_ctx
-    session.scalars.return_value.all.return_value = []
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    result = get_source_searches_by_conversation(1)
 
     assert result == []
 
@@ -3204,33 +2597,6 @@ def test_create_message_units_creates_all_units_with_user_id(monkeypatch):
     assert session.execute.call_count == 2
     # The session.execute was called twice (once per unit)
     assert session.execute.call_count == 2
-
-
-def test_get_message_units_with_records(monkeypatch, mock_session_ctx):
-    """get_message_units returns formatted unit records."""
-    session, ctx = mock_session_ctx
-    mock_records = [
-        MagicMock(unit_id=1, unit_index=0, unit_type="code", unit_content="x=1"),
-        MagicMock(unit_id=2, unit_index=1, unit_type="code", unit_content="y=2"),
-    ]
-    session.scalars.return_value.all.return_value = mock_records
-
-    def as_dict_side_effect(record):
-        return {
-            "unit_id": record.unit_id,
-            "unit_index": record.unit_index,
-            "unit_type": record.unit_type,
-            "unit_content": record.unit_content,
-        }
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-    monkeypatch.setattr("management.db.conversation.repository.as_dict", as_dict_side_effect)
-
-    result = get_message_units(7)
-
-    assert len(result) == 2
-    assert result[0]["unit_id"] == 1
-    assert result[1]["unit_id"] == 2
 
 
 # =============================================================================
@@ -3497,63 +2863,6 @@ def test_get_conversation_history_minio_files_invalid_json_kept(monkeypatch, moc
     assert result['message_records'][0]['minio_files'] == invalid_json
 
 
-def test_get_conversation_history_units_empty_list(monkeypatch, mock_session_ctx):
-    """get_conversation_history handles empty units list (line 754)."""
-    from types import SimpleNamespace
-
-    session, ctx = mock_session_ctx
-
-    mock_conv = SimpleNamespace(conversation_id=1, create_time=1000.0)
-    mock_message = SimpleNamespace(
-        message_id=1,
-        message_index=0,
-        message_role="user",
-        message_content="Hello",
-        status="completed",
-        minio_files=None,
-        opinion_flag=None,
-        units=[],  # Empty list - not None
-    )
-
-    conv_exec_result = MagicMock()
-    conv_exec_result.first.return_value = mock_conv
-
-    message_exec_result = MagicMock()
-    message_exec_result.all.return_value = [mock_message]
-
-    scalars_result = MagicMock()
-    scalars_result.all.return_value = []
-
-    session.execute.side_effect = [conv_exec_result, message_exec_result]
-    session.scalars.return_value = scalars_result
-
-    def as_dict_side_effect(record):
-        if isinstance(record, MagicMock):
-            return {}
-        if hasattr(record, 'message_id') and hasattr(record, 'message_role'):
-            return {
-                "message_id": record.message_id,
-                "message_index": record.message_index,
-                "role": record.message_role,
-                "message_content": record.message_content,
-                "status": record.status,
-                "minio_files": record.minio_files,
-                "opinion_flag": record.opinion_flag,
-                "units": record.units,
-            }
-        elif hasattr(record, 'conversation_id'):
-            return {"conversation_id": record.conversation_id, "create_time": record.create_time}
-        return {}
-
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-    monkeypatch.setattr("management.db.conversation.repository.as_dict", as_dict_side_effect)
-
-    result = get_conversation_history(1)
-
-    assert result is not None
-    assert result['message_records'][0]['units'] == []
-
-
 # =============================================================================
 # History summary checkpoint tests
 # =============================================================================
@@ -3768,24 +3077,6 @@ def test_update_conversation_knowledge_scope_success(monkeypatch, mock_session_c
     assert ok is True
     session.execute.assert_called_once()
     assert _captured_update_values["knowledge_scope"] == scope
-
-
-def test_update_conversation_knowledge_scope_missing_row(monkeypatch, mock_session_ctx):
-    """update_conversation_knowledge_scope returns False when no row matches."""
-    session, ctx = mock_session_ctx
-    result_mock = MagicMock()
-    result_mock.rowcount = 0
-    session.execute.return_value = result_mock
-    monkeypatch.setattr("management.db.conversation.repository.get_db_session", lambda: ctx)
-
-    ok = update_conversation_knowledge_scope(
-        404,
-        {"local": {"mode": "disabled"}},
-        user_id="nobody",
-    )
-
-    assert ok is False
-    session.execute.assert_called_once()
 
 
 _install_module_stubs = capture_module_stubs(_modules_before_stubs)

@@ -33,6 +33,8 @@ import { useGroupTree } from "@/hooks/group/useGroupTree";
 import { buildDisplayNameMap } from "@/hooks/group/groupDisplay";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
+import { useTablePageSize } from "@/hooks/useTablePageSize";
+import { PAGE_SIZE_OPTIONS } from "@/lib/pagination";
 import { getTenantDefaultGroupId } from "@/services/groupService";
 import {
   createInvitation,
@@ -83,7 +85,14 @@ export default function InvitationList({
     !readOnly && hasPermission("tenant.invite:delete");
   const isAssetOwnerInviteContext = tenantId === ASSET_OWNER_TENANT_ID;
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useTablePageSize(
+    "resource-manage.invitations"
+  );
+  // Multi-tenant collapse view: one page per tenant panel, one shared size.
+  const [tenantPages, setTenantPages] = useState<Record<string, number>>({});
+  const [multiPageSize, setMultiPageSize] = useTablePageSize(
+    "resource-manage.invitations-multi"
+  );
   const [editingInvitation, setEditingInvitation] = useState<Invitation | null>(
     null
   );
@@ -580,10 +589,16 @@ export default function InvitationList({
             pageSize: pageSize,
             total: data?.total ?? 0,
             showSizeChanger: true,
+            pageSizeOptions: PAGE_SIZE_OPTIONS,
             showTotal: (total) => t("common.pagination.total", { total }),
             onChange: (page, size) => {
-              setCurrentPage(page);
-              setPageSize(size);
+              // A new page size restarts from page 1.
+              if (size !== pageSize) {
+                setPageSize(size);
+                setCurrentPage(1);
+              } else {
+                setCurrentPage(page);
+              }
             },
           }}
           scroll={{ y: "calc(100vh - 560px)" }}
@@ -612,7 +627,24 @@ export default function InvitationList({
                   dataSource={tenantInvitations}
                   loading={isLoading}
                   rowKey="invitation_id"
-                  pagination={{ pageSize: 10 }}
+                  pagination={{
+                    current: tenantPages[tenantId] ?? 1,
+                    pageSize: multiPageSize,
+                    showSizeChanger: true,
+                    pageSizeOptions: PAGE_SIZE_OPTIONS,
+                    onChange: (nextPage, nextPageSize) => {
+                      // A new page size restarts every panel from page 1.
+                      if (nextPageSize !== multiPageSize) {
+                        setMultiPageSize(nextPageSize);
+                        setTenantPages({});
+                      } else {
+                        setTenantPages((prev) => ({
+                          ...prev,
+                          [tenantId]: nextPage,
+                        }));
+                      }
+                    },
+                  }}
                   size="small"
                   scroll={{ x: 1000 }}
                 />

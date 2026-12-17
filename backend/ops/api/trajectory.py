@@ -173,6 +173,10 @@ async def dispatch(
 async def list_records(request: Request, authorization: str | None = Header(None)):
     def operation(service, actor):
         params = dict(request.query_params)
+        for key in ("status", "model"):
+            values = request.query_params.getlist(key)
+            if len(values) > 1:
+                params[key] = values
         params.pop("query_id", None)  # Older clients may still send this field.
         query = RecordsQuery.model_validate(params)
         if query.facet:

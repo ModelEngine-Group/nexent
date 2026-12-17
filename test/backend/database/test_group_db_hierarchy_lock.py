@@ -148,16 +148,19 @@ def test_remove_empty_group_without_an_operator_sets_only_the_delete_flag(db, mo
 def test_remove_empty_group_refuses_a_child_created_concurrently(db, models):
     """A child that appeared while the delete waited for the lock refuses the delete.
 
-    The child count is read after the lock is held, so the answer is the one
-    committed by whichever writer held the lock before, never an older count.
+    Both counts are read after the lock is held, so the answer is the one
+    committed by whichever writer held the lock before, never an older count,
+    and the rejection reports children and members together.
     """
-    db.session.query.side_effect = [_query(first=_Row()), _query(count=1)]
+    db.session.query.side_effect = [_query(first=_Row()), _query(count=1), _query(count=2)]
 
     result = group_db.remove_empty_group(5, updated_by="admin-a")
 
-    assert result == {"deleted": False, "child_count": 1, "member_count": 0}
-    # Members are not counted once a child has refused the delete, and nothing is written.
-    assert _top_level_calls(db) == ["session.query", "session.execute", "session.refresh", "session.query"]
+    assert result == {"deleted": False, "child_count": 1, "member_count": 2}
+    # Children and members are both counted under the lock, and nothing is written.
+    assert _top_level_calls(db) == [
+        "session.query", "session.execute", "session.refresh", "session.query", "session.query",
+    ]
     for update_query in db.session.query.side_effect:
         update_query.filter.return_value.update.assert_not_called()
 
@@ -434,3 +437,97 @@ def test_remove_group_subtrees_with_no_active_root_takes_no_lock(cascade):
         group_db.remove_group_subtrees([999])
 
     assert _top_level_calls(cascade) == ["session.query"]
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# remove_group_subtrees: the confirmed scope is re-validated under the tenant lock
+# ──────────────────────────────────────────────────────────────────────────────
+
+def test_remove_group_subtrees_refuses_a_changed_group_set(cascade):
+    """Equal counts but a different group set is a scope change: refuse, write nothing.
+
+    Moving an empty child out and another empty child in leaves the descendant
+    and binding counts identical while the actual deletion set differs; the
+    confirmed group IDs catch what the two numbers cannot.
+    """
+    root, child = _Row(), _Row(group_id=12, group_path="/5/12/")
+    cascade.session.query.side_effect = [
+        _query(rows=[root]), _query(rows=[root]),
+        _query(rows=[root, child]), _query(count=3),
+    ]
+
+    with pytest.raises(ValidationError) as excinfo:
+        group_db.remove_group_subtrees([5], expected_group_ids=[5])
+
+    payload = excinfo.value.payload
+    assert payload["reason"] == "SCOPE_CHANGED"
+    assert payload["group_ids"] == [5, 12]
+    assert payload["member_binding_count"] == 3
+    for query in cascade.session.query.side_effect:
+        query.filter.return_value.update.assert_not_called()
+
+
+def test_remove_group_subtrees_refuses_a_changed_binding_count(cascade):
+    root = _Row()
+    cascade.session.query.side_effect = [
+        _query(rows=[root]), _query(rows=[root]),
+        _query(rows=[root]), _query(count=3),
+    ]
+
+    with pytest.raises(ValidationError) as excinfo:
+        group_db.remove_group_subtrees([5], expected_member_binding_count=5)
+
+    payload = excinfo.value.payload
+    assert payload["reason"] == "SCOPE_CHANGED"
+    assert payload["group_ids"] == [5]
+    assert payload["member_binding_count"] == 3
+    for query in cascade.session.query.side_effect:
+        query.filter.return_value.update.assert_not_called()
+
+
+def test_remove_group_subtrees_refuses_when_only_the_binding_count_changed(cascade):
+    """The group set can match while the binding count drifted: still refuse."""
+    root = _Row()
+    cascade.session.query.side_effect = [
+        _query(rows=[root]), _query(rows=[root]),
+        _query(rows=[root]), _query(count=4),
+    ]
+
+    with pytest.raises(ValidationError) as excinfo:
+        group_db.remove_group_subtrees([5], expected_group_ids=[5], expected_member_binding_count=3)
+
+    assert excinfo.value.payload["reason"] == "SCOPE_CHANGED"
+    assert excinfo.value.payload["member_binding_count"] == 4
+    for query in cascade.session.query.side_effect:
+        query.filter.return_value.update.assert_not_called()
+
+
+def test_remove_group_subtrees_accepts_a_matching_confirmed_scope(cascade):
+    root, child = _Row(), _Row(group_id=12, group_path="/5/12/")
+    cascade.session.query.side_effect = [
+        _query(rows=[root]), _query(rows=[root]),
+        _query(rows=[root, child]), _query(count=3),
+        _query(update=2), _query(update=3),
+    ]
+
+    result = group_db.remove_group_subtrees(
+        [5], expected_group_ids=[5, 12], expected_member_binding_count=3
+    )
+
+    assert result == {"deleted_group_ids": [5, 12], "deleted_count": 2, "unbound_member_count": 3}
+
+
+def test_remove_group_subtrees_matching_group_ids_alone_skips_the_binding_count(cascade):
+    """The group-set check is order-independent and adds no COUNT query on its own."""
+    root, child = _Row(), _Row(group_id=12, group_path="/5/12/")
+    cascade.session.query.side_effect = _cascade_queries(
+        [root], [root], subtree=[root, child], deleted=2, unbound=3
+    )
+
+    result = group_db.remove_group_subtrees([5], expected_group_ids=[12, 5])
+
+    assert result["deleted_group_ids"] == [5, 12]
+    # Roots read twice, subtree scan, two UPDATEs: no extra binding-count SELECT.
+    assert _top_level_calls(cascade) == [
+        "session.query", "session.execute", "session.query", "session.query", "session.query", "session.query",
+    ]

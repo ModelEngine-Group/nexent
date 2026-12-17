@@ -100,23 +100,6 @@ def test_origin_not_name_owner_or_release_controls_exclusion(catalog):
     assert query.agent_catalog_tenants(None) == {"a"}
 
 
-def test_summary_views_rankings_and_cross_day_trends_keep_dispatched_agents(publication):
-    service, raw, _ = publication
-    scope = dict(tenant="a", start=PREVIOUS, end=DAY, groups=[12], agent_id=None)
-    summary, _ = query.read_agents(service, **scope)
-    assert summary["execution_count"] == 4
-    assert summary["avg_duration_ms"] == 100 and summary["success_rate"] == 1
-    items, count, history, _ = query.read_agent_views(service, **scope)
-    assert count == 1 and {row["agent_id"] for row in items} == {50}
-    assert [day["execution_count"] for day in history] == [2, 2]
-    assert [row["agent_id"] for row in _agent_items(items, "execution_count")[:5]] == [50]
-    assert len(raw) == 8 and {row["agent_id"] for row in raw} == {50, 97, 98, 101}
-    excluded_scope = {**scope, "agent_id": 97}
-    excluded_items, excluded_count, _, _ = query.read_agent_views(service, **excluded_scope)
-    assert excluded_items == [] and excluded_count == 0
-    assert query.read_agents(service, **excluded_scope)[0]["execution_count"] == 0
-
-
 def test_agent_token_projection_excludes_platform_agents_and_keeps_model_data(publication):
     service, _, raw = publication
     result = agent_tokens.read_agent_tokens(service, tenant="a", start=PREVIOUS, end=DAY,

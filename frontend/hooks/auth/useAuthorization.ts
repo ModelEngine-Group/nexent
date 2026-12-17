@@ -21,6 +21,10 @@ import { OPS_PAGES } from "@/const/navigationPages";
 import { getEffectiveRoutePath } from "@/lib/auth";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { filterEmptyTabRoutes } from "@/lib/resourceTabs";
+import {
+  redirectToRequiredPasswordChange,
+  REQUIRED_PASSWORD_CHANGE_PATH,
+} from "@/lib/passwordChange";
 import { resolveAccessibleRoutes } from "@/lib/navigationPages";
 import log from "@/lib/logger";
 import { checkSessionValid } from "@/lib/session";
@@ -247,6 +251,11 @@ export function useAuthorization(): AuthorizationContextType {
 
   // Route guard
   useLayoutEffect(() => {
+    if (user?.mustChangePassword) {
+      redirectToRequiredPasswordChange();
+      return;
+    }
+    if (cleanPath === REQUIRED_PASSWORD_CHANGE_PATH) return;
     if (isNotFound) {
       setIsAuthzPromptModalOpen(false);
       return;
@@ -330,7 +339,9 @@ export function useAuthorization(): AuthorizationContextType {
 
   // Internal group list query - fetches all groups for the user's tenant
   const { data: allGroupsData } = useGroupList(
-    isOperationsOnly(user) ? null : (user?.tenantId ?? null)
+    isOperationsOnly(user) || user?.mustChangePassword
+      ? null
+      : (user?.tenantId ?? null)
   );
   const allGroupIds = useMemo(
     () => allGroupsData?.groups.map((g) => g.group_id) ?? [],

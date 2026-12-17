@@ -62,6 +62,7 @@ interface AidpKnowledgeDetailInformationProps {
   onEditPermissions: () => void;
   /** Opens the single-switch security guardrail dialog. */
   onEditGuardrail: () => void;
+  showPocSettings: boolean;
   /** Opens the permanent-disable confirmation for the knowledge graph. */
   onDisableGraph: () => void;
 }
@@ -82,6 +83,7 @@ const AidpKnowledgeDetailInformation = ({
   onEditSetting,
   onEditPermissions,
   onEditGuardrail,
+  showPocSettings,
   onDisableGraph,
 }: AidpKnowledgeDetailInformationProps) => {
   const { t } = useTranslation();
@@ -194,66 +196,70 @@ const AidpKnowledgeDetailInformation = ({
             <span>{displayValue(detail.topk)}</span>
             {editButton("topk", t("aidpKnowledge.detailEditTopK"))}
           </AidpDetailField>
-          <AidpDetailField label={t("aidpKnowledge.sensitiveIntercept")}>
-            <Tag
-              color={
-                detail.sensitive_intercept_enable === 1 ? "green" : "default"
-              }
-            >
-              {detail.sensitive_intercept_enable === 1
-                ? t("common.enabled")
-                : t("common.disabled")}
-            </Tag>
-            {canEdit && (
-              <Tooltip title={t("aidpSensitiveWords.guardrailEdit")}>
-                <Button
-                  className="ml-2"
-                  type="text"
-                  size="small"
-                  aria-label={t("aidpSensitiveWords.guardrailEdit")}
-                  icon={<EditOutlined />}
-                  onClick={onEditGuardrail}
-                />
-              </Tooltip>
-            )}
-          </AidpDetailField>
+          {showPocSettings && (
+            <AidpDetailField label={t("aidpKnowledge.sensitiveIntercept")}>
+              <Tag
+                color={
+                  detail.sensitive_intercept_enable === 1 ? "green" : "default"
+                }
+              >
+                {detail.sensitive_intercept_enable === 1
+                  ? t("common.enabled")
+                  : t("common.disabled")}
+              </Tag>
+              {canEdit && (
+                <Tooltip title={t("aidpSensitiveWords.guardrailEdit")}>
+                  <Button
+                    className="ml-2"
+                    type="text"
+                    size="small"
+                    aria-label={t("aidpSensitiveWords.guardrailEdit")}
+                    icon={<EditOutlined />}
+                    onClick={onEditGuardrail}
+                  />
+                </Tooltip>
+              )}
+            </AidpDetailField>
+          )}
         </dl>
       </section>
 
-      <section className="py-6">
-        <div className="mb-5 flex items-center gap-2">
-          <h2 className="text-lg font-semibold leading-7 text-gray-800">
-            {t("aidpKnowledge.createSectionSummary")}
-          </h2>
-          {canEdit && (
-            <Tooltip title={t("aidpKnowledge.detailEditSummary")}>
-              <Button
-                type="text"
-                size="small"
-                aria-label={t("aidpKnowledge.detailEditSummary")}
-                icon={<EditOutlined />}
-                onClick={() => onEditSetting("summary")}
-              />
-            </Tooltip>
-          )}
-        </div>
-        <dl className={FIELD_GRID}>
-          <AidpDetailField label={t("aidpKnowledge.createSummaryModel")}>
-            {detail.summary_enable === true ? (
-              <>
-                <Tag color="green">{t("common.enabled")}</Tag>
-                <span className="ml-2">
-                  {summaryModelLabel ||
-                    detail.summary_model ||
-                    AIDP_UNKNOWN_VALUE}
-                </span>
-              </>
-            ) : (
-              <Tag color="default">{t("common.disabled")}</Tag>
+      {showPocSettings && (
+        <section className="py-6">
+          <div className="mb-5 flex items-center gap-2">
+            <h2 className="text-lg font-semibold leading-7 text-gray-800">
+              {t("aidpKnowledge.createSectionSummary")}
+            </h2>
+            {canEdit && (
+              <Tooltip title={t("aidpKnowledge.detailEditSummary")}>
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label={t("aidpKnowledge.detailEditSummary")}
+                  icon={<EditOutlined />}
+                  onClick={() => onEditSetting("summary")}
+                />
+              </Tooltip>
             )}
-          </AidpDetailField>
-        </dl>
-      </section>
+          </div>
+          <dl className={FIELD_GRID}>
+            <AidpDetailField label={t("aidpKnowledge.createSummaryModel")}>
+              {detail.summary_enable === true ? (
+                <>
+                  <Tag color="green">{t("common.enabled")}</Tag>
+                  <span className="ml-2">
+                    {summaryModelLabel ||
+                      detail.summary_model ||
+                      AIDP_UNKNOWN_VALUE}
+                  </span>
+                </>
+              ) : (
+                <Tag color="default">{t("common.disabled")}</Tag>
+              )}
+            </AidpDetailField>
+          </dl>
+        </section>
+      )}
 
       <section className="py-6">
         <div className="mb-5 flex items-center gap-3">

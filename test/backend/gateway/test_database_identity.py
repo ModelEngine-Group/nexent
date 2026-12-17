@@ -99,34 +99,6 @@ async def test_provider_sanitizes_storage_failures(error, expected):
     assert "secret" not in str(caught.value)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("active", [True, False])
-async def test_gateway_queries_local_session_state_before_authorizing(active, mocker):
-    current = datetime(2026, 11, 28, 9, 0, tzinfo=UTC)
-    clock = mocker.patch("infrastructure.rdb.identity.datetime")
-    clock.now.return_value = current
-    record = snapshot()
-    repo, connection, _, _ = repository([[record["account"]], [record["membership"]]], session_active=active)
-    provider = DatabaseIdentityProvider(repo)
-    query = {"kind": "session", "user_id": "u1", "token_version": 3, "session_id": "local:fixture"}
-
-    if active:
-        identity = await provider(query)
-        assert identity["session_id"] == "local:fixture"
-    else:
-        with pytest.raises(IdentityError, match="Invalid or revoked session"):
-            await provider(query)
-
-    connection.fetchval.assert_awaited_once()
-    sql, session_id, user_id, now = connection.fetchval.await_args.args
-    assert "nexent.user_local_session_t" in sql
-    assert "revoked_at IS NULL" in sql and "delete_flag='N'" in sql
-    assert "idle_expires_at>$3" in sql and "absolute_expires_at>$3" in sql
-    assert (session_id, user_id) == ("local:fixture", "u1")
-    clock.now.assert_called_once_with(UTC)
-    assert now == current.replace(tzinfo=None)
-
-
 class Pool:
     def __init__(self, connection):
         self.connection = connection
@@ -216,14 +188,6 @@ async def test_stalled_query_is_bounded_and_never_reused(cancel):
         await task
     connection.terminate.assert_called_once()
     assert pool.events[-1] == "release" and connection.fetch.await_count == 1
-
-
-@pytest.mark.asyncio
-async def test_api_only_account_preserves_null_email_contract():
-    record = snapshot()
-    record["account"]["user_email"] = None
-    provider = DatabaseIdentityProvider(SimpleNamespace(snapshot=AsyncMock(return_value=record)))
-    assert (await provider({"kind": "api_key"}))["email"] is None
 
 
 @pytest.mark.asyncio

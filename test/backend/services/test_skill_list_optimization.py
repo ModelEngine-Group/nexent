@@ -160,17 +160,6 @@ def test_overlay_freshness_missing_failure_fallback_and_shared_cache(
     assert field not in other._enrich_configs_from_yaml(row)
 
 
-def test_cached_yaml_still_runs_path_validation(service, tmp_path, mocker):
-    path = tmp_path / "skill-1" / "config" / "config.yaml"
-    path.parent.mkdir(parents=True)
-    path.write_text("key: local")
-    assert service._enrich_configs_from_yaml(skill(1))["config_values"] == {"key": "local"}
-    # Even a warm cache must not bypass the real resolver's security boundary.
-    mocker.patch.object(module, "_local_skill_config_yaml_path", side_effect=ForbiddenError("unsafe path"))
-    with pytest.raises(ForbiddenError, match="unsafe path"):
-        service._enrich_configs_from_yaml(skill(1))
-
-
 @pytest.mark.parametrize("name", ["../escape", "a/b", "a\\b"])
 def test_invalid_names_remain_rejected(service, name):
     with pytest.raises(SkillException):

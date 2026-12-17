@@ -28,7 +28,7 @@ beforeEach(() => {
   append.mockReset();
   fetchWithAuth.mockReset();
 });
-vi.mock("@/app/agents/components/capability/SkillBuildModal", () => ({
+vi.mock("@/components/skill/SkillBuildModal", () => ({
   default: ({
     onCreated,
     onCancel,
@@ -44,7 +44,7 @@ vi.mock("@/app/agents/components/capability/SkillBuildModal", () => ({
     </button>
   ),
 }));
-vi.mock("@/app/mcp-space/components/add/AddMcpServiceModal", () => ({
+vi.mock("@/app/resource-space/mcp/components/add/AddMcpServiceModal", () => ({
   default: ({
     onCreated,
     onClose,

@@ -62,5 +62,6 @@ class DatabaseIdentityProvider:
             raise IdentityError("No active membership")
         return {"user_id": account["user_id"], "tenant_id": tenant_id, "role": role, "roles": roles,
                 "kind": kind, "token_id": snapshot["token_id"], "language": query.get("language", "zh"),
+                **({"must_change_password": True} if account.get("must_change_password") else {}),
                 "email": account.get("user_email", ""),
                 "session_id": query.get("session_id") if kind == "session" else None}

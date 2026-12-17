@@ -367,7 +367,11 @@ export function AgentSkillCapability({
         key={currentAgentId ?? "new"}
         open={isSkillSelectOpen}
         selectedSkills={selectedAgentSkills}
-        onConfirm={(skills) => useAgentStore.getState().updateSkills(skills)}
+        onConfirm={async (skills, configEdits) => {
+          if (!(await useAgentStore.getState().saveSkillSelection(skills, configEdits))) {
+            message.warning(t("nl2agent.resourceBinding.syncFailed"));
+          }
+        }}
         onClose={() => setIsSkillSelectOpen(false)}
         onEditSkill={handleOpenSkillEditor}
         currentAgentId={currentAgentId ?? undefined}

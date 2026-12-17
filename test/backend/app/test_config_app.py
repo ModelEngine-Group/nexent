@@ -35,19 +35,6 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 backend_dir = os.path.abspath(os.path.join(current_dir, "../../../backend"))
 sys.path.insert(0, backend_dir)
 
-# Import test utilities from app_factory tests - the pattern that works
-from test.backend.app.test_app_factory import (
-    TestCreateApp,
-    TestRegisterExceptionHandlers,
-    TestExceptionMappingToHttpStatus,
-    TestMonitoringIntegration,
-    TestCORSConfiguration,
-    TestAppExceptionResponseFormat,
-    TestMultipleExceptionHandlers,
-    TestMonitoringImportFailure,
-    TestGenericExceptionHandlerAppExceptionCheck
-)
-
 
 class TestConfigAppIntegration:
     """Test class for config_app module integration with app_factory."""

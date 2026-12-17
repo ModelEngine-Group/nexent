@@ -48,6 +48,6 @@ OPTIMIZE_USER_PROMPT: |-
   {% if has_local_knowledge_tool or has_aidp_knowledge_tool %}
   ### 知识库工具优化规则
   - 不得新增或保留具体知识库名称、知识库 ID、索引名称或 KDS ID。
-  - 不得在 few-shot 中固定 `index_names` 或 `kds_list`。
+  - 不得在 few-shot 中固定 `index_names`。
   - 将具体知识库引用改写为“当前会话允许的知识库范围”。
   {% endif %}

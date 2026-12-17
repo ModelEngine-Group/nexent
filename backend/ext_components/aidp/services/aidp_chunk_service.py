@@ -297,13 +297,8 @@ def search_aidp_chunks_impl(
                 "chunk_text": hit["text"],
                 "chunk_type": hit["chunk_type"].upper(),
                 "file_name": hit["title"],
-                "file_url": hit["file_url"],
                 "page_ids": hit["pages"],
-                "metadata": {
-                    key: value
-                    for key, value in hit["metadata"].items()
-                    if not key.startswith("_")
-                },
+                "metadata": hit["metadata"],
                 "score": hit["score"],
             }
         )

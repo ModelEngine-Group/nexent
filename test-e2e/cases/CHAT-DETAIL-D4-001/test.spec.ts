@@ -55,7 +55,7 @@ journey("CHAT-DETAIL-D4-001", async ({ page, contract }) => {
       json: { code: 0, data: { items: histories, pinned_items: [], next_cursor: null } },
     }),
   );
-  await page.route("**/api/conversation/*", async (route) => {
+  await page.route(/\/api\/conversation\/\d+(?:\?|$)/, async (route) => {
     const match = new URL(route.request().url()).pathname.match(
       /^\/api\/conversation\/(\d+)$/,
     );

@@ -173,6 +173,39 @@
   min-width: 0;
 }
 
+.relationTrigger {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.relationTrigger .metadataTag {
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.relationTrigger .metadataMore {
+  flex-shrink: 0;
+}
+
+.relationDetails {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: min(320px, 80vw);
+  max-height: min(240px, 50vh);
+  overflow: auto;
+}
+
+.relationDetails :global(.ant-tag) {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .metadataTag {
   max-width: 180px;
   margin-inline-end: 0;

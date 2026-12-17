@@ -21,6 +21,7 @@ import { useToolList } from "@/hooks/agent/useToolList";
 import {
   fetchSkillById,
   fetchSkillInstances,
+  fetchSkillInstanceConfig,
   searchAgentInfo,
   searchToolConfig,
   updateToolConfig,
@@ -213,8 +214,32 @@ export const InstalledResourceBindingCard: FC<{
       !Array.isArray(savedAgent.skills)
     )
       return;
-    dispatch({ type: "sync_bound_skills", skills: savedAgent.skills });
-  }, [canSyncSavedBindings, currentAgentId, savedAgent, payload.agent_id]);
+    const skills = savedAgent.skills;
+    const email = payload.resources.find(({ candidate }) =>
+      candidate.resource_type === "skill" && candidate.email_operations?.length
+    );
+    const skillId = email && parseResourceId(email.candidate.candidate_ref, "skill");
+    const saved = skills.find((skill) => Number(skill.skill_id) === skillId);
+    if (!saved || !skillId) {
+      dispatch({ type: "sync_bound_skills", skills });
+      return;
+    }
+
+    // Agent snapshots may contain only the Skill ID. Read the selected operations
+    // and masked fields from the same draft projection used by the dialog.
+    let cancelled = false;
+    const sync = (config: Partial<Skill>) => {
+      if (cancelled) return;
+      dispatch({
+        type: "sync_bound_skills",
+        skills: skills.map((skill) => skill === saved ? { ...skill, ...config } : skill),
+      });
+    };
+    void fetchSkillInstanceConfig(skillId, payload.agent_id).then(sync, () =>
+      sync({ config_schemas: [], config_values: {} })
+    );
+    return () => { cancelled = true; };
+  }, [canSyncSavedBindings, currentAgentId, savedAgent, payload.agent_id, payload.resources]);
 
   useEffect(() => {
     if (!disabled) registerCard(cardKey, payload.subtype, versioned);
@@ -331,7 +356,9 @@ export const InstalledResourceBindingCard: FC<{
     const ref = candidateRef(item);
     if (
       item.resource.candidate.resource_type === "skill" &&
-      (!versioned || (item.bindingStatus !== "bound" && item.draftParams.length))
+      (!versioned || (item.bindingStatus !== "bound" && item.draftParams.length &&
+        (!item.resource.candidate.email_operations?.length ||
+          item.draftParams.some((param) => "changed" in param))))
     ) {
       setConfiguringRef(ref);
       return;
@@ -367,6 +394,27 @@ export const InstalledResourceBindingCard: FC<{
         ]);
         if (!detail.success || !instances.success)
           throw new Error("Skill configuration unavailable");
+        if (detail.data?.config_source === "tool") {
+          const shared = await fetchSkillInstanceConfig(id, payload.agent_id);
+          const operations = new Set(item.resource.candidate.email_operations ?? []);
+          dispatch({ type: "save_config", ref,
+            params: (shared.config_schemas ?? []).map((param) => {
+              const suggested = item.bindingStatus !== "bound" && (
+                (param.name === "email_receive_enabled" && operations.has("get_email")) ||
+                (param.name === "email_send_enabled" && operations.has("send_email"))
+              );
+              return {
+                ...param,
+                bindingToolId: shared.tool_id,
+                bindingToolName: shared.tool_name,
+                value: suggested || param.value,
+                changed: suggested && param.value !== true,
+              };
+            }),
+          });
+          setConfiguringRef(ref);
+          return;
+        }
         const config: SkillParam[] = detail.data?.config_schemas ?? [];
         const saved = instances.data.find(
           (instance: { skill_id: string }) => Number(instance.skill_id) === id
@@ -376,6 +424,7 @@ export const InstalledResourceBindingCard: FC<{
           ref,
           params: config.map((param) => ({
             ...param,
+            bindingToolName: detail.data?.tool_name,
             value: saved?.[param.name] ?? param.value,
           })),
         });
@@ -406,15 +455,12 @@ export const InstalledResourceBindingCard: FC<{
         canonicalTool
       );
       if (knowledgeName && item.knowledgePreparation) {
-        const range =
-          knowledgeName === "aidp_search" ? "kds_list" : "index_names";
-        if (!(range in savedValues))
-          savedValues[range] =
-            knowledgeName === "aidp_search"
-              ? JSON.stringify(
-                  knowledgeSelectionIds(item.draftParams, knowledgeName)
-                )
-              : knowledgeSelectionIds(item.draftParams, knowledgeName);
+        if (!("index_names" in savedValues) && !("kds_list" in savedValues)) {
+          savedValues.index_names = knowledgeSelectionIds(
+            item.draftParams,
+            knowledgeName
+          );
+        }
       }
       dispatch({
         type: "save_config",
@@ -428,7 +474,9 @@ export const InstalledResourceBindingCard: FC<{
           : mergeToolParamValues(
               baseParams as ToolParam[],
               result.data?.params
-            ),
+            ).map((param) => result.data?.configured_fields?.includes(param.name)
+              ? { ...param, required: false, configured: true }
+              : param),
       });
       setConfiguringRef(ref);
     } catch {
@@ -483,7 +531,7 @@ export const InstalledResourceBindingCard: FC<{
     }
     const validationErrors = new Map<string, Nl2AgentConfigFieldError[]>();
     pending.forEach((item) => {
-      const errors = validateNl2AgentResourceConfig(item.draftParams);
+      const errors = validateNl2AgentResourceConfig(item.draftParams, item.resource.candidate.email_operations);
       if (item.resource.has_config && !item.draftParams.length)
         errors.push({
           field: "config",
@@ -771,6 +819,9 @@ export const InstalledResourceBindingCard: FC<{
           description: dialogResource.candidate.description,
           source: dialogResource.candidate.source,
           config_schemas: (configuringItem?.draftParams ?? []) as SkillParam[],
+          ...(configuringItem?.draftParams.some((param) => "changed" in param)
+            ? { config_source: "tool" as const }
+            : {}),
         }
       : null;
 
@@ -1111,9 +1162,7 @@ export const InstalledResourceBindingCard: FC<{
                       <div key={resource.candidate_ref}>
                         {unifiedPayload.purpose === "recommend" ? (
                           <div className="px-3 py-2 text-xs">
-                            <p
-                              className="font-medium"
-                            >
+                            <p className="font-medium">
                               {item.resource.candidate.name}{" "}
                               <span className="font-normal text-muted-foreground">
                                 {item.resource.candidate.resource_type ===
@@ -1131,7 +1180,8 @@ export const InstalledResourceBindingCard: FC<{
                             <p className="mt-1 text-muted-foreground">
                               {item.resource.candidate.description}
                             </p>
-                            {item.resource.candidate.resource_type === "skill" &&
+                            {item.resource.candidate.resource_type ===
+                              "skill" &&
                             item.resource.has_config &&
                             item.bindingStatus !== "bound" ? (
                               <Button
@@ -1143,7 +1193,10 @@ export const InstalledResourceBindingCard: FC<{
                                 disabled={isInteractionLocked}
                                 onClick={() => void openResourceConfig(item)}
                               >
-                                {t("nl2agent.resourceBinding.configure", "Configure")}
+                                {t(
+                                  "nl2agent.resourceBinding.configure",
+                                  "Configure"
+                                )}
                               </Button>
                             ) : null}
                           </div>

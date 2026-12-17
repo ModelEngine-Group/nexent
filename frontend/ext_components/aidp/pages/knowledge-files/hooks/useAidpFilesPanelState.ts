@@ -7,17 +7,15 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { App } from "antd";
 
-import type { AidpDocumentItem, AidpFolderFileItem } from "@/ext_components/aidp/shared/types/management";
-import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
+import type {
+  AidpDocumentItem,
+  AidpFolderFileItem,
+} from "@/ext_components/aidp/shared/types/management";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
-import {
-  useKbOntologyBinding,
-  useOntologyEntityOptions,
-  useOntologyMetadataSchema,
-} from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpChunkMetadata";
+import { useAidpChunkMetadata } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpChunkMetadata";
 import { useAidpFolderTree } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpFolderTree";
-import { useAidpIngestedFileSearch } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpIngestedFileSearch";
+import { useAidpFlatFiles } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpFlatFiles";
 import type { AidpFolderNodeTarget } from "@/ext_components/aidp/pages/knowledge-files/components/AidpFolderTree";
 import {
   AIDP_DETAIL_PAGE_SIZE,
@@ -30,19 +28,33 @@ import type {
   FileDeleteFailure,
   FileMoveFailure,
   FileMoveRequest,
+  FileTablePage,
   FileTableRecord,
   FolderNameDialog,
   FolderTableRow,
   FileTableRow,
 } from "../components/AidpKnowledgeFilesPanel.types";
 
+const EMPTY_PAGE: FileTablePage = {
+  folders: [],
+  files: [],
+  total: 0,
+  totalReliable: true,
+};
+
 type StateProps = Pick<
   AidpKnowledgeFilesPanelProps,
-  "knowledgeBase" | "onFolderChange" | "initialPath" | "pollingPaused" | "onFilesChanged"
+  | "knowledgeBase"
+  | "withFolders"
+  | "onFolderChange"
+  | "initialPath"
+  | "pollingPaused"
+  | "onFilesChanged"
 >;
 
 export const useAidpFilesPanelState = ({
   knowledgeBase,
+  withFolders,
   onFolderChange,
   initialPath = "/",
   pollingPaused = false,
@@ -53,7 +65,7 @@ export const useAidpFilesPanelState = ({
   const queryClient = useQueryClient();
   const scope = useAidpQueryScope();
 
-  const [currentPath, setCurrentPath] = useState(initialPath);
+  const [currentPath, setPath] = useState(initialPath);
   // Top box = full-tree search; table header search = current folder.
   const [globalKeywordInput, setGlobalKeywordInput] = useState("");
   const [globalKeyword, setGlobalKeyword] = useState("");
@@ -103,13 +115,10 @@ export const useAidpFilesPanelState = ({
   const [tagEditFiles, setTagEditFiles] = useState<AidpDocumentItem[] | null>(
     null
   );
-  const [metadataSubmitting, setMetadataSubmitting] = useState(false);
-  const bindingQuery = useKbOntologyBinding(knowledgeBase.kds_id);
-  const odId = bindingQuery.data?.binding?.od_id ?? null;
-  const metadataSchemaQuery = useOntologyMetadataSchema(odId);
-  const metadataFields = metadataSchemaQuery.data ?? [];
-  const entityOptionsQuery = useOntologyEntityOptions(odId);
-  const tagOptions = entityOptionsQuery.data ?? [];
+  const { odId, metadataFields, retryMetadata } = useAidpChunkMetadata({
+    id: knowledgeBase.bind_lib_id,
+    type: knowledgeBase.bind_lib_type,
+  });
   const [moveFailures, setMoveFailures] = useState<FileMoveFailure | null>(
     null
   );
@@ -142,117 +151,103 @@ export const useAidpFilesPanelState = ({
     onFolderChange(currentPath);
   }, [currentPath, initialPath, onFolderChange]);
 
+  // Global search uses the flat API even on a deployment with folders.
+  const flatListActive = !withFolders || globalKeyword.length > 0;
+  const activePage = flatListActive ? searchPageParams : pageParams;
+  const setActivePage = flatListActive ? setSearchPageParams : setPageParams;
   const treeQuery = useAidpFolderTree(
     knowledgeBase.kds_id,
     currentPath,
     pageParams.page,
     pageParams.pageSize,
     folderKeyword,
+    !flatListActive,
     pollingPaused || dialogOpen
   );
-  const folders = useMemo(
-    () => treeQuery.data?.folders ?? [],
-    [treeQuery.data]
+  const flatQuery = useAidpFlatFiles(
+    knowledgeBase.kds_id,
+    searchPageParams.page,
+    searchPageParams.pageSize,
+    globalKeyword,
+    flatListActive,
+    pollingPaused || dialogOpen
   );
-  const files = useMemo(
-    () => treeQuery.data?.files.value ?? [],
-    [treeQuery.data]
-  );
-  const fileTotal = treeQuery.data?.files.total ?? files.length;
-  const loading = treeQuery.isFetching;
-  const fileError = treeQuery.isError
+  const activeQuery = flatListActive ? flatQuery : treeQuery;
+  const {
+    folders,
+    files: displayedFiles,
+    total: displayedTotal,
+    totalReliable,
+    hasMore = false,
+  } = activeQuery.data ?? EMPTY_PAGE;
+  const displayedLoading = activeQuery.isFetching;
+  const displayedError = activeQuery.isError
     ? getAidpErrorMessage(
-        treeQuery.error,
+        activeQuery.error,
         t,
         t("aidpKnowledge.detailFilesLoadFailed")
       )
     : undefined;
 
-  const globalSearchActive = globalKeyword.trim().length > 0;
-  const searchQuery = useAidpIngestedFileSearch(
-    knowledgeBase.kds_id,
-    searchPageParams.page,
-    searchPageParams.pageSize,
+  // Commit each filter and its first page together to avoid fetching the old
+  // page with the new keyword.
+  useEffect(() => {
+    const next = globalKeywordInput.trim();
+    if (next === globalKeyword) return;
+    const timer = window.setTimeout(() => {
+      setGlobalKeyword(next);
+      setSearchPageParams((current) => ({ ...current, page: 1 }));
+      if (next) {
+        setFolderKeywordInput("");
+        setFolderKeyword("");
+        setFolderSearchOpen(false);
+        if (folderKeyword)
+          setPageParams((current) => ({ ...current, page: 1 }));
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [globalKeywordInput, globalKeyword, folderKeyword]);
+
+  useEffect(() => {
+    const next = folderKeywordInput.trim();
+    if (next === folderKeyword) return;
+    const timer = window.setTimeout(() => {
+      setFolderKeyword(next);
+      setPageParams((current) => ({ ...current, page: 1 }));
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [folderKeywordInput, folderKeyword]);
+
+  useEffect(() => {
+    if (!activeQuery.isSuccess || displayedLoading || !totalReliable) return;
+    const lastPage = Math.max(
+      1,
+      Math.ceil(displayedTotal / activePage.pageSize)
+    );
+    if (activePage.page > lastPage) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- The server total can shrink after a refresh.
+      setActivePage({ page: lastPage, pageSize: activePage.pageSize });
+    }
+  }, [
+    activeQuery.isSuccess,
+    displayedLoading,
+    totalReliable,
+    displayedTotal,
+    activePage,
+    setActivePage,
+  ]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Selections and move failures belong to one page.
+    setSelectedFileKeys([]);
+    setMoveFailures(null);
+  }, [
+    currentPath,
     globalKeyword,
-    pollingPaused || dialogOpen
-  );
-  const searchFiles = useMemo(
-    () => searchQuery.data?.value ?? [],
-    [searchQuery.data]
-  );
-  const displayedFiles = globalSearchActive ? searchFiles : files;
-  const displayedTotal = globalSearchActive
-    ? (searchQuery.data?.total_count ?? searchFiles.length)
-    : fileTotal;
-  const displayedLoading = globalSearchActive
-    ? searchQuery.isFetching
-    : loading;
-  const displayedError = globalSearchActive
-    ? searchQuery.isError
-      ? getAidpErrorMessage(
-          searchQuery.error,
-          t,
-          t("aidpKnowledge.detailFilesLoadFailed")
-        )
-      : undefined
-    : fileError;
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const next = globalKeywordInput.trim();
-      setGlobalKeyword((current) => (current === next ? current : next));
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [globalKeywordInput]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const next = folderKeywordInput.trim();
-      setFolderKeyword((current) => (current === next ? current : next));
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [folderKeywordInput]);
-
-  useEffect(() => {
-    if (!globalKeyword.trim()) return;
-    /* eslint-disable react-hooks/set-state-in-effect -- Full-tree search takes over the single search mode. */
-    setFolderKeywordInput("");
-    setFolderKeyword("");
-    setFolderSearchOpen(false);
-    /* eslint-enable react-hooks/set-state-in-effect */
-  }, [globalKeyword]);
-
-  useEffect(() => {
-    /* eslint-disable react-hooks/set-state-in-effect -- Filter changes restart pagination and clear the previous page's selection. */
-    setPageParams((current) =>
-      current.page === 1 ? current : { ...current, page: 1 }
-    );
-    setSelectedFileKeys([]);
-    setMoveFailures(null);
-    /* eslint-enable react-hooks/set-state-in-effect */
-  }, [currentPath, folderKeyword]);
-
-  useEffect(() => {
-    /* eslint-disable react-hooks/set-state-in-effect -- Full-tree filter changes restart its own pagination. */
-    setSearchPageParams((current) =>
-      current.page === 1 ? current : { ...current, page: 1 }
-    );
-    setSelectedFileKeys([]);
-    setMoveFailures(null);
-    /* eslint-enable react-hooks/set-state-in-effect */
-  }, [globalKeyword]);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- A new search page cannot keep keys from the previous page.
-    setSelectedFileKeys([]);
-    setMoveFailures(null);
-  }, [searchPageParams.page, searchPageParams.pageSize]);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- A new page cannot keep keys from the previous page.
-    setSelectedFileKeys([]);
-    setMoveFailures(null);
-  }, [pageParams.page, pageParams.pageSize]);
+    folderKeyword,
+    activePage.page,
+    activePage.pageSize,
+  ]);
 
   const refreshAll = useCallback(() => {
     setTreeReloadToken((current) => current + 1);
@@ -265,18 +260,23 @@ export const useAidpFilesPanelState = ({
     onFilesChanged?.();
   }, [knowledgeBase.kds_id, onFilesChanged, queryClient, scope.key]);
 
-  const openFolder = useCallback((path: string) => {
-    setCurrentPath(path);
-    setGlobalKeyword("");
-    setGlobalKeywordInput("");
-    setFolderKeyword("");
-    setFolderKeywordInput("");
-    setFolderSearchOpen(false);
+  const setCurrentPath = useCallback((path: string) => {
+    setPath(path);
     setPageParams((current) => ({ ...current, page: 1 }));
-    setSearchPageParams((current) => ({ ...current, page: 1 }));
-    setSelectedFileKeys([]);
-    setMoveFailures(null);
   }, []);
+
+  const openFolder = useCallback(
+    (path: string) => {
+      setCurrentPath(path);
+      setGlobalKeyword("");
+      setGlobalKeywordInput("");
+      setFolderKeyword("");
+      setFolderKeywordInput("");
+      setFolderSearchOpen(false);
+      setSearchPageParams((current) => ({ ...current, page: 1 }));
+    },
+    [setCurrentPath]
+  );
 
   const openImport = useCallback(
     (target: string, droppedFiles: AidpDroppedFile[] = []) => {
@@ -287,7 +287,7 @@ export const useAidpFilesPanelState = ({
 
   const rows = useMemo<FileTableRecord[]>(() => {
     const folderRows: FolderTableRow[] =
-      !globalSearchActive && pageParams.page === 1 && !folderKeyword.trim()
+      activePage.page === 1 && !folderKeyword.trim()
         ? folders.map((folder) => {
             const path = joinFolderPath(currentPath, folder.folder_name);
             return {
@@ -305,32 +305,15 @@ export const useAidpFilesPanelState = ({
       file,
     }));
     return [...folderRows, ...fileRows];
-  }, [
-    currentPath,
-    displayedFiles,
-    folders,
-    folderKeyword,
-    globalSearchActive,
-    pageParams.page,
-  ]);
+  }, [currentPath, displayedFiles, folders, folderKeyword, activePage.page]);
 
   const hasContent = rows.length > 0;
   const showEmptyState =
     !displayedLoading &&
     !displayedError &&
     !hasContent &&
-    (globalSearchActive ? searchQuery.isSuccess : treeQuery.isSuccess);
-
-  const selectedFileUuids = useMemo(() => {
-    const selected = new Set(selectedFileKeys);
-    return displayedFiles
-      .filter(
-        (file) =>
-          selected.has(`file:${file.file_uuid || ""}`) &&
-          Boolean(file.file_uuid)
-      )
-      .map((file) => file.file_uuid as string);
-  }, [displayedFiles, selectedFileKeys]);
+    activePage.page === 1 &&
+    activeQuery.isSuccess;
 
   const fileNameByUuid = useMemo(
     () =>
@@ -343,35 +326,47 @@ export const useAidpFilesPanelState = ({
   );
 
   const permissionsForFile = useCallback(
-    (file: AidpFolderFileItem) =>
-      folderTreeStatusMeta(file.status)?.permissions ?? null,
-    []
+    (file: AidpFolderFileItem) => {
+      const permissions = folderTreeStatusMeta(file.status)?.permissions;
+      if (!permissions) return null;
+      return withFolders
+        ? permissions
+        : {
+            ...permissions,
+            canRename: false,
+            canMove: false,
+            canDownload: true,
+          };
+    },
+    [withFolders]
   );
 
-  const selectedFileItems = useMemo(
-    () =>
-      displayedFiles.filter(
-        (file) =>
-          file.file_uuid && selectedFileKeys.includes(`file:${file.file_uuid}`)
-      ),
-    [displayedFiles, selectedFileKeys]
-  );
-
-  const selectedDeletableUuids = useMemo(
-    () =>
-      selectedFileItems
-        .filter((file) => permissionsForFile(file)?.canDelete)
-        .map((file) => file.file_uuid as string),
-    [permissionsForFile, selectedFileItems]
-  );
-
-  const selectedMovableUuids = useMemo(
-    () =>
-      selectedFileItems
-        .filter((file) => permissionsForFile(file)?.canMove)
-        .map((file) => file.file_uuid as string),
-    [permissionsForFile, selectedFileItems]
-  );
+  const selection = useMemo(() => {
+    const keys = new Set(selectedFileKeys);
+    const selectedFileItems: AidpFolderFileItem[] = [];
+    const selectedFileUuids: string[] = [];
+    const selectedDeletableUuids: string[] = [];
+    const selectedMovableUuids: string[] = [];
+    let canEditSelectedMetadata = true;
+    for (const file of displayedFiles) {
+      const uuid = file.file_uuid;
+      if (!uuid || !keys.has(`file:${uuid}`)) continue;
+      const permissions = permissionsForFile(file);
+      selectedFileItems.push(file);
+      selectedFileUuids.push(uuid);
+      if (permissions?.canDelete) selectedDeletableUuids.push(uuid);
+      if (permissions?.canMove) selectedMovableUuids.push(uuid);
+      if (!permissions?.canEditMetadata) canEditSelectedMetadata = false;
+    }
+    return {
+      selectedFileItems,
+      selectedFileUuids,
+      selectedDeletableUuids,
+      selectedMovableUuids,
+      canEditSelectedMetadata:
+        canEditSelectedMetadata && selectedFileItems.length === keys.size,
+    };
+  }, [displayedFiles, selectedFileKeys, permissionsForFile]);
 
   return {
     t,
@@ -383,17 +378,15 @@ export const useAidpFilesPanelState = ({
     globalKeywordInput,
     setGlobalKeywordInput,
     globalKeyword,
-    setGlobalKeyword,
     folderKeywordInput,
     setFolderKeywordInput,
     folderKeyword,
-    setFolderKeyword,
     folderSearchOpen,
     setFolderSearchOpen,
-    pageParams,
-    setPageParams,
-    searchPageParams,
-    setSearchPageParams,
+    activePage,
+    setActivePage,
+    totalReliable,
+    hasMore,
     selectedFileKeys,
     setSelectedFileKeys,
     columnWidths,
@@ -427,13 +420,9 @@ export const useAidpFilesPanelState = ({
     setMetadataDeleteFiles,
     tagEditFiles,
     setTagEditFiles,
-    metadataSubmitting,
-    setMetadataSubmitting,
-    bindingQuery,
     odId,
-    metadataSchemaQuery,
     metadataFields,
-    tagOptions,
+    retryMetadata,
     moveFailures,
     setMoveFailures,
     deleteFailures,
@@ -445,15 +434,7 @@ export const useAidpFilesPanelState = ({
     breadcrumbDropPath,
     setBreadcrumbDropPath,
     dialogOpen,
-    treeQuery,
-    folders,
-    files,
-    fileTotal,
-    loading,
-    fileError,
-    globalSearchActive,
-    searchQuery,
-    searchFiles,
+    flatListActive,
     displayedFiles,
     displayedTotal,
     displayedLoading,
@@ -463,12 +444,9 @@ export const useAidpFilesPanelState = ({
     openImport,
     rows,
     showEmptyState,
-    selectedFileUuids,
     fileNameByUuid,
     permissionsForFile,
-    selectedFileItems,
-    selectedDeletableUuids,
-    selectedMovableUuids,
+    ...selection,
   };
 };
 

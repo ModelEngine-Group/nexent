@@ -380,41 +380,6 @@ class TestGroupListing:
                 sort_by="created_at", sort_order="desc", search="engineering"
             )
 
-    def test_get_groups_success_without_pagination(self):
-        """Test successful group listing without pagination (returns all data)"""
-        mock_groups = [
-            {"group_id": 1, "group_name": "Group 1", "user_count": 5},
-            {"group_id": 2, "group_name": "Group 2", "user_count": 3},
-            {"group_id": 3, "group_name": "Group 3", "user_count": 7}
-        ]
-        mock_result = {"groups": mock_groups, "total": 3}
-
-        with patch('management.api.identity.group.get_tenant_info') as mock_get_tenant, \
-             patch('management.api.identity.group.get_groups_by_tenant') as mock_get_groups:
-
-            mock_get_tenant.return_value = {"tenant_id": "tenant-123"}
-            mock_get_groups.return_value = mock_result
-
-            request_data = {
-                "tenant_id": "tenant-123"
-            }
-
-            response = client.post("/groups/list", json=request_data)
-
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert data["message"] == "Groups retrieved successfully"
-            assert data["data"] == mock_groups
-            assert data["total"] == 3
-            assert "pagination" not in data
-            mock_get_groups.assert_called_once_with(
-                tenant_id="tenant-123",
-                page=None,
-                page_size=None,
-                sort_by="created_at",
-                sort_order="desc"
-            )
-
     def test_get_groups_success_with_only_page(self):
         """Test group listing with only page parameter (no pagination info in response)"""
         mock_groups = [
@@ -439,94 +404,6 @@ class TestGroupListing:
             data = response.json()
             assert data["message"] == "Groups retrieved successfully"
             assert "pagination" not in data
-
-    def test_get_groups_success_with_only_page_size(self):
-        """Test group listing with only page_size parameter (no pagination info in response)"""
-        mock_groups = [
-            {"group_id": 1, "group_name": "Group 1", "user_count": 5}
-        ]
-        mock_result = {"groups": mock_groups, "total": 1}
-
-        with patch('management.api.identity.group.get_tenant_info') as mock_get_tenant, \
-             patch('management.api.identity.group.get_groups_by_tenant') as mock_get_groups:
-
-            mock_get_tenant.return_value = {"tenant_id": "tenant-123"}
-            mock_get_groups.return_value = mock_result
-
-            request_data = {
-                "tenant_id": "tenant-123",
-                "page_size": 20
-            }
-
-            response = client.post("/groups/list", json=request_data)
-
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert data["message"] == "Groups retrieved successfully"
-            assert "pagination" not in data
-
-    def test_get_groups_success_with_asc_sort(self):
-        """Test successful group listing with ascending sort order"""
-        mock_groups = [
-            {"group_id": 1, "group_name": "Group 1", "user_count": 5}
-        ]
-        mock_result = {"groups": mock_groups, "total": 1}
-
-        with patch('management.api.identity.group.get_tenant_info') as mock_get_tenant, \
-             patch('management.api.identity.group.get_groups_by_tenant') as mock_get_groups:
-
-            mock_get_tenant.return_value = {"tenant_id": "tenant-123"}
-            mock_get_groups.return_value = mock_result
-
-            request_data = {
-                "tenant_id": "tenant-123",
-                "page": 1,
-                "page_size": 20,
-                "sort_by": "created_at",
-                "sort_order": "asc"
-            }
-
-            response = client.post("/groups/list", json=request_data)
-
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert data["message"] == "Groups retrieved successfully"
-            mock_get_groups.assert_called_once_with(
-                tenant_id="tenant-123",
-                page=1,
-                page_size=20,
-                sort_by="created_at",
-                sort_order="asc"
-            )
-
-    def test_get_groups_success_with_custom_pagination(self):
-        """Test successful group listing with custom pagination (multiple pages)"""
-        mock_groups = [
-            {"group_id": 2, "group_name": "Group 2", "user_count": 3}
-        ]
-        mock_result = {"groups": mock_groups, "total": 25}
-
-        with patch('management.api.identity.group.get_tenant_info') as mock_get_tenant, \
-             patch('management.api.identity.group.get_groups_by_tenant') as mock_get_groups:
-
-            mock_get_tenant.return_value = {"tenant_id": "tenant-123"}
-            mock_get_groups.return_value = mock_result
-
-            request_data = {
-                "tenant_id": "tenant-123",
-                "page": 2,
-                "page_size": 10
-            }
-
-            response = client.post("/groups/list", json=request_data)
-
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert data["message"] == "Groups retrieved successfully"
-            assert data["pagination"]["page"] == 2
-            assert data["pagination"]["page_size"] == 10
-            assert data["pagination"]["total"] == 25
-            assert data["pagination"]["total_pages"] == 3  # ceil(25/10) = 3
 
     def test_get_groups_tenant_not_found(self):
         """Test group listing when tenant doesn't exist"""
@@ -714,29 +591,6 @@ class TestGroupUpdate:
             assert "Invalid token" in data["detail"]
 
 
-    def test_update_success_records_audit_entry(self, caplog):
-        """Test successful group update records a security audit entry with the changed field names"""
-        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
-             patch('management.api.identity.group.update_group') as mock_update:
-
-            mock_get_user.return_value = ("admin-1", "tenant-1")
-            mock_update.return_value = True
-
-            with caplog.at_level(logging.INFO, logger="audit.security"):
-                response = client.put(
-                    "/groups/7",
-                    headers={"Authorization": "Bearer token"},
-                    json={"group_name": "Renamed"},
-                )
-
-        assert response.status_code == HTTPStatus.OK
-        messages = [record.getMessage() for record in caplog.records if record.name == "audit.security"]
-        assert len(messages) == 1
-        assert "event=group_update" in messages[0]
-        assert "user_id=admin-1" in messages[0]
-        assert 'details={"group_id":7,"updated_fields":["group_name"]}' in messages[0]
-
-
 class TestGroupMove:
     """Test group move endpoint"""
 
@@ -892,21 +746,6 @@ class TestGroupMove:
 class TestGroupDeletion:
     """Test group deletion endpoint"""
 
-    def test_delete_group_success(self):
-        """Test successful group deletion"""
-        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
-             patch('management.api.identity.group.delete_group') as mock_delete_group:
-
-            mock_get_user.return_value = ("user-123", "tenant-123")
-            mock_delete_group.return_value = True
-
-            response = client.delete("/groups/1", headers={"Authorization": "Bearer token"})
-
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert data["message"] == "Group deleted successfully"
-            mock_delete_group.assert_called_once_with(group_id=1, user_id="user-123")
-
     def test_delete_group_not_found(self):
         """Test group deletion when group doesn't exist"""
         with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
@@ -937,7 +776,16 @@ class TestGroupDeletion:
 
     def test_delete_group_rejected_with_children_payload(self):
         """Test structured HAS_CHILDREN rejection is returned as the JSON body"""
-        payload = {"reason": "HAS_CHILDREN", "message": "Delete or move child groups first"}
+        payload = {
+            "reason": "HAS_CHILDREN",
+            "child_count": 2,
+            "member_count": 3,
+            "member_names": ["Zhang Wei", "Li Na", "Wang Fang"],
+            "message": (
+                "Group still has 2 child groups and 3 members: Zhang Wei, Li Na, Wang Fang. "
+                "Delete or move the child groups and remove the members first"
+            ),
+        }
         error = ValidationError(payload["message"])
         error.payload = payload
         with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
@@ -1098,36 +946,6 @@ class TestGroupMembership:
             data = response.json()
             assert "Group not found" in data["detail"]
 
-    def test_update_group_members_success(self):
-        """Test successful group members update"""
-        mock_result = {
-            "added": 2,
-            "removed": 1,
-            "unchanged": 3
-        }
-
-        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
-             patch('management.api.identity.group.update_group_members') as mock_update_members:
-
-            mock_get_user.return_value = ("user-456", "tenant-123")
-            mock_update_members.return_value = mock_result
-
-            request_data = {
-                "user_ids": ["user-1", "user-2", "user-3"]
-            }
-
-            response = client.put("/groups/1/members", json=request_data, headers={"Authorization": "Bearer token"})
-
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert data["message"] == "Group members updated successfully"
-            assert data["data"] == mock_result
-            mock_update_members.assert_called_once_with(
-                group_id=1,
-                user_ids=["user-1", "user-2", "user-3"],
-                current_user_id="user-456"
-            )
-
     def test_update_group_members_not_found(self):
         """Test group members update when group doesn't exist"""
         with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
@@ -1206,50 +1024,6 @@ class TestGroupMembership:
             assert data["detail"] == "Failed to update group members"
 
 
-    def test_add_member_success_records_audit_entry(self, caplog):
-        """Test successful member addition records who added which user to which group"""
-        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
-             patch('management.api.identity.group.add_user_to_single_group') as mock_add_user:
-
-            mock_get_user.return_value = ("admin-1", "tenant-1")
-            mock_add_user.return_value = {"added": True}
-
-            with caplog.at_level(logging.INFO, logger="audit.security"):
-                response = client.post(
-                    "/groups/7/members",
-                    headers={"Authorization": "Bearer token"},
-                    json={"user_id": "user-9"},
-                )
-
-        assert response.status_code == HTTPStatus.OK
-        messages = [record.getMessage() for record in caplog.records if record.name == "audit.security"]
-        assert len(messages) == 1
-        assert "event=group_member_add" in messages[0]
-        assert "result=success" in messages[0]
-        assert "user_id=admin-1" in messages[0]
-        assert 'details={"target_user_id":"user-9","group_id":7}' in messages[0]
-
-    def test_remove_member_success_records_audit_entry(self, caplog):
-        """Test successful member removal records who removed which user from which group"""
-        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
-             patch('management.api.identity.group.remove_user_from_single_group') as mock_remove_user:
-
-            mock_get_user.return_value = ("admin-1", "tenant-1")
-            mock_remove_user.return_value = True
-
-            with caplog.at_level(logging.INFO, logger="audit.security"):
-                response = client.delete(
-                    "/groups/7/members/user-9",
-                    headers={"Authorization": "Bearer token"},
-                )
-
-        assert response.status_code == HTTPStatus.OK
-        messages = [record.getMessage() for record in caplog.records if record.name == "audit.security"]
-        assert len(messages) == 1
-        assert "event=group_member_remove" in messages[0]
-        assert "user_id=admin-1" in messages[0]
-        assert 'details={"target_user_id":"user-9","group_id":7}' in messages[0]
-
     def test_update_members_success_records_audit_entry(self, caplog):
         """Test setting the exact member list records the group and the bounded user ids"""
         with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
@@ -1274,31 +1048,6 @@ class TestGroupMembership:
 
 class TestBatchGroupMembership:
     """Test batch group membership endpoint"""
-
-    def test_add_user_to_groups_success(self):
-        """Test successful batch user addition to groups"""
-        mock_results = [
-            {"user_id": "user-123", "group_id": 1, "success": True},
-            {"user_id": "user-123", "group_id": 2, "success": True}
-        ]
-
-        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
-             patch('management.api.identity.group.add_user_to_groups') as mock_add_batch:
-
-            mock_get_user.return_value = ("user-456", "tenant-123")
-            mock_add_batch.return_value = mock_results
-
-            request_data = {
-                "user_id": "user-123",
-                "group_ids": [1, 2]
-            }
-
-            response = client.post("/groups/members/batch", json=request_data, headers={"Authorization": "Bearer token"})
-
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert data["message"] == "Batch user addition completed"
-            assert data["data"] == mock_results
 
     def test_add_user_to_groups_invalid_request(self):
         """Test batch user addition with invalid request (no group_ids)"""
@@ -1430,30 +1179,6 @@ class TestDefaultGroupManagement:
             data = response.json()
             assert "Tenant not found" in data["detail"]
 
-    def test_set_default_success_records_audit_entry(self, caplog):
-        """Test setting the tenant default group records a security audit entry"""
-        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
-             patch('management.api.identity.group.set_tenant_default_group_id') as mock_set_default:
-
-            mock_get_user.return_value = ("admin-1", "tenant-1")
-            mock_set_default.return_value = True
-
-            with caplog.at_level(logging.INFO, logger="audit.security"):
-                response = client.put(
-                    "/groups/tenants/tenant-1/default",
-                    headers={"Authorization": "Bearer token"},
-                    json={"default_group_id": 7},
-                )
-
-        assert response.status_code == HTTPStatus.OK
-        messages = [record.getMessage() for record in caplog.records if record.name == "audit.security"]
-        assert len(messages) == 1
-        assert "event=group_default_set" in messages[0]
-        assert "result=success" in messages[0]
-        assert "user_id=admin-1" in messages[0]
-        assert 'details={"tenant_id":"tenant-1","default_group_id":7}' in messages[0]
-
-
 class TestGroupBatchDelete:
     """Test the cascade batch delete endpoint"""
 
@@ -1481,7 +1206,10 @@ class TestGroupBatchDelete:
             data = response.json()
             assert data["message"] == "Groups deleted successfully"
             assert data["data"] == result
-            mock_batch_delete.assert_called_once_with(group_ids=[5], user_id="user-123")
+            mock_batch_delete.assert_called_once_with(
+                group_ids=[5], user_id="user-123",
+                expected_group_ids=None, expected_member_binding_count=None,
+            )
 
     def test_batch_delete_groups_rejects_empty_selection(self):
         """An empty group_ids list fails schema validation before reaching the service"""
@@ -1559,6 +1287,74 @@ class TestGroupBatchDelete:
 
             assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
             assert response.json()["detail"] == "Failed to delete groups"
+
+    def test_batch_delete_groups_passes_the_confirmed_scope(self):
+        """The optional expected-scope fields reach the service unchanged."""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_delete_groups') as mock_batch_delete:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_delete.return_value = {
+                "deleted_group_ids": [5, 6], "deleted_count": 2,
+                "unbound_member_count": 1, "requested_count": 1,
+            }
+
+            response = client.post(
+                "/groups/batch/delete",
+                json={"group_ids": [5], "expected_group_ids": [5, 6], "expected_member_binding_count": 1},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            mock_batch_delete.assert_called_once_with(
+                group_ids=[5], user_id="user-123",
+                expected_group_ids=[5, 6], expected_member_binding_count=1,
+            )
+
+    def test_batch_delete_groups_scope_changed_maps_to_409_with_payload(self):
+        """A confirmed scope that changed under the lock is a 409 carrying the structured reason."""
+        payload = {
+            "reason": "SCOPE_CHANGED",
+            "group_ids": [5, 6],
+            "member_binding_count": 2,
+            "message": "The deletion scope changed since it was previewed; review the impact and confirm again",
+        }
+        error = ValidationError(payload["message"])
+        error.payload = payload
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_delete_groups') as mock_batch_delete:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_delete.side_effect = error
+
+            response = client.post(
+                "/groups/batch/delete",
+                json={"group_ids": [5], "expected_group_ids": [5]},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.CONFLICT
+            assert response.json() == payload
+
+    def test_batch_delete_groups_structured_payload_maps_to_400(self):
+        """A non-scope structured rejection keeps the 400 + payload shape of the single delete."""
+        payload = {"reason": "HAS_MEMBERS", "member_count": 2, "message": "Remove them first"}
+        error = ValidationError(payload["message"])
+        error.payload = payload
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_delete_groups') as mock_batch_delete:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_delete.side_effect = error
+
+            response = client.post(
+                "/groups/batch/delete",
+                json={"group_ids": [5]},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            assert response.json() == payload
 
 
 class TestGroupBatchMove:

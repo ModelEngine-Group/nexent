@@ -116,7 +116,7 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
       filteredRules.slice((currentPage - 1) * pageSize, currentPage * pageSize),
     [currentPage, filteredRules, pageSize]
   );
-  const selectedRules = rules.filter((rule) =>
+  const selectedRules = filteredRules.filter((rule) =>
     selectedKeys.includes(rule.rule_id)
   );
   const errorMessage = query.error
@@ -128,9 +128,7 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
     : undefined;
 
   const refresh = () => {
-    void queryClient.invalidateQueries({
-      queryKey: [...scope.key, "ontology-rules", domainId],
-    });
+    void queryClient.invalidateQueries({ queryKey });
   };
 
   const openCreate = () => {
@@ -191,6 +189,7 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
       onOk: async () => {
         try {
           await aidpOntologyService.deleteRule(domainId, rule.rule_id);
+          setSelectedKeys((keys) => keys.filter((key) => key !== rule.rule_id));
           message.success(t("aidpKnowledge.ontologyRulesDeleted"));
           refresh();
         } catch (error) {
@@ -208,16 +207,17 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
   };
 
   const handleBatchDelete = () => {
-    if (selectedRules.length === 0) {
-      message.warning(t("aidpKnowledge.ontologyRulesSelectRequired"));
-      return;
-    }
     confirm({
       title: t("aidpKnowledge.ontologyRulesBatchDeleteTitle", {
         count: selectedRules.length,
       }),
       content: (
         <div className={ruleStyles.confirmBody}>
+          <ul className="m-0 max-h-48 list-disc overflow-y-auto break-all pl-5">
+            {selectedRules.map((rule) => (
+              <li key={rule.rule_id}>{rule.name}</li>
+            ))}
+          </ul>
           <p>{t("aidpKnowledge.ontologyRulesBatchDeleteContent")}</p>
         </div>
       ),
@@ -513,6 +513,7 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
           rowSelection={
             canManage
               ? {
+                  preserveSelectedRowKeys: true,
                   selectedRowKeys: selectedKeys,
                   onChange: setSelectedKeys,
                 }
@@ -541,6 +542,7 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
           placeholder={t("aidpKnowledge.ontologyRulesSearchPlaceholder")}
           value={search}
           onChange={(event) => {
+            setSelectedKeys([]);
             setSearch(event.target.value);
             setPage(1);
           }}
@@ -651,9 +653,9 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
             totalReliable
             hasMore={false}
             selectionHint={
-              selectedKeys.length
+              selectedRules.length
                 ? t("aidpKnowledge.selectedCount", {
-                    count: selectedKeys.length,
+                    count: selectedRules.length,
                   })
                 : undefined
             }

@@ -36,7 +36,7 @@ journey("WB-SESSION-RECOVERY-D4-001", async ({ page, contract }) => {
     if (delayTarget) await targetGate;
     await route.fulfill(json(target));
   });
-  await page.route("**/api/conversation/91", async (route) => {
+  await page.route(/\/api\/conversation\/91(?:\?|$)/, async (route) => {
     const running = messages.findLast((message) => message.status === "streaming");
     await route.fulfill(json({ code: 0, data: [{ ...history, message: messages,
       chat_mode: "execution", workbench_config: { schema_version: 4, mode: "agent_create", agent_mounts: [], skill_mounts: [] },
@@ -96,7 +96,9 @@ journey("WB-SESSION-RECOVERY-D4-001", async ({ page, contract }) => {
   });
   const cards = page.locator('[data-slot="aui-requirement-clarification"]');
   await contract.precondition(contract.expectedIds("preconditions")[0], async () => {
-    const read = page.waitForResponse((response) => response.url().endsWith("/api/conversation/91"));
+    const read = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/api/conversation/91"
+    );
     await page.goto(`${base}/zh/workbench?conversation_id=91`);
     await read;
     releaseTarget();

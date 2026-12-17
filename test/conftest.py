@@ -139,7 +139,7 @@ _BUILTIN_PERMISSION_ROW = re.compile(
 
 def _builtin_permission_records():
     """Read the same built-in grants that a migrated database provides."""
-    migration = Path(__file__).resolve().parents[1] / "deploy/sql/migrations/v2.9.2_001_custom_roles.sql"
+    migration = Path(__file__).resolve().parents[1] / "deploy/sql/migrations/v2.9.2_003_custom_roles.sql"
     return [
         {
             "user_role": role,

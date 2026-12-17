@@ -8,8 +8,9 @@ import pytest
 from fastapi.responses import StreamingResponse
 
 from contracts.agent import AgentRequest
-from contracts.agentos import CompatibilityConversationRun, PreparedEvaluationRun
+from contracts.agentos import AgentRunReference, CompatibilityConversationRun, PreparedEvaluationRun
 from contracts.errors.exceptions import ValidationError
+from infrastructure import memory_io
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent import authorization, runtime_client
 from management.services.agent.preparation import evaluation_snapshot, run
@@ -36,6 +37,42 @@ def preparation(mocker):
     return SimpleNamespace(
         authorize=authorize, model_controls=model_controls, compile=compile_run, client=client,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query,guidance", [
+    ("Remind me to drink water", "This task is already scheduled and is now executing."),
+    ("提醒我喝水", "当前正在执行一个已创建的定时任务。"),
+])
+@pytest.mark.parametrize("executing", [False, True], ids=["proposal", "existing-schedule"])
+async def test_automation_snapshot_distinguishes_proposing_from_executing(preparation, mocker, query, guidance, executing):
+    reference = AgentRunReference(run_id="a" * 32, conversation_id=42)
+    request = AgentRequest(
+        query=query, agent_id=7, conversation_id=42, entrypoint="automation", enable_automation_tool=True,
+    )
+    memory_policy = AsyncMock(return_value=True)
+    mocker.patch.object(memory_io, "optional_memory_io", new=memory_policy)
+    mocker.patch.object(run_controls, "validate_agent_model_selection")
+    mocker.patch.object(run_controls, "preflight_agent_turn_controls")
+    preparation.compile.return_value = None
+
+    await evaluation_snapshot.prepare_conversation_snapshot(
+        request, reference, ACTOR.user_id, ACTOR.tenant_id, owned_conversation={},
+        timezone=None, automation_execution=executing,
+    )
+
+    options = preparation.compile.await_args.kwargs
+    assert options["user_query"] == query
+    assert options["enable_automation_tool"] is (not executing)
+    assert options["prepared_conversation"].automation_proposal_only is (None if executing else True)
+    if executing:
+        assert options["query"].startswith(guidance) and options["query"].endswith(query)
+        assert options["allow_memory_search"] is True
+        memory_policy.assert_awaited_once()
+    else:
+        assert options["query"] == query
+        assert options["allow_memory_search"] is False
+        memory_policy.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -1,0 +1,51 @@
+schema_version: '1.0'
+module:
+  id: AUTH-IDENTITY
+  name: Authentication
+feature:
+  feature_id: USER-IMPORT
+  name: Excel user import
+  status: active
+  description: Import new accounts and update existing tenant users from an Excel workbook.
+  business_rules:
+  - rule_id: USER-IMPORT-RULE-001
+    description: "Only administrator sessions scoped to the selected tenant can import."
+  - rule_id: USER-IMPORT-RULE-002
+    description: "The import worksheet has five specified ordered columns. The template explains each column and keeps its sample row on a worksheet excluded from import."
+  - rule_id: USER-IMPORT-RULE-003
+    description: "Email identifies an existing or new account in the selected tenant."
+  - rule_id: USER-IMPORT-RULE-004
+    description: "Blank roles and groups leave existing associations unchanged. A new account with a blank role defaults to Regular User, as shown in the preview."
+  - rule_id: USER-IMPORT-RULE-005
+    description: "Updates preserve existing passwords."
+  - rule_id: USER-IMPORT-RULE-006
+    description: "The temporary import accepts built-in role codes or labels and existing unique flat group names."
+  - rule_id: USER-IMPORT-RULE-007
+    description: "New accounts use a valid supplied password or a generated password."
+  - rule_id: USER-IMPORT-RULE-008
+    description: "The preview is read-only and provides row outcomes and a problem workbook."
+  - rule_id: USER-IMPORT-RULE-009
+    description: "Only a successful, current preview can be executed."
+  - rule_id: USER-IMPORT-RULE-010
+    description: "The batch is atomic and limited to 500 rows."
+  - rule_id: USER-IMPORT-RULE-011
+    description: "An active built-in administrator remains after the batch."
+  - rule_id: USER-IMPORT-RULE-012
+    description: "Initial credentials are stored only in memory in plaintext form until displayed or downloaded."
+  - rule_id: USER-IMPORT-RULE-013
+    description: "Result data expires after ten minutes and is cleared when the result closes."
+  - rule_id: USER-IMPORT-RULE-014
+    description: "The result workbook can be downloaded once, without existing passwords."
+  - rule_id: USER-IMPORT-RULE-015
+    description: "New accounts require a password change at their next login."
+  - rule_id: USER-IMPORT-RULE-016
+    description: "Import and managed deletion share a nonblocking tenant lock."
+  - rule_id: USER-IMPORT-RULE-017
+    description: "Preview rejects repeated or occupied usernames globally without identifying the owning account. Execution checks again before writing. New accounts receive the supplied username and updates preserve the current username."
+  required_test_stages:
+  - D2
+  - D3
+  source:
+    requirement_ids:
+    - USER-IMPORT-20261208
+    notes: User-management handoff with the temporary built-in role and flat user-group mapping requested on 2026-12-08.

@@ -6,9 +6,9 @@ import asyncio
 import re
 
 from httpx import TimeoutException
-from jsonschema import ValidationError
 
-from nexent.consts.mcp_errors import classify_mcp_failure, mcp_failure_message
+from nexent.core.agents.resources.tool_errors import resource_details
+from nexent.core.agents.sandbox.execution_policy import RemoteIsolationUnavailableError
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.model_service.contracts import ModelError
 from nexent.core.model_service.errors import model_error_message
@@ -168,6 +168,12 @@ def protocol_error(category, *, request_id, lang, reason=None):
 def failure_error(error, *, request_id, lang="en", source="agent", name=None, phase="execution"):
     """Attribute known boundaries and expose only controlled diagnostic messages."""
     chain = list(_chain(error))
+    if any(isinstance(item, RemoteIsolationUnavailableError) for item in chain):
+        return ModelError(
+            category="remote_isolation_unverified", scope="protocol", retryable=False, request_id=request_id,
+            safe_message=("无法核验远端的执行隔离，调用已拒绝。" if lang.lower().startswith("zh")
+                          else "Remote execution was refused because isolation could not be verified."),
+        )
     controls = (asyncio.CancelledError, RunTerminated, KeyboardInterrupt, SystemExit)
     if isinstance(error, controls):
         return None
@@ -203,62 +209,7 @@ def failure_error(error, *, request_id, lang="en", source="agent", name=None, ph
     if name:
         safe_name = re.sub(r"[^\w .-]", "", str(name))[:80]
         label += f" [{safe_name}]"
-    timeout = any(isinstance(item, (TimeoutError, TimeoutException)) for item in chain)
-    invalid = any(isinstance(item, ValidationError) for item in chain)
-    detail = "timeout" if timeout else "invalid_arguments" if invalid else "execution_error"
-    retryable = timeout
-    if source == "mcp" and not invalid:
-        category, _ = ("timeout", None) if timeout else classify_mcp_failure(error)
-        if category:
-            detail = category
-            message = mcp_failure_message(category, "zh" if chinese else "en")
-            retryable = category in {"timeout", "connection_refused", "connection_dropped", "dns_failure"}
-        else:
-            message = (
-                "MCP 工具执行失败，请检查该工具的服务日志。"
-                if chinese
-                else "MCP tool execution failed. Check its service logs."
-            )
-    else:
-        messages = {
-            "timeout": (
-                "执行超时，请检查服务响应和超时配置。",
-                "Execution timed out. Check the service response and timeout settings.",
-            ),
-            "invalid_arguments": ("调用参数不符合工具定义。", "Arguments do not match the tool schema."),
-            "execution_error": (
-                "执行失败，请检查该资源的运行日志。",
-                "Execution failed. Check the resource's runtime logs.",
-            ),
-        }
-        message = messages[detail][0 if chinese else 1]
-        if detail == "execution_error":
-            reasons = (
-                (
-                    FileNotFoundError,
-                    "所需文件不存在，请检查附件、Skill 或工作目录。",
-                    "A required file is missing. Check attachments, Skill files and the workspace.",
-                ),
-                (
-                    PermissionError,
-                    "缺少访问所需文件或服务的权限。",
-                    "Permission to access a required file or service was denied.",
-                ),
-                (
-                    ImportError,
-                    "执行环境缺少依赖模块，请检查环境配置。",
-                    "A required dependency is unavailable. Check the execution environment.",
-                ),
-                (
-                    TypeError,
-                    "参数类型或工具函数签名不匹配。",
-                    "Argument types do not match the tool function signature.",
-                ),
-            )
-            for kind, zh, en in reasons:
-                if any(isinstance(item, kind) for item in chain):
-                    message = (zh if chinese else en) + f" [{kind.__name__}]"
-                    break
+    detail, retryable, message = resource_details(error, chain, source, name, chinese)
     return ModelError(
         category=f"{source}_{detail}",
         scope="protocol",

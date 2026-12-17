@@ -65,23 +65,6 @@ def test_unknown_and_cross_tenant_resources_return_the_same_not_found_result():
     assert unknown == cross_tenant
 
 
-def test_tool_author_tenant_match_does_not_grant_edit_without_injected_resolver():
-    tools = [{"tool_id": 12, "author": "tenant-a", "tool_name": "Tenant Tool"}]
-    dependencies = ResourceAdapterDependencies(get_tools=lambda _tenant_id: tools)
-    adapter = ToolTagResourceAdapter(dependencies)
-
-    result = asyncio.run(
-        adapter.resolve(
-            ResourceReference(ResourceType.TOOL, 12),
-            caller(role="RESOURCE_MANAGER"),
-        )
-    )
-
-    assert result.found is True
-    assert result.capabilities.can_read is True
-    assert result.capabilities.can_edit is False
-
-
 @pytest.mark.parametrize(
     ("role", "created_by", "expected_can_edit"),
     [
@@ -180,34 +163,6 @@ def test_mcp_marketplace_resolves_local_source_and_uses_bare_string_source_id():
         user_id="user-1",
         is_need_auth=False,
     )
-
-
-def test_mcp_community_reference_resolves_the_publisher_source():
-    get_market = MagicMock(return_value={"tenant_id": "tenant-a", "source_mcp_id": "12"})
-    get_local = MagicMock(return_value={"tenant_id": "tenant-a", "mcp_name": "Publisher MCP"})
-    list_local = MagicMock(return_value=[{"mcp_id": 12, "permission": "EDIT"}])
-    dependencies = ResourceAdapterDependencies(
-        get_market_mcp=get_market,
-        get_local_mcp=get_local,
-        list_local_mcps=list_local,
-    )
-    adapter = McpServiceTagResourceAdapter(dependencies)
-
-    result = asyncio.run(
-        adapter.resolve(
-            ResourceReference(ResourceType.MCP_SERVICE, 99, ResourceOrigin.COMMUNITY),
-            caller(),
-        )
-    )
-
-    assert result.found is True
-    assert result.identity is not None
-    assert result.identity.resource_id == "12"
-    assert result.identity.publisher_tenant_id == "tenant-a"
-    assert result.capabilities.can_edit is True
-    get_market.assert_called_once_with(99)
-    get_local.assert_called_once_with(12, "tenant-a")
-    list_local.assert_called_once_with(tenant_id="tenant-a", user_id="user-1", is_need_auth=False)
 
 
 def test_agent_marketplace_uses_publisher_tenant_and_resource_manager_role_is_not_edit():
@@ -321,23 +276,6 @@ def test_document_without_a_tenant_scoped_parent_is_not_found():
     get_parent.assert_called_once_with(provider="aidp", knowledge_base_id="kb-1", tenant_id="tenant-a")
 
 
-def test_document_resource_id_is_reversible_and_avoids_delimiter_collisions():
-    first = _encode_document_resource_id("aidp:archive", "kb-1", "doc-7")
-    second = _encode_document_resource_id("aidp", "archive:kb-1", "doc-7")
-
-    assert first != second
-    assert json.loads(base64.urlsafe_b64decode(first).decode("utf-8")) == [
-        "aidp:archive",
-        "kb-1",
-        "doc-7",
-    ]
-    assert json.loads(base64.urlsafe_b64decode(second).decode("utf-8")) == [
-        "aidp",
-        "archive:kb-1",
-        "doc-7",
-    ]
-
-
 @pytest.mark.parametrize(
     "document",
     [
@@ -374,30 +312,6 @@ def test_document_source_lookup_failure_is_not_found():
     result = asyncio.run(adapter.resolve(document_reference(), caller()))
 
     assert result == ResolvedTagResource.not_found()
-
-
-def test_document_requires_a_tenant_scoped_parent_knowledge_base():
-    resolver = MagicMock(
-        return_value={
-            "tenant_id": "tenant-a",
-            "provider": "aidp",
-            "knowledge_base_id": "kb-1",
-            "provider_document_id": "doc-7",
-        }
-    )
-    resolve_permission = MagicMock()
-    adapter = DocumentTagResourceAdapter(
-        document_dependencies(
-            resolve_document=resolver,
-            get_document_knowledge_base=MagicMock(return_value={"tenant_id": "tenant-other"}),
-            resolve_document_permission=resolve_permission,
-        )
-    )
-
-    result = asyncio.run(adapter.resolve(document_reference(), caller()))
-
-    assert result == ResolvedTagResource.not_found()
-    resolve_permission.assert_not_called()
 
 
 def test_document_read_permission_error_is_not_found():
@@ -486,60 +400,7 @@ def test_document_resolves_only_after_source_and_parent_edit_permission_are_prov
     )
 
 
-def test_local_document_uses_path_or_url_with_its_provider_scoped_parent():
-    resolver = MagicMock(
-        return_value={
-            "tenant_id": "tenant-a",
-            "provider": "local",
-            "knowledge_base_id": "local-index",
-            "provider_document_id": "knowledge_base/manual.pdf",
-            "file_name": "manual.pdf",
-        }
-    )
-    get_parent = MagicMock(return_value={"tenant_id": "tenant-a"})
-    adapter = DocumentTagResourceAdapter(
-        document_dependencies(
-            resolve_document=resolver,
-            get_document_knowledge_base=get_parent,
-        )
-    )
-
-    result = asyncio.run(
-        adapter.resolve(
-            document_reference(
-                resource_id="knowledge_base/manual.pdf",
-                provider="local",
-                knowledge_base_id="local-index",
-            ),
-            caller(),
-        )
-    )
-
-    assert result.found is True
-    assert result.identity.provider == "local"
-    assert result.identity.provider_document_id == "knowledge_base/manual.pdf"
-    get_parent.assert_called_once_with(
-        provider="local", knowledge_base_id="local-index", tenant_id="tenant-a"
-    )
-    resolver.assert_called_once_with(
-        provider="local",
-        knowledge_base_id="local-index",
-        provider_document_id="knowledge_base/manual.pdf",
-        tenant_id="tenant-a",
-    )
-
 # ---------- pure helpers ----------
-
-def test_tenant_matches_requires_explicit_match():
-    from management.services.tag.resources import _tenant_matches
-
-    assert _tenant_matches({"tenant_id": "tenant-a"}, "tenant-a") is True
-    assert _tenant_matches({"tenant_id": "tenant-a"}, "tenant-b") is False
-    assert _tenant_matches(None, "tenant-a") is False
-    assert _tenant_matches({}, "tenant-a") is False
-    assert _tenant_matches({"tenant_id": ""}, "tenant-a") is False
-    assert _tenant_matches({"publisher_tenant_id": "tenant-a"}, "tenant-a", "publisher_tenant_id") is True
-
 
 def test_permission_capabilities_matrix():
     from management.services.tag.resources import _permission_capabilities

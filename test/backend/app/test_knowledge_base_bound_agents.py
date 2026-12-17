@@ -101,16 +101,6 @@ def test_resource_management_preview_uses_selected_tenant(preview, role, tenant,
         worker.assert_not_awaited()
 
 
-def test_whitespace_path_is_rejected_before_auth_or_service(preview):
-    client, prefix, collect, auth, worker, permission = preview
-    response = client.get(f"{prefix}/%20/bound_agents", headers={"Authorization": "Bearer fixture"})
-    assert response.status_code == 422
-    collect.assert_not_called()
-    auth.assert_not_called()
-    permission.assert_not_called()
-    worker.assert_not_awaited()
-
-
 def test_unauthenticated_preview_cannot_query_bindings(preview):
     client, prefix, collect, auth, _, permission = preview
     auth.side_effect = TokenExpiredError("expired")

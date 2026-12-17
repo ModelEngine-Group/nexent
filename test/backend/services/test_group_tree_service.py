@@ -142,9 +142,10 @@ def test_max_group_level_is_five():
 # Tree service
 # ──────────────────────────────────────────────────────────────────────────────
 
+@patch(f'{SERVICE}.count_subtree_users_by_tenant')
 @patch(f'{SERVICE}.count_users_by_group_ids')
 @patch(f'{SERVICE}.query_group_tree')
-def test_get_group_tree_flat_rows_with_counts(mock_query_tree, mock_counts):
+def test_get_group_tree_flat_rows_with_counts(mock_query_tree, mock_counts, mock_subtree_counts):
     mock_query_tree.return_value = [
         {"group_id": 1, "group_name": "Root", "group_description": None,
          "parent_group_id": None, "group_path": "/1/"},
@@ -152,25 +153,33 @@ def test_get_group_tree_flat_rows_with_counts(mock_query_tree, mock_counts):
          "parent_group_id": 1, "group_path": "/1/5/"},
     ]
     mock_counts.return_value = {1: 2}
+    mock_subtree_counts.return_value = {1: 5}
 
     result = get_group_tree("t1")
 
     assert len(result) == 2
     assert result[0] == {"group_id": 1, "group_name": "Root", "group_description": None,
-                         "parent_group_id": None, "group_path": "/1/", "user_count": 2}
+                         "parent_group_id": None, "group_path": "/1/", "user_count": 2,
+                         "subtree_user_count": 5}
     assert result[1]["parent_group_id"] == 1
     assert result[1]["group_path"] == "/1/5/"
     assert result[1]["user_count"] == 0
+    # A group absent from the subtree roll-up (no members anywhere below it)
+    # defaults to 0 rather than being omitted from the contract.
+    assert result[1]["subtree_user_count"] == 0
     mock_query_tree.assert_called_once_with("t1")
     mock_counts.assert_called_once_with([1, 5])
+    mock_subtree_counts.assert_called_once_with("t1")
 
 
+@patch(f'{SERVICE}.count_subtree_users_by_tenant')
 @patch(f'{SERVICE}.count_users_by_group_ids')
 @patch(f'{SERVICE}.query_group_tree')
-def test_get_group_tree_empty(mock_query_tree, mock_counts):
+def test_get_group_tree_empty(mock_query_tree, mock_counts, mock_subtree_counts):
     mock_query_tree.return_value = []
     assert get_group_tree("t1") == []
     mock_counts.assert_not_called()
+    mock_subtree_counts.assert_not_called()
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -407,7 +416,13 @@ def test_delete_group_with_children_rejected(mock_get_user, mock_query, mock_rem
     with pytest.raises(ValidationError) as exc_info:
         delete_group(5, "admin-1")
 
-    assert exc_info.value.payload == {"reason": "HAS_CHILDREN", "message": "Delete or move child groups first"}
+    assert exc_info.value.payload == {
+        "reason": "HAS_CHILDREN",
+        "child_count": 2,
+        "member_count": 0,
+        "member_names": [],
+        "message": "Delete or move child groups first",
+    }
     mock_remove_empty.assert_called_once_with(group_id=5, updated_by="admin-1")
 
 

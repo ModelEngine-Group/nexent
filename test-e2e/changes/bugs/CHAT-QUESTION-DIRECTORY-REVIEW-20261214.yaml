@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-QUESTION-DIRECTORY-REVIEW-20261214
+  change_type: bugfix
+  bug_id: CHAT-QUESTION-DIRECTORY-REVIEW-20261214
+  title: Keep the question directory accurate after saving and reopening conversations
+  description: Apply the findings from PR 4638 to question identity, directory paging, directory height and the history return control.
+  observed_behavior: Temporary and acknowledged server IDs can produce two ticks for one question. The cached directory can leave a gap when a returning user has more new turns than the latest body page. The directory can fill most of the available height, and history review shows two return controls.
+  expected_behavior: Each question has one tick that jumps to the loaded message when available. Reopening refreshes the latest directory page and continues from its cursor. The directory limits its visible height and scrolls internally. History review uses the bottom return arrow.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Previous tests did not exercise acknowledged local IDs, a remount with new saved turns between the two cached windows, the directory height limit or the absence of the extra history return control.
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-SIDEBAR]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-HISTORY-D4-001]
+    added: []
+    modified: [CHAT-QUESTIONS-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Acknowledged server and local IDs yield one tick per question and the local jump target.
+    - Reopening refreshes one directory page and fills the gap using the latest cursor.
+    - Directory failures can be retried without losing loaded questions or changing the older cursor.
+    reason: Component tests exercise the actual query cache, ID acknowledgement and rail clicks. The browser case checks the visible height, return control and request counts.
+    test_selectors:
+    - frontend/tests/component/questionDirectory.test.tsx
+    - frontend/tests/workbench/ConversationRetryIdentity.test.ts
+  notes: The D4 cases use isolated browser contexts and mocked API routes with no shared asset families. Playwright closes the contexts.

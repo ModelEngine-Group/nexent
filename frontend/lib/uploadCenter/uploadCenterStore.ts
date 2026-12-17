@@ -25,6 +25,13 @@ const EMPTY_SNAPSHOT: UploadCenterSnapshot = {
 };
 
 const PROGRESS_NOTIFY_INTERVAL_MS = 100;
+const CANCELLED_FILE: Partial<UploadFileRecord> = {
+  status: "cancelled",
+  error: undefined,
+  errorKey: "uploadCenter.statusCancelled",
+  errorParams: undefined,
+  retryable: true,
+};
 
 /**
  * Framework-agnostic upload queue.
@@ -38,7 +45,6 @@ export class UploadCenterStore {
   private snapshot: UploadCenterSnapshot = EMPTY_SNAPSHOT;
   private listeners = new Set<() => void>();
   private queue: string[] = [];
-  private activeBatches = new Set<string>();
   private controllers = new Map<string, AbortController>();
   private transports = new Map<string, UploadTransport>();
   private callbacks = new Map<string, () => void>();
@@ -77,6 +83,20 @@ export class UploadCenterStore {
   private makeId(prefix: string): string {
     this.idCounter += 1;
     return `${prefix}-${Date.now()}-${this.idCounter}`;
+  }
+
+  private createBatches(
+    jobId: string,
+    files: UploadFileRecord[],
+    transport: UploadTransport
+  ): UploadBatchRecord[] {
+    return buildUploadBatches(files, transport.capabilities).map((plan) => ({
+      ...plan,
+      id: this.makeId("upload-batch"),
+      jobId,
+      status: "pending",
+      loadedBytes: 0,
+    }));
   }
 
   private notify(): void {
@@ -142,18 +162,7 @@ export class UploadCenterStore {
     }
 
     const validFiles = records.filter((record) => record.status === "queued");
-    const batches: UploadBatchRecord[] = buildUploadBatches(
-      validFiles,
-      input.transport.capabilities
-    ).map((plan) => ({
-      id: this.makeId("upload-batch"),
-      jobId,
-      fileIds: plan.fileIds,
-      status: "pending",
-      totalBytes: plan.totalBytes,
-      loadedBytes: 0,
-      directory: plan.directory,
-    }));
+    const batches = this.createBatches(jobId, validFiles, input.transport);
 
     const job: UploadJobRecord = {
       id: jobId,
@@ -192,6 +201,7 @@ export class UploadCenterStore {
   }
 
   retryFailed(fileIds?: string[]): void {
+    if (this.snapshot.cancelling) return;
     const only = fileIds ? new Set(fileIds) : null;
     const retryIdsByJob = new Map<string, string[]>();
     for (const [jobId, job] of Object.entries(this.snapshot.jobs)) {
@@ -227,18 +237,7 @@ export class UploadCenterStore {
         };
       }
       const retryFiles = fileIds.map((fileId) => files[fileId]);
-      const retryBatches = buildUploadBatches(
-        retryFiles,
-        transport.capabilities
-      ).map((plan) => ({
-        id: this.makeId("upload-batch"),
-        jobId,
-        fileIds: plan.fileIds,
-        status: "pending" as const,
-        totalBytes: plan.totalBytes,
-        loadedBytes: 0,
-        directory: plan.directory,
-      }));
+      const retryBatches = this.createBatches(jobId, retryFiles, transport);
       for (const batch of retryBatches) {
         batches[batch.id] = batch;
         newBatchIds.push(batch.id);
@@ -256,7 +255,6 @@ export class UploadCenterStore {
       files,
       jobs,
       batches,
-      cancelling: false,
     };
     this.queue.push(...newBatchIds);
     this.notify();
@@ -264,45 +262,30 @@ export class UploadCenterStore {
   }
 
   cancelAll(): boolean {
-    if (!this.isActive()) return false;
+    // Once the browser has sent the body, aborting only discards the result.
+    const sending = Array.from(this.controllers).filter(
+      ([id, controller]) =>
+        this.snapshot.batches[id].status === "uploading" &&
+        !controller.signal.aborted
+    );
+    if (!this.queue.length && !sending.length) return false;
 
     const files = { ...this.snapshot.files };
     const batches = { ...this.snapshot.batches };
     for (const batchId of this.queue) {
       const batch = batches[batchId];
-      if (!batch || batch.status !== "pending") continue;
       batches[batchId] = { ...batch, status: "cancelled" };
-      for (const fileId of batch.fileIds) {
-        const file = files[fileId];
-        if (!file) continue;
-        files[fileId] = {
-          ...file,
-          status: "cancelled",
-          error: undefined,
-          errorKey: "uploadCenter.statusCancelled",
-          errorParams: undefined,
-          retryable: true,
-        };
-      }
+      for (const id of batch.fileIds)
+        files[id] = { ...files[id], ...CANCELLED_FILE };
     }
     this.queue = [];
-
-    const activeBatchIds = Array.from(this.activeBatches);
     this.snapshot = {
       ...this.snapshot,
       files,
       batches,
-      cancelling: activeBatchIds.length > 0,
+      cancelling: sending.length > 0,
     };
-    for (const batchId of activeBatchIds) {
-      const controller = this.controllers.get(batchId);
-      if (!controller) continue;
-      try {
-        controller.abort();
-      } catch {
-        // The request already settled; runBatch applies the real outcome.
-      }
-    }
+    for (const [, controller] of sending) controller.abort();
 
     for (const jobId of Object.keys(this.snapshot.jobs)) {
       this.finalizeJob(jobId);
@@ -315,7 +298,6 @@ export class UploadCenterStore {
     if (!this.canClose()) return false;
     this.snapshot = EMPTY_SNAPSHOT;
     this.queue = [];
-    this.activeBatches.clear();
     this.controllers.forEach((controller) => controller.abort());
     this.controllers.clear();
     this.transports.clear();
@@ -427,7 +409,8 @@ export class UploadCenterStore {
     if (!job || !transport) return;
     const context = this.batchContext(job, batch.directory ?? "");
     const { mode } = context;
-    this.activeBatches.add(batchId);
+    const controller = new AbortController();
+    this.controllers.set(batchId, controller);
     this.updateBatch(batchId, {
       status: "uploading",
       loadedBytes: 0,
@@ -435,8 +418,6 @@ export class UploadCenterStore {
     this.updateFiles(batch.fileIds, { status: "uploading" });
     this.notify();
 
-    const controller = new AbortController();
-    this.controllers.set(batchId, controller);
     const batchFiles: UploadBatchFile[] = batch.fileIds
       .map((fileId) => this.snapshot.files[fileId])
       .filter((file): file is UploadFileRecord => Boolean(file))
@@ -447,12 +428,19 @@ export class UploadCenterStore {
       }));
 
     try {
+      const startedAt = performance.now();
       const result = await transport.uploadBatch(
         batchFiles,
         job.context,
         context,
         controller.signal,
-        (loaded, total) => this.updateBatchProgress(batchId, loaded, total)
+        (loaded, total) =>
+          this.updateBatchProgress(
+            batchId,
+            loaded,
+            total,
+            performance.now() - startedAt
+          )
       );
       this.applyBatchResult(batchId, result, mode);
     } catch (error) {
@@ -481,16 +469,8 @@ export class UploadCenterStore {
         );
       }
     } finally {
-      this.activeBatches.delete(batchId);
       this.controllers.delete(batchId);
-      this.updateBatch(batchId, (current) => ({
-        ...current,
-        loadedBytes:
-          current.status === "success"
-            ? current.totalBytes
-            : current.loadedBytes,
-      }));
-      if (this.snapshot.cancelling && this.activeBatches.size === 0) {
+      if (this.snapshot.cancelling && this.controllers.size === 0) {
         this.snapshot = { ...this.snapshot, cancelling: false };
       }
       this.finalizeJob(batch.jobId);
@@ -501,17 +481,25 @@ export class UploadCenterStore {
   private updateBatchProgress(
     batchId: string,
     loadedBytes: number,
-    totalBytes: number
+    totalBytes: number,
+    elapsedMs: number
   ): void {
     const batch = this.snapshot.batches[batchId];
-    if (!batch) return;
-    this.updateBatch(batchId, (current) => ({
-      ...current,
-      loadedBytes,
-      totalBytes: totalBytes > 0 ? totalBytes : current.totalBytes,
-    }));
+    if (batch?.status !== "uploading") return;
+    const total = totalBytes > 0 ? totalBytes : batch.totalBytes;
+    const loaded = Math.min(total, Math.max(batch.loadedBytes, loadedBytes));
+    this.updateBatch(batchId, {
+      status: loaded === total ? "processing" : "uploading",
+      loadedBytes: loaded,
+      totalBytes: total,
+      bytesPerSecond: elapsedMs >= 3000 ? (loaded * 1000) / elapsedMs : 0,
+    });
+    // Never throttle the transition to waiting for the server.
     const now = Date.now();
-    if (now - this.lastProgressNotify >= PROGRESS_NOTIFY_INTERVAL_MS) {
+    if (
+      loaded === total ||
+      now - this.lastProgressNotify >= PROGRESS_NOTIFY_INTERVAL_MS
+    ) {
       this.lastProgressNotify = now;
       this.notify();
     }
@@ -574,28 +562,18 @@ export class UploadCenterStore {
   private applyCancelledBatch(batchId: string): void {
     const batch = this.snapshot.batches[batchId];
     if (!batch) return;
-    this.updateFiles(batch.fileIds, {
-      status: "cancelled",
-      error: undefined,
-      errorKey: "uploadCenter.statusCancelled",
-      errorParams: undefined,
-      retryable: true,
-    });
+    this.updateFiles(batch.fileIds, CANCELLED_FILE);
     this.updateBatch(batchId, { status: "cancelled" });
   }
 
   private finalizeJob(jobId: string): void {
     const job = this.snapshot.jobs[jobId];
     if (!job) return;
-    const hasActiveFile = job.fileIds.some((fileId) => {
-      const file = this.snapshot.files[fileId];
-      return file?.status === "queued" || file?.status === "uploading";
+    const active = job.fileIds.some((id) => {
+      const { status } = this.snapshot.files[id];
+      return status === "queued" || status === "uploading";
     });
-    const hasActiveBatch = job.batchIds.some((batchId) => {
-      const batch = this.snapshot.batches[batchId];
-      return batch?.status === "pending" || batch?.status === "uploading";
-    });
-    const status = hasActiveFile || hasActiveBatch ? "uploading" : "completed";
+    const status = active ? "uploading" : "completed";
     if (job.status !== status) {
       this.snapshot = {
         ...this.snapshot,
@@ -629,14 +607,11 @@ export class UploadCenterStore {
 
   private updateBatch(
     batchId: string,
-    update:
-      | Partial<UploadBatchRecord>
-      | ((batch: UploadBatchRecord) => UploadBatchRecord)
+    update: Partial<UploadBatchRecord>
   ): void {
     const batch = this.snapshot.batches[batchId];
     if (!batch) return;
-    const next =
-      typeof update === "function" ? update(batch) : { ...batch, ...update };
+    const next = { ...batch, ...update };
     this.snapshot = {
       ...this.snapshot,
       batches: { ...this.snapshot.batches, [batchId]: next },

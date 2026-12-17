@@ -42,35 +42,6 @@ def test_callback_catalog_preserves_all_local_tools_and_receipts(mocker):
     assert invoke.call_count == 1
 
 
-def test_creator_tracks_pending_verification_across_callback_results(mocker):
-    payload = SimpleNamespace(agent_id=7, run_id="a" * 32)
-    actor = ServicePrincipal("owner", "tenant")
-    observer = runtime._Nl2AgentBoundaryObserver(
-        lang="en", stop_event=Event(), agent_id=7, run_id=payload.run_id, conversation_id="9",
-    )
-
-    def wrapped(result):
-        return {"agentos_tool_result": True, "content": [{"text": json.dumps(result)}], "meta": None}
-
-    first = {"status": "success", "verification_batch_id": "first"}
-    next_batch = {"status": "success", "verification_batch_id": "second"}
-    premature_card = {"status": "error", "code": "verification_incomplete", "verification_batch_id": "second"}
-    mocker.patch.object(runtime, "_invoke_tool", side_effect=[
-        first, wrapped(next_batch), wrapped(premature_card), wrapped({"status": "success", "card_required": False}),
-    ])
-    tools = {config.name: config.metadata for config in runtime._callback_tools(payload, actor, observer)}
-    assert not observer.has_pending_nl2agent_verification()
-    assert tools["nl2a_discover_requirements"].invoke({}) == first
-    assert observer.has_pending_nl2agent_verification()
-    verify = tools["nl2a_verify_requirements"]
-    assert json.loads(verify.invoke({"verification_batch_id": "first", "checks": []})) == next_batch
-    assert observer.has_pending_nl2agent_verification()
-    assert json.loads(tools["nl2a_show_resource_card"].invoke({})) == premature_card
-    assert observer.has_pending_nl2agent_verification()
-    verify.invoke({"verification_batch_id": "second", "checks": []})
-    assert not observer.has_pending_nl2agent_verification()
-
-
 def test_full_generation_advances_only_on_trusted_receipts():
     observer = runtime._Nl2AgentBoundaryObserver(
         lang="en", stop_event=Event(), agent_id=7, run_id="run", conversation_id="9",

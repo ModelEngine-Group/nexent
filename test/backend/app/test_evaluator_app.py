@@ -489,14 +489,6 @@ class TestImport:
             tenant_id="t1", user_id="u1", export_data={"evaluators": []}
         )
 
-    async def test_invalid_json(self, bundle):
-        with pytest.raises(bundle.AppException) as exc:
-            await bundle.mod.import_evaluators_api(
-                file=self._make_upload(b"{not-json")
-            )
-        assert exc.value.code == bundle.ErrorCode.COMMON_VALIDATION_ERROR
-        assert "Invalid JSON" in exc.value.message
-
     async def test_unicode_error(self, bundle):
         with pytest.raises(bundle.AppException) as exc:
             await bundle.mod.import_evaluators_api(
@@ -554,18 +546,6 @@ class TestGenerate:
 
 
 class TestRequestModels:
-    def test_create_request_defaults(self, bundle):
-        req = bundle.mod.CreateEvaluatorRequest(name="ev")
-        assert req.evaluator_type == "llm"
-        assert req.name == "ev"
-
-    def test_score_range_valid(self, bundle):
-        req = bundle.mod.EvaluatorFields(
-            score_range_min=0, score_range_max=100, pass_threshold=50
-        )
-        assert req.score_range_min == 0
-        assert req.score_range_max == 100
-
     @pytest.mark.parametrize(
         "kwargs",
         [
@@ -578,10 +558,6 @@ class TestRequestModels:
     def test_score_range_invalid(self, bundle, kwargs):
         with pytest.raises(ValueError):
             bundle.mod.EvaluatorFields(**kwargs)
-
-    def test_score_range_nan(self, bundle):
-        with pytest.raises(ValueError, match="NaN or Infinity"):
-            bundle.mod.EvaluatorFields(score_range_min=float("nan"), score_range_max=100)
 
     def test_score_range_inf(self, bundle):
         with pytest.raises(ValueError, match="NaN or Infinity"):

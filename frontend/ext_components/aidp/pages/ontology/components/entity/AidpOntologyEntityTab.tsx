@@ -14,7 +14,6 @@ import {
   Dropdown,
   Empty,
   Input,
-  Popover,
   Skeleton,
   Table,
   Tag,
@@ -30,7 +29,7 @@ import {
 } from "@ant-design/icons";
 
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
-import { aidpRelationName } from "@/ext_components/aidp/shared/utils/aidpRelationDisplay";
+import AidpRelationTags from "@/ext_components/aidp/shared/components/AidpRelationTags";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
@@ -72,6 +71,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const [visibleColumns, setVisibleColumns] = useState({
+    api_name: true,
     kind: true,
     description: true,
     parent: true,
@@ -130,6 +130,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
   const total = query.data?.total_count ?? entities.length;
   const totalReliable = query.data?.total_reliable !== false;
   const hasMore = query.data?.has_more ?? false;
+
   const errorMessage = query.error
     ? getAidpErrorMessage(
         query.error,
@@ -144,6 +145,14 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
     });
   }, [domainId, queryClient, scope.key]);
 
+  const refreshAfterDelete = (removed: number) => {
+    if (page > 1 && !hasMore && removed === entities.length) {
+      setPage(page - 1);
+    }
+    setSelectedKeys([]);
+    refresh();
+  };
+
   const loadEntityDetail = async (
     record: AidpOntologyEntity
   ): Promise<AidpOntologyEntity | null> => {
@@ -157,6 +166,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
         ...record,
         ...detail,
         entity_id: record.entity_id,
+        api_name: detail.api_name || record.api_name,
       };
     } catch (error) {
       message.error(
@@ -210,7 +220,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
             entity.entity_id as string
           );
           message.success(t("aidpKnowledge.ontologyEntityDeleted"));
-          refresh();
+          refreshAfterDelete(1);
         } catch (error) {
           message.error(
             getAidpErrorMessage(
@@ -233,41 +243,6 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
       </Tooltip>
     </span>
   );
-
-  const renderRelations = (values: unknown[] | undefined) => {
-    if (!values || values.length === 0) {
-      return <span className={entityStyles.muted}>—</span>;
-    }
-    const names = values.map((item) => aidpRelationName(item));
-    const visible = names.slice(0, 1);
-    const hidden = names.slice(1);
-    return (
-      <Popover
-        trigger="hover"
-        placement="topLeft"
-        content={
-          <div className={entityStyles.popoverTags}>
-            {names.map((name, index) => (
-              <Tag key={`${name}-${index}`}>{name}</Tag>
-            ))}
-          </div>
-        }
-      >
-        <div
-          className={`${styles.metadataTags} ${entityStyles.relationTrigger}`}
-        >
-          {visible.map((name, index) => (
-            <Tag key={`${name}-${index}`} className={styles.metadataTag}>
-              {name}
-            </Tag>
-          ))}
-          {hidden.length > 0 && (
-            <span className={styles.metadataMore}>+{hidden.length}</span>
-          )}
-        </div>
-      </Popover>
-    );
-  };
 
   const handleBatchDelete = () => {
     if (selectedEntities.length === 0) {
@@ -309,8 +284,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
         } else {
           message.success(t("aidpKnowledge.ontologyEntityDeleted"));
         }
-        setSelectedKeys([]);
-        refresh();
+        refreshAfterDelete(selectedEntities.length - failed);
       },
     });
   };
@@ -331,6 +305,22 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
         </button>
       ),
     },
+    ...(visibleColumns.api_name
+      ? [
+          {
+            title: t("aidpKnowledge.ontologyEntityApiName"),
+            dataIndex: "api_name",
+            key: "api_name",
+            width: 160,
+            ellipsis: true,
+            render: (value: string) => (
+              <Tooltip title={value || undefined} placement="topLeft">
+                <span className={styles.ellipsis}>{value || "—"}</span>
+              </Tooltip>
+            ),
+          },
+        ]
+      : []),
     ...(visibleColumns.kind
       ? [
           {
@@ -375,8 +365,9 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
             ),
             key: "parents",
             width: 130,
-            render: (_value: unknown, record: AidpOntologyEntity) =>
-              renderRelations(record.parent_entities),
+            render: (_value: unknown, record: AidpOntologyEntity) => (
+              <AidpRelationTags relations={record.parent_entities} />
+            ),
           },
         ]
       : []),
@@ -389,8 +380,9 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
             ),
             key: "synonyms",
             width: 140,
-            render: (_value: unknown, record: AidpOntologyEntity) =>
-              renderRelations(record.synonym_entities),
+            render: (_value: unknown, record: AidpOntologyEntity) => (
+              <AidpRelationTags relations={record.synonym_entities} />
+            ),
           },
         ]
       : []),
@@ -403,8 +395,9 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
             ),
             key: "children",
             width: 140,
-            render: (_value: unknown, record: AidpOntologyEntity) =>
-              renderRelations(record.child_entities),
+            render: (_value: unknown, record: AidpOntologyEntity) => (
+              <AidpRelationTags relations={record.child_entities} />
+            ),
           },
         ]
       : []),
@@ -469,6 +462,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
       columnKeys,
       {
         display_name: 1.3,
+        api_name: 1.5,
         kind: 1.3,
         description: 1.8,
         parents: 1,
@@ -585,6 +579,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
           className={styles.searchInput}
           placeholder={t("aidpKnowledge.ontologyEntitySearchPlaceholder")}
           prefix={<SearchOutlined />}
+          maxLength={128}
           value={keyword}
           onChange={(event) => setKeyword(event.target.value)}
         />
@@ -596,10 +591,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
             onClick={refresh}
           />
           {canManage && (
-            <Button
-              icon={<TagsOutlined />}
-              onClick={() => setRetagOpen(true)}
-            >
+            <Button icon={<TagsOutlined />} onClick={() => setRetagOpen(true)}>
               {t("aidpKnowledge.ontologyRetagTitle")}
             </Button>
           )}
@@ -626,6 +618,22 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
             trigger={["click"]}
             menu={{
               items: [
+                {
+                  key: "api_name",
+                  label: (
+                    <Checkbox
+                      checked={visibleColumns.api_name}
+                      onChange={(event) =>
+                        setVisibleColumns((previous) => ({
+                          ...previous,
+                          api_name: event.target.checked,
+                        }))
+                      }
+                    >
+                      {t("aidpKnowledge.ontologyEntityApiName")}
+                    </Checkbox>
+                  ),
+                },
                 {
                   key: "kind",
                   label: (

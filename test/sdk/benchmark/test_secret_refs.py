@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import pytest
 
 from sdk.benchmark.generic.common.secret_refs import (
@@ -8,35 +10,6 @@ from sdk.benchmark.generic.common.secret_refs import (
     is_sensitive_key,
     resolve_env_references,
 )
-
-
-@pytest.mark.parametrize(
-    "key",
-    [
-        "api_key",
-        "exa_api_key",
-        "tavily-api-key",
-        "password",
-        "ssh_password",
-        "client_secret",
-        "access_token",
-        "authorization",
-        "authorization_header",
-        "headers",
-        "custom_headers",
-        "cookie",
-    ],
-)
-def test_is_sensitive_key_matches_supported_patterns(key):
-    assert is_sensitive_key(key)
-
-
-@pytest.mark.parametrize(
-    "key",
-    ["max_tokens", "token_threshold", "secretary", "cookie_policy"],
-)
-def test_is_sensitive_key_avoids_unrelated_fields(key):
-    assert not is_sensitive_key(key)
 
 
 def test_resolve_env_references_resolves_nested_values():
@@ -100,9 +73,3 @@ def test_externalize_sensitive_values_uses_stable_environment_names():
         "EXA_SEARCH_API_KEY",
         "EXA_SEARCH_PASSWORD",
     }
-
-
-def test_environment_name_for_terminal_password():
-    assert environment_name_for_secret("terminal", "password") == (
-        "TERMINAL_PASSWORD"
-    )

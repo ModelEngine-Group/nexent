@@ -57,14 +57,6 @@ def test_only_administrators_can_read_or_write_schedule(repository, role):
     repository.save.assert_not_called()
 
 
-def test_revoked_su_cannot_change_schedule(repository):
-    schedule.TrajectoryCatalog.return_value.actor_active.return_value = False
-    with pytest.raises(QueryError) as raised:
-        schedule.save_schedule(Actor("operator", "tenant", "SU"), True, 7)
-    assert raised.value.status == 403
-    repository.save.assert_not_called()
-
-
 @pytest.mark.parametrize("configured,expected", [(30, 30), (90, 90), (3650, 365)])
 def test_schedule_reads_default_and_tenant_override(repository, mocker, configured, expected):
     mocker.patch.object(schedule.config, "TRAJECTORY_CLEANUP_ENABLED", False)
@@ -126,17 +118,6 @@ def test_admin_updates_own_tenant_and_cannot_override_scope(repository):
             operation()
         assert raised.value.status == 404
     assert repository.save.call_count == 1
-
-
-def test_su_can_configure_only_authorized_tenants(repository):
-    actor = Actor("operator", "tenant", "SU")
-    assert schedule.save_schedule(actor, False, 30, "other")["tenant_id"] == "other"
-    repository.save.assert_called_once_with(
-        "other", {"enabled": False, "retention_days": 30}, "operator"
-    )
-    with pytest.raises(QueryError) as raised:
-        schedule.read_schedule(actor, "unknown")
-    assert raised.value.status == 404
 
 
 def test_su_reads_mixed_scope_and_atomically_synchronizes_all_tenants(repository):

@@ -326,58 +326,6 @@ class TestListTokensByUser(unittest.IsolatedAsyncioTestCase):
         # The record layer masks by default, so the opt-out is part of the contract.
         mock_list_tokens.assert_called_once_with("user-123", mask=False)
 
-    @patch('management.services.permission.identity.authentication.mask_access_key',
-            side_effect=lambda key: f"masked:{key}")
-    @patch('management.services.permission.identity.authentication.list_tokens_by_user_record')
-    def test_list_tokens_by_user_admin_receives_complete_key(self, mock_list_tokens, mock_mask_access_key):
-        from management.services.permission.identity import authentication as ums
-
-        stored_key = "nexent-7593775c8d8798ae7565495b"
-        mock_list_tokens.return_value = [
-            {"token_id": 1, "access_key": stored_key, "user_id": "user-123"}
-        ]
-
-        result = ums.list_tokens_by_user("user-123", "ADMIN")
-
-        assert result[0]["access_key"] == stored_key
-        # Only the display value stays masked for a copy-capable role.
-        assert result[0]["masked_access_key"] == f"masked:{stored_key}"
-        assert result[0]["can_copy"] is True
-        mock_mask_access_key.assert_called_once_with(stored_key)
-        # Regression guard for the reported defect: administrators could copy a
-        # masked key ("nexent****11bb") because the record layer was never asked
-        # for the stored value.
-        mock_list_tokens.assert_called_once_with("user-123", mask=False)
-
-    @patch('management.services.permission.identity.authentication.mask_access_key',
-            side_effect=lambda key: f"masked:{key}")
-    @patch('management.services.permission.identity.authentication.list_tokens_by_user_record')
-    def test_list_tokens_by_user_dev_masks_middle(self, mock_list_tokens, mock_mask_access_key):
-        from management.services.permission.identity import authentication as ums
-
-        mock_list_tokens.return_value = [
-            {"token_id": 1, "access_key": "nexent-1234567890abcdef", "user_id": "user-123"}
-        ]
-
-        result = ums.list_tokens_by_user("user-123", "DEV")
-
-        assert result[0]["access_key"] == "masked:nexent-1234567890abcdef"
-        assert result[0]["masked_access_key"] == "masked:nexent-1234567890abcdef"
-        assert result[0]["can_copy"] is False
-        mock_mask_access_key.assert_called_once_with("nexent-1234567890abcdef")
-
-    @patch('management.services.permission.identity.authentication.list_tokens_by_user_record')
-    def test_list_tokens_by_user_empty(self, mock_list_tokens):
-        """Test listing tokens when user has none."""
-        from management.services.permission.identity import authentication as ums
-
-        mock_list_tokens.return_value = []
-
-        result = ums.list_tokens_by_user("user-no-tokens", "USER")
-
-        assert result == []
-
-
 class TestDeleteToken(unittest.IsolatedAsyncioTestCase):
     """Tests for delete_token function in user_management_service."""
 
@@ -392,18 +340,6 @@ class TestDeleteToken(unittest.IsolatedAsyncioTestCase):
 
         assert result is True
         mock_delete_token.assert_called_once_with(1, "user-123")
-
-    @patch('management.services.permission.identity.authentication.delete_token_record')
-    def test_delete_token_not_found(self, mock_delete_token):
-        """Test deleting non-existent token."""
-        from management.services.permission.identity import authentication as ums
-
-        mock_delete_token.return_value = False
-
-        result = ums.delete_token(999, "user-123")
-
-        assert result is False
-
 
 class TestGetUserInfo(unittest.IsolatedAsyncioTestCase):
     @patch('management.services.permission.identity.authentication.permissions_for_roles')

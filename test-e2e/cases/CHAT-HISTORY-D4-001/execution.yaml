@@ -1,0 +1,16 @@
+schema_version: '1.0'
+case_id: CHAT-HISTORY-D4-001
+implementations:
+- framework: playwright
+  file: test.spec.ts
+  selector: CHAT-HISTORY-D4-001
+timeout_seconds: 120
+acceptance_bindings:
+  AC-01: [CHAT-HISTORY-D4-001]
+  AC-02: [CHAT-HISTORY-D4-001]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Mock routes and the isolated browser context are owned and disposed by Playwright.

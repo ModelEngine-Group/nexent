@@ -9,6 +9,10 @@ feature:
   description: Persisted visibility, normalized rename, agent-group batch selection
     and server-ID batch deletion preserve sidebar state.
   business_rules:
+  - rule_id: CHAT-SIDEBAR-RULE-016
+    description: Agent chat and Workbench page lightweight question summaries independently of message history. The directory shows questions loaded by body paging or within a targeted history window and keeps the current tick visible without another directory read. The area beside the question ticks supports scrolling without a preview read. Hover or focus reads a bounded final reply excerpt for the selected question. Scrolling a targeted history window to either edge loads the adjacent page by cursor and preserves the reading position. The bottom arrow returns to the newest loaded message in the live chat without a history refetch. The live composer remains visible during review. A locally validated send closes the window and shows the follow-up and a sending status at the bottom of the same conversation before the server responds. If the server rejects the send, the live composer shows the error and restores the draft.
+  - rule_id: CHAT-SIDEBAR-RULE-015
+    description: Agent chat and Workbench open saved conversations with the newest 20 turns. Older turns load by an exclusive cursor and are prepended while preserving the reading position and retry branches. The unparameterized detail endpoint still returns the full history.
   - rule_id: CHAT-SIDEBAR-RULE-014
     description: Workbench and Agent chat render an Agent step-limit event as a localized
       warning during streaming and during history replay. The warning preserves the run outcome

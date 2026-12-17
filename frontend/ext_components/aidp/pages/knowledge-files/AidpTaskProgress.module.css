@@ -1,0 +1,223 @@
+/* Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved. */
+
+:is(.statusCell, .summary, .statusLabel, .progressLane)[data-state] {
+  --progress-color: #92979e;
+}
+[data-state="running"]:is(.statusCell, .summary, .statusLabel, .progressLane) {
+  --progress-color: var(--color-brand, #0067d1);
+}
+[data-state="success"]:is(.statusCell, .summary, .statusLabel, .progressLane) {
+  --progress-color: #08a678;
+}
+[data-state="failed"]:is(.statusCell, .summary, .statusLabel, .progressLane) {
+  --progress-color: #ed394b;
+}
+
+.statusCell {
+  display: grid;
+  width: 100%;
+  gap: 6px;
+  padding: 3px 0;
+}
+.statusLine,
+.activity,
+.sectionTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.statusLine {
+  font-size: 13px;
+  line-height: 19px;
+  font-variant-numeric: tabular-nums;
+}
+.statusLabel,
+.actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.statusLabel::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: var(--progress-color);
+  border-radius: 50%;
+}
+.track {
+  height: 4px;
+  overflow: hidden;
+  background: #e1e3e6;
+  border-radius: 8px;
+}
+.track > span {
+  display: block;
+  height: 100%;
+  background: var(--progress-color);
+  border-radius: inherit;
+}
+.actions {
+  gap: 14px;
+}
+.actions :global(.ant-btn) {
+  padding-inline: 0;
+}
+.taskTable :global(.ant-table-thead) > tr > th {
+  background: #f4f5f6;
+}
+.taskTable :global(.ant-table-tbody) > tr:global(.ant-table-row-selected) > td {
+  background: #edf6ff;
+}
+.taskTable
+  :global(.ant-table-tbody)
+  > tr:global(.ant-table-row-selected):hover
+  > td {
+  background: #e7f2ff;
+}
+
+.file,
+.fileMeta,
+.durationTitle,
+.progressLane {
+  display: flex;
+  align-items: center;
+}
+.file {
+  gap: 12px;
+}
+.file > div {
+  min-width: 0;
+}
+.fileName {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.fileMeta,
+.activity,
+.sectionTitle > span {
+  color: #646b78;
+  font-size: 13px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.fileMeta {
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin-top: 4px;
+}
+.summary {
+  margin: 24px 0 28px;
+  padding: 16px 20px;
+  border-radius: 8px;
+  background: #f7f8fa;
+}
+.summary h3,
+.sectionTitle h3 {
+  margin: 0 auto 0 0;
+  font-size: 15px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.summary strong {
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.summary .track {
+  height: 8px;
+  margin: 12px 0;
+}
+.activity {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.activity > span:last-child {
+  white-space: nowrap;
+}
+.sectionTitle {
+  margin-bottom: 12px;
+}
+.detailTable {
+  font-variant-numeric: tabular-nums;
+}
+.detailTable :global(.ant-table-cell) {
+  overflow-wrap: anywhere;
+}
+.durationTitle {
+  justify-content: flex-end;
+  gap: 5px;
+}
+.durationTitle :global(.anticon) {
+  color: #737b89;
+  cursor: help;
+}
+.progressLane {
+  gap: 8px;
+}
+.progressLane .track {
+  flex: 1;
+  height: 6px;
+}
+.progressLane > span {
+  width: 42px;
+  text-align: right;
+}
+.indeterminate {
+  width: 40%;
+  animation: sweep 1.6s ease-in-out infinite alternate;
+}
+@keyframes sweep {
+  from {
+    transform: translateX(-30%);
+  }
+  to {
+    transform: translateX(180%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .indeterminate {
+    animation: none;
+  }
+}
+.failure {
+  margin-top: 20px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .summary {
+    padding: 12px;
+  }
+  .summary .statusLine {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .detailTable :global(.ant-table) table :global(.ant-table-cell) {
+    font-size: 12px;
+    padding: 12px 4px;
+  }
+  .detailTable .statusLabel {
+    white-space: normal;
+    gap: 4px;
+  }
+  .statusLabel::before {
+    flex-shrink: 0;
+  }
+  .progressLane {
+    gap: 4px;
+  }
+  .progressLane > span {
+    width: 34px;
+  }
+  .durationTitle {
+    gap: 2px;
+  }
+  .failure {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+}

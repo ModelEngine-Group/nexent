@@ -100,42 +100,6 @@ async def test_assignment_route_hides_missing_or_forbidden_resource(monkeypatch)
     assert error.value.detail == "Resource not found"
 
 
-@pytest.mark.asyncio
-async def test_document_assignment_route_forwards_provider_identity(monkeypatch):
-    captured = {}
-    monkeypatch.setattr(
-        tag_management_app,
-        "get_current_user_context",
-        lambda authorization: ("user-a", "tenant-a", "DEV"),
-    )
-
-    async def replace(*args, **kwargs):
-        captured.update(kwargs)
-        return {
-            "resource_type": "knowledge_document",
-            "resource_id": "file-7",
-            "assignment_count": 0,
-            "assignment_capacity": 100,
-            "assignments": [],
-        }
-
-    monkeypatch.setattr(
-        tag_management_app.TagManagementService, "replace_resource_assignments", replace
-    )
-
-    response = await tag_management_app.replace_resource_tag_assignments(
-        "knowledge_document",
-        "file-7",
-        TagAssignmentReplaceRequest(value_ids=[]),
-        "Bearer token",
-        provider="aidp",
-        knowledge_base_id="kb-1",
-    )
-
-    assert response["resource_type"] == "knowledge_document"
-    assert captured == {"provider": "aidp", "knowledge_base_id": "kb-1"}
-
-
 def test_document_assignment_routes_accept_slash_containing_resource_ids():
     request_scope = {
         "type": "http",

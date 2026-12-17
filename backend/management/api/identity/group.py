@@ -10,7 +10,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from starlette.responses import JSONResponse
 
-from contracts.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, GroupTreeRequest, GroupMoveRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest, GroupMembersBatchRemoveRequest, GroupBatchDeleteRequest, GroupBatchMoveRequest
+from contracts.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, GroupTreeRequest, GroupMoveRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest, GroupMembersBatchRemoveRequest, GroupBatchDeleteRequest, GroupDeleteImpactRequest, GroupBatchMoveRequest
 from contracts.errors.exceptions import ForbiddenError, NotFoundException, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
 from management.services.permission.identity.session import authenticate, get_current_user_id
 from management.utils.managed_read import managed_read
@@ -20,7 +20,8 @@ from management.services.permission.identity.groups import (
     add_user_to_single_group, remove_user_from_single_group, get_group_users,
     add_user_to_groups, get_tenant_default_group_id, set_tenant_default_group_id,
     get_groups_by_tenant, get_group_tree, update_group_members,
-    batch_delete_groups, batch_move_groups, remove_group_members
+    batch_delete_groups, batch_move_groups, remove_group_members,
+    preview_groups_deletion
 )
 from management.services.permission.identity.tenants import get_tenant_info
 from permissions.models import CurrentUser
@@ -111,7 +112,12 @@ async def batch_delete_groups_endpoint(
         # Get current user ID from token
         user_id, operator_tenant_id = get_current_user_id(authorization)
 
-        result = batch_delete_groups(group_ids=request.group_ids, user_id=user_id)
+        result = batch_delete_groups(
+            group_ids=request.group_ids,
+            user_id=user_id,
+            expected_group_ids=request.expected_group_ids,
+            expected_member_binding_count=request.expected_member_binding_count,
+        )
 
         logger.info(f"Batch deleted {result['deleted_count']} groups by user {user_id}")
 
@@ -134,6 +140,13 @@ async def batch_delete_groups_endpoint(
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc))
     except ValidationError as exc:
         logger.warning(f"Batch group deletion validation error: {str(exc)}")
+        payload = getattr(exc, "payload", None)
+        if isinstance(payload, dict):
+            # A confirmed scope that changed under the tenant lock is a conflict,
+            # not a bad request: the client refreshes its preview and re-confirms.
+            if payload.get("reason") == "SCOPE_CHANGED":
+                return JSONResponse(status_code=HTTPStatus.CONFLICT, content=payload)
+            return JSONResponse(status_code=HTTPStatus.BAD_REQUEST, content=payload)
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
     except UnauthorizedError as exc:
         logger.warning(f"Unauthorized batch group deletion attempt: {str(exc)}")
@@ -141,6 +154,50 @@ async def batch_delete_groups_endpoint(
     except Exception as exc:
         logger.error(f"Unexpected error during batch group deletion: {str(exc)}", exc_info=True)
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to delete groups")
+
+
+@router.post("/delete-impact")
+async def preview_group_deletion_endpoint(
+    request: GroupDeleteImpactRequest, authorization: Optional[str] = Header(None)
+) -> JSONResponse:
+    """
+    Preview the cascade impact of deleting several groups, without deleting.
+
+    Read-only: the server counts the whole active subtrees and their member
+    bindings so a confirmation dialog shows the authoritative impact instead
+    of a local estimate. No security event is recorded for a preview.
+
+    Args:
+        request: Group IDs whose deletion impact is previewed
+        authorization: Bearer token for authentication
+
+    Returns:
+        JSONResponse: Selected/descendant group counts, member binding count
+            and bounded name samples
+    """
+    try:
+        # Get current user ID from token
+        user_id, _operator_tenant_id = get_current_user_id(authorization)
+
+        result = preview_groups_deletion(group_ids=request.group_ids, user_id=user_id)
+
+        return JSONResponse(
+            status_code=HTTPStatus.OK,
+            content={"message": "Group deletion impact retrieved successfully", "data": result},
+        )
+
+    except NotFoundException as exc:
+        logger.warning(f"Groups not found for deletion preview: {request.group_ids}")
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(exc))
+    except ValidationError as exc:
+        logger.warning(f"Group deletion preview validation error: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
+    except UnauthorizedError as exc:
+        logger.warning(f"Unauthorized group deletion preview attempt: {str(exc)}")
+        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
+    except Exception as exc:
+        logger.error(f"Unexpected error during group deletion preview: {str(exc)}", exc_info=True)
+        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to preview group deletion")
 
 
 @router.put("/batch/parent")
@@ -297,7 +354,8 @@ def get_group_tree_endpoint(
         request: Group tree request with tenant_id
 
     Returns:
-        JSONResponse: Flat group rows with parent_group_id, group_path and user_count
+        JSONResponse: Flat group rows with parent_group_id, group_path, user_count
+            and subtree_user_count
     """
     resolve_tenant_scope(current_user, request.tenant_id)
     try:

@@ -26,9 +26,11 @@ from contracts.constants.constants import (
 )
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
+    AgentDraftEditError,
     AgentNotFoundError,
     AgentRelationConflict,
     AgentRelationValidationError,
+    ValidationError,
     AppException,
     ForbiddenError,
     ResourceBindingError,
@@ -72,7 +74,7 @@ from management.services.agent.naming import (
     generate_unique_agent_value,
     regenerate_agent_value,
 )
-from management.services.agent.authorization import authorize_debug_version
+from management.services.agent.authorization import authorize_debug_version, require_agent_draft_edit
 from management.services.agent.read import (
     apply_deleted_model_reason,
     check_agent_availability,
@@ -390,8 +392,18 @@ async def get_agent_info_impl(
             logger.warning(f"Failed to calculate agent permission: {str(e)}")
 
     try:
+        from management.services.skill.shared_tool import project_tool_config
+
         tool_info = search_tools_for_sub_agent(agent_id=agent_id, tenant_id=tenant_id)
         for tool in tool_info:
+            if tool.get("source") == "local" and isinstance(tool.get("tool_id"), int):
+                specs = tool.get("params") or []
+                values = {spec["name"]: spec.get("default") for spec in specs if spec.get("name")}
+                safe = project_tool_config(tool["tool_id"], tenant_id, values)
+                if safe is not None:
+                    tool["config_source"] = "tool"
+                    tool["configured_fields"] = safe[1]
+                    tool["params"] = [{**spec, "default": safe[0].get(spec.get("name"))} for spec in specs]
             tool["unavailable_reasons"] = (
                 [AgentUnavailableReason.MCP_MODEL_UNAVAILABLE]
                 if tool_has_deleted_model(tool, tenant_id)
@@ -522,6 +534,10 @@ async def get_agent_info_impl(
                     agent_id,
                     skill_id,
                 )
+        if not version_no and any(item.get("config_values") for item in filtered):
+            from management.services.skill.shared_tool import protect_agent_skill_configs
+
+            protect_agent_skill_configs(tenant_id, filtered)
         agent_info["skills"] = filtered
 
     except Exception as e:
@@ -670,6 +686,24 @@ def _validate_agent_relationships(
     return relations
 
 
+async def save_agent_draft(request: AgentInfoRequest, identity: AuthenticatedIdentity):
+    """Serialize a resource edit before reading the current selection and checking membership."""
+    from management.db.agent.version import lock_agent_versions
+    from management.db.repository_transactions import repository_unit_of_work
+
+    if all(value is None for value in (
+        request.enabled_tool_ids, request.enabled_skill_ids, request.skill_instances,
+        request.shared_tool_params, request.tool_params,
+    )):
+        return await update_agent_info_impl(request, identity)
+    if request.version_no:
+        raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Only draft resources can be updated")
+    with repository_unit_of_work() as session:
+        if request.agent_id is not None:
+            lock_agent_versions(session, request.agent_id, identity.tenant_id, 0)
+        return await update_agent_info_impl(request, identity)
+
+
 async def update_agent_info_impl(
     request: AgentInfoRequest, identity: AuthenticatedIdentity
 ):
@@ -690,18 +724,14 @@ async def update_agent_info_impl(
 
     # If agent_id is None, create a new agent; otherwise, update existing
     agent_id: Optional[int] = request.agent_id
+    existing_agent = None
     if agent_id is not None:
-        agent_record = search_agent_info_by_agent_id(agent_id, tenant_id)
-        user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
-        user_role = roles_from_record(user_tenant_record)
-        permission = resolve_agent_list_permission(
-            user_role=user_role,
-            agent=agent_record,
-            user_id=user_id,
-            can_edit_all=has_permission(user_role, "agent:full_scope"),
-        )
-        if permission != "EDIT":
-            raise ForbiddenError("You do not have permission to edit this agent")
+        try:
+            existing_agent = require_agent_draft_edit(agent_id=agent_id, tenant_id=tenant_id, user_id=user_id)
+        except AgentDraftEditError as exc:
+            if exc.code == "agent_read_only":
+                raise ForbiddenError("You do not have permission to edit this agent") from exc
+            raise AgentNotFoundError("agent not found") from exc
 
     if isinstance(expected, list):
         previous = {relation.agent_id: relation.version_no for relation in expected}
@@ -738,12 +768,9 @@ async def update_agent_info_impl(
 
     _normalize_agent_output_reserve(request)
 
-    existing_agent = None
-    if request.agent_id is not None:
+    if agent_id is not None and getattr(request, "version_no", 0) != 0:
         existing_agent = search_agent_info_by_agent_id(
-            agent_id=request.agent_id,
-            tenant_id=tenant_id,
-            version_no=getattr(request, "version_no", 0),
+            agent_id=agent_id, tenant_id=tenant_id, version_no=request.version_no,
         )
     request_fields = getattr(request, "model_fields_set", set())
     model_ids = (
@@ -896,13 +923,30 @@ async def update_agent_info_impl(
         logger.error(f"Failed to update agent info: {str(e)}")
         raise ValueError(f"Failed to update agent info: {str(e)}")
 
+    shared_skill_ids, shared_tool_ids = set(), set()
+    if agent_id is not None and getattr(request, "version_no", 0) == 0:
+        from management.services.skill.shared_tool import apply_bulk_shared_bindings
+
+        try:
+            shared_skill_ids, shared_tool_ids = apply_bulk_shared_bindings(
+                agent_id, tenant_id, user_id, requested_skills if isinstance(requested_skills, list) else None,
+                request.enabled_skill_ids, request.enabled_tool_ids,
+                getattr(request, "shared_tool_params", None),
+            )
+        except ValidationError as exc:
+            raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, str(exc)) from exc
+
+    tool_params = request.tool_params if isinstance(getattr(request, "tool_params", None), dict) else {}
+    if tool_params.keys() - (enabled_set - shared_tool_ids):
+        raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Settings require a selected non-shared Tool")
+
     # Handle enabled tools saving when provided
     try:
         if request.enabled_tool_ids is not None and agent_id is not None:
             # Handle unselected tool（already exist instance）→ enabled=False
             for instance in existing_instances:
                 inst_tool_id = instance.get("tool_id")
-                if inst_tool_id is not None and inst_tool_id not in enabled_set:
+                if inst_tool_id is not None and inst_tool_id not in enabled_set | shared_tool_ids:
                     create_or_update_tool_by_tool_info(
                         tool_info=ToolInstanceInfoRequest(
                             tool_id=inst_tool_id,
@@ -915,7 +959,17 @@ async def update_agent_info_impl(
                     )
 
             # Handle selected tool → enabled=True（create or update）
-            for tool_id in enabled_set:
+            for tool_id in enabled_set - shared_tool_ids:
+                if tool_id in tool_params:
+                    from management.services.tool.configuration import update_tool_info_impl
+
+                    try:
+                        update_tool_info_impl(ToolInstanceInfoRequest(
+                            agent_id=agent_id, tool_id=tool_id, enabled=True, params=tool_params[tool_id],
+                        ), tenant_id, user_id)
+                    except ValidationError as exc:
+                        raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, str(exc)) from exc
+                    continue
                 # Keep existing params if any
                 existing_instance = next(
                     (
@@ -938,7 +992,7 @@ async def update_agent_info_impl(
                     tenant_id=tenant_id,
                     user_id=user_id,
                 )
-    except ResourceBindingError:
+    except (ResourceBindingError, AppException):
         raise
     except Exception as e:
         logger.error(f"Failed to update agent tools: {str(e)}")
@@ -980,7 +1034,7 @@ async def update_agent_info_impl(
             # Handle unselected skill (already exist instance) -> enabled=False
             for instance in existing_instances:
                 inst_skill_id = instance.get("skill_id")
-                if inst_skill_id is not None and inst_skill_id not in enabled_set:
+                if inst_skill_id is not None and inst_skill_id not in enabled_set | shared_skill_ids:
                     skill_db.create_or_update_skill_by_skill_info(
                         skill_info=SkillInstanceInfoRequest(
                             skill_id=inst_skill_id,
@@ -995,7 +1049,7 @@ async def update_agent_info_impl(
                     )
 
             # Handle selected skill -> enabled=True (create or update)
-            for skill_id in enabled_set:
+            for skill_id in enabled_set - shared_skill_ids:
                 existing_instance = next(
                     (
                         inst

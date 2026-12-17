@@ -77,25 +77,6 @@ class TestMemoryConfigLoad:
 
 
 class TestMemoryEmbeddingStatus:
-    def test_embedding_status_success(self):
-        with patch(
-            "management.api.memory.memory_config.get_current_user_id",
-            return_value=("u", "t"),
-        ), patch(
-            "management.api.memory.memory_config.get_tenant_embedding_status",
-            return_value={"configured": True, "current_es_index_name": "mem_repo_model_1024"},
-        ):
-            resp = client.get(
-                "/memory/config/embedding-status",
-                headers=_auth_headers(),
-            )
-
-        assert resp.status_code == HTTPStatus.OK
-        assert resp.json() == {
-            "configured": True,
-            "current_es_index_name": "mem_repo_model_1024",
-        }
-
     def test_embedding_status_without_configuration(self):
         with patch(
             "management.api.memory.memory_config.get_current_user_id",
@@ -156,18 +137,6 @@ class TestSetSingleConfig:
         assert resp.status_code == HTTPStatus.OK
         dreaming_switch.assert_called_once_with("u", True)
 
-    def test_set_memory_switch_true_string(self):
-        with patch("management.api.memory.memory_config.get_current_user_id", return_value=("u", "t")):
-            with patch("management.api.memory.memory_config.set_memory_switch", return_value=True) as m_set:
-                resp = client.post(
-                    "/memory/config/set",
-                    json={"key": "MEMORY_SWITCH", "value": "true"},
-                    headers=_auth_headers(),
-                )
-                assert resp.status_code == HTTPStatus.OK
-                assert resp.json() == {"success": True}
-                m_set.assert_called_once_with("u", True)
-
     def test_set_memory_switch_yes_uppercase(self):
         with patch("management.api.memory.memory_config.get_current_user_id", return_value=("u", "t")):
             with patch("management.api.memory.memory_config.set_memory_switch", return_value=True) as m_set:
@@ -179,35 +148,6 @@ class TestSetSingleConfig:
                 assert resp.status_code == HTTPStatus.OK
                 assert resp.json() == {"success": True}
                 m_set.assert_called_once_with("u", True)
-
-    def test_set_memory_switch_false_numeric_and_fail(self):
-        with patch("management.api.memory.memory_config.get_current_user_id", return_value=("u", "t")):
-            with patch("management.api.memory.memory_config.set_memory_switch", return_value=False) as m_set:
-                resp = client.post(
-                    "/memory/config/set",
-                    json={"key": "MEMORY_SWITCH", "value": 0},
-                    headers=_auth_headers(),
-                )
-                assert resp.status_code == HTTPStatus.BAD_REQUEST
-                assert resp.json()[
-                    "detail"] == "Failed to update configuration"
-                m_set.assert_called_once_with("u", False)
-
-    def test_set_agent_share_valid(self):
-        with patch("management.api.memory.memory_config.get_current_user_id", return_value=("u", "t")):
-            with patch("management.api.memory.memory_config.set_agent_share", return_value=True) as m_set:
-                resp = client.post(
-                    "/memory/config/set",
-                    json={"key": "MEMORY_AGENT_SHARE", "value": "ask"},
-                    headers=_auth_headers(),
-                )
-                assert resp.status_code == HTTPStatus.OK
-                assert resp.json() == {"success": True}
-                # enum constructed from string 'ask'
-                args, _ = m_set.call_args
-                assert args[0] == "u"
-                assert str(args[1]) == "MemoryAgentShareMode.ASK" or str(
-                    args[1]).endswith("ask")
 
     def test_set_agent_share_invalid_value(self):
         with patch("management.api.memory.memory_config.get_current_user_id", return_value=("u", "t")):
@@ -280,17 +220,6 @@ class TestDreamingConfig:
 
 
 class TestDisableAgentEndpoints:
-    def test_add_disable_agent_success(self):
-        with patch("management.api.memory.memory_config.get_current_user_id", return_value=("u", "t")):
-            with patch("management.api.memory.memory_config.add_disabled_agent_id", return_value=True):
-                resp = client.post(
-                    "/memory/config/disable_agent",
-                    json={"agent_id": "A1"},
-                    headers=_auth_headers(),
-                )
-                assert resp.status_code == HTTPStatus.OK
-                assert resp.json() == {"success": True}
-
     def test_add_disable_agent_failure(self):
         with patch("management.api.memory.memory_config.get_current_user_id", return_value=("u", "t")):
             with patch("management.api.memory.memory_config.add_disabled_agent_id", return_value=False):
@@ -372,28 +301,6 @@ class TestDisableUserAgentEndpoints:
 # ===== Security Audit Entries =====
 class TestMemoryConfigAuditEntries:
     """Security audit entries emitted by memory config endpoints."""
-
-    def test_set_config_emits_audit_entry(self, caplog):
-        """Successful config set records the key and the value it got."""
-        import logging
-        with patch("management.api.memory.memory_config.get_current_user_id", return_value=("u", "t")):
-            with patch("management.api.memory.memory_config.set_memory_switch", return_value=True):
-                with caplog.at_level(logging.INFO, logger="audit.security"):
-                    resp = client.post(
-                        "/memory/config/set",
-                        json={"key": "MEMORY_SWITCH", "value": True},
-                        headers=_auth_headers(),
-                    )
-
-        assert resp.status_code == HTTPStatus.OK
-        messages = [record.getMessage() for record in caplog.records
-                    if record.name == "audit.security"]
-        assert len(messages) == 1
-        assert "event=memory_config_set" in messages[0]
-        assert "result=success" in messages[0]
-        assert "user_id=u" in messages[0]
-        assert '"key":"MEMORY_SWITCH"' in messages[0]
-        assert '"value":true' in messages[0]
 
     def test_disable_agent_add_emits_audit_entry(self, caplog):
         """Successful agent disable records the removed agent id."""

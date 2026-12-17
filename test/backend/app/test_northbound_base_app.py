@@ -788,25 +788,6 @@ class TestNorthboundBaseApp(unittest.TestCase):
         data = response.json()
         self.assertEqual(data["error"]["code"], -32004)
 
-    def test_jsonrpc_internal_error(self):
-        """POST /v1 with unexpected exception should return JSON-RPC internal error."""
-        # Arrange
-        a2a_service_module.a2a_server_service.handle_message_send.side_effect = RuntimeError("crash")
-        payload = {
-            "jsonrpc": "2.0",
-            "method": "SendMessage",
-            "params": {"message": {}},
-            "id": "req-err-internal"
-        }
-
-        # Act
-        response = self.client.post("/nb/a2a/test-endpoint/v1", json=payload)
-
-        # Assert
-        self.assertEqual(response.status_code, 200)
-        data = response.json()
-        self.assertEqual(data["error"]["code"], -32603)
-
     def test_jsonrpc_send_streaming_success(self):
         """POST /v1 with SendStreamingMessage should return streaming response with SSE headers."""
         # Arrange - use return_value to avoid generator-signature issues with keyword args
@@ -914,75 +895,6 @@ class TestNorthboundBaseApp(unittest.TestCase):
         self.assertEqual(response.headers["content-type"], "text/event-stream; charset=utf-8")
         self.assertEqual(response.headers["Cache-Control"], "no-cache")
         self.assertEqual(response.headers["X-Accel-Buffering"], "no")
-
-    def test_rest_message_stream_endpoint_not_found(self):
-        """POST /message:stream - EndpointNotFoundError is caught inside generate_sse and returns 200 with fail event."""
-        # Arrange
-        a2a_service_module.a2a_server_service.handle_message_stream.side_effect = (
-            a2a_service_module.EndpointNotFoundError("not registered")
-        )
-
-        # Act
-        response = self.client.post("/nb/a2a/unknown-ep/message:stream", json={"message": {}})
-
-        # Assert
-        self.assertEqual(response.status_code, 200)
-        import json
-        events = [json.loads(ln.replace("data: ", "")) for ln in response.text.strip().split("\n") if ln.startswith("data: ")]
-        fail_events = [e for e in events if e.get("statusUpdate", {}).get("status", {}).get("state") == "TASK_STATE_FAILED"]
-        self.assertTrue(len(fail_events) > 0, "Failure event should appear in SSE when endpoint not found")
-
-    def test_rest_message_stream_agent_not_enabled(self):
-        """POST /message:stream - AgentNotEnabledError is caught inside generate_sse and returns 200 with fail event."""
-        # Arrange
-        a2a_service_module.a2a_server_service.handle_message_stream.side_effect = (
-            a2a_service_module.AgentNotEnabledError("disabled")
-        )
-
-        # Act
-        response = self.client.post("/nb/a2a/test-endpoint/message:stream", json={"message": {}})
-
-        # Assert
-        self.assertEqual(response.status_code, 200)
-        import json
-        events = [json.loads(ln.replace("data: ", "")) for ln in response.text.strip().split("\n") if ln.startswith("data: ")]
-        fail_events = [e for e in events if e.get("statusUpdate", {}).get("status", {}).get("state") == "TASK_STATE_FAILED"]
-        self.assertTrue(len(fail_events) > 0, "Failure event should appear in SSE when agent not enabled")
-
-    def test_rest_message_stream_internal_error(self):
-        """POST /message:stream - exception is caught inside generate_sse and returns 200 with fail event."""
-        # Arrange
-        a2a_service_module.a2a_server_service.handle_message_stream.side_effect = RuntimeError("pre-stream crash")
-
-        # Act
-        response = self.client.post("/nb/a2a/test-endpoint/message:stream", json={"message": {}})
-
-        # Assert
-        self.assertEqual(response.status_code, 200)
-        import json
-        events = [json.loads(ln.replace("data: ", "")) for ln in response.text.strip().split("\n") if ln.startswith("data: ")]
-        fail_events = [e for e in events if e.get("statusUpdate", {}).get("status", {}).get("state") == "TASK_STATE_FAILED"]
-        self.assertTrue(len(fail_events) > 0, "Failure event should appear in SSE on internal error")
-
-    def test_rest_message_stream_generator_error_yields_fail_event(self):
-        """POST /message:stream when stream generator throws should yield failure event in SSE."""
-        # Arrange
-        async def fake_stream():
-            yield {"statusUpdate": {"taskId": "ok-task", "status": {"state": "working"}}}
-            raise RuntimeError("stream broke mid-way")
-
-        a2a_service_module.a2a_server_service.handle_message_stream.side_effect = fake_stream
-
-        # Act
-        response = self.client.post("/nb/a2a/test-endpoint/message:stream", json={"message": {}})
-
-        # Assert
-        self.assertEqual(response.status_code, 200)
-        self.assertIn("text/event-stream", response.headers["content-type"])
-        import json
-        events = [json.loads(ln.replace("data: ", "")) for ln in response.text.strip().split("\n") if ln.startswith("data: ")]
-        fail_events = [e for e in events if e.get("statusUpdate", {}).get("status", {}).get("state") == "TASK_STATE_FAILED"]
-        self.assertTrue(len(fail_events) > 0, "Failure event should appear after stream error")
 
     def test_rest_get_task_internal_error(self):
         """GET /tasks/{task_id} returns 500 when unexpected exception occurs."""

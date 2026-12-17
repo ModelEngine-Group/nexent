@@ -2,6 +2,7 @@
 
 "use client";
 
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import { UserIdentity } from "@/components/auth/UserIdentity";
 
 import React, { useMemo, useState } from "react";
@@ -57,7 +58,11 @@ interface AidpKnowledgeFilesPageProps {
 }
 
 type DetailTab =
-  "files" | "tasks" | "information" | "ontology" | "sensitive-words";
+  | "files"
+  | "tasks"
+  | "information"
+  | "ontology"
+  | "sensitive-words";
 
 const UNKNOWN = AIDP_UNKNOWN_VALUE;
 
@@ -72,6 +77,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
   initialTab = "files",
   initialFolder = "/",
 }) => {
+  const { aidpPocMode } = useDeployment();
   const { t } = useTranslation();
   const {
     groupOptions,
@@ -256,10 +262,14 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
             key: "ontology",
             label: t("aidpKnowledge.detailTabOntology"),
           }] : []),
-          {
-            key: "sensitive-words",
-            label: t("aidpKnowledge.detailTabSensitiveWords"),
-          },
+          ...(aidpPocMode
+            ? [
+                {
+                  key: "sensitive-words",
+                  label: t("aidpKnowledge.detailTabSensitiveWords"),
+                },
+              ]
+            : []),
         ]}
       />
 
@@ -270,7 +280,8 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
           isAvailable={isAvailable}
           onOpenFile={onOpenFile}
           onFolderChange={onFolderChange}
-          initialPath={initialFolder}
+          withFolders={aidpPocMode}
+          initialPath={aidpPocMode ? initialFolder : "/"}
           pollingPaused={pollingPaused || editingKbMode !== null}
           onFilesChanged={() => void detailQuery.refetch()}
         />
@@ -278,6 +289,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
 
       {activeTab === "tasks" && (
         <AidpKnowledgeTasksTab
+          graphEnabled={detail.is_exist_graph === true}
           knowledgeBaseId={knowledgeBase.kds_id}
           canEdit={canEdit}
           // Tab-level dialogs mask the tab bar, so only the page-level edit
@@ -306,7 +318,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
         />
       )}
 
-      {activeTab === "sensitive-words" && (
+      {aidpPocMode && activeTab === "sensitive-words" && (
         <section className="flex min-h-0 flex-1 flex-col bg-white">
           <AidpSensitiveWordsPage
             key={detail.kds_id}

@@ -112,6 +112,7 @@ COPY \
     /opt/backend/management/utils/
 COPY \
     infrastructure/__init__.py \
+    infrastructure/knowledge_tool_parameters.py \
     infrastructure/nl2agent_binding_facts.py \
     infrastructure/nl2agent_installable_catalog.py \
     infrastructure/resource_denylist.py \

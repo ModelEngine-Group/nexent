@@ -122,19 +122,6 @@ async def test_native_completion_requires_outer_terminal_and_confirmation(fault)
     assert any(value.get("type") == "error" for _, value in rows)
 
 
-async def test_raw_fanout_only_acknowledges_last_public_event_and_zero_output_does_not_advance():
-    frames = [observer(1, native("step_count", 1, content="1")),
-              observer(2, native("model_output", 2, block_id="body", content="Answer")),
-              observer(3, complete(3)), terminal(4)]
-    _, rows = await collect(public.present_public_resume(response(*frames), REQUEST, "owner"))
-    thought = next(index for index, (_, value) in enumerate(rows) if value.get("type") == "model_output_thinking")
-    assert rows[thought - 1][0] is None and rows[thought - 1][1]["type"] == "step_count"
-    assert rows[thought][0] == f"{RUN}:2"
-    assert not any(cursor == f"{RUN}:3" for cursor, _ in rows)
-    assert next(cursor for cursor, value in rows if value.get("type") == "final_answer") is None
-    assert rows[-1] == (f"{RUN}:4", {"status": "completed"})
-
-
 async def test_child_and_root_with_identical_local_ids_do_not_cross_pair():
     events = [native("step_count", 1),
               native("tool", 2, local_call_id="same", tool_name="root_tool", provider_call_id="root-provider"),

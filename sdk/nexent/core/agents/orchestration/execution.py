@@ -11,6 +11,7 @@ from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.concurrency import ThreadManager
 from nexent.core.concurrency.helpers import get_fallback_thread_manager, shutdown_fallback_thread_manager
 from nexent.core.utils.observer import ProcessType
+from nexent.monitor.phase_capture import runtime_detail
 
 
 logger = logging.getLogger("run_agent")
@@ -103,10 +104,12 @@ def execute_adapter(info, *, run_scope=None):
 def _execute_adapter(info, *, run_scope=None):
     """Release an Adapter even when validation or preparation raises."""
     from nexent.core.agents.factory import AgentCoreFactory
-    adapter = AgentCoreFactory.create(info)
+    adapter = None
     phase = "configuration"
     try:
-        adapter.validate()
+        with runtime_detail("agent.execution.initialize"):
+            adapter = AgentCoreFactory.create(info)
+            adapter.validate()
         phase = "preparation"
         adapter.prepare()
         phase = "execution"
@@ -121,4 +124,5 @@ def _execute_adapter(info, *, run_scope=None):
                 logger.error("event=adapter_failure_reporting_failed phase=%s", phase)
         raise
     finally:
-        adapter.close()
+        if adapter is not None:
+            adapter.close()
