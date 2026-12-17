@@ -205,3 +205,5 @@ def test_healthcheck_uses_the_service_listener_port(monkeypatch):
     monkeypatch.setattr(healthcheck, "urlopen", open_url)
     healthcheck.main()
     assert calls == [("http://127.0.0.1:5099/health/ready", 3)]
+
+# CI probe for the gateway UT matrix.
