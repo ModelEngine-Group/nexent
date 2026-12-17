@@ -49,7 +49,6 @@ interface AidpChunkDrawerProps {
   /** Bound ontology domain; without it the tag/metadata editors are hidden. */
   odId?: number | string | null;
   metadataFields: AidpOntologyMetadataField[];
-  /** Entity display names of the bound domain, offered as tag choices. */
   onClose: () => void;
   /** Rejecting keeps the drawer open with the entered values intact. */
   onSubmit: (payload: AidpChunkFormPayload) => Promise<void>;

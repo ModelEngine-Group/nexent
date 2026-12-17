@@ -13,8 +13,8 @@ const FLAT_FILE_STAGES = ["INGESTED", "REMOVING", "REMOVE_FAILED"] as const;
 
 const asTablePage = (page: AidpIngestedFileListResponse): FileTablePage => ({
   folders: [],
-  total: page.total_count ?? page.value.length,
-  totalReliable: Boolean(page.total_reliable),
+  total: page.total_count,
+  totalReliable: page.total_reliable,
   hasMore: page.has_more,
   files: page.value.map((file) => ({
     ...file,

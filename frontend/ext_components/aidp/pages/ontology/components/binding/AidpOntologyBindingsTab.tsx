@@ -38,7 +38,6 @@ interface AidpOntologyBindingsTabProps {
   onChanged: () => void;
 }
 
-/** Format an AIDP binding time with minutes without inventing a value. */
 const AidpOntologyBindingsTab: React.FC<AidpOntologyBindingsTabProps> = ({
   domainId,
   boundKbCount,
@@ -102,9 +101,13 @@ const AidpOntologyBindingsTab: React.FC<AidpOntologyBindingsTabProps> = ({
       )
     : displayBindings;
   const total = query.data?.total_count ?? boundKbCount ?? bindings.length;
+  const currentPage = Math.min(
+    page,
+    Math.ceil(filteredBindings.length / pageSize) || 1
+  );
   const pagedBindings = filteredBindings.slice(
-    (page - 1) * pageSize,
-    page * pageSize
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize
   );
   const selectedBindings = displayBindings.filter((binding) =>
     selectedKeys.includes(binding.kds_id)
@@ -288,6 +291,7 @@ const AidpOntologyBindingsTab: React.FC<AidpOntologyBindingsTabProps> = ({
           components={{ header: { cell: AidpResizableTitle } }}
           scroll={{ x: totalWidth }}
           rowSelection={{
+            preserveSelectedRowKeys: true,
             selectedRowKeys: selectedKeys,
             onChange: setSelectedKeys,
           }}
@@ -354,12 +358,12 @@ const AidpOntologyBindingsTab: React.FC<AidpOntologyBindingsTabProps> = ({
       {filteredBindings.length > 0 && (
         <div className={styles.paginationRow}>
           <AidpPagination
-            currentPage={page}
+            currentPage={currentPage}
             pageSize={pageSize}
             pageSizeOptions={[10, 20, 50, 100]}
             total={search.trim() ? filteredBindings.length : total}
             totalReliable
-            hasMore={page * pageSize < filteredBindings.length}
+            hasMore={currentPage * pageSize < filteredBindings.length}
             selectionHint={
               selectedKeys.length
                 ? t("aidpKnowledge.selectedCount", {
@@ -379,10 +383,7 @@ const AidpOntologyBindingsTab: React.FC<AidpOntologyBindingsTabProps> = ({
         open={drawerOpen}
         domainId={domainId}
         onClose={() => setDrawerOpen(false)}
-        onBound={() => {
-          setDrawerOpen(false);
-          refresh();
-        }}
+        onBound={refresh}
       />
     </div>
   );

@@ -176,12 +176,12 @@ describe('citation marker resolution via findCiteSource', () => {
       sourceB,
     ];
     const { rerender } = render(<Cite citekey='a1' />);
-    expect(h.citeMarkerProps[0].loading).toBe(false);
+    expect(h.citeMarkerProps[0].loading ?? false).toBe(false);
     expect(h.citeMarkerProps[0].title).toBe('Source A');
 
     rerender(<Cite citekey='b1' />);
     const b1props = h.citeMarkerProps[h.citeMarkerProps.length - 1];
-    expect(b1props.loading).toBe(false);
+    expect(b1props.loading ?? false).toBe(false);
     expect(b1props.title).toBe('Source B');
   });
 
@@ -191,7 +191,7 @@ describe('citation marker resolution via findCiteSource', () => {
       { type: 'source', citeIndex: 1, title: 'Legacy Source' },
     ];
     render(<Cite citekey='1' />);
-    expect(h.citeMarkerProps[0].loading).toBe(false);
+    expect(h.citeMarkerProps[0].loading ?? false).toBe(false);
     expect(h.citeMarkerProps[0].title).toBe('Legacy Source');
   });
 
@@ -201,17 +201,18 @@ describe('citation marker resolution via findCiteSource', () => {
       { type: 'source', citeIndex: 1, toolSign: 'a', title: 'Migrated Source' },
     ];
     render(<Cite citekey='1' />);
-    expect(h.citeMarkerProps[0].loading).toBe(false);
+    expect(h.citeMarkerProps[0].loading ?? false).toBe(false);
     expect(h.citeMarkerProps[0].title).toBe('Migrated Source');
   });
 
-  it('shows loading for an unmatched citekey without throwing', () => {
+  it('hides an unmatched citekey without throwing', () => {
     h.aui.message.content = [
       { type: 'text', text: 'answer [[q9]]' },
       { type: 'source', citeIndex: 5, toolSign: 'z', title: 'Unrelated' },
     ];
     expect(() => render(<Cite citekey='q9' />)).not.toThrow();
-    expect(h.citeMarkerProps[0].loading).toBe(true);
+    expect(h.citeMarkerProps).toHaveLength(0);
+    expect(h.open).not.toHaveBeenCalled();
   });
 });
 

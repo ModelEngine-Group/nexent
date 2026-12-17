@@ -65,6 +65,7 @@ const AidpBatchTagModal: React.FC<AidpBatchTagModalProps> = ({
   return (
     <Modal
       open={open}
+      afterClose={() => setSelected([])}
       centered
       width={608}
       destroyOnHidden

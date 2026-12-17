@@ -4,7 +4,10 @@ import type {
   AidpDocumentItem,
   AidpUploadTaskStage,
 } from "@/ext_components/aidp/shared/types/management";
-import { AIDP_FILE_EXTENSIONS } from "@/ext_components/aidp/features/file-import/uploadConstants";
+import {
+  AIDP_ALLOWED_EXTENSIONS,
+  AIDP_FILE_EXTENSIONS,
+} from "@/ext_components/aidp/features/file-import/uploadConstants";
 import { splitFileNameExtension, statusCode } from "./aidpKnowledgeDetailUtils";
 
 // History accepts filters 1–5. The rows and filters use the same labels.
@@ -40,9 +43,6 @@ export const taskStatusMeta = (status: AidpDocumentItem["status"]) => {
     color: code === 4 ? "waiting" : kind,
   } as const;
 };
-
-export const isTaskRunning = (status: AidpDocumentItem["status"]) =>
-  taskStatusMeta(status).kind === "running";
 
 const isStageObject = (stage: unknown): stage is AidpUploadTaskStage =>
   Boolean(stage) && typeof stage === "object" && !Array.isArray(stage);
@@ -185,13 +185,14 @@ export function buildTaskProgress(
     ...progresses.keys(),
     ...durations.keys(),
   ]);
-  const { extension } = splitFileNameExtension(
-    task.original_file_name || task.file_name
-  );
-  const type = (extension.slice(1) || String(task.file_type ?? ""))
-    .trim()
-    .replace(/^\./, "")
-    .toLowerCase();
+  // History can omit the extension from a name that still contains dots.
+  const reportedType = task.file_type?.trim().replace(/^\./, "").toLowerCase();
+  const type =
+    reportedType && AIDP_ALLOWED_EXTENSIONS.some((ext) => ext === reportedType)
+      ? reportedType
+      : splitFileNameExtension(task.original_file_name || task.file_name)
+          .extension.slice(1)
+          .toLowerCase();
   const names = new Set<string>();
   if (OCR_EXTENSIONS.has(type) || observed.has("ocr")) names.add("ocr");
   names.add("chunker");

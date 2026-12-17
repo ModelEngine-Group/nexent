@@ -8,7 +8,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { useGlobalConfigStore } from "@/stores/global";
 import {
   advance,
   base,
@@ -34,14 +35,30 @@ const path = base + "/kb-a/folders/tree";
 const detailPath = base + "/kb-a";
 const removePath = base + "/kb-a/documents/remove";
 const movePath = base + "/kb-a/files/move";
+const downloadPath = detailPath + "/documents/download";
+const onOpenFile = vi.fn();
 const page = () => (
   <AidpKnowledgeFilesPage
     knowledgeBase={kb}
+    onOpenFile={onOpenFile}
     onBack={() => {}}
     onDelete={() => {}}
     onUpdated={() => {}}
   />
 );
+const disablePreview = () => {
+  const { config, setConfig } = useGlobalConfigStore.getState();
+  setConfig({ ...config, DISABLE_FILE_PREVIEW: "true" });
+  onTestFinished(() => setConfig(config));
+};
+const checkFileNameOpensDetails = () => {
+  fireEvent.click(screen.getByText(file.file_name));
+  expect(onOpenFile).toHaveBeenCalledWith(
+    expect.objectContaining({ file_uuid: file.file_uuid }),
+    "/",
+  );
+  expect(matching(downloadPath, "POST")).toHaveLength(0);
+};
 const headerCount = () =>
   screen
     .getAllByText(t("aidpKnowledge.detailTabFiles"))
@@ -190,7 +207,7 @@ describe("AIDP-FE-FILES-01", () => {
     expect(requests.filter((r) => r.url.pathname !== history)).toHaveLength(0);
     const count = matching(history).length;
     await advance(10_000);
-    expect(matching(history)).toHaveLength(count);
+    expect(matching(history)).toHaveLength(count + 1);
   });
 
   it("keeps non-graph progress, legacy rows and mixed failure retries separate", async () => {
@@ -218,12 +235,19 @@ describe("AIDP-FE-FILES-01", () => {
               status: "EXTRACTING",
               stage_progresses: "invalid",
             },
+            {
+              file_name: "report.v2",
+              file_type: "pdf",
+              file_uuid: "report",
+              status: "EXTRACTING",
+              stages,
+            },
             { file_name: "failed.txt", file_uuid: "c", status: "FAILED" },
             { file_name: "graph.pdf", file_uuid: "d", status: "GRAPHFAILED" },
           ],
-          total_count: 4,
+          total_count: 5,
           total_reliable: true,
-          stats: { total: 4, success: 1, extracting: 1, queued: 0, failed: 2 },
+          stats: { total: 5, success: 1, extracting: 2, queued: 0, failed: 2 },
         });
       if (request.url.pathname === history + "/retry") {
         retryAttempt++;
@@ -250,6 +274,7 @@ describe("AIDP-FE-FILES-01", () => {
     await screen.findByText("done.txt");
     const row = (name: string) => within(screen.getByText(name).closest("tr")!);
     expect(row("done.txt").getByText("100%")).toBeInTheDocument();
+    expect(row("report.v2").getByText("75%")).toBeInTheDocument();
     expect(row("legacy.txt").getByRole("progressbar")).toHaveAttribute(
       "aria-valuenow",
       "0",
@@ -305,7 +330,10 @@ describe("AIDP-FE-FILES-01", () => {
   it("uses flat files and uploads without directory fields in release mode", async () => {
     vi.useFakeTimers();
     identity.aidpPocMode = false;
+    disablePreview();
     const flatPath = detailPath + "/files";
+    const fieldsPath = "/api/aidp-mgmt/ontology/domains/42/metadata-fields";
+    let total = 11;
     const original = server.handler;
     const ingested = { ...file, status: undefined, file_status: 0 };
     const removing = {
@@ -315,6 +343,12 @@ describe("AIDP-FE-FILES-01", () => {
       file_status: 1,
     };
     server.handler = (request) => {
+      if (request.url.pathname === detailPath)
+        return reply({ ...kb, bind_lib_id: 42, bind_lib_type: "ontology" });
+      if (request.url.pathname === fieldsPath)
+        return matching(fieldsPath).length === 1
+          ? reply({ detail: "unavailable" }, 503)
+          : reply({ value: [], total_count: 0 });
       if (request.url.pathname === flatPath) {
         const params = request.url.searchParams;
         if (params.get("keyword")) {
@@ -325,13 +359,16 @@ describe("AIDP-FE-FILES-01", () => {
             has_more: first,
           });
         }
-        return reply(filesResponse([ingested, removing]));
+        if (params.get("page") === "2")
+          return reply(filesResponse(total > 10 ? [ingested] : [], total));
+        return reply(filesResponse([ingested, removing], total));
       }
       return original(request);
     };
     mount(page());
     await advance(10);
     expect(matching(flatPath)).toHaveLength(1);
+    checkFileNameOpensDetails();
     expect(
       screen.queryByText(t("aidpKnowledge.detailTabSensitiveWords")),
     ).toBeNull();
@@ -345,6 +382,27 @@ describe("AIDP-FE-FILES-01", () => {
     expect(
       within(row).getByText(t("aidpKnowledge.fileStatusRemoving")),
     ).toBeInTheDocument();
+    const more = { name: t("aidpKnowledge.moreOperations") };
+    expect(within(row).queryByRole("button", more)).toBeNull();
+    expect(
+      within(screen.getByText(ingested.file_name).closest("tr")!).getByRole(
+        "button",
+        more,
+      ),
+    ).toBeEnabled();
+    const warning = t("aidpKnowledge.fileMetadataLoadFailed");
+    expect(screen.getByText(warning)).toBeInTheDocument();
+    fireEvent.click(document.querySelector(".ant-pagination-next button")!);
+    await advance(10);
+    total = 10;
+    fireEvent.click(
+      screen.getByRole("button", { name: t("aidpKnowledge.refresh") }),
+    );
+    await advance(20);
+    expect(matching(fieldsPath)).toHaveLength(2);
+    expect(screen.queryByText(warning)).toBeNull();
+    expect(matching(flatPath).at(-1)!.url.searchParams.get("page")).toBe("1");
+    expect(screen.getByText(removing.file_name)).toBeInTheDocument();
     fireEvent.change(
       screen.getByPlaceholderText(t("aidpKnowledge.detailFileSearchAll")),
       {
@@ -400,6 +458,8 @@ describe("AIDP-FE-FILES-01", () => {
     );
     await advance(5);
     expect(Array.from(UploadTransport.sent[0].body.keys())).toEqual(["files"]);
+    expect(screen.getByText(t("uploadCenter.fileUploadWarning"))).toBeInTheDocument();
+    expect(screen.queryByText(t("uploadCenter.activeWarning"))).toBeNull();
     await act(async () =>
       UploadTransport.sent[0].complete({
         summary: { total: 1, success: 1, failed: 0 },
@@ -418,7 +478,7 @@ describe("AIDP-FE-FILES-01", () => {
     const document = detailPath + "/documents/" + file.file_uuid;
     server.handler = (request) => {
       if (request.url.pathname === chunks) return reply(filesResponse([]));
-      if (request.url.pathname === detailPath + "/documents/download")
+      if (request.url.pathname === downloadPath)
         return Object.assign(new Response(), {
           // jsdom's Blob lacks the text() method used by the original reader.
           blob: async () => ({ text: async () => "POC preview content" }),
@@ -443,13 +503,18 @@ describe("AIDP-FE-FILES-01", () => {
     const fullscreen = { name: t("aidpKnowledge.chunkFullscreenPreview") };
     expect(screen.queryByRole("button", fullscreen)).toBeNull();
     expect(matching(document + "/preview")).toHaveLength(0);
-    expect(matching(detailPath + "/documents/download")).toHaveLength(0);
+    expect(matching(downloadPath, "POST")).toHaveLength(0);
     expect(matching(document + "/summary")).toHaveLength(0);
 
     identity.aidpPocMode = true;
+    const { config, setConfig } = useGlobalConfigStore.getState();
+    act(disablePreview);
     rerender(
       <FileDetail kdsId={kb.kds_id} file={file} canEdit onBack={() => {}} />,
     );
+    expect(screen.queryByRole("button", fullscreen)).toBeNull();
+    expect(matching(downloadPath, "POST")).toHaveLength(0);
+    act(() => setConfig(config));
     expect(await screen.findByText("POC preview content")).toBeVisible();
     expect(screen.getByRole("button", fullscreen)).toBeEnabled();
   });
@@ -498,6 +563,12 @@ describe("AIDP-FE-FILES-01", () => {
     );
     fireEvent.change(search, { target: { value: "guide" } });
     await advance(310);
+    const searches = matching(path).filter(
+      ({ url }) => url.searchParams.get("keyword") === "guide",
+    );
+    expect(searches.map(({ url }) => url.searchParams.get("page"))).toEqual([
+      "1",
+    ]);
     expect(screen.getByText(file.file_name)).toBeInTheDocument();
     expect(headerCount()).toHaveTextContent("21");
     fireEvent.change(search, { target: { value: "missing" } });
@@ -802,6 +873,7 @@ describe("AIDP-FE-FILES-01", () => {
   });
 
   it("status 1/2/6/7 gates row and batch actions", async () => {
+    disablePreview();
     const extracting = {
       ...file,
       file_uuid: "11111111-1111-4111-8111-111111111111",
@@ -832,6 +904,7 @@ describe("AIDP-FE-FILES-01", () => {
 
     mount(page());
     await screen.findByText(extracting.file_name);
+    checkFileNameOpensDetails();
     const rowFor = (name: string) =>
       screen.getByText(name).closest("tr") as HTMLTableRowElement;
 

@@ -131,6 +131,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
   const total = query.data?.total_count ?? entities.length;
   const totalReliable = query.data?.total_reliable !== false;
   const hasMore = query.data?.has_more ?? false;
+
   const errorMessage = query.error
     ? getAidpErrorMessage(
         query.error,
@@ -144,6 +145,14 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
       queryKey: [...scope.key, "ontology-entities", domainId],
     });
   }, [domainId, queryClient, scope.key]);
+
+  const refreshAfterDelete = (removed: number) => {
+    if (page > 1 && !hasMore && removed === entities.length) {
+      setPage(page - 1);
+    }
+    setSelectedKeys([]);
+    refresh();
+  };
 
   const loadEntityDetail = async (
     record: AidpOntologyEntity
@@ -212,7 +221,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
             entity.entity_id as string
           );
           message.success(t("aidpKnowledge.ontologyEntityDeleted"));
-          refresh();
+          refreshAfterDelete(1);
         } catch (error) {
           message.error(
             getAidpErrorMessage(
@@ -276,8 +285,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
         } else {
           message.success(t("aidpKnowledge.ontologyEntityDeleted"));
         }
-        setSelectedKeys([]);
-        refresh();
+        refreshAfterDelete(selectedEntities.length - failed);
       },
     });
   };
@@ -569,6 +577,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
           className={styles.searchInput}
           placeholder={t("aidpKnowledge.ontologyEntitySearchPlaceholder")}
           prefix={<SearchOutlined />}
+          maxLength={128}
           value={keyword}
           onChange={(event) => setKeyword(event.target.value)}
         />

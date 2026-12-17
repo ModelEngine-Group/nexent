@@ -225,7 +225,7 @@ class AidpKnowledgeService {
       // as the queue, including when the browser omits progress events.
       const fileBytes = files.reduce((sum, file) => sum + file.size, 0);
       xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable && event.total > 0) {
+        if (fileBytes > 0 && event.lengthComputable && event.total > 0) {
           onProgress(
             Math.floor((event.loaded / event.total) * fileBytes),
             fileBytes

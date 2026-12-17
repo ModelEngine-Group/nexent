@@ -133,6 +133,7 @@ export const statusCode = (
  * removing (6) and remove failed (7). The upload-task list uses the same set.
  */
 export interface AidpFolderTreeStatusPermissions {
+  canEditMetadata: boolean;
   canRename: boolean;
   canMove: boolean;
   canDelete: boolean;
@@ -149,6 +150,7 @@ export interface AidpFolderTreeStatusMeta {
 }
 
 const NONE_PERMISSIONS: AidpFolderTreeStatusPermissions = {
+  canEditMetadata: false,
   canRename: false,
   canMove: false,
   canDelete: false,
@@ -169,6 +171,7 @@ const FOLDER_TREE_STATUS_META: Record<
     labelKey: "aidpKnowledge.fileStatusNothingToDo",
     dotClass: "bg-gray-400",
     permissions: {
+      canEditMetadata: true,
       canRename: true,
       canMove: true,
       canDelete: true,
@@ -181,6 +184,7 @@ const FOLDER_TREE_STATUS_META: Record<
     labelKey: "aidpKnowledge.fileStatusIngested",
     dotClass: "bg-green-500",
     permissions: {
+      canEditMetadata: true,
       canRename: true,
       canMove: true,
       canDelete: true,
@@ -193,6 +197,7 @@ const FOLDER_TREE_STATUS_META: Record<
     labelKey: "aidpKnowledge.fileStatusExtracting",
     dotClass: "bg-blue-500",
     permissions: {
+      canEditMetadata: true,
       canRename: true,
       canMove: true,
       canDelete: false,
@@ -205,6 +210,7 @@ const FOLDER_TREE_STATUS_META: Record<
     labelKey: "aidpKnowledge.fileStatusFailed",
     dotClass: "bg-red-500",
     permissions: {
+      canEditMetadata: true,
       canRename: true,
       canMove: true,
       canDelete: true,
@@ -217,6 +223,7 @@ const FOLDER_TREE_STATUS_META: Record<
     labelKey: "aidpKnowledge.fileStatusUploading",
     dotClass: "bg-gray-400",
     permissions: {
+      canEditMetadata: true,
       canRename: true,
       canMove: true,
       canDelete: false,
@@ -229,6 +236,7 @@ const FOLDER_TREE_STATUS_META: Record<
     labelKey: "aidpKnowledge.fileStatusGraphFailed",
     dotClass: "bg-orange-500",
     permissions: {
+      canEditMetadata: true,
       canRename: true,
       canMove: true,
       canDelete: true,

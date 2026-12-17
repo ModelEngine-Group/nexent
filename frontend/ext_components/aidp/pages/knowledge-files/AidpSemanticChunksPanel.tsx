@@ -2,7 +2,13 @@
 
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -111,7 +117,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
   );
   // Tags and user metadata come from the bound ontology domain; without a
   // binding the drawer keeps the plain text-only form.
-  const { odId, metadataFields } = useAidpChunkMetadata(binding);
+  const { odId, metadataFields, retryMetadata } = useAidpChunkMetadata(binding);
   const chunks = useMemo(
     () => chunksQuery.data?.value ?? [],
     [chunksQuery.data]
@@ -247,6 +253,46 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
     },
     [fileUuid, kdsId, queryClient, refetch, scope.key]
   );
+
+  // Search hits lack editable metadata and tags. Read the detail only on demand.
+  const pendingAction = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => pendingAction.current?.abort(),
+    [kdsId, fileUuid, search]
+  );
+
+  const withChunkDetails = async (
+    chunk: AidpChunk,
+    action: (detail: AidpChunk) => void
+  ) => {
+    if (!searchActive) {
+      action(chunk);
+      return;
+    }
+    pendingAction.current?.abort();
+    const request = new AbortController();
+    pendingAction.current = request;
+    let detail: AidpChunk;
+    try {
+      detail = await aidpKnowledgeService.getChunk(
+        kdsId,
+        chunk.chunk_id,
+        request.signal
+      );
+    } catch (error) {
+      if (!request.signal.aborted) {
+        message.error(
+          getAidpErrorMessage(
+            error,
+            t,
+            t("aidpKnowledge.chunkDetailLoadFailed")
+          )
+        );
+      }
+      return;
+    }
+    if (!request.signal.aborted) action(detail);
+  };
 
   const handleExportChunkMetadata = useCallback((chunk: AidpChunk) => {
     const payload = chunk.metadata_json ?? {};
@@ -424,9 +470,14 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
   ]);
 
   const openCreate = useCallback(() => {
+    pendingAction.current?.abort();
     setDetailReturnId(null);
     setDrawer({ mode: "create", chunk: null });
   }, []);
+  const openDelete = (ids: number[]) => {
+    pendingAction.current?.abort();
+    setDeleteTargets(ids);
+  };
   const openEdit = useCallback((chunk: AidpChunk) => {
     setDetailReturnId(null);
     setDrawer({ mode: "edit", chunk });
@@ -476,13 +527,15 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
             key: "batch-tags",
             label: t("aidpKnowledge.batchTagsTitle"),
             icon: <TagsOutlined />,
-            disabled: selectedIds.length === 0 || odId === null,
+            disabled: selectedIds.length === 0,
           },
         ]
       : []),
   ];
   const handleMoreMenuClick = ({ key }: { key: string }) => {
+    pendingAction.current?.abort();
     if (key === "refresh") {
+      void retryMetadata?.();
       void refetch();
     }
     if (key === "batch-metadata") {
@@ -620,7 +673,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
           {canEdit && (
             <Button
               disabled={selectedIds.length === 0}
-              onClick={() => setDeleteTargets(selectedIds)}
+              onClick={() => openDelete(selectedIds)}
             >
               {t("aidpKnowledge.chunkDelete")}
             </Button>
@@ -641,6 +694,15 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
           </Dropdown>
         </div>
       </div>
+
+      {retryMetadata && (
+        <Alert
+          type="warning"
+          showIcon
+          title={t("aidpKnowledge.fileMetadataLoadFailed")}
+          className="mb-2"
+        />
+      )}
 
       {activeErrorMessage && (
         <Alert
@@ -684,12 +746,17 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
               onSelectChange={(selected) =>
                 toggleChunk(chunk.chunk_id, selected)
               }
-              onOpen={() => setDetailId(chunk.chunk_id)}
-              onEdit={() => openEdit(chunk)}
-              onDelete={() => setDeleteTargets([chunk.chunk_id])}
-              metadataEnabled={odId !== null}
+              onOpen={() => {
+                pendingAction.current?.abort();
+                setDetailId(chunk.chunk_id);
+              }}
+              onEdit={() => void withChunkDetails(chunk, openEdit)}
+              onDelete={() => openDelete([chunk.chunk_id])}
+              metadataEnabled={metadataEnabled}
               metadataFields={metadataFields}
-              onExportMetadata={() => handleExportChunkMetadata(chunk)}
+              onExportMetadata={() =>
+                void withChunkDetails(chunk, handleExportChunkMetadata)
+              }
             />
           ))
         )}

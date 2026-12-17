@@ -106,13 +106,9 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
   const taskTotal = tasksQuery.data?.total_count ?? tasks.length;
   const taskHasMore = tasksQuery.data?.has_more ?? false;
   const taskTotalReliable = tasksQuery.data?.total_reliable !== false;
-  const taskStats = tasksQuery.data?.stats ?? {
-    total: 0,
-    extracting: 0,
-    failed: 0,
-    success: 0,
-    queued: 0,
-  };
+  const taskStats = tasksQuery.data?.stats;
+  const retentionDays = tasksQuery.data?.retention_days ?? 30;
+  const retrying = batchRetrying || retryingFileUuid !== null;
   const loadingTasks = tasksQuery.isFetching;
   const { refetch: refetchTasks } = tasksQuery;
   const taskError = tasksQuery.isError
@@ -261,14 +257,6 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
     }
   };
 
-  const taskStatusOptions = [
-    { value: 0, label: t("aidpKnowledge.taskAll") },
-    ...TASK_STATUS_FILTERS.map(({ value, labelKey }) => ({
-      value,
-      label: t(labelKey),
-    })),
-  ];
-
   const renderTaskStatus = (record: AidpDocumentItem) => {
     const { meta, percent: progress } = buildTaskProgress(record, graphEnabled);
     const label = meta.labelKey ? t(meta.labelKey) : (record.status ?? UNKNOWN);
@@ -346,10 +334,13 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
       dataIndex: "status",
       key: "status",
       width: 310,
-      filters: taskStatusOptions.map(({ value, label }) => ({
-        text: label,
-        value,
-      })),
+      filters: [
+        { value: 0, text: t("aidpKnowledge.taskAll") },
+        ...TASK_STATUS_FILTERS.map(({ value, labelKey }) => ({
+          value,
+          text: t(labelKey),
+        })),
+      ],
       filterMultiple: false,
       filteredValue: [taskStatus],
       render: (_status: AidpDocumentItem["status"], record: AidpDocumentItem) =>
@@ -375,7 +366,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
               <Button
                 type="link"
                 size="small"
-                disabled={batchRetrying || retryingFileUuid !== null}
+                disabled={retrying}
                 loading={retryingFileUuid === record.file_uuid}
                 onClick={() => void handleRetry(record)}
               >
@@ -410,37 +401,43 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
               style={{ width: 220, maxWidth: "100%" }}
             />
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600">
-              <Tooltip title={t("aidpKnowledge.taskRetention", { days: 30 })}>
+              <Tooltip
+                title={t("aidpKnowledge.taskRetention", {
+                  days: retentionDays,
+                })}
+              >
                 <span className="inline-flex shrink-0 cursor-help items-center gap-1 text-gray-500">
-                  {t("aidpKnowledge.taskStatusSummary", { days: 30 })}
+                  {t("aidpKnowledge.taskStatusSummary", {
+                    days: retentionDays,
+                  })}
                   <InfoCircleOutlined />
                 </span>
               </Tooltip>
               <span className="text-gray-300">·</span>
               <span className="whitespace-nowrap">
                 {t("aidpKnowledge.taskStatTotal", {
-                  count: taskStats.total,
+                  count: taskStats?.total ?? 0,
                 })}
               </span>
               <span className="text-gray-300">·</span>
               <span className="inline-flex items-center gap-1 whitespace-nowrap">
                 <i className="h-2 w-2 rounded-full bg-blue-500" />
                 {t("aidpKnowledge.taskStatExtracting", {
-                  count: taskStats.extracting,
+                  count: taskStats?.extracting ?? 0,
                 })}
               </span>
               <span className="text-gray-300">·</span>
               <span className="inline-flex items-center gap-1 whitespace-nowrap">
                 <i className="h-2 w-2 rounded-full bg-red-500" />
                 {t("aidpKnowledge.taskStatFailed", {
-                  count: taskStats.failed,
+                  count: taskStats?.failed ?? 0,
                 })}
               </span>
               <span className="text-gray-300">·</span>
               <span className="inline-flex items-center gap-1 whitespace-nowrap">
                 <i className="h-2 w-2 rounded-full bg-green-500" />
                 {t("aidpKnowledge.taskStatSuccess", {
-                  count: taskStats.success,
+                  count: taskStats?.success ?? 0,
                 })}
               </span>
             </div>
@@ -533,7 +530,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
           task={detailTask}
           graphEnabled={graphEnabled}
           canEdit={canEdit}
-          retrying={retryingFileUuid !== null || batchRetrying}
+          retrying={retrying}
           onRetry={handleRetry}
           onClose={() => setDetailState(null)}
         />

@@ -111,35 +111,22 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
   );
   const failedCount =
     summary.validationFailed + summary.uploadFailed + summary.cancelled;
-  const activeCount = summary.uploading + summary.queued;
-  const processedCount = Math.max(0, summary.total - activeCount);
-  const allFinished = activeCount === 0;
-  const panelState: PanelState =
-    allFinished && summary.total > 0 && summary.success === summary.total
+  const processedCount = summary.total - summary.active;
+  const panelState: PanelState = !summary.canClose
+    ? "active"
+    : failedCount === 0
       ? "success"
-      : allFinished &&
-          summary.total > 0 &&
-          summary.success === 0 &&
-          failedCount === summary.total
+      : summary.success === 0
         ? "failed"
-        : allFinished && summary.success > 0 && failedCount > 0
-          ? "partial"
-          : "active";
+        : "partial";
 
   useEffect(() => {
-    /* eslint-disable react-hooks/set-state-in-effect -- New uploads must reveal the panel and reset its view state. */
-    if (summary.total === 0) {
-      setTab("all");
-      setWarningDismissed(false);
-      setFinishedDismissed(false);
-      setMinimized(false);
-    } else if (summary.total > previousTotalRef.current) {
+    if (summary.total === 0 || summary.total > previousTotalRef.current) {
       setMinimized(false);
       setTab("all");
       setWarningDismissed(false);
       setFinishedDismissed(false);
     }
-    /* eslint-enable react-hooks/set-state-in-effect */
     previousTotalRef.current = summary.total;
   }, [summary.total]);
 
@@ -309,6 +296,7 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
   const processing =
     summary.uploading > 0 &&
     summary.processingFileIds.size === summary.uploading;
+  const canCancel = summary.active > summary.processingFileIds.size;
   const etaText = processing
     ? t("uploadCenter.processing")
     : summary.etaMinutes === null
@@ -389,7 +377,7 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
     {
       key: "uploading",
       label: t("uploadCenter.tabUploading"),
-      count: activeCount,
+      count: summary.active,
     },
     {
       key: "success",
@@ -487,7 +475,7 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
           <div className={styles.heading}>
             <strong className={styles.headline}>{headline}</strong>
             <div className={styles.headerLinks}>
-              {panelState === "active" && (
+              {canCancel && (
                 <button
                   type="button"
                   className={styles.actionLink}
@@ -496,25 +484,28 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
                 >
                   {snapshot.cancelling
                     ? t("uploadCenter.cancelling")
-                    : t("uploadCenter.cancelTask")}
+                    : t(
+                        processing
+                          ? "uploadCenter.cancelQueued"
+                          : "uploadCenter.cancelTask"
+                      )}
                 </button>
               )}
-              {(panelState === "active" ||
-                panelState === "failed" ||
-                panelState === "partial") &&
-                failedCount > 0 && (
-                  <button
-                    type="button"
-                    className={styles.actionLink}
-                    disabled={summary.retryableFailed === 0}
-                    aria-label={t("uploadCenter.retryFailed", {
-                      count: summary.retryableFailed,
-                    })}
-                    onClick={() => store.retryFailed()}
-                  >
-                    {t("uploadCenter.retryAction")}
-                  </button>
-                )}
+              {failedCount > 0 && (
+                <button
+                  type="button"
+                  className={styles.actionLink}
+                  disabled={
+                    snapshot.cancelling || summary.retryableFailed === 0
+                  }
+                  aria-label={t("uploadCenter.retryFailed", {
+                    count: summary.retryableFailed,
+                  })}
+                  onClick={() => store.retryFailed()}
+                >
+                  {t("uploadCenter.retryAction")}
+                </button>
+              )}
             </div>
           </div>
 
@@ -556,7 +547,13 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
       <div className={styles.body}>
         {panelState === "active" && !warningDismissed && (
           <div className={styles.warningBanner}>
-            <span>{t("uploadCenter.activeWarning")}</span>
+            <span>
+              {t(
+                summary.hasActiveFolder
+                  ? "uploadCenter.activeWarning"
+                  : "uploadCenter.fileUploadWarning"
+              )}
+            </span>
             <button
               type="button"
               className={styles.bannerClose}
@@ -567,7 +564,7 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
             </button>
           </div>
         )}
-        {panelState !== "active" && !finishedDismissed && (
+        {summary.canClose && summary.success > 0 && !finishedDismissed && (
           <div className={styles.infoBanner}>
             <span>
               {t("uploadCenter.finishedHintBefore")}
@@ -656,7 +653,7 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
                         <button
                           type="button"
                           className={styles.rowRetry}
-                          disabled={!retryable}
+                          disabled={snapshot.cancelling || !retryable}
                           aria-label={t("uploadCenter.retryFile", {
                             name: file.name,
                           })}

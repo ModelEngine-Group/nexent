@@ -360,7 +360,7 @@ beforeEach(() => {
     "fetch",
     vi.fn(async (input: string, options: RequestInit = {}) => {
       const request = {
-        url: new URL(input),
+        url: new URL(input, window.location.origin),
         method: options.method || "GET",
         body: options.body ? JSON.parse(String(options.body)) : {},
       };

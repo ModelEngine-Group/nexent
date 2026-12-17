@@ -73,7 +73,6 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
     setMetadataDeleteFiles,
     tagEditFiles,
     setTagEditFiles,
-    metadataSubmitting,
     odId,
     metadataFields,
     moveFailures,
@@ -81,7 +80,9 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
     deleteFailures,
     setDeleteFailures,
     movingFileUuids,
-    displayedFiles,
+    selectedFileItems,
+    canEditSelectedMetadata,
+    retryMetadata,
     displayedTotal,
     displayedLoading,
     displayedError,
@@ -97,64 +98,40 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
   const {
     columns,
     folderLabel,
+    metadataSubmitting,
     handleSaveFileMetadata,
     handleSaveBatchFileMetadata,
     handleDeleteBatchFileMetadata,
     handleSaveBatchFileTags,
   } = menus;
 
-  const selectedToolbarFiles = displayedFiles.filter(
-    (file) =>
-      Boolean(file.file_uuid) &&
-      selectedFileKeys.includes(`file:${file.file_uuid}`)
-  );
-  const toolbarNoSelection = selectedFileKeys.length === 0;
-  const toolbarSelectionInvalid =
-    selectedToolbarFiles.length !== selectedFileKeys.length;
-  const toolbarOverLimit = selectedToolbarFiles.length > 100;
+  const batchDisabled =
+    !canEditSelectedMetadata ||
+    selectedFileItems.length === 0 ||
+    selectedFileItems.length > 100;
+  const fieldsDisabled = batchDisabled || metadataFields.length === 0;
   const batchMetadataMenuItems = [
     {
       key: "metadata-add",
       icon: <TagsOutlined />,
       label: t("aidpKnowledge.batchMetadataTitle"),
-      disabled:
-        toolbarNoSelection ||
-        toolbarSelectionInvalid ||
-        toolbarOverLimit ||
-        metadataFields.length === 0,
+      disabled: fieldsDisabled,
     },
     {
       key: "metadata-delete",
       icon: <TagsOutlined />,
       label: t("aidpKnowledge.batchMetadataDeleteTitle"),
-      disabled:
-        toolbarNoSelection ||
-        toolbarSelectionInvalid ||
-        toolbarOverLimit ||
-        metadataFields.length === 0,
+      disabled: fieldsDisabled,
     },
     {
       key: "metadata-tag",
       icon: <TagsOutlined />,
       label: t("aidpKnowledge.batchTagsTitle"),
-      disabled:
-        toolbarNoSelection ||
-        toolbarSelectionInvalid ||
-        toolbarOverLimit ||
-        odId === null,
+      disabled: batchDisabled,
     },
   ];
   const handleBatchMetadataMenuClick = ({ key }: { key: string }) => {
-    if (toolbarNoSelection) return;
-    if (toolbarSelectionInvalid) {
-      message.warning(t("aidpKnowledge.batchMetadataUnavailable"));
-      return;
-    }
-    if (toolbarOverLimit) {
-      message.warning(t("aidpKnowledge.batchMetadataFileLimit", { max: 100 }));
-      return;
-    }
-    const files = selectedToolbarFiles.map(toDocumentItem);
+    const files = selectedFileItems.map(toDocumentItem);
     if (key === "metadata-add") setBatchMetadataFiles(files);
     if (key === "metadata-delete") setMetadataDeleteFiles(files);
     if (key === "metadata-tag") setTagEditFiles(files);
@@ -240,7 +217,10 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
             <Button
               aria-label={t("aidpKnowledge.refresh")}
               icon={<ReloadOutlined spin={displayedLoading} />}
-              onClick={refreshAll}
+              onClick={() => {
+                refreshAll();
+                void retryMetadata?.();
+              }}
             />
           </Tooltip>
           {canEdit && withFolders && (
@@ -303,6 +283,15 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
           )}
         </div>
       </div>
+
+      {retryMetadata && (
+        <Alert
+          type="warning"
+          showIcon
+          title={t("aidpKnowledge.fileMetadataLoadFailed")}
+          className="mb-2"
+        />
+      )}
 
       {displayedError && (
         <Alert type="error" showIcon title={displayedError} className="mb-4" />

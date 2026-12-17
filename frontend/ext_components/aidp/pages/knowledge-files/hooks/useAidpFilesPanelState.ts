@@ -65,7 +65,7 @@ export const useAidpFilesPanelState = ({
   const queryClient = useQueryClient();
   const scope = useAidpQueryScope();
 
-  const [currentPath, setCurrentPath] = useState(initialPath);
+  const [currentPath, setPath] = useState(initialPath);
   // Top box = full-tree search; table header search = current folder.
   const [globalKeywordInput, setGlobalKeywordInput] = useState("");
   const [globalKeyword, setGlobalKeyword] = useState("");
@@ -115,8 +115,7 @@ export const useAidpFilesPanelState = ({
   const [tagEditFiles, setTagEditFiles] = useState<AidpDocumentItem[] | null>(
     null
   );
-  const [metadataSubmitting, setMetadataSubmitting] = useState(false);
-  const { odId, metadataFields } = useAidpChunkMetadata({
+  const { odId, metadataFields, retryMetadata } = useAidpChunkMetadata({
     id: knowledgeBase.bind_lib_id,
     type: knowledgeBase.bind_lib_type,
   });
@@ -179,11 +178,8 @@ export const useAidpFilesPanelState = ({
     files: displayedFiles,
     total: displayedTotal,
     totalReliable,
-    hasMore: hasNextPage,
+    hasMore = false,
   } = activeQuery.data ?? EMPTY_PAGE;
-  const hasMore = totalReliable
-    ? activePage.page * activePage.pageSize < displayedTotal
-    : Boolean(hasNextPage);
   const displayedLoading = activeQuery.isFetching;
   const displayedError = activeQuery.isError
     ? getAidpErrorMessage(
@@ -193,62 +189,65 @@ export const useAidpFilesPanelState = ({
       )
     : undefined;
 
+  // Commit each filter and its first page together to avoid fetching the old
+  // page with the new keyword.
   useEffect(() => {
+    const next = globalKeywordInput.trim();
+    if (next === globalKeyword) return;
     const timer = window.setTimeout(() => {
-      const next = globalKeywordInput.trim();
-      setGlobalKeyword((current) => (current === next ? current : next));
+      setGlobalKeyword(next);
+      setSearchPageParams((current) => ({ ...current, page: 1 }));
+      if (next) {
+        setFolderKeywordInput("");
+        setFolderKeyword("");
+        setFolderSearchOpen(false);
+        if (folderKeyword)
+          setPageParams((current) => ({ ...current, page: 1 }));
+      }
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [globalKeywordInput]);
+  }, [globalKeywordInput, globalKeyword, folderKeyword]);
 
   useEffect(() => {
+    const next = folderKeywordInput.trim();
+    if (next === folderKeyword) return;
     const timer = window.setTimeout(() => {
-      const next = folderKeywordInput.trim();
-      setFolderKeyword((current) => (current === next ? current : next));
+      setFolderKeyword(next);
+      setPageParams((current) => ({ ...current, page: 1 }));
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [folderKeywordInput]);
+  }, [folderKeywordInput, folderKeyword]);
 
   useEffect(() => {
-    if (!globalKeyword.trim()) return;
-    /* eslint-disable react-hooks/set-state-in-effect -- Full-tree search takes over the single search mode. */
-    setFolderKeywordInput("");
-    setFolderKeyword("");
-    setFolderSearchOpen(false);
-    /* eslint-enable react-hooks/set-state-in-effect */
-  }, [globalKeyword]);
-
-  useEffect(() => {
-    /* eslint-disable react-hooks/set-state-in-effect -- Filter changes restart pagination and clear the previous page's selection. */
-    setPageParams((current) =>
-      current.page === 1 ? current : { ...current, page: 1 }
+    if (!activeQuery.isSuccess || displayedLoading || !totalReliable) return;
+    const lastPage = Math.max(
+      1,
+      Math.ceil(displayedTotal / activePage.pageSize)
     );
-    setSelectedFileKeys([]);
-    setMoveFailures(null);
-    /* eslint-enable react-hooks/set-state-in-effect */
-  }, [currentPath, folderKeyword]);
+    if (activePage.page > lastPage) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- The server total can shrink after a refresh.
+      setActivePage({ page: lastPage, pageSize: activePage.pageSize });
+    }
+  }, [
+    activeQuery.isSuccess,
+    displayedLoading,
+    totalReliable,
+    displayedTotal,
+    activePage,
+    setActivePage,
+  ]);
 
   useEffect(() => {
-    /* eslint-disable react-hooks/set-state-in-effect -- Full-tree filter changes restart its own pagination. */
-    setSearchPageParams((current) =>
-      current.page === 1 ? current : { ...current, page: 1 }
-    );
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Selections and move failures belong to one page.
     setSelectedFileKeys([]);
     setMoveFailures(null);
-    /* eslint-enable react-hooks/set-state-in-effect */
-  }, [globalKeyword]);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- A new search page cannot keep keys from the previous page.
-    setSelectedFileKeys([]);
-    setMoveFailures(null);
-  }, [searchPageParams.page, searchPageParams.pageSize]);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- A new page cannot keep keys from the previous page.
-    setSelectedFileKeys([]);
-    setMoveFailures(null);
-  }, [pageParams.page, pageParams.pageSize]);
+  }, [
+    currentPath,
+    globalKeyword,
+    folderKeyword,
+    activePage.page,
+    activePage.pageSize,
+  ]);
 
   const refreshAll = useCallback(() => {
     setTreeReloadToken((current) => current + 1);
@@ -261,18 +260,23 @@ export const useAidpFilesPanelState = ({
     onFilesChanged?.();
   }, [knowledgeBase.kds_id, onFilesChanged, queryClient, scope.key]);
 
-  const openFolder = useCallback((path: string) => {
-    setCurrentPath(path);
-    setGlobalKeyword("");
-    setGlobalKeywordInput("");
-    setFolderKeyword("");
-    setFolderKeywordInput("");
-    setFolderSearchOpen(false);
+  const setCurrentPath = useCallback((path: string) => {
+    setPath(path);
     setPageParams((current) => ({ ...current, page: 1 }));
-    setSearchPageParams((current) => ({ ...current, page: 1 }));
-    setSelectedFileKeys([]);
-    setMoveFailures(null);
   }, []);
+
+  const openFolder = useCallback(
+    (path: string) => {
+      setCurrentPath(path);
+      setGlobalKeyword("");
+      setGlobalKeywordInput("");
+      setFolderKeyword("");
+      setFolderKeywordInput("");
+      setFolderSearchOpen(false);
+      setSearchPageParams((current) => ({ ...current, page: 1 }));
+    },
+    [setCurrentPath]
+  );
 
   const openImport = useCallback(
     (target: string, droppedFiles: AidpDroppedFile[] = []) => {
@@ -311,17 +315,6 @@ export const useAidpFilesPanelState = ({
     activePage.page === 1 &&
     activeQuery.isSuccess;
 
-  const selectedFileUuids = useMemo(() => {
-    const selected = new Set(selectedFileKeys);
-    return displayedFiles
-      .filter(
-        (file) =>
-          selected.has(`file:${file.file_uuid || ""}`) &&
-          Boolean(file.file_uuid)
-      )
-      .map((file) => file.file_uuid as string);
-  }, [displayedFiles, selectedFileKeys]);
-
   const fileNameByUuid = useMemo(
     () =>
       new Map(
@@ -348,30 +341,32 @@ export const useAidpFilesPanelState = ({
     [withFolders]
   );
 
-  const selectedFileItems = useMemo(
-    () =>
-      displayedFiles.filter(
-        (file) =>
-          file.file_uuid && selectedFileKeys.includes(`file:${file.file_uuid}`)
-      ),
-    [displayedFiles, selectedFileKeys]
-  );
-
-  const selectedDeletableUuids = useMemo(
-    () =>
-      selectedFileItems
-        .filter((file) => permissionsForFile(file)?.canDelete)
-        .map((file) => file.file_uuid as string),
-    [permissionsForFile, selectedFileItems]
-  );
-
-  const selectedMovableUuids = useMemo(
-    () =>
-      selectedFileItems
-        .filter((file) => permissionsForFile(file)?.canMove)
-        .map((file) => file.file_uuid as string),
-    [permissionsForFile, selectedFileItems]
-  );
+  const selection = useMemo(() => {
+    const keys = new Set(selectedFileKeys);
+    const selectedFileItems: AidpFolderFileItem[] = [];
+    const selectedFileUuids: string[] = [];
+    const selectedDeletableUuids: string[] = [];
+    const selectedMovableUuids: string[] = [];
+    let canEditSelectedMetadata = true;
+    for (const file of displayedFiles) {
+      const uuid = file.file_uuid;
+      if (!uuid || !keys.has(`file:${uuid}`)) continue;
+      const permissions = permissionsForFile(file);
+      selectedFileItems.push(file);
+      selectedFileUuids.push(uuid);
+      if (permissions?.canDelete) selectedDeletableUuids.push(uuid);
+      if (permissions?.canMove) selectedMovableUuids.push(uuid);
+      if (!permissions?.canEditMetadata) canEditSelectedMetadata = false;
+    }
+    return {
+      selectedFileItems,
+      selectedFileUuids,
+      selectedDeletableUuids,
+      selectedMovableUuids,
+      canEditSelectedMetadata:
+        canEditSelectedMetadata && selectedFileItems.length === keys.size,
+    };
+  }, [displayedFiles, selectedFileKeys, permissionsForFile]);
 
   return {
     t,
@@ -383,11 +378,9 @@ export const useAidpFilesPanelState = ({
     globalKeywordInput,
     setGlobalKeywordInput,
     globalKeyword,
-    setGlobalKeyword,
     folderKeywordInput,
     setFolderKeywordInput,
     folderKeyword,
-    setFolderKeyword,
     folderSearchOpen,
     setFolderSearchOpen,
     activePage,
@@ -427,10 +420,9 @@ export const useAidpFilesPanelState = ({
     setMetadataDeleteFiles,
     tagEditFiles,
     setTagEditFiles,
-    metadataSubmitting,
-    setMetadataSubmitting,
     odId,
     metadataFields,
+    retryMetadata,
     moveFailures,
     setMoveFailures,
     deleteFailures,
@@ -452,12 +444,9 @@ export const useAidpFilesPanelState = ({
     openImport,
     rows,
     showEmptyState,
-    selectedFileUuids,
     fileNameByUuid,
     permissionsForFile,
-    selectedFileItems,
-    selectedDeletableUuids,
-    selectedMovableUuids,
+    ...selection,
   };
 };
 

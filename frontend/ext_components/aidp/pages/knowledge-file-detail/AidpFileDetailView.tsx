@@ -3,6 +3,7 @@
 "use client";
 
 import { useDeployment } from "@/components/providers/deploymentProvider";
+import { useFilePreviewDisabled } from "@/hooks/useFilePreviewDisabled";
 import dynamic from "next/dynamic";
 import React, { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -61,6 +62,7 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
   onBack,
 }) => {
   const { aidpPocMode } = useDeployment();
+  const filePreviewDisabled = useFilePreviewDisabled();
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [downloading, setDownloading] = useState(false);
@@ -70,6 +72,7 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
   const [requestedTab, setRequestedTab] = useState<"summary" | "chunks">(
     "summary"
   );
+  const previewEnabled = aidpPocMode && !filePreviewDisabled;
   const summaryEnabled = aidpPocMode && kbSummaryEnabled;
   const activeTab = summaryEnabled ? requestedTab : "chunks";
 
@@ -78,7 +81,7 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
     [kdsId, file.file_uuid]
   );
 
-  const previewProps = aidpPocMode
+  const previewProps = previewEnabled
     ? {
         open: true,
         source: "remote" as const,
@@ -141,7 +144,7 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
       }}
     >
       <div className={styles.shell}>
-        <div className={styles.split} data-preview={aidpPocMode}>
+        <div className={styles.split} data-preview={previewEnabled}>
           <div className={styles.readerHeader}>
             <Button
               type="text"

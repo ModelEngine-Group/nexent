@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { App, Button, Drawer, Input, Tooltip } from "antd";
@@ -12,7 +12,7 @@ import UploadFileIcon from "@/components/upload-center/UploadFileIcon";
 import { AIDP_ACCEPT_STRING } from "@/ext_components/aidp/features/file-import/uploadConstants";
 import type { AidpKnowledgeBaseItem } from "@/ext_components/aidp/shared/types/knowledge";
 import {
-  AIDP_UPLOAD_CAPABILITIES,
+  selectAidpUploadFiles,
   aidpUploadTransport,
   aidpFlatUploadTransport,
 } from "@/ext_components/aidp/shared/services/aidpUploadCenterAdapter";
@@ -80,7 +80,8 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
   const { enqueue } = useUploadCenter();
   const { aidpPocMode } = useDeployment();
   const transport = aidpPocMode ? aidpUploadTransport : aidpFlatUploadTransport;
-  const { supportsTargetFolder } = transport.capabilities;
+  const { supportsTargetFolder, maxFilesTotal, maxBytesTotal } =
+    transport.capabilities;
   const [rows, setRows] = useState<AidpDroppedFile[]>([]);
   const [targetFolder, setTargetFolder] = useState("/");
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -88,66 +89,40 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
   const rowsRef = useRef<AidpDroppedFile[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const replaceRows = useCallback((next: AidpDroppedFile[]) => {
+  const replaceRows = (next: AidpDroppedFile[]) => {
     rowsRef.current = next;
     setRows(next);
-  }, []);
+  };
+
+  const addFiles = (incoming: AidpDroppedFile[], current = rowsRef.current) => {
+    const { accepted, duplicates, overCount, overSize } = selectAidpUploadFiles(
+      [...current, ...incoming]
+    );
+    if (overCount.length || overSize.length) {
+      message.error(
+        t("uploadCenter.selectionLimit", {
+          maxFiles: maxFilesTotal,
+          maxSize: maxBytesTotal / 1024 ** 3,
+        })
+      );
+    } else if (duplicates.length) {
+      message.warning(
+        t("uploadCenter.duplicateSelection", { count: duplicates.length })
+      );
+    }
+    replaceRows(accepted);
+  };
+
+  const resetSelection = useEffectEvent(() => {
+    if (open) setTargetFolder(normalizeFolderPath(defaultFolderPath));
+    if (open && initialFiles?.length) addFiles(initialFiles, []);
+    else replaceRows([]);
+  });
 
   useEffect(() => {
-    /* eslint-disable react-hooks/set-state-in-effect -- Opening/closing the drawer must start from the caller's staged files and folder. */
-    if (!open) {
-      replaceRows([]);
-      return;
-    }
-    setTargetFolder(normalizeFolderPath(defaultFolderPath));
-    replaceRows(initialFiles ?? []);
-    /* eslint-enable react-hooks/set-state-in-effect */
-  }, [defaultFolderPath, initialFiles, open, replaceRows]);
-
-  const addFiles = useCallback(
-    (incoming: AidpDroppedFile[]) => {
-      if (incoming.length === 0) return;
-      const current = rowsRef.current;
-      const seen = new Set(current.map((row) => row.file.name));
-      const next = [...current];
-      let duplicateCount = 0;
-      let limitCount = 0;
-      let currentBytes = current.reduce((sum, row) => sum + row.file.size, 0);
-      for (const row of incoming) {
-        const key = row.file.name;
-        if (seen.has(key)) {
-          duplicateCount += 1;
-          continue;
-        }
-        if (
-          next.length >= AIDP_UPLOAD_CAPABILITIES.maxFilesTotal ||
-          currentBytes + row.file.size > AIDP_UPLOAD_CAPABILITIES.maxBytesTotal
-        ) {
-          limitCount += 1;
-          continue;
-        }
-        seen.add(key);
-        next.push(row);
-        currentBytes += row.file.size;
-      }
-      if (limitCount > 0) {
-        message.error(
-          t("uploadCenter.selectionLimit", {
-            maxFiles: AIDP_UPLOAD_CAPABILITIES.maxFilesTotal,
-            maxSize: Math.round(
-              AIDP_UPLOAD_CAPABILITIES.maxBytesTotal / (1024 * 1024 * 1024)
-            ),
-          })
-        );
-      } else if (duplicateCount > 0) {
-        message.warning(
-          t("uploadCenter.duplicateSelection", { count: duplicateCount })
-        );
-      }
-      replaceRows(next);
-    },
-    [message, replaceRows, t]
-  );
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- The drawer stays mounted across imports with different staged files.
+    resetSelection();
+  }, [open, defaultFolderPath, initialFiles]);
 
   const handleDrop = useAidpFileDrop(addFiles);
 
@@ -156,17 +131,9 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
     event.target.value = "";
   };
 
-  const handleClose = useCallback(() => {
-    replaceRows([]);
-    onClose();
-  }, [onClose, replaceRows]);
-
-  const handleImport = useCallback(() => {
+  const handleImport = () => {
     enqueue({
-      files: rowsRef.current.map((row) => ({
-        file: row.file,
-        relativePath: row.relativePath,
-      })),
+      files: rows,
       context: {
         knowledgeBaseId: knowledgeBase.kds_id,
         knowledgeBaseName: knowledgeBase.kds_name,
@@ -178,40 +145,16 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
       },
       transport,
       sourceLabel:
-        rowsRef.current.length === 1
-          ? rowsRef.current[0].relativePath
-          : t("uploadCenter.fileCountLabel", {
-              count: rowsRef.current.length,
-            }),
+        rows.length === 1
+          ? rows[0].relativePath
+          : t("uploadCenter.fileCountLabel", { count: rows.length }),
       onComplete: onUploadComplete,
     });
-    replaceRows([]);
     onClose();
-  }, [
-    enqueue,
-    supportsTargetFolder,
-    transport,
-    i18n.language,
-    knowledgeBase.kds_id,
-    knowledgeBase.kds_name,
-    onClose,
-    onUploadComplete,
-    replaceRows,
-    t,
-    targetFolder,
-  ]);
+  };
 
-  const removeRow = useCallback(
-    (row: AidpDroppedFile) => {
-      replaceRows(
-        rowsRef.current.filter(
-          (item) =>
-            !(item.relativePath === row.relativePath && item.file === row.file)
-        )
-      );
-    },
-    [replaceRows]
-  );
+  const removeRow = (row: AidpDroppedFile) =>
+    replaceRows(rowsRef.current.filter((item) => item !== row));
 
   return (
     <>
@@ -221,7 +164,7 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
         placement="right"
         size={764}
         open={open}
-        onClose={handleClose}
+        onClose={onClose}
         destroyOnHidden
         styles={{
           body: {
@@ -236,7 +179,7 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
         footer={
           <div className={styles.footer}>
             <div className={styles.footerActions}>
-              <Button autoInsertSpace={false} onClick={handleClose}>
+              <Button autoInsertSpace={false} onClick={onClose}>
                 {t("common.cancel")}
               </Button>
               <Button

@@ -5,7 +5,6 @@
 import React, { useState } from "react";
 import { useConfirmModal } from "@/ext_components/aidp/shared/hooks/useConfirmModal";
 import { useTranslation } from "react-i18next";
-import { useQueryClient } from "@tanstack/react-query";
 import {
   App,
   Button,
@@ -21,7 +20,6 @@ import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
-import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { AIDP_ONTOLOGY_MANAGER_ROLES } from "@/ext_components/aidp/shared/utils/aidpOntologyRoles";
 import {
@@ -64,8 +62,6 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
   const { t } = useTranslation();
   const { message } = App.useApp();
   const confirm = useConfirmModal();
-  const scope = useAidpQueryScope();
-  const queryClient = useQueryClient();
   const { user, isAuthzReady } = useAuthorizationContext();
   const canManage =
     !!user && AIDP_ONTOLOGY_MANAGER_ROLES.has(user.role) && isAuthzReady;
@@ -110,20 +106,6 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       )
     : undefined;
 
-  const refresh = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: [...scope.key, "ontology-metadata-fields", domainId],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: [...scope.key, "ontology-chunks"],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: [...scope.key, "ontology-chunk"],
-      }),
-    ]);
-  };
-
   const openCreate = () => {
     setCreateError(null);
     createForm.resetFields();
@@ -163,7 +145,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       message.success(t("aidpKnowledge.ontologyMetadataFieldCreated"));
       setCreateOpen(false);
       setPage(1);
-      void refresh();
+      void query.refetch();
     } catch (error) {
       setCreateError(
         getAidpErrorMessage(
@@ -195,11 +177,8 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
           values.field_name.trim()
         );
         message.success(t("aidpKnowledge.ontologyMetadataFieldRenamed"));
+        await query.refetch();
       }
-      message.success(t("aidpKnowledge.ontologyMetadataUpdated"));
-      // Refresh the list before closing so reopening the editor immediately
-      // cannot hydrate from the previous row data.
-      await refresh().catch(() => undefined);
       closeEdit();
     } catch (error) {
       setErrorMessage(
@@ -245,7 +224,10 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
           } else {
             message.success(t("aidpKnowledge.ontologyMetadataFieldDeleted"));
           }
-          void refresh();
+          setSelectedKeys((keys) =>
+            keys.filter((key) => key !== aidpMetadataFieldKey(field))
+          );
+          void query.refetch();
         } catch (error) {
           message.error(
             getAidpErrorMessage(
@@ -300,7 +282,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
             message.success(t("aidpKnowledge.ontologyMetadataUnbindDone"));
           }
           setSelectedKeys([]);
-          void refresh();
+          void query.refetch();
         } catch (error) {
           message.error(
             getAidpErrorMessage(
@@ -376,7 +358,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
             );
           }
           setSelectedKeys([]);
-          void refresh();
+          void query.refetch();
         } finally {
           setSaving(false);
         }
@@ -608,9 +590,9 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
             totalReliable
             hasMore={currentPage * pageSize < total}
             selectionHint={
-              selectedKeys.length
+              selectedFields.length
                 ? t("aidpKnowledge.selectedCount", {
-                    count: selectedKeys.length,
+                    count: selectedFields.length,
                   })
                 : undefined
             }

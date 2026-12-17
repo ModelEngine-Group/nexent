@@ -13,5 +13,9 @@ export function useAidpChunkMetadata(binding?: AidpKbBindingInput | null) {
   const odId =
     binding?.type === "ontology" ? (binding.id?.toString() ?? null) : null;
   const fields = useAidpMetadataFields(odId);
-  return { odId, metadataFields: fields.data?.value ?? [] };
+  return {
+    odId,
+    metadataFields: fields.data?.value ?? [],
+    retryMetadata: fields.isError ? fields.refetch : undefined,
+  };
 }

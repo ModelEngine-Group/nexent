@@ -115,6 +115,7 @@ export interface UploadFileRecord {
 export type UploadBatchStatus =
   | "pending"
   | "uploading"
+  | "processing"
   | "success"
   | "failed"
   | "cancelled";

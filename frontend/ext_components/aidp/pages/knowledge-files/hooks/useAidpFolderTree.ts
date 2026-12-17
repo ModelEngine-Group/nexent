@@ -9,9 +9,9 @@ import log from "@/lib/logger";
 import type { FileTablePage } from "../components/AidpKnowledgeFilesPanel.types";
 
 const asTablePage = (page: AidpFolderTreeResponse): FileTablePage => ({
-  folders: page.folders ?? [],
+  folders: page.folders,
   files: page.files.value,
-  total: page.files.total ?? page.files.value.length,
+  total: page.files.total,
   totalReliable: true,
 });
 

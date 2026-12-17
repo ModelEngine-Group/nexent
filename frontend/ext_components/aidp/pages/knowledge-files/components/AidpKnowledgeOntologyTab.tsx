@@ -2,6 +2,7 @@
 
 "use client";
 
+import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import { useAidpPagedSearch } from "@/ext_components/aidp/shared/hooks/useAidpPagedSearch";
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,6 +18,7 @@ import {
 } from "antd";
 import { ApartmentOutlined, SearchOutlined } from "@ant-design/icons";
 
+import { AIDP_METADATA_TYPE_LABEL_KEYS } from "@/ext_components/aidp/pages/ontology/utils/aidpOntologyMetadata";
 import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import AidpRelationTags from "@/ext_components/aidp/shared/components/AidpRelationTags";
@@ -105,16 +107,8 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       dataIndex: "field_type",
       key: "field_type",
       width: 120,
-      render: (value: string) =>
-        t(
-          value === "string"
-            ? "aidpKnowledge.ontologyMetadataTypeText"
-            : value === "number"
-              ? "aidpKnowledge.ontologyMetadataTypeNumber"
-              : value === "date"
-                ? "aidpKnowledge.ontologyMetadataTypeDate"
-                : value
-        ),
+      render: (value: AidpOntologyMetadataField["field_type"]) =>
+        t(AIDP_METADATA_TYPE_LABEL_KEYS[value]),
     },
   ];
 
@@ -198,7 +192,8 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       dataIndex: "updated_at",
       key: "updated_at",
       width: 180,
-      render: (value: string | null | undefined) => value || "—",
+      render: (value: string | number | null | undefined) =>
+        formatAidpDateTime(value),
     },
   ];
 
@@ -352,6 +347,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
           allowClear
           className={styles.contentSearch}
           prefix={<SearchOutlined />}
+          maxLength={view === "entities" ? 128 : undefined}
           value={searchInput}
           onChange={(event) => {
             setSearchInput(event.target.value);

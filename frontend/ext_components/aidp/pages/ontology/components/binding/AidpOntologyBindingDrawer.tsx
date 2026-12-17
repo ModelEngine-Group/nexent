@@ -69,11 +69,12 @@ const AidpOntologyBindingDrawer: React.FC<AidpOntologyBindingDrawerProps> = ({
     onClose();
   };
 
+  const selectKeys = (keys: React.Key[]) => {
+    setSelectedKeys(keys);
+    setErrorMessage(null);
+  };
+
   const handleSubmit = async () => {
-    if (selectedKeys.length === 0) {
-      setErrorMessage(t("aidpKnowledge.ontologyBindingSelectRequired"));
-      return;
-    }
     setSaving(true);
     setErrorMessage(null);
     try {
@@ -82,26 +83,32 @@ const AidpOntologyBindingDrawer: React.FC<AidpOntologyBindingDrawerProps> = ({
           aidpOntologyService.createBinding(domainId, String(kdsId))
         )
       );
-      const failures = outcomes.filter(
-        (outcome): outcome is PromiseRejectedResult =>
-          outcome.status === "rejected"
+      const failedKeys = selectedKeys.filter(
+        (_, index) => outcomes[index].status === "rejected"
       );
-      if (failures.length > 0) {
+      const failure = outcomes.find((result) => result.status === "rejected");
+      const hasSuccess = failedKeys.length < selectedKeys.length;
+      if (hasSuccess) onBound();
+      if (failure) {
+        setSelectedKeys(failedKeys);
+        if (hasSuccess) {
+          if (page === 1) void kbQuery.refetch();
+          else setPage(1);
+        }
         const detail = getAidpErrorMessage(
-          failures[0].reason,
+          failure.reason,
           t,
           t("aidpKnowledge.ontologyBindingCreateFailed")
         );
         setErrorMessage(
           `${t("aidpKnowledge.ontologyBindingBatchFailed", {
-            count: failures.length,
+            count: failedKeys.length,
           })}${detail ? `：${detail}` : ""}`
         );
         return;
       }
       message.success(t("aidpKnowledge.ontologyBindingCreated"));
       handleClose();
-      onBound();
     } catch (error) {
       setErrorMessage(
         getAidpErrorMessage(
@@ -138,12 +145,34 @@ const AidpOntologyBindingDrawer: React.FC<AidpOntologyBindingDrawerProps> = ({
       rootClassName={drawerStyles.drawer}
       open={open}
       width={720}
+      closable={!saving}
+      keyboard={!saving}
+      maskClosable={!saving}
       onClose={handleClose}
       destroyOnHidden
       title={t("aidpKnowledge.ontologyBindingAddTitle")}
       footer={
         <div className={drawerStyles.footer}>
-          <Button onClick={handleClose}>{t("common.cancel")}</Button>
+          {selectedKeys.length > 0 && (
+            <div className="mr-auto flex items-center gap-2">
+              <span>
+                {t("aidpKnowledge.selectedCount", {
+                  count: selectedKeys.length,
+                })}
+              </span>
+              <Button
+                type="link"
+                size="small"
+                disabled={saving}
+                onClick={() => selectKeys([])}
+              >
+                {t("knowledgeBase.button.clearSelection")}
+              </Button>
+            </div>
+          )}
+          <Button disabled={saving} onClick={handleClose}>
+            {t("common.cancel")}
+          </Button>
           <Button
             type="primary"
             loading={saving}
@@ -165,7 +194,9 @@ const AidpOntologyBindingDrawer: React.FC<AidpOntologyBindingDrawerProps> = ({
         </div>
         <Input
           allowClear
+          disabled={saving}
           placeholder={t("aidpKnowledge.ontologyBindingSearchPlaceholder")}
+          maxLength={200}
           value={searchInput}
           onChange={(event) => setSearchInput(event.target.value)}
         />
@@ -178,6 +209,7 @@ const AidpOntologyBindingDrawer: React.FC<AidpOntologyBindingDrawerProps> = ({
             columns={columns}
             dataSource={kbQuery.data?.value ?? []}
             pagination={{
+              disabled: saving,
               current: page,
               total: kbQuery.data?.total_count,
               onChange: setPage,
@@ -186,8 +218,9 @@ const AidpOntologyBindingDrawer: React.FC<AidpOntologyBindingDrawerProps> = ({
             }}
             rowSelection={{
               preserveSelectedRowKeys: true,
+              getCheckboxProps: () => ({ disabled: saving }),
               selectedRowKeys: selectedKeys,
-              onChange: setSelectedKeys,
+              onChange: selectKeys,
             }}
             locale={{
               emptyText: kbQuery.isError
