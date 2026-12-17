@@ -18,7 +18,7 @@ acceptance_bindings:
     - SourcesPanel selection and passthrough > selects and scrolls to the source matching selectedCitationKey and renders publishedDate
   AC-03:
     - citation click behaviour > opens the panel with selectedCitationKey and passes through source fields when highlight is off
-    - citation marker resolution via findCiteSource > shows loading for an unmatched citekey without throwing
+    - citation marker resolution via findCiteSource > hides an unmatched citekey without throwing
   AC-04:
     - per-hit attributes and safe citation downloads > keeps same-name hit snapshots distinct from citation click through the real panel
     - per-hit attributes and safe citation downloads > omits empty attributes and supports focus access to a complete raw snapshot

@@ -45,7 +45,7 @@ profile_for = _profile_for
 
 
 @asynccontextmanager
-async def provider(scenario, protocol, *, scheduled_proposal=None):
+async def provider(scenario, protocol, *, scheduled_proposal=None, native_arguments=(), native_tool="add"):
     """Real local HTTP/SSE, single event loop, no external credentials or threads."""
     state = {"requests": [], "server_errors": [], "first_fragment_no_tool": None, "tool_calls": []}
 
@@ -80,8 +80,14 @@ async def provider(scenario, protocol, *, scheduled_proposal=None):
                 await writer.drain()
                 return
             call = {"id": "provider-call-1", "type": "function", "function": {
-                "name": "add", "arguments": '{"a":2,"b":3}' if scenario != "bad_args" else '{"a":',
+                "name": native_tool, "arguments": '{"a":2,"b":3}' if scenario != "bad_args" else '{"a":',
             }}
+            if native_arguments:
+                ordinal = len(state["requests"])
+                first = ordinal <= len(native_arguments)
+                if first:
+                    call["id"] = f"provider-call-{ordinal}"
+                    call["function"]["arguments"] = native_arguments[ordinal - 1]
             if scenario.startswith("turn_metrics_"):
                 content = "<final_answer>done</final_answer>" if scenario.endswith("smolagents") else "done"
                 calls = []

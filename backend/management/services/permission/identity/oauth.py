@@ -390,6 +390,8 @@ async def complete_pending_oauth_account(
     password: str,
     invite_code: str,
     email: Optional[str] = None,
+    *,
+    username: Optional[str] = None,
 ) -> Dict[str, Any]:
 
     pending = pending_identity
@@ -430,7 +432,10 @@ async def complete_pending_oauth_account(
     user_role = primary_role(assigned_roles)
     is_asset_owner_registration = has_any_role(user_role, {ASSET_OWNER_ROLE})
 
-    account, member = register_invited_account(final_email, hash_password(password), normalized_invite_code)
+    username_fields = {"username": username} if username is not None else {}
+    account, member = register_invited_account(
+        final_email, hash_password(password), normalized_invite_code, **username_fields
+    )
     user_id = account["user_id"]
 
     if not is_asset_owner_registration:

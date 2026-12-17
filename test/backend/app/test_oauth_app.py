@@ -34,6 +34,7 @@ consts_model_mock = MagicMock()
 class _OAuthCompleteRequest:
     def __init__(self, **data):
         self.email = data.get("email")
+        self.username = data.get("username")
         self.password = data.get("password")
         self.invite_code = data.get("invite_code")
 
@@ -973,6 +974,25 @@ class TestCompleteOAuth(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, HTTPStatus.CONFLICT)
+
+    def test_complete_forwards_username_and_reports_a_conflict(self):
+        from contracts.errors.exceptions import UsernameConflictError
+
+        complete_mock = AsyncMock(side_effect=UsernameConflictError("USERNAME_ALREADY_EXISTS"))
+        with patch("management.api.identity.oauth.complete_pending_oauth_account", new=complete_mock):
+            response = client.post(
+                "/user/oauth/complete",
+                headers={"X-OAuth-Pending-Token": "pending.jwt"},
+                json={
+                    "email": "named@example.com",
+                    "username": "Taken Name",
+                    "password": "secret1",
+                    "invite_code": "ABC123",
+                },
+            )
+        self.assertEqual(response.status_code, HTTPStatus.CONFLICT)
+        self.assertEqual(response.json()["detail"], "USERNAME_ALREADY_EXISTS")
+        self.assertEqual(complete_mock.await_args.kwargs["username"], "Taken Name")
 
     def test_complete_returns_429_for_tenant_resource_limit(self):
         complete_mock = AsyncMock(

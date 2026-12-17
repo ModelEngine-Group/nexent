@@ -2,7 +2,7 @@
 
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -29,6 +29,7 @@ import dayjs, { type Dayjs } from "dayjs";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
+import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import AidpOntologyFieldLabel from "@/ext_components/aidp/shared/components/AidpOntologyFieldLabel";
 import { ruleOperatorLabel } from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
 import { parseAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
@@ -104,11 +105,6 @@ const OPERATORS_BY_TYPE: Record<FieldType, string[]> = {
   date: ["is", "is not", "before", "after", "exists", "not_exists"],
 };
 
-const toBoundaryNumber = (value: number | Dayjs | undefined): number | null => {
-  if (value === undefined || value === null) return null;
-  return dayjs.isDayjs(value) ? value.valueOf() : Number(value);
-};
-
 const buildPayload = (values: RuleFormValues): AidpOntologyRulePayload => {
   const conditions: AidpOntologyRuleCondition[] = values.conditions.map(
     (condition) => ({
@@ -136,10 +132,7 @@ const buildPayload = (values: RuleFormValues): AidpOntologyRulePayload => {
           field_transform: values.field_transform ?? "none",
           field_range:
             values.field_transform === "linear"
-              ? [
-                  toBoundaryNumber(values.range_start) ?? 0,
-                  toBoundaryNumber(values.range_end) ?? 0,
-                ]
+              ? [Number(values.range_start), Number(values.range_end)]
               : null,
         }
       : {
@@ -170,7 +163,8 @@ const ConditionValueInput: React.FC<ConditionValueInputProps> = ({
   onChange,
 }) => {
   const operator = Form.useWatch(["conditions", name, "operator"]) as
-    string | undefined;
+    | string
+    | undefined;
   if (operator && NO_VALUE_OPERATORS.has(operator)) return null;
   if (fieldType === "number") {
     const numberValue =
@@ -238,50 +232,28 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
     queryFn: () => aidpOntologyService.getRule(domainId, ruleId as string),
     enabled: scope.enabled && open && !!ruleId,
     staleTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
   });
-  const metadataQuery = useQuery({
-    queryKey: [...scope.key, "ontology-metadata-fields", domainId],
-    queryFn: () => aidpOntologyService.listMetadataFields(domainId),
-    enabled: scope.enabled && open,
-    staleTime: 30_000,
-    retry: false,
+  const metadataQuery = useAidpMetadataFields(open ? domainId : null, {
+    refetchOnReconnect: false,
   });
-
-  const metadataFields = useMemo(
-    () => metadataQuery.data?.value ?? [],
-    [metadataQuery.data?.value]
-  );
-  const fieldTypeByName = useMemo(() => {
-    const map = new Map<string, FieldType>();
-    metadataFields.forEach((field) => {
-      map.set(`metadata_json.${field.field_name}`, field.field_type);
-    });
-    return map;
-  }, [metadataFields]);
-
   const fieldOptions = useMemo(
     () =>
-      metadataFields.map((field) => ({
-        value: `metadata_json.${field.field_name}`,
+      (metadataQuery.data?.value ?? []).map((field) => ({
+        value: "metadata_json." + field.field_name,
         label: field.field_name,
+        fieldType: field.field_type,
       })),
-    [metadataFields]
+    [metadataQuery.data]
   );
-
-  const scaleFieldOptions = useMemo(
-    () =>
-      metadataFields
-        .filter(
-          (field) =>
-            field.field_type === "number" || field.field_type === "date"
-        )
-        .map((field) => ({
-          value: `metadata_json.${field.field_name}`,
-          label: field.field_name,
-          fieldType: field.field_type,
-        })),
-    [metadataFields]
+  const fieldTypeByName = useMemo(
+    () => new Map(fieldOptions.map((field) => [field.value, field.fieldType])),
+    [fieldOptions]
+  );
+  const scaleFieldOptions = fieldOptions.filter(
+    ({ fieldType }) => fieldType === "number" || fieldType === "date"
   );
 
   const rule = detailQuery.data;
@@ -346,40 +318,6 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
     };
   }, [fieldTypeByName, rule]);
 
-  const initialValuesRef = useRef(initialValues);
-  const hydratedMode = useRef<"create" | string | null>(null);
-
-  useEffect(() => {
-    initialValuesRef.current = initialValues;
-  }, [initialValues]);
-
-  useEffect(() => {
-    if (!open) {
-      hydratedMode.current = null;
-      return;
-    }
-    if (ruleId) {
-      // Wait for the detail response, then hydrate exactly once per rule.
-      if (!rule || hydratedMode.current === ruleId) return;
-      form.resetFields();
-      form.setFieldsValue(initialValues);
-      hydratedMode.current = ruleId;
-      return;
-    }
-    if (hydratedMode.current !== "create") {
-      form.resetFields();
-      form.setFieldsValue(initialValuesRef.current);
-      hydratedMode.current = "create";
-    }
-  }, [form, initialValues, open, rule, ruleId]);
-
-  const close = () => {
-    setErrorMessage(null);
-    setSaving(false);
-    form.resetFields();
-    onClose();
-  };
-
   const handleSubmit = async () => {
     let values: RuleFormValues;
     try {
@@ -387,13 +325,12 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
     } catch {
       return;
     }
-    const allowedFields = new Set(fieldOptions.map((option) => option.value));
     for (const condition of values.conditions) {
-      if (!allowedFields.has(condition.field)) {
+      const fieldType = fieldTypeByName.get(condition.field);
+      if (!fieldType) {
         message.error(t("aidpKnowledge.ontologyRulesFieldInvalid"));
         return;
       }
-      const fieldType = fieldTypeByName.get(condition.field) ?? "string";
       if (!OPERATORS_BY_TYPE[fieldType].includes(condition.operator)) {
         message.error(t("aidpKnowledge.ontologyRulesOperatorInvalid"));
         return;
@@ -436,16 +373,18 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
     }
   };
 
-  const scaleFieldType =
-    scaleFieldOptions.find((option) => option.value === scaleField)
-      ?.fieldType ?? "number";
-
+  const scaleFieldType = fieldTypeByName.get(scaleField ?? "") ?? "number";
+  const rangeRequired = { required: true, message: t("common.required") };
+  // Wait for fresh values on open and keep the draft intact on reconnect.
+  const loading =
+    detailQuery.fetchStatus !== "idle" || metadataQuery.fetchStatus !== "idle";
+  const loadError = detailQuery.error || metadataQuery.error;
   return (
     <Drawer
       rootClassName={drawerStyles.drawer}
       open={open}
       width={720}
-      onClose={close}
+      onClose={onClose}
       afterOpenChange={(visible) => {
         if (visible) setErrorMessage(null);
       }}
@@ -460,11 +399,11 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
       }
       footer={
         <div className={drawerStyles.footer}>
-          <Button onClick={close}>{t("common.cancel")}</Button>
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
           <Button
             type="primary"
             loading={saving}
-            disabled={editing && detailQuery.isLoading}
+            disabled={loading || !!loadError}
             onClick={() => void handleSubmit()}
           >
             {t("common.confirm")}
@@ -472,19 +411,19 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
         </div>
       }
     >
-      {editing && detailQuery.isLoading ? (
+      {loading ? (
         <Skeleton active paragraph={{ rows: 5 }} />
-      ) : editing && detailQuery.isError ? (
+      ) : loadError ? (
         <div className={drawerStyles.error} role="alert">
           {getAidpErrorMessage(
-            detailQuery.error,
+            loadError,
             t,
             t("aidpKnowledge.ontologyRulesLoadFailed")
           ) || t("aidpKnowledge.ontologyRulesLoadFailed")}
         </div>
       ) : (
         <Form<RuleFormValues>
-          key={open ? `${ruleId ?? "new"}-${rule?.updated_at ?? ""}` : "closed"}
+          clearOnDestroy
           form={form}
           layout="vertical"
           className={drawerStyles.form}
@@ -606,8 +545,7 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
                               className={styles.conditionField}
                             >
                               <Select
-                                showSearch
-                                optionFilterProp="label"
+                                showSearch={{ optionFilterProp: "label" }}
                                 options={fieldOptions}
                                 onChange={(value: string) => {
                                   const nextType =
@@ -771,7 +709,16 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
                   }
                   rules={[{ required: true }]}
                 >
-                  <Select options={scaleFieldOptions} />
+                  <Select
+                    showSearch={{ optionFilterProp: "label" }}
+                    options={scaleFieldOptions}
+                    onChange={() => {
+                      form.setFieldsValue({
+                        range_start: undefined,
+                        range_end: undefined,
+                      });
+                    }}
+                  />
                 </Form.Item>
                 <Form.Item
                   name="field_transform"
@@ -815,6 +762,7 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
                     <div className={styles.rangeRow}>
                       <Form.Item
                         name="range_start"
+                        rules={[rangeRequired]}
                         label={t("aidpKnowledge.ontologyRulesRangeMin")}
                         className={styles.rangeItem}
                       >
@@ -826,6 +774,24 @@ const AidpOntologyRuleDrawer: React.FC<AidpOntologyRuleDrawerProps> = ({
                       </Form.Item>
                       <Form.Item
                         name="range_end"
+                        dependencies={["range_start"]}
+                        rules={[
+                          rangeRequired,
+                          ({ getFieldValue }) => ({
+                            async validator(_, maximum) {
+                              const minimum = getFieldValue("range_start");
+                              if (
+                                minimum != null &&
+                                maximum != null &&
+                                Number(maximum) <= Number(minimum)
+                              ) {
+                                throw new Error(
+                                  t("aidpKnowledge.ontologyRulesRangeOrder")
+                                );
+                              }
+                            },
+                          }),
+                        ]}
                         label={t("aidpKnowledge.ontologyRulesRangeMax")}
                         className={styles.rangeItem}
                       >

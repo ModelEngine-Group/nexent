@@ -97,7 +97,8 @@ const walkEntry = async (
 
 /** Collect dropped files, preserving subdirectories when the browser allows it. */
 export const collectDroppedFiles = async (
-  dataTransfer: DataTransfer
+  dataTransfer: DataTransfer,
+  onFoldersSkipped?: (count: number) => void
 ): Promise<AidpDroppedFile[]> => {
   const items = Array.from(dataTransfer.items ?? []);
   const entries = items
@@ -112,10 +113,15 @@ export const collectDroppedFiles = async (
     .filter((entry): entry is LegacyFileSystemEntry => Boolean(entry));
 
   if (entries.length > 0) {
-    const collected = (
-      await mapWithConcurrency(entries, (entry) => walkEntry(entry, ""))
+    // Skip top-level folders before opening a directory reader, including empty folders.
+    const accepted = onFoldersSkipped
+      ? entries.filter((entry) => !entry.isDirectory)
+      : entries;
+    if (accepted.length < entries.length)
+      onFoldersSkipped?.(entries.length - accepted.length);
+    return (
+      await mapWithConcurrency(accepted, (entry) => walkEntry(entry, ""))
     ).flat();
-    if (collected.length > 0) return collected;
   }
 
   return Array.from(dataTransfer.files ?? []).map((file) => ({
