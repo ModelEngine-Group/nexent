@@ -40,7 +40,7 @@ from pydantic import ValidationError
 from runtime.knowledge_base.chunking import chunk_text
 from runtime.knowledge_base.image_ingestion import image_documents
 
-from infrastructure.agent_model_config import normalize_model_revision
+from agent_execution.preparation.model_config import normalize_model_revision
 
 logger = logging.getLogger(__name__)
 

@@ -11,7 +11,7 @@ from sqlalchemy import String, cast, func, or_, text
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.trajectory import QueryError
 from infrastructure.rdb.client import get_db_session
-from management.db.conversation.classification import is_workbench_history
+from infrastructure.rdb.conversation_classification import is_workbench_history
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.tenant_config_record import TenantConfig
@@ -225,7 +225,7 @@ class TrajectoryCatalog:
     def directory_page(
         self, tenant_id, user_id, category, group_key, after, limit, search
     ):
-        from management.db.conversation.agent_history import (
+        from infrastructure.rdb.conversation_agent_history import (
             _agent_group_name,
             _escape_like,
         )
@@ -324,7 +324,7 @@ class TrajectoryCatalog:
             return [self._row(row) for row in rows]
 
     def user_page(self, tenants, search, after, limit):
-        from management.db.conversation.agent_history import _escape_like
+        from infrastructure.rdb.conversation_agent_history import _escape_like
         from sqlalchemy import and_
 
         with _session() as session:

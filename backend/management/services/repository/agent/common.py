@@ -15,7 +15,7 @@ from contracts.constants.constants import (
 from contracts.errors.exceptions import UnauthorizedError
 from contracts.roles import has_any_role, roles_from_record
 from management.db.agent.catalog import reset_agent_repository_status
-from management.db.identity.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.services.identity.display import repository_identity_fields
 
 logger = logging.getLogger("agent_repository_service")

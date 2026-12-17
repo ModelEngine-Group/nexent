@@ -11,11 +11,8 @@ from infrastructure.system_configuration.runtime import load_system_configuratio
 
 def bootstrap_super_admin(email: str, password: str, *, check_only=False):
     from infrastructure.rdb.client import get_db_session
-    from management.db.identity.account import (
-        create_account,
-        get_account_by_email,
-        lock_account_keys,
-    )
+    from management.db.identity.account import create_account, lock_account_keys
+    from infrastructure.rdb.account_lookup import get_account_by_email
     from management.db.identity.user_tenant import insert_user_tenant
     from management.utils.account_passwords import hash_password
     from sqlalchemy import select

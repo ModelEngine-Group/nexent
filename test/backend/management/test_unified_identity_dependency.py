@@ -19,9 +19,9 @@ from contracts.errors.exceptions import (
     TokenExpiredError,
     UnauthorizedError,
 )
-from management.services.identity import dependency as dep
+from management.api.identity import dependency as dep
 from web.server import northbound as shared_nb
-from management.services.identity import northbound as nb
+from permission.authentication import northbound as nb
 
 
 def make_request(path="/nb/v1/automations", method="GET", headers=None):
@@ -52,7 +52,7 @@ def make_request(path="/nb/v1/automations", method="GET", headers=None):
     ],
 )
 def test_credential_kind_follows_path(path, expected):
-    assert dep.credential_kind_for_path(path) is expected
+    assert shared_nb.credential_kind_for_path(path) is expected
 
 
 def test_request_path_falls_back_to_url():
@@ -70,11 +70,11 @@ def test_request_path_falls_back_to_url():
 async def test_unified_identity_accounts_api_key_calls(monkeypatch):
     principal = AuthenticatedIdentity("u1", "t1", kind=CredentialKind.API_KEY, token_id=7)
     monkeypatch.setattr(
-        "management.services.identity.session.authenticate_identity",
+        "permission.authentication.session.authenticate_identity",
         lambda authorization, kind, request: principal,
     )
     accounted = []
-    monkeypatch.setattr(nb, "submit_api_key_usage", lambda p, request=None: accounted.append(p))
+    monkeypatch.setattr(dep, "submit_api_key_usage", lambda p, request=None: accounted.append(p))
     request = make_request()
     resolved = await dep.unified_identity(request, authorization="Bearer k")
     assert resolved is principal
@@ -86,11 +86,11 @@ async def test_unified_identity_accounts_api_key_calls(monkeypatch):
 async def test_unified_identity_skips_accounting_for_sessions(monkeypatch):
     principal = AuthenticatedIdentity("u1", "t1", kind=CredentialKind.SESSION)
     monkeypatch.setattr(
-        "management.services.identity.session.authenticate_identity",
+        "permission.authentication.session.authenticate_identity",
         lambda authorization, kind, request: principal,
     )
     accounted = []
-    monkeypatch.setattr(nb, "submit_api_key_usage", lambda p, request=None: accounted.append(p))
+    monkeypatch.setattr(dep, "submit_api_key_usage", lambda p, request=None: accounted.append(p))
     resolved = await dep.unified_identity(make_request(path="/api/agent/run"), authorization=None)
     assert resolved is principal
     assert accounted == []
@@ -101,7 +101,7 @@ async def test_unified_identity_skips_accounting_for_sessions(monkeypatch):
 async def test_unified_identity_rejects_incomplete_principal(monkeypatch, user_id, tenant_id):
     principal = AuthenticatedIdentity(user_id, tenant_id, kind=CredentialKind.API_KEY)
     monkeypatch.setattr(
-        "management.services.identity.session.authenticate_identity",
+        "permission.authentication.session.authenticate_identity",
         lambda authorization, kind, request: principal,
     )
     with pytest.raises(UnauthorizedError):
@@ -162,7 +162,7 @@ def test_usage_accounting_excludes_hot_paths(monkeypatch, path):
     logged = []
     monkeypatch.setattr(shared_nb, "log_token_usage", lambda **kw: logged.append(kw))
     principal = AuthenticatedIdentity("u1", "t1", kind=CredentialKind.API_KEY, token_id=7)
-    nb.record_api_key_usage(principal, make_request(path=path))
+    shared_nb.record_api_key_usage(principal, make_request(path=path))
     assert logged == []
 
 
@@ -170,7 +170,7 @@ def test_usage_accounting_skips_without_token_id(monkeypatch):
     logged = []
     monkeypatch.setattr(shared_nb, "log_token_usage", lambda **kw: logged.append(kw))
     principal = AuthenticatedIdentity("u1", "t1", kind=CredentialKind.API_KEY, token_id=0)
-    nb.record_api_key_usage(principal, make_request())
+    shared_nb.record_api_key_usage(principal, make_request())
     assert logged == []
 
 
@@ -181,14 +181,14 @@ def test_usage_accounting_is_fail_open(monkeypatch):
     monkeypatch.setattr(shared_nb, "log_token_usage", boom)
     principal = AuthenticatedIdentity("u1", "t1", kind=CredentialKind.API_KEY, token_id=7)
     # Must not raise: accounting never blocks an authenticated request.
-    nb.record_api_key_usage(principal, make_request(headers={"X-Request-Id": "req-1"}))
+    shared_nb.record_api_key_usage(principal, make_request(headers={"X-Request-Id": "req-1"}))
 
 
 def test_usage_accounting_records_request_id(monkeypatch):
     logged = []
     monkeypatch.setattr(shared_nb, "log_token_usage", lambda **kw: logged.append(kw))
     principal = AuthenticatedIdentity("u1", "t1", kind=CredentialKind.API_KEY, token_id=7)
-    nb.record_api_key_usage(principal, make_request(headers={"X-Request-Id": "req-9"}))
+    shared_nb.record_api_key_usage(principal, make_request(headers={"X-Request-Id": "req-9"}))
     assert logged[0]["metadata"]["request_id"] == "req-9"
     assert logged[0]["call_function_name"] == "/nb/v1/automations"
 
@@ -202,7 +202,7 @@ def test_usage_accounting_stores_route_template_not_long_object_path(monkeypatch
     long_path = "/nb/v1/file/download/" + "segment/" * 40 + "file.bin"
     request = make_request(path=long_path)
     request.scope["route"] = SimpleNamespace(path="/nb/v1/file/download/{object_name:path}")
-    nb.record_api_key_usage(principal, request)
+    shared_nb.record_api_key_usage(principal, request)
     assert logged[0]["call_function_name"] == "/nb/v1/file/download/{object_name:path}"
     assert logged[0]["metadata"]["path"] == long_path
 
@@ -212,7 +212,7 @@ def test_usage_accounting_truncates_when_no_route_template(monkeypatch):
     monkeypatch.setattr(shared_nb, "log_token_usage", lambda **kw: logged.append(kw))
     principal = AuthenticatedIdentity("u1", "t1", kind=CredentialKind.API_KEY, token_id=7)
     long_path = "/nb/v1/file/download/" + "x" * 200
-    nb.record_api_key_usage(principal, make_request(path=long_path))
+    shared_nb.record_api_key_usage(principal, make_request(path=long_path))
     assert len(logged[0]["call_function_name"]) == 100
 
 
@@ -233,13 +233,13 @@ def test_submit_api_key_usage_uses_managed_control_io_lane(monkeypatch):
     )
     principal = AuthenticatedIdentity("u1", "t1", kind=CredentialKind.API_KEY, token_id=7)
     request = make_request()
-    nb.submit_api_key_usage(principal, request)
+    dep.submit_api_key_usage(principal, request)
     assert len(submissions) == 1
     lane, spec, fn, args, _ = submissions[0]
     assert lane == "control-io"
     assert spec.task_name == "record-api-key-usage"
     assert spec.owner == "config"
-    assert fn is nb.record_api_key_usage
+    assert fn is shared_nb.record_api_key_usage
     assert args == (principal, request)
 
 
@@ -265,7 +265,7 @@ def test_submit_api_key_usage_drops_on_admission_failure(monkeypatch, error_name
     monkeypatch.setattr(config_thread_manager, "submit", reject)
     principal = AuthenticatedIdentity("u1", "t1", kind=CredentialKind.API_KEY, token_id=7)
     # Must not raise: accounting never blocks an authenticated request.
-    nb.submit_api_key_usage(principal, make_request())
+    dep.submit_api_key_usage(principal, make_request())
 
 
 def test_submit_api_key_usage_end_to_end_records_through_lane(monkeypatch):
@@ -280,7 +280,7 @@ def test_submit_api_key_usage_end_to_end_records_through_lane(monkeypatch):
         lambda lane, spec, fn, *a, **k: fn(*a, **k),
     )
     principal = AuthenticatedIdentity("u1", "t1", kind=CredentialKind.API_KEY, token_id=7)
-    nb.submit_api_key_usage(principal, make_request(headers={"X-Request-Id": "req-7"}))
+    dep.submit_api_key_usage(principal, make_request(headers={"X-Request-Id": "req-7"}))
     assert logged[0]["metadata"]["request_id"] == "req-7"
     assert logged[0]["token_id"] == 7
 

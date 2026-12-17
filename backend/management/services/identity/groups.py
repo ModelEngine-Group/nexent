@@ -40,7 +40,7 @@ from management.db.identity.group import (
     remove_users_from_group,
     replace_group_members,
 )
-from management.db.identity.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.db.identity.user_tenant import get_user_tenant_in_tenant
 from management.services.identity import tenants as tenant_service
 from management.services.identity.display import enrich_cas_usernames

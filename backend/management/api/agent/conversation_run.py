@@ -30,8 +30,9 @@ from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailable
 from management.services.agent.runtime.client import (
     forward_active_run, forward_conversation_resume, forward_conversation_run, forward_debug_stop, forward_scoped_stop,
 )
-from management.services.identity.session import get_current_user_id
-from management.utils.request_context import get_request_id, get_user_language
+from permission.authentication.session import get_current_user_id
+from web.server.request_context import get_request_id
+from web.server.language import get_user_language
 
 router = APIRouter(prefix="/agent", route_class=ConversationRunRoute)
 

@@ -16,7 +16,7 @@ from permission.resource_access import resource_read_tenant
 from management.services.knowledge_base.summary.metadata import read_default_summary_model, read_summary, update_summary
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.knowledge_base.summary.service import KnowledgeSummaryService
-from management.services.identity.session import get_current_user_id, get_current_user_info, authenticate
+from permission.authentication.session import get_current_user_id, get_current_user_info, authenticate
 
 router = APIRouter(prefix="/summary")
 logger = logging.getLogger("knowledge_summary_app")

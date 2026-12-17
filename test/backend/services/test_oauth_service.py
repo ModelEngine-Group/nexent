@@ -43,6 +43,7 @@ sys.modules["database"] = db_pkg
 
 user_tenant_db_mock = MagicMock()
 sys.modules["management.db.identity.user_tenant"] = user_tenant_db_mock
+sys.modules["infrastructure.rdb.membership"] = user_tenant_db_mock
 db_pkg.user_tenant_db = user_tenant_db_mock
 
 model_mock = MagicMock()
@@ -268,7 +269,7 @@ sys.modules["management.services.tool.configuration"] = MagicMock()
 
 import management.services.identity.oauth as oauth_service_module
 oauth_service_module.DEFAULT_TENANT_ID = "default-tenant-id"
-from management.services.identity.session import parse_state, parse_pending_oauth_token
+from permission.authentication.session import parse_state, parse_pending_oauth_token
 from management.services.identity.oauth import (
     create_or_update_oauth_account,
     ensure_user_tenant_exists,

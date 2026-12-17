@@ -8,8 +8,6 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from http import HTTPStatus
 
-from contracts.errors.exceptions import MCPConnectionError, McpNameConflictError, McpNotFoundError, McpValidationError, UnauthorizedError
-from contracts.tool import CommunityListRequest, CommunityPublishRequest, CommunityReviewActionRequest, CommunityReviewListRequest, CommunityStatusUpdateRequest, CommunityUpdateRequest
 from management.services.repository.mcp.service import (
     list_community_mcp_services,
     list_community_mcp_tag_stats,
@@ -27,7 +25,7 @@ from contracts.errors.exceptions import ForbiddenError
 from contracts.tool import McpBatchDeleteRequest
 from management.services.mcp.service import delete_mcp_service
 from web.server.security_audit import record_security_event
-from management.services.identity.session import get_current_user_info
+from permission.authentication.session import get_current_user_info
 
 router = APIRouter(prefix="/mcp-tools")
 logger = logging.getLogger("mcp_management_app")

@@ -51,7 +51,7 @@ def test_tool_denylist_filters_catalog_and_rejects_stale_card(monkeypatch):
     from contracts.tool import ToolInstanceInfoRequest
     from infrastructure.rdb.mcp_execution_records import ToolInfo
     from management.db.tool.repository import create_or_update_tool_by_tool_info
-    from management.services.configuration import resource_denylist as denylist
+    from permission import resource_denylist as denylist
     from management.services.skill.service import SkillService
     from management.services.agent.nl2agent import resource_flow as flow
 
@@ -167,7 +167,7 @@ def test_mcp_and_skill_denylist_persistence_and_binding(monkeypatch):
     from infrastructure.rdb.skill_execution_records import SkillInfo
     from management.db.skill.repository import create_or_update_skill_by_skill_info
     from management.db.tool.repository import create_or_update_tool_by_tool_info
-    from management.services.configuration import resource_denylist as denylist
+    from permission import resource_denylist as denylist
     from management.services.skill.service import SkillService
 
     with owned_runtime(monkeypatch) as (runtime, redis):

@@ -39,7 +39,7 @@ from management.services.conversation.service import (
     update_conversation_workbench_and_metadata_service,
     update_conversation_workbench_config_service,
 )
-from infrastructure.agent_knowledge_scope import build_runtime_knowledge_resources
+from agent_execution.preparation.knowledge_scope import build_runtime_knowledge_resources
 from management.services.knowledge_base.scope import resolve_knowledge_scope
 from nexent.core.concurrency import run_blocking
 

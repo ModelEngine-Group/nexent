@@ -23,7 +23,7 @@ from infrastructure.nl2agent_draft_validation import (
 )
 from infrastructure.nl2agent_tool_scope import NL2AgentToolScopeUnavailable
 from management.services.agent.nl2agent.callback import close_nl2agent_tool_grant, open_nl2agent_tool_grant
-from infrastructure.agent_snapshot_input import build_evaluation_input
+from agent_execution.snapshot.input import build_evaluation_input
 from management.services.agent.runtime.client import forward_creator_run
 from management.services.conversation.creation_mode import has_agent_creation_confirmation
 from management.services.model.creator_snapshot import prepare_creator_model

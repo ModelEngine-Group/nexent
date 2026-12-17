@@ -230,7 +230,7 @@ def test_latest_review_summary_is_batched_and_does_not_replace_repository_state(
     isolated.scalars.return_value.all.return_value = [record]
     mocker.patch.object(reviews, "get_db_session", return_value=nullcontext(isolated))
     mocker.patch(
-        "management.db.identity.membership.get_user_tenant_by_user_id",
+        "infrastructure.rdb.membership.get_user_tenant_by_user_id",
         return_value={"user_role": "DEV"},
     )
     items = [

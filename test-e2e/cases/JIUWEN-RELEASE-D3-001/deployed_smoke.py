@@ -25,7 +25,7 @@ from nexent.core.utils.observer import MessageObserver
 from management.services.configuration.user.memory import get_memory_switch
 from infrastructure.model_adapter import restore_model_snapshot
 from smolagents import Tool
-from management.services.identity.session import generate_session_jwt
+from permission.authentication.session import generate_session_jwt
 
 NATIVE, TEXT, TENANT = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 RESULT = {}

@@ -18,7 +18,7 @@ from contracts.errors.exceptions import (
     AGENT_QUEUE_TIMEOUT_MESSAGE, AGENT_THREAD_POOL_TERMINATION_MESSAGES, LEGACY_THREAD_POOL_ERROR_CODES,
     THREAD_POOL_QUEUE_TIMEOUT,
 )
-from infrastructure.agent_knowledge_scope import resolve_root_version
+from agent_execution.preparation.knowledge_scope import resolve_root_version
 from infrastructure.agent_output.agentos_events import present_public_resume
 from infrastructure.rdb.agent_admission import AdmissionRequestConflict, AdmissionScopeError
 from infrastructure.rdb.first_conversation_submission import (

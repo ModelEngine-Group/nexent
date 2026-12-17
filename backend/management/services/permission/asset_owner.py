@@ -11,7 +11,7 @@ from contracts.constants.constants import (
 from contracts.constants.environment import ENABLE_ASSET_OWNER_ROLE
 from contracts.errors.exceptions import ValidationError
 
-from infrastructure.agent_debug_access import (
+from agent_execution.preparation.debug_access import (
     resolve_agent_list_permission as resolve_agent_list_permission,
 )
 

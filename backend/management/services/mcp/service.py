@@ -34,7 +34,7 @@ from web.client import create_httpx_client
 from infrastructure.mcp_visibility import filter_visible_mcp_records
 from management.db.identity.group import query_group_ids_by_user
 from management.db.identity.user_tenant import get_user_email_map
-from management.db.identity.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.db.mcp.market import (
     get_mcp_market_record_by_source_mcp_id,
     update_mcp_market_record,

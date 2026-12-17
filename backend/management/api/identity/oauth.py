@@ -12,8 +12,6 @@ from pydantic import ValidationError as PydanticValidationError
 
 from contracts.constants.environment import JWT_EXPIRY_SECONDS
 from contracts.identity import OAuthCompleteRequest
-from contracts.errors.exceptions import OAuthLinkError, OAuthProviderError, TenantResourceLimitError, UnauthorizedError, tenant_resource_limit_error_payload
-from management.utils.oauth_providers import get_all_provider_definitions
 from management.db.identity.oauth_account import get_oauth_account_by_provider
 from management.services.identity.oauth import (
     complete_pending_oauth_account,
@@ -30,13 +28,13 @@ from management.services.identity.oauth import (
     list_linked_accounts,
     unlink_account,
 )
-from management.services.identity.session import (
+from permission.authentication.session import (
     calculate_expires_at,
     generate_session_jwt,
     require_active_account,
     get_current_user_id,
 )
-from management.services.identity.session import parse_state, parse_pending_oauth_token
+from permission.authentication.session import parse_state, parse_pending_oauth_token
 from web.server.security_audit import record_security_event
 
 logger = logging.getLogger(__name__)

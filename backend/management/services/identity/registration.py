@@ -19,7 +19,7 @@ from management.db.models import (
     TenantInvitationRecord,
 )
 from infrastructure.rdb.orm import as_dict
-from management.utils.serialization import convert_string_to_list
+from infrastructure.rdb.serialization import convert_string_to_list
 
 
 def locked_invitation(session, code, snapshot):

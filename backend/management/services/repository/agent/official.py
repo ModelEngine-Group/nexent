@@ -568,7 +568,7 @@ async def _create_knowledge_bases(
     """
     from management.db.identity.group import query_groups_by_tenant
     from management.db.knowledge_base.repository import get_knowledge_record, update_knowledge_record
-    from management.utils.serialization import convert_string_to_list
+    from infrastructure.rdb.serialization import convert_string_to_list
     from management.services.knowledge_base.creation import create_knowledge_base
     from management.services.knowledge_base.seed_documents import index_seed_texts, get_seed_model_name
     from infrastructure.agentos_identity import ServicePrincipal
@@ -1031,7 +1031,7 @@ async def install_official_agents(
             )
 
         if root_agent is not None:
-            from management.db.identity.membership import get_user_tenant_by_user_id
+            from infrastructure.rdb.membership import get_user_tenant_by_user_id
 
             user_record = get_user_tenant_by_user_id(user_id) or {}
             user_email = str(user_record.get("user_email") or "").strip()

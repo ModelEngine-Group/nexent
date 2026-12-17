@@ -87,7 +87,7 @@ def naming(monkeypatch):
     dependency(monkeypatch, "management.db.agent.repository", query_all_agent_info_by_tenant_id=lambda tenant: [])
     dependency(monkeypatch, "management.services.model.runtime_api", invoke_chat_prompt=lambda **kw: "fresh")
     dependency(
-        monkeypatch, "infrastructure.agent_prompt_catalog",
+        monkeypatch, "agent_execution.preparation.prompt_catalog",
         load_default_generation_prompt=lambda language: {},
     )
     return load_source(monkeypatch, "backend/management/services/agent/naming.py", "slimming_naming")
@@ -469,8 +469,8 @@ def test_ac016_management_services_are_grouped_by_business_package():
     # The development clock is API-only. Northbound delegates storage to domain
     # repositories. Model and monitoring records live in infrastructure.rdb.
     for layer, extra, excluded in (
-        ("api", {"dev"}, set()),
-        ("db", {"schema", "models"}, {"northbound", "model", "monitoring"}),
+        ("api", {"dev"}, {"permission"}),
+        ("db", {"schema", "models"}, {"northbound", "model", "monitoring", "permission"}),
     ):
         root = services_root.parent / layer
         assert {p.name for p in root.glob("*.py")} == {"__init__.py"}

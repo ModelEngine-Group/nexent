@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from management.api.configuration import resource_denylist as tenant_api
-from management.services.configuration.resource_denylist import DenylistConflict
+from permission.resource_denylist import DenylistConflict
 from ops.api import system_configurations as global_api
 from permission.models import CurrentUser
 

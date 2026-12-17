@@ -4,9 +4,9 @@ import pytest
 from contracts.errors.exceptions import SnapshotCompilationError
 from fastapi import HTTPException
 
-from infrastructure.agent_model_config import create_model_config_from_record
+from agent_execution.preparation.model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure import agent_snapshot_models as model_bindings
+from agent_execution.snapshot import models as model_bindings
 from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.model_service.profiles.runtime_parameters import merge_agent_parameters

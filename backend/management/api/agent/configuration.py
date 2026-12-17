@@ -18,10 +18,6 @@ from starlette.responses import JSONResponse, Response
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
-from contracts.agent import AgentInfoRequest, AgentIDRequest, AgentImportRequest, SkillConflictCheckRequest, AgentNameBatchCheckRequest, AgentNameBatchRegenerateRequest, VersionPublishRequest, VersionListResponse, VersionDetailResponse, VersionStatusRequest, CurrentVersionResponse, VersionCompareRequest, VersionUpdateRequest, WorkbenchCapabilityPreviewRequest
-from contracts.conversation import ConversationResponse
-from contracts.tag import TagAssignmentFilter
-from contracts.errors.exceptions import AgentNotFoundError, AgentRelationConflict, AgentRelationValidationError, ForbiddenError, SkillDuplicateError, AppException, TenantResourceLimitError, tenant_resource_limit_error_payload, ValidationError, WorkbenchError
 from management.utils.managed_read import managed_read, run_management_read
 from contracts.errors.exceptions import ManagementReadBusyError
 from management.services.permission.asset_owner import apply_agent_detail_prompt_visibility
@@ -79,7 +75,7 @@ from management.services.agent.versions import (
     list_published_discovery_page,
     list_agent_monitoring_statuses,
 )
-from management.services.identity.session import (
+from permission.authentication.session import (
     get_current_user_context, get_current_user_info, get_current_user_id, verify_internal_runtime_jwt,
 )
 from permission.models import CurrentUser

@@ -5,8 +5,6 @@ from typing import Optional
 
 from contracts.knowledge import VectorDatabaseType
 from infrastructure.vdb.memory_index import MemoryIndexService as StorageMemoryIndex
-from infrastructure.vdb.memory_index import _memory_chunk_payload as _memory_chunk_payload
-from infrastructure.vdb.memory_index import _safe_score_preview as _safe_score_preview
 from management.services.knowledge_base.service import get_vector_db_core
 
 

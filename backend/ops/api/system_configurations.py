@@ -11,8 +11,8 @@ from contracts.configuration import (
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from contracts.resource_denylist import GlobalDenylistUpdate
-from management.services.configuration.resource_denylist import DenylistConflict, read_denylist, update_denylist
-from management.services.identity.session import authenticate
+from permission.resource_denylist import DenylistConflict, read_denylist, update_denylist
+from permission.authentication.session import authenticate
 from infrastructure.system_configuration.catalog import (
     DEFAULT_CATALOG,
     ConfigurationValidationError,

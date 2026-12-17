@@ -17,7 +17,7 @@ from contracts.conversation import (
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.conversation_record import ConversationRecord
-from management.db.conversation.classification import is_workbench_history
+from infrastructure.rdb.conversation_classification import is_workbench_history
 
 
 def _escape_like(value: str) -> str:

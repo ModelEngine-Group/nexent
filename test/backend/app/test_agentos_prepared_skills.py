@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from infrastructure import agent_snapshot
+from agent_execution.snapshot import compiler as agent_snapshot
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from agentos.protocol import AgentRunReference, PreparedEvaluationRun
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import SnapshotCompilationError
-from infrastructure.agent_model_config import create_model_config_from_record
+from agent_execution.preparation.model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig
@@ -43,10 +43,10 @@ def skill_snapshot(mocker, tmp_path):
 
     row = {"instance_id": 23, "name": "summarize", "description": "Summarize",
            "config": {"value": "tenant-secret-value"}}
-    mocker.patch("infrastructure.agent_snapshot.read_bound_skills", return_value=[row])
+    mocker.patch("agent_execution.snapshot.compiler.read_bound_skills", return_value=[row])
     runtime_read = mocker.patch.object(prepared_skills, "read_bound_skills", return_value=[row])
     model = model_record(model_id=11)
-    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[model])
+    mocker.patch("agent_execution.snapshot.models.get_model_records", return_value=[model])
     stub_resolved_model_catalog(mocker, model)
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=model)
     binding = create_model_config_from_record(model)
@@ -121,7 +121,7 @@ def test_evaluation_skill_snapshot_authorizes_and_pins_local_files(skill_snapsho
 def test_evaluation_skill_snapshot_uses_bound_skill_id_for_regular_agent(skill_snapshot, mocker):
     agent, binding, _, row, _ = skill_snapshot
     bound = {**row, "skill_id": 53}
-    mocker.patch("infrastructure.agent_snapshot.read_bound_skills", return_value=[bound])
+    mocker.patch("agent_execution.snapshot.compiler.read_bound_skills", return_value=[bound])
     for tool in agent.tools:
         if tool.name in {"run_skill_script", "read_skill_md"}:
             tool.params["skill_name_to_id"] = {"summarize": 53}
@@ -178,7 +178,7 @@ def test_published_skill_export_rejects_extra_parameters_with_valid_authorizatio
 def test_published_skill_export_rejects_reordered_authorization(skill_snapshot, mocker, tool_name):
     agent, binding, _, row, _ = skill_snapshot
     other = {"instance_id": 24, "name": "another-skill", "description": "Another", "config": {}}
-    mocker.patch("infrastructure.agent_snapshot.read_bound_skills", return_value=[row, other])
+    mocker.patch("agent_execution.snapshot.compiler.read_bound_skills", return_value=[row, other])
     agent.context_items.append({"id": "skill:another-skill", "type": "skill",
                                 "content": {"name": "another-skill", "description": "Another"}})
     for tool in agent.tools:
@@ -269,9 +269,9 @@ def test_skill_derived_mcp_binding(skill_snapshot, mocker, change, status):
         "authorization_token": "private-mcp-token", "custom_headers": None, "enabled": True,
     }
     agent.tools.append(build_mcp_tool(row))
-    mocker.patch("infrastructure.agent_snapshot.read_bound_mcp_tools", return_value=[])
-    mocker.patch("infrastructure.agent_snapshot.read_skill_derived_mcp_tools", return_value=[row])
-    mocker.patch("infrastructure.agent_snapshot.read_mcp_execution_servers", return_value=[server])
+    mocker.patch("agent_execution.snapshot.compiler.read_bound_mcp_tools", return_value=[])
+    mocker.patch("agent_execution.snapshot.compiler.read_skill_derived_mcp_tools", return_value=[row])
+    mocker.patch("agent_execution.snapshot.compiler.read_mcp_execution_servers", return_value=[server])
     direct = mocker.patch.object(prepared_mcp, "read_bound_mcp_tools", return_value=[])
     derived = mocker.patch.object(prepared_mcp, "read_skill_derived_mcp_tools", return_value=[row])
     mocker.patch.object(prepared_mcp, "read_mcp_execution_servers", return_value=[server])
@@ -434,7 +434,7 @@ def test_runtime_materialization_rebuilds_skill_id_mapping_and_emits_usage(skill
     for tool in agent.tools:
         if tool.name in {"run_skill_script", "read_skill_md"}:
             tool.params["skill_name_to_id"] = {"summarize": 53}
-    mocker.patch("infrastructure.agent_snapshot.read_bound_skills", return_value=[bound])
+    mocker.patch("agent_execution.snapshot.compiler.read_bound_skills", return_value=[bound])
     snapshot = evaluation_snapshot.compile_snapshot(
         agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
     )
@@ -477,7 +477,7 @@ def test_workbench_snapshot_allows_only_knowledge_tools_omitted_by_authorized_sc
         53, row["name"], row["description"], (91,), row["config"],
         files=tuple(capture_skill_files("tenant-a", row["name"]).items()),
     )
-    mocker.patch("infrastructure.agent_snapshot.read_workbench_derived_tools", return_value=[
+    mocker.patch("agent_execution.snapshot.compiler.read_workbench_derived_tools", return_value=[
         {"source": "local", "name": "catalog_search", "class_name": class_name},
     ])
     options = {"workbench_skills": (skill,), "workbench_knowledge_tools": selected}

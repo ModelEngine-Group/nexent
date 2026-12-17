@@ -118,7 +118,7 @@ from nexent.core.concurrency import (
     ManagedTaskSpec,
     run_blocking,
 )
-from management.api.permission.ops_access import router as ops_access_router
+from permission.ops_routes import router as ops_access_router
 
 
 logger = logging.getLogger("base_app")

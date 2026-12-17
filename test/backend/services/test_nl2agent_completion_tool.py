@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from infrastructure.nl2agent_draft_validation import Nl2AgentCompletionError
 import json
 from types import SimpleNamespace
 
@@ -66,7 +67,7 @@ async def test_explicit_check_rejects_missing_or_invalid_run_target(mocker, auth
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("error", "code", "retryable", "failed_fields"), [
-    (service.Nl2AgentCompletionError("draft_fields_incomplete", ["description"]),
+    (Nl2AgentCompletionError("draft_fields_incomplete", ["description"]),
      "draft_fields_incomplete", False, ["description"]),
     (AgentDraftEditError("agent_not_found"), "agent_not_found", False, None),
     (RuntimeError("private detail"), "generation_validation_failed", True, None),

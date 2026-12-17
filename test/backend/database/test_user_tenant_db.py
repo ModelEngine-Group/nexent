@@ -52,8 +52,8 @@ utils_mock.str_utils.convert_list_to_string = MagicMock(
 
 # Add the mocked utils module to sys.modules
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.identity.session'] = utils_mock.auth_utils
-sys.modules['management.utils.serialization'] = utils_mock.str_utils
+sys.modules['permission.authentication.session'] = utils_mock.auth_utils
+sys.modules['infrastructure.rdb.serialization'] = utils_mock.str_utils
 
 # Provide a stub for the `boto3` module so that it can be imported safely even
 # if the testing environment does not have it available.
@@ -120,7 +120,7 @@ from management.db.identity.user_tenant import (
     soft_delete_users_by_tenant_id,
     update_user_tenant_role,
 )
-from management.db.identity.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 
 
 class MockUserTenant:
@@ -175,8 +175,8 @@ def test_get_user_tenant_by_user_id_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.membership.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.membership.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("infrastructure.rdb.membership.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("infrastructure.rdb.membership.as_dict", lambda obj: obj.__dict__)
 
     result = get_user_tenant_by_user_id("test_user_id")
 
@@ -226,7 +226,7 @@ def test_get_user_tenant_by_user_id_not_found(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.membership.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("infrastructure.rdb.membership.get_db_session", lambda: mock_ctx)
 
     result = get_user_tenant_by_user_id("nonexistent_user_id")
 
@@ -242,7 +242,7 @@ def test_get_user_tenant_by_user_id_database_error(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.membership.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("infrastructure.rdb.membership.get_db_session", lambda: mock_ctx)
 
     # Should raise SQLAlchemyError
     with pytest.raises(SQLAlchemyError):
@@ -360,10 +360,10 @@ def test_user_tenant_lifecycle(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.membership.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("infrastructure.rdb.membership.get_db_session", lambda: mock_ctx)
     monkeypatch.setattr("management.db.identity.user_tenant.get_db_session", lambda: mock_ctx)
     monkeypatch.setattr("management.db.identity.user_tenant.UserTenant", mock_user_tenant_class)
-    monkeypatch.setattr("management.db.identity.membership.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("infrastructure.rdb.membership.as_dict", lambda obj: obj.__dict__)
 
     # 1. Insert user tenant relationship - should not raise exception
     insert_user_tenant("test_user_id", "test_tenant_id")
@@ -391,7 +391,7 @@ def test_get_user_tenant_by_user_id_with_deleted_record(monkeypatch, mock_sessio
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.membership.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("infrastructure.rdb.membership.get_db_session", lambda: mock_ctx)
 
     result = get_user_tenant_by_user_id("deleted_user_id")
 

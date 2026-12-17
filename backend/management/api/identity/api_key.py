@@ -10,15 +10,13 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
-from contracts.errors.exceptions import ForbiddenError, NotFoundException, UnauthorizedError, ValidationError
-from contracts.identity import ApiKeyTargetRequest
 from management.services.permission.api_keys import (
     list_tenant_api_keys,
     refresh_user_api_key,
     revoke_user_api_keys,
 )
 from web.server.security_audit import record_security_event
-from management.services.identity.session import get_current_user_context
+from permission.authentication.session import get_current_user_context
 
 logger = logging.getLogger("api_key_app")
 router = APIRouter(prefix="/api-keys", tags=["api-keys"])

@@ -270,7 +270,7 @@ def mock_install_agent_lookup():
         "management.db.agent.repository.query_all_agent_info_by_tenant_id",
         return_value=[],
     ), patch(
-        "management.db.identity.membership.get_user_tenant_by_user_id",
+        "infrastructure.rdb.membership.get_user_tenant_by_user_id",
         return_value={"user_email": "user@example.com"},
     ):
         yield

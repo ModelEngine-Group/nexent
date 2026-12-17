@@ -5,7 +5,7 @@
 import logging
 from typing import Any, Dict, List, Optional
 
-from infrastructure.agent_preparation_tools import merge_runtime_tool_records
+from agent_execution.preparation.tools import merge_runtime_tool_records
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import query_tools_by_ids, search_tools_for_sub_agent
 

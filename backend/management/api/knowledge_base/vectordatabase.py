@@ -74,7 +74,7 @@ from management.services.knowledge_base.summary.settings import (
     configure_summary_schedule,
 )
 from web.server.security_audit import record_security_event
-from management.services.identity.session import (
+from permission.authentication.session import (
     get_current_user_context,
     get_current_user_id,
 )

@@ -51,8 +51,8 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
-from management.services.identity.session import get_user_language
-from management.services.identity.northbound import get_northbound_context as _get_northbound_context
+from permission.authentication.session import get_user_language
+from permission.authentication.northbound import get_northbound_context as _get_northbound_context
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 from contracts.errors.exceptions import ManagementReadBusyError
 from pydantic import ValidationError as PydanticValidationError
@@ -666,7 +666,7 @@ async def download_knowledge_base_file(
             status_code=exc.http_status,
             detail="Failed to fetch the original file from AIDP",
         ) from exc
-    except Exception:
+    except Exception as exc:
         logger.exception(
             "Northbound AIDP file download failed: kds_id=%s file_uuid=%s "
             "user_id=%s",

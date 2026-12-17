@@ -44,7 +44,7 @@ from management.services.knowledge_base.quota.write import (
     QuotaWriteDenied,
     write_quota,
 )
-from management.services.identity.session import (
+from permission.authentication.session import (
     authenticate,
     get_current_user_id,
 )

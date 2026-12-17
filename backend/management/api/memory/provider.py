@@ -21,7 +21,6 @@ All endpoints scope results by ``tenant_id`` derived from the auth token.
 from __future__ import annotations
 
 from contracts.memory import ProviderConfigCreate, ProviderConfigUpdate, TestIngestRequest, TestSearchRequest
-from contracts.memory import ProviderConfigCreate, ProviderConfigUpdate, TestIngestRequest, TestSearchRequest
 
 import logging
 from http import HTTPStatus
@@ -48,7 +47,7 @@ from nexent.memory.providers.retry import (
 from management.services.memory.providers.service import MemoryExternalProviderService
 from management.services.memory.providers.configuration import MemoryProviderConfigService
 from infrastructure.memory.plugins import PluginLoader
-from management.services.identity.session import get_current_user_id
+from permission.authentication.session import get_current_user_id
 
 
 logger = logging.getLogger("memory_provider_app")

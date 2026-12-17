@@ -5,10 +5,9 @@ from typing import Callable
 
 from fastapi import Depends, HTTPException
 
-from management.services.identity.session import authenticate
+from permission.authentication.session import authenticate
 from permission.models import CurrentUser
 from permission.rbac import has_permission
-from management.services.identity.session import authenticate
 
 
 def require(permission: str, *, alternative: str | None = None) -> Callable[[CurrentUser], CurrentUser]:

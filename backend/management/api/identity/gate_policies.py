@@ -14,9 +14,9 @@ from typing import Any, Callable, Dict
 from fastapi import Depends, Request
 
 from contracts.authentication import AuthenticatedIdentity
-from management.services.identity.dependency import unified_identity
+from management.api.identity.dependency import unified_identity
 from web.server.northbound import northbound_envelope
-from management.utils.request_context import get_request_id
+from web.server.request_context import get_request_id
 
 logger = logging.getLogger(__name__)
 

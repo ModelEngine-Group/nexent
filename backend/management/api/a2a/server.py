@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from management.services.a2a.service import a2a_server_service, EndpointNotFoundError
-from management.services.identity.session import get_current_user_info
+from permission.authentication.session import get_current_user_info
 
 logger = logging.getLogger("a2a_server_app")
 

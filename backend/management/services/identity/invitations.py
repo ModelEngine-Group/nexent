@@ -45,7 +45,7 @@ from management.db.identity.invitation import (
     remove_invitation,
 )
 from management.db.identity.roles import lock_tenants, locked_members
-from management.db.identity.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.db.models import TenantInvitationCode, TenantInvitationRecord
 from management.services.permission.asset_owner import require_asset_owner_enabled
 from management.services.identity.groups import get_tenant_default_group_id
@@ -53,7 +53,7 @@ from management.services.identity.registration import (
     invitation_usage,
     locked_invitation,
 )
-from management.utils.serialization import convert_string_to_list
+from infrastructure.rdb.serialization import convert_string_to_list
 
 logger = logging.getLogger(__name__)
 

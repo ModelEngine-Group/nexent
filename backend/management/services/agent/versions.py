@@ -13,6 +13,7 @@ from contracts.constants.constants import (
 )
 from contracts.errors.exceptions import ValidationError
 from contracts.roles import has_any_role, roles_from_record
+from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from infrastructure.rdb.client import get_db_session
 from management.db.a2a import repository as a2a_repository
 from management.db.agent.repository import (
@@ -51,9 +52,9 @@ from management.db.agent.version import (
     update_version,
     update_version_status,
 )
-from management.db.conversation.agent_history import list_recent_conversation_agent_ids
+from infrastructure.rdb.conversation_agent_history import list_recent_conversation_agent_ids
 from management.db.identity.group import query_group_ids_by_user
-from management.db.identity.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from infrastructure.rdb.model_records import get_model_by_model_id, get_valid_model_ids
 from management.db.skill import repository as skill_db_module
 from management.services.a2a.validation import validate_a2a_agent_name
@@ -63,14 +64,14 @@ from management.services.agent.read import (
     load_agent_list_context,
 )
 from management.services.model.resolver import is_model_configured
-from infrastructure.agent_debug_access import (
+from agent_execution.preparation.debug_access import (
     resolve_agent_list_permission,
 )
 from management.services.identity.display import enrich_cas_usernames
 from management.services.tag.projection import (
     project_authorized_resource_tags,
 )
-from management.utils.serialization import convert_string_to_list
+from infrastructure.rdb.serialization import convert_string_to_list
 from nexent.core.agent_names import validate_agent_name
 
 logger = logging.getLogger("agent_version_service")

@@ -15,8 +15,8 @@ from fastapi import APIRouter, Depends, Path as PathParam, Query, Request
 
 from contracts.authentication import AuthenticatedIdentity
 from contracts.northbound_exposure import nb_exposed
-from management.services.identity.dependency import unified_identity
-from management.services.identity.gate_policies import (
+from management.api.identity.dependency import unified_identity
+from management.api.identity.gate_policies import (
     audit_hook,
     audit_outcome,
     northbound_envelope_factory,

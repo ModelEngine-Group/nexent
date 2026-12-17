@@ -4,7 +4,7 @@
 from fastapi import HTTPException, Request
 
 from contracts.errors.exceptions import TokenExpiredError, UnauthorizedError
-from management.services.identity.session import get_current_user_context
+from permission.authentication.session import get_current_user_context
 from permission.models import CurrentUser
 from permission.rbac import has_permission
 from permission.tenant_scope import resolve_tenant_scope

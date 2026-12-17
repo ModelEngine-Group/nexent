@@ -23,7 +23,7 @@ from contracts.roles import (
 )
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.account import set_account_profile
-from management.db.identity.membership import (
+from infrastructure.rdb.membership import (
     check_admin_removal,
     get_user_tenant_by_user_id,
     lock_tenants,

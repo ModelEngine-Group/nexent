@@ -16,12 +16,12 @@ SPLIT_MODULES = (
         "infrastructure.file_processing.conversion",
     ),
     (
-        "management.services.identity.session", "management.services.identity.northbound",
+        "permission.authentication.session", "permission.authentication.northbound",
         "management.services.identity.provider",
-        "permission.identity.internal_tokens", "management.services.identity.signatures",
+        "permission.identity.internal_tokens", "permission.authentication.signatures",
         "permission.identity.token_codec", "permission.identity.service_tokens",
     ),
-    ("web.server.security_audit", "management.utils.request_context"),
+    ("web.server.security_audit", "web.server.request_context"),
     ("management.services.notification.service", "management.services.repository.review_notifications"),
     tuple("management.services.evaluation." + name for name in (
         "runs", "execution", "scoring", "case_generation", "analysis", "queries", "common")) + ("infrastructure.evaluation_scoring",),

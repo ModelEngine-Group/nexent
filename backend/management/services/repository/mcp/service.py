@@ -25,7 +25,7 @@ from contracts.errors.exceptions import (
 from contracts.roles import has_any_role, roles_from_record
 from management.db.repository.transactions import repository_transaction
 from management.db.identity.group import query_group_ids_by_user
-from management.db.identity.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.db.mcp import remote as remote_mcp_db
 from management.db.mcp.market import (
     check_mcp_market_name_exists,
@@ -51,7 +51,7 @@ from management.services.notification.service import (
     deactivate_notifications,
 )
 from management.services.identity.display import enrich_cas_usernames
-from management.utils.serialization import (
+from infrastructure.rdb.serialization import (
     convert_list_to_string,
     convert_string_to_list,
 )

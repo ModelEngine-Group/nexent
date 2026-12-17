@@ -27,7 +27,7 @@ def test_existing_su_blocks_before_missing_or_password_branch(mocker, check_only
 
     mocker.patch("infrastructure.rdb.client.get_db_session", transaction)
     mocker.patch("management.db.identity.account.lock_account_keys")
-    mocker.patch("management.db.identity.account.get_account_by_email", return_value=None)
+    mocker.patch("infrastructure.rdb.account_lookup.get_account_by_email", return_value=None)
     create = mocker.patch("management.db.identity.account.create_account")
     with pytest.raises(AccountConflictError, match=r"migrate\.sh --apply"):
         bootstrap_super_admin("suadmin@nexent.com", "", check_only=check_only)
@@ -44,7 +44,7 @@ def test_empty_installation_check_still_reports_absent(mocker):
 
     mocker.patch("infrastructure.rdb.client.get_db_session", transaction)
     mocker.patch("management.db.identity.account.lock_account_keys")
-    mocker.patch("management.db.identity.account.get_account_by_email", return_value=None)
+    mocker.patch("infrastructure.rdb.account_lookup.get_account_by_email", return_value=None)
     assert bootstrap_super_admin("suadmin@nexent.com", "", check_only=True) == {"exists": False}
 
 
@@ -58,7 +58,7 @@ def test_inactive_historical_association_does_not_block_su_check(mocker):
 
     mocker.patch("infrastructure.rdb.client.get_db_session", transaction)
     mocker.patch("management.db.identity.account.lock_account_keys")
-    mocker.patch("management.db.identity.account.get_account_by_email", return_value=None)
+    mocker.patch("infrastructure.rdb.account_lookup.get_account_by_email", return_value=None)
     create = mocker.patch("management.db.identity.account.create_account")
     assert bootstrap_super_admin("suadmin@nexent.com", "", check_only=True) == {"exists": False}
     create.assert_not_called()

@@ -10,7 +10,7 @@ from agentos.protocol import ChatOptions
 from contracts.constants.constants import LANGUAGE
 from management.services.model.runtime_api import invoke_chat_prompt
 from management.db.agent.repository import query_all_agent_info_by_tenant_id
-from infrastructure.agent_prompt_catalog import (
+from agent_execution.preparation.prompt_catalog import (
     load_default_generation_prompt,
 )
 from nexent.core.agents.prompt.meta import (

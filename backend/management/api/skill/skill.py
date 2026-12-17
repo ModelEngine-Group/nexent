@@ -23,12 +23,10 @@ from management.services.conversation.creation_history import (
     persist_creation_stream,
 )
 from contracts.skill import InstallSkillsRequest, SkillCreateRequest, SkillInstanceInfoRequest, SkillUpdateRequest
-from management.services.identity.session import get_current_user_id
-from management.services.agent.authorization import require_agent_draft_edit
-from management.services.permission.asset_owner import can_view_skill
+from permission.authentication.session import get_current_user_id
 from management.services.skill.service import SkillService, UnsupportedSkillFilePreview
 from management.services.skill.transfer import get_official_skills_with_status, install_skills_from_zip_for_tenant, update_skill_list
-from management.services.identity.session import get_current_user_id, get_current_user_info
+from permission.authentication.session import get_current_user_id, get_current_user_info
 from management.utils.managed_read import managed_read
 from permission.resource_access import resource_read_tenant
 
@@ -104,7 +102,7 @@ def list_skills(
             **list_options,
         )
         if view == "mount" and skills:
-            from management.services.configuration.resource_denylist import load_tool_denylist
+            from permission.resource_denylist import load_tool_denylist
 
             policy = load_tool_denylist(effective_tenant_id)
             for skill in skills:

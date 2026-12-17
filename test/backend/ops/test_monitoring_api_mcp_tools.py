@@ -13,7 +13,7 @@ import jwt
 import pytest
 from fastapi.testclient import TestClient
 
-from management.services.identity.session import authenticate
+from permission.authentication.session import authenticate
 from ops.api import application, monitoring
 from permission.models import CurrentUser
 from test.backend.ops.test_monitoring_api import monitoring_client

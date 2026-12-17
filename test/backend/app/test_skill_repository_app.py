@@ -19,7 +19,7 @@ backend_dir = os.path.abspath(os.path.join(current_dir, "../../../backend"))
 sys.path.insert(0, backend_dir)
 
 sys.modules.setdefault("management.services.skill.repository", MagicMock())
-sys.modules.setdefault("management.services.identity.session", MagicMock())
+sys.modules.setdefault("permission.authentication.session", MagicMock())
 
 consts_model = types.ModuleType("contracts.agent")
 

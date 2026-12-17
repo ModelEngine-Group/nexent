@@ -13,7 +13,7 @@ from contracts.agent import SystemAgentRef, WorkbenchReleaseManifest
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, LANGUAGE
 from contracts.constants.environment import APP_VERSION, ENABLE_AIDP_KNOWLEDGE
 from contracts.errors.exceptions import WorkbenchAgentError
-from infrastructure.agent_prompt_catalog import localized_system_prompt as localized_system_prompt
+from agent_execution.preparation.prompt_catalog import localized_system_prompt as localized_system_prompt
 from management.db.agent.repository import search_system_agent
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import query_all_tools

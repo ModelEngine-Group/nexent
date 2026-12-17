@@ -52,7 +52,7 @@ const_mock.HIDE_HOME_PAGE = False
 const_mock.NEXENT_AGENT_CORE = 'jiuwen'
 
 sys.modules['services.tenant_config_service'] = services_mock
-sys.modules['management.services.identity.session'] = auth_mock
+sys.modules['permission.authentication.session'] = auth_mock
 sys.modules['contracts.constants.environment'] = const_mock
 install_business_constant_stubs(const_mock)
 

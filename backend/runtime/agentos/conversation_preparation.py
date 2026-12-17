@@ -60,17 +60,17 @@ from infrastructure.agent_context_inputs import (
     prepend_current_time,
     strip_current_time_prefix,
 )
-from infrastructure.agent_knowledge_scope import (
+from agent_execution.preparation.knowledge_scope import (
     resolve_root_version,
     resolve_runtime_workbench_knowledge,
 )
-from infrastructure.agent_model_config import validate_selected_record
+from agent_execution.preparation.model_config import validate_selected_record
 from infrastructure.agent_output.agentos_events import knowledge_scope_event_content
-from infrastructure.agent_snapshot_input import (
+from agent_execution.snapshot.input import (
     build_evaluation_input,
     export_conversation_history,
 )
-from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
+from agent_execution.preparation.tool_config import AUTOMATION_PROPOSAL_TOOL
 from infrastructure.automation_chat_confirmation import route_chat_confirmation
 from infrastructure.mcp_snapshot_headers import prepare_bound_mcp_header_metadata
 from infrastructure.monitoring.runtime_catalog import prepare_runtime_monitoring_catalog

@@ -9,7 +9,7 @@ from sqlalchemy import Column, MetaData, Table, create_engine, text
 from sqlalchemy.orm import Session
 
 from management.db.models import AgentInfo, KnowledgeRecord, McpRecord, ModelRecord
-from management.services.permission import ops_access as access
+from permission import inventory as access
 from permission.models import CurrentUser
 
 

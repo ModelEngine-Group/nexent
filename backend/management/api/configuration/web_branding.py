@@ -12,7 +12,7 @@ from nexent.core.concurrency import run_blocking
 
 from contracts.errors.exceptions import UnauthorizedError
 from management.services.configuration.web_branding import BrandingStore, configured_store
-from management.services.identity.session import get_current_user_context
+from permission.authentication.session import get_current_user_context
 
 
 router = APIRouter(tags=["Project branding"])

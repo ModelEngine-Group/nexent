@@ -18,7 +18,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.conversation_state import conversation_belongs_to
 from management.services.conversation.creation_history import persist_creation_stream, prepare_creation_history
 from management.services.conversation.creator.execution import start_creation_turn
-from management.services.identity.session import get_current_user_info
+from permission.authentication.session import get_current_user_info
 from management.services.skill.creation import create_nl2skill_stream, prepare_nl2skill_snapshot
 from nexent.core.concurrency import run_blocking
 from permission.depends import require

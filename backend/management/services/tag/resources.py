@@ -54,7 +54,7 @@ from management.services.knowledge_base.service import (
     ElasticSearchService as service,
 )
 from management.services.mcp.service import get_remote_mcp_server_list
-from infrastructure.agent_debug_access import resolve_agent_list_permission
+from agent_execution.preparation.debug_access import resolve_agent_list_permission
 from management.services.tag.identity import (
     KNOWLEDGE_CONTENT_LIBRARY_CODE,
     LOCAL_DOCUMENT_PROVIDER,

@@ -14,7 +14,7 @@ case:
   objective: 验证模型上下文预算使用总窗口并传递容量错误。
   preconditions:
   - 设置 NEXENT_TEST_HOME，使用本地测试配置。
-  - 通过 infrastructure.agent_run_budget 调用预算入口，模拟 infrastructure.agent_run_budget 中的租户策略读取。
+  - 通过 agent_execution.preparation.run_budget 调用预算入口，模拟 agent_execution.preparation.run_budget 中的租户策略读取。
   test_data:
     legacy_asset_declaration: '- 无外部本地文件资产；容量快照与预算快照字段由测试内构造/mock 注入。
 

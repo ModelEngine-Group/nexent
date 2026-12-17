@@ -15,8 +15,6 @@ from pydantic import BaseModel, Field
 
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.errors.codes import ErrorCode
-from contracts.constants.constants import CASE_ANSWER_MAX_LEN, CASE_QUERY_MAX_LEN, MAX_EVALUATION_SETS, SET_NAME_MAX_LEN, SET_NAME_MIN_LEN
-from contracts.errors.exceptions import AppException, UnauthorizedError
 from management.services.evaluation.sets import (
     _generate_cases_async,
     _update_generation_status,
@@ -35,7 +33,7 @@ from management.services.evaluation.sets import (
     update_evaluation_set_case_impl,
 )
 from management.thread_management import config_thread_manager
-from management.services.identity.session import get_current_user_id
+from permission.authentication.session import get_current_user_id
 from management.services.evaluation.spreadsheet import (
     build_evaluation_set_excel_template_bytes,
     parse_evaluation_cases_from_excel,

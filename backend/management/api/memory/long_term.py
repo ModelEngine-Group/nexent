@@ -8,25 +8,21 @@ from fastapi import APIRouter, Header, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from contracts.memory import ActivateVersionRequest, CreateVersionRequest
-from contracts.roles import has_any_role, roles_from_record
-from management.services.identity.session import get_current_user_id
-from management.db.identity.membership import get_user_tenant_by_user_id
+from permission.authentication.session import get_current_user_id
+from management.services.memory.access import can_manage_tenant_memory
 from management.services.memory.long_term import (
     LongTermMemoryConflict,
     LongTermMemoryError,
     get_memory_long_term_service,
 )
-from management.services.identity.session import get_current_user_id
 
 router = APIRouter(prefix="/memory/long-term", tags=["long-term-memory"])
 Scope = Literal["tenant", "user"]
 
 
 def _authorize_mutation(scope: Scope, user_id: str) -> None:
-    if scope == "tenant":
-        row = get_user_tenant_by_user_id(user_id) or {}
-        if not has_any_role(roles_from_record(row), {"ADMIN"}):
-            raise HTTPException(HTTPStatus.FORBIDDEN, "Tenant memory mutation requires the ADMIN role")
+    if scope == "tenant" and not can_manage_tenant_memory(user_id):
+        raise HTTPException(HTTPStatus.FORBIDDEN, "Tenant memory mutation requires the ADMIN role")
 
 
 @router.get("/{scope}")

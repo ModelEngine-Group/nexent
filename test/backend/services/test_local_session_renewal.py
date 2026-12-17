@@ -12,8 +12,10 @@ import pytest
 
 from contracts.errors.exceptions import TokenExpiredError, UnauthorizedError
 from permission.identity.protocol import IdentityError
+from infrastructure.rdb import session_access
 from management.db.identity import local_session as session_db
-from management.services.identity import authentication, gateway_lookup, local_session, session
+from management.services.identity import authentication, gateway_lookup, local_session
+from permission.authentication import session
 
 
 USER_ID = "native-user"
@@ -286,13 +288,13 @@ def test_management_session_validation_uses_correct_session_store(monkeypatch, s
     [(SID, True), (SID, False), ("cas-session", True), ("cas-session", False), (None, True)],
 )
 def test_management_gateway_lookup_selects_the_session_store(mocker, sid, active):
-    mocker.patch("management.db.identity.account.get_account", return_value={
+    mocker.patch("infrastructure.rdb.account_lookup.get_account", return_value={
         "delete_flag": "N", "token_version": VERSION, "user_roles": ["USER"],
     })
-    membership = mocker.patch("management.db.identity.membership.get_user_tenant_by_user_id",
+    membership = mocker.patch("infrastructure.rdb.membership.get_user_tenant_by_user_id",
                               return_value={"tenant_id": TENANT_ID})
-    local = mocker.patch("management.db.identity.local_session.is_local_session_active", return_value=active)
-    cas = mocker.patch("management.db.identity.cas_session.is_cas_session_active", return_value=active)
+    local = mocker.patch("infrastructure.rdb.session_access.is_local_session_active", return_value=active)
+    cas = mocker.patch("infrastructure.rdb.session_access.is_cas_session_active", return_value=active)
     query = {"kind": "session", "user_id": USER_ID, "token_version": VERSION, "session_id": sid}
 
     if active:
@@ -319,9 +321,11 @@ def test_session_repository_reads_active_owner_and_revokes_only_that_session(mon
     db.execute.return_value.scalar.return_value = database_value
     now = Mock(return_value=datetime.fromtimestamp(clock, UTC))
     monkeypatch.setattr(session_db, "datetime", Mock(now=now))
+    monkeypatch.setattr(session_access, "datetime", Mock(now=now))
+    monkeypatch.setattr(session_access, "get_db_session", lambda: nullcontext(db))
     monkeypatch.setattr(session_db, "get_db_session", lambda: nullcontext(db))
 
-    assert session_db.is_local_session_active(SID, USER_ID) is bool(database_value)
+    assert session_access.is_local_session_active(SID, USER_ID) is bool(database_value)
     session_db.revoke_local_session(SID, USER_ID)
 
     select_call, revoke_call = db.execute.call_args_list

@@ -60,11 +60,12 @@ from management.services.agent.nl2agent.prompt_service import build_verified_bou
 
 @pytest.fixture(autouse=True)
 def _empty_tool_denylist(mocker):
-    from management.services.configuration import resource_denylist
+    from infrastructure.resource_denylist import ToolDenylist
+    from permission import resource_denylist
 
     mocker.patch.object(
         resource_denylist, "load_tool_denylist",
-        return_value=resource_denylist.ToolDenylist(frozenset(), frozenset()),
+        return_value=ToolDenylist(frozenset(), frozenset()),
     )
 
 

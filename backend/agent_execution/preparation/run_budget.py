@@ -7,7 +7,7 @@ import threading
 from typing import Any, Optional
 
 from infrastructure import model_capacity_catalog
-from infrastructure.agent_context_policy import read_tenant_capacity_reserve_policy
+from agent_execution.preparation.context_policy import read_tenant_capacity_reserve_policy
 from nexent.core.agents.context import ContextManagerConfig, PolicyLayers
 from nexent.core.models.capacity_budget import (
     ContextBudgetCalculator,

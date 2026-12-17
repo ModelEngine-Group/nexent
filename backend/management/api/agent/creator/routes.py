@@ -27,7 +27,7 @@ from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateErro
 from contracts.nl2agent_resources import ResourceInstallationRequest, ResourceInstallationAttemptRequest, ResourceLinkRequest
 from contracts.nl2agent_resources import KnowledgeRecommendationsRequest
 from management.services.conversation.creation_history import persist_creation_stream, prepare_creation_history
-from management.services.identity.session import get_current_user_info
+from permission.authentication.session import get_current_user_info
 from nexent.core.concurrency import run_blocking
 from permission.depends import require
 from permission.models import CurrentUser

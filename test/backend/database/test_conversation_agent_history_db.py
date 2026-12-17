@@ -16,7 +16,7 @@ from contracts.conversation import (
     encode_agent_conversation_cursor,
     encode_agent_group_cursor,
 )
-from management.db.conversation import agent_history as db
+from infrastructure.rdb import conversation_agent_history as db
 
 
 WORKBENCH_FILTER = (

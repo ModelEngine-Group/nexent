@@ -473,7 +473,7 @@ def _tenant_app(tenant_id):
 
 
 def _legacy_mcp_identity(authorization):
-    from management.services.identity.session import get_current_user_id
+    from permission.authentication.session import get_current_user_id
 
     return get_current_user_id(authorization)
 

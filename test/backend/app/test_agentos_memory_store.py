@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from infrastructure import agent_snapshot
+from agent_execution.snapshot import compiler as agent_snapshot
 
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, Mock

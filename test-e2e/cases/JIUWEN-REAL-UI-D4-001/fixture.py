@@ -13,7 +13,7 @@ import httpx
 from infrastructure.object_storage.client import minio_client
 from infrastructure.rdb.client import get_db_session
 from management.db.models import AgentInfo, AgentRelation, ConversationMessage, ConversationRecord
-from management.services.identity.session import generate_session_jwt
+from permission.authentication.session import generate_session_jwt
 
 
 def digest(value):

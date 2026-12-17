@@ -5,7 +5,7 @@ import json
 
 from contracts.constants.constants import LANGUAGE
 from contracts.constants.environment import NEXENT_AGENT_CORE
-from infrastructure.agent_core_policy import apply_agent_core_policy
+from agent_execution.preparation.core_policy import apply_agent_core_policy
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.context import ContextItemInput, ContextItemType
 from nexent.core.agents.cores.nl2agent_prompt import NL2AGENT_PROMPT_ID

@@ -21,7 +21,7 @@ from contracts.nl2agent_resources import (
     ResourcePurpose,
     VerificationCheck,
 )
-from management.services.identity.session import get_current_user_id
+from permission.authentication.session import get_current_user_id
 from management.services.agent.authorization import require_agent_draft_edit
 from management.services.agent.nl2agent import resource_flow as flow
 from infrastructure.nl2agent_resource_recommendation import Nl2AgentResourceError

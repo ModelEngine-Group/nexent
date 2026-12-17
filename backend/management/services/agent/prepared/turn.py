@@ -28,7 +28,7 @@ from contracts.errors.exceptions import (
     WorkbenchError,
 )
 from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
-from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
+from agent_execution.preparation.tool_config import AUTOMATION_PROPOSAL_TOOL
 from infrastructure.rdb.agent_admission import AdmissionScopeError, conversation_claim_scope, set_conversation_admission
 from infrastructure.rdb.conversation_turn_metrics import finalize_turn_metrics, read_turn_metrics
 from management.db.conversation import prepared_turn as store

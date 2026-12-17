@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from agentos.protocol import AgentOperation, AgentRunLookup, AgentRunReference, ManagementOperation, ToolBinding
-from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
+from agent_execution.preparation.tool_config import AUTOMATION_PROPOSAL_TOOL
 from infrastructure.agentos_identity import AgentOSIdentityError, ServicePrincipal, sign_call, verify_call
 from management.services.automation import agentos_callback
 from runtime.agentos import prepared_automation

@@ -23,7 +23,7 @@ from contracts.constants.environment import JWT_SECRET
 from contracts.errors.exceptions import UnauthorizedError
 from permission.identity.context import trusted_identity
 from infrastructure.rdb.account_access import filter_tenant_group_ids
-from management.services.identity.session import authenticate
+from permission.authentication.session import authenticate
 from ops.monitoring.agent_tokens import read_agent_tokens
 from ops.monitoring.mcp_tool import summarize as summarize_mcp_tool
 from ops.monitoring.model import summarize

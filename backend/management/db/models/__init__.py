@@ -48,10 +48,9 @@ from management.db.identity.models import (
     PartnerMappingId,
     TenantInvitationCode,
     TenantInvitationRecord,
-    UserTokenInfo,
     UserOAuthAccount,
-    UserCasSession,
 )
+from infrastructure.rdb.credential_records import UserTokenInfo, UserCasSession
 from infrastructure.rdb.token_usage import UserTokenUsageLog
 from infrastructure.rdb.skill_execution_records import SkillRepository, SkillInfo, SkillToolRelation, SkillInstance
 from management.db.a2a.models import A2ANacosConfig, A2AArtifact

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import httpx
 
-from management.services.identity.session import generate_session_jwt
+from permission.authentication.session import generate_session_jwt
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance
 from management.services.agent.nl2agent.drafts import _load_installed_resource_catalog
 from infrastructure.rdb.client import get_db_session

@@ -2,6 +2,7 @@
 
 """Canonical prompt naming and compatibility at Agent boundaries."""
 
+from infrastructure.nl2agent_draft_fields import AgentDraftFields
 import json
 from types import SimpleNamespace
 
@@ -24,11 +25,11 @@ def test_request_and_tool_accept_only_canonical_prompt():
     key = "prompt"
     text = "  Responsibilities\nConstraints\nTool rules\nExample\n"
     request = AgentInfoRequest.model_validate({key: text})
-    patch = tools.AgentDraftFields.model_validate({key: text})
+    patch = AgentDraftFields.model_validate({key: text})
     assert request.model_dump(exclude_unset=True) == {"prompt": text}
     assert patch.model_dump(exclude_unset=True) == {"prompt": text}
     assert patch.model_fields_set == {"prompt"}
-    for model in (AgentInfoRequest, tools.AgentDraftFields, ExportAndImportAgentInfo):
+    for model in (AgentInfoRequest, AgentDraftFields, ExportAndImportAgentInfo):
         properties = model.model_json_schema()["properties"]
         assert "prompt" in properties
         assert "duty_prompt" not in properties
@@ -41,13 +42,13 @@ def test_request_and_tool_accept_only_canonical_prompt():
 ])
 def test_tool_rejects_invalid_or_ambiguous_patch(fields):
     with pytest.raises(ValidationError):
-        tools.AgentDraftFields.model_validate(fields)
+        AgentDraftFields.model_validate(fields)
 
 
 @pytest.mark.parametrize("key", ["duty_prompt", "constraint_prompt", "constraints_prompt", "few_shots_prompt", "few_shot_prompts"])
 def test_tool_schema_rejects_unknown_fields(key):
     with pytest.raises(ValidationError):
-        tools.AgentDraftFields.model_validate({"prompt": "New", key: "Old"})
+        AgentDraftFields.model_validate({"prompt": "New", key: "Old"})
 
 
 @pytest.mark.parametrize("key", ["prompt", "duty_prompt"])

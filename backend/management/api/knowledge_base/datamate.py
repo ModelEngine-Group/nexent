@@ -15,8 +15,7 @@ from management.services.knowledge_base.providers.datamate import (
     fetch_datamate_knowledge_base_file_list,
     check_datamate_connection,
 )
-from management.services.identity.session import get_current_user_id
-from contracts.errors.exceptions import DataMateConnectionError, TokenExpiredError
+from permission.authentication.session import get_current_user_id
 
 router = APIRouter(prefix="/datamate")
 logger = logging.getLogger("datamate_app")

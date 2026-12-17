@@ -9,7 +9,7 @@ from management.services.knowledge_base.collection.metadata_authorization import
     metadata_identity,
     metadata_permission,
 )
-from management.utils.serialization import convert_string_to_list
+from infrastructure.rdb.serialization import convert_string_to_list
 from nexent.storage.errors import (
     Conflict,
     DeadlineExceeded,

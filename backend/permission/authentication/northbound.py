@@ -23,18 +23,18 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
 )
 from contracts.roles import roles_from_record
-from management.services.identity.credentials import (
+from permission.authentication.credentials import (
     extract_bearer_token,
     require_active_account,
 )
-from management.services.identity.signatures import (
+from permission.authentication.signatures import (
     calculate_hmac_signature,
     validate_timestamp,
 )
-from management.db.identity.token import get_token_by_access_key
+from infrastructure.rdb.session_access import get_token_by_access_key
 from infrastructure.rdb.token_usage import log_token_usage
-from management.db.identity.membership import get_user_tenant_by_user_id
-from management.utils.request_context import get_user_language
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
+from web.server.language import get_user_language
 
 logger = logging.getLogger(__name__)
 
@@ -152,36 +152,8 @@ def get_user_and_tenant_by_access_key(access_key: str) -> Dict[str, str]:
     return {"user_id": user_id, "tenant_id": membership["tenant_id"], "token_id": record.get("token_id")}
 
 
-# The accounting orchestration lives in the shared Web layer
-# (web/server/northbound.py) because the ops /nb mirror accounts into
-# the same ledger; re-exported here so existing management call sites keep
-# working.
-from web.server.northbound import record_api_key_usage
-
-
-def submit_api_key_usage(principal: AuthenticatedIdentity, request=None) -> None:
-    """Queue best-effort accounting on a managed lane, never on the event loop.
-
-    The ledger write is synchronous database I/O; running it inside the async
-    identity dependency would stall every API-key request on a slow database.
-    Admission failure (lane full, manager not running) drops the accounting
-    with a warning: usage statistics must never block an authenticated call.
-    """
-    from management.thread_management import config_thread_manager
-    from nexent.core.concurrency import ManagedTaskSpec
-
-    try:
-        config_thread_manager.submit(
-            "control-io",
-            ManagedTaskSpec(task_name="record-api-key-usage", owner="config"),
-            record_api_key_usage, principal, request,
-        )
-    except Exception as exc:
-        logging.warning("API key usage accounting dropped: %s", exc)
-
-
 def authenticate_api_key(authorization: Optional[str], request=None) -> AuthenticatedIdentity:
-    from management.services.identity.session import _gateway_identity
+    from permission.authentication.session import _gateway_identity
 
     identity = _gateway_identity("api_key")
     if identity is not None:

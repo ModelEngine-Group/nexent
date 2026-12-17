@@ -30,7 +30,7 @@ from runtime.knowledge_base.chunk_creation import ChunkCreationExecutor
 from runtime.knowledge_base.ingestion import embedding_vectors
 from runtime.knowledge_base.worker import cancellable_context
 
-from infrastructure.agent_model_config import normalize_model_revision
+from agent_execution.preparation.model_config import normalize_model_revision
 from infrastructure.file_processing.image_sources import read_pinned_object_image
 from infrastructure.object_storage.read_access import validate_s3_url_access
 from infrastructure.rdb.document_embedding_batch import read_document_embedding_batch

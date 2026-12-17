@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from contracts.nl2agent_configuration import PATCH_MODELS
 from contracts.tag import AuthenticatedCaller
 from infrastructure.nl2agent_configuration_fields import _guardrail_changes
-from management.utils.serialization import convert_list_to_string
+from infrastructure.rdb.serialization import convert_list_to_string
 from management.services.agent.nl2agent import configuration as service
 
 

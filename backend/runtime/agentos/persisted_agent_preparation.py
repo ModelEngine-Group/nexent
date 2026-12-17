@@ -47,47 +47,47 @@ from infrastructure.a2a_execution import (
     extract_url_from_card,
 )
 from infrastructure.agent_context_inputs import build_context_inputs
-from infrastructure.agent_context_policy import (
+from agent_execution.preparation.context_policy import (
     build_agent_context_policy,
     read_tenant_context_policy,
 )
-from infrastructure.agent_core_policy import apply_agent_core_policy
-from infrastructure.agent_knowledge_scope import (
+from agent_execution.preparation.core_policy import apply_agent_core_policy
+from agent_execution.preparation.knowledge_scope import (
     build_runtime_knowledge_resources,
     resolve_runtime_workbench_knowledge,
     resolve_tree_knowledge_scope,
     snapshot_runtime_knowledge_tree,
 )
 from infrastructure.agent_model_catalog import load_agent_model_catalog
-from infrastructure.agent_model_config import validate_selected_record
-from infrastructure.agent_model_overrides import (
+from agent_execution.preparation.model_config import validate_selected_record
+from agent_execution.preparation.model_overrides import (
     apply_legacy_root_model_overrides,
     bind_agent_model_profiles,
 )
-from infrastructure.agent_portable_tools import (
+from agent_execution.preparation.portable_tools import (
     compile_portable_tool_records,
     prepare_bound_portable_tools,
 )
-from infrastructure.agent_preparation_skill_tools import build_fixed_skill_tools
-from infrastructure.agent_preparation_tools import (
+from agent_execution.preparation.skill_tools import build_fixed_skill_tools
+from agent_execution.preparation.tools import (
     merge_runtime_tool_records,
     read_runtime_tool_records,
 )
-from infrastructure.agent_prompt_catalog import (
+from agent_execution.preparation.prompt_catalog import (
     filter_agent_prompt_tools,
     load_agent_prompt_bundle,
     localized_system_prompt,
     resolve_prompt_runtime_flags,
     should_enable_automation_tool_policy,
 )
-from infrastructure.agent_run_budget import (
+from agent_execution.preparation.run_budget import (
     _resolve_context_budget,
     _resolve_input_budget,
     build_context_manager_config,
 )
-from infrastructure.agent_snapshot import compile_snapshot
-from infrastructure.agent_snapshot_input import build_evaluation_input
-from infrastructure.agent_tool_config import (
+from agent_execution.snapshot.compiler import compile_snapshot
+from agent_execution.snapshot.input import build_evaluation_input
+from agent_execution.preparation.tool_config import (
     build_automation_proposal_tool,
     build_parallel_executor_tool_config,
     build_plan_tool_configs,

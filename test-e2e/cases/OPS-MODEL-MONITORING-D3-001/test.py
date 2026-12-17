@@ -41,7 +41,7 @@ from infrastructure.monitoring.runtime import Producer
 from ops.monitoring.search import DAILY, FACTS, PointInTime, filters, install_templates, partition, snapshot
 from ops.monitoring.service import Monitoring, bulk_write
 from ops.monitoring.store import DAY, ControlStore
-from management.services.identity.session import authenticate
+from permission.authentication.session import authenticate
 from permission import rbac
 from permission.models import CurrentUser
 

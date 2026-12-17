@@ -136,8 +136,8 @@ async def test_debug_preserves_failing_child_context(public_client, mocker):
 
 @pytest.mark.asyncio
 async def test_deleted_analysis_model_returns_actionable_error(public_client, mocker):
-    from infrastructure.agent_preparation_analysis import prepare_analysis_tool
-    from infrastructure import agent_preparation_analysis
+    from agent_execution.preparation.analysis import prepare_analysis_tool
+    from agent_execution.preparation import analysis as agent_preparation_analysis
     from nexent.core.agents.contracts.config import ToolConfig
 
     client, _ = public_client

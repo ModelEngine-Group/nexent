@@ -9,7 +9,7 @@ from runtime.agentos.automation_capabilities import resolve_agent_capabilities
 from runtime.agentos.automation_proposals import execute_automation_proposal
 from runtime.thread_management import runtime_thread_manager
 
-from infrastructure.agent_tool_config import (
+from agent_execution.preparation.tool_config import (
     AUTOMATION_PROPOSAL_TOOL,
     build_automation_proposal_tool,
 )

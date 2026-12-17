@@ -15,14 +15,13 @@ from nexent.storage.errors import DeadlineExceeded
 from contracts.errors.exceptions import ManagementReadBusyError
 from pydantic import BaseModel
 
-from contracts.errors.exceptions import FileTooLargeException, NotFoundException, UnsupportedFileTypeException, TokenExpiredError
 from management.services.conversation.sharing import (
     create_share_snapshot_service,
     get_share_asset_service,
     get_share_snapshot_service,
 )
 from management.services.file.preview import resolve_preview_file
-from management.services.identity.session import get_current_user_id
+from permission.authentication.session import get_current_user_id
 
 from management.api.file.http import build_content_disposition_header
 

@@ -19,7 +19,6 @@ Routes retained:
 """
 
 import logging
-from datetime import datetime
 from typing import Any, Optional
 
 from http import HTTPStatus
@@ -40,16 +39,13 @@ from management.services.configuration.user.memory import (
     set_dreaming_switch,
     set_external_provider_top_k,
 )
-from contracts.roles import has_any_role, roles_from_record
-from management.db.configuration.tenant import upsert_single_tenant_setting
-from management.db.identity.membership import get_user_tenant_by_user_id
-from management.services.memory.access import TENANT_MEMORY_SWITCH_KEY, tenant_memory_enabled
-from management.db.memory import dreaming as memory_dreaming_db
+from management.services.memory.access import tenant_memory_settings, update_tenant_memory
+from management.services.memory.dreaming.preferences import configure_dreaming
 from management.services.memory.records import (
     get_tenant_embedding_status,
 )
 from web.server.security_audit import record_security_event
-from management.services.identity.session import get_current_user_context, get_current_user_id
+from permission.authentication.session import get_current_user_context, get_current_user_id
 
 logger = logging.getLogger("memory_config_app")
 logger.setLevel(logging.INFO)
@@ -70,14 +66,10 @@ def load_configs(authorization: Optional[str] = Header(None)):
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail="Failed to load configuration")
 
 
-def _can_edit_tenant_memory(user_id: str) -> bool:
-    return has_any_role(roles_from_record(get_user_tenant_by_user_id(user_id) or {}), {"ADMIN"})
-
-
 @router.get("/config/tenant-switch")
 def get_tenant_memory_switch(authorization: Optional[str] = Header(None)):
     user_id, tenant_id = get_current_user_id(authorization)
-    return {"enabled": tenant_memory_enabled(tenant_id), "can_edit": _can_edit_tenant_memory(user_id)}
+    return tenant_memory_settings(user_id, tenant_id)
 
 
 @router.put("/config/tenant-switch")
@@ -86,11 +78,8 @@ def update_tenant_memory_switch(
     authorization: Optional[str] = Header(None),
 ):
     user_id, tenant_id, roles = get_current_user_context(authorization)
-    if not has_any_role(roles, {"ADMIN"}):
+    if not update_tenant_memory(user_id, tenant_id, roles, request.enabled):
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Tenant memory settings require the ADMIN role")
-    upsert_single_tenant_setting(
-        tenant_id, TENANT_MEMORY_SWITCH_KEY, "Y" if request.enabled else "N", user_id,
-    )
     return {"enabled": request.enabled, "can_edit": True}
 
 
@@ -177,26 +166,8 @@ def set_dreaming_config(
     authorization: Optional[str] = Header(None),
 ):
     user_id, tenant_id = get_current_user_id(authorization)
-    if not set_dreaming_switch(user_id, enabled):
+    if not configure_dreaming(tenant_id, user_id, enabled, delete_history):
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail="Failed to update Dreaming")
-    if not enabled:
-        schedule = memory_dreaming_db.get_schedule(tenant_id, user_id, "__user__")
-        if schedule:
-            memory_dreaming_db.upsert_schedule(
-                tenant_id,
-                user_id,
-                "__user__",
-                enabled=False,
-                rule_type=schedule["rule_type"],
-                timezone_name=schedule["timezone"],
-                start_at=datetime.fromisoformat(schedule["start_at"]),
-                cron_expr=schedule["cron_expr"],
-                interval_seconds=schedule["interval_seconds"],
-                next_fire_at=None,
-                actor_user_id=user_id,
-            )
-        if delete_history:
-            memory_dreaming_db.delete_user_dreaming_history(tenant_id, user_id)
     record_security_event(
         "memory_dreaming_config",
         request=http_request,

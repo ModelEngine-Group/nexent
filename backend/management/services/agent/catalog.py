@@ -40,7 +40,7 @@ from management.db.agent.repository import (
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.agent.version import batch_search_version_names, query_version_labels, query_version_list
 from management.db.identity.group import query_group_ids_by_user
-from management.db.identity.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.db.skill import repository as skill_db
 from management.db.tag.repository import TagManagementDB
 from management.db.tool.repository import (
@@ -54,12 +54,12 @@ from management.services.agent.read import (
     project_agent_models,
     load_agent_list_context,
 )
-from infrastructure.agent_debug_access import (
+from agent_execution.preparation.debug_access import (
     resolve_agent_list_permission,
 )
 from management.services.identity.display import enrich_cas_usernames
 from management.services.tag.library import TagManagementService
-from management.utils.serialization import convert_string_to_list
+from infrastructure.rdb.serialization import convert_string_to_list
 
 logger = logging.getLogger(__name__)
 

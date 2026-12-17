@@ -234,7 +234,7 @@ sys.modules["management.services.model.invocation"] = _utils_llm_mock
 _utils_pkg.llm_utils = _utils_llm_mock
 
 _utils_prompt_mock = MagicMock()
-sys.modules["infrastructure.agent_prompt_catalog"] = _utils_prompt_mock
+sys.modules["agent_execution.preparation.prompt_catalog"] = _utils_prompt_mock
 _utils_pkg.prompt_template_utils = _utils_prompt_mock
 
 # Function-body imports used by the KB / LLM / export helpers.

@@ -20,7 +20,7 @@ from management.services.mcp.service import list_visible_mcp_records
 from management.services.tool.discovery import get_tool_from_remote_mcp_server
 from management.services.mcp.containers import MCPContainerManager
 from web.server.security_audit import record_security_event
-from management.services.identity.session import get_current_user_info
+from permission.authentication.session import get_current_user_info
 
 router = APIRouter(prefix="/mcp")
 logger = logging.getLogger("remote_mcp_app")

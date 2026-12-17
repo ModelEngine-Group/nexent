@@ -111,7 +111,7 @@ def mock_personal_auth():
         ):
             stack.enter_context(
                 patch(
-                    "management.services.identity.session.get_current_user_context",
+                    "permission.authentication.session.get_current_user_context",
                     return_value=(user_id, tenant_id, role),
                 )
             )

@@ -3,7 +3,7 @@
 """Compile deployment policy into detached, application-owned Agent configs."""
 
 from contracts.constants.environment import NEXENT_AGENT_CORE
-from infrastructure.agent_core_policy import apply_agent_core_policy as apply_deployed_core_policy
+from agent_execution.preparation.core_policy import apply_agent_core_policy as apply_deployed_core_policy
 
 
 def apply_agent_core_policy(config):

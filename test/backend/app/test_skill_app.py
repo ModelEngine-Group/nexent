@@ -287,10 +287,10 @@ services_asset_owner_visibility_mock.can_view_skill = MagicMock(return_value=Tru
 # Mock utils
 utils_mock = types.ModuleType('utils')
 utils_mock.__path__ = []  # Empty __path__ to make it a namespace package
-utils_auth_utils_mock = types.ModuleType('management.services.identity.session')
+utils_auth_utils_mock = types.ModuleType('permission.authentication.session')
 utils_config_utils_mock = types.ModuleType('management.services.configuration.tenant.settings')
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.identity.session'] = utils_auth_utils_mock
+sys.modules['permission.authentication.session'] = utils_auth_utils_mock
 sys.modules['management.services.configuration.tenant.settings'] = utils_config_utils_mock
 utils_auth_utils_mock.get_current_user_id = MagicMock(return_value=("user123", "tenant123"))
 utils_auth_utils_mock.get_current_user_info = MagicMock(return_value=("user123", "tenant123", "zh"))
@@ -299,9 +299,9 @@ utils_config_utils_mock.get_model_name_from_config = MagicMock(return_value="gpt
 # Set management.services.configuration.tenant.settings as attribute for attribute-based imports
 setattr(utils_mock, 'config_utils', utils_config_utils_mock)
 
-# Mock infrastructure.agent_prompt_catalog
-utils_prompt_template_utils_mock = types.ModuleType('infrastructure.agent_prompt_catalog')
-sys.modules['infrastructure.agent_prompt_catalog'] = utils_prompt_template_utils_mock
+# Mock agent_execution.preparation.prompt_catalog
+utils_prompt_template_utils_mock = types.ModuleType('agent_execution.preparation.prompt_catalog')
+sys.modules['agent_execution.preparation.prompt_catalog'] = utils_prompt_template_utils_mock
 utils_prompt_template_utils_mock.get_nl2skill_prompt_template = MagicMock(return_value={
     "system_prompt": "You are a skill creator",
     "user_prompt": "Create a skill"

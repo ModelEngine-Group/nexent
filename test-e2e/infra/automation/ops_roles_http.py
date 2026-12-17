@@ -136,8 +136,8 @@ def isolated_runtime():
         from management.api.identity import api_key, user_management, user, invitation, group, tenant
         from management.api.configuration import tenant_config
         from management.api.model import management as model_managment
-        from management.services.identity import session as helpers
-        from management.api.permission import ops_access as access
+        from permission.authentication import session as helpers
+        from permission import ops_routes as access
         from web.server.app_factory import create_app
 
         patch.setattr(auth, "init_tool_list_for_tenant", AsyncMock())

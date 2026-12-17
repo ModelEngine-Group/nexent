@@ -44,7 +44,7 @@ from contracts.constants.environment import (
 )
 from contracts.errors.exceptions import AccountConflictError
 from contracts.roles import roles_from_record
-from management.services.identity.session import (
+from permission.authentication.session import (
     calculate_expires_at,
     generate_session_jwt,
     require_active_account,
@@ -56,7 +56,7 @@ from management.db.identity.cas_session import (
     revoke_cas_sessions_by_user_id,
 )
 from management.db.identity.oauth_account import get_oauth_account_by_provider
-from management.db.identity.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.db.identity.user_tenant import upsert_user_tenant
 from management.services.identity.oauth import (
     create_or_update_oauth_account,

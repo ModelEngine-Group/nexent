@@ -22,8 +22,8 @@ from contracts.authentication import AuthenticatedIdentity
 from contracts.conversation import BatchDeleteConversationRequest
 from contracts.errors.exceptions import ValidationError
 from contracts.northbound_exposure import nb_exposed
-from management.services.identity.dependency import unified_identity
-from management.services.identity.gate_policies import (
+from management.api.identity.dependency import unified_identity
+from management.api.identity.gate_policies import (
     audit_hook,
     audit_outcome,
     northbound_envelope_factory,
@@ -33,7 +33,7 @@ from management.services.conversation.service import (
     delete_conversations_batch_service,
 )
 from contracts.errors.domain import domain_error_body
-from management.utils.request_context import get_request_id
+from web.server.request_context import get_request_id
 
 nb_conversation_router = APIRouter(prefix="/nb/v1/conversations", tags=["northbound-gates"])
 

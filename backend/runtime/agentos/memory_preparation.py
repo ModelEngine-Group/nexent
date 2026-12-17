@@ -34,11 +34,11 @@ from nexent.monitor.phase_capture import trace_phase
 from runtime.agentos.memory import _load_embedding, get_memory_store_service
 from runtime.agentos.memory_delivery import external_memory_provider
 
-from infrastructure.agent_prompt_catalog import (
+from agent_execution.preparation.prompt_catalog import (
     filter_agent_prompt_tools,
     should_enable_memory_tool_policy,
 )
-from infrastructure.agent_tool_config import STORE_MEMORY_TOOL, build_store_memory_tool
+from agent_execution.preparation.tool_config import STORE_MEMORY_TOOL, build_store_memory_tool
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.memory_io import memory_deadline, optional_memory_io, remaining_time
 from infrastructure.rdb.memory_prompt import (

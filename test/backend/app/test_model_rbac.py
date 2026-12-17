@@ -51,7 +51,7 @@ def _make_client(mocker, role: str, granted_permissions: set) -> TestClient:
         _sys.modules["management.services.knowledge_base.service"] = services_vdb_mod
 
     from management.api.model.management import router
-    from management.services.identity.session import authenticate
+    from permission.authentication.session import authenticate
     from permission.models import CurrentUser
 
     mocker.patch(

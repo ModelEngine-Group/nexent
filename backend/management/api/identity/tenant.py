@@ -30,7 +30,7 @@ from management.services.identity.tenants import (
     update_tenant_info_for_user,
     delete_tenant,
 )
-from management.services.identity.session import get_current_user_context
+from permission.authentication.session import get_current_user_context
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/tenants", tags=["tenants"])

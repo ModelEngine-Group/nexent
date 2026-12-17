@@ -1,21 +1,10 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-
 import logging
-from contracts.constants.constants import LANGUAGE
-from typing import Optional
+
 from fastapi import Request
 
-# ``get_request_id`` and ``get_client_ip`` are pure HTTP plumbing and the
-# shared Web layer needs them to write ``requestId`` into error bodies and to
-# resolve audit client addresses, so their definitions live with that layer
-# (the shared layer must not import business source). Re-exported here so the
-# existing management call sites keep working.
-from web.server.request_context import (  # noqa: F401 - re-exported
-    REQUEST_ID_HEADER,
-    get_client_ip,
-    get_request_id,
-)
+from contracts.constants.constants import LANGUAGE
 
 
 def get_user_language(request: Request = None) -> str:

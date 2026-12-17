@@ -17,7 +17,7 @@ from contracts.roles import has_any_role, roles_from_record
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.account_record import UserTenant
-from management.db.permission.roles import check_role_permission
+from infrastructure.rdb.role_permissions import check_role_permission
 from infrastructure.rdb.mcp_execution_records import McpRecord
 from management.db.repository.reviews import REVIEW_MODELS, get_review, list_reviews
 from management.db.repository.transactions import (
@@ -612,7 +612,7 @@ def get_legacy_repository_review(
 
 def attach_latest_reviews(items, resource_type, source_key, user_id, tenant_id):
     """Batch project application status separately from current repository state."""
-    from management.db.identity.membership import get_user_tenant_by_user_id
+    from infrastructure.rdb.membership import get_user_tenant_by_user_id
     from management.db.repository.reviews import scope_conditions
 
     source_ids = [

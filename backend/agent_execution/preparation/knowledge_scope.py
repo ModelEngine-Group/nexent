@@ -18,11 +18,11 @@ from agentos.settings import ToolParamsRequest
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.ext_components.aidp.constants import AIDP_SEARCH_TOOL_CLASS
 
-from infrastructure.agent_preparation_knowledge import (
+from agent_execution.preparation.knowledge import (
     resolve_knowledge_base_permissions,
 )
-from infrastructure.agent_preparation_tools import read_runtime_tool_records
-from infrastructure.agent_runtime_config import clone_runtime_config
+from agent_execution.preparation.tools import read_runtime_tool_records
+from agent_execution.preparation.runtime_config import clone_runtime_config
 from infrastructure.knowledge_search import (
     MANAGED_KNOWLEDGE_TOOL_CLASSES as MANAGED_CLASSES,
 )

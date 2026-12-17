@@ -301,7 +301,7 @@ def test_accounting_shims_keep_one_definition():
     from infrastructure.rdb import token_usage as shared_module
     from management.db.identity import models as management_models
     from management.db.identity import token as management_token
-    from management.services.identity import northbound as management_northbound
+    from management.api.identity import dependency as management_northbound
 
     assert management_models.UserTokenUsageLog is shared_module.UserTokenUsageLog
     assert management_token.log_token_usage is shared_module.log_token_usage

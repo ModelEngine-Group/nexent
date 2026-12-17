@@ -2,7 +2,7 @@
 
 """Actual router/DTO/RBAC contracts with an isolated service boundary."""
 
-import management.services.identity.session as depends_dependencies
+import permission.authentication.session as depends_dependencies
 import json
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -18,7 +18,7 @@ from management.services.skill import creation as skill_service
 from management.services.conversation.model_preferences import merge_model_preferences
 from management.services.model import creator_snapshot
 from permission.identity.context import identity_context
-from infrastructure import agent_model_config
+from agent_execution.preparation import model_config as agent_model_config
 from contracts.agent import AgentRequest
 from contracts.errors.exceptions import ForbiddenError
 from management.services.model.run import controls as run_controls

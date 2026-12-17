@@ -36,7 +36,7 @@ from management.services.knowledge_base.permission import (
     require_knowledge_base_read_permission,
     resolve_knowledge_base_permission,
 )
-from management.utils.serialization import (
+from infrastructure.rdb.serialization import (
     convert_list_to_string,
 )
 

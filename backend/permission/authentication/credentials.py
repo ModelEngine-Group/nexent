@@ -4,7 +4,7 @@
 from typing import Optional
 
 from contracts.errors.exceptions import TokenExpiredError
-from management.db.identity import account as account_repository
+from infrastructure.rdb import account_lookup as account_repository
 
 
 def require_active_account(user_id: str) -> dict:

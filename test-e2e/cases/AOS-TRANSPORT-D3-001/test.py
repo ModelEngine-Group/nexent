@@ -25,10 +25,13 @@ from contracts.constants import environment
 from agentos.errors import RuntimeUpstreamError
 from permission.identity.middleware import GatewayIdentityMiddleware
 from permission.identity.context import trusted_identity
-from infrastructure import (
-    agent_preparation_analysis, agent_snapshot, agent_snapshot_local_tool,
-    agent_snapshot_models, workbench_plan,
+from agent_execution.preparation import analysis as agent_preparation_analysis
+from agent_execution.snapshot import (
+    compiler as agent_snapshot,
+    local_tool as agent_snapshot_local_tool,
+    models as agent_snapshot_models,
 )
+from infrastructure import workbench_plan
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from agentos import identity as agentos_identity
 from infrastructure.agentos_client import AgentOSClient
@@ -291,7 +294,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
     from fastapi import Request
 
     from ext_components.aidp.database import aidp_permission_db
-    from infrastructure.agent_model_config import create_model_config_from_record
+    from agent_execution.preparation.model_config import create_model_config_from_record
     from infrastructure.local_tool_execution import build_local_tool
     from infrastructure.rdb import account_access, client as rdb_client
     from agentos.protocol import PreparedConversationScope
@@ -514,7 +517,7 @@ async def _assert_public_workbench_aidp_turn(monkeypatch, session_factory, runti
     from contracts.agent import SystemAgentRef
     from contracts.constants.constants import ASSET_OWNER_TENANT_ID
     from infrastructure import memory_io
-    from infrastructure.agent_model_config import create_model_config_from_record
+    from agent_execution.preparation.model_config import create_model_config_from_record
     from management.api.agent import conversation_run
     from management.db.tool import repository
     from management.services.agent.conversation import submission as conversation_submission
@@ -682,7 +685,7 @@ async def _assert_stored_local_tool_over_signed_http(monkeypatch, tmp_path, *, c
     from fastapi import Request, Response
 
     from infrastructure import ind_aidp_images, langchain_plugins
-    from infrastructure.agent_model_config import create_model_config_from_record
+    from agent_execution.preparation.model_config import create_model_config_from_record
     from infrastructure.local_tool_execution import build_local_tool
     from management.services.agent.preparation import evaluation_snapshot, tools
     from management.services.knowledge_base.providers import aidp as independent_aidp_proxy
@@ -970,13 +973,13 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
     from types import SimpleNamespace
     from infrastructure import agent_attachments
     from contracts.object_tickets import issue_object_ticket, open_object_ticket
-    from infrastructure.agent_model_config import create_model_config_from_record
-    from infrastructure.agent_tool_config import build_parallel_executor_tool_config
+    from agent_execution.preparation.model_config import create_model_config_from_record
+    from agent_execution.preparation.tool_config import build_parallel_executor_tool_config
     from infrastructure import ind_aidp_images
     from infrastructure.local_tool_execution import build_local_tool
     from management.services.knowledge_base.providers import aidp as independent_aidp_proxy
     from management.services.agent.runtime import client as runtime_client
-    from infrastructure import agent_preparation_analysis as analysis
+    from agent_execution.preparation import analysis
     from management.services.agent.preparation import evaluation_snapshot, knowledge_search, tools
     from management.services.knowledge_base import permission as knowledge_permission
     from infrastructure.a2a_execution import build_external_agent_config
@@ -1164,7 +1167,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
     from agentos.knowledge import (
         KnowledgeFileReference, KnowledgeSearchAuthorization, KnowledgeSearchGrant, KnowledgeSearchHit,
     )
-    from infrastructure.agent_model_config import model_record_revision
+    from agent_execution.preparation.model_config import model_record_revision
     from infrastructure.knowledge_search import knowledge_search_revision
 
     selected = KnowledgeFileReference(knowledge_id=90, file_id="a" * 32, file_version=1)
@@ -1778,8 +1781,8 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     from agentos.protocol import AgentMemoryReceipt, AgentMemoryStored, ManagementOperation, PreparedMemorySearch
     from contracts.conversation import MessageSource
     from agentos.errors import RuntimeServiceUnavailableError
-    from infrastructure.agent_model_config import create_model_config_from_record
-    from infrastructure.agent_tool_config import build_store_memory_tool
+    from agent_execution.preparation.model_config import create_model_config_from_record
+    from agent_execution.preparation.tool_config import build_store_memory_tool
     from infrastructure.rdb.agent_execution import ActiveExecutionError
     from infrastructure.redis.agent_events import START
     from management.api.agent import conversation_run
@@ -2264,7 +2267,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
 async def _assert_prepared_planning_over_signed_http(monkeypatch, tmp_path):
     from unittest.mock import Mock
 
-    from infrastructure.agent_model_config import model_record_revision
+    from agent_execution.preparation.model_config import model_record_revision
     from nexent.core.agents.cores.smolagents.plan_repo import PlanRepo
     from runtime.agentos import prepared_run
 
@@ -2351,7 +2354,7 @@ async def _assert_workbench_root_skills_over_signed_http(monkeypatch, tmp_path, 
     from agentos.protocol import EvaluationSkillTool, ManagementOperation, WorkbenchSkillLookup, WorkbenchSkillMounts
     from permission.identity.downstream import IDENTITY_HEADER, sign_identity
     from infrastructure import ind_aidp_images, langchain_plugins
-    from infrastructure.agent_model_config import model_record_revision
+    from agent_execution.preparation.model_config import model_record_revision
     from infrastructure.local_tool_execution import build_local_tool
     from infrastructure.mcp_execution import build_mcp_tool
     from infrastructure.skill_execution import capture_skill_files
@@ -3330,7 +3333,7 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
 
     authorize = Mock(return_value={})
     conversation_read = Mock(side_effect=AssertionError("Debug accessed the correlated conversation"))
-    from infrastructure import agent_debug_access
+    from agent_execution.preparation import debug_access as agent_debug_access
     monkeypatch.setattr(agent_debug_access, "authorize_debug_version", authorize)
     monkeypatch.setattr(run_controls, "preflight_turn_controls", Mock())
     monkeypatch.setattr(evaluation_snapshot, "get_conversation", conversation_read)
@@ -3444,7 +3447,7 @@ async def _assert_automation_proposal_callback(monkeypatch):
     from unittest.mock import AsyncMock, Mock
 
     from agentos.protocol import AgentResource, ManagementOperation, ToolBinding
-    from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
+    from agent_execution.preparation.tool_config import AUTOMATION_PROPOSAL_TOOL
     from management.api.automation import agentos_callback as callback_api
     from management.services.automation import agentos_callback, proposal
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
@@ -4109,8 +4112,8 @@ async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypat
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
     from web.server.app_factory import create_app
     from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, PreparedEphemeralRun
-    from infrastructure import agent_model_config
-    from infrastructure.agent_model_config import create_model_config_from_record
+    from agent_execution.preparation import model_config as agent_model_config
+    from agent_execution.preparation.model_config import create_model_config_from_record
     from management.services.agent.preparation import run as preparation
     from management.services.model.run import controls as run_controls
     from nexent.core.agents.contracts.config import AgentConfig

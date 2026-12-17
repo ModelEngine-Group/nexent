@@ -12,7 +12,7 @@ from fastapi import APIRouter, Header, HTTPException, Response
 from management.api.file.http import build_content_disposition_header
 from management.services.knowledge_base.content import fetch_knowledge_content
 from management.services.knowledge_base.image_ticket import open_image_ticket
-from management.services.identity.session import get_current_user_id
+from permission.authentication.session import get_current_user_id
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 
 from web.server.knowledge_errors import knowledge_error

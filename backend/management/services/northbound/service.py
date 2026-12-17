@@ -9,8 +9,8 @@ from http import HTTPStatus
 from os.path import basename
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import UploadFile
-from fastapi.responses import StreamingResponse
+from starlette.datastructures import UploadFile
+from starlette.responses import StreamingResponse
 
 from contracts.agent import AgentRequest
 from contracts.authentication import NorthboundContext
@@ -63,7 +63,7 @@ from management.services.file.service import (
     upload_to_minio,
     validate_urls_access,
 )
-from infrastructure.agent_knowledge_scope import AIDP_TOOL_CLASS, LOCAL_TOOL_CLASS
+from agent_execution.preparation.knowledge_scope import AIDP_TOOL_CLASS, LOCAL_TOOL_CLASS
 from management.services.knowledge_base.scope import get_agent_knowledge_capabilities
 from management.services.knowledge_base.service import ElasticSearchService
 from management.services.model.management import list_models_for_tenant

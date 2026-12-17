@@ -2,6 +2,8 @@
 
 """Target Agent protocol policy, shared by both NL2Agent creator entries."""
 
+from infrastructure.nl2agent_draft_fields import AgentDraftFields
+from infrastructure.nl2agent_draft_validation import _requires_policy_clarification
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -20,7 +22,7 @@ FIELD = "enable_protocol_repair_retry"
 def test_explicit_boolean_patch_preserves_false_and_unrelated_fields(mocker, value):
     mocker.patch.object(service, "require_agent_draft_edit", return_value={"name": "test_assistant"})
     update = mocker.patch.object(service, "update_agent_draft_fields", return_value=1)
-    result = service.save_agent_draft_fields_impl(42, tools.AgentDraftFields(**{FIELD: value}), "tenant", "user")
+    result = service.save_agent_draft_fields_impl(42, AgentDraftFields(**{FIELD: value}), "tenant", "user")
     update.assert_called_once_with(agent_id=42, tenant_id="tenant", fields={FIELD: value})
     assert result["updated_fields"] == [FIELD]
 
@@ -41,7 +43,7 @@ async def test_invalid_policy_never_authorizes_or_writes(mocker, value):
 def test_omitted_policy_does_not_reset_existing_setting(mocker):
     mocker.patch.object(service, "require_agent_draft_edit", return_value={FIELD: True})
     update = mocker.patch.object(service, "update_agent_draft_fields", return_value=1)
-    service.save_agent_draft_fields_impl(42, tools.AgentDraftFields(description="New purpose"), "tenant", "user")
+    service.save_agent_draft_fields_impl(42, AgentDraftFields(description="New purpose"), "tenant", "user")
     assert update.call_args.kwargs["fields"] == {"description": "New purpose"}
 
 
@@ -160,7 +162,7 @@ def test_ambiguous_retry_is_checked_before_policy_intent(language):
     ('{"type":"nl2agent_card_action","agent_id":42,"answers":{"retry_scope":"yes"}}', False),
 ])
 def test_ambiguous_retry_request_is_conservative(query, expected):
-    assert service._requires_policy_clarification(query) is expected
+    assert _requires_policy_clarification(query) is expected
 
 
 @pytest.mark.parametrize("value", [True, False])

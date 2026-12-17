@@ -424,7 +424,7 @@ def _resume_app(info, tenant, channel, threads, monkeypatch):
 
 
 async def _verify_ops_query(service, tenant, day, duration_ms, monkeypatch, ttft_ms):
-    from management.services.identity import session as auth
+    from permission.authentication import session as auth
     from contracts.constants import environment
 
     monkeypatch.setattr(environment, "TRAJECTORY_READ_ENABLED", False)
@@ -743,7 +743,7 @@ def _mixed_result_events(tenant):
 @pytest.mark.asyncio
 async def test_mixed_agent_results_merge_across_days_and_replay(isolated_monitoring, monkeypatch, record_property):
     from contracts.constants import environment
-    from management.services.identity import session as auth
+    from permission.authentication import session as auth
     from infrastructure.rdb.agent_record import AgentInfo
     from permission import rbac
 
@@ -847,7 +847,7 @@ async def test_real_parent_and_child_facts_publish_and_replay(
     isolated_monitoring, model_peer, monkeypatch, record_property, request, first_answer_clock, tmp_path,
 ):
     from contracts.constants import environment
-    from management.services.identity import session as auth
+    from permission.authentication import session as auth
     from infrastructure.rdb.agent_record import AgentInfo
     from permission import rbac
 
@@ -1204,7 +1204,7 @@ async def test_complete_main_timing_matches_raw_trajectory_and_published_queries
     """Exercise the real worker, OTLP file writer, ES publication and authorized HTTP reads."""
     from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
     from infrastructure.trace.trajectory_store import TrajectoryFileStore
-    from management.services.identity import session as auth
+    from permission.authentication import session as auth
     from nexent.core.concurrency import ManagedThreadSpec
     from nexent.monitor import get_agent_monitoring_context
     from nexent.monitor import phase_capture
@@ -1391,7 +1391,7 @@ async def test_agent_list_sorts_filtered_published_resource_totals(isolated_moni
     """Order actual multi-day publications through the authorized HTTP list before paging."""
     from contracts.constants import environment
     from infrastructure.rdb.agent_record import AgentInfo
-    from management.services.identity import session as auth
+    from permission.authentication import session as auth
     from permission import rbac
 
     service, tenant = isolated_monitoring
@@ -1592,7 +1592,7 @@ async def test_actual_jiuwen_agent_monitoring_pipeline(
     """Keep Jiuwen Runner, model service and the monitoring pipeline real."""
     import importlib.metadata
     from shared.jiuwen_peer import model_config, provider
-    from management.services.identity import session as auth
+    from permission.authentication import session as auth
     from nexent.core.agents.factory import AgentCoreFactory
     from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
     from permission import rbac
@@ -1877,7 +1877,7 @@ async def test_child_complete_timing_outcomes_publish_and_replay(
 ):
     """Run an actual child Core under an owning parent trace and persist its terminal result."""
     from contextlib import contextmanager
-    from management.services.identity import session as auth
+    from permission.authentication import session as auth
     from nexent.core.agents.orchestration.children import child_run_info, invoke_child
     from nexent.core.agents.resources.subagents import SubAgentDefinition, SubAgentToolWrapper
     from nexent.core.concurrency import ManagedTaskSpec, RunCancellationScope

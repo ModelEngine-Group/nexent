@@ -26,12 +26,12 @@ from starlette.concurrency import run_in_threadpool
 from contracts.authentication import AuthenticatedIdentity
 from contracts.northbound_exposure import nb_exposed
 from contracts.errors.exceptions import ForbiddenError, NotFoundException
-from management.services.identity.dependency import unified_identity
-from management.services.identity.gate_policies import (
+from management.api.identity.dependency import unified_identity
+from management.api.identity.gate_policies import (
     northbound_envelope_factory,
 )
 from contracts.errors.domain import domain_error_body
-from management.utils.request_context import get_request_id
+from web.server.request_context import get_request_id
 
 nb_file_router = APIRouter(prefix="/nb/v1/file", tags=["northbound-gates"])
 

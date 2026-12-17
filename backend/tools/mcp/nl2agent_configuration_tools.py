@@ -16,7 +16,7 @@ from contracts.errors.exceptions import (
 )
 from contracts.nl2agent_configuration import ConfigurationSection
 from contracts.tag import AuthenticatedCaller
-from management.services.identity.session import get_current_user_context
+from permission.authentication.session import get_current_user_context
 from infrastructure.nl2agent_configuration_fields import ConfigurationError
 from management.services.agent.nl2agent.configuration import read_configuration, save_configuration
 from management.services.agent.nl2agent.tools import (
@@ -34,7 +34,7 @@ def _context():
     if agent_id <= 0 or not headers.get(NL2AGENT_RUN_ID_HEADER):
         raise ConfigurationError("invalid_configuration_context")
     if (scope := _tool_scope.get()) is not None:
-        from management.db.identity.membership import get_user_tenant_by_user_id
+        from infrastructure.rdb.membership import get_user_tenant_by_user_id
         from contracts.roles import roles_from_record
         record = get_user_tenant_by_user_id(scope.user_id)
         if not record or record.get("tenant_id") != scope.tenant_id:

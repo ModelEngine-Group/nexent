@@ -25,7 +25,7 @@ from contracts.errors.exceptions import (
     NotFoundException,
 )
 from contracts.errors.ingestion import ingestion_error_fields
-from fastapi import UploadFile
+from starlette.datastructures import UploadFile
 from management.db.file.attachment import (
     generate_object_name,
     get_file_size_from_minio_strict,

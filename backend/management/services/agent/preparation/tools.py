@@ -15,8 +15,8 @@ from contracts.constants.environment import (
 from agentos.protocol import EvaluationAnalysisTool
 from contracts.errors.exceptions import ValidationError
 from agentos.settings import ToolParamsRequest
-from infrastructure.agent_preparation_skill_tools import build_fixed_skill_tools
-from infrastructure.agent_portable_tools import (
+from agent_execution.preparation.skill_tools import build_fixed_skill_tools
+from agent_execution.preparation.portable_tools import (
     _get_agent_tool_overrides,
     _merge_tool_params,
     _normalize_tool_params_request,
@@ -38,7 +38,7 @@ from management.services.model.resolver import get_rerank_model
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.concurrency import run_blocking
 
-from infrastructure.agent_tool_config import PLAN_TOOL_NAMES, build_plan_tool_configs
+from agent_execution.preparation.tool_config import PLAN_TOOL_NAMES, build_plan_tool_configs
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.ind_aidp_images import create_ind_aidp_image_url_builder
 from infrastructure.local_tool_execution import (
@@ -153,7 +153,7 @@ async def create_tool_config_list(
 
     # Look up agent name for use in error messages.
     if runtime_knowledge_tools is not None:
-        from infrastructure.agent_knowledge_scope import MANAGED_CLASSES
+        from agent_execution.preparation.knowledge_scope import MANAGED_CLASSES
 
         tools_list = [
             tool for tool in tools_list if tool.get("class_name") not in MANAGED_CLASSES
@@ -304,7 +304,7 @@ async def create_tool_config_list(
 
         analysis_kind = EvaluationAnalysisTool.for_class_name(tool_config.class_name)
         if analysis_kind is EvaluationAnalysisTool.TEXT:
-            from infrastructure.agent_preparation_analysis import (
+            from agent_execution.preparation.analysis import (
                 prepare_analysis_tool,
             )
 

@@ -13,7 +13,7 @@ from management.utils.account_passwords import hash_password
 from management.services.identity import registration
 from management.db.models import TenantInvitationCode
 from management.services.identity import authentication as auth
-from management.services.identity import session as helpers
+from permission.authentication import session as helpers
 
 
 @pytest.fixture
@@ -221,7 +221,7 @@ async def test_password_change_rejects_weak_or_unchanged_password_without_sessio
 
 def test_jwt_signature_type_and_account_revision(monkeypatch, account):
     import importlib
-    user_account_db = importlib.import_module("management.db.identity.account")
+    user_account_db = importlib.import_module("infrastructure.rdb.account_lookup")
 
     monkeypatch.setattr(
         helpers, "JWT_SECRET", "native-auth-unit-secret-at-least-32-bytes"

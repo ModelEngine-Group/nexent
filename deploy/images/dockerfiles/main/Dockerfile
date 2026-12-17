@@ -155,6 +155,7 @@ COPY --from=litellm-models /litellm_models.json /opt/nexent/litellm_models.json
 COPY infrastructure /opt/infrastructure
 COPY web /opt/web
 COPY backend/agentos /opt/backend/agentos
+COPY backend/agent_execution /opt/backend/agent_execution
 COPY VERSION /opt/nexent/VERSION
 COPY --chmod=0755 deploy/common/run-sql-migrations.sh deploy/common/start-backend.sh /opt/nexent/scripts/
 

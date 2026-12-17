@@ -162,7 +162,7 @@ class TestConfigAppRouterConfiguration:
             "management.api.conversation.share": {"router": APIRouter()},
             "management.api.conversation.workbench_pins": {"router": APIRouter()},
             "management.api.knowledge_base.knowledge_summary": {"router": APIRouter()},
-            "management.api.permission.ops_access": {"router": APIRouter()},
+            "permission.ops_routes": {"router": APIRouter()},
             "management.api.model.management": {"router": APIRouter()},
             "management.api.identity.oauth": {"router": APIRouter()},
             "management.api.prompt.prompt": {"router": APIRouter()},

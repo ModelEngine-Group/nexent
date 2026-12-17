@@ -19,7 +19,7 @@ from management.services.model.run import controls as run_controls
 from runtime.agentos import prepared_evaluation, prepared_mcp
 from test.backend.app.test_agentos_prepared_evaluation import model_record
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog
-from infrastructure.agent_model_config import create_model_config_from_record
+from agent_execution.preparation.model_config import create_model_config_from_record
 from nexent.core.agents.contracts.config import AgentConfig
 
 ACTOR = ServicePrincipal("actor", "tenant-a")
@@ -55,8 +55,8 @@ def preparation(mocker):
     mocker.patch.object(run, "search_agent_info_by_agent_id", return_value={})
     mocker.patch.object(run, "load_agent_model_catalog", return_value=[model])
     mocker.patch.object(run, "create_agent_config", side_effect=lambda **kw: agent.model_copy(deep=True))
-    mocker.patch("infrastructure.agent_snapshot.read_bound_mcp_tools", return_value=[row])
-    mocker.patch("infrastructure.agent_snapshot.read_mcp_execution_servers", return_value=[server, unbound])
+    mocker.patch("agent_execution.snapshot.compiler.read_bound_mcp_tools", return_value=[row])
+    mocker.patch("agent_execution.snapshot.compiler.read_mcp_execution_servers", return_value=[server, unbound])
     mocker.patch.object(mcp_snapshot_headers, "read_mcp_execution_servers", return_value=[server, unbound])
     mocker.patch.object(prepared_mcp, "read_bound_mcp_tools", return_value=[row])
     mocker.patch.object(prepared_mcp, "read_mcp_execution_servers", return_value=[server, unbound])

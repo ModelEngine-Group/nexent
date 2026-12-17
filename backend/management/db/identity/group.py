@@ -16,7 +16,7 @@ from management.utils.group_tree import (
     path_level,
     subtree_max_depth,
 )
-from management.utils.serialization import convert_string_to_list
+from infrastructure.rdb.serialization import convert_string_to_list
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, ValidationError
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from sqlalchemy import case, func, or_, text

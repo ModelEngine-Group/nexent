@@ -3,7 +3,6 @@
 
 from contracts.evaluation import BatchUpsertRequest, CreateSchemaRequest
 import logging
-from collections import Counter
 from http import HTTPStatus
 from typing import Any
 
@@ -15,15 +14,12 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, UnauthorizedError
 from management.db.evaluation.annotation import (
     batch_upsert_annotations,
-    count_annotations_for_schema,
     create_annotation_schema,
-    delete_annotation_schema,
     delete_annotations_by_evaluation_schema,
-    get_annotation_values,
     list_annotation_schemas,
-    update_annotation_schema,
 )
-from management.services.identity.session import get_current_user_id
+from management.services.evaluation.annotations import annotation_stats, delete_schema, update_schema
+from permission.authentication.session import get_current_user_id
 
 
 logger = logging.getLogger("evaluation_annotation_app")
@@ -82,14 +78,6 @@ async def create_schema_api(
         raise AppException(ErrorCode.SYSTEM_INTERNAL_ERROR, "Failed to create schema")
 
 
-def _check_schema_not_in_use(schema_id: int, tenant_id: str) -> None:
-    from management.db.evaluation.runs import count_active_runs_using_schema
-
-    n = count_active_runs_using_schema(schema_id, tenant_id)
-    if n > 0:
-        raise AppException(ErrorCode.AGENT_EVALUATION_ANNOTATION_SCHEMA_IN_USE)
-
-
 @router.put("/schemas/{schema_id}")
 async def update_schema_api(
     schema_id: int,
@@ -100,19 +88,7 @@ async def update_schema_api(
 ):
     try:
         _, tenant_id = get_current_user_id(authorization)
-        _check_schema_not_in_use(schema_id, tenant_id)
-        kwargs = {
-            k: v
-            for k, v in {
-                "name": name,
-                "description": description,
-                "options": options,
-            }.items()
-            if v is not None
-        }
-        data = update_annotation_schema(schema_id=schema_id, tenant_id=tenant_id, **kwargs)
-        if not data:
-            raise AppException(ErrorCode.COMMON_RESOURCE_NOT_FOUND, "Schema not found")
+        data = update_schema(schema_id, tenant_id, name=name, description=description, options=options)
         return _ok(data)
     except UnauthorizedError:
         raise AppException(ErrorCode.COMMON_UNAUTHORIZED, "Authentication required")
@@ -130,14 +106,7 @@ async def delete_schema_api(
 ):
     try:
         _, tenant_id = get_current_user_id(authorization)
-        _check_schema_not_in_use(schema_id, tenant_id)
-        # Block deletion if annotations reference this schema
-        ann_count = count_annotations_for_schema(schema_id, tenant_id)
-        if ann_count > 0:
-            raise AppException(ErrorCode.AGENT_EVALUATION_ANNOTATION_SCHEMA_IN_USE)
-        ok = delete_annotation_schema(schema_id=schema_id, tenant_id=tenant_id)
-        if not ok:
-            raise AppException(ErrorCode.COMMON_RESOURCE_NOT_FOUND, "Schema not found")
+        delete_schema(schema_id, tenant_id)
         return _ok()
     except UnauthorizedError:
         raise AppException(ErrorCode.COMMON_UNAUTHORIZED, "Authentication required")
@@ -233,16 +202,7 @@ async def get_annotation_stats_api(
 ):
     try:
         _, tenant_id = get_current_user_id(authorization)
-        values = get_annotation_values(
-            tenant_id=tenant_id,
-            agent_evaluation_id=agent_evaluation_id,
-            schema_id=schema_id,
-        )
-        counter = Counter(values)
-        total = sum(counter.values())
-        data = [
-            {"value": k, "count": v, "ratio": round(v / total, 2) if total else 0} for k, v in counter.most_common()
-        ]
+        data = annotation_stats(tenant_id, agent_evaluation_id, schema_id)
         return _ok(data)
     except UnauthorizedError:
         raise AppException(ErrorCode.COMMON_UNAUTHORIZED, "Authentication required")

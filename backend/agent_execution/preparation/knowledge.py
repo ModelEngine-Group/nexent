@@ -6,7 +6,7 @@ import logging
 from agentos.protocol import FileToolDescription, KnowledgeSearchBinding, KnowledgeSearchIndexBinding, RevisionedModelBinding
 from contracts.constants import environment
 from contracts.errors.exceptions import ValidationError
-from infrastructure.agent_model_config import model_record_revision
+from agent_execution.preparation.model_config import model_record_revision
 from infrastructure.knowledge_search import knowledge_search_revision
 from infrastructure.rdb.knowledge_search_records import read_knowledge_search_actor, read_knowledge_search_records
 from infrastructure.rdb.model_bindings import find_named_rerank_record, get_bound_model

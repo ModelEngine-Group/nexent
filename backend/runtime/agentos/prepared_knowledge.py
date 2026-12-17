@@ -20,7 +20,7 @@ from runtime.knowledge_base.tool import KnowledgeBaseSearchTool
 from runtime.knowledge_base.tool_search import KnowledgeToolSearch
 from runtime.knowledge_images import KnowledgeImageFilter
 
-from infrastructure.agent_model_config import (
+from agent_execution.preparation.model_config import (
     model_record_revision,
     normalize_model_revision,
 )

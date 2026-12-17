@@ -19,7 +19,7 @@ from contracts.errors.exceptions import AppException, TokenExpiredError, Unautho
 from infrastructure.rdb import client as rdb_client
 from management.services.identity import authentication as auth
 from management.services.identity import local_session
-from management.services.identity import session as session_helpers
+from permission.authentication import session as session_helpers
 from management.utils.account_passwords import hash_password
 
 SECRET = "synthetic-atomicity-signing-key-32-bytes"

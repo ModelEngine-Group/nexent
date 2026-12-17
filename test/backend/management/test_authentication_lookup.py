@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """One authentication attempt uses one authoritative API-key record."""
 
-from management.services.identity import northbound as northbound_auth
+from permission.authentication import northbound as northbound_auth
 
 
 def test_api_key_authentication_queries_credential_and_account_once(monkeypatch):

@@ -33,7 +33,7 @@ from contracts.roles import (
     primary_role,
     roles_from_record,
 )
-from management.services.identity.session import (
+from permission.authentication.session import (
     get_current_user_id,
     require_active_account,
     resolve_tenant_id_from_user_tenant_record,
@@ -41,11 +41,8 @@ from management.services.identity.session import (
 from management.services.identity.local_session import issue_local_session, rotate_local_session
 from management.utils.account_passwords import hash_password, verify_password
 from infrastructure.rdb.client import get_db_session
-from management.db.identity.account import (
-    change_password,
-    create_account,
-    get_account_by_email,
-)
+from management.db.identity.account import change_password, create_account
+from infrastructure.rdb.account_lookup import get_account_by_email
 from management.db.identity.group import query_group_ids_by_user
 from management.db.identity.local_session import revoke_local_sessions_by_user
 from management.db.identity.oauth_account import list_oauth_accounts_by_user_id
@@ -63,7 +60,7 @@ from management.db.identity.token import (
 from management.db.identity.token import (
     list_tokens_by_user as list_tokens_by_user_record,
 )
-from management.db.identity.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.db.identity.user_tenant import insert_user_tenant
 from management.db.models import RolePermission, UserAccount
 from management.services.permission.asset_owner import (

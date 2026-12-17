@@ -15,19 +15,11 @@ from typing import Optional
 from fastapi import Header, Request
 
 from contracts.authentication import AuthenticatedIdentity, CredentialKind
-from contracts.constants.constants import NORTHBOUND_PATH_PREFIX
 from contracts.errors.exceptions import UnauthorizedError
-from management.utils.request_context import get_request_id
+from web.server.northbound import credential_kind_for_path, record_api_key_usage
+from web.server.request_context import get_request_id
 
 logger = logging.getLogger(__name__)
-
-# The lane policy is shared Web-layer plumbing: the ops ``/nb`` mirror selects
-# the same credential kind without importing this (management-only) module.
-# Re-exported here so existing management call sites keep working.
-from web.server.northbound import (  # noqa: F401 - re-exported
-    credential_kind_for_path,
-    is_northbound_path,
-)
 
 
 def _request_path(request: Request) -> str:
@@ -42,8 +34,7 @@ async def unified_identity(
     """Resolve the principal via the gateway-bound identity, with a legacy
     self-verification fallback. Late imports keep module load light.
     """
-    from management.services.identity.northbound import submit_api_key_usage
-    from management.services.identity.session import authenticate_identity
+    from permission.authentication.session import authenticate_identity
 
     path = _request_path(request)
     kind = credential_kind_for_path(path)
@@ -58,3 +49,24 @@ async def unified_identity(
         # request event loop, and admission failure only drops the accounting.
         submit_api_key_usage(principal, request)
     return principal
+
+
+def submit_api_key_usage(principal: AuthenticatedIdentity, request=None) -> None:
+    """Queue best-effort accounting on a managed lane, never on the event loop.
+
+    The ledger write is synchronous database I/O; running it inside the async
+    identity dependency would stall every API-key request on a slow database.
+    Admission failure (lane full, manager not running) drops the accounting
+    with a warning: usage statistics must never block an authenticated call.
+    """
+    from management.thread_management import config_thread_manager
+    from nexent.core.concurrency import ManagedTaskSpec
+
+    try:
+        config_thread_manager.submit(
+            "control-io",
+            ManagedTaskSpec(task_name="record-api-key-usage", owner="config"),
+            record_api_key_usage, principal, request,
+        )
+    except Exception as exc:
+        logging.warning("API key usage accounting dropped: %s", exc)

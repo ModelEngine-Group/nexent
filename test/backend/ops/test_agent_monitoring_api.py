@@ -11,7 +11,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from management.services.identity.session import authenticate
+from permission.authentication.session import authenticate
 from ops.api import monitoring
 from ops.monitoring.query import read_agents, read_models
 from permission import rbac

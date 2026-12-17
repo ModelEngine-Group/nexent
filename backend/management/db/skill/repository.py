@@ -18,7 +18,7 @@ from infrastructure.rdb.client import get_db_session
 from management.db.models import SkillInfo, SkillToolRelation, SkillInstance, ToolInfo
 from management.db.skill.catalog import retire_inactive_skill_listings
 from infrastructure.rdb.orm import filter_property, as_dict
-from management.utils.serialization import convert_list_to_string, convert_string_to_list
+from infrastructure.rdb.serialization import convert_list_to_string, convert_string_to_list
 from management.utils.skill_params import strip_params_comments_for_db
 
 logger = logging.getLogger(__name__)

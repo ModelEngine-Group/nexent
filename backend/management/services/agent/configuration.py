@@ -49,7 +49,7 @@ from management.db.agent.repository import (
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.agent.version import batch_query_current_version_nos, batch_search_version_names
 from infrastructure.rdb.agent_snapshot_records import query_current_version_no
-from management.db.identity.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from infrastructure.rdb.model_records import get_model_by_model_id
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import (
@@ -64,7 +64,7 @@ from management.services.agent.naming import (
     generate_unique_agent_value,
     regenerate_agent_value,
 )
-from infrastructure.agent_debug_access import authorize_debug_version
+from agent_execution.preparation.debug_access import authorize_debug_version
 from management.services.agent.read import (
     apply_deleted_model_reason,
     check_agent_availability,
@@ -76,11 +76,11 @@ from nexent.core.concurrency import run_blocking
 from management.services.agent.preparation.reasoning import (
     snapshot_agent_reasoning_config as build_reasoning_snapshot,
 )
-from infrastructure.agent_debug_access import resolve_agent_list_permission
+from agent_execution.preparation.debug_access import resolve_agent_list_permission
 from management.services.agent.transfer import _get_user_group_ids
 from management.services.identity.display import enrich_cas_usernames
 from management.services.configuration.tenant.settings import tenant_config_manager
-from management.utils.serialization import convert_list_to_string, convert_string_to_list
+from infrastructure.rdb.serialization import convert_list_to_string, convert_string_to_list
 
 logger = logging.getLogger(__name__)
 
@@ -668,7 +668,7 @@ async def update_agent_info_impl(
     existing_instances = []
     enabled_set = set()
     if request.enabled_tool_ids is not None:
-        from management.services.configuration.resource_denylist import load_tool_denylist
+        from permission.resource_denylist import load_tool_denylist
 
         tools = query_tools_by_ids(list(set(request.enabled_tool_ids)))
         enabled_set = {tool["tool_id"] for tool in tools if tool.get("is_available") is not False}
@@ -684,7 +684,7 @@ async def update_agent_info_impl(
     existing_skill_instances = None
     requested_skills = getattr(request, "skill_instances", None)
     if isinstance(requested_skills, list) or request.enabled_skill_ids is not None:
-        from management.services.configuration.resource_denylist import load_tool_denylist
+        from permission.resource_denylist import load_tool_denylist
 
         selected_skills = ({item.skill_id for item in requested_skills if item.enabled}
                            if isinstance(requested_skills, list) else set(request.enabled_skill_ids or []))

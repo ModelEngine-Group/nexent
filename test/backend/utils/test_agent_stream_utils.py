@@ -2,6 +2,8 @@
 
 """Unit tests for Agent stream and skill-file helpers."""
 
+from infrastructure.agent_output.artifacts import enrich_file_uploads_with_presigned_urls
+from infrastructure.agent_output.artifacts import transform_skill_files_to_standard_format
 import json
 import os
 from unittest.mock import MagicMock, patch
@@ -52,7 +54,7 @@ def test_failed_presigned_url_lookup_keeps_uploaded_file_metadata(mocker):
     uploads = [{"object_name": "outputs/result.txt", "url": "stored", "size": 10}]
     mocker.patch.object(artifact_signing, "issue_download_url", side_effect=artifact_signing.InvalidObjectTicket)
     log = mocker.patch.object(artifact_signing.logger, "warning")
-    result = agent_artifacts_backend.enrich_file_uploads_with_presigned_urls(uploads)
+    result = enrich_file_uploads_with_presigned_urls(uploads)
     assert result == uploads and result[0] is not uploads[0]
     assert "presigned_url" not in result[0]
     log.assert_called_once()
@@ -105,7 +107,7 @@ class TestSerialization:
         }
 
     def test_transforms_only_permanent_file_fields(self):
-        assert agent_artifacts_backend.transform_skill_files_to_standard_format(
+        assert transform_skill_files_to_standard_format(
             [{"name": "a.txt", "size": 3, "preview_url": "/preview"}]
         ) == [
             {
@@ -126,7 +128,7 @@ class TestSerialization:
             "issue_download_url",
             return_value="https://api/file/fetch?signed",
         ):
-            result = agent_artifacts_backend.enrich_file_uploads_with_presigned_urls(uploads)
+            result = enrich_file_uploads_with_presigned_urls(uploads)
 
         assert "presigned_url" not in uploads[0]
         assert result[0]["presigned_url"] == "https://api/file/fetch?signed"
@@ -135,7 +137,7 @@ class TestSerialization:
         uploads = [{"object_name": "outputs/chart.png", "presigned_url": "existing"}]
 
         with patch.object(artifact_signing, "issue_download_url") as get_file_url:
-            result = agent_artifacts_backend.enrich_file_uploads_with_presigned_urls(uploads)
+            result = enrich_file_uploads_with_presigned_urls(uploads)
 
         assert result[0]["presigned_url"] == "existing"
         get_file_url.assert_not_called()

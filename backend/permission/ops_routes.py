@@ -3,8 +3,8 @@
 
 from fastapi import APIRouter, Depends, Query
 
-from management.services.identity.session import authenticate
-from management.services.permission.ops_access import resource_inventory
+from permission.authentication.session import authenticate
+from permission.inventory import resource_inventory
 from permission.models import CurrentUser
 from permission.operations import authorization_metadata, operations_scope
 

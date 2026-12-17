@@ -47,10 +47,10 @@ def stub_project_modules(monkeypatch, tmp_path):
     setattr(sys.modules["database"], "attachment_db", attach_mod)
     setattr(sys.modules["database"], "knowledge_db", knowledge_mod)
 
-    # management.services.identity.session
-    auth_mod = types.ModuleType("management.services.identity.session")
+    # permission.authentication.session
+    auth_mod = types.ModuleType("permission.authentication.session")
     setattr(auth_mod, "get_current_user_id", lambda authorization: ("user-1", "tenant-1"))
-    sys.modules["management.services.identity.session"] = auth_mod
+    sys.modules["permission.authentication.session"] = auth_mod
 
     # management.services.configuration.tenant.settings
     cfg_mod = types.ModuleType("management.services.configuration.tenant.settings")

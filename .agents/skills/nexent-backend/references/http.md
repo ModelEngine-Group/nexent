@@ -12,7 +12,7 @@ Start with the owning API under `backend/management/api/`, `backend/runtime/api/
 
 ## Requests and identity
 
-- Gateway verifies external credentials and signs forwarded identity. Use the target service's existing verified identity dependency and enforce resource authorization in the owning service. In Management, follow the identity helpers in `management.services.identity.session` where applicable. Pass verified user and tenant IDs to business operations. Internal AgentOS routes use the service principal from [AgentOS](agentos.md).
+- Gateway verifies external credentials and signs forwarded identity. Use the target service's existing verified identity dependency and enforce resource authorization in the owning service. In Management, follow the identity helpers in `permission.authentication.session` where applicable. Pass verified user and tenant IDs to business operations. Internal AgentOS routes use the service principal from [AgentOS](agentos.md).
 - Use Pydantic for complex request bodies. Place shared schemas in the owning module under `contracts/`; use `Body(..., embed=True)` for atomic named fields. Use `Query`, `Path`, and `Header` for the corresponding input locations.
 - Recommended new list pagination is page 1, page size 20, and page-size bounds 1 through 100. Return `items` / `total` or an established response shape; support ordering/filters where appropriate.
 

@@ -16,15 +16,15 @@ from nexent.memory import models as runtime_memory_models
 
 # Load the real compatibility helpers before this fixture replaces SDK model packages.
 import nexent.core.model_service.compatibility.legacy_config
-from infrastructure import agent_prompt_catalog
-import infrastructure.agent_tool_config
+from agent_execution.preparation import prompt_catalog as agent_prompt_catalog
+import agent_execution.preparation.tool_config
 import infrastructure.model_adapter
 from infrastructure import mcp_execution
 from nexent.core.agents.contracts.config import ModelConfig as RuntimeModelConfig
 import agentos.protocol
 from contracts.errors.exceptions import ValidationError as SkillValidationError
 from infrastructure.workspace_paths import create_run_workspace
-from infrastructure import agent_snapshot
+from agent_execution.snapshot import compiler as agent_snapshot
 from test.backend.configuration.helpers import system_config_snapshot
 
 from test.common.test_mocks import bootstrap_test_env
@@ -190,7 +190,7 @@ utils_mock.context_utils.build_context_inputs = MagicMock(return_value=[])
 
 # Add the mocked utils module to sys.modules
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.identity.session'] = utils_mock.auth_utils
+sys.modules['permission.authentication.session'] = utils_mock.auth_utils
 sys.modules['management.services.agent.preparation.context'] = utils_mock.context_utils
 
 # Provide a stub for the `boto3` module so that it can be imported safely even
@@ -592,14 +592,14 @@ _model_name_utils_mod.add_repo_to_name = lambda name, repo=None, **kwargs: name
 sys.modules["contracts.model_names"] = _model_name_utils_mod
 setattr(_utils_pkg, "model_name_utils", _model_name_utils_mod)
 
-_prompt_template_utils_mod = _create_stub_module("infrastructure.agent_prompt_catalog")
+_prompt_template_utils_mod = _create_stub_module("agent_execution.preparation.prompt_catalog")
 _prompt_template_utils_mod.get_agent_prompt_template = MagicMock(return_value="")
 _prompt_loader_stub.__dict__.update(_prompt_template_utils_mod.__dict__)
 _prompt_loader_stub.should_enable_memory_tool_policy = lambda names: "store_memory" in set(names)
 _prompt_loader_stub.should_enable_automation_tool_policy = (
     lambda names: "create_scheduled_task_proposal" in set(names)
 )
-sys.modules["infrastructure.agent_prompt_catalog"] = _prompt_loader_stub
+sys.modules["agent_execution.preparation.prompt_catalog"] = _prompt_loader_stub
 setattr(_utils_pkg, "prompt_template_utils", _prompt_template_utils_mod)
 
 _config_utils_mod = _create_stub_module("management.services.configuration.tenant.settings")
@@ -623,8 +623,8 @@ import management.services.agent.preparation.compiler as preparation_compiler
 import management.services.agent.preparation.resources as resource_preparation
 import management.services.agent.preparation.run as run_preparation
 import management.services.agent.preparation.tools as tool_preparation
-from infrastructure import agent_run_budget as model_budget
-import infrastructure.agent_model_config as model_bindings
+from agent_execution.preparation import run_budget as model_budget
+import agent_execution.preparation.model_config as model_bindings
 from infrastructure import agent_model_catalog, model_capacity_catalog
 
 preparation_compiler.get_agent_prompt_template = MagicMock()
@@ -650,12 +650,12 @@ from management.services.agent.preparation.inputs import _build_internal_s3_url
 from infrastructure.agent_attachments import _format_minio_files_for_content
 
 from infrastructure.agent_attachments import _convert_history_with_minio_files
-from infrastructure.agent_portable_tools import _normalize_tool_params_request
-from infrastructure.agent_portable_tools import _get_agent_tool_overrides
-from infrastructure.agent_portable_tools import _merge_tool_params
+from agent_execution.preparation.portable_tools import _normalize_tool_params_request
+from agent_execution.preparation.portable_tools import _get_agent_tool_overrides
+from agent_execution.preparation.portable_tools import _merge_tool_params
 from management.services.agent.preparation.resource_resolver import _resolve_runtime_tool_records
-from infrastructure.agent_run_budget import _resolve_input_budget
-from infrastructure.agent_run_budget import _resolve_context_budget
+from agent_execution.preparation.run_budget import _resolve_input_budget
+from agent_execution.preparation.run_budget import _resolve_context_budget
 from management.services.agent.preparation.compiler import _get_external_provider_service_for_search
 from management.services.agent.preparation.run import create_agent_run_info
 
@@ -1524,7 +1524,7 @@ class TestCreateToolConfigList:
         tool = MagicMock(class_name="AnalyzeTextFileTool")
         with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
                 patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as find_tools, \
-                patch('infrastructure.agent_preparation_analysis.prepare_analysis_tool', return_value=True) as prepare:
+                patch('agent_execution.preparation.analysis.prepare_analysis_tool', return_value=True) as prepare:
             mock_tool_config.return_value = tool
             find_tools.return_value = [{
                 "class_name": "AnalyzeTextFileTool", "name": "analyze_text_file", "description": "Analyze text",
@@ -1899,7 +1899,7 @@ class TestCreateToolConfigList:
                 patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
                 patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names', return_value={"idx_override": "Override KB"}), \
-                patch('infrastructure.agent_preparation_analysis.prepare_analysis_tool', return_value=True):
+                patch('agent_execution.preparation.analysis.prepare_analysis_tool', return_value=True):
             mock_tool_config.side_effect = [kb_tool, analyze_tool]
             mock_get_vector_db_core.return_value = 'vdb-core'
             mock_embedding.return_value = ('embedding-model', 1, {'status': 'ok'})
@@ -1978,7 +1978,7 @@ class TestCreateToolConfigList:
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
                 patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('infrastructure.agent_preparation_analysis.prepare_analysis_tool', return_value=True):
+                patch('agent_execution.preparation.analysis.prepare_analysis_tool', return_value=True):
             mock_tool_config.return_value = mock_tool_instance
 
             mock_search_tools.return_value = [
@@ -2196,7 +2196,7 @@ class TestCreateToolConfigList:
         with patch('management.services.agent.preparation.tools.ToolConfig', return_value=tool), \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
                 patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as find_tools, \
-                patch('infrastructure.agent_preparation_analysis.prepare_analysis_tool', return_value=False):
+                patch('agent_execution.preparation.analysis.prepare_analysis_tool', return_value=False):
             find_tools.return_value = [{
                 "class_name": "AnalyzeTextFileTool", "name": "analyze_text_file", "description": "Analyze text",
                 "inputs": "{}", "output_type": "array", "params": [], "source": "local", "usage": None,
@@ -2257,7 +2257,7 @@ class TestCreateAgentConfig:
                     'management.services.memory.runtime_embedding': MagicMock(compute_runtime_embedding=AsyncMock()),
                 }), \
                 patch(
-                    'infrastructure.agent_run_budget.ContextManagerConfig',
+                    'agent_execution.preparation.run_budget.ContextManagerConfig',
                     side_effect=lambda **kwargs: Mock(**kwargs),
                 ):
             mock_search_agent.return_value = {
@@ -4194,12 +4194,12 @@ class TestCreateModelConfigList:
         """Test case for model configuration list creation"""
         # Reset mock call count before test
         mock_model_config.reset_mock()
-        monkeypatch.setattr("infrastructure.agent_model_config.ModelConfig", mock_model_config)
+        monkeypatch.setattr("agent_execution.preparation.model_config.ModelConfig", mock_model_config)
 
         with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
                 patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
                 patch('infrastructure.agent_model_catalog.get_model_name_from_config') as mock_get_model_name, \
-                patch('infrastructure.agent_model_config.add_repo_to_name') as mock_add_repo:
+                patch('agent_execution.preparation.model_config.add_repo_to_name') as mock_add_repo:
 
             # Mock database records
             mock_get_records.return_value = [
@@ -4275,13 +4275,13 @@ class TestCreateModelConfigList:
     @pytest.mark.asyncio
     async def test_load_agent_model_catalog_includes_reasoning_metadata(self, monkeypatch):
         mock_model_config.reset_mock()
-        monkeypatch.setattr("infrastructure.agent_model_config.ModelConfig", mock_model_config)
+        monkeypatch.setattr("agent_execution.preparation.model_config.ModelConfig", mock_model_config)
         capability = {"status": "supported", "levels": ["low", "high"], "default": "high"}
         with patch('infrastructure.agent_model_catalog.get_model_records') as records, \
                 patch('infrastructure.agent_model_catalog.get_bound_model') as manager, \
-                patch('infrastructure.agent_model_config.get_model_name_from_config', return_value="default"), \
-                patch('infrastructure.agent_model_config.add_repo_to_name', return_value="openai/o3"), \
-                patch('infrastructure.agent_model_config._resolve_reasoning_capability', return_value=capability):
+                patch('agent_execution.preparation.model_config.get_model_name_from_config', return_value="default"), \
+                patch('agent_execution.preparation.model_config.add_repo_to_name', return_value="openai/o3"), \
+                patch('agent_execution.preparation.model_config._resolve_reasoning_capability', return_value=capability):
             records.return_value = [{
                 "display_name": "O3",
                 "api_key": "key",
@@ -4312,7 +4312,7 @@ class TestCreateModelConfigList:
 
         with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
                 patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
-                patch('infrastructure.agent_model_config.get_model_name_from_config') as mock_get_model_name:
+                patch('agent_execution.preparation.model_config.get_model_name_from_config') as mock_get_model_name:
 
             # Mock empty database records
             mock_get_records.return_value = []
@@ -4347,7 +4347,7 @@ class TestCreateModelConfigList:
 
         with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
                 patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
-                patch('infrastructure.agent_model_config.get_model_name_from_config') as mock_get_model_name:
+                patch('agent_execution.preparation.model_config.get_model_name_from_config') as mock_get_model_name:
 
             # Mock empty database records
             mock_get_records.return_value = []
@@ -4476,7 +4476,7 @@ class TestFilterMcpServersAndTools:
 class TestCreateAgentRunInfo:
     @pytest.fixture
     def compiler(self, monkeypatch):
-        from infrastructure import agent_snapshot
+        from agent_execution.snapshot import compiler as agent_snapshot
 
         config = types.SimpleNamespace(model_name="llm", agent_core="smolagents", worker_agents=[])
         compile_agent = AsyncMock(return_value=config)
@@ -4558,7 +4558,7 @@ class TestCreateAgentRunInfo:
         self, compiler, settings, effort, budget, expected,
     ):
         from agentos.protocol import TurnModelGeneration
-        from infrastructure.agent_model_overrides import apply_turn_model_generation
+        from agent_execution.preparation.model_overrides import apply_turn_model_generation
 
         control = ({"type": "budget_tokens", "min": 100, "max": 8192} if budget else
                    {"type": "effort", "values": ["low", "high"]})
@@ -4960,9 +4960,9 @@ class TestAdditionalAgentInfoCoverage:
 
     def test_resolve_input_budget_rejects_unknown_capacity_without_fixed_fallback(self):
         model_budget._CAPACITY_WARNING_EMITTED.clear()
-        with patch('infrastructure.agent_run_budget.resolve_capacity',
+        with patch('agent_execution.preparation.run_budget.resolve_capacity',
                    side_effect=MockProviderCapabilityUnknown("unknown provider")), \
-                patch('infrastructure.agent_run_budget.logger') as mock_logger:
+                patch('agent_execution.preparation.run_budget.logger') as mock_logger:
             with pytest.raises(MockProviderCapabilityUnknown):
                 _resolve_input_budget({"model_id": 7, "model_name": "unknown"})
         mock_logger.warning.assert_called_once()
@@ -4972,7 +4972,7 @@ class TestAdditionalAgentInfoCoverage:
         calculator = MagicMock()
         calculator.calculate_context_budget.side_effect = MockUncertaintyReserveBasisUnknown("missing context")
         with patch(
-            'infrastructure.agent_run_budget.ContextBudgetCalculator',
+            'agent_execution.preparation.run_budget.ContextBudgetCalculator',
             return_value=calculator,
         ):
             with pytest.raises(MockUncertaintyReserveBasisUnknown, match="missing context"):
@@ -4993,7 +4993,7 @@ class TestAdditionalAgentInfoCoverage:
         mock_tool_config.side_effect = [first_tool, second_tool]
 
         try:
-            with patch("infrastructure.agent_tool_config.ToolConfig", mock_tool_config):
+            with patch("agent_execution.preparation.tool_config.ToolConfig", mock_tool_config):
                 tool_preparation._inject_plan_tools(tools, True)
                 tool_preparation._inject_plan_tools(tools, True)
         finally:
@@ -5013,7 +5013,7 @@ class TestAdditionalAgentInfoCoverage:
         mock_tool_config.side_effect = [first_tool, second_tool]
 
         try:
-            with patch("infrastructure.agent_tool_config.ToolConfig", mock_tool_config):
+            with patch("agent_execution.preparation.tool_config.ToolConfig", mock_tool_config):
                 tool_preparation._inject_plan_tools(tools, False)
                 assert tools == []
                 assert mock_tool_config.call_count == 0
@@ -7523,7 +7523,7 @@ def test_saved_outlet_window_and_request_default_control_capacity_without_agent_
              "max_input_tokens": 180000, "max_output_tokens": 32000,
              "default_max_output_tokens": 2048}
     snapshot = MockModelCapacitySnapshot(context_window_tokens=200000, provider_input_limit_tokens=200000)
-    with patch("infrastructure.agent_run_budget.resolve_capacity", return_value=snapshot) as resolver:
+    with patch("agent_execution.preparation.run_budget.resolve_capacity", return_value=snapshot) as resolver:
         budget, monitoring, actual = _resolve_input_budget(model)
     assert actual is snapshot and budget == 200000
     assert resolver.call_args.kwargs["operator_overrides"] == {

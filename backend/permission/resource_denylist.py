@@ -4,11 +4,11 @@
 from hashlib import sha256
 
 from contracts.resource_denylist import GlobalDenylist, TenantDenylist
-from management.db.configuration import resource_denylist as repository
+from infrastructure.rdb import denylist_editor as repository
 
 from infrastructure.nl2agent_installable_catalog import filter_installable_catalog
 from infrastructure.rdb import client
-from infrastructure.resource_denylist import ToolDenylist as ToolDenylist
+from infrastructure.rdb import resource_denylist as policy
 from infrastructure.resource_denylist import load_tool_denylist as _load_tool_denylist
 from infrastructure.system_configuration.database import configuration_database
 
@@ -28,7 +28,7 @@ def _tenant_value(row):
 def load_tool_denylist(tenant_id, *, session=None):
     return _load_tool_denylist(
         tenant_id, session=session, sessions=client.get_db_session,
-        read_policy=repository.policy_values, blocked_tool_ids=repository.blocked_mcp_tool_ids,
+        read_policy=policy.policy_values, blocked_tool_ids=policy.blocked_mcp_tool_ids,
     )
 
 

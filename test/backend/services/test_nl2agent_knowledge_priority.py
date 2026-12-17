@@ -2,6 +2,7 @@
 
 """Knowledge resource recommendations use scores and the authorized resource catalog."""
 
+from infrastructure.nl2agent_resource_ranking import _score_resource_requirement
 from unittest.mock import AsyncMock
 
 import pytest
@@ -72,11 +73,11 @@ def test_native_bonus_is_small_and_uses_resource_identity(setup_policy, monkeypa
     monkeypatch.setattr(ranking, "_resource_name_similarity", lambda query, value: .2)
     native = tool("tool:2", "knowledge_base_search", "retrieve documents")
     alternative = {**native, "name": "other", "names": ["other"]}
-    native_score = legacy._score_resource_requirement(requirement, native)
-    other_score = legacy._score_resource_requirement(requirement, alternative)
+    native_score = _score_resource_requirement(requirement, native)
+    other_score = _score_resource_requirement(requirement, alternative)
     assert native_score - other_score == pytest.approx(.02)
     native["descriptions"] = ["opaque"]
-    assert legacy._score_resource_requirement(requirement, native) < other_score
+    assert _score_resource_requirement(requirement, native) < other_score
 
 
 @pytest.mark.asyncio

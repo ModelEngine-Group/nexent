@@ -96,16 +96,16 @@ def gate_client(monkeypatch):
 
     audit_calls = []
     from web.server import security_audit as audit_mod
-    from management.services.identity import northbound as nb_ident
+    from management.api.identity import dependency
 
     monkeypatch.setattr(
         audit_mod, "record_security_event", lambda *a, **k: audit_calls.append((a, k))
     )
-    monkeypatch.setattr(nb_ident, "submit_api_key_usage", lambda principal, request=None: None)
+    monkeypatch.setattr(dependency, "submit_api_key_usage", lambda principal, request=None: None)
 
     app = create_app(title="nb-gates", enable_monitoring=False)
     from management.api.northbound.gates import nb_capability_routers
-    from management.services.identity import dependency as dep
+    from management.api.identity import dependency as dep
 
     for router in nb_capability_routers():
         app.include_router(router)

@@ -16,9 +16,9 @@ from nexent.core.concurrency import run_blocking
 from permission.dac import resolve_knowledge_permissions
 
 from infrastructure.a2a_execution import extract_url_from_card
-from infrastructure.agent_preparation_skill_tools import build_fixed_skill_tools
-from infrastructure.agent_preparation_tools import read_runtime_tool_records
-from infrastructure.agent_tool_config import build_parallel_executor_tool_config
+from agent_execution.preparation.skill_tools import build_fixed_skill_tools
+from agent_execution.preparation.tools import read_runtime_tool_records
+from agent_execution.preparation.tool_config import build_parallel_executor_tool_config
 from infrastructure.automation_capabilities import assess_capabilities
 from infrastructure.rdb.a2a_execution_records import read_external_agent_bindings
 from infrastructure.rdb.account_access import (

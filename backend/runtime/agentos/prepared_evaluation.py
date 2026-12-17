@@ -29,14 +29,14 @@ from infrastructure.a2a_execution import (
     build_external_agent_config, external_agent_execution_revision, extract_url_from_card,
 )
 from infrastructure.agent_attachments import validate_attachment_references
-from infrastructure.agent_core_policy import apply_agent_core_policy
-from infrastructure.agent_model_config import (
+from agent_execution.preparation.core_policy import apply_agent_core_policy
+from agent_execution.preparation.model_config import (
     create_model_config_from_record, create_tenant_default_model_config, model_record_revision, normalize_model_revision,
 )
-from infrastructure.agent_model_overrides import (
+from agent_execution.preparation.model_overrides import (
     apply_run_model_generation, get_provider_body_patch, merge_provider_body, provider_body_revision,
 )
-from infrastructure.agent_tool_config import (
+from agent_execution.preparation.tool_config import (
     PLAN_TOOL_NAMES, build_parallel_executor_tool_config, build_plan_tool_configs,
 )
 from infrastructure.agentos_identity import ServicePrincipal

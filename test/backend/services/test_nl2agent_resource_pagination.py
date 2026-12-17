@@ -11,7 +11,7 @@ from management.services.agent.nl2agent import drafts as nl2agent_service
 def repository_pages(mocker):
     from infrastructure.resource_denylist import ToolDenylist
 
-    mocker.patch("management.services.configuration.resource_denylist.load_tool_denylist",
+    mocker.patch("permission.resource_denylist.load_tool_denylist",
                  return_value=ToolDenylist(frozenset(), frozenset()))
     mocker.patch("management.services.skill.transfer.get_official_skills_with_status", return_value=[])
     skill_pages = mocker.patch("management.services.skill.repository.list_skill_repository_listings_impl")

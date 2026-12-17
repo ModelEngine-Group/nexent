@@ -14,7 +14,6 @@ Main features include:
 
 from typing import Any, List, Optional
 
-from fastapi import Depends
 from management.services.knowledge_base.common import (
     ALLOWED_CHUNK_FIELDS,
     KnowledgeBaseNeedsModelConfigError,
@@ -45,7 +44,8 @@ class ElasticSearchService(KnowledgeBaseDocumentDeletionService):
         page: Optional[int] = None,
         page_size: Optional[int] = None,
         path_or_url: Optional[str] = None,
-        vdb_core: VectorDatabaseCore = Depends(get_vector_db_core),
+        *,
+        vdb_core: VectorDatabaseCore,
     ):
         """
         Adapt external DataMate file records to the established chunk-list response.

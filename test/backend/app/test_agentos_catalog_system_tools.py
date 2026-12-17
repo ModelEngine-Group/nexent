@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure import agent_snapshot_local_tool as local_tool
+from agent_execution.snapshot import local_tool
 from management.services.agent.preparation import tools
 from test.common.local_agent_tools import create_local_tool
 from runtime.agentos import prepared_local_tool

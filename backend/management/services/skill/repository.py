@@ -35,7 +35,7 @@ from contracts.errors.exceptions import (
 from contracts.roles import has_any_role, roles_from_record
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.user_tenant import get_user_email_map
-from management.db.identity.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.db.skill.catalog import (
     count_skill_repository_agent_references,
     get_skill_repository_by_id_and_publisher,
@@ -296,7 +296,7 @@ def ensure_skill_repository_access(user_id: str) -> None:
     user_role = _get_user_role(user_id)
     if has_any_role(user_role, {"DEV", "ADMIN", "SU", "ASSET_OWNER"}):
         return
-    from management.db.permission.roles import check_role_permission
+    from infrastructure.rdb.role_permissions import check_role_permission
 
     if not check_role_permission(user_role, permission_type="LEFT_NAV_MENU", permission_subtype="/resource-space"):
         raise ForbiddenError("User is not authorized to access Skill Repository")

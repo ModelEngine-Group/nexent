@@ -82,7 +82,6 @@ MIGRATED_MODULES = {
     'automation/runner.py',
     'automation/scheduler.py',
     'automation/service.py',
-    'configuration/resource_denylist.py',
     'configuration/tenant/public_models.py',
     'configuration/tenant/service.py',
     'configuration/tenant/settings.py',
@@ -101,6 +100,7 @@ MIGRATED_MODULES = {
     'conversation/service.py',
     'conversation/sharing.py',
     'evaluation/analysis.py',
+    'evaluation/annotations.py',
     'evaluation/case_generation.py',
     'evaluation/common.py',
     'evaluation/dispatch.py',
@@ -280,6 +280,7 @@ MIGRATED_MODULES = {
     'memory/access.py',
     'memory/agentos_callback.py',
     'memory/context.py',
+    'memory/dreaming/preferences.py',
     'memory/dreaming/scheduler.py',
     'memory/dreaming/service.py',
     'memory/dreaming/summarizer.py',
@@ -330,23 +331,16 @@ MIGRATED_MODULES = {
     'permission/asset_owner.py',
     'identity/authentication.py',
     'identity/cas.py',
-    'identity/credentials.py',
-    'identity/dependency.py',
     'identity/display.py',
-    'identity/gate_policies.py',
     'identity/gateway_lookup.py',
     'identity/groups.py',
     'identity/invitations.py',
     'identity/local_session.py',
-    'identity/northbound.py',
     'identity/oauth.py',
     'identity/registration.py',
     'identity/roles.py',
-    'identity/session.py',
-    'identity/signatures.py',
     'identity/tenants.py',
     'identity/users.py',
-    'permission/ops_access.py',
     'repository/agent/bundles.py',
     'repository/agent/common.py',
     'repository/agent/icons.py',
@@ -567,3 +561,24 @@ def test_management_image_uses_kombu_without_packaging_the_legacy_worker():
     dockerfile = PROJECT_ROOT / "deploy/images/dockerfiles/main/Dockerfile"
     assert "backend/data_process/" not in dockerfile.read_text(encoding="utf-8")
     assert not (MANAGEMENT_SERVICES / "knowledge_base/task_state.py").exists()
+
+
+def test_shared_agent_execution_and_management_service_boundaries():
+    def check_imports(source, forbidden):
+        for node in ast.walk(ast.parse(source.read_bytes())):
+            if isinstance(node, ast.Import):
+                modules = [item.name for item in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                modules = [f"{node.module}.{item.name}" for item in node.names]
+            else:
+                continue
+            for module in modules:
+                name = module.removeprefix("backend.")
+                assert not name.startswith(forbidden), (source, node.lineno, module)
+
+    for source in (BACKEND_ROOT / "agent_execution").rglob("*.py"):
+        check_imports(source, ("management.", "runtime.", "ops.", "gateway."))
+    for name in ("memory/access.py", "memory/dreaming/preferences.py", "evaluation/annotations.py"):
+        check_imports(MANAGEMENT_SERVICES / name, ("fastapi.", "starlette.", "management.api."))
+    for name in ("config", "dreaming", "record", "long_term"):
+        check_imports(BACKEND_ROOT / "management/api/memory" / f"{name}.py", ("management.db.", "infrastructure.rdb."))

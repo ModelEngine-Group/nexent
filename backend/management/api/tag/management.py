@@ -42,11 +42,10 @@ from contracts.tag import (
     TagValueUsageResponse,
     ToolTagAssignmentBatchRequest,
 )
-from management.services.identity.session import get_current_user_context
-from management.db.permission.roles import check_role_permission
+from permission.authentication.session import get_current_user_context
+from infrastructure.rdb.role_permissions import check_role_permission
 from management.services.tag.library import TagManagementService
 from management.services.tag.resources import AuthenticatedCaller
-from management.services.identity.session import get_current_user_context
 
 router = APIRouter(prefix="/tag-libraries", tags=["tag-libraries"])
 

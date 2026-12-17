@@ -26,14 +26,12 @@ from contracts.nl2agent_resource_tools import (
     build_nl2a_wrapper,
     RecommendResourcesInput,
     RecommendResourcesOutput,
-    ResourceSearchOutput as ResourceSearchOutput,
     SearchInstalledResourcesInput,
     SearchUninstalledResourcesInput,
     _dump_resource_search_input_error,
     _dump_resource_tool_error,
 )
 from infrastructure.nl2agent_draft_fields import (
-    AgentDraftFields as AgentDraftFields,
     SaveAgentDraftFieldsError,
     SaveAgentDraftFieldsInput,
     SaveAgentDraftFieldsSuccess,
@@ -47,7 +45,7 @@ from infrastructure.nl2agent_tool_config import (
     SEARCH_INSTALLED_RESOURCES_DESCRIPTION,
     VALIDATE_AGENT_GENERATION_COMPLETE_DESCRIPTION,
 )
-from management.services.identity.session import authenticate_identity, get_current_user_id
+from permission.authentication.session import authenticate_identity, get_current_user_id
 
 logger = logging.getLogger(__name__)
 

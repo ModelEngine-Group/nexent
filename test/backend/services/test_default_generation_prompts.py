@@ -5,10 +5,10 @@
 import pytest
 
 from contracts import agent as model
-from infrastructure import agent_prompt_catalog
+from agent_execution.preparation import prompt_catalog as agent_prompt_catalog
 from management.db.models import AgentInfo, TableBase
 from management.services.agent import naming
-from infrastructure import agent_prompt_catalog as prompt
+from agent_execution.preparation import prompt_catalog as prompt
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])

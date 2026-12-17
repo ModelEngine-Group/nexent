@@ -8,7 +8,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from management.services.identity.session import authenticate
+from permission.authentication.session import authenticate
 from ops.api import monitoring
 from ops.monitoring.agent_tokens import AgentTokenUsage
 from permission import rbac

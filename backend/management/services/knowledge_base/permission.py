@@ -10,7 +10,7 @@ from typing import List, Optional
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, PERMISSION_EDIT
 from contracts.roles import roles_from_record
 from management.db.identity.group import query_group_ids_by_user
-from management.db.identity.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from permission.dac import resolve_knowledge_permissions
 
 logger = logging.getLogger("knowledge_base_permission_service")

@@ -14,7 +14,7 @@ from nexent.core.models.capacity_budget import InvalidReservePolicy
 
 # Patch storage factory before importing
 with patch_minio_client_initialization():
-    from infrastructure.agent_context_policy import (
+    from agent_execution.preparation.context_policy import (
         CONTEXT_COMPACTION_TRIGGER_RATIO_KEY,
         LEGACY_CONTEXT_SOFT_LIMIT_RATIO_KEY,
         CONTEXT_POLICY_KEY,

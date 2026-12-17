@@ -25,7 +25,7 @@ KEY = "local-central-auth-fixture-not-for-deployment"
 @pytest.mark.asyncio
 @pytest.mark.parametrize("credential", ["missing", "expired", "wrong-signature", "valid", "revoked", "unavailable"])
 async def test_logout_transfers_verified_identity_and_preserves_idempotency(auth_config, monkeypatch, credential):
-    from management.services.identity import session as account_session
+    from permission.authentication import session as account_session
 
     monkeypatch.setattr(environment, "GATEWAY_AUTH_ENABLED", True)
     lookups, revocations = [], []
@@ -215,7 +215,7 @@ async def test_enabled_gateway_fails_startup_without_signing_configuration(monke
 def test_compatibility_identity_helpers_consume_context_without_credential_queries(monkeypatch):
     from contracts.authentication import CredentialKind
     from contracts.errors.exceptions import TokenExpiredError
-    from management.services.identity import session as auth
+    from permission.authentication import session as auth
 
     def forbidden(*args, **kwargs):
         raise AssertionError("Business helper revalidated external credentials")

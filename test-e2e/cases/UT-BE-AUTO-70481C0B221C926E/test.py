@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from infrastructure.agent_context_policy import (
+from agent_execution.preparation.context_policy import (
     CONTEXT_COMPACTION_TRIGGER_RATIO_KEY,
     LEGACY_CONTEXT_SOFT_LIMIT_RATIO_KEY,
 )

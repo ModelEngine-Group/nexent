@@ -20,7 +20,7 @@ from runtime.knowledge_base.base_deletion_service import KnowledgeBaseDeletionSe
 from runtime.knowledge_base.composition import knowledge_jobs, require_knowledge_grant
 from runtime.knowledge_base.search import KnowledgeSearchService
 
-from infrastructure.agent_model_config import normalize_model_revision
+from agent_execution.preparation.model_config import normalize_model_revision
 
 logger = logging.getLogger(__name__)
 

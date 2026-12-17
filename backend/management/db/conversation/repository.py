@@ -52,12 +52,12 @@ from infrastructure.rdb.conversation_projection import (
 )
 from infrastructure.rdb.conversation_projection import parse_history_summary_content as _parse_history_summary_content  # noqa: F401
 from management.db.conversation.branch_titles import build_branch_title as _build_branch_title
-from management.db.conversation.classification import (
+from infrastructure.rdb.conversation_classification import (
     executor_system_key,
     is_standalone_nl2agent_history,
     is_workbench_history,
 )
-from management.db.identity.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
 from infrastructure.rdb.conversation_source import ConversationSourceImage, ConversationSourceSearch
 from infrastructure.rdb.knowledge_search_records import KnowledgeRecord

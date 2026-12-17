@@ -10,7 +10,7 @@ from typing import Any, Dict, Optional
 
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.client import get_db_session
-from management.db.identity.models import UserCasSession
+from infrastructure.rdb.credential_records import UserCasSession
 
 
 def create_cas_session(
@@ -50,23 +50,6 @@ def get_cas_session_by_session_id(session_id: str) -> Optional[Dict[str, Any]]:
             .first()
         )
         return as_dict(result) if result else None
-
-
-def is_cas_session_active(session_id: str) -> bool:
-    if not session_id:
-        return False
-    with get_db_session() as session:
-        result = (
-            session.query(UserCasSession)
-            .filter(
-                UserCasSession.session_id == session_id,
-                UserCasSession.status == CAS_SESSION_ACTIVE,
-                UserCasSession.expires_at > datetime.now(),
-                UserCasSession.delete_flag == "N",
-            )
-            .first()
-        )
-        return result is not None
 
 
 def revoke_cas_session_by_session_id(session_id: str, actor: str = "cas") -> int:

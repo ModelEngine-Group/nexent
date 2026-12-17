@@ -11,7 +11,7 @@ from nexent.storage.errors import Conflict, InvalidInput, ScopeDenied
 from nexent.storage.models import Comparison, Junction, PageRequest, RecordQuery, Sort
 from runtime.knowledge_base.chunk_journal import ChunkMutationJournal
 
-from infrastructure.agent_model_config import normalize_model_revision
+from agent_execution.preparation.model_config import normalize_model_revision
 
 
 def validate_read_ports(records, vectors, grant, actor):

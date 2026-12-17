@@ -29,8 +29,8 @@ from ext_components.aidp.services.aidp_permission_service import require_permiss
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse, Response
-from management.services.identity.dependency import unified_identity
-from management.utils.request_context import get_request_id
+from management.api.identity.dependency import unified_identity
+from web.server.request_context import get_request_id
 from starlette.concurrency import run_in_threadpool
 
 logger = logging.getLogger(__name__)

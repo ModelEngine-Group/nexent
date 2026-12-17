@@ -7,8 +7,8 @@ import pytest
 
 from contracts.agent import AgentRequest
 from agentos.protocol import AgentRunReference, PreparedAgentRun, PreparedEphemeralRun
-from infrastructure.agent_model_config import create_model_config_from_record
-from infrastructure import agent_debug_access as authorization
+from agent_execution.preparation.model_config import create_model_config_from_record
+from agent_execution.preparation import debug_access as authorization
 from management.services.agent.preparation import evaluation_snapshot, run
 from management.services.model.run import controls as run_controls
 from nexent.core.agents.contracts.config import AgentConfig

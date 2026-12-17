@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Management account/session business and verified-principal adapters."""
+"""Shared session verification and authenticated principal resolution."""
 
 import hashlib
 import hmac
@@ -57,16 +57,17 @@ from permission.identity.internal_tokens import (
     INTERNAL_RUNTIME_JWT_TTL_SECONDS,
     generate_internal_runtime_jwt,
 )
-from management.services.identity.signatures import (
+from permission.authentication.credentials import require_active_account
+from permission.authentication.signatures import (
     TIMESTAMP_VALIDITY_WINDOW,
     calculate_hmac_signature,
     validate_timestamp,
 )
-from management.db.identity.cas_session import is_cas_session_active
-from management.db.identity.local_session import is_local_session_active
+from infrastructure.rdb.session_access import is_cas_session_active
+from infrastructure.rdb.session_access import is_local_session_active
 from permission.identity.token_codec import is_local_session_id
-from management.db.identity.membership import get_user_tenant_by_user_id
-from management.utils.request_context import get_user_language
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
+from web.server.language import get_user_language
 from permission.models import CurrentUser
 
 # Module logger
@@ -222,9 +223,22 @@ def _decode_jwt_token_for_expiry(token: str) -> dict:
     return token_codec.decode_lifetime(token, key=JWT_SECRET)
 
 
+def _decode_jwt_token_for_expiry(token: str) -> dict:
+    """
+    Decode JWT claims for session timing after verifying the token signature.
+
+    Expiration validation is intentionally disabled so callers can compute the
+    original token lifetime even when the token is already expired.
+    """
+    if not JWT_SECRET:
+        raise TokenExpiredError("JWT verification is not configured")
+
+    return token_codec.decode_lifetime(token, key=JWT_SECRET)
+
+
 def require_active_account(user_id: str) -> dict:
     """Reject deleted identities before any business authorization."""
-    from management.db.identity.account import get_account
+    from infrastructure.rdb.account_lookup import get_account
 
     account = get_account(user_id)
     if not account or account["delete_flag"] != "N":
@@ -619,7 +633,7 @@ def authenticate_identity(
             kind=kind,
         )
     if kind == CredentialKind.API_KEY:
-        from management.services.identity.northbound import authenticate_api_key
+        from permission.authentication.northbound import authenticate_api_key
 
         return authenticate_api_key(authorization, request)
     if kind == CredentialKind.INTERNAL:

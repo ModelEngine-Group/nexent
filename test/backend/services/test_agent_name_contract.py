@@ -2,6 +2,7 @@
 
 """Internal write boundaries share identifier validation before side effects."""
 
+from infrastructure.nl2agent_draft_validation import Nl2AgentCompletionError
 from types import SimpleNamespace
 
 import pytest
@@ -110,5 +111,5 @@ async def test_generation_completion_uses_the_same_identifier_contract(mocker, n
             agent_id=1, tenant_id="tenant", user_id="owner",
         ) is None
     else:
-        with pytest.raises(service.Nl2AgentCompletionError, match="draft_fields_incomplete"):
+        with pytest.raises(Nl2AgentCompletionError, match="draft_fields_incomplete"):
             await service.validate_agent_generation_complete_impl(agent_id=1, tenant_id="tenant", user_id="owner")

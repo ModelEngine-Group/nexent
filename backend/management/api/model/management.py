@@ -69,7 +69,7 @@ from contracts.model import (
 from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
 from contracts.model import CapacitySuggestionRequestFields as CapacitySuggestionFields
 from contracts.roles import has_any_role
-from management.services.identity.session import authenticate, get_current_user_id
+from permission.authentication.session import authenticate, get_current_user_id
 from management.utils.managed_read import managed_read
 from management.utils.model_credentials import sanitize_model_credentials as _sanitize_model_credentials
 from contracts.errors.exceptions import ManagementReadBusyError
@@ -100,7 +100,6 @@ from management.services.model.profiles import (
 from infrastructure.model_reasoning import (
     get_model_reasoning_capability,
 )
-from management.services.identity.session import authenticate, get_current_user_id
 from permission.depends import require
 from permission.models import CurrentUser
 from nexent.core.concurrency import run_blocking

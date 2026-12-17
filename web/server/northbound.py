@@ -128,9 +128,7 @@ def record_api_key_usage(principal: AuthenticatedIdentity, request=None) -> None
 
     Accounting failures are warnings only: usage statistics must not become a
     business availability dependency, and the credential is already verified.
-    Moved verbatim from ``management/services/identity/northbound.py``
-    (the old location re-exports it) so the ops ``/nb`` mirror accounts into
-    the same ledger without importing management source.
+    Management and Ops record usage in the same ledger.
     """
     token_id = principal.token_id or 0
     if not token_id or token_id <= 0:

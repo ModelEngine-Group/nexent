@@ -17,20 +17,13 @@ from infrastructure.nl2agent_binding_facts import (
 from infrastructure.nl2agent_catalog import _normalize_labels, build_creator_catalog, is_recommendable_tool
 from infrastructure.nl2agent_draft_validation import (
     AGENT_DRAFT_FIELD_ORDER,
-    Nl2AgentCompletionError as Nl2AgentCompletionError,
     Nl2AgentDraftSaveError,
-    _requires_policy_clarification as _requires_policy_clarification,
     ordered_updated_fields,
     validate_draft_completion,
     validate_draft_patch,
 )
 from infrastructure.nl2agent_installable_catalog import project_installable_catalog
-from infrastructure.nl2agent_resource_ranking import (
-    _normalize_search_text,
-    _rank_resource_catalog,
-    _resource_similarity as _resource_similarity,
-    _score_resource_requirement as _score_resource_requirement,
-)
+from infrastructure.nl2agent_resource_ranking import _normalize_search_text, _rank_resource_catalog
 from infrastructure.nl2agent_resource_recommendation import (
     Nl2AgentResourceError,
     recommend_installed_resources,
@@ -150,7 +143,7 @@ def search_installed_mcp_tools_by_query(
     query = _normalize_search_text(query_text)
     scored_tools: list[tuple[float, int, dict[str, Any]]] = []
 
-    from management.services.configuration.resource_denylist import load_tool_denylist
+    from permission.resource_denylist import load_tool_denylist
 
     tools = query_all_tools(tenant_id=tenant_id)
     denylist = load_tool_denylist(tenant_id) if tools else None
@@ -228,7 +221,7 @@ async def _load_installed_resource_catalog(
         tenant_id=tenant_id,
         user_id=user_id,
     )
-    from management.services.configuration.resource_denylist import load_tool_denylist
+    from permission.resource_denylist import load_tool_denylist
 
     skill_policy = load_tool_denylist(tenant_id) if skills else None
     return build_creator_catalog(
@@ -316,7 +309,7 @@ async def _load_internal_uninstalled_resource_catalog(
         seen_cursors.add(next_cursor)
         cursor = next_cursor
 
-    from management.services.configuration.resource_denylist import (
+    from permission.resource_denylist import (
         filter_uninstalled_resources,
     )
 

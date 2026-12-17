@@ -2,6 +2,7 @@
 
 """Single-prompt persistence and NL2Agent boundary regressions."""
 
+from infrastructure.nl2agent_draft_fields import AgentDraftFields
 import json
 
 import pytest
@@ -29,13 +30,13 @@ async def test_invalid_model_payload_never_reaches_authorization_or_storage(mock
 
 
 def test_tool_schema_accepts_only_complete_prompt_and_array_questions():
-    properties = tools.AgentDraftFields.model_json_schema()["properties"]
+    properties = AgentDraftFields.model_json_schema()["properties"]
     assert "constraint_prompt" not in properties
     assert "few_shots_prompt" not in properties
-    fields = tools.AgentDraftFields(prompt="Complete prompt", example_questions=["Q1", "Q2"])
+    fields = AgentDraftFields(prompt="Complete prompt", example_questions=["Q1", "Q2"])
     assert fields.model_dump(exclude_unset=True) == {"prompt": "Complete prompt", "example_questions": ["Q1", "Q2"]}
     with pytest.raises(ValidationError):
-        tools.AgentDraftFields(example_questions=[{"question": "Q"}])
+        AgentDraftFields(example_questions=[{"question": "Q"}])
 
 
 @pytest.mark.parametrize("fields,expected", [

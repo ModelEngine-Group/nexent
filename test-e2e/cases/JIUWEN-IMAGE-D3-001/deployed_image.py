@@ -10,7 +10,7 @@ import traceback
 import httpx
 from infrastructure.rdb.client import get_db_session
 from management.db.models import AgentInfo, ConversationMessage, ConversationMessageUnit, ConversationRecord
-from management.services.identity.session import generate_session_jwt
+from permission.authentication.session import generate_session_jwt
 
 
 def main():

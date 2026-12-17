@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 # Keep database/service initialization outside this HTTP logging regression.
 with pytest.MonkeyPatch.context() as imports:
-    for name in ("management.services.identity.session", "management.services.identity.users",
+    for name in ("permission.authentication.session", "management.services.identity.users",
                  "management.services.identity.roles", "management.db.identity.user_tenant",
                  "web.server.security_audit", "permission.role_assignment"):
         imports.setitem(sys.modules, name, MagicMock())

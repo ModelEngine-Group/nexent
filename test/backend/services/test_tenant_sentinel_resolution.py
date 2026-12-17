@@ -12,7 +12,7 @@ from contracts.constants.constants import (
 )
 from infrastructure.rdb import client as rdb_client
 from infrastructure.rdb.tenant_config_record import TenantConfig
-from management.services.identity import session as session_module
+from permission.authentication import session as session_module
 
 
 def _identity(user_id="su-user", tenant_id=DEFAULT_TENANT_ID, roles=("SU",)):

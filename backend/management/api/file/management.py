@@ -19,7 +19,6 @@ from fastapi import APIRouter, Body, File, Form, Header, HTTPException, Query, R
 from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from management.utils.knowledge_permission import require_knowledge_base_edit_permission
-from contracts.errors.exceptions import AppException, FileTooLargeException, NotFoundException, QuotaExceededError, UnauthorizedError, UnsupportedFileTypeException
 from contracts.constants.constants import CONFIG_SERVICE_NAME
 from management.services.file.service import (
     check_file_access,
@@ -30,7 +29,7 @@ from management.services.file.service import (
 from management.services.file.object_deletion import delete_file_impl
 from management.services.file.preview import resolve_preview_file
 from web.server.security_audit import AUDIT_DETAIL_LIST_LIMIT, record_security_event
-from management.services.identity.session import get_current_user_id
+from permission.authentication.session import get_current_user_id
 from management.services.knowledge_base.ingestion.admission import submit_knowledge_files
 
 

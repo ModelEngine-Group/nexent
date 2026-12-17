@@ -2,6 +2,8 @@
 
 """Publish only owned, stable artifact metadata across the public stream boundary."""
 
+from infrastructure.agent_output.agentos_events import present_legacy_journal
+from infrastructure.agent_output.artifacts import enrich_file_uploads_with_presigned_urls
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -21,7 +23,7 @@ FOREIGN = f"workspace/another-user/{RUN_ID}/outputs/hidden.txt"
 @pytest.fixture
 def signer(mocker):
     async def sign(_label, callback, artifacts, *, lane, owner):
-        assert callback is events.enrich_file_uploads_with_presigned_urls
+        assert callback is enrich_file_uploads_with_presigned_urls
         assert (lane, owner) == ("control-io", "management")
         return [{**item, "download_url": "https://example.test/download"} for item in artifacts]
 
@@ -97,7 +99,7 @@ async def test_legacy_stream_filters_private_units_and_rejects_invalid_terminal(
         yield f"id: {RUN_ID}:1\nevent: agentos_execution_fact\ndata: {{\"content\":\"private\"}}\n\n".encode()
         yield f"id: {RUN_ID}:2\nevent: agentos_terminal\n".encode() + terminal + b"\n\n"
 
-    projected = events.present_legacy_journal(StreamingResponse(upstream()), RUN_ID, 3, 2)
+    projected = present_legacy_journal(StreamingResponse(upstream()), RUN_ID, 3, 2)
     data = b"".join([part async for part in projected.body_iterator])
     assert b": keep-alive" in data
     assert b"private" not in data and b"agentos_execution_fact" not in data

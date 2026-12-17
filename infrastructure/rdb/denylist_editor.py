@@ -8,8 +8,6 @@ from infrastructure.rdb.mcp_execution_records import McpRecord, ToolInfo
 from infrastructure.rdb.resource_denylist import (
     _global_config_query,
     _tenant_config_query,
-    blocked_mcp_tool_ids as blocked_mcp_tool_ids,
-    policy_values as policy_values,
 )
 from infrastructure.rdb.skill_execution_records import SkillInfo
 from infrastructure.rdb.tenant_config_record import TenantConfig

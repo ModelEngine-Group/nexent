@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from infrastructure import agent_snapshot
+from agent_execution.snapshot import compiler as agent_snapshot
 
 from types import SimpleNamespace
 
@@ -27,7 +27,7 @@ from test.backend.app.test_agentos_prepared_evaluation import model_record
 @pytest.mark.asyncio
 async def test_media_analysis_compiler_uses_model_reference_and_runtime_storage(mocker, name, class_name, modality, slot, aliased):
     from management.services.agent.preparation import tools
-    from infrastructure import agent_preparation_analysis as analysis
+    from agent_execution.preparation import analysis
     from runtime.agentos import prepared_analysis
 
     canonical_name = name
@@ -84,7 +84,7 @@ async def test_media_analysis_compiler_uses_model_reference_and_runtime_storage(
 ])
 @pytest.mark.parametrize("aliased", [False, True])
 def test_media_analysis_refuses_invalid_model_before_adapter_creation(mocker, change, status, aliased):
-    from infrastructure import agent_preparation_analysis as analysis
+    from agent_execution.preparation import analysis
     from runtime.agentos import prepared_analysis
 
     record = model_record(model_id=9, model_type="vlm")
@@ -106,7 +106,7 @@ def test_media_analysis_refuses_invalid_model_before_adapter_creation(mocker, ch
 
 
 def test_media_analysis_keeps_missing_default_model(mocker):
-    from infrastructure import agent_preparation_analysis as analysis
+    from agent_execution.preparation import analysis
     from runtime.agentos import prepared_analysis
 
     mocker.patch.object(analysis, "get_bound_model", return_value={})

@@ -22,8 +22,8 @@ from runtime.agentos.persisted_agent_preparation import (
 )
 
 from infrastructure.agent_context_inputs import prepend_current_time
-from infrastructure.agent_knowledge_scope import resolve_root_version
-from infrastructure.agent_snapshot_input import export_conversation_history
+from agent_execution.preparation.knowledge_scope import resolve_root_version
+from agent_execution.snapshot.input import export_conversation_history
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.monitoring.runtime_catalog import prepare_runtime_monitoring_catalog
 from infrastructure.rdb.automation_messages import read_manual_automation_turn

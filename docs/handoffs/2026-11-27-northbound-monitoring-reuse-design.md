@@ -14,7 +14,7 @@ session 凭据。本设计将其暴露给北向调用方（API Key 认证）。�
 
 1. **路径**：`/nb/v1/monitoring/*`——进入 `/nb/v1` 规范命名空间（与 Management 的
    `/nb/v1/automations` 等同级）。外层 `/nb` 是网关凭据策略判定前缀
-   （`gateway/exposure/registry.py` 与 `management/services/identity/dependency.py`
+   （`gateway/exposure/registry.py` 与 `management/api/identity/dependency.py`
    的安全不变量，保持不动）。
 2. **门控式**：手写 24 个薄门控函数（Management 门控的正统做法，`@nb_exposed` 声明 →
    生成器编译进快照）。v1 曾用"双挂载复用"（`include_router(ops_router, prefix="/nb")` →

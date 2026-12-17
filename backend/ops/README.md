@@ -442,5 +442,5 @@ uses a per-pod log directory to avoid concurrent rotation.
 - `management/db/trajectory/`: shared ORM and transactional capture/projection writes.
 - `infrastructure/trace/`: shared file primitives and Runtime capture wiring.
 
-Database identity and permission access is reused from management. Resource inventory
+Ops shares authentication and authorization through permission/ and reads data through infrastructure/rdb/. Resource inventory
 selects metadata fields explicitly and excludes credentials and content.

@@ -39,60 +39,8 @@ COPY backend/ext_components/__init__.py /opt/backend/ext_components/
 COPY backend/ext_components/aidp/__init__.py /opt/backend/ext_components/aidp/
 COPY backend/ext_components/aidp/consts/aidp_exceptions.py /opt/backend/ext_components/aidp/consts/
 COPY web/__init__.py web/logging.py web/rotating_file_handler.py /opt/web/
-COPY web/server/__init__.py web/server/exception_handlers.py web/server/northbound.py web/server/request_context.py /opt/web/server/
+COPY web/server/__init__.py web/server/exception_handlers.py web/server/northbound.py web/server/language.py web/server/request_context.py /opt/web/server/
 COPY infrastructure/redis /opt/infrastructure/redis
-COPY backend/management/__init__.py /opt/backend/management/
-COPY backend/management/api/__init__.py /opt/backend/management/api/
-COPY backend/management/api/permission /opt/backend/management/api/permission
-COPY \
-    backend/management/db/__init__.py /opt/backend/management/db/
-COPY backend/management/db/permission /opt/backend/management/db/permission
-COPY backend/management/db/schema /opt/backend/management/db/schema
-COPY \
-    backend/management/db/configuration/__init__.py \
-    backend/management/db/configuration/resource_denylist.py \
-    /opt/backend/management/db/configuration/
-COPY \
-    backend/management/db/conversation/agent_history.py \
-    backend/management/db/conversation/__init__.py \
-    backend/management/db/conversation/branch_titles.py \
-    backend/management/db/conversation/classification.py \
-    backend/management/db/conversation/models.py \
-    backend/management/db/conversation/repository.py \
-    /opt/backend/management/db/conversation/
-COPY \
-    backend/management/db/identity/__init__.py \
-    backend/management/db/identity/account.py \
-    backend/management/db/identity/cas_session.py \
-    backend/management/db/identity/local_session.py \
-    backend/management/db/identity/membership.py \
-    backend/management/db/identity/models.py \
-    backend/management/db/identity/roles.py \
-    backend/management/db/identity/token.py \
-    backend/management/db/identity/user_tenant.py \
-    /opt/backend/management/db/identity/
-COPY backend/management/db/mcp/__init__.py backend/management/db/mcp/models.py /opt/backend/management/db/mcp/
-COPY backend/management/services/__init__.py /opt/backend/management/services/
-COPY backend/management/services/configuration/__init__.py \
-    backend/management/services/configuration/resource_denylist.py \
-    /opt/backend/management/services/configuration/
-COPY \
-    backend/management/services/permission/__init__.py \
-    backend/management/services/permission/ops_access.py \
-    /opt/backend/management/services/permission/
-COPY \
-    backend/management/services/identity/__init__.py \
-    backend/management/services/identity/credentials.py \
-    backend/management/services/identity/northbound.py \
-    backend/management/services/identity/session.py \
-    backend/management/services/identity/signatures.py \
-    /opt/backend/management/services/identity/
-COPY \
-    backend/management/utils/__init__.py \
-    backend/management/utils/account_passwords.py \
-    backend/management/utils/request_context.py \
-    backend/management/utils/serialization.py \
-    /opt/backend/management/utils/
 COPY \
     infrastructure/__init__.py \
     infrastructure/nl2agent_binding_facts.py \
@@ -102,6 +50,15 @@ COPY \
     /opt/infrastructure/
 COPY \
     infrastructure/rdb/__init__.py \
+    infrastructure/rdb/account_lookup.py \
+    infrastructure/rdb/conversation_agent_history.py \
+    infrastructure/rdb/conversation_classification.py \
+    infrastructure/rdb/credential_records.py \
+    infrastructure/rdb/denylist_editor.py \
+    infrastructure/rdb/membership.py \
+    infrastructure/rdb/role_permissions.py \
+    infrastructure/rdb/serialization.py \
+    infrastructure/rdb/session_access.py \
     infrastructure/rdb/account_access.py \
     infrastructure/rdb/account_record.py \
     infrastructure/rdb/agent_admission.py \

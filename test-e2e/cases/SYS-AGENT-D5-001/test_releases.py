@@ -504,7 +504,7 @@ def test_creator_history_migration_preserves_targets(release_database):
 def test_standalone_creator_history_does_not_persist_workbench_config(release_database, monkeypatch):
     from management.services.conversation import creation_history
     from management.db.conversation import pins
-    from management.db.conversation import agent_history as groups
+    from infrastructure.rdb import conversation_agent_history as groups
 
     engine = release_database
     monkeypatch.setattr(history_db, "_enforce_user_conversation_limit", lambda *args, **kwargs: None)

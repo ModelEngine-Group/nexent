@@ -418,7 +418,7 @@ def test_trace_lookup_signed_share_cannot_read_private_trajectory(lookup, monkey
     monkeypatch.setattr(environment, "UPLOAD_FOLDER", str(lookup.upload_dir))
     from management.api.conversation import management as conversation_management
     from management.api.conversation import share as conversation_share
-    from management.services.identity.session import get_current_user_context
+    from permission.authentication.session import get_current_user_context
 
     monkeypatch.setattr(environment, "GATEWAY_AUTH_ENABLED", True)
     monkeypatch.setattr(environment, "GATEWAY_SIGNING_SECRET", token_hex(32))

@@ -36,7 +36,7 @@ from nexent.storage.models import OperationContext, VectorCollectionInfo
 from runtime.knowledge_base.collection_journal import KnowledgeCollectionJournal
 from runtime.knowledge_base.worker import cancellable_context
 
-from infrastructure.agent_model_config import normalize_model_revision
+from agent_execution.preparation.model_config import normalize_model_revision
 from infrastructure.knowledge_chunk_mutations import (
     knowledge_chunk_mutation_ports,
     knowledge_creation_vector_ports,

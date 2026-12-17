@@ -12,8 +12,6 @@ from fastapi import APIRouter, Body, File, Header, Query, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
-from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, UnauthorizedError
 from management.services.evaluation.evaluators import (
     create_evaluator_impl,
     delete_evaluator_impl,
@@ -28,7 +26,7 @@ from management.services.evaluation.evaluators import (
     restore_evaluator_version_impl,
     update_evaluator_impl,
 )
-from management.services.identity.session import get_current_user_id
+from permission.authentication.session import get_current_user_id
 
 
 logger = logging.getLogger("evaluator_app")

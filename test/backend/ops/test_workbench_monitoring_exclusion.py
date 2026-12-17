@@ -16,7 +16,7 @@ from sqlalchemy.pool import StaticPool
 
 from infrastructure.rdb import agent_monitoring
 from infrastructure.rdb.agent_record import AgentInfo
-from management.services.identity.session import authenticate
+from permission.authentication.session import authenticate
 from ops.api import monitoring
 from ops.api.monitoring import _agent_items
 from ops.monitoring import agent_tokens, query

@@ -5,8 +5,9 @@ from unittest.mock import patch
 
 import pytest
 
+from infrastructure.rdb import session_access
 from management.db.identity import token as token_db
-from management.db.identity.models import UserTokenInfo
+from infrastructure.rdb.credential_records import UserTokenInfo
 from infrastructure.rdb.token_usage import UserTokenUsageLog
 
 
@@ -91,6 +92,7 @@ def mock_db_session(mock_session):
     from infrastructure.rdb import token_usage
 
     with patch.object(token_db, 'get_db_session', return_value=mock_session), \
+            patch.object(session_access, 'get_db_session', return_value=mock_session), \
             patch.object(token_usage, 'get_db_session', return_value=mock_session):
         yield mock_session
 
@@ -209,14 +211,14 @@ class TestGetTokenByAccessKey:
         token = UserTokenInfo(token_id=1, access_key="nexent-key1", user_id="user123", delete_flag="N")
         mock_db_session._tokens.append(token)
 
-        result = token_db.get_token_by_access_key("nexent-key1")
+        result = session_access.get_token_by_access_key("nexent-key1")
         assert result is not None
         assert result["access_key"] == "nexent-key1"
         assert result["user_id"] == "user123"
 
     def test_get_token_by_access_key_not_found(self, mock_db_session):
         """Test token retrieval with non-existent access key."""
-        result = token_db.get_token_by_access_key("nexent-nonexistent")
+        result = session_access.get_token_by_access_key("nexent-nonexistent")
         assert result is None
 
 

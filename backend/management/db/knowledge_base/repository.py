@@ -21,7 +21,7 @@ from contracts.roles import has_any_role, normalize_roles
 from infrastructure.rdb.client import get_db_session
 from management.db.models import KnowledgeRecord, UserTenant
 from infrastructure.rdb.orm import as_dict
-from management.utils.serialization import convert_list_to_string
+from infrastructure.rdb.serialization import convert_list_to_string
 
 logger = logging.getLogger("knowledge_db")
 

@@ -23,10 +23,9 @@ from agentos.errors import RuntimeMetadataValidationError
 from contracts.knowledge import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
 from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields, validate_runtime_metadata
 from infrastructure.agent_attachments import validate_attachment_references
-from infrastructure.agent_snapshot import compile_snapshot
-from infrastructure.agent_snapshot_input import build_evaluation_input as build_evaluation_input
-from infrastructure.agent_snapshot_input import export_conversation_history
-from infrastructure.agent_snapshot_models import export_model_binding as _export_model
+from agent_execution.snapshot.compiler import compile_snapshot
+from agent_execution.snapshot.input import export_conversation_history
+from agent_execution.snapshot.models import export_model_binding as _export_model
 from management.db.conversation.repository import get_conversation, get_historical_context
 from infrastructure.agent_context_inputs import prepend_current_time
 from management.services.configuration.user.memory import get_memory_switch
@@ -142,7 +141,7 @@ async def _prepare_workbench_debug_snapshot(request, user_id, tenant_id, *, lang
     tools = None
     compile_options = {}
     if config.knowledge_scope is not None:
-        from infrastructure.agent_knowledge_scope import (
+        from agent_execution.preparation.knowledge_scope import (
             build_runtime_knowledge_resources,
         )
 
@@ -187,7 +186,7 @@ async def prepare_debug_snapshot(
             request, user_id, tenant_id, language=language, timezone=timezone,
         )
 
-    from infrastructure.agent_debug_access import authorize_debug_version
+    from agent_execution.preparation.debug_access import authorize_debug_version
     from management.services.agent.preparation.run import create_agent_run_info
     from management.services.model.run.controls import preflight_turn_controls
 
@@ -207,7 +206,7 @@ async def prepare_debug_snapshot(
     knowledge = None
     compile_options = {}
     if request.knowledge_scope is not None:
-        from infrastructure.agent_knowledge_scope import (
+        from agent_execution.preparation.knowledge_scope import (
             build_runtime_knowledge_resources,
         )
 
@@ -357,7 +356,7 @@ async def prepare_conversation_snapshot(
             "prepared_workbench": workbench,
         }
         if workbench.knowledge is not None:
-            from infrastructure.agent_knowledge_scope import (
+            from agent_execution.preparation.knowledge_scope import (
                 build_runtime_knowledge_resources,
             )
 
@@ -367,7 +366,7 @@ async def prepare_conversation_snapshot(
                 runtime_knowledge_context={"scope": build_runtime_knowledge_resources(workbench.knowledge)},
             )
     if native_knowledge is not None:
-        from infrastructure.agent_knowledge_scope import (
+        from agent_execution.preparation.knowledge_scope import (
             build_runtime_knowledge_resources,
         )
 

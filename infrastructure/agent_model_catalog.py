@@ -5,7 +5,7 @@ from contracts.model_names import get_model_name_from_config
 from nexent.core.agents.contracts.config import ModelConfig
 from nexent.core.models.prompt_cache import resolve_prompt_cache_profile
 
-from infrastructure.agent_model_config import (
+from agent_execution.preparation.model_config import (
     _resolved_model_config,
     create_model_config_from_record,
     model_record_revision,

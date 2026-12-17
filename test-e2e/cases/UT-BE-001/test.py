@@ -9,7 +9,7 @@ boundary; assertions describe user-visible policy, not implementation calls.
 
 from __future__ import annotations
 
-import management.services.identity.session as depends_dependencies
+import permission.authentication.session as depends_dependencies
 from types import SimpleNamespace
 
 import pytest

@@ -428,7 +428,7 @@ utils_module.__path__ = [
     os.path.join(os.path.dirname(__file__), "../../../backend/utils")
 ]
 sys.modules["utils"] = utils_module
-sys.modules["management.services.identity.session"] = MagicMock()
+sys.modules["permission.authentication.session"] = MagicMock()
 sys.modules["utils.thread_utils"] = MagicMock()
 sys.modules["infrastructure.trace.knowledge"] = MagicMock()
 
@@ -508,9 +508,9 @@ sys.modules["nexent.core.models.rerank_model"] = rerank_module
 # Don't mock agent_model yet, we need to import ToolConfig first
 sys.modules["nexent.memory"] = MagicMock()
 sys.modules["nexent.memory.memory_service"] = MagicMock()
-sys.modules["management.utils.serialization"] = MagicMock()
-sys.modules["management.utils.serialization"].convert_list_to_string = mock_convert_list_to_string
-sys.modules["management.utils.serialization"].convert_string_to_list = lambda s: (
+sys.modules["infrastructure.rdb.serialization"] = MagicMock()
+sys.modules["infrastructure.rdb.serialization"].convert_list_to_string = mock_convert_list_to_string
+sys.modules["infrastructure.rdb.serialization"].convert_string_to_list = lambda s: (
     s.split(",") if s else []
 )
 
@@ -518,7 +518,7 @@ tenant_settings_mock = MagicMock()
 tenant_settings_mock.tenant_config_manager = MagicMock()
 tenant_settings_mock.tenant_config_manager.get_model_config = MagicMock()
 sys.modules["management.services.configuration.tenant.settings"] = tenant_settings_mock
-sys.modules["infrastructure.agent_prompt_catalog"] = MagicMock()
+sys.modules["agent_execution.preparation.prompt_catalog"] = MagicMock()
 sys.modules["management.services.model.invocation"] = MagicMock()
 sys.modules["infrastructure.trace.bootstrap"] = MagicMock()
 
@@ -1114,11 +1114,12 @@ async def test_update_agent_info_impl_reraises_agent_quota_error(mock_update_age
 
 @pytest.fixture(autouse=True)
 def _empty_tool_denylist(mocker):
-    from management.services.configuration import resource_denylist
+    from infrastructure.resource_denylist import ToolDenylist
+    from permission import resource_denylist
 
     mocker.patch.object(
         resource_denylist, "load_tool_denylist",
-        return_value=resource_denylist.ToolDenylist(frozenset(), frozenset()),
+        return_value=ToolDenylist(frozenset(), frozenset()),
     )
 
 
@@ -3866,7 +3867,7 @@ async def test_list_all_agent_info_impl_user_permission_read_only(
     mock_query_groups.return_value = [1]  # User is in group 1, so can see both agents
 
     # Mock convert_string_to_list to handle both empty strings and comma-separated values
-    # This should match the actual implementation in management.utils.serialization
+    # This should match the actual implementation in infrastructure.rdb.serialization
     def convert_side_effect(x):
         if not x or (isinstance(x, str) and x.strip() == ""):
             return []
@@ -3952,7 +3953,7 @@ async def test_list_all_agent_info_impl_group_filtering(
     mock_query_groups.return_value = [1, 2]  # User is in groups 1 and 2
 
     # Mock convert_string_to_list to handle both empty strings and comma-separated values
-    # This should match the actual implementation in management.utils.serialization
+    # This should match the actual implementation in infrastructure.rdb.serialization
     def convert_side_effect(x):
         if not x or (isinstance(x, str) and x.strip() == ""):
             return []

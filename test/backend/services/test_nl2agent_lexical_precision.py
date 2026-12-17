@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Relevance gates reject partial lexical matches without curated word lists."""
 
+from infrastructure.nl2agent_resource_ranking import _resource_similarity
+from infrastructure.nl2agent_resource_ranking import _score_resource_requirement
 import pytest
 from infrastructure import nl2agent_resource_ranking as ranking
 
@@ -55,8 +57,8 @@ def test_ranking_bonuses_cannot_cross_relevance_threshold(mocker):
     mocker.patch.object(ranking, "_resource_similarity", return_value=.6)
     row = resource("opaque", "send email")
     requirement = ResourceRequirement(requirement_id="r", query="send email")
-    plain = service._score_resource_requirement(requirement, {**row, "installed": False, "quality": 0})
-    boosted = service._score_resource_requirement(requirement, row)
+    plain = _score_resource_requirement(requirement, {**row, "installed": False, "quality": 0})
+    boosted = _score_resource_requirement(requirement, row)
     assert plain < .5
     assert boosted == plain
 
@@ -64,15 +66,15 @@ def test_ranking_bonuses_cannot_cross_relevance_threshold(mocker):
 def test_qualified_matches_keep_ranking_bonuses():
     row = resource("mailer", "send email")
     requirement = ResourceRequirement(requirement_id="r", query="send email")
-    plain = service._score_resource_requirement(requirement, {**row, "installed": False, "quality": 0})
-    boosted = service._score_resource_requirement(requirement, row)
+    plain = _score_resource_requirement(requirement, {**row, "installed": False, "quality": 0})
+    boosted = _score_resource_requirement(requirement, row)
     assert plain >= .5
     assert boosted == pytest.approx(plain + .05)
 
 
 @pytest.mark.parametrize("left,right", [("", "search"), ("search", ""), (None, "search")])
 def test_empty_similarity_is_zero(left, right):
-    assert service._resource_similarity(left, right) == 0
+    assert _resource_similarity(left, right) == 0
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])

@@ -250,13 +250,13 @@ class TestDreamingConfig:
         with patch(
             "management.api.memory.config.get_current_user_id", return_value=("u", "t")
         ), patch(
-            "management.api.memory.config.set_dreaming_switch", return_value=True
+            "management.services.memory.dreaming.preferences.set_dreaming_switch", return_value=True
         ), patch(
-            "management.api.memory.config.memory_dreaming_db.get_schedule", return_value=schedule
+            "management.services.memory.dreaming.preferences.memory_dreaming_db.get_schedule", return_value=schedule
         ), patch(
-            "management.api.memory.config.memory_dreaming_db.upsert_schedule"
+            "management.services.memory.dreaming.preferences.memory_dreaming_db.upsert_schedule"
         ) as upsert, patch(
-            "management.api.memory.config.memory_dreaming_db.delete_user_dreaming_history"
+            "management.services.memory.dreaming.preferences.memory_dreaming_db.delete_user_dreaming_history"
         ) as delete_history:
             resp = client.post(
                 "/memory/config/dreaming",
@@ -270,7 +270,7 @@ class TestDreamingConfig:
     def test_dreaming_switch_failure(self):
         with patch(
             "management.api.memory.config.get_current_user_id", return_value=("u", "t")
-        ), patch("management.api.memory.config.set_dreaming_switch", return_value=False):
+        ), patch("management.services.memory.dreaming.preferences.set_dreaming_switch", return_value=False):
             resp = client.post(
                 "/memory/config/dreaming",
                 json={"enabled": True},

@@ -26,7 +26,7 @@ from infrastructure.rdb.model_records import get_model_records
 from management.services.agent.authorization import require_agent_draft_edit
 from management.services.agent.configuration import _validate_agent_relationships
 from management.services.tag.library import TagManagementService
-from management.utils.serialization import convert_string_to_list
+from infrastructure.rdb.serialization import convert_string_to_list
 
 
 def _draft(caller: AuthenticatedCaller, agent_id: int) -> dict:

@@ -2,7 +2,7 @@
 
 """Service boundary for Agent-chat history group queries."""
 
-from management.db.conversation.agent_history import (
+from infrastructure.rdb.conversation_agent_history import (
     get_agent_conversation_group_page,
     get_agent_group_conversation_page,
     list_agent_conversation_ids,

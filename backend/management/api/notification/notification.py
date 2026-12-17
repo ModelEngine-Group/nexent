@@ -9,9 +9,8 @@ from typing import Annotated, Optional
 from fastapi import APIRouter, Body, Header, HTTPException, Query
 from starlette.responses import JSONResponse
 
-from contracts.errors.exceptions import NotFoundException, UnauthorizedError
 from management.services.notification.service import list_notifications, mark_notifications_read
-from management.services.identity.session import get_current_user_id
+from permission.authentication.session import get_current_user_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/notifications", tags=["notifications"])

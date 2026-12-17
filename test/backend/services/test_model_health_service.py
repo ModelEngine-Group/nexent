@@ -26,7 +26,7 @@ _MOCKED_MODULE_NAMES = (
     "infrastructure.rdb.client",
     "infrastructure.rdb.model_records",
     "utils",
-    "management.services.identity.session",
+    "permission.authentication.session",
     "management.services.configuration.tenant.settings",
     "utils.memory_utils",
     "contracts.model_names",
@@ -64,7 +64,7 @@ from test.common.database_stubs import install_serialization_stub
 install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 sys.modules['infrastructure.rdb.model_records'] = MockModule()
 sys.modules['utils'] = MockModule()
-sys.modules['management.services.identity.session'] = MockModule()
+sys.modules['permission.authentication.session'] = MockModule()
 sys.modules['management.services.configuration.tenant.settings'] = MockModule()
 sys.modules['utils.memory_utils'] = MockModule()
 sys.modules['contracts.model_names'] = MockModule()

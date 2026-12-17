@@ -2,9 +2,8 @@
 import logging
 from contracts.errors.exceptions import NoInviteCodeException, IncorrectInviteCodeException, UserRegistrationException, AppException, UnauthorizedError, TenantResourceLimitError, ValidationError, tenant_resource_limit_error_payload
 from contracts.errors.codes import ErrorCode
-from management.services.identity.session import extract_bearer_token
+from permission.authentication.session import extract_bearer_token
 
-import logging
 from http import HTTPStatus
 from typing import Optional
 
@@ -14,9 +13,8 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
 from contracts.constants.constants import ASSET_OWNER_SIGNUP_USE_OAUTH_DETAIL, INVITATION_REGISTRATION_DISABLED_DETAIL
-from contracts.errors.codes import ErrorCode
 from management.services.identity.cas import build_logout_url, CasAuthenticationError
-from management.services.identity.session import validate_token, get_session_by_authorization, extract_session_id_from_authorization, get_current_user_context, get_current_user_id, extract_bearer_token
+from permission.authentication.session import validate_token, get_session_by_authorization, extract_session_id_from_authorization, get_current_user_context, get_current_user_id, extract_bearer_token
 from management.services.identity.authentication import check_auth_service_health, signup_user_with_invitation, signin_user, refresh_user_token, get_user_info, create_token, list_tokens_by_user, delete_token, update_password, get_provider_username
 from management.services.identity.users import delete_user_and_cleanup
 from web.server.security_audit import record_security_event

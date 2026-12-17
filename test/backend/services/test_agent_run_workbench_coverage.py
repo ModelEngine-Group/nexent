@@ -18,7 +18,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.knowledge import ResolvedKnowledgeScope
 from agentos.settings import ToolParamsRequest
-from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
+from agent_execution.preparation.tool_config import AUTOMATION_PROPOSAL_TOOL
 from management.api.agent import conversation_run
 from management.services.agent.conversation import submission as conversation_submission
 from management.services.agent.prepared import turn as prepared_turn

@@ -20,7 +20,7 @@ _MODULES_TO_RESTORE = [
     "management.services.identity.oauth",
     "management.services.skill.transfer",
     "management.services.tool.configuration",
-    "management.services.identity.session",
+    "permission.authentication.session",
 ]
 _ORIGINAL_MODULES = {name: sys.modules.get(name) for name in _MODULES_TO_RESTORE}
 
@@ -61,7 +61,7 @@ sys.modules["management.db.identity.user_tenant"] = MagicMock()
 sys.modules["management.services.identity.oauth"] = MagicMock()
 sys.modules["management.services.skill.transfer"] = MagicMock()
 sys.modules["management.services.tool.configuration"] = MagicMock()
-sys.modules["management.services.identity.session"] = MagicMock()
+sys.modules["permission.authentication.session"] = MagicMock()
 
 from management.services.identity.cas import (  # noqa: E402
     CasAuthenticationError,

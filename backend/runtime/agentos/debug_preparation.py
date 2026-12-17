@@ -44,11 +44,11 @@ from runtime.agentos.persisted_agent_preparation import (
 )
 
 from infrastructure.agent_context_inputs import prepend_current_time
-from infrastructure.agent_debug_access import authorize_debug_version
-from infrastructure.agent_knowledge_scope import resolve_runtime_workbench_knowledge
-from infrastructure.agent_model_config import validate_selected_record
+from agent_execution.preparation.debug_access import authorize_debug_version
+from agent_execution.preparation.knowledge_scope import resolve_runtime_workbench_knowledge
+from agent_execution.preparation.model_config import validate_selected_record
 from infrastructure.agent_output.agentos_events import debug_preparation_events
-from infrastructure.agent_snapshot_input import build_evaluation_input
+from agent_execution.snapshot.input import build_evaluation_input
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.execution_models import (
     get_model_by_model_id,

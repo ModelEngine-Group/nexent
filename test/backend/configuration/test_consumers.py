@@ -191,7 +191,7 @@ async def test_resolved_model_bindings_capture_current_logprobs_flag(mocker):
         return_value=main_record,
     )
     mocker.patch.object(agent_model_catalog, "restore_model_snapshot", return_value=snapshot)
-    mocker.patch("infrastructure.agent_model_config.restore_model_snapshot", return_value=snapshot)
+    mocker.patch("agent_execution.preparation.model_config.restore_model_snapshot", return_value=snapshot)
     mocker.patch(
         "infrastructure.model_adapter.project_saved_outlet",
         return_value={"reasoning_capability": None},

@@ -19,7 +19,7 @@ from management.db.agent.catalog import fetch_draft_agent_mine_metadata, get_age
 from management.db.agent.version import search_version_by_version_no
 from management.db.tag.repository import TagManagementDB
 from management.db.identity.user_identity import get_repository_agent_identity_ids
-from management.db.identity.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.services.agent.icon import read_icon_image, upload_icon_image
 from management.services.agent.transfer import (
     collect_skill_zip_entries,

@@ -7,7 +7,7 @@ import threading
 from typing import Dict, Optional, Set
 
 from contracts.roles import normalize_roles, roles_from_record
-from management.db.permission.roles import get_all_role_permissions
+from infrastructure.rdb.role_permissions import get_all_role_permissions
 
 logger = logging.getLogger(__name__)
 

@@ -9,12 +9,12 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from agentos.protocol import PreparedConversationScope, TurnModelGeneration
 from contracts.errors.exceptions import RunModelControlsError
 from agentos.settings import ToolParamsRequest
-from infrastructure.agent_model_overrides import (
+from agent_execution.preparation.model_overrides import (
     apply_legacy_root_model_overrides,
     apply_turn_model_generation,
     bind_agent_model_profiles,
 )
-from infrastructure.agent_snapshot_input import build_evaluation_input
+from agent_execution.snapshot.input import build_evaluation_input
 from infrastructure.rdb.agent_snapshot_records import query_current_version_no, search_agent_info_by_agent_id
 from management.db.agent.version import update_agent_snapshot
 from infrastructure.rdb.model_records import get_model_by_model_id
@@ -22,7 +22,7 @@ from management.services.agent.preparation.compiler import create_agent_config
 from management.services.agent.preparation.inputs import join_minio_file_description_to_query
 from infrastructure.agent_model_catalog import load_agent_model_catalog
 from nexent.core.concurrency import run_blocking
-from infrastructure.agent_run_budget import _OPERATOR_OVERRIDE_FIELDS
+from agent_execution.preparation.run_budget import _OPERATOR_OVERRIDE_FIELDS
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 from nexent.monitor.phase_capture import capture_preparation
 
@@ -135,7 +135,7 @@ async def create_agent_run_info(
     memory_query_deadline: float | None = None,
 ):
     if override_model_id is not None:
-        from infrastructure.agent_model_config import validate_selected_record
+        from agent_execution.preparation.model_config import validate_selected_record
 
         validate_selected_record(
             get_model_by_model_id(override_model_id, tenant_id=tenant_id)
@@ -280,7 +280,7 @@ async def create_agent_run_info(
         index = model_list.index(selected_config)
         model_list[index] = overlay
 
-    from infrastructure.agent_snapshot import compile_snapshot
+    from agent_execution.snapshot.compiler import compile_snapshot
 
     apply_root_model_preferences(model_list, agent_config, model_parameter_preferences,
         outlet_profiles=outlet_profiles, agent_overrides=model_params_override)
