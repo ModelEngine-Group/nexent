@@ -81,7 +81,7 @@ def test_template_keeps_instructions_and_sample_out_of_import_rows():
 def test_role_codes_and_literal_group_names_are_tenant_scoped_inputs():
     row = ImportRow(2, "Name", "account@example.com", "开发者,USER, R10001", "Team，Ambiguous,Missing", "", ())
     issues = []
-    roles, groups = _choices(row, {"Team": [7], "Ambiguous": [9, 10]}, issues)
+    roles, groups = _choices(row, {"Team": [7], "Ambiguous": [9, 10]}, issues, compound_names={})
     assert roles == ("DEV", "USER") and groups == [7]
     assert [issue["code"] for issue in issues] == ["role_unknown", "group_ambiguous", "group_unknown"]
 

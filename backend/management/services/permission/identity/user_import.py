@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Preview and apply a tenant's Excel user import in one bounded transaction."""
 
+import re
 from collections import Counter, defaultdict
 from dataclasses import asdict
 
@@ -17,7 +18,7 @@ from management.db.configuration.tenant import tenant_exists
 from management.db.identity.account import (
     create_account, lock_username_writes, normalize_username, username_keys, username_owners,
 )
-from management.db.identity.group import add_user_to_group
+from management.db.identity.group import add_user_to_group, lock_tenant_groups
 from management.db.identity.membership import active_admin_count, lock_tenants, locked_members
 from management.db.identity.models import TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
 from management.db.identity.roles import write_roles
@@ -37,6 +38,8 @@ _ROLE_LABELS = {
 }
 _EMAIL = TypeAdapter(EmailStr)
 _CACHE = ImportCache()
+_GROUP_DELIMITER = re.compile(r"[,，]")
+_GROUP_FIELD = re.compile(r'\s*(?:"((?:[^"]|"")*)"\s*|([^",，]*))[,，]')
 
 
 def authorize_import(actor_id, tenant_id):
@@ -62,24 +65,55 @@ def _split(value):
     return list(dict.fromkeys(item.strip() for item in value.replace("，", ",").split(",") if item.strip()))
 
 
-def _choices(row, groups, issues):
+def _group_tokens(value, compound_names, issues):
+    tokens = []
+    source = value + ","
+    position = 0
+    while position < len(source):
+        match = _GROUP_FIELD.match(source, position)
+        if match is None:
+            issues.append({"code": "group_syntax"})
+            return []
+        quoted, plain = match.groups()
+        name = quoted.replace('""', '"') if quoted is not None else plain.strip()
+        tokens.append((name, quoted is not None))
+        position = match.end()
+    for index, (name, quoted) in enumerate(tokens):
+        if not quoted and any(
+            tokens[index:index + len(compound)] == compound for compound in compound_names.get(name, ())
+        ):
+            issues.append({"code": "group_delimiter_ambiguous", "value": value[:100]})
+            return []
+    return list(dict.fromkeys(name for name, _ in tokens if name))
+
+
+def _group_display(name):
+    if '"' in name or _GROUP_DELIMITER.search(name):
+        return '"' + name.replace('"', '""') + '"'
+    return name
+
+
+def _choices(row, groups, issues, *, compound_names):
+    role_names = _split(row.roles)
     roles = []
-    for name in _split(row.roles):
+    for name in role_names:
         role = _ROLE_LABELS.get(name.casefold(), name.upper())
         if role not in ORDINARY_ROLES:
             issues.append({"code": "role_unknown", "value": name[:100]})
         else:
             roles.append(role)
-    if row.roles and not roles and not _split(row.roles):
+    if row.roles and not role_names:
         issues.append({"code": "role_missing"})
     group_ids = []
-    for name in _split(row.groups):
+    issue_count = len(issues)
+    group_names = _group_tokens(row.groups, compound_names, issues) if row.groups else []
+    for name in group_names:
         matches = groups.get(name, ())
         if len(matches) != 1:
             issues.append({"code": "group_ambiguous" if matches else "group_unknown", "value": name[:100]})
         else:
             group_ids.append(matches[0])
-    if row.groups and not group_ids and not _split(row.groups):
+    if row.groups and not group_names and len(issues) == issue_count:
         issues.append({"code": "group_missing"})
     return normalize_roles(roles, ordinary_only=True, allow_empty=True), sorted(group_ids)
 
@@ -88,15 +122,6 @@ def _plan(session, owner, rows, *, lock=False):
     actor_id, tenant_id = owner
     emails = [_email(row.email) for row in rows]
     duplicates = Counter(emails)
-    names = []
-    for row in rows:
-        try:
-            names.append(normalize_username(row.name) if row.name else "")
-        except InvalidUsernameError:
-            names.append(None)
-    keys = username_keys({name for name in names if name}, session)
-    name_counts = Counter(keys[name] for name in names if name)
-    existing_name_owners = username_owners(set(name_counts), session)
     accounts = defaultdict(list)
     account_query = (
         select(UserAccount, UserTenant.tenant_id)
@@ -109,31 +134,48 @@ def _plan(session, owner, rows, *, lock=False):
     for account, member_tenant in session.execute(account_query):
         accounts[account.user_email.lower()].append((account, member_tenant))
 
+    targets = []
+    names = []
+    for row, email in zip(rows, emails):
+        matches = accounts.get(email, ())
+        target = matches[0][0] if len(matches) == 1 and matches[0][1] == tenant_id else None
+        targets.append(target)
+        try:
+            names.append(normalize_username(row.name) if row.name and target is None else "")
+        except InvalidUsernameError:
+            names.append(None)
+    keys = username_keys({name for name in names if name}, session)
+    name_counts = Counter(keys[name] for name in names if name)
+    existing_name_owners = username_owners(set(name_counts), session)
+
     groups = defaultdict(list)
     group_query = select(TenantGroupInfo.group_name, TenantGroupInfo.group_id).where(
         TenantGroupInfo.tenant_id == tenant_id, TenantGroupInfo.delete_flag == "N",
     ).order_by(TenantGroupInfo.group_id)
-    if lock:
-        group_query = group_query.with_for_update(read=True)
     for name, group_id in session.execute(group_query):
         groups[name].append(group_id)
+    compound_names = defaultdict(list)
+    for name in groups:
+        pieces = [(part.strip(), False) for part in _GROUP_DELIMITER.split(name)]
+        if len(pieces) > 1:
+            compound_names[pieces[0][0]].append(pieces)
     group_names = {group_id: name for name, group_ids in groups.items() for group_id in group_ids}
     existing_groups = defaultdict(list)
-    target_ids = [account.user_id for matches in accounts.values() for account, tenant in matches if tenant == tenant_id]
-    for user_id, group_id in session.execute(
-        select(TenantGroupUser.user_id, TenantGroupUser.group_id).where(
-            TenantGroupUser.user_id.in_(target_ids),
-            TenantGroupUser.group_id.in_(group_names),
-            TenantGroupUser.delete_flag == "N",
-        ).order_by(TenantGroupUser.group_id),
-    ):
-        existing_groups[user_id].append(group_id)
+    target_ids = [target.user_id for row, target in zip(rows, targets) if target and not row.groups]
+    if target_ids and group_names:
+        for user_id, group_id in session.execute(
+            select(TenantGroupUser.user_id, TenantGroupUser.group_id).where(
+                TenantGroupUser.user_id.in_(target_ids),
+                TenantGroupUser.group_id.in_(group_names),
+                TenantGroupUser.delete_flag == "N",
+            ).order_by(TenantGroupUser.group_id),
+        ):
+            existing_groups[user_id].append(group_id)
 
     result = []
-    for row, email, name in zip(rows, emails, names):
+    for row, email, name, target in zip(rows, emails, names, targets):
         issues = []
         matches = accounts.get(email, ())
-        target = matches[0][0] if len(matches) == 1 and matches[0][1] == tenant_id else None
         old_roles = normalize_roles(target.user_roles, allow_empty=True) if target else ()
         action = "update" if target else "create"
         if not email:
@@ -142,7 +184,7 @@ def _plan(session, owner, rows, *, lock=False):
             issues.append({"code": "email_duplicate"})
         elif matches and not target:
             issues.append({"code": "email_unavailable"})
-        if row.invalid_cells and (set(row.invalid_cells) - ({"password"} if target else set())):
+        if set(row.invalid_cells) - ({"name", "password"} if target else set()):
             issues.append({"code": "cell_invalid"})
         if name is None or (not name and not target):
             issues.append({"code": "name_invalid"})
@@ -150,12 +192,11 @@ def _plan(session, owner, rows, *, lock=False):
             name_key = keys[name]
             if name_counts[name_key] > 1:
                 issues.append({"code": "name_duplicate"})
-            name_owner = existing_name_owners.get(name_key)
-            if name_owner and (target is None or target.user_id != name_owner):
+            if existing_name_owners.get(name_key):
                 issues.append({"code": "name_unavailable"})
         if has_any_role(old_roles, SPECIAL_ROLES):
             issues.append({"code": "account_protected"})
-        roles, group_ids = _choices(row, groups, issues)
+        roles, group_ids = _choices(row, groups, issues, compound_names=compound_names)
         if not target and row.password and not validate_password_strength(row.password):
             issues.append({"code": "password_weak"})
         new_roles = roles or old_roles or ("USER",)
@@ -163,15 +204,18 @@ def _plan(session, owner, rows, *, lock=False):
             new_roles, TENANT_ADMIN_ROLES,
         ):
             issues.append({"code": "self_admin"})
+        selected_groups = [group_names[group_id] for group_id in group_ids]
         result.append({
-            "line": row.line, "name": row.name, "email": email or row.email, "roles": row.roles, "groups": row.groups,
+            "line": row.line, "name": (target.username or "") if target else row.name,
+            "email": email or row.email, "roles": row.roles,
+            "groups": ", ".join(map(_group_display, selected_groups)) if not issues and row.groups else row.groups,
             "action": "problem" if issues else action, "issues": issues,
             "user_id": target.user_id if target else None, "old_roles": list(old_roles),
             "existing_name": target.username if target else None,
             "new_roles": list(new_roles), "group_ids": group_ids,
-            "result_groups": [group_names[group_id] for group_id in (
-                group_ids if row.groups else existing_groups.get(target.user_id if target else None, ())
-            )],
+            "result_groups": selected_groups if row.groups else [
+                group_names[group_id] for group_id in existing_groups.get(target.user_id if target else None, ())
+            ],
         })
     return result
 
@@ -217,7 +261,7 @@ def _check_admin_count(session, tenant_id, plan):
         raise ImportBatchError("admin_limit")
 
 
-def _replace_groups(session, tenant_id, user_id, ids, actor_id):
+def _remove_replaced_groups(session, tenant_id, user_id, ids, actor_id):
     tenant_groups = select(TenantGroupInfo.group_id).where(TenantGroupInfo.tenant_id == tenant_id)
     active = (
         TenantGroupUser.user_id == user_id, TenantGroupUser.delete_flag == "N",
@@ -230,15 +274,22 @@ def _replace_groups(session, tenant_id, user_id, ids, actor_id):
             update(TenantGroupUser).where(*active, TenantGroupUser.group_id.in_(previous - wanted))
             .values(delete_flag="Y", updated_by=actor_id)
         )
-    for group_id in sorted(wanted - previous):
-        add_user_to_group(group_id, user_id, actor_id, db_session=session)
+    return sorted(wanted - previous)
 
 
 def _apply(session, owner, rows, plan):
     actor_id, tenant_id = owner
+    pending_additions = {}
     for item in plan:
         if item["user_id"] and item["old_roles"] != item["new_roles"]:
             write_roles(session, item, item["new_roles"], actor_id)
+
+    # Free seats for every replacement before applying additions, regardless of workbook order.
+    for row, item in zip(rows, plan):
+        if row.groups and item["user_id"]:
+            pending_additions[item["user_id"]] = _remove_replaced_groups(
+                session, tenant_id, item["user_id"], item["group_ids"], actor_id,
+            )
 
     results = []
     for row, item in zip(rows, plan):
@@ -254,11 +305,11 @@ def _apply(session, owner, rows, plan):
             user_id = account["user_id"]
             name = account["username"]
             insert_user_tenant(user_id, tenant_id, created_by=actor_id, db_session=session, roles=item["new_roles"])
-        if row.groups:
-            _replace_groups(session, tenant_id, user_id, item["group_ids"], actor_id)
+        for group_id in pending_additions.get(user_id, item["group_ids"]):
+            add_user_to_group(group_id, user_id, actor_id, db_session=session)
         results.append({
             "email": item["email"], "name": name, "roles": ", ".join(item["new_roles"]),
-            "groups": ", ".join(item["result_groups"]),
+            "groups": ", ".join(map(_group_display, item["result_groups"])),
             "action": item["action"], "password": password,
         })
     return results
@@ -276,6 +327,7 @@ def execute_import(owner, batch_id):
             lock_username_writes(session)
             check_managed_user_scope(locked_members(session, [actor_id]).get(actor_id), tenant_id)
             _check_tenant(tenant_id, session)
+            lock_tenant_groups(session, tenant_id)
             plan = _plan(session, owner, rows, lock=True)
             if plan != preview["plan"]:
                 raise ImportBatchError("preview_changed")

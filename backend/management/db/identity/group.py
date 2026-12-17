@@ -126,7 +126,7 @@ def query_group_tree(tenant_id: str) -> List[Dict[str, Any]]:
         return [as_dict(record) for record in rows]
 
 
-def _lock_tenant_groups(session, tenant_id: str) -> None:
+def lock_tenant_groups(session, tenant_id: str) -> None:
     """Take the tenant-wide advisory lock held until the transaction ends."""
     session.execute(
         text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
@@ -164,7 +164,7 @@ def add_group(
     With db_session the caller owns the transaction; otherwise this function owns it.
     """
     with get_db_session(db_session) if db_session is not None else get_db_session() as session:
-        _lock_tenant_groups(session, tenant_id)
+        lock_tenant_groups(session, tenant_id)
         group_name = _normalize_group_name(group_name)
         parent_path = "/"
         if parent_group_id is not None:
@@ -225,7 +225,7 @@ def modify_group(group_id: int, updates: Dict[str, Any], updated_by: Optional[st
             )
             if group is None:
                 return False
-            _lock_tenant_groups(session, group.tenant_id)
+            lock_tenant_groups(session, group.tenant_id)
             update_data["group_name"] = _normalize_group_name(update_data["group_name"])
             if _sibling_name_exists(
                 session, group.tenant_id, update_data["group_name"], group.parent_group_id, exclude_group_id=group_id
@@ -256,7 +256,7 @@ def move_group_subtree(group_id: int, new_parent_id: Optional[int], updated_by: 
         if group is None:
             raise NotFoundException(f"Group {group_id} not found")
         tenant_id = group.tenant_id
-        _lock_tenant_groups(session, tenant_id)
+        lock_tenant_groups(session, tenant_id)
         # Re-read after the lock: decide on the committed path, not the snapshot above.
         session.refresh(group)
         if group.delete_flag != "N":
@@ -352,7 +352,7 @@ def remove_empty_group(group_id: int, updated_by: Optional[str] = None) -> Dict[
         )
         if group is None:
             raise NotFoundException(f"Group {group_id} not found")
-        _lock_tenant_groups(session, group.tenant_id)
+        lock_tenant_groups(session, group.tenant_id)
         # Decide on the row as committed before the lock was granted.
         session.refresh(group)
         if group.delete_flag != "N":
@@ -406,7 +406,7 @@ def remove_group_subtrees(
         if not roots:
             raise NotFoundException("None of the requested groups were found")
         for tenant_id in sorted({root.tenant_id for root in roots}):
-            _lock_tenant_groups(session, tenant_id)
+            lock_tenant_groups(session, tenant_id)
         # Re-read the roots now that the locks are held.
         roots = _active_roots(session, group_ids)
         if not roots:
@@ -645,7 +645,7 @@ def add_user_to_group(group_id: int, user_id: str, created_by: Optional[str] = N
         )
         if group is None:
             raise NotFoundException(f"Group {group_id} not found")
-        _lock_tenant_groups(session, group.tenant_id)
+        lock_tenant_groups(session, group.tenant_id)
         # Re-read after the lock: the group may have been deleted while waiting.
         session.refresh(group)
         if group.delete_flag != "N":
@@ -679,7 +679,7 @@ def replace_group_members(group_id: int, user_ids: List[str], operator_id: Optio
         )
         if group is None:
             raise NotFoundException(f"Group {group_id} not found")
-        _lock_tenant_groups(session, group.tenant_id)
+        lock_tenant_groups(session, group.tenant_id)
         # Re-read after the lock: the group may have been deleted while waiting.
         session.refresh(group)
         if group.delete_flag != "N":

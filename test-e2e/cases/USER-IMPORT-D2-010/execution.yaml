@@ -12,6 +12,8 @@ acceptance_bindings:
   - test_close_and_timeout_remove_results
   AC-03:
   - test_tenant_lock_stale_preview_last_admin_and_rollback
+  AC-04:
+  - test_full_group_swap_uses_final_memberships
 preparation:
   families: []
   anchors: false

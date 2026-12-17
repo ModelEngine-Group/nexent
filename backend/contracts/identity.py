@@ -34,6 +34,11 @@ class UserSignInRequest(BaseModel):
     username: Optional[str] = None
     password: str
 
+    def login_identifier_error(self) -> str | None:
+        if (self.email is None) == (self.username is None):
+            return "Provide exactly one login identifier"
+        return None
+
 
 class UpdateOwnUsernameRequest(BaseModel):
     """Change the authenticated account's login name."""

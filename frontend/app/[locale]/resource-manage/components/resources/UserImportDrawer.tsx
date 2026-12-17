@@ -20,6 +20,7 @@ import type { TableColumnsType } from "antd";
 import { Trans, useTranslation } from "react-i18next";
 
 import { USER_ROLES } from "@/const/auth";
+import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 import { roleLabelKey } from "@/lib/roles";
 import { ApiError } from "@/services/api";
 import {
@@ -115,7 +116,7 @@ export default function UserImportDrawer({
         code === "USER_BULK_OPERATION_RUNNING"
           ? "tenantResources.users.bulkOperationRunning"
           : prefix + (errors.has(code) ? `error.${detail}` : "error.generic");
-      setError(t(key));
+      setError(getTenantResourceLimitMessage(cause, t) ?? t(key));
     } finally {
       setBusy(false);
     }
@@ -223,7 +224,9 @@ export default function UserImportDrawer({
                 prefix +
                   (row.action === "update" && (!row.roles || !row.groups)
                     ? "preserveBlank"
-                    : "passed")
+                    : row.action === "update"
+                      ? "preserveUsername"
+                      : "passed")
               )}
         </Typography.Text>
       ),

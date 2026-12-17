@@ -2,7 +2,41 @@
 
 .list {
   container: users-list / inline-size;
-  scrollbar-gutter: stable;
+}
+
+:global(.ant-tabs-body-holder):has(
+  > :global(.ant-tabs-body) > :global(.ant-tabs-content-active) > .list
+) {
+  min-height: 0;
+  overflow: hidden;
+}
+
+:global(.ant-tabs-content-active):has(> .list) {
+  height: 100%;
+}
+
+.table,
+.table > :global(.ant-spin),
+.table :global(.ant-spin-container),
+.table :global(.ant-table),
+.table :global(.ant-table-container) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.table :global(.ant-table-title),
+.table :global(.ant-table-header),
+.pagination {
+  flex-shrink: 0;
+}
+
+.table :global(.ant-table-body) {
+  min-height: 0;
+}
+
+.pagination {
+  margin: 8px 0 4px;
 }
 
 .toolbar {

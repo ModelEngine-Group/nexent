@@ -14,6 +14,8 @@ acceptance_bindings:
   - test_template_guidance_does_not_create_sample_account
   AC-04:
   - test_import_rechecks_globally_unique_usernames
+  AC-05:
+  - test_workbook_group_names_with_commas_require_explicit_resolution
 preparation:
   families: []
   anchors: false

@@ -13,7 +13,7 @@ from contracts.constants.environment import ENABLE_AIDP_KNOWLEDGE
 from contracts.errors.exceptions import ForbiddenError, RoleAssignmentConflict
 from contracts.identity import MAX_BULK_USERS
 from contracts.roles import has_any_role, roles_from_record
-from infrastructure.rdb.client import db_client, get_db_session
+from infrastructure.rdb.client import db_client
 from management.db.identity.membership import active_admin_count, lock_tenants, locked_members
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.db.knowledge_base.personal_cleanup import list_personal_knowledge_bases
@@ -69,7 +69,7 @@ def _selected_ids(user_ids):
     return list(dict.fromkeys(user_ids))
 
 
-def _blocked_targets(actor_id, tenant_id, user_ids, members):
+def _blocked_targets(actor_id, tenant_id, user_ids, members, roles_by_user):
     rejected = []
     for user_id in user_ids:
         member = members.get(user_id)
@@ -79,9 +79,9 @@ def _blocked_targets(actor_id, tenant_id, user_ids, members):
             reason = "user_not_found"
         elif member["tenant_id"] != tenant_id:
             reason = "outside_tenant"
-        elif has_any_role(roles_from_record(member), SU_ROLES):
+        elif has_any_role(roles_by_user[user_id], SU_ROLES):
             reason = "super_admin"
-        elif has_any_role(roles_from_record(member), {ASSET_OWNER_ROLE}):
+        elif has_any_role(roles_by_user[user_id], {ASSET_OWNER_ROLE}):
             reason = "asset_owner"
         else:
             continue
@@ -98,11 +98,16 @@ def _delete_records(connection, actor_id, tenant_id, user_ids):
         lock_tenants(db, [tenant_id])
         members = locked_members(db, [actor_id, *user_ids])
         check_managed_user_scope(members.get(actor_id), tenant_id)
-        rejected = _blocked_targets(actor_id, tenant_id, user_ids, members)
+        roles_by_user = {
+            user_id: roles_from_record(members[user_id])
+            for user_id in user_ids
+            if user_id in members and members[user_id]["tenant_id"] == tenant_id
+        }
+        rejected = _blocked_targets(actor_id, tenant_id, user_ids, members, roles_by_user)
         if rejected:
             raise UserDeletionRejected(rejected)
         selected_admins = sum(
-            has_any_role(roles_from_record(members[user_id]), TENANT_ADMIN_ROLES) for user_id in user_ids
+            has_any_role(roles, TENANT_ADMIN_ROLES) for roles in roles_by_user.values()
         )
         if active_admin_count(db, tenant_id) <= selected_admins:
             raise RoleAssignmentConflict("Cannot remove the last active tenant administrator")

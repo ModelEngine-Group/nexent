@@ -83,6 +83,9 @@ def test_managed_delete_denial_never_calls_cleanup(client, mocker, target):
         "platform": HTTPStatus.FORBIDDEN,
         "unavailable": HTTPStatus.UNAUTHORIZED,
     }[target]
+    if target == "actor":
+        assert response.json()["code"] == "USER_DELETION_REJECTED"
+        assert response.json()["details"]["users"][0]["reason"] == "current_account"
     cleanup.assert_not_awaited()
 
 

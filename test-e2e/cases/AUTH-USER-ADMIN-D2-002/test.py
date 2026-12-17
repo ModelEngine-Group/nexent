@@ -30,9 +30,14 @@ def test_batch_rejects_invalid_selection_limit_and_busy_tenant(user_admin):
 
     blocked = user_admin.post(BATCH, headers=headers, json=selection(actor, regular, owner, second_su))
     assert blocked.status_code == 409
+    assert blocked.json()["code"] == "USER_DELETION_REJECTED"
     assert {x["user_id"]: x["reason"] for x in blocked.json()["details"]["users"]} == {
         actor: "current_account", owner: "asset_owner", second_su: "super_admin",
     }
+    single = user_admin.delete(f"/api/users/{actor}", headers=headers)
+    assert single.status_code == 409
+    assert single.json()["code"] == "USER_DELETION_REJECTED"
+    assert single.json()["details"]["users"][0]["reason"] == "current_account"
     assert user_admin.delete(f"/api/users/{owner}", headers=headers).status_code == 409
     last_admin = user_admin.post(BATCH, headers=headers, json=selection(regular, admin))
     assert last_admin.status_code == 409
@@ -55,6 +60,7 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
     from infrastructure.rdb.client import get_db_session
     from management.db.identity.account import get_account
     from management.db.identity.local_session import is_local_session_active
+    from management.db.knowledge_base.repository import update_knowledge_record
     from management.services.knowledge_base.providers import shared_aidp
     from management.services.permission.identity import managed_deletion
     from management.services.permission.identity.session import extract_session_id_from_authorization
@@ -112,9 +118,19 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
             VALUES (:tenant, 'kb', :prefix || '-kb-shared'), (:tenant, 'aidp_kb', :prefix || '-aidp-unified-shared')
         """), params)
         db.execute(text("""
+            INSERT INTO nexent.resource_grant_t (tenant_id, resource_type, resource_id, scope)
+            VALUES (:tenant, 'kb', :prefix || '-kb-legacy-shared', 'groups')
+        """), params)
+        db.execute(text("""
             INSERT INTO nexent.user_token_info_t (token_id, user_id, access_key, created_by, updated_by, delete_flag)
             VALUES (:offset + 1, :first, :prefix || '-managed-fixture-key', :first, :first, 'N')
         """), params)
+
+    if not use_aidp:
+        assert update_knowledge_record({
+            "index_name": f"{prefix}-kb-legacy-shared", "ingroup_permission": "PRIVATE",
+            "group_ids": "", "user_id": first,
+        })
 
     monkeypatch.setattr(managed_deletion, "ENABLE_AIDP_KNOWLEDGE", use_aidp)
     fetch_catalog = Mock(return_value={"value": [
@@ -130,9 +146,12 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
     assert preview.json()["data"] == {
         "user_count": 2,
         "personal_kb_owner_count": 2,
-        "personal_kb_count": 2,
+        "personal_kb_count": 2 if use_aidp else 3,
         "personal_knowledge_bases": [
-            {"owner_id": first, "knowledge_bases": [{"id": f"{prefix}-{source}-private", "name": f"{title} notes"}]},
+            {"owner_id": first, "knowledge_bases": [
+                *([{"id": f"{prefix}-kb-legacy-shared", "name": f"{prefix}-kb-legacy-shared"}] if not use_aidp else []),
+                {"id": f"{prefix}-{source}-private", "name": f"{title} notes"},
+            ]},
             {"owner_id": second, "knowledge_bases": [
                 {"id": f"{prefix}-{source}-private-two", "name": f"{title} references"},
             ]},
@@ -180,12 +199,19 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
         remove_es.assert_not_awaited()
         assert fetch_catalog.call_count == 2
     else:
-        assert [args[0] for args, _ in remove_es.await_args_list] == [f"{prefix}-kb-private", f"{prefix}-kb-private-two"]
+        assert [args[0] for args, _ in remove_es.await_args_list] == [
+            f"{prefix}-kb-legacy-shared", f"{prefix}-kb-private", f"{prefix}-kb-private-two",
+        ]
         assert all(kwargs == {"keep_agent_references": True} for _, kwargs in remove_es.await_args_list)
         remove_aidp.assert_not_called()
     with get_db_session() as db:
         assert db.scalar(text("SELECT delete_flag FROM nexent.user_token_info_t WHERE user_id = :uid"),
                          {"uid": first}) == "Y"
         assert db.scalar(text(
-            "SELECT count(*) FROM nexent.resource_grant_t WHERE resource_id LIKE :prefix || '-%'",
-        ), params) == 2
+            "SELECT count(*) FROM nexent.resource_grant_t WHERE resource_id LIKE :prefix || '-%' AND delete_flag = 'N'",
+        ), params) == (3 if use_aidp else 2)
+        if not use_aidp:
+            assert db.scalar(text(
+                "SELECT updated_by FROM nexent.resource_grant_t WHERE resource_id = :prefix || '-kb-legacy-shared'"
+                " AND delete_flag = 'Y'",
+            ), params) == first

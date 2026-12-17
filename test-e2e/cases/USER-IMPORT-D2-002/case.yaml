@@ -32,13 +32,17 @@ case:
     action: Download the template and upload it before and after filling the import worksheet.
     expected: The template includes five column descriptions and one sample row. The untouched template has no import rows. A filled template previews and creates only the supplied user.
   - order: 4
-    action: Preview repeated and occupied usernames and let another account claim a name before execution.
-    expected: Conflicts are reported without exposing the owner. A stale preview cannot create an account with the newly occupied name.
+    action: Preview repeated and occupied names for new accounts, upload an occupied name for an existing account, and let another account claim a name before execution.
+    expected: Conflicts on creation omit the owner. An update previews and preserves the account's existing username. A stale preview cannot create an account with the newly occupied name.
+  - order: 5
+    action: Import a group name containing a comma with and without quotes while both split group names also exist.
+    expected: Ambiguous input is blocked. The quoted value previews and grants membership to the intended single group.
   expected_results: &results
   - "The template has five ordered columns. Preview identifies inserts, updates and each problem, and exports only problem rows. A workbook with 501 rows is rejected."
   - "The service rejects invalid execution and denies access outside the owning administrator and tenant. No account or group memberships are written."
   - The template describes every column and keeps the sample row out of preview and execution.
-  - Username collisions in the workbook and across tenants are rejected, including a collision after preview.
+  - Username collisions on creation are rejected, including a collision after preview. Existing usernames are preserved and shown in update previews.
+  - Ambiguous group names are rejected, and explicit quotes select the intended group.
   forbidden_side_effects:
   - Existing accounts and data outside the synthetic fixture, and existing password values, stay unchanged.
   acceptance:
@@ -57,9 +61,14 @@ case:
     expected_results: [3]
     forbidden_side_effects: [1]
   - id: AC-04
-    description: Case-insensitive uniqueness holds within the worksheet and across tenants at preview and execution.
+    description: Case-insensitive uniqueness holds for new accounts at preview and execution. Updates show and preserve the current username.
     steps: [4]
     expected_results: [4]
+    forbidden_side_effects: [1]
+  - id: AC-05
+    description: Quoting disambiguates membership writes for group names containing a comma.
+    steps: [5]
+    expected_results: [5]
     forbidden_side_effects: [1]
   contract:
     protocol: HTTP API
@@ -68,4 +77,5 @@ case:
     - "Attempt execution of an invalid preview and access as a non-administrator or another administrator."
     - Download and re-upload the template with its sample sheet present and one real user row.
     - Preview name collisions and execute after a competing name assignment.
+    - Preview and submit ambiguous and explicitly quoted group names.
     response_expectations: *results

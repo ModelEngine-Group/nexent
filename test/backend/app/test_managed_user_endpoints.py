@@ -218,6 +218,7 @@ def test_signin_requires_one_identifier_before_calling_service(client, mocker, p
     signin = mocker.patch.object(user_management, "signin_user")
     response = client.post("/user/signin", json=payload)
     assert response.status_code == 422
+    assert response.json() == {"detail": "Provide exactly one login identifier"}
     signin.assert_not_awaited()
 
 

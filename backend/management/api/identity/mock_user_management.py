@@ -1,6 +1,4 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.errors.exceptions import UnauthorizedError
-from contracts.identity import UserSignInRequest, UserSignUpRequest
 import logging
 from datetime import datetime, timedelta
 
@@ -64,8 +62,8 @@ async def signin(request: UserSignInRequest):
     """
     Mock user login endpoint
     """
-    if (request.email is None) == (request.username is None):
-        raise HTTPException(status_code=HTTPStatus.UNPROCESSABLE_ENTITY, detail="Provide exactly one login identifier")
+    if error := request.login_identifier_error():
+        raise HTTPException(status_code=HTTPStatus.UNPROCESSABLE_ENTITY, detail=error)
     try:
         logger.info(f"Mock signin request: email={request.email}")
 

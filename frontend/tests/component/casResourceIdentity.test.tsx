@@ -10,10 +10,23 @@ import type { ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/services/api";
+import { ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID } from "@/const/auth";
 import UserList from "../../app/[locale]/resource-manage/components/resources/UserList";
 import UserImportDrawer from "../../app/[locale]/resource-manage/components/resources/UserImportDrawer";
 import GroupList from "../../app/[locale]/resource-manage/components/resources/GroupList";
 import ApiKeyList from "../../app/[locale]/resource-manage/components/resources/ApiKeyList";
+
+// JSDOM does not implement native element scrolling used by the table ref.
+if (!HTMLElement.prototype.scrollTo) {
+  HTMLElement.prototype.scrollTo = function (
+    this: HTMLElement,
+    xOrOptions?: number | ScrollToOptions,
+    y?: number
+  ) {
+    this.scrollTop = (typeof xOrOptions === "number" ? y : xOrOptions?.top) ?? 0;
+  };
+}
+
 const fixtures = vi.hoisted(() => ({
   provider: "cas",
   userList: vi.fn(),
@@ -34,6 +47,7 @@ const fixtures = vi.hoisted(() => ({
   refetch: vi.fn(),
   authRefetch: vi.fn(async () => undefined),
   viewerId: "viewer",
+  viewerRole: "ADMIN",
   userTotal: 2,
   users: [
     {
@@ -67,9 +81,9 @@ vi.mock("@/components/providers/AuthorizationProvider", () => ({
     user: {
       id: fixtures.viewerId,
       authProvider: fixtures.provider,
-      role: "ADMIN",
+      role: fixtures.viewerRole,
       tenantId: "tenant",
-      roles: ["ADMIN"],
+      roles: [fixtures.viewerRole],
     },
     refetch: fixtures.authRefetch,
   }),
@@ -84,9 +98,17 @@ vi.mock("react-i18next", () => ({
         count?: number;
         owners?: number;
         total?: number;
+        limit?: number;
       }
     ) =>
-      [key, values?.name, values?.count, values?.owners, values?.total]
+      [
+        key,
+        values?.name,
+        values?.count,
+        values?.owners,
+        values?.total,
+        values?.limit,
+      ]
         .filter((value) => value !== undefined)
         .join(":"),
   }),
@@ -236,6 +258,64 @@ function groupView() {
   );
 }
 describe("resource identity operations", () => {
+  it.each([ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID])(
+    "hides import from the virtual tenant %s even for platform administrators",
+    (tenantId) => {
+      fixtures.viewerRole = "SU";
+      try {
+        renderInClient(<UserList tenantId={tenantId} />);
+        expect(
+          screen.queryByRole("button", {
+            name: "tenantResources.userImport.title",
+          })
+        ).not.toBeInTheDocument();
+      } finally {
+        fixtures.viewerRole = "ADMIN";
+      }
+    }
+  );
+
+  it.each([
+    ["users", "tenantResources.limit.users"],
+    ["group_members", "tenantResources.limit.groupMembers"],
+  ])("explains the %s limit on import", async (resource, key) => {
+    fixtures.previewImport.mockResolvedValueOnce({
+      batch_id: "limit",
+      summary: { total: 1, create: 1, problem: 0 },
+      rows: [
+        {
+          line: 2,
+          email: "limit@example.test",
+          name: "Import user",
+          action: "create",
+          roles: "",
+        },
+      ],
+    });
+    fixtures.executeImport.mockRejectedValueOnce(
+      new ApiError("120104", "User limit", { resource, limit: 12 })
+    );
+    const onImported = vi.fn();
+    render(
+      <UserImportDrawer
+        tenantId="tenant"
+        onClose={vi.fn()}
+        onImported={onImported}
+      />
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["fixture"], "users.xlsx")] },
+    });
+    fireEvent.click(
+      await dialog.findByRole("button", {
+        name: "tenantResources.userImport.confirm",
+      })
+    );
+    expect(await dialog.findByText(`${key}:12`)).toBeVisible();
+    expect(onImported).not.toHaveBeenCalled();
+  });
+
   it("shows import warnings, previews default roles, and reveals result passwords individually", async () => {
     const user = {
       line: 2,

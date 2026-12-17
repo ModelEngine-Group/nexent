@@ -129,6 +129,19 @@ def test_import_rechecks_globally_unique_usernames(import_client):
     assert "names-foreign@example.com" not in str(batch)
     assert commit(client, admin, batch).json()["code"] == "preview_has_problems"
 
+    reader_id, reader = create_user(client, "names-reader")
+    assert client.put("/api/user/username", headers={"Authorization": f"Bearer {reader}"},
+                      json={"username": "Existing Name"}).status_code == 200
+    update_batch = preview(client, admin, [
+        ("Occupied Name", "names-reader@example.com", "DEV", "", ""),
+        ("Fresh Import", "names-create@example.com", "", "", ""),
+    ])
+    assert [row["name"] for row in update_batch["rows"]] == ["Existing Name", "Fresh Import"]
+    assert not any(row["issues"] for row in update_batch["rows"])
+    assert commit(client, admin, update_batch).status_code == 200
+    reader_account = get_account_by_email("names-reader@example.com")
+    assert reader_account["user_id"] == reader_id and reader_account["username"] == "Existing Name"
+
     stale = preview(client, admin, [("Available", "names-stale@example.com", "", "", "")])
     assert stale["summary"]["create"] == 1
     claimant_id, claimant = create_user(client, "names-claimant")
@@ -137,3 +150,31 @@ def test_import_rechecks_globally_unique_usernames(import_client):
     assert commit(client, admin, stale).json()["code"] == "preview_changed"
     assert get_account_by_email("names-stale@example.com") is None
     assert get_account_by_email("names-claimant@example.com")["user_id"] == claimant_id
+
+
+def test_workbook_group_names_with_commas_require_explicit_resolution(import_client):
+    from infrastructure.rdb.client import get_db_session
+    from management.db.identity.account import get_account_by_email
+    from management.db.identity.group import query_group_ids_by_user_in_tenant
+    from management.db.identity.models import TenantGroupInfo
+    from user_import_http import TENANT
+
+    client, _ = import_client
+    _, admin = create_user(client, "import-comma-admin", "ADMIN")
+    with get_db_session() as db:
+        group = TenantGroupInfo(tenant_id=TENANT, group_name="Quality,Night", created_by="fixture")
+        db.add(group)
+        db.flush()
+        group_id = group.group_id
+
+    row = ("Literal Group", "literal-group@example.com", "", "Quality,Night", "")
+    ambiguous = preview(client, admin, [row])
+    assert ambiguous["rows"][0]["issues"] == [
+        {"code": "group_delimiter_ambiguous", "value": "Quality,Night"},
+    ]
+    assert commit(client, admin, ambiguous).json()["code"] == "preview_has_problems"
+    assert get_account_by_email(row[1]) is None
+    quoted = preview(client, admin, [(*row[:3], '"Quality,Night"', "")])
+    assert quoted["rows"][0]["groups"] == '"Quality,Night"'
+    assert commit(client, admin, quoted).status_code == 200
+    assert query_group_ids_by_user_in_tenant(get_account_by_email(row[1])["user_id"], TENANT) == [group_id]

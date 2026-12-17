@@ -20,25 +20,24 @@ case:
     profile: Local isolated PostgreSQL with unique synthetic identities.
   steps:
   - order: 1
-    action: Attempt deletion with an invalid target, the last administrator, and a
-      held tenant lock.
-    expected: The selection is rejected without changes for each invalid operation.
+    action: Delete the current account through the single and batch endpoints, and attempt deletion with an invalid target, the last administrator, and a held tenant lock.
+    expected: Each invalid operation is rejected without changes. Both endpoints identify the current account separately from the last administrator.
   - order: 2
     action: Simulate a failure during database cleanup.
     expected: The transaction restores all affected account and relationship rows.
   - order: 3
-    action: Preview and delete the same selection in Elasticsearch and AIDP deployments.
+    action: Make a previously shared Elasticsearch knowledge base private, then preview and delete the same selection in Elasticsearch and AIDP deployments.
     expected: Each deployment counts and lists its own ungranted personal knowledge
       bases by owner and name, and cleans up those same bases. AIDP preview failure
       returns unknown counts and an unavailable list. Individual cleanup
-      errors after commit do not stop subsequent cleanup. Shared resources stay untouched.
+      errors after commit do not stop subsequent cleanup. The private Elasticsearch knowledge base is included after its group grants are revoked. Shared resources stay untouched.
   expected_results: &id001
-  - The selection is rejected without changes for each invalid operation.
+  - The selection is rejected without changes for each invalid operation, with distinct current-account and last-administrator reasons.
   - The transaction restores all affected account and relationship rows.
   - Each deployment counts and lists its own ungranted personal knowledge bases
     by owner and name, and cleans up those same bases. AIDP preview failure returns
     unknown counts and an unavailable list. Individual cleanup errors
-    after commit do not stop subsequent cleanup. Shared resources stay untouched.
+    after commit do not stop subsequent cleanup. The private Elasticsearch knowledge base with a revoked group grant is included. Shared resources stay untouched.
   forbidden_side_effects:
   - Existing data outside the synthetic fixture must stay untouched.
   acceptance:

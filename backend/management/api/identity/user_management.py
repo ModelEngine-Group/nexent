@@ -1,14 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import logging
-from contracts.errors.exceptions import NoInviteCodeException, IncorrectInviteCodeException, UserRegistrationException, AppException, UnauthorizedError, TenantResourceLimitError, ValidationError, tenant_resource_limit_error_payload
-from contracts.errors.codes import ErrorCode
-from management.services.permission.identity.session import extract_bearer_token
-
-import logging
 from http import HTTPStatus
 from typing import Optional
 
-from contracts.errors.exceptions import AccountConflictError
 from dotenv import load_dotenv
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
@@ -117,8 +111,8 @@ async def signup(request: UserSignUpRequest, http_request: Request):
 @router.post("/signin")
 async def signin(request: UserSignInRequest, http_request: Request):
     """User login"""
-    if (request.email is None) == (request.username is None):
-        raise HTTPException(status_code=HTTPStatus.UNPROCESSABLE_ENTITY, detail="Provide exactly one login identifier")
+    if error := request.login_identifier_error():
+        raise HTTPException(status_code=HTTPStatus.UNPROCESSABLE_ENTITY, detail=error)
     try:
         signin_content = await signin_user(
             email=request.email, password=request.password,

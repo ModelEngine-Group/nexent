@@ -34,7 +34,6 @@ import { isValidUsername } from "@/lib/userIdentity";
 import { oauthService } from "@/services/oauthService";
 import log from "@/lib/logger";
 import {
-  getPasswordChecks,
   getStrengthLevel,
   validatePassword as validatePasswordUtil,
 } from "@/lib/utils";
@@ -644,7 +643,6 @@ export function RegisterModal() {
           {/* Password Strength Indicator */}
           {passwordValue &&
             (() => {
-              const checks = getPasswordChecks(passwordValue);
               const levelInfo = getStrengthLevel(passwordValue, t);
               return (
                 <div className="mb-4">

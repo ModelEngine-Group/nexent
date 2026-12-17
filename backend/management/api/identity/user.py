@@ -398,7 +398,9 @@ async def delete_user_endpoint(
         if not has_any_role(roles_from_record(actor), SU_ROLES):
             check_managed_target(actor, user_tenant)
         if current_user_id == user_id:
-            raise RoleAssignmentConflict("Cannot delete your own managed identity")
+            raise UserDeletionRejected([{
+                "user_id": user_id, "email": user_tenant.get("user_email"), "reason": "current_account",
+            }])
 
         await delete_managed_users(current_user_id, tenant_id, [user_id])
 

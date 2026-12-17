@@ -85,6 +85,46 @@ def test_close_and_timeout_remove_results(import_client, monkeypatch):
         assert batch_id not in cache.entries
 
 
+@pytest.mark.parametrize("order", ["join-first", "leave-first", "over-capacity"])
+def test_full_group_swap_uses_final_memberships(import_client, monkeypatch, order):
+    from sqlalchemy import select
+
+    from infrastructure.rdb.client import get_db_session
+    from management.db.identity import group
+    from management.db.identity.account import get_account_by_email
+    from management.db.identity.models import TenantGroupInfo
+
+    client, _ = import_client
+    _, admin = create_user(client, "swap-admin", "ADMIN")
+    departing, _ = create_user(client, "swap-departing")
+    with get_db_session() as db:
+        ids = dict(db.execute(select(TenantGroupInfo.group_name, TenantGroupInfo.group_id).where(
+            TenantGroupInfo.tenant_id == TENANT, TenantGroupInfo.group_name.in_(("Quality", "Night")),
+        )).all())
+    monkeypatch.setattr(group, "get_config_snapshot", lambda: {"MAX_GROUP_MEMBERS": 1})
+    group.add_user_to_group(ids["Quality"], departing, "fixture")
+
+    join = ("Joining User", "swap-joining@example.com", "", "Quality", "")
+    leave = ("Ignored", "swap-departing@example.com", "", "Night", "")
+    rows = [leave, join] if order == "leave-first" else [join, leave]
+    if order == "over-capacity":
+        rows.append(("Extra User", "swap-extra@example.com", "", "Quality", ""))
+    response = commit(client, admin, preview(client, admin, rows))
+
+    if order == "over-capacity":
+        assert response.status_code == 429, response.text
+        assert str(response.json()["code"]) == "120104"
+        assert response.json()["details"]["resource"] == "group_members"
+        assert group.query_group_ids_by_user_in_tenant(departing, TENANT) == [ids["Quality"]]
+        assert get_account_by_email(join[1]) is None
+        assert get_account_by_email("swap-extra@example.com") is None
+    else:
+        assert response.status_code == 200, response.text
+        joining = get_account_by_email(join[1])["user_id"]
+        assert group.query_group_ids_by_user_in_tenant(joining, TENANT) == [ids["Quality"]]
+        assert group.query_group_ids_by_user_in_tenant(departing, TENANT) == [ids["Night"]]
+
+
 def test_tenant_lock_stale_preview_last_admin_and_rollback(import_client, monkeypatch):
     from sqlalchemy import update
 

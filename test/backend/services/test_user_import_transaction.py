@@ -55,6 +55,7 @@ def store(mocker):
     mocker.patch.object(importing, "locked_members", return_value={"owner": {"tenant_id": "tenant", "roles": ["ADMIN"]}})
     mocker.patch.object(importing, "lock_tenants")
     mocker.patch.object(importing, "lock_username_writes")
+    mocker.patch.object(importing, "lock_tenant_groups")
     mocker.patch.object(importing, "active_admin_count", return_value=2)
     mocker.patch.object(importing, "get_config_snapshot", return_value={"MAX_ADMINS_PER_TENANT": 3})
     lock = mocker.patch.object(importing, "bulk_user_operation", return_value=nullcontext(session))
@@ -161,7 +162,8 @@ def test_import_applies_roles_and_group_changes_without_resetting_existing_passw
     assert [item["name"] for item in response["rows"]] == ["New name", "Owner"]
     assert importing.authorize_import(*OWNER) == OWNER
     assert [item[0][0] for item in store.add_group.call_args_list] == [7, 7]
-    assert sum(not item.args[0].is_select for item in store.execute.call_args_list) == 2
+    assert sum(not item.args[0].is_select for item in store.execute.call_args_list) == 1
+    importing.lock_tenant_groups.assert_called_once_with(store, OWNER[1])
     passwords.assert_called_once_with()
     hashed.assert_called_once_with("GeneratedPass23")
     store.create.assert_called_once_with(
@@ -223,3 +225,33 @@ def test_import_rejects_missing_tenant_and_insufficient_scope(store):
         importing.authorize_import(*OWNER)
     with pytest.raises(ForbiddenError):
         importing.authorize_import("owner", "another")
+
+
+@pytest.mark.parametrize(("cell", "selected_ids", "problem"), [
+    ("Team，Old", [], "group_delimiter_ambiguous"),
+    ('"Team"，"Old"', [7, 8], None),
+    ('"Team，Old"', [9], None),
+    ('"Team ""QA"""', [10], None),
+    ('"Team，Old', [], "group_syntax"),
+])
+def test_group_preview_requires_unambiguous_workbook_syntax(store, cell, selected_ids, problem):
+    store.groups.extend([("Team，Old", 9), ('Team "QA"', 10)])
+    entry, = importing._plan(store, OWNER, [row(2, "New", "new@example.com", groups=cell)])
+    assert entry["group_ids"] == selected_ids
+    assert [issue["code"] for issue in entry["issues"]] == ([problem] if problem else [])
+    if problem is None:
+        assert entry["action"] == "create"
+    assert all(call.args[0].column_descriptions[0]["entity"].__tablename__ != "tenant_group_user_t"
+               for call in store.execute.call_args_list)
+
+
+def test_update_username_does_not_participate_in_validation_or_create_collisions(store):
+    store.accounts = [existing("target", "target@example.com", "Current", ["USER"])]
+    entries = importing._plan(store, OWNER, [
+        row(2, "Shared", "target@example.com", invalid_cells=("name",), roles="DEV"),
+        row(3, "Shared", "new@example.com"),
+    ])
+    assert [(item["name"], item["action"], item["issues"]) for item in entries] == [
+        ("Current", "update", []), ("Shared", "create", []),
+    ]
+    importing.username_keys.assert_called_once_with({"Shared"}, store)

@@ -4,6 +4,7 @@
 import { getRoleColor } from "@/lib/auth";
 import log from "@/lib/logger";
 import { hasRole, roleLabelKey } from "@/lib/roles";
+import { ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID } from "@/const/auth";
 import { ApiError } from "@/services/api";
 import {
   getAssignableRoles,
@@ -23,14 +24,23 @@ import React, {
 } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { Table, Button, Modal, Form, Input, Select, message, Tag } from "antd";
+import {
+  Table,
+  Button,
+  Modal,
+  Form,
+  Input,
+  Pagination,
+  Select,
+  message,
+  Tag,
+} from "antd";
+import type { TableRef } from "antd/es/table";
 import { ListChecks, Search, Trash2, Upload, X } from "lucide-react";
 import { ColumnsType } from "antd/es/table";
 import { useUserList } from "@/hooks/user/useUserList";
-import { useGroupList } from "@/hooks/group/useGroupList";
 import { useGroupTree } from "@/hooks/group/useGroupTree";
 import { buildDisplayNameMap } from "@/hooks/group/groupDisplay";
-import { groupNameRules, trimGroupName } from "@/hooks/group/groupNameRules";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { useTablePageSize } from "@/hooks/useTablePageSize";
 import { PAGE_SIZE_OPTIONS } from "@/lib/pagination";
@@ -39,13 +49,7 @@ import {
   type User,
   type UpdateUserRequest,
 } from "@/services/userService";
-import {
-  createGroup,
-  addUserToGroup,
-  removeUserFromGroup,
-  type Group,
-  type CreateGroupRequest,
-} from "@/services/groupService";
+import { addUserToGroup, removeUserFromGroup } from "@/services/groupService";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 import UserDeletionDialog from "./UserDeletionDialog";
 import UserImportDrawer from "./UserImportDrawer";
@@ -89,6 +93,11 @@ export default function UserList({
     !readOnly &&
     (hasRole(user, "SU") ||
       (hasRole(user, "ADMIN") && user?.tenantId === tenantId));
+  const canImport =
+    canManage &&
+    !!tenantId &&
+    tenantId !== ASSET_OWNER_TENANT_ID &&
+    tenantId !== DEFAULT_TENANT_ID;
   const isSuperAdmin = hasRole(user, "SU");
 
   // Pagination state
@@ -105,18 +114,31 @@ export default function UserList({
   } | null>(null);
   const [resetTarget, setResetTarget] = useState<User | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const tableRef = useRef<TableRef>(null);
 
   const { data, isLoading, refetch } = useUserList(tenantId, page, pageSize, {
     search: keyword,
     roles: roleFilters,
     groupIds: groupFilters,
   });
-  const { data: groupsData, refetch: refetchGroups } = useGroupList(tenantId);
-  // Tree data drives the edit picker and the disambiguated group column.
   const { flat: groupTreeFlat } = useGroupTree(tenantId);
   const groupDisplayNameMap = useMemo(
     () => buildDisplayNameMap(groupTreeFlat),
     [groupTreeFlat]
+  );
+  const groupFilterOptions = useMemo(
+    () =>
+      [...groupTreeFlat]
+        .sort(
+          (a, b) =>
+            (b.created_at ?? "").localeCompare(a.created_at ?? "") ||
+            b.group_id - a.group_id
+        )
+        .map((group) => ({
+          label: groupDisplayNameMap.get(group.group_id) ?? group.group_name,
+          value: group.group_id,
+        })),
+    [groupDisplayNameMap, groupTreeFlat]
   );
   // Membership rows can still carry IDs of groups deleted after the row was
   // written. The picker drops them from its value, so the submitted selection
@@ -150,6 +172,7 @@ export default function UserList({
   }, [tenantId]);
 
   const resetPageSelection = () => {
+    tableRef.current?.scrollTo({ top: 0 });
     setPage(1);
     setSelectedIds([]);
   };
@@ -170,21 +193,12 @@ export default function UserList({
 
   const users = data?.users || [];
   const total = data?.total || 0;
-  const groups = groupsData?.groups || [];
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const editingUserRef = useRef(editingUser);
   editingUserRef.current = editingUser;
   const [roleOptions, setRoleOptions] = useState<AssignableRoles | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
-  const [createGroupModalVisible, setCreateGroupModalVisible] = useState(false);
-
   const [form] = Form.useForm();
-  const [groupForm] = Form.useForm();
-
-  const openCreateGroup = () => {
-    groupForm.resetFields();
-    setCreateGroupModalVisible(true);
-  };
 
   const showUserError = (error: unknown, fallbackKey: string) => {
     log.warn("User management request failed", error);
@@ -241,7 +255,6 @@ export default function UserList({
       setSelectedIds((selected) => selected.filter((id) => !removed.has(id)));
       void refetch();
     }
-    void refetchGroups();
   };
 
   const handleSubmit = async () => {
@@ -294,35 +307,6 @@ export default function UserList({
         err instanceof ApiError && Number(err.code) === 409
           ? "tenantResources.users.roleConflict"
           : "tenantResources.users.updateFailed"
-      );
-    }
-  };
-
-  const handleCreateGroup = async () => {
-    try {
-      const values = await groupForm.validateFields();
-      if (!tenantId) throw new Error("No tenant selected");
-
-      const groupData: CreateGroupRequest = {
-        // The name is sent in the form the backend stores it.
-        group_name: trimGroupName(values.name),
-        group_description: values.description,
-      };
-
-      const createdGroup = await createGroup(tenantId, groupData);
-      message.success(t("tenantResources.groups.created"));
-
-      setCreateGroupModalVisible(false);
-      groupForm.resetFields();
-
-      // Refresh groups list
-      // Note: useGroupList will automatically refetch on tenant change
-    } catch (err: any) {
-      message.error(
-        getTenantResourceLimitMessage(err, t) ||
-          err?.message ||
-          err?.response?.data?.message ||
-          t("common.unknownError")
       );
     }
   };
@@ -479,6 +463,7 @@ export default function UserList({
   );
 
   const handlePageChange = (newPage: number, newPageSize: number) => {
+    tableRef.current?.scrollTo({ top: 0 });
     setSelectedIds([]);
     setPage(newPage);
     if (newPageSize !== pageSize) {
@@ -489,7 +474,7 @@ export default function UserList({
 
   return (
     <div
-      className={`${styles.list} flex h-full min-h-0 flex-col overflow-y-auto`}
+      className={`${styles.list} flex h-full min-h-0 flex-col overflow-hidden`}
     >
       <div className={`${styles.toolbar} mb-4 shrink-0`}>
         <div className={styles.query}>
@@ -507,7 +492,7 @@ export default function UserList({
             placeholder={searchLabel}
             className={styles.search}
           />
-          {canManage && (
+          {canImport && (
             <Button
               className={styles.toolbarButton}
               icon={<Upload size={16} aria-hidden />}
@@ -557,10 +542,7 @@ export default function UserList({
               resetPageSelection();
               setGroupFilters(values);
             }}
-            options={groups.map((group) => ({
-              label: group.group_name,
-              value: group.group_id,
-            }))}
+            options={groupFilterOptions}
             placeholder={t("tenantResources.tabs.groups")}
             className={styles.groupFilter}
             showSearch
@@ -579,6 +561,7 @@ export default function UserList({
         </div>
       </div>
       <Table
+        ref={tableRef}
         className={styles.table}
         styles={{
           content: { containerType: "inline-size" },
@@ -669,18 +652,21 @@ export default function UserList({
         columns={visibleColumns}
         rowKey={(r) => String(r.id)}
         loading={isLoading}
-        pagination={{
-          current: page,
-          pageSize: pageSize,
-          total,
-          showSizeChanger: true,
-          pageSizeOptions: PAGE_SIZE_OPTIONS,
-          onChange: handlePageChange,
-          style: { marginBlock: "8px 4px" },
-        }}
-        scroll={{ x: USER_TABLE_MIN_WIDTH }}
+        pagination={false}
+        scroll={{ x: USER_TABLE_MIN_WIDTH, y: "100%" }}
       />
-      {canManage && tenantId && importOpen && (
+      <Pagination
+        className={styles.pagination}
+        size="small"
+        align="end"
+        current={page}
+        pageSize={pageSize}
+        total={total}
+        showSizeChanger
+        pageSizeOptions={PAGE_SIZE_OPTIONS}
+        onChange={handlePageChange}
+      />
+      {canImport && tenantId && importOpen && (
         <UserImportDrawer
           key={tenantId}
           tenantId={tenantId}
@@ -688,7 +674,6 @@ export default function UserList({
           onImported={() => {
             setSelectedIds([]);
             void refetch();
-            void refetchGroups();
             invalidateGroupQueries();
           }}
         />
@@ -759,32 +744,6 @@ export default function UserList({
               multiple
               groups={groupTreeFlat}
               placeholder={t("tenantResources.groups.selectGroup")}
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
-
-      {/* Create Group Modal */}
-      <Modal
-        title={t("tenantResources.groups.createGroup")}
-        open={createGroupModalVisible}
-        onOk={handleCreateGroup}
-        onCancel={() => setCreateGroupModalVisible(false)}
-        okText={t("common.confirm")}
-        cancelText={t("common.cancel")}
-      >
-        <Form layout="vertical" form={groupForm}>
-          <Form.Item
-            name="name"
-            label={t("tenantResources.groups.name")}
-            rules={groupNameRules(t)}
-          >
-            <Input placeholder={t("tenantResources.groups.enterName")} />
-          </Form.Item>
-          <Form.Item name="description" label={t("common.description")}>
-            <Input.TextArea
-              placeholder={t("tenantResources.groups.enterDescription")}
-              rows={3}
             />
           </Form.Item>
         </Form>

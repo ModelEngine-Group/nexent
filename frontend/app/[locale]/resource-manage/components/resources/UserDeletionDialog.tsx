@@ -53,10 +53,7 @@ export default function UserDeletionDialog({
   const owners =
     preview?.personal_knowledge_bases ??
     (preview?.personal_kb_count === 0 ? [] : null);
-  const title = t(
-    translation +
-      (singleUserName === undefined ? "batchDeleteTitle" : "deleteUser")
-  );
+  const title = t(translation + (isBatch ? "batchDeleteTitle" : "deleteUser"));
 
   useEffect(() => {
     let active = true;
@@ -77,25 +74,25 @@ export default function UserDeletionDialog({
     setError("");
     setRejected([]);
     try {
-      if (singleUserName !== undefined) {
-        await deleteUser(userIds[0]);
-      } else {
+      if (isBatch) {
         await deleteUsers(tenantId, userIds);
+      } else {
+        await deleteUser(userIds[0]);
       }
       onDeleted(userIds);
     } catch (cause) {
-      const code = cause instanceof ApiError ? cause.code : "";
+      const apiError = cause instanceof ApiError ? cause : undefined;
+      const code = apiError?.code;
       const errors: Record<string, string> = {
         USER_BULK_OPERATION_RUNNING: "bulkOperationRunning",
         USER_DELETION_REJECTED: "deletionRejected",
         USER_LAST_ADMIN: "lastAdminRoleLocked",
       };
       if (
-        cause instanceof ApiError &&
         code === "USER_DELETION_REJECTED" &&
-        Array.isArray(cause.details?.users)
+        Array.isArray(apiError?.details?.users)
       ) {
-        setRejected(cause.details.users);
+        setRejected(apiError.details.users);
       }
       setError(t(translation + (errors[String(code)] ?? "deleteFailed")));
     } finally {
@@ -120,7 +117,7 @@ export default function UserDeletionDialog({
           </span>
           <span className={dialog.headingText}>
             <span className={dialog.headingTitle}>{title}</span>
-            {singleUserName !== undefined && (
+            {!isBatch && (
               <span className={dialog.headingSubtitle}>{singleUserName}</span>
             )}
           </span>

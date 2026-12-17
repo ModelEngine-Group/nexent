@@ -52,6 +52,9 @@ def add_bulk_schema():
                 tenant_id varchar(100) NOT NULL,
                 resource_type varchar(30) NOT NULL,
                 resource_id varchar(128) NOT NULL,
+                scope varchar(10) NOT NULL DEFAULT 'all',
+                updated_by varchar(100) NOT NULL DEFAULT '',
+                update_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 delete_flag char(1) NOT NULL DEFAULT 'N'
             )
         """))
