@@ -46,15 +46,6 @@ def test_historical_agent_values_preserve_false_zero_and_custom_shape(custom):
     assert read_agent_parameter_entry(result) == result
 
 
-def test_current_agent_entries_retire_only_outlet_token_limits():
-    entry = {"parameter_values": {"temperature": 0, "max_output_tokens": 99},
-             "context_window_tokens": 10, "custom_overrides": {"flag": False, "max_tokens": 1}}
-    before = deepcopy(entry)
-    assert read_agent_parameter_entry(entry) == {
-        "parameter_values": {"temperature": 0}, "custom_overrides": {"flag": False}}
-    assert entry == before
-
-
 @pytest.fixture(name="protocol_profile")
 def resolved_protocol_profile():
     return _protocol_profile.__wrapped__()

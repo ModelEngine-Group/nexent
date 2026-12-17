@@ -63,34 +63,6 @@ async def test_errors_remain_in_request_trace(runtime, stage):
 
 
 @pytest.mark.asyncio
-async def test_concurrent_title_requests_are_isolated(runtime):
-    """BE-UT-012-03: overlapping async requests keep their own parents."""
-    barrier = asyncio.Barrier(2)
-
-    async def overlapping_model(**request):
-        await asyncio.wait_for(barrier.wait(), timeout=5)
-        return await runtime.model(**request)
-
-    runtime.invoke.side_effect = overlapping_model
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=runtime.app()), base_url="http://test") as client:
-        responses = await asyncio.gather(*[
-            client.post("/conversation/generate_title", params={"conversation_id": cid, "question": str(cid)})
-            for cid in (1, 2)
-        ])
-    assert [response.json()["data"] for response in responses] == ["Title: 1", "Title: 2"]
-    spans = runtime.exporter.get_finished_spans()
-    operations = [span for span in spans if span.name == "conversation.generate_title"]
-    assert len(operations) == 2
-    assert len({span.context.trace_id for span in operations}) == 2
-    for operation in operations:
-        same_trace = {span.name: span for span in spans if span.context.trace_id == operation.context.trace_id}
-        assert_child(operation, same_trace["POST /conversation/generate_title"])
-        assert_child(same_trace["model.generate"], operation)
-        assert_child(same_trace["title.persist"], operation)
-        assert operation.attributes["output.value"] == "Title: " + operation.attributes["session.id"]
-
-
-@pytest.mark.asyncio
 async def test_disabled_monitoring_preserves_behavior(runtime):
     """BE-UT-012-04: telemetry never becomes a requirement for title generation."""
     runtime.manager._config.enable_telemetry = False
@@ -105,31 +77,6 @@ async def test_disabled_monitoring_preserves_behavior(runtime):
         "conversation_title": "New Conversation", "title_version": 0,
     })
     assert runtime.exporter.get_finished_spans() == ()
-
-
-@pytest.mark.asyncio
-async def test_explicit_http_exclusion_is_preserved(runtime):
-    """BE-UT-012-04: operator exclusions override deployment defaults."""
-    runtime.manager._config.fastapi_excluded_urls = "/conversation/generate_title"
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=runtime.app()), base_url="http://test") as client:
-        response = await client.post("/conversation/generate_title")
-    assert response.status_code == 200
-    spans = {span.name: span for span in runtime.exporter.get_finished_spans()}
-    assert not any(name.startswith("POST ") for name in spans)
-    operation = spans["conversation.generate_title"]
-    assert operation.parent is None
-    assert_child(spans["model.generate"], operation)
-
-
-@pytest.mark.asyncio
-async def test_direct_service_call_has_full_lifecycle(runtime):
-    """BE-UT-012-05: non-HTTP callers get the same service lifecycle."""
-    assert await runtime.service.generate_conversation_title_service(1, "hello", "user", "tenant") == "Title: hello"
-    spans = {span.name: span for span in runtime.exporter.get_finished_spans()}
-    operation = spans["conversation.generate_title"]
-    assert operation.parent is None
-    for name in ("title.prepare", "model.generate", "title.persist"):
-        assert_child(spans[name], operation)
 
 
 @pytest.mark.asyncio

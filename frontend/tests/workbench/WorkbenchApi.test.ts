@@ -86,6 +86,7 @@ it("Workbench bootstrap and published preview carry the authenticated identity",
   vi.stubGlobal("fetch", fetch);
   await fetchWorkbenchBootstrap();
   await previewWorkbenchAgent(8, 3);
+  expect(fetch).toHaveBeenCalledTimes(2);
   for (const [, options] of fetch.mock.calls)
     expect(new Headers(options.headers).get("Authorization")).toBe(
       "Bearer fixture"

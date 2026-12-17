@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useCallback, useState, useEffect } from "react";
+import { useCallback, useState, useEffect, useContext } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Modal,
@@ -20,6 +20,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { getEffectiveRoutePath } from "@/lib/auth";
+import { NotFoundRouteContext } from "@/lib/notFoundRoute";
 import { forcedLoginService } from "@/services/forcedLoginService";
 import { oauthService } from "@/services/oauthService";
 import { casService, CasConfig } from "@/services/casService";
@@ -118,6 +119,7 @@ export function LoginModal() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const isNotFound = useContext(NotFoundRouteContext);
   const [form] = Form.useForm();
   const [isLoading, setIsLoading] = useState(false);
   const [emailError, setEmailError] = useState("");
@@ -138,6 +140,7 @@ export function LoginModal() {
   );
 
   useEffect(() => {
+    if (isNotFound) return;
     const error = searchParams.get("oauth_error");
     if (error) {
       if (!isAuthenticated) {
@@ -146,7 +149,7 @@ export function LoginModal() {
       setOauthError(getOAuthLoginErrorMessage(error));
       router.replace("/");
     }
-  }, [searchParams, router, getOAuthLoginErrorMessage, isAuthenticated]);
+  }, [searchParams, router, getOAuthLoginErrorMessage, isAuthenticated, isNotFound]);
 
   const resetForm = () => {
     setEmailError("");
@@ -285,12 +288,13 @@ export function LoginModal() {
       footer={null}
       width={420}
       centered
-      forceRender
+      destroyOnHidden
       closable={true}
     >
       <div className="relative bg-white p-4 rounded-lg">
         <Form
           id="login-form"
+          name="localLogin"
           form={form}
           layout="vertical"
           onFinish={handleSubmit}
@@ -307,17 +311,24 @@ export function LoginModal() {
               className="mb-4"
             />
           )}
-          {/* Email input field */}
+          {/* Account input field */}
           <Form.Item
             name="email"
-            label={t("auth.emailLabel")}
+            label={t("auth.loginIdentifierLabel")}
             validateStatus={emailError ? "error" : ""}
             help={emailError}
-            rules={[{ required: true, message: t("auth.emailRequired") }]}
+            rules={[
+              {
+                required: true,
+                whitespace: true,
+                message: t("auth.loginIdentifierRequired"),
+              },
+            ]}
           >
             <Input
               prefix={<UserRound className="text-gray-400" size={16} />}
-              placeholder={t("auth.emailPlaceholder")}
+              placeholder={t("auth.loginIdentifierPlaceholder")}
+              autoComplete="username"
               onChange={handleEmailChange}
               size="large"
             />

@@ -67,7 +67,10 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("@/services/evolutionService", () => ({ evolutionService: api }));
 vi.mock("@/services/evaluationService", () => ({ evaluationService: api }));
-vi.mock("@/services/conversationService", () => ({ conversationService: api }));
+vi.mock("@/services/conversationService", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/conversationService")>()),
+  conversationService: api,
+}));
 vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("next/navigation", () => ({
   useParams: () => ({ locale: "en" }),
@@ -1337,6 +1340,7 @@ it("keeps the same toolbar while sharing the pending history read and revalidate
   expect(button("more")).toBe(more);
   expect(more).toHaveAttribute("data-conversion", "true");
   expect(api.getById).toHaveBeenCalledTimes(1);
+  expect(api.getById).toHaveBeenCalledWith("3", { turnLimit: 20 });
   fireEvent.click(button("finish"));
   await waitFor(() => expect(like).toHaveAttribute("aria-pressed", "true"));
   expect(button("feedback")).toBeEnabled();

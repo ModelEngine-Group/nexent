@@ -54,6 +54,33 @@ function center() {
 }
 
 describe("trajectory time filter", () => {
+  it("toggles the default last execution order on every header click", async () => {
+    const view = center();
+    const header = () =>
+      screen.getByRole("columnheader", { name: /trajectory.lastExecution/ });
+    await waitFor(() => expect(api.records).toHaveBeenCalled());
+    expect(header()).toHaveAttribute("aria-sort", "descending");
+    for (const order of ["asc", "desc", "asc"]) {
+      await waitFor(() =>
+        expect(
+          view.container.querySelector(".ant-spin-spinning")
+        ).not.toBeInTheDocument()
+      );
+      await userEvent.click(header());
+      await waitFor(() =>
+        expect(api.records.mock.lastCall?.[0]).toMatchObject({
+          sort_by: "started_at",
+          sort_order: order,
+          page: 1,
+        })
+      );
+      expect(header()).toHaveAttribute(
+        "aria-sort",
+        order === "asc" ? "ascending" : "descending"
+      );
+    }
+  });
+
   it("confirms a calendar range without changing table sorting", async () => {
     const view = center();
     await waitFor(() =>

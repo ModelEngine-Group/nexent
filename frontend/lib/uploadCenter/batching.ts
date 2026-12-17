@@ -60,7 +60,9 @@ const splitDirectory = (
   return batches;
 };
 
-/** Group by directory before applying the adapter's per-request limits. */
+const directoryDepth = (path: string) => (path ? path.split("/").length : 0);
+
+/** Send parents before descendants, preserving the order within each depth. */
 export const buildUploadBatches = (
   files: UploadFileRecord[],
   capabilities: UploadCapabilities
@@ -76,7 +78,9 @@ export const buildUploadBatches = (
   }
   return Array.from(groups, ([directory, group]) =>
     splitDirectory(group, capabilities, directory)
-  ).flat();
+  )
+    .flat()
+    .sort((a, b) => directoryDepth(a.directory) - directoryDepth(b.directory));
 };
 
 export interface UploadCenterSummary {
@@ -91,7 +95,10 @@ export interface UploadCenterSummary {
   active: number;
   totalBytes: number;
   processedBytes: number;
+  processingFileIds: Set<string>;
+  etaMinutes: number | null;
   percent: number;
+  hasActiveFolder: boolean;
   canClose: boolean;
 }
 
@@ -112,8 +119,11 @@ export const summarizeUploadFiles = (
     active: 0,
     totalBytes: 0,
     processedBytes: 0,
+    processingFileIds: new Set(),
+    etaMinutes: null,
     percent: 0,
-    canClose: true,
+    hasActiveFolder: false,
+    canClose: false,
   };
 
   for (const id of fileOrder) {
@@ -121,45 +131,37 @@ export const summarizeUploadFiles = (
     if (!file) continue;
     summary.total += 1;
     summary.totalBytes += file.size;
-    switch (file.status) {
-      case "queued":
-        summary.queued += 1;
-        summary.canClose = false;
-        break;
-      case "uploading":
-        summary.uploading += 1;
-        summary.canClose = false;
-        break;
-      case "success":
-        summary.success += 1;
-        summary.processedBytes += file.size;
-        break;
-      case "validation_failed":
-        summary.validationFailed += 1;
-        summary.processedBytes += file.size;
-        break;
-      case "upload_failed":
-        summary.uploadFailed += 1;
-        summary.processedBytes += file.size;
-        if (file.retryable !== false) summary.retryableFailed += 1;
-        break;
-      case "cancelled":
-        summary.cancelled += 1;
-        summary.processedBytes += file.size;
-        if (file.retryable !== false) summary.retryableFailed += 1;
-        break;
-      default:
-        break;
+    if (file.status === "queued" || file.status === "uploading") {
+      summary[file.status] += 1;
+      if (file.context.targetFolder) summary.hasActiveFolder = true;
+      continue;
+    }
+    summary.processedBytes += file.size;
+    if (file.status === "validation_failed") {
+      summary.validationFailed += 1;
+    } else if (file.status === "success") {
+      summary.success += 1;
+    } else {
+      if (file.status === "cancelled") summary.cancelled += 1;
+      else summary.uploadFailed += 1;
+      if (file.retryable !== false) summary.retryableFailed += 1;
     }
   }
 
+  let bytesPerSecond = 0;
   for (const batch of Object.values(batches)) {
-    if (batch.status === "uploading") {
-      summary.processedBytes += Math.min(
-        batch.totalBytes,
-        Math.max(0, batch.loadedBytes)
-      );
+    if (batch.status === "processing") {
+      summary.processedBytes += batch.totalBytes;
+      for (const id of batch.fileIds) summary.processingFileIds.add(id);
+    } else if (batch.status === "uploading") {
+      summary.processedBytes += batch.loadedBytes;
+      bytesPerSecond += batch.bytesPerSecond ?? 0;
     }
+  }
+
+  const remainingBytes = summary.totalBytes - summary.processedBytes;
+  if (bytesPerSecond > 0 && remainingBytes > 0) {
+    summary.etaMinutes = Math.ceil(remainingBytes / bytesPerSecond / 60);
   }
 
   summary.active = summary.queued + summary.uploading;
@@ -170,11 +172,11 @@ export const summarizeUploadFiles = (
           Math.round((summary.processedBytes / summary.totalBytes) * 100)
         )
       : 0;
-  if (summary.total === 0) summary.canClose = false;
+  summary.canClose = summary.total > 0 && summary.active === 0;
   // The XHR reaches 100% when the last byte is sent, but the backend may still
   // be parsing or forwarding the batch. Keep the bar short of 100 until every
   // file has a terminal result so "100%" never coexists with "uploading".
-  if (!summary.canClose && summary.total > 0) {
+  if (summary.active > 0) {
     summary.percent = Math.min(summary.percent, 99);
   }
   return summary;

@@ -5,12 +5,14 @@ import json
 import os
 import sys
 import types
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event
 from unittest.mock import ANY, MagicMock, call, patch
 
 import pytest
+
+from nexent.core.utils.tools_common_message import KNOWLEDGE_TOOL_SCOPE_FIELDS
 
 TEST_ROOT = Path(__file__).resolve().parents[3]
 PROJECT_ROOT = TEST_ROOT.parent
@@ -142,6 +144,7 @@ class _MockProcessType:
 
 @dataclass
 class _MockAgentRunMetadata:
+    extra_metadata: dict = field(default_factory=dict)
     agent_name: str | None = None
     query: str | None = None
     agent_display_name: str | None = None
@@ -288,6 +291,7 @@ class _MockSearchResultTextMessage:
         return dict(self.__dict__)
 
 
+mock_tools_common_message_module.KNOWLEDGE_TOOL_SCOPE_FIELDS = KNOWLEDGE_TOOL_SCOPE_FIELDS
 mock_tools_common_message_module.ToolCategory = _MockToolCategory
 mock_tools_common_message_module.ToolSign = _MockToolSign
 mock_tools_common_message_module.SearchResultTextMessage = _MockSearchResultTextMessage
@@ -353,6 +357,7 @@ module_mocks = {
     "nexent.core": mock_nexent_core_module,
     "nexent.core.utils": mock_nexent_core_utils_module,
     "nexent.utils": mock_nexent_utils_module,
+    "nexent.core.tools.knowledge_base_search_tool": types.SimpleNamespace(KnowledgeBaseSearchTool=type("KnowledgeBaseSearchTool", (), {})),
     "nexent.core.utils.observer": mock_nexent_core_utils_observer_module,
     "sdk": mock_sdk_module,
     "nexent": mock_sdk_nexent_module,
@@ -4333,7 +4338,7 @@ class TestSandboxWarmUp:
         nexent_agent_instance.sandbox_config = mock_sandbox_config
         mock_executor = MagicMock()
         mock_build = MagicMock(return_value=mock_executor)
-        mock_sandbox_module = MagicMock()
+        mock_sandbox_module = _sandbox_module_stub()
         mock_sandbox_module.build_python_executor = mock_build
         mock_sandbox_module.SandboxLevel = SandboxLevel
 
@@ -4360,7 +4365,6 @@ class TestSandboxWarmUp:
             logger_=ANY,
             worker_agents_exist=False,
             host_tools_exist=False,
-            session_container_group=None,
             cancellation_scope=None,
         )
 
@@ -4955,7 +4959,7 @@ class TestCreateBuiltinToolAndFileWorkspaceLifecycle:
         NexentAgent._grant_sandbox_output_access(container, workspace)
 
         assert container.exec_run.call_args_list == [
-            call(["id", "-g"]),
+            call(["id", "-g"], user="sandbox"),
             call(["chgrp", "1000", str(workspace.parent)], user="0"),
             call(["chmod", "g+xs", str(workspace.parent)], user="0"),
             call(["chgrp", "-R", "1000", str(workspace)], user="0"),
@@ -5670,8 +5674,9 @@ class TestCreateLocalToolMemoryTools:
 class TestLogStepMetricsContextManager:
     """Tests for _log_step_metrics with context manager."""
 
-    def test_log_step_metrics_with_context_manager(self, nexent_agent_instance, mock_core_agent):
+    def test_log_step_metrics_with_context_manager(self, nexent_agent_instance, mock_core_agent, monkeypatch, tmp_path):
         """Test _log_step_metrics logs context manager stats when available."""
+        monkeypatch.chdir(tmp_path)
         nexent_agent_instance.agent = mock_core_agent
 
         # Create step_metrics with all required fields
@@ -6651,8 +6656,32 @@ class TestCleanupSandboxAdvanced:
 # ----------------------------------------------------------------------------
 
 
+def _sandbox_module_stub():
+    """Preserve the concrete config type used by protected backend detection."""
+    from nexent.core.agents.sandbox.config import SandboxConfig
+
+    return MagicMock(SandboxConfig=SandboxConfig)
+
+
 class TestCreateSingleAgentSandboxAndPlanning:
     """Tests for sandbox build and plan-tool wiring in create_single_agent."""
+
+    @pytest.mark.parametrize("role,legacy,expected", [
+        ("root", False, False), ("subagent", False, True), ("root", True, True),
+    ])
+    def test_managed_workspace_detects_adapter_and_legacy_children(
+        self, nexent_agent_instance, mock_model_config, mock_core_agent, role, legacy, expected,
+    ):
+        owner = nexent_agent_instance
+        owner.model_config_list = [mock_model_config]
+        owner._core_run_info = MagicMock(run_role=role)
+        owner.workspace_mapping = types.SimpleNamespace(container_root="/mnt/work/user/run")
+        config = AgentConfig(name="worker", description="test", model_name="test_model",
+                             prompt_templates={"system": "test"}, tools=[], worker_agents=[])
+        with patch.object(nexent_agent, "CoreAgent", return_value=mock_core_agent) as factory:
+            agent = owner.create_single_agent(config, _managed_context=legacy)
+        assert agent._managed_workspace is expected
+        assert factory.call_args.kwargs["workspace_path"] == "/mnt/work/user/run"
 
     def _run_create_single_agent(self, nexent_agent_instance, mock_model_config,
                                   mock_core_agent, agent_config):
@@ -6691,7 +6720,7 @@ class TestCreateSingleAgentSandboxAndPlanning:
 
         mock_build = MagicMock(return_value=MagicMock())
 
-        mock_sandbox_module = MagicMock()
+        mock_sandbox_module = _sandbox_module_stub()
         mock_sandbox_module.build_python_executor = mock_build
         mock_sandbox_module.SandboxLevel = SandboxLevel
 
@@ -6728,7 +6757,7 @@ class TestCreateSingleAgentSandboxAndPlanning:
         mock_executor._nexent_backend = "docker"
         mock_build = MagicMock(return_value=mock_executor)
 
-        mock_sandbox_module = MagicMock()
+        mock_sandbox_module = _sandbox_module_stub()
         mock_sandbox_module.build_python_executor = mock_build
         mock_sandbox_module.SandboxLevel = SandboxLevel
 
@@ -6762,8 +6791,9 @@ class TestCreateSingleAgentSandboxAndPlanning:
         nexent_agent_instance.sandbox_config = self._make_sandbox_config("docker")
         nexent_agent_instance.workspace_path = "/mnt/nexent/workdir/user/run"
 
-        tool = MagicMock()
-        tool.name = "run_skill_script"
+        from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
+
+        tool = RunSkillScriptTool()
         tool.bind_execution_backend = MagicMock()
         tool_config = ToolConfig(
             class_name="RunSkillScriptTool",
@@ -6788,11 +6818,9 @@ class TestCreateSingleAgentSandboxAndPlanning:
         executor = MagicMock()
         executor._nexent_backend = "docker"
         runner = MagicMock()
-        runner_class = MagicMock(return_value=runner)
-        sandbox_module = MagicMock()
+        sandbox_module = _sandbox_module_stub()
         sandbox_module.SandboxLevel = self._make_sandbox_level()
         sandbox_module.build_python_executor = MagicMock(return_value=executor)
-        sandbox_module.SandboxSkillScriptRunner = runner_class
 
         with patch.dict(
             "sys.modules",
@@ -6803,7 +6831,9 @@ class TestCreateSingleAgentSandboxAndPlanning:
             nexent_agent, "_wrap_tool_with_monitoring", side_effect=lambda value, _name, **kwargs: value
         ), patch.object(
             nexent_agent_instance, "_pull_file_workspace_from_sandbox"
-        ) as pull_workspace:
+        ) as pull_workspace, patch.object(
+            nexent_agent_instance, "_get_sandbox_script_runner", return_value=runner
+        ) as acquire_runner:
             self._run_create_single_agent(
                 nexent_agent_instance,
                 mock_model_config,
@@ -6811,21 +6841,18 @@ class TestCreateSingleAgentSandboxAndPlanning:
                 agent_config,
             )
             on_complete = tool.bind_execution_backend.call_args.kwargs["on_complete"]
+            acquire_runner.assert_not_called()
+            execute = tool.bind_execution_backend.call_args.args[0]
+            execute(script_path="test.py")
             on_complete("done")
 
-        runner_class.assert_called_once_with(
-            executor,
-            timeout_seconds=300,
-            workspace_path=nexent_agent_instance.workspace_path,
-            network_enabled=False,
-            workspace_mapping=None,
-        )
+        acquire_runner.assert_called_once()
+        runner.assert_called_once_with(script_path="test.py", check_cancelled=ANY)
         tool.bind_execution_backend.assert_called_once_with(
-            runner,
+            execute,
             on_complete=tool.bind_execution_backend.call_args.kwargs["on_complete"],
         )
-        pull_workspace.assert_called_once_with()
-        assert nexent_agent_instance._sandbox_skill_runners == [runner]
+        pull_workspace.assert_called_once_with(strict=True)
 
     def test_sandbox_build_docker_warmup_fallback_local(self, nexent_agent_instance, mock_model_config, mock_core_agent):
         """Warm-up detects fallback to local backend (lines 633-640)."""
@@ -6838,7 +6865,7 @@ class TestCreateSingleAgentSandboxAndPlanning:
         mock_executor._nexent_backend = "local"  # fallback to local
         mock_build = MagicMock(return_value=mock_executor)
 
-        mock_sandbox_module = MagicMock()
+        mock_sandbox_module = _sandbox_module_stub()
         mock_sandbox_module.build_python_executor = mock_build
         mock_sandbox_module.SandboxLevel = SandboxLevel
 
@@ -6872,7 +6899,7 @@ class TestCreateSingleAgentSandboxAndPlanning:
         mock_executor = MagicMock(side_effect=RuntimeError("sandbox unreachable"))
         mock_build = MagicMock(return_value=mock_executor)
 
-        mock_sandbox_module = MagicMock()
+        mock_sandbox_module = _sandbox_module_stub()
         mock_sandbox_module.build_python_executor = mock_build
         mock_sandbox_module.SandboxLevel = SandboxLevel
 
@@ -6903,17 +6930,20 @@ class TestCreateSingleAgentSandboxAndPlanning:
         """Agent-tree executors share a session container but keep separate kernels."""
         nexent_agent_instance.model_config_list = [mock_model_config]
         SandboxLevel = self._make_sandbox_level()
-        nexent_agent_instance.sandbox_config = self._make_sandbox_config(
-            "docker", scope_value="session"
-        )
+        from nexent.core.agents.sandbox.config import SandboxConfig, SandboxScope
+        from nexent.core.agents.sandbox.run_session import _SessionDockerContainerGroup
 
-        shared_group = object()
+        nexent_agent_instance.sandbox_config = SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SESSION)
+        shared_group = MagicMock(spec=_SessionDockerContainerGroup)
         child_executor = MagicMock(name="child_executor")
+        child_executor._nexent_backend = "docker"
         child_executor._nexent_session_container_group = shared_group
         parent_executor = MagicMock(name="parent_executor")
+        parent_executor._nexent_backend = "docker"
         parent_executor._nexent_session_container_group = shared_group
         mock_build = MagicMock(side_effect=[parent_executor, child_executor])
-        mock_sandbox_module = MagicMock()
+        mock_sandbox_module = _sandbox_module_stub()
+        mock_sandbox_module.SandboxScope = SandboxScope
         mock_sandbox_module.build_python_executor = mock_build
         mock_sandbox_module.SandboxLevel = SandboxLevel
 
@@ -6964,13 +6994,12 @@ class TestCreateSingleAgentSandboxAndPlanning:
         assert mock_build.call_count == 2
         assert mock_build.call_args_list[0].kwargs["worker_agents_exist"] is True
         assert mock_build.call_args_list[0].kwargs["host_tools_exist"] is True
-        assert mock_build.call_args_list[0].kwargs["session_container_group"] is None
+        shared_session = mock_build.call_args_list[0].kwargs["session"]
+        assert shared_session is not None
         assert mock_build.call_args_list[1].kwargs["worker_agents_exist"] is False
         assert mock_build.call_args_list[1].kwargs["host_tools_exist"] is False
-        assert (
-            mock_build.call_args_list[1].kwargs["session_container_group"]
-            is shared_group
-        )
+        assert mock_build.call_args_list[1].kwargs["session"] is shared_session
+        shared_group.acquire.assert_called_once()
 
         parent_call, child_call = mock_core_agent_cls.call_args_list
         assert child_call.kwargs["executor"] is child_executor
@@ -6985,16 +7014,18 @@ class TestCreateSingleAgentSandboxAndPlanning:
     ):
         nexent_agent_instance.model_config_list = [mock_model_config]
         SandboxLevel = self._make_sandbox_level()
-        nexent_agent_instance.sandbox_config = self._make_sandbox_config(
-            "docker", scope_value="session"
-        )
-        child_executor = MagicMock()
-        child_executor._nexent_session_container_group = object()
-        parent_executor = MagicMock()
-        parent_executor._nexent_session_container_group = object()
-        mock_sandbox_module = MagicMock()
+        from nexent.core.agents.sandbox.config import SandboxConfig, SandboxScope
+        from nexent.core.agents.sandbox.run_session import _SessionDockerContainerGroup
+
+        nexent_agent_instance.sandbox_config = SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SESSION)
+        child_executor = MagicMock(_nexent_backend="docker")
+        child_executor._nexent_session_container_group = MagicMock(spec=_SessionDockerContainerGroup)
+        parent_executor = MagicMock(_nexent_backend="docker")
+        parent_executor._nexent_session_container_group = MagicMock(spec=_SessionDockerContainerGroup)
+        mock_sandbox_module = _sandbox_module_stub()
+        mock_sandbox_module.SandboxScope = SandboxScope
         mock_sandbox_module.build_python_executor = MagicMock(
-            side_effect=[child_executor, parent_executor]
+            side_effect=[parent_executor, child_executor]
         )
         mock_sandbox_module.SandboxLevel = SandboxLevel
         child_config = AgentConfig(

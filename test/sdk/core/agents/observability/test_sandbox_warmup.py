@@ -114,11 +114,17 @@ def test_sdk_ut_013_01_lazy_agent_warmups_are_timed_children_of_invocation(spans
 
 
 @pytest.mark.parametrize("level,backend", [(SandboxLevel.DOCKER, "docker"), (SandboxLevel.WASM, "wasm"),
-                                         (SandboxLevel.DOCKER, "local")])
+                                         (SandboxLevel.WASM, "local"), (SandboxLevel.DOCKER, "local")])
 def test_sdk_ut_013_02_backend_and_fallback(spans, mocker, factory, level, backend):
     factory.sandbox_config.level = level
     executor = mocker.Mock(_nexent_backend=backend)
     mocker.patch("nexent.core.agents.sandbox.execution.build_python_executor", return_value=executor)
+    if level == SandboxLevel.DOCKER and backend == "local":
+        with spans.manager.start_agent_run(), pytest.raises(ValueError, match="configured isolated backend"):
+            factory.create_single_agent(config())
+        executor.assert_not_called()
+        assert not warmups(spans)
+        return
     with spans.manager.start_agent_run():
         factory.create_single_agent(config())
     span, = warmups(spans)
@@ -129,21 +135,27 @@ def test_sdk_ut_013_02_backend_and_fallback(spans, mocker, factory, level, backe
     executor.assert_called_once_with("[0, None]")
 
 
-def test_sdk_ut_013_03_failure_is_recorded_without_changing_continue_behavior(spans, mocker, factory, caplog):
-    executor = mocker.Mock(_nexent_backend="docker", side_effect=RuntimeError("warm-up unavailable"))
+@pytest.mark.parametrize("level", [SandboxLevel.DOCKER, SandboxLevel.WASM])
+def test_sdk_ut_013_03_failure_respects_backend_policy(spans, mocker, factory, caplog, level):
+    factory.sandbox_config.level = level
+    executor = mocker.Mock(_nexent_backend=level.value, side_effect=RuntimeError("warm-up unavailable"))
     mocker.patch("nexent.core.agents.sandbox.execution.build_python_executor", return_value=executor)
     with spans.manager.start_agent_run():
         parent = trace.get_current_span()
-        result = factory.create_single_agent(config())
+        if level == SandboxLevel.DOCKER:
+            with pytest.raises(ValueError, match="Sandbox FAILED phase=warmup"):
+                factory.create_single_agent(config())
+        else:
+            result = factory.create_single_agent(config())
+            assert result.name == "root"
+            assert "Sandbox warm-up failed" in caplog.text
         assert trace.get_current_span() is parent
         with spans.tracer.start_as_current_span("after-failure"):
             pass
-    assert result.name == "root"
-    assert "Sandbox warm-up failed" in caplog.text
     span, = warmups(spans)
     assert span.status.status_code == StatusCode.ERROR
     assert span.attributes["error.type"] == "RuntimeError"
-    assert span.attributes["sandbox.backend"] == "docker"
+    assert span.attributes["sandbox.backend"] == level.value
     assert any(event.name == "exception" for event in span.events)
     tree = by_name(spans)
     assert tree["agent.run"].status.status_code == StatusCode.OK

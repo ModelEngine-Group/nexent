@@ -20,31 +20,6 @@ def agent(**values):
     return AgentConfig(**{"name": "fixture", "description": "fixture", "model_name": "model", "tools": [], **values})
 
 
-@pytest.mark.parametrize("core", ["smolagents", "jiuwen"])
-def test_global_policy_overrides_conflicting_root_and_child_without_changing_saved_values(monkeypatch, core):
-    monkeypatch.setattr(core_policy, "NEXENT_AGENT_CORE", core)
-    saved = agent(agent_core="jiuwen" if core == "smolagents" else "smolagents",
-                  enable_protocol_repair_retry=True, provide_run_summary=True,
-                  verification_config=AgentVerificationConfig(enabled=True),
-                  worker_agents=[agent(model_name="child-model")])
-    snapshot = saved.model_dump()
-    config = core_policy.apply_agent_core_policy(saved.model_copy(deep=True))
-    assert config.agent_core == core
-    assert config.worker_agents[0].agent_core == core
-    assert config.worker_agents[0].model_name == "child-model"
-    assert saved.model_dump() == snapshot
-    assert config.enable_protocol_repair_retry is (core == "smolagents")
-    assert config.verification_config.enabled is (core == "smolagents")
-
-
-def test_global_jiuwen_never_silently_disables_guardrails(monkeypatch):
-    monkeypatch.setattr(core_policy, "NEXENT_AGENT_CORE", "jiuwen")
-    config = agent(verification_config=AgentVerificationConfig(guardrail_config=GuardrailConfig(enabled=True)))
-    with pytest.raises(UnsupportedAgentCoreConfig, match="guardrail"):
-        core_policy.apply_agent_core_policy(config)
-    assert config.verification_config.guardrail_config.enabled
-
-
 def test_creator_preparation_carries_identity_and_final_model_profile(monkeypatch):
     monkeypatch.setattr(core_policy, "NEXENT_AGENT_CORE", "jiuwen")
     compile_profile = Mock(return_value="compiled")

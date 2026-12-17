@@ -7,15 +7,20 @@ from unittest.mock import AsyncMock, Mock, sentinel
 
 import pytest
 from fastapi import HTTPException
+from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import StreamingResponse
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.agentos import AgentResume, CompatibilityConversationRun
+from contracts.agentos import AgentResume, AgentRunReference, CompatibilityConversationRun
+from contracts.constants import environment
 from contracts.constants.constants import DEFAULT_EN_TITLE
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionRequestConflict, AdmissionScopeError
+from infrastructure.rdb.conversation_admission_state import SavedUserTurn
+from infrastructure.rdb.first_conversation_submission import FirstTurnJob
+from infrastructure.workbench_credentials import conversation_mount_scope, protect_workbench_config
 from runtime.agentos import first_conversation
 
 ACTOR = ServicePrincipal("owner", "tenant")
@@ -215,6 +220,30 @@ async def test_stopped_first_stream_reports_stop_without_opening_replay(store, m
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("failure", "code", "message"), [
+    (ThreadCapacityExceeded("control-io", 48, 32), "THREAD_POOL_CAPACITY_FULL",
+     "The thread pool is at capacity. Please reconnect shortly."),
+    (ThreadQueueTimedOut("control-io", 3), "THREAD_POOL_QUEUE_TIMEOUT", "Thread pool queue wait timed out."),
+])
+async def test_first_stream_can_reconnect_after_thread_pool_failure(store, mocker, failure, code, message):
+    _, _, receipt = store
+    resume = mocker.patch.object(first_conversation, "resume_run", side_effect=failure)
+    project = mocker.patch.object(first_conversation, "project_conversation")
+
+    frames = [
+        frame async for frame in first_conversation._first_events({**receipt, "status": "admitted"}, ACTOR, KEY)
+    ]
+
+    assert len(frames) == 2
+    assert json.loads(frames[0].removeprefix("data: "))["type"] == "conversation_created"
+    assert json.loads(frames[1].removeprefix("data: ")) == {
+        "type": "error", "content": message, "code": code, "retryable": True,
+    }
+    resume.assert_awaited_once_with(AgentResume(conversation_id=7, run_id=RUN_ID), ACTOR)
+    project.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [None, HTTPException(503)])
 async def test_rejected_replay_returns_safe_stream_error(store, monkeypatch, failure):
     _, _, receipt = store
@@ -283,14 +312,18 @@ async def test_first_receipt_omits_missing_message_header_and_uses_english_title
     (HTTPException(422, detail={"code": "model_capacity_not_configured"}), "model_capacity_not_configured"),
     (HTTPException(422, detail={"code": "another_error"}), None),
     (HTTPException(503, detail="private"), None),
+    (ThreadCapacityExceeded("control-io", 48, 32), "THREAD_POOL_CAPACITY_FULL"),
+    (ThreadQueueTimedOut("control-io", 3), "THREAD_POOL_QUEUE_TIMEOUT"),
 ])
 async def test_preparation_admits_or_records_safe_first_turn_failure(store, monkeypatch, failure, code):
     _, prepare, _ = store
     prepare.return_value = sentinel.prepared
     admit = AsyncMock(side_effect=failure)
-    fail = Mock()
+    fail = Mock(return_value=False)
+    finalize = AsyncMock(side_effect=lambda _name, fn, *args, **_kwargs: fn(*args))
     monkeypatch.setattr(first_conversation, "admit_staged_conversation", admit)
     monkeypatch.setattr(first_conversation, "fail_queued_turn", fail)
+    monkeypatch.setattr(first_conversation, "run_blocking", finalize)
     payload = CompatibilityConversationRun(request={"query": "question", "agent_id": 9}, idempotency_key=KEY)
     job = SimpleNamespace(payload=payload, actor=ACTOR, reference=SimpleNamespace(run_id=RUN_ID))
 
@@ -302,6 +335,52 @@ async def test_preparation_admits_or_records_safe_first_turn_failure(store, monk
         fail.assert_not_called()
     else:
         fail.assert_called_once_with(job, code)
+    if code in {"THREAD_POOL_CAPACITY_FULL", "THREAD_POOL_QUEUE_TIMEOUT"}:
+        finalize.assert_awaited_once_with(
+            "first-conversation-failure", fail, job, code, lane="run-finalization", owner="runtime",
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("conversation_id", [7, 8])
+async def test_first_worker_restores_credentials_only_for_the_queued_conversation(store, monkeypatch, conversation_id):
+    _, prepare, _ = store
+    monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-first-turn-key")
+    admit = AsyncMock()
+    fail = Mock(return_value=True)
+    capture = AsyncMock()
+    monkeypatch.setattr(first_conversation, "record_preparation_failure", capture)
+    monkeypatch.setattr(first_conversation, "admit_staged_conversation", admit)
+    monkeypatch.setattr(first_conversation, "fail_queued_turn", fail)
+    config = WorkbenchSessionConfig.model_validate({
+        "mode": "generic_chat",
+        "skill_mounts": [{"skill_id": 3, "config_values": {"password": "synthetic-only", "limit": 2}}],
+    })
+    stored = protect_workbench_config(config.model_dump(mode="json"), conversation_mount_scope(ACTOR.user_id, 7))
+    payload = CompatibilityConversationRun(
+        request={"query": "question", "entrypoint": "workbench", "workbench": stored}, idempotency_key=KEY,
+    )
+    job = FirstTurnJob(payload, ACTOR, AgentRunReference(run_id=RUN_ID, conversation_id=conversation_id),
+                       SavedUserTurn(42, 0, "CHAT"), "lease", agent_id=9)
+
+    await first_conversation._prepare_job(job)
+
+    assert "synthetic-only" not in payload.model_dump_json()
+    if conversation_id == 7:
+        request = AgentRequest(query="question", entrypoint="workbench", workbench=config)
+        prepare.assert_awaited_once_with(payload, request, ACTOR, first_job=job)
+        admit.assert_awaited_once_with(prepare.return_value, ACTOR)
+        fail.assert_not_called()
+        capture.assert_not_awaited()
+    else:
+        prepare.assert_not_awaited()
+        admit.assert_not_awaited()
+        fail.assert_called_once_with(job, None)
+        capture.assert_awaited_once()
+        metadata, timing, stage, _ = capture.await_args.args
+        assert (metadata.conversation_id, metadata.agent_id, timing.run_id, stage) == (8, 9, RUN_ID, "first_turn")
+        assert metadata.extra_metadata["trajectory_source_message_id"] == "42"
+        assert "synthetic-only" not in str(metadata)
 
 
 @pytest.mark.asyncio

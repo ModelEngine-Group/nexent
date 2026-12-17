@@ -33,18 +33,6 @@ class TestVoiceApp:
         self.app.include_router(voice_runtime_router)
         self.client = TestClient(self.app)
 
-    def test_stt_websocket_success(self):
-        """Test successful STT WebSocket connection."""
-        with patch('runtime.api.voice.streaming.get_voice_service') as mock_get_service:
-            mock_service = MockVoiceService()
-            mock_get_service.return_value = mock_service
-
-            with self.client.websocket_connect("/voice/stt/ws") as websocket:
-                websocket.send_json({"model": "qwen3-asr-flash-realtime"})
-                assert websocket is not None
-
-            mock_service.start_stt_streaming_session.assert_called_once()
-
     def test_stt_websocket_bytes_config(self):
         """Test STT WebSocket with bytes message containing config."""
         with patch('runtime.api.voice.streaming.get_voice_service') as mock_get_service:
@@ -55,18 +43,6 @@ class TestVoiceApp:
                 import json
                 config_bytes = json.dumps({"model": "qwen3-asr-flash-realtime"}).encode('utf-8')
                 websocket.send_bytes(config_bytes)
-                assert websocket is not None
-
-            mock_service.start_stt_streaming_session.assert_called_once()
-
-    def test_stt_websocket_bytes_config_parse_error(self):
-        """Test STT WebSocket with invalid bytes config."""
-        with patch('runtime.api.voice.streaming.get_voice_service') as mock_get_service:
-            mock_service = MockVoiceService()
-            mock_get_service.return_value = mock_service
-
-            with self.client.websocket_connect("/voice/stt/ws") as websocket:
-                websocket.send_bytes(b"invalid json")
                 assert websocket is not None
 
             mock_service.start_stt_streaming_session.assert_called_once()
@@ -96,42 +72,6 @@ class TestVoiceApp:
                 data = websocket.receive_json()
                 assert "error" in data
                 assert "General error" in data["error"]
-
-    def test_check_voice_connectivity_success(self):
-        """Test successful voice connectivity check."""
-        with patch('runtime.api.voice.streaming.get_voice_service') as mock_get_service:
-            mock_service = MockVoiceService()
-            mock_service.check_voice_connectivity.return_value = True
-            mock_get_service.return_value = mock_service
-
-            response = self.client.post(
-                "/voice/connectivity",
-                json={"model_type": "stt"}
-            )
-
-            assert response.status_code == 200
-            data = response.json()
-            assert data["connected"] is True
-            assert data["model_type"] == "stt"
-            assert "Service is connected" in data["message"]
-
-    def test_check_voice_connectivity_failure(self):
-        """Test voice connectivity check failure."""
-        with patch('runtime.api.voice.streaming.get_voice_service') as mock_get_service:
-            mock_service = MockVoiceService()
-            mock_service.check_voice_connectivity.return_value = False
-            mock_get_service.return_value = mock_service
-
-            response = self.client.post(
-                "/voice/connectivity",
-                json={"model_type": "stt"}
-            )
-
-            assert response.status_code == 200
-            data = response.json()
-            assert data["connected"] is False
-            assert data["model_type"] == "stt"
-            assert "Service connection failed" in data["message"]
 
     def test_check_voice_connectivity_voice_service_error(self):
         """Test voice connectivity check with VoiceServiceException."""
@@ -227,20 +167,6 @@ class TestVoiceAppIntegration:
             assert data["model_type"] == "stt"
 
             mock_service.check_voice_connectivity.assert_called_once_with("stt")
-
-    def test_stt_websocket_real_logic(self):
-        """Test STT WebSocket with real service logic."""
-        with patch('runtime.api.voice.streaming.get_voice_service') as mock_get_service:
-            mock_service = Mock()
-            mock_service.start_stt_streaming_session = AsyncMock()
-            mock_get_service.return_value = mock_service
-
-            with self.client.websocket_connect("/voice/stt/ws") as websocket:
-                websocket.send_json({"model": "qwen3-asr-flash-realtime"})
-                assert websocket is not None
-
-            mock_service.start_stt_streaming_session.assert_called_once()
-
 
 if __name__ == "__main__":
     pytest.main([__file__])

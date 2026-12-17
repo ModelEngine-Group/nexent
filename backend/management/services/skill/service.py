@@ -5,18 +5,27 @@
 import io
 import logging
 import os
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
 import zipfile
 from collections.abc import Callable
 from typing import Any, Dict, List, Optional, Union
 
+import yaml
+
 from contracts.constants.environment import ROOT_DIR
+from infrastructure.knowledge_tool_parameters import knowledge_skill_tool_name, skill_knowledge_params
+from infrastructure.rdb.client import get_db_session
+from infrastructure.skill_execution import read_skill_directory
 from infrastructure.skill_local_config import overlay_skill_config_files
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, ForbiddenError, SkillException
+from contracts.errors.exceptions import AppException, ForbiddenError, ResourceBindingError, SkillException
 from management.db.identity.group import query_group_ids_by_user
 from management.db.skill import repository as skill_db
 from management.services.skill.local_config import SkillConfigPaths
+from management.services.skill.official_archive import invalid_official_skill_manifest, resolve_official_skill_tool
 from management.services.skill.yaml_cache import skill_yaml_cache
 from nexent.skills import SkillManager
 from nexent.skills.skill_loader import SkillLoader
@@ -26,102 +35,6 @@ from nexent.skills.upload import normalize_skill_upload
 logger = logging.getLogger(__name__)
 _SKILL_UPDATE_FORBIDDEN_MESSAGE = "Not authorized to update this skill"
 _SKILL_ACCESS_UPDATE_FORBIDDEN_MESSAGE = "Not authorized to update skill access"
-
-
-_UNSUPPORTED_PREVIEW_DIRECTORIES = frozenset(
-    {
-        "__macosx",
-        "__pycache__",
-        ".git",
-        ".svn",
-        ".hg",
-    }
-)
-_UNSUPPORTED_PREVIEW_EXTENSIONS = frozenset(
-    {
-        ".7z",
-        ".a",
-        ".avi",
-        ".bin",
-        ".bmp",
-        ".class",
-        ".dll",
-        ".dylib",
-        ".eot",
-        ".exe",
-        ".gif",
-        ".gz",
-        ".ico",
-        ".jar",
-        ".jpeg",
-        ".jpg",
-        ".mov",
-        ".mp3",
-        ".mp4",
-        ".o",
-        ".obj",
-        ".otf",
-        ".pdf",
-        ".png",
-        ".pyc",
-        ".pyo",
-        ".so",
-        ".tar",
-        ".ttf",
-        ".wav",
-        ".webm",
-        ".webp",
-        ".woff",
-        ".woff2",
-        ".xls",
-        ".xlsx",
-        ".zip",
-    }
-)
-_TEXT_PREVIEW_EXTENSIONS = frozenset(
-    {
-        "",
-        ".bash",
-        ".c",
-        ".cc",
-        ".cfg",
-        ".conf",
-        ".cpp",
-        ".css",
-        ".csv",
-        ".dockerfile",
-        ".env",
-        ".go",
-        ".h",
-        ".hpp",
-        ".html",
-        ".ini",
-        ".java",
-        ".js",
-        ".json",
-        ".jsx",
-        ".log",
-        ".md",
-        ".mdx",
-        ".php",
-        ".properties",
-        ".py",
-        ".rb",
-        ".rs",
-        ".rst",
-        ".sh",
-        ".sql",
-        ".svg",
-        ".toml",
-        ".ts",
-        ".tsx",
-        ".txt",
-        ".xml",
-        ".yaml",
-        ".yml",
-        ".zsh",
-    }
-)
 
 
 from management.services.skill.files import (
@@ -284,6 +197,13 @@ class SkillService(SkillArchiveOperations):
         For local Skills, a missing YAML file clears the corresponding field.
         """
         out = dict(skill)
+        if out.get("config_source") == "tool":
+            from management.services.skill.shared_tool import project_skill_config
+
+            try:
+                return {**out, **project_skill_config(out, out["tenant_id"])}
+            except ResourceBindingError:
+                return {**out, "config_schemas": [], "config_values": {}}
         local_dir = path_context.local_dir if path_context is not None else self._resolve_local_skills_dir_for_overlay()
         if not local_dir:
             return out
@@ -533,6 +453,8 @@ class SkillService(SkillArchiveOperations):
         source: str = "custom",
         tenant_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        *,
+        bundle_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Create from MD or ZIP using the shared upload pipeline."""
         content, kind = normalize_skill_upload(file_content, file_type)
@@ -543,6 +465,7 @@ class SkillService(SkillArchiveOperations):
             tenant_id=tenant_id or self.tenant_id,
             user_id=user_id,
             source=source,
+            bundle_name=bundle_name,
         )
 
     def _save_skill_upload(
@@ -559,6 +482,8 @@ class SkillService(SkillArchiveOperations):
         ingroup_permission: Optional[str] = None,
         rewrite_name: bool = False,
         source_repository_id: Optional[int] = None,
+        existing_official_config: Optional[Dict[str, Any]] = None,
+        bundle_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Share parsing and persistence while keeping operation-specific policies."""
         limit_mb = get_config_snapshot().get("MAX_SKILL_UPLOAD_SIZE_MB")
@@ -576,7 +501,7 @@ class SkillService(SkillArchiveOperations):
             )
 
         is_zip = kind == "zip"
-        manifest_path = original_root = None
+        manifest_path = original_root = config_member = None
         text = None
         name = skill_name
         if is_zip:
@@ -594,7 +519,12 @@ class SkillService(SkillArchiveOperations):
                             == "skill.md"
                         )
                     ]
-                    if update:
+                    if bundle_name is not None:
+                        expected = f"{bundle_name}/SKILL.md"
+                        manifests = [path for path in manifests if path.replace("\\", "/") == expected]
+                        if len(manifests) != 1:
+                            raise invalid_official_skill_manifest(bundle_name)
+                    elif update:
                         manifests = [
                             path for path in manifests if "/" in path.replace("\\", "/")
                         ]
@@ -605,13 +535,17 @@ class SkillService(SkillArchiveOperations):
                         parts = manifest_path.replace("\\", "/").split("/")
                         original_root = parts[0] if len(parts) >= 2 else None
                         raw = _read_zip_member(archive, manifest_path)
+                        if existing_official_config is not None:
+                            config_member = _find_zip_member_config_yaml(files, preferred_skill_root=original_root)
                         text = (
                             raw.decode("utf-8")
                             if rewrite_name
                             else str(decode_skill_text(raw))
                         )
-            except zipfile.BadZipFile:
-                if update:
+            except (zipfile.BadZipFile, UnicodeDecodeError) as exc:
+                if bundle_name is not None:
+                    raise invalid_official_skill_manifest(bundle_name) from exc
+                if update or isinstance(exc, UnicodeDecodeError):
                     raise
                 raise SkillException("Invalid ZIP archive")
             if not update and manifest_path is None:
@@ -635,6 +569,8 @@ class SkillService(SkillArchiveOperations):
             try:
                 parsed = SkillLoader.parse(text)
             except ValueError as exc:
+                if bundle_name is not None:
+                    raise invalid_official_skill_manifest(bundle_name) from exc
                 if update and is_zip:
                     logger.warning("Could not parse SKILL.md from ZIP: %s", exc)
                 else:
@@ -665,19 +601,25 @@ class SkillService(SkillArchiveOperations):
                 raise SkillException(f"Skill '{name}' already exists")
 
         allowed_tools = (parsed or {}).get("allowed_tools", [])
+        official_tool_ids = None
+        if bundle_name is not None:
+            if not is_zip or not tenant_id or name != bundle_name:
+                raise invalid_official_skill_manifest(bundle_name)
+            official_tool_ids = resolve_official_skill_tool(bundle_name, parsed or {}, tenant_id)
+
         data = {}
         if parsed is not None:
             data = {
                 "description": parsed.get("description", ""),
                 "content": parsed.get("content", ""),
                 "tags": parsed.get("tags", []),
-                "tool_ids": skill_db.get_tool_ids_by_names(allowed_tools, tenant_id)
-                if allowed_tools
-                else [],
+                "tool_ids": official_tool_ids if official_tool_ids is not None else (
+                    skill_db.get_tool_ids_by_names(allowed_tools, tenant_id) if allowed_tools else []
+                ),
             }
         if is_zip:
             root = original_root or name
-            if not update:
+            if not update or existing_official_config is not None:
                 schema = _read_schema_yaml_from_zip(content, root)
                 inputs = _get_skill_inputs_from_zip(content, preferred_skill_root=root)
                 if schema or inputs:
@@ -687,6 +629,21 @@ class SkillService(SkillArchiveOperations):
             )
             if params is not None:
                 data["config_values"] = params
+            if existing_official_config is not None:
+                fields = {item["name"] for item in data.get("config_schemas", [])}
+                saved = skill_knowledge_params(name, existing_official_config, fields)
+                data["config_values"] = {
+                    **(params or {}), **{key: value for key, value in saved.items() if key in fields},
+                }
+
+        if bundle_name is not None:
+            data.update({"name": name, "source": "official"})
+            if not update:
+                data.update({"created_by": user_id, "updated_by": user_id})
+                _apply_default_skill_permission_fields(data, user_id)
+            return self._save_official_archive(
+                content, original_root, data, tenant_id, user_id, update,
+            )
 
         if update:
             result = skill_db.update_skill(
@@ -712,20 +669,18 @@ class SkillService(SkillArchiveOperations):
         try:
             self.skill_manager.save_skill(data, tenant_id=tenant_id)
             if is_zip:
-                overrides = None
+                overrides = {}
                 if rewrite_name and str(parsed.get("name") or "") != name:
-                    overrides = {
-                        manifest_path: _replace_skill_frontmatter_name(text, name).encode(
-                            "utf-8"
-                        )
-                    }
-                if rewrite_name:
+                    overrides[manifest_path] = _replace_skill_frontmatter_name(text, name).encode("utf-8")
+                if config_member and existing_official_config:
+                    overrides[config_member] = yaml.safe_dump(data["config_values"], allow_unicode=True).encode("utf-8")
+                if rewrite_name or overrides:
                     self._upload_zip_files(
                         content,
                         name,
                         original_root,
                         tenant_id=tenant_id,
-                        file_overrides=overrides,
+                        file_overrides=overrides or None,
                     )
                 else:
                     self._upload_zip_files(
@@ -757,6 +712,42 @@ class SkillService(SkillArchiveOperations):
                 raise
         return self._enrich_configs_from_yaml(result)
 
+    def _save_official_archive(
+        self, content, root, data, tenant_id, user_id, update,
+    ):
+        name = data["name"]
+        tenant_dir = Path(self._local_skills_dir(tenant_id))
+        destination = Path(_resolve_local_skill_path(str(tenant_dir), name))
+        tenant_dir = destination.parent
+        tenant_dir.mkdir(parents=True, exist_ok=True)
+
+        with TemporaryDirectory(prefix=".official-skill-", dir=tenant_dir.parent) as temporary:
+            staging = Path(temporary)
+            self._upload_zip_files(content, name, root, tenant_id=tenant_id, local_skills_dir=str(staging))
+            installed = staging / name
+            read_skill_directory(installed)  # Validate the same tree and size limits as the runtime.
+            backup = staging / ".previous"
+            moved = False
+            try:
+                with get_db_session() as session:
+                    if update:
+                        result = skill_db.update_skill(name, data, tenant_id, updated_by=user_id,
+                                                       from_bundle=True, db_session=session)
+                        if destination.exists():
+                            destination.rename(backup)
+                    else:
+                        result = skill_db.create_skill(data, tenant_id, from_bundle=True, db_session=session)
+                    installed.rename(destination)
+                    moved = True
+            except BaseException:
+                if moved:
+                    shutil.rmtree(destination)
+                if backup.exists():
+                    backup.rename(destination)
+                raise
+
+        return self._enrich_configs_from_yaml(result)
+
     def update_skill_from_file(
         self,
         skill_name: str,
@@ -765,6 +756,8 @@ class SkillService(SkillArchiveOperations):
         tenant_id: Optional[str] = None,
         user_id: Optional[str] = None,
         rewrite_name: bool = False,
+        *,
+        bundle_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Validate access before sharing the MD/ZIP replacement pipeline."""
         tenant_id = self._require_tenant_id(tenant_id)
@@ -774,6 +767,10 @@ class SkillService(SkillArchiveOperations):
         if user_id is not None and not _can_edit_skill(existing, user_id):
             raise ForbiddenError(_SKILL_UPDATE_FORBIDDEN_MESSAGE)
         content, kind = normalize_skill_upload(file_content, file_type)
+        saved_config = None
+        if (kind == "zip" and existing.get("source") == "official"
+                and knowledge_skill_tool_name(skill_name)):
+            saved_config = existing.get("config_values") or {}
         return self._save_skill_upload(
             content,
             skill_name,
@@ -782,6 +779,8 @@ class SkillService(SkillArchiveOperations):
             user_id=user_id,
             update=True,
             rewrite_name=rewrite_name,
+            existing_official_config=saved_config,
+            bundle_name=bundle_name,
         )
 
     def update_skill(
@@ -899,6 +898,11 @@ class SkillService(SkillArchiveOperations):
                 "files": data.get("files", []),
             }
             self.skill_manager.save_skill(local_skill, tenant_id=tenant_id)
+            self._delete_explicitly_removed_skill_files(
+                local_name,
+                local_dir,
+                data.get("deleted_files") or [],
+            )
             old_name = previous_name.strip()
             if rename and old_name and old_name != local_name:
                 self.skill_manager.delete_skill(old_name, tenant_id=tenant_id)
@@ -984,10 +988,15 @@ class SkillService(SkillArchiveOperations):
                 skill_id = skill_instance.get("skill_id")
                 skill = skill_db.get_skill_by_id(skill_id, tenant_id)
                 if skill:
-                    effective_config_values = dict(skill.get("config_values") or {})
-                    effective_config_values.update(
-                        skill_instance.get("config_values") or {}
-                    )
+                    effective_config_values = {}
+                    if not skill_instance.get("uses_shared_tool_config"):
+                        schemas = skill.get("config_schemas") or []
+                        field_names = {field["name"] for field in schemas if isinstance(field, dict) and "name" in field}
+                        name = skill.get("name") if skill.get("source") == "official" else None
+                        effective_config_values = {
+                            **skill_knowledge_params(name, skill.get("config_values") or {}, field_names),
+                            **skill_knowledge_params(name, skill_instance.get("config_values") or {}, field_names),
+                        }
                     # Get skill info from ag_skill_info_t (repository returns keys: name, description, content)
                     merged = {
                         "skill_id": skill_id,
@@ -998,6 +1007,7 @@ class SkillService(SkillArchiveOperations):
                         "tool_ids": skill.get("tool_ids", []),
                         "config_schemas": skill.get("config_schemas") or [],
                         "config_values": effective_config_values,
+                        **({"uses_shared_tool_config": True} if skill_instance.get("uses_shared_tool_config") else {}),
                     }
                     result.append(merged)
 
@@ -1288,14 +1298,9 @@ class SkillService(SkillArchiveOperations):
         Returns:
             Created or updated skill instance dict
         """
-        from management.db.skill import repository as skill_db_module
+        from management.services.skill.shared_tool import save_skill_binding
 
-        return skill_db_module.create_or_update_skill_by_skill_info(
-            skill_info=skill_info,
-            tenant_id=tenant_id,
-            user_id=user_id,
-            version_no=version_no,
-        )
+        return save_skill_binding(skill_info, tenant_id, user_id, version_no=version_no)
 
     def list_skill_instances(
         self, agent_id: int, tenant_id: str, version_no: int = 0
@@ -1349,6 +1354,8 @@ class SkillService(SkillArchiveOperations):
         skip_duplicate_check: bool = False,
         ingroup_permission: Optional[str] = None,
         source_repository_id: Optional[int] = None,
+        *,
+        bundle_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Import through the shared pipeline with optional frontmatter rename."""
         return self._save_skill_upload(
@@ -1362,6 +1369,7 @@ class SkillService(SkillArchiveOperations):
             skip_duplicate_check=skip_duplicate_check,
             ingroup_permission=ingroup_permission,
             rewrite_name=True,
+            bundle_name=bundle_name,
         )
 
     def export_visible_skill(self, skill_id: int, user_id: str, tenant_id: str) -> bytes:
@@ -1389,75 +1397,6 @@ class SkillService(SkillArchiveOperations):
             if not any(path.casefold() == guide_path for path in files.namelist()):
                 raise FileNotFoundError("Skill archive has no SKILL.md")
         return archive
-
-    def export_skills_by_names(
-        self, skill_names: List[str], tenant_id: Optional[str] = None
-    ) -> List[Dict[str, str]]:
-        """Export skills as ZIP files by name.
-
-        Packages the entire skill directory (SKILL.md, scripts/, assets/, config/)
-        into a ZIP for each skill name.
-
-        Args:
-            skill_names: List of skill names to export
-            tenant_id: Tenant ID for skill lookup
-
-        Returns:
-            List of dicts with skill_name and skill_zip_base64
-        """
-        import base64
-
-        effective_tenant_id = tenant_id or self.tenant_id
-        results: List[Dict[str, str]] = []
-
-        for skill_name in skill_names:
-            local_skills_dir = self._local_skills_dir(effective_tenant_id)
-            skill_dir = _resolve_local_skill_path(
-                local_skills_dir,
-                skill_name,
-            )
-            if not os.path.isdir(skill_dir):
-                skill_info = skill_db.get_skill_by_name(skill_name, effective_tenant_id)
-                if not skill_info:
-                    logger.warning(
-                        f"Skill directory and DB record not found for export: {skill_name}"
-                    )
-                    continue
-                logger.warning(
-                    "Skill directory not found for export, rebuilding SKILL.md from DB snapshot: %s",
-                    skill_name,
-                )
-                self.skill_manager.save_skill(
-                    {
-                        "name": skill_info.get("name") or skill_name,
-                        "description": skill_info.get("description", ""),
-                        "content": skill_info.get("content", ""),
-                        "tags": skill_info.get("tags", []),
-                    },
-                    tenant_id=effective_tenant_id,
-                )
-                if not os.path.isdir(skill_dir):
-                    logger.warning(
-                        f"Failed to rebuild skill directory for export: {skill_name}"
-                    )
-                    continue
-
-            zip_buffer = io.BytesIO()
-            with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-                for root, dirs, files in os.walk(skill_dir):
-                    for file in files:
-                        file_path = os.path.join(root, file)
-                        if os.path.islink(file_path):
-                            continue
-                        rel_path = os.path.relpath(file_path, skill_dir)
-                        arcname = os.path.join(skill_name, rel_path)
-                        zf.write(file_path, arcname)
-
-            zip_buffer.seek(0)
-            zip_base64 = base64.b64encode(zip_buffer.read()).decode("utf-8")
-            results.append({"skill_name": skill_name, "skill_zip_base64": zip_base64})
-
-        return results
 
 
 # ============== Skill List Initialization ==============

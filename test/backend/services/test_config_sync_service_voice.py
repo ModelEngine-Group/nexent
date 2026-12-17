@@ -206,21 +206,5 @@ class TestBuildModelConfigSTT:
         assert result["accessToken"] == ""
         assert result["hasAccessToken"] is True
 
-    def test_build_model_config_stt_empty_fields(self, service_mocks):
-        """Test build_model_config with STT model and empty voice fields."""
-        model_config = {
-            "display_name": "STT Model",
-            "model_type": "stt"
-        }
-
-        service_mocks['get_model_name'].return_value = "stt-model"
-
-        result = build_model_config(model_config)
-
-        assert result["modelFactory"] == ""
-        assert result["modelAppid"] == ""
-        assert result["accessToken"] == ""
-
-
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

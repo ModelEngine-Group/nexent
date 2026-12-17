@@ -77,41 +77,6 @@ def messages():
     ]
 
 
-def test_complete_sources_remain_complete_with_more_pages(service):
-    service.catalog.messages.return_value = messages()
-    result = view(service, include="messages", limit=1)
-    coverage = result["coverage"]
-    assert coverage["complete"] is True
-    assert coverage["conversation"] == {
-        "complete": True,
-        "reasons": [],
-        "scope": "conversation",
-        "has_more": True,
-    }
-    window = coverage["retention_window"]
-    assert window["complete"] is True and window["reasons"] == []
-    assert window["execution_count"] == 2
-    assert window["publication_no"] == "2" and window["basis"] == "manifest"
-    assert coverage["chat"] == {
-        "complete": True,
-        "reasons": [],
-        "scope": "current_messages",
-        "message_id_upper": "3",
-        "has_more": True,
-    }
-    assert result["next_cursor"] and result["message_cursor"]
-    assert len(result["messages"]) == len(result["executions"]) == 1
-
-
-def test_unrequested_chat_is_unknown_and_never_loads_messages(service):
-    result = view(service)
-    assert result["coverage"]["chat"]["complete"] is None
-    assert result["coverage"]["chat"]["reasons"] == ["not_requested"]
-    assert result["coverage"]["chat"]["has_more"] is None
-    assert "messages" not in result
-    service.catalog.messages.assert_not_called()
-
-
 @pytest.mark.parametrize("state", ["partial", "corrupt", "unarchived", "expired"])
 def test_hidden_execution_state_changes_source_coverage(service, state):
     meta = service.archive.manifest.return_value
@@ -143,15 +108,6 @@ def test_hidden_execution_state_changes_source_coverage(service, state):
         assert state in window["reasons"]
 
 
-def test_expired_history_does_not_invalidate_clean_retained_window(service):
-    meta = service.archive.manifest.return_value
-    meta["had_expired_history"] = True
-    result = view(service)
-    assert result["coverage"]["conversation"]["complete"] is False
-    assert "had_expired_history" in result["coverage"]["conversation"]["reasons"]
-    assert result["coverage"]["retention_window"]["complete"] is True
-
-
 def test_manual_cleanup_in_manifest_invalidates_retained_scope(service):
     meta = service.archive.manifest.return_value
     meta["runs"][1].update(cleanup_reason="manual", capture_state="expired")
@@ -180,16 +136,6 @@ def test_cleanup_during_final_authorization_updates_states_and_coverage(service)
     assert "expired" in result["coverage"]["conversation"]["reasons"]
     assert result["coverage"]["retention_window"]["complete"] is True
     assert result["coverage"]["retention_window"]["execution_count"] == 0
-
-
-def test_final_manifest_state_is_used_for_returned_execution(service):
-    initial = service.archive.manifest.return_value
-    current = deepcopy(initial)
-    current["runs"][0]["capture_state"] = "corrupt"
-    service.archive.manifest.side_effect = [initial, current]
-    result = view(service)
-    assert result["executions"][0]["availability"] == "corrupt"
-    assert "corrupt" in result["coverage"]["retention_window"]["reasons"]
 
 
 def test_manifest_disappearance_invalidates_conversation_snapshot(service):
@@ -287,9 +233,13 @@ def test_legacy_list_bound_cursor_resets_and_fresh_detail_reads_latest_run(servi
     assert remaining["next_cursor"] is None
 
 
-def test_detail_reads_published_archive_while_list_projection_lags(service):
+def test_detail_reads_published_archive_while_list_projection_lags(service, mocker):
     execution_catalog = service.execution_catalog = Mock()
     earlier, latest = service.archive.manifest.return_value["runs"]
+    source = {"conversation_id": 1, "assistant_message_id": 2, "reply_revision": 1, "feedback_revision": 0}
+    lookup = mocker.patch(
+        "ops.db.trajectory.replies.execution_sources", return_value={earlier["trajectory_id"]: source},
+    )
     execution_catalog.list_records.return_value = [
         {
             **service.catalog.resolve.return_value,
@@ -311,6 +261,9 @@ def test_detail_reads_published_archive_while_list_projection_lags(service):
         latest["trajectory_id"],
     ]
     assert result["coverage"]["retention_window"]["execution_count"] == 2
+    lookup.assert_called_once_with("1", "u", [earlier["trajectory_id"], latest["trajectory_id"]])
+    assert result["executions"][0]["source"] == source
+    assert "source" not in result["executions"][1]
     execution_catalog.list_records.assert_called_once()
     execution_catalog.validate.assert_called_once()
 

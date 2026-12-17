@@ -300,6 +300,8 @@ def _normalize_history_doc(raw: Dict[str, Any]) -> Dict[str, Any]:
     reported" as a single state.
     """
     out = _normalize_aidp_doc(raw)
+    # History can update the task long after the file's update_time.
+    out["updated_at"] = _timestamp_or_iso(_first_reported(raw, ("updated_at", "update_time")))
     status = _extract_doc_status(raw)
     if status is None:
         out.pop("status", None)

@@ -7,6 +7,7 @@ const KEYS = [
   "MAX_TENANT_COUNT",
   "MAX_USERS_PER_TENANT",
   "MAX_GROUPS_PER_TENANT",
+  "MAX_GROUP_MEMBERS",
   "MAX_ADMINS_PER_TENANT",
   "MAX_KNOWLEDGE_BASES_PER_TENANT",
   "MAX_KNOWLEDGE_BASES_PER_USER",
@@ -134,7 +135,7 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
         return route.fulfill({
           json: {
             items: KEYS.map((key) => item(key, savedValues[key])),
-            total: 18,
+            total: 19,
           },
         });
       }
@@ -291,9 +292,9 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
     await expect(
       page.getByTestId("config-row-MAX_TENANT_COUNT"),
     ).not.toContainText("MAX_TENANT_COUNT");
-    await expect(page.getByText("共 18 条", { exact: true })).toBeVisible();
+    await expect(page.getByText("共 19 条", { exact: true })).toBeVisible();
     await page.locator(".ant-pagination-next").click();
-    await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(8);
+    await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(9);
     await expect(
       page.getByTestId("config-row-MAX_MCP_SERVICES_PER_TENANT"),
     ).toBeVisible();
@@ -307,7 +308,7 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
     await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(3);
     await page.getByText("模型与MCP 4", { exact: true }).click();
     await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(4);
-    await page.getByText("全部 18", { exact: true }).click();
+    await page.getByText("全部 19", { exact: true }).click();
     await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(10);
 
     await page.goto("/en/ops/configuration");

@@ -41,6 +41,8 @@ interface SkillDraftPanelProps {
   form: FormInstance<SkillFormData>;
   skillTabs: SkillFileContent[];
   setSkillTabs: Dispatch<SetStateAction<SkillFileContent[]>>;
+  onFileDeleted?: (path: string) => void;
+  onFileRenamed?: (fromPath: string, toPath: string) => void;
   activeSkillTab: string;
   setActiveSkillTab: Dispatch<SetStateAction<string>>;
   isActiveFileLoading?: boolean;
@@ -70,6 +72,8 @@ export default function SkillDraftPanel({
   form,
   skillTabs,
   setSkillTabs,
+  onFileDeleted,
+  onFileRenamed,
   activeSkillTab,
   setActiveSkillTab,
   isActiveFileLoading = false,
@@ -157,11 +161,13 @@ export default function SkillDraftPanel({
   const renameTab = (fromPath: string | null, toPath: string) => {
     if (!fromPath || !toPath.trim()) return;
     const nextPath = toPath.trim();
+    if (nextPath === fromPath) return;
     setSkillTabs((prev) =>
       prev.map((tab) =>
         tab.path === fromPath ? { ...tab, path: nextPath } : tab
       )
     );
+    onFileRenamed?.(fromPath, nextPath);
     if (activeSkillTab === fromPath) {
       setActiveSkillTab(nextPath);
     }
@@ -194,6 +200,7 @@ export default function SkillDraftPanel({
             e.stopPropagation();
             const newTabs = skillTabs.filter((item) => item.path !== tab.path);
             setSkillTabs(newTabs);
+            onFileDeleted?.(tab.path);
             if (activeSkillTab === tab.path) {
               setActiveSkillTab(newTabs[0]?.path || "");
             }

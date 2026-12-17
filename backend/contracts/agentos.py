@@ -188,7 +188,10 @@ class ToolBinding(RunSpecModel):
 
 
 class ParallelExecutorBinding(RunSpecModel):
-    default_timeout_seconds: Annotated[int, Field(strict=True, gt=0)]
+    default_timeout_seconds: (
+        Annotated[int, Field(strict=True, gt=0)]
+        | Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
+    )
 
 
 class RunModelOverrides(RunSpecModel):

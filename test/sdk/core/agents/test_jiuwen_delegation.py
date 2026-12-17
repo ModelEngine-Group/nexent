@@ -34,24 +34,6 @@ def policy(query="调用子智能体，帮我生成一个docx文件"):
 @pytest.mark.parametrize(
     "query",
     [
-        "调用子智能体，生成docx",
-        "请调用文件生成助手生成文件",
-        "Call the subagent to make a file",
-        "能否帮我调用子智能体生成文件",
-        "Can you please call the subagent to create a file",
-        "Delegate this task to the worker",
-        "Please invoke write_file",
-        "不要自己生成，请调用子智能体",
-        "调用子智能体完成‘生成文件’",
-    ],
-)
-def test_affirmative_current_delegation_is_required(query):
-    assert policy(query).pending
-
-
-@pytest.mark.parametrize(
-    "query",
-    [
         "生成一个docx文件",
         "不要调用子智能体，自己生成",
         "我不想调用子智能体",

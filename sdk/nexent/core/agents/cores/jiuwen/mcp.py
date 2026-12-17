@@ -24,6 +24,7 @@ from nexent.core.agents.mcp_citation import annotate_mcp_search_results
 from nexent.core.agents.resources.mcp import ManagedMCPToolCollection
 from nexent.core.agents.resources.tool_schemas import parse_mcp_tool_inputs
 from nexent.core.agents.resources.tool_user_context import USER_CONTEXT_FIELDS
+from nexent.core.agents.sandbox.execution_policy import check_remote_isolation
 from nexent.core.concurrency import ManagedTaskSpec
 from nexent.monitor.mcp_fact import observe_mcp_tool_call, resolve_mcp_server_identity
 
@@ -212,6 +213,7 @@ class _ObservedMCPTool(MCPTool):
 
     async def invoke(self, inputs, **kwargs):
         with self._observe(self.card.name, inputs) or nullcontext():
+            check_remote_isolation(self._mcp_client.owner._require_remote_isolation)
             # Empty collections and explicit null are valid MCP argument values.
             # Keep native schema validation and formatting, but never erase them.
             kwargs["skip_none_value"] = False

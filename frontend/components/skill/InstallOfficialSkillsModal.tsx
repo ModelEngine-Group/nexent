@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import React, { useState, useEffect } from "react";
@@ -22,7 +24,7 @@ export function InstallOfficialSkillsModal({
   onInstalled,
   tenantId,
 }: InstallOfficialSkillsModalProps) {
-  const { t } = useTranslation("common");
+  const { t, i18n } = useTranslation("common");
 
   const [skills, setSkills] = useState<InstallableSkill[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -51,14 +53,15 @@ export function InstallOfficialSkillsModal({
         setSelectedIds(selectable);
       })
       .catch(() => {
-        if (!cancelled) message.error("Failed to load official skills");
+        if (!cancelled)
+          message.error(i18n.t("tenantResources.skills.installModal.loadFailed"));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
 
     return () => { cancelled = true; };
-  }, [open]);
+  }, [open, i18n]);
 
   const handleConfirm = async () => {
     if (selectedIds.size === 0) {

@@ -168,6 +168,17 @@ export interface ModelParamsOverrideEntry {
   extra_params?: Record<string, unknown> | null;
 }
 
+export type CollaboratorCandidate = Pick<
+  Agent,
+  | "id"
+  | "name"
+  | "display_name"
+  | "description"
+  | "tags"
+  | "current_version_no"
+  | "version_name"
+>;
+
 export interface Agent {
   id: string;
   name: string;
@@ -254,6 +265,8 @@ export interface Agent {
 }
 
 export interface Tool {
+  config_source?: "tool";
+  is_skill_dependency_only?: boolean;
   updated_by_cas_username?: string | null;
   id: string;
   name: string;
@@ -284,6 +297,7 @@ export interface Tool {
 }
 
 export interface ToolParam {
+  configured?: boolean;
   name: string;
   type: "string" | "number" | "boolean" | "array" | "object" | "Optional";
   required: boolean;
@@ -347,7 +361,12 @@ export interface AidpKnowledgeBaseListResponse {
 }
 
 export interface SkillParam {
+  bindingToolId?: number;
+  bindingToolName?: string;
   name: string;
+  configured?: boolean;
+  sensitive?: boolean;
+  changed?: boolean;
   type: "string" | "number" | "boolean" | "array" | "object" | "Optional";
   required: boolean;
   value?: any;
@@ -355,6 +374,8 @@ export interface SkillParam {
   description_zh?: string;
   depends_on?: string;
 }
+
+export type SharedSkillConfigEdits = Record<number, Record<string, unknown>>;
 
 // ========== Data Interfaces ==========
 
@@ -380,7 +401,10 @@ export interface ToolSubGroup {
 
 // Skill interface for skill management
 export interface Skill {
+  tool_id?: number;
+  tool_name?: string;
   blocked_by_denylist?: boolean;
+  config_source?: "tool";
   skill_id: number;
   tenant_id?: string;
   name: string;

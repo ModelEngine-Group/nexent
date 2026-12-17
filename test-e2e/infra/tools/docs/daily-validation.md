@@ -157,12 +157,21 @@ before starting a fresh launcher. Do not delete recovery markers to force an upg
 The old journal remains pending through synchronization, asset validation and
 doctor. A new deployment campaign then adopts responsibility with its own backup
 and pending journal. It builds/deploys the latest synchronized revision, requires
-preflight and runtime-mode verification before starting ordinary Cases. Final Local
-restoration, service readiness and deployment-mode checks must pass before clearing
-that campaign's unchanged journal. After a Jiuwen or TFP switch, the dedicated Local
-smoke must pass with successful cleanup and a successful execution summary.
-`DERIVED_VIEW_STALE` warnings remain in the campaign report and are outside the
-scope of that smoke. Ordinary business Cases run once in their normal group, and
+preflight and runtime-mode verification before starting ordinary Cases. The Web
+readiness probe checks HTTP, while mode verification checks Gateway and the
+Management and Runtime containers that consume the mode settings. A build failure
+before deployment skips Local recovery when no previous recovery was adopted.
+A failed initial deployment without a mode change restores its backed-up config
+and retains its journal for the next verified deployment. After a mode switch or
+adoption of an earlier recovery, Local restoration, service readiness and
+deployment-mode checks must pass before clearing the unchanged journal.
+Reports preserve the primary failure and record any separate recovery failure.
+Jiuwen and TFP use the same environment recovery checks. Verify the restored
+Core and any changed workspace mounts, then finish managed fixture cleanup.
+Only planned dual-Core roundtrip Cases run their declared restore-local phase.
+Run `PW-KB-LOCAL-01` once in its ordinary D4 group when selected. Its result
+and `DERIVED_VIEW_STALE` warnings stay in the campaign report without gating
+the deployment switch or Local recovery.
 FAIL/TIMEOUT/CLEANUP_FAILED remains a failed result without suppressing independent
 Cases. A fault-injection pending journal is retained
 as evidence, not used as an admission or continuation gate by the launcher, Case
@@ -314,6 +323,5 @@ longer schedules extra startup/finalization business tests or makes them a gate.
 
 The `tfp` profile switches the Runtime sandbox and monitoring configuration for
 `TFP-D3-001` and `TFP-D4-001` only. See the [TFP fixture setup](../../automation/shared/tool_fastpath_fixture.md)
-for machine-local inputs. After a TFP switch, `PW-KB-LOCAL-01` verifies restored
-Local knowledge access in a separate evidence directory. This verification
-completes TFP restoration and does not add a duplicate row to the batch.
+for machine-local inputs. Verify the original workspace mount and monitoring
+configuration on return to Local without adding business Cases to the batch.

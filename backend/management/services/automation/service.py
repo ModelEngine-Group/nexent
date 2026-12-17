@@ -13,6 +13,7 @@ from management.db.automation import repository as agent_automation_db
 from management.db.conversation.repository import get_conversation
 from management.services.conversation.service import (
     create_new_conversation,
+    get_conversation_history_service,
     update_conversation_agent_id_service,
 )
 from management.services.automation import agent_identity as agent_identity_adapter
@@ -564,6 +565,23 @@ class AgentAutomationFacade:
         if page is not None and page_size is not None:
             return agent_automation_db.list_runs_paginated(task_id, tenant_id, user_id, page, page_size)
         return agent_automation_db.list_runs(task_id, tenant_id, user_id)
+
+    def get_run_result(self, run_id: int, tenant_id: str, user_id: str) -> dict[str, Any] | None:
+        run = agent_automation_db.get_run(run_id, tenant_id, user_id)
+        if not run:
+            raise AutomationNotFoundError("Automation run not found.")
+        task = self._get_owned_task(run["task_id"], tenant_id, user_id)
+        if run["conversation_id"] != task["conversation_id"]:
+            raise AutomationNotFoundError("Automation run not found.")
+        message_id = run.get("assistant_message_id")
+        if message_id is None:
+            return None
+        history = get_conversation_history_service(
+            run["conversation_id"], user_id, assistant_message_id=message_id,
+        )
+        if history and history[0]["message"]:
+            return history[0]["message"][0]
+        return None
 
     async def run_task_now(self, task_id: int, tenant_id: str, user_id: str) -> Dict[str, Any]:
         task = self._get_owned_task(task_id, tenant_id, user_id)

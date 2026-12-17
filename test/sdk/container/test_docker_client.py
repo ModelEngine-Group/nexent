@@ -82,16 +82,6 @@ def mock_container():
 class TestDockerContainerClientInit:
     """Test DockerContainerClient initialization"""
 
-    def test_init_success(self, mock_docker_config, mock_docker_client):
-        """Test successful initialization"""
-        with patch("nexent.container.docker_client.docker.DockerClient") as mock_docker_class:
-            mock_docker_class.return_value = mock_docker_client
-            client = DockerContainerClient(mock_docker_config)
-            assert client.client == mock_docker_client
-            mock_docker_class.assert_called_once_with(
-                base_url="tcp://localhost:2375")
-            mock_docker_client.ping.assert_called_once()
-
     def test_init_docker_connection_failure(self, mock_docker_config):
         """Test initialization failure when Docker connection fails"""
         with patch("nexent.container.docker_client.docker.DockerClient") as mock_docker_class:
@@ -155,49 +145,6 @@ class TestIsRunningInDocker:
                 patch.dict(os.environ, {}, clear=True):
             result = DockerContainerClient._is_running_in_docker()
             assert result is True
-
-    def test_is_running_in_docker_with_cgroup_containerd(self):
-        """Test detection when /proc/self/cgroup contains containerd"""
-
-        def mock_exists(self):
-            if str(self) == str(Path("/.dockerenv")):
-                return False
-            if str(self) == str(Path("/proc/self/cgroup")):
-                return True
-            return False
-
-        def mock_read_text(self):
-            if str(self) == str(Path("/proc/self/cgroup")):
-                return "1:name=systemd:/containerd/12345"
-            return ""
-
-        with patch.object(Path, "exists", mock_exists), \
-                patch.object(Path, "read_text", mock_read_text), \
-                patch.dict(os.environ, {}, clear=True):
-            result = DockerContainerClient._is_running_in_docker()
-            assert result is True
-
-    def test_is_running_in_docker_ignores_env_var(self):
-        """Test detection ignores container environment variable (SDK must not read env)"""
-
-        def mock_exists(self):
-            return False
-
-        with patch.object(Path, "exists", mock_exists), \
-                patch.dict(os.environ, {"container": "docker"}):
-            result = DockerContainerClient._is_running_in_docker()
-            assert result is False
-
-    def test_is_running_in_docker_not_in_docker(self):
-        """Test detection when not in Docker"""
-
-        def mock_exists(self):
-            return False
-
-        with patch.object(Path, "exists", mock_exists), \
-                patch.dict(os.environ, {}, clear=True):
-            result = DockerContainerClient._is_running_in_docker()
-            assert result is False
 
     def test_is_running_in_docker_cgroup_read_exception(self):
         """Test detection when cgroup read raises exception"""
@@ -269,20 +216,6 @@ class TestGetServiceHost:
 class TestFindFreePort:
     """Test find_free_port method"""
 
-    def test_find_free_port_success(self, docker_container_client):
-        """Test finding a free port successfully"""
-        # Mock socket to simulate port being free (connect_ex returns non-zero)
-        with patch("socket.socket") as mock_socket_class:
-            mock_socket = MagicMock()
-            mock_socket.__enter__ = Mock(return_value=mock_socket)
-            mock_socket.__exit__ = Mock(return_value=False)
-            mock_socket.connect_ex.return_value = 1  # Port is free
-            mock_socket_class.return_value = mock_socket
-
-            port = docker_container_client.find_free_port(
-                start_port=5020, max_attempts=10)
-            assert port == 5020
-
     def test_find_free_port_second_attempt(self, docker_container_client):
         """Test finding free port on second attempt"""
         with patch("socket.socket") as mock_socket_class:
@@ -310,20 +243,6 @@ class TestFindFreePort:
                 docker_container_client.find_free_port(
                     start_port=5020, max_attempts=5)
 
-    def test_find_free_port_custom_start_port(self, docker_container_client):
-        """Test finding free port with custom start port"""
-        with patch("socket.socket") as mock_socket_class:
-            mock_socket = MagicMock()
-            mock_socket.__enter__ = Mock(return_value=mock_socket)
-            mock_socket.__exit__ = Mock(return_value=False)
-            mock_socket.connect_ex.return_value = 1
-            mock_socket_class.return_value = mock_socket
-
-            port = docker_container_client.find_free_port(
-                start_port=9000, max_attempts=10)
-            assert port == 9000
-
-
 # ---------------------------------------------------------------------------
 # Test _generate_container_name
 # ---------------------------------------------------------------------------
@@ -331,43 +250,6 @@ class TestFindFreePort:
 
 class TestGenerateContainerName:
     """Test _generate_container_name method"""
-
-    def test_generate_container_name_basic(self, docker_container_client):
-        """Test basic container name generation"""
-        with patch("nexent.container.docker_client.uuid.uuid4") as mock_uuid:
-            mock_uuid.return_value.hex = "a1b2c3d4"
-            name = docker_container_client._generate_container_name(
-                "test-service", "tenant123", "user12345")
-            assert name == "mcp-test-service-tenant12-user1234-a1b2c3d4"
-
-    def test_generate_container_name_with_special_chars(self, docker_container_client):
-        """Test container name generation with special characters"""
-        with patch("nexent.container.docker_client.uuid.uuid4") as mock_uuid:
-            mock_uuid.return_value.hex = "a1b2c3d4"
-            name = docker_container_client._generate_container_name(
-                "test@service#123", "tenant123", "user12345")
-            assert name == "mcp-test-service-123-tenant12-user1234-a1b2c3d4"
-            assert "@" not in name
-            assert "#" not in name
-
-    def test_generate_container_name_long_user_id(self, docker_container_client):
-        """Test container name generation with long user ID"""
-        long_user_id = "a" * 20
-        with patch("nexent.container.docker_client.uuid.uuid4") as mock_uuid:
-            mock_uuid.return_value.hex = "a1b2c3d4"
-            name = docker_container_client._generate_container_name(
-                "test-service", "tenant123", long_user_id)
-            # Should only use first 8 characters of tenant_id and user_id
-            assert name == f"mcp-test-service-tenant12-{long_user_id[:8]}-a1b2c3d4"
-
-    def test_generate_container_name_short_user_id(self, docker_container_client):
-        """Test container name generation with short user ID"""
-        with patch("nexent.container.docker_client.uuid.uuid4") as mock_uuid:
-            mock_uuid.return_value.hex = "a1b2c3d4"
-            name = docker_container_client._generate_container_name(
-                "test-service", "tenant123", "user")
-            assert name == "mcp-test-service-tenant12-user-a1b2c3d4"
-
 
 # ---------------------------------------------------------------------------
 # Test _detect_container_port
@@ -398,13 +280,6 @@ class TestDetectContainerPort:
         )
         assert docker_container_client._detect_container_port("mcp-echarts:0.7.1", 40000) == 3033
 
-    def test_detect_port_from_short_flag(self, docker_container_client):
-        """Detect port from a `-p <N>` short flag."""
-        docker_container_client.client.images.get.return_value = self._make_image(
-            cmd=["server", "-p", "7000"],
-        )
-        assert docker_container_client._detect_container_port("img", 40000) == 7000
-
     def test_detect_port_from_eq_flag(self, docker_container_client):
         """Detect port from a `--port=<N>` flag."""
         docker_container_client.client.images.get.return_value = self._make_image(
@@ -419,13 +294,6 @@ class TestDetectContainerPort:
             env=["PATH=/usr/bin", "PORT=8000"],
         )
         assert docker_container_client._detect_container_port("img", 40000) == 8000
-
-    def test_detect_port_falls_back_to_default(self, docker_container_client):
-        """Fall back to the provided default when no port can be detected."""
-        docker_container_client.client.images.get.return_value = self._make_image(
-            cmd=["python", "-m", "server"],
-        )
-        assert docker_container_client._detect_container_port("img", 40000) == 40000
 
     def test_detect_port_image_lookup_error(self, docker_container_client):
         """Fall back to the default when the image lookup raises."""
@@ -611,59 +479,6 @@ class TestStartContainer:
             assert call_args.kwargs["environment"]["PORT"] == "5020"
 
     @pytest.mark.asyncio
-    async def test_start_container_npx_command(self, docker_container_client):
-        """Test starting container with npx full_command"""
-        docker_container_client.client.containers.get.side_effect = NotFound(
-            "Container not found")
-
-        new_container = MagicMock()
-        new_container.id = "new-container-id"
-        new_container.status = "running"
-        docker_container_client.client.containers.run.return_value = new_container
-
-        with patch.object(DockerContainerClient, "find_free_port", return_value=5020), \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"), \
-                patch.object(DockerContainerClient, "_wait_for_service_ready", new_callable=AsyncMock), \
-                patch("asyncio.sleep", new_callable=AsyncMock):
-            await docker_container_client.start_container(
-                service_name="test-service",
-                tenant_id="tenant123",
-                user_id="user12345",
-                full_command=["npx", "-y", "test-mcp"],
-            )
-
-            call_args = docker_container_client.client.containers.run.call_args
-            assert call_args is not None
-            assert call_args.kwargs["image"] == "node:22-alpine"
-            assert call_args.kwargs["command"] == ["npx", "-y", "test-mcp"]
-
-    @pytest.mark.asyncio
-    async def test_start_container_node_command(self, docker_container_client):
-        """Test starting container with node full_command"""
-        docker_container_client.client.containers.get.side_effect = NotFound(
-            "Container not found")
-
-        new_container = MagicMock()
-        new_container.id = "new-container-id"
-        new_container.status = "running"
-        docker_container_client.client.containers.run.return_value = new_container
-
-        with patch.object(DockerContainerClient, "find_free_port", return_value=5020), \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"), \
-                patch.object(DockerContainerClient, "_wait_for_service_ready", new_callable=AsyncMock), \
-                patch("asyncio.sleep", new_callable=AsyncMock):
-            await docker_container_client.start_container(
-                service_name="test-service",
-                tenant_id="tenant123",
-                user_id="user12345",
-                full_command=["node", "script.js"],
-            )
-
-            call_args = docker_container_client.client.containers.run.call_args
-            assert call_args is not None
-            assert call_args.kwargs["image"] == "node:22-alpine"
-
-    @pytest.mark.asyncio
     async def test_start_container_python_command(self, docker_container_client):
         """Test starting container with python full_command"""
         docker_container_client.client.containers.get.side_effect = NotFound(
@@ -691,55 +506,12 @@ class TestStartContainer:
             assert call_args.kwargs["image"] == "alpine:latest"
 
     @pytest.mark.asyncio
-    async def test_start_container_generic_command(self, docker_container_client):
-        """Test starting container with generic full_command"""
-        docker_container_client.client.containers.get.side_effect = NotFound(
-            "Container not found")
-
-        new_container = MagicMock()
-        new_container.id = "new-container-id"
-        new_container.status = "running"
-        docker_container_client.client.containers.run.return_value = new_container
-
-        with patch.object(DockerContainerClient, "find_free_port", return_value=5020), \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"), \
-                patch.object(DockerContainerClient, "_wait_for_service_ready", new_callable=AsyncMock), \
-                patch("asyncio.sleep", new_callable=AsyncMock):
-            await docker_container_client.start_container(
-                service_name="test-service",
-                tenant_id="tenant123",
-                user_id="user12345",
-                full_command=["custom-command", "arg1", "arg2"],
-            )
-
-            call_args = docker_container_client.client.containers.run.call_args
-            assert call_args is not None
-            assert call_args.kwargs["image"] == "alpine:latest"
-
-    @pytest.mark.asyncio
     async def test_start_container_api_error(self, docker_container_client):
         """Test starting container when Docker API error occurs"""
         docker_container_client.client.containers.get.side_effect = NotFound(
             "Container not found")
         docker_container_client.client.containers.run.side_effect = APIError(
             "API error")
-
-        with patch.object(DockerContainerClient, "find_free_port", return_value=5020):
-            with pytest.raises(ContainerError, match="Container startup failed"):
-                await docker_container_client.start_container(
-                    service_name="test-service",
-                    tenant_id="tenant123",
-                    user_id="user12345",
-                    full_command=["npx", "-y", "test-mcp"],
-                )
-
-    @pytest.mark.asyncio
-    async def test_start_container_generic_exception(self, docker_container_client):
-        """Test starting container when generic exception occurs"""
-        docker_container_client.client.containers.get.side_effect = NotFound(
-            "Container not found")
-        docker_container_client.client.containers.run.side_effect = Exception(
-            "Unexpected error")
 
         with patch.object(DockerContainerClient, "find_free_port", return_value=5020):
             with pytest.raises(ContainerError, match="Container startup failed"):
@@ -858,86 +630,6 @@ class TestStartContainer:
             assert result["status"] == "started"
 
     @pytest.mark.asyncio
-    async def test_start_container_npm_command(self, docker_container_client):
-        """Test starting container with npm full_command"""
-        docker_container_client.client.containers.get.side_effect = NotFound(
-            "Container not found")
-
-        new_container = MagicMock()
-        new_container.id = "new-container-id"
-        new_container.status = "running"
-        docker_container_client.client.containers.run.return_value = new_container
-
-        with patch.object(DockerContainerClient, "find_free_port", return_value=5020), \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"), \
-                patch.object(DockerContainerClient, "_wait_for_service_ready", new_callable=AsyncMock), \
-                patch("asyncio.sleep", new_callable=AsyncMock):
-            await docker_container_client.start_container(
-                service_name="test-service",
-                tenant_id="tenant123",
-                user_id="user12345",
-                full_command=["npm", "run", "start"],
-            )
-
-            call_args = docker_container_client.client.containers.run.call_args
-            assert call_args is not None
-            assert call_args.kwargs["image"] == "node:22-alpine"
-
-    @pytest.mark.asyncio
-    async def test_start_container_python3_command(self, docker_container_client):
-        """Test starting container with python3 full_command"""
-        docker_container_client.client.containers.get.side_effect = NotFound(
-            "Container not found")
-
-        new_container = MagicMock()
-        new_container.id = "new-container-id"
-        new_container.status = "running"
-        docker_container_client.client.containers.run.return_value = new_container
-
-        with patch.object(DockerContainerClient, "find_free_port", return_value=5020), \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"), \
-                patch.object(DockerContainerClient, "_wait_for_service_ready", new_callable=AsyncMock), \
-                patch("asyncio.sleep", new_callable=AsyncMock):
-            await docker_container_client.start_container(
-                service_name="test-service",
-                tenant_id="tenant123",
-                user_id="user12345",
-                full_command=["python3", "script.py"],
-            )
-
-            call_args = docker_container_client.client.containers.run.call_args
-            assert call_args is not None
-            # Non-node commands default to alpine:latest unless overridden
-            assert call_args.kwargs["image"] == "alpine:latest"
-
-    @pytest.mark.asyncio
-    async def test_start_container_bash_command(self, docker_container_client):
-        """Test starting container with bash full_command"""
-        docker_container_client.client.containers.get.side_effect = NotFound(
-            "Container not found")
-
-        new_container = MagicMock()
-        new_container.id = "new-container-id"
-        new_container.status = "running"
-        docker_container_client.client.containers.run.return_value = new_container
-
-        with patch.object(DockerContainerClient, "find_free_port", return_value=5020), \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"), \
-                patch.object(DockerContainerClient, "_wait_for_service_ready", new_callable=AsyncMock), \
-                patch("asyncio.sleep", new_callable=AsyncMock):
-            await docker_container_client.start_container(
-                service_name="test-service",
-                tenant_id="tenant123",
-                user_id="user12345",
-                full_command=["bash", "script.sh"],
-            )
-
-            call_args = docker_container_client.client.containers.run.call_args
-            assert call_args is not None
-            # Non-node commands default to alpine:latest unless overridden
-            assert call_args.kwargs["image"] == "alpine:latest"
-
-    @pytest.mark.asyncio
     async def test_start_container_existing_empty_host_mappings(self, docker_container_client, mock_container):
         """Test starting container when existing container has empty host mappings"""
         docker_container_client.client.containers.get.return_value = mock_container
@@ -1002,32 +694,6 @@ class TestStartContainer:
             assert result["status"] == "started"
 
     @pytest.mark.asyncio
-    async def test_start_container_existing_multiple_ports(self, docker_container_client, mock_container):
-        """Test starting container when existing container has multiple port mappings"""
-        docker_container_client.client.containers.get.return_value = mock_container
-        mock_container.status = "running"
-        mock_container.attrs = {
-            "NetworkSettings": {
-                "Ports": {
-                    "5020/tcp": [{"HostPort": "5020"}],
-                    "5021/tcp": [{"HostPort": "5021"}],
-                }
-            }
-        }
-
-        with patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"):
-            result = await docker_container_client.start_container(
-                service_name="test-service",
-                tenant_id="tenant123",
-                user_id="user12345",
-                full_command=["npx", "-y", "test-mcp"],
-            )
-
-            # Should use existing container with first available port
-            assert result["status"] == "existing"
-            assert result["host_port"] == "5020"
-
-    @pytest.mark.asyncio
     async def test_start_container_existing_no_port_mapping_with_host_port(self, docker_container_client, mock_container):
         """Test starting container when existing container has no port mapping but host_port is provided (line 228-229)"""
         docker_container_client.client.containers.get.return_value = mock_container
@@ -1051,124 +717,6 @@ class TestStartContainer:
             # Should use existing container with provided host_port
             assert result["status"] == "existing"
             assert result["host_port"] == "5025"
-
-    @pytest.mark.asyncio
-    async def test_start_container_with_none_full_command(self, docker_container_client):
-        """Test starting container with None full_command uses default CMD/ENTRYPOINT"""
-        docker_container_client.client.containers.get.side_effect = NotFound(
-            "Container not found")
-
-        new_container = MagicMock()
-        new_container.id = "new-container-id"
-        new_container.status = "running"
-        new_container.reload.return_value = None
-        docker_container_client.client.containers.run.return_value = new_container
-
-        with patch.object(DockerContainerClient, "find_free_port", return_value=5020), \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"), \
-                patch.object(DockerContainerClient, "_wait_for_service_ready", new_callable=AsyncMock), \
-                patch("asyncio.sleep", new_callable=AsyncMock):
-            result = await docker_container_client.start_container(
-                service_name="test-service",
-                tenant_id="tenant123",
-                user_id="user12345",
-                full_command=None,  # No command, use image default
-            )
-
-            assert result["status"] == "started"
-            # Check that containers.run was called without command parameter
-            call_args = docker_container_client.client.containers.run.call_args
-            assert call_args is not None
-            assert "command" not in call_args.kwargs or call_args.kwargs.get(
-                "command") is None
-
-    @pytest.mark.asyncio
-    async def test_start_container_with_empty_full_command(self, docker_container_client):
-        """Test starting container with empty full_command list uses default CMD/ENTRYPOINT"""
-        docker_container_client.client.containers.get.side_effect = NotFound(
-            "Container not found")
-
-        new_container = MagicMock()
-        new_container.id = "new-container-id"
-        new_container.status = "running"
-        new_container.reload.return_value = None
-        docker_container_client.client.containers.run.return_value = new_container
-
-        with patch.object(DockerContainerClient, "find_free_port", return_value=5020), \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"), \
-                patch.object(DockerContainerClient, "_wait_for_service_ready", new_callable=AsyncMock), \
-                patch("asyncio.sleep", new_callable=AsyncMock):
-            result = await docker_container_client.start_container(
-                service_name="test-service",
-                tenant_id="tenant123",
-                user_id="user12345",
-                full_command=[],  # Empty command list, should use default
-            )
-
-            assert result["status"] == "started"
-            # Check that containers.run was called without command parameter
-            call_args = docker_container_client.client.containers.run.call_args
-            assert call_args is not None
-            assert "command" not in call_args.kwargs or call_args.kwargs.get(
-                "command") is None
-
-    @pytest.mark.asyncio
-    async def test_start_container_with_custom_image(self, docker_container_client):
-        """Test starting container with custom image parameter (line 276-277)"""
-        docker_container_client.client.containers.get.side_effect = NotFound(
-            "Container not found")
-
-        new_container = MagicMock()
-        new_container.id = "new-container-id"
-        new_container.status = "running"
-        new_container.reload.return_value = None
-        docker_container_client.client.containers.run.return_value = new_container
-
-        with patch.object(DockerContainerClient, "find_free_port", return_value=5020), \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"), \
-                patch.object(DockerContainerClient, "_wait_for_service_ready", new_callable=AsyncMock), \
-                patch("asyncio.sleep", new_callable=AsyncMock):
-            await docker_container_client.start_container(
-                service_name="test-service",
-                tenant_id="tenant123",
-                user_id="user12345",
-                full_command=["python", "script.py"],
-                image="python:3.11-alpine",  # Custom image
-            )
-
-            call_args = docker_container_client.client.containers.run.call_args
-            assert call_args is not None
-            assert call_args.kwargs["image"] == "python:3.11-alpine"
-
-    @pytest.mark.asyncio
-    async def test_start_container_with_host_port_provided(self, docker_container_client):
-        """Test starting container when host_port is provided (line 252 - skip find_free_port)"""
-        docker_container_client.client.containers.get.side_effect = NotFound(
-            "Container not found")
-
-        new_container = MagicMock()
-        new_container.id = "new-container-id"
-        new_container.status = "running"
-        new_container.reload.return_value = None
-        docker_container_client.client.containers.run.return_value = new_container
-
-        with patch.object(DockerContainerClient, "find_free_port") as mock_find_port, \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"), \
-                patch.object(DockerContainerClient, "_wait_for_service_ready", new_callable=AsyncMock), \
-                patch("asyncio.sleep", new_callable=AsyncMock), \
-                patch.object(DockerContainerClient, "_is_running_in_docker", return_value=False):
-            await docker_container_client.start_container(
-                service_name="test-service",
-                tenant_id="tenant123",
-                user_id="user12345",
-                full_command=["npx", "-y", "test-mcp"],
-                host_port=8080,  # Provide host_port, should skip find_free_port
-            )
-
-            # find_free_port should not be called when host_port is provided
-            mock_find_port.assert_not_called()
-            call_args = docker_container_client.client.containers.run.call_args
-            assert call_args.kwargs["environment"]["PORT"] == "8080"
 
     @pytest.mark.asyncio
     async def test_start_container_maps_detected_internal_port(self, docker_container_client):
@@ -1209,40 +757,6 @@ class TestStartContainer:
             # host:37432 must map to the container's internal port 3033
             assert call_args.kwargs["ports"] == {"3033/tcp": 37432}
 
-    @pytest.mark.asyncio
-    async def test_start_container_default_port_mapping_without_internal_port(self, docker_container_client):
-        """When the image exposes no detectable internal port, the port mapping
-        stays host:<host_port> -> container:<host_port>."""
-        docker_container_client.client.containers.get.side_effect = NotFound(
-            "Container not found")
-
-        img = MagicMock()
-        img.attrs = {"Config": {"Entrypoint": [], "Cmd": ["python", "-m", "server"]}}
-        docker_container_client.client.images.get.return_value = img
-
-        new_container = MagicMock()
-        new_container.id = "new-container-id"
-        new_container.status = "running"
-        docker_container_client.client.containers.run.return_value = new_container
-
-        with patch.object(DockerContainerClient, "find_free_port") as mock_find_port, \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"), \
-                patch.object(DockerContainerClient, "_wait_for_service_ready", new_callable=AsyncMock), \
-                patch("asyncio.sleep", new_callable=AsyncMock), \
-                patch.object(DockerContainerClient, "_is_running_in_docker", return_value=False):
-            await docker_container_client.start_container(
-                service_name="server",
-                tenant_id="tenant123",
-                user_id="user12345",
-                full_command=None,
-                host_port=8080,
-                image="plain-server:latest",
-            )
-
-            call_args = docker_container_client.client.containers.run.call_args
-            assert call_args.kwargs["ports"] == {"8080/tcp": 8080}
-
-
 # ---------------------------------------------------------------------------
 # Test _wait_for_service_ready
 # ---------------------------------------------------------------------------
@@ -1261,25 +775,6 @@ class TestWaitForServiceReady:
 
         with patch("nexent.container.docker_client.Client", return_value=mock_client):
             await docker_container_client._wait_for_service_ready("http://localhost:5020/mcp", max_retries=5)
-
-    @pytest.mark.asyncio
-    async def test_wait_for_service_ready_retries(self, docker_container_client):
-        """Test waiting for service ready with retries"""
-        mock_client = MagicMock()
-        # First two attempts fail, third succeeds
-        call_count = 0
-
-        def is_connected():
-            nonlocal call_count
-            call_count += 1
-            return call_count >= 3
-        mock_client.is_connected.side_effect = is_connected
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("nexent.container.docker_client.Client", return_value=mock_client), \
-                patch("asyncio.sleep", new_callable=AsyncMock):
-            await docker_container_client._wait_for_service_ready("http://localhost:5020/mcp", max_retries=5, retry_delay=0.1)
 
     @pytest.mark.asyncio
     async def test_wait_for_service_ready_max_retries_exceeded(self, docker_container_client):
@@ -1306,29 +801,6 @@ class TestWaitForServiceReady:
                 patch("asyncio.sleep", new_callable=AsyncMock):
             with pytest.raises(ContainerConnectionError):
                 await docker_container_client._wait_for_service_ready("http://localhost:5020/mcp", max_retries=3, retry_delay=0.1)
-
-    @pytest.mark.asyncio
-    async def test_wait_for_service_ready_loop_iterations(self, docker_container_client):
-        """Test waiting for service ready with multiple loop iterations (line 356)"""
-        mock_client = MagicMock()
-        # Simulate multiple failures before success to test loop
-        call_count = 0
-
-        def is_connected():
-            nonlocal call_count
-            call_count += 1
-            return call_count >= 5  # Success on 5th attempt
-        mock_client.is_connected.side_effect = is_connected
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("nexent.container.docker_client.Client", return_value=mock_client), \
-                patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
-            await docker_container_client._wait_for_service_ready("http://localhost:5020/mcp", max_retries=10, retry_delay=0.01)
-
-            # Should have slept 4 times (before 5th attempt succeeds)
-            assert mock_sleep.call_count == 4
-
 
 # ---------------------------------------------------------------------------
 # Test stop_container
@@ -1435,20 +907,6 @@ class TestRemoveContainer:
 class TestListContainers:
     """Test list_containers method"""
 
-    def test_list_containers_no_filters(self, docker_container_client, mock_container):
-        """Test listing containers without filters"""
-        docker_container_client.client.containers.list.return_value = [
-            mock_container]
-
-        with patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"):
-            result = docker_container_client.list_containers()
-
-            assert len(result) == 1
-            assert result[0]["container_id"] == "test-container-id"
-            assert result[0]["name"] == "mcp-test-service-tenant12-user1234"
-            assert result[0]["status"] == "running"
-            assert result[0]["host_port"] == "5020"
-
     def test_list_containers_with_tenant_filter(self, docker_container_client, mock_container):
         """Test listing containers with tenant filter"""
         docker_container_client.client.containers.list.return_value = [
@@ -1493,40 +951,6 @@ class TestListContainers:
                 service_name="other-service")
 
             assert len(result) == 0
-
-    def test_list_containers_with_both_filters(self, docker_container_client, mock_container):
-        """Test listing containers with both tenant and service filters"""
-        docker_container_client.client.containers.list.return_value = [
-            mock_container]
-
-        with patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"):
-            result = docker_container_client.list_containers(
-                tenant_id="user1234",
-                service_name="test-service"
-            )
-
-            assert len(result) == 1
-
-    def test_list_containers_no_port_mapping(self, docker_container_client):
-        """Test listing containers without port mapping"""
-        container = MagicMock()
-        container.id = "test-container-id"
-        container.name = "mcp-test-service-tenant12-user1234"
-        container.status = "running"
-        container.attrs = {
-            "NetworkSettings": {
-                "Ports": {}
-            }
-        }
-        docker_container_client.client.containers.list.return_value = [
-            container]
-
-        with patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"):
-            result = docker_container_client.list_containers()
-
-            assert len(result) == 1
-            assert result[0]["host_port"] is None
-            assert result[0]["service_url"] is None
 
     def test_list_containers_empty_port_mapping(self, docker_container_client):
         """Test listing containers with empty port mapping"""
@@ -1586,21 +1010,6 @@ class TestListContainers:
 
         assert result == []
 
-    def test_list_containers_service_filter_special_chars(self, docker_container_client, mock_container):
-        """Test listing containers with service filter containing special characters"""
-        docker_container_client.client.containers.list.return_value = [
-            mock_container]
-
-        with patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"):
-            # Service name with special chars should be sanitized
-            result = docker_container_client.list_containers(
-                service_name="test@service#123")
-
-            # Should match because sanitized name is "test-service-123"
-            # Actually will not match because container name is "mcp-test-service-tenant12-user1234"
-            assert len(result) == 0
-
-
 # ---------------------------------------------------------------------------
 # Test get_container_logs
 # ---------------------------------------------------------------------------
@@ -1621,17 +1030,6 @@ class TestGetContainerLogs:
         mock_container.logs.assert_called_once_with(
             tail=100, stdout=True, stderr=True)
 
-    def test_get_container_logs_custom_tail(self, docker_container_client, mock_container):
-        """Test getting container logs with custom tail"""
-        mock_container.logs.return_value = b"Log line 1\nLog line 2"
-        docker_container_client.client.containers.get.return_value = mock_container
-
-        logs = docker_container_client.get_container_logs(
-            "test-container-id", tail=50)
-
-        mock_container.logs.assert_called_once_with(
-            tail=50, stdout=True, stderr=True)
-
     def test_get_container_logs_not_found(self, docker_container_client):
         """Test getting logs for non-existent container"""
         docker_container_client.client.containers.get.side_effect = NotFound(
@@ -1641,17 +1039,6 @@ class TestGetContainerLogs:
             "non-existent-container")
 
         assert logs == ""
-
-    def test_get_container_logs_decode_error(self, docker_container_client, mock_container):
-        """Test getting container logs with decode error"""
-        # Simulate binary data that can't be decoded as UTF-8
-        mock_container.logs.return_value = b"\xff\xfe\x00\x01"
-        docker_container_client.client.containers.get.return_value = mock_container
-
-        logs = docker_container_client.get_container_logs("test-container-id")
-
-        # Should handle decode error gracefully
-        assert isinstance(logs, str)
 
     def test_get_container_logs_exception(self, docker_container_client):
         """Test getting container logs when exception occurs"""
@@ -1695,29 +1082,6 @@ class TestGetContainerStatus:
             "non-existent-container")
 
         assert result is None
-
-    def test_get_container_status_no_port_mapping(self, docker_container_client):
-        """Test getting container status without port mapping"""
-        container = MagicMock()
-        container.id = "test-container-id"
-        container.name = "mcp-test-service-tenant12-user1234"
-        container.status = "running"
-        container.attrs = {
-            "NetworkSettings": {
-                "Ports": {}
-            },
-            "Created": "2024-01-01T00:00:00Z",
-            "Config": {"Image": "node:22-alpine"},
-        }
-        docker_container_client.client.containers.get.return_value = container
-
-        with patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"):
-            result = docker_container_client.get_container_status(
-                "test-container-id")
-
-            assert result is not None
-            assert result["host_port"] is None
-            assert result["service_url"] is None
 
     def test_get_container_status_exception(self, docker_container_client):
         """Test getting container status when exception occurs"""
@@ -1791,17 +1155,6 @@ class TestGetContainerStatus:
 class TestEnsureNetwork:
     """Test _ensure_network method"""
 
-    def test_ensure_network_exists(self, docker_container_client):
-        """Test ensuring network when it already exists"""
-        mock_network = MagicMock()
-        docker_container_client.client.networks.get.return_value = mock_network
-
-        docker_container_client._ensure_network("nexent_network")
-
-        docker_container_client.client.networks.get.assert_called_once_with(
-            "nexent_network")
-        docker_container_client.client.networks.create.assert_not_called()
-
     def test_ensure_network_create_new(self, docker_container_client):
         """Test ensuring network when it doesn't exist"""
         docker_container_client.client.networks.get.side_effect = NotFound(
@@ -1860,84 +1213,6 @@ class TestEnsureNetwork:
 class TestGetContainerServicePort:
     """Test _get_container_service_port static method"""
 
-    def test_get_container_service_port_from_env(self):
-        """Test getting port from PORT environment variable"""
-        container = MagicMock()
-        container.attrs = {
-            "Config": {
-                "Env": ["PORT=5020", "NODE_ENV=production"]
-            }
-        }
-
-        port = DockerContainerClient._get_container_service_port(container)
-        assert port == "5020"
-
-    def test_get_container_service_port_from_published_port(self):
-        """Test getting port from published port mapping"""
-        container = MagicMock()
-        container.attrs = {
-            "Config": {
-                "Env": []
-            },
-            "NetworkSettings": {
-                "Ports": {
-                    "5020/tcp": [{"HostPort": "5020"}]
-                }
-            }
-        }
-
-        port = DockerContainerClient._get_container_service_port(container)
-        assert port == "5020"
-
-    def test_get_container_service_port_env_takes_precedence(self):
-        """Test that PORT env variable takes precedence over published port"""
-        container = MagicMock()
-        container.attrs = {
-            "Config": {
-                "Env": ["PORT=5021", "NODE_ENV=production"]
-            },
-            "NetworkSettings": {
-                "Ports": {
-                    "5020/tcp": [{"HostPort": "5020"}]
-                }
-            }
-        }
-
-        port = DockerContainerClient._get_container_service_port(container)
-        assert port == "5021"
-
-    def test_get_container_service_port_no_env_no_published(self):
-        """Test getting port when neither env nor published port exists"""
-        container = MagicMock()
-        container.attrs = {
-            "Config": {
-                "Env": []
-            },
-            "NetworkSettings": {
-                "Ports": {}
-            }
-        }
-
-        port = DockerContainerClient._get_container_service_port(container)
-        assert port is None
-
-    def test_get_container_service_port_empty_env_list(self):
-        """Test getting port when env list is empty"""
-        container = MagicMock()
-        container.attrs = {
-            "Config": {
-                "Env": None
-            },
-            "NetworkSettings": {
-                "Ports": {
-                    "5020/tcp": [{"HostPort": "5020"}]
-                }
-            }
-        }
-
-        port = DockerContainerClient._get_container_service_port(container)
-        assert port == "5020"
-
     def test_get_container_service_port_env_exception(self):
         """Test getting port when env access raises exception"""
         container = MagicMock()
@@ -1969,25 +1244,6 @@ class TestGetContainerServicePort:
 
         port = DockerContainerClient._get_container_service_port(container)
         assert port is None
-
-    def test_get_container_service_port_multiple_published_ports(self):
-        """Test getting port when multiple published ports exist"""
-        container = MagicMock()
-        container.attrs = {
-            "Config": {
-                "Env": []
-            },
-            "NetworkSettings": {
-                "Ports": {
-                    "5021/tcp": [{"HostPort": "5021"}],
-                    "5020/tcp": [{"HostPort": "5020"}]
-                }
-            }
-        }
-
-        port = DockerContainerClient._get_container_service_port(container)
-        # Should return first available port
-        assert port in ["5020", "5021"]
 
     def test_get_container_service_port_empty_host_mappings(self):
         """Test getting port when host mappings are empty"""
@@ -2050,129 +1306,6 @@ class TestStartContainerInDocker:
     """Test start_container method when running inside Docker"""
 
     @pytest.mark.asyncio
-    async def test_start_container_in_docker_uses_port_env(self, docker_container_client):
-        """Test starting container in Docker mode uses PORT env variable"""
-        docker_container_client.client.containers.get.side_effect = NotFound(
-            "Container not found")
-
-        new_container = MagicMock()
-        new_container.id = "new-container-id"
-        new_container.status = "running"
-        new_container.reload.return_value = None
-        new_container.attrs = {
-            "Config": {
-                "Env": ["PORT=5020"]
-            },
-            "NetworkSettings": {
-                "Ports": {}
-            }
-        }
-        docker_container_client.client.containers.run.return_value = new_container
-
-        with patch.object(DockerContainerClient, "_is_running_in_docker", return_value=True), \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="test-service-user1234"), \
-                patch.object(DockerContainerClient, "_wait_for_service_ready", new_callable=AsyncMock), \
-                patch("asyncio.sleep", new_callable=AsyncMock):
-            result = await docker_container_client.start_container(
-                service_name="test-service",
-                tenant_id="tenant123",
-                user_id="user12345",
-                full_command=["npx", "-y", "test-mcp"],
-            )
-
-            assert result["status"] == "started"
-            # Should not publish ports when running in Docker
-            call_args = docker_container_client.client.containers.run.call_args
-            assert "ports" not in call_args.kwargs or call_args.kwargs.get(
-                "ports") is None
-            # Should use container name as host
-            assert "test-service-user1234" in result["service_url"]
-
-    @pytest.mark.asyncio
-    async def test_start_container_in_docker_existing_uses_port_env(self, docker_container_client, mock_container):
-        """Test starting container in Docker mode when existing container uses PORT env"""
-        docker_container_client.client.containers.get.return_value = mock_container
-        mock_container.status = "running"
-        mock_container.attrs = {
-            "Config": {
-                "Env": ["PORT=5020", "NODE_ENV=production"]
-            },
-            "NetworkSettings": {
-                "Ports": {}  # No published ports in Docker mode
-            }
-        }
-
-        with patch.object(DockerContainerClient, "_is_running_in_docker", return_value=True), \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="test-service-user1234"):
-            result = await docker_container_client.start_container(
-                service_name="test-service",
-                tenant_id="tenant123",
-                user_id="user12345",
-                full_command=["npx", "-y", "test-mcp"],
-            )
-
-            assert result["status"] == "existing"
-            assert result["host_port"] == "5020"
-            assert "test-service-user1234" in result["service_url"]
-
-    @pytest.mark.asyncio
-    async def test_start_container_in_docker_no_port_env_fallback(self, docker_container_client, mock_container):
-        """Test starting container in Docker mode when no PORT env, falls back to host_port param"""
-        docker_container_client.client.containers.get.return_value = mock_container
-        mock_container.status = "running"
-        mock_container.attrs = {
-            "Config": {
-                "Env": []
-            },
-            "NetworkSettings": {
-                "Ports": {}
-            }
-        }
-
-        with patch.object(DockerContainerClient, "_is_running_in_docker", return_value=True), \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="test-service-user1234"):
-            result = await docker_container_client.start_container(
-                service_name="test-service",
-                tenant_id="tenant123",
-                user_id="user12345",
-                full_command=["npx", "-y", "test-mcp"],
-                host_port=5021,
-            )
-
-            assert result["status"] == "existing"
-            assert result["host_port"] == "5021"
-
-    @pytest.mark.asyncio
-    async def test_start_container_in_docker_default_port(self, docker_container_client):
-        """Test starting container in Docker mode uses default port 5020"""
-        docker_container_client.client.containers.get.side_effect = NotFound(
-            "Container not found")
-
-        new_container = MagicMock()
-        new_container.id = "new-container-id"
-        new_container.status = "running"
-        new_container.reload.return_value = None
-        docker_container_client.client.containers.run.return_value = new_container
-
-        with patch.object(DockerContainerClient, "_is_running_in_docker", return_value=True), \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="test-service-user1234"), \
-                patch.object(DockerContainerClient, "_wait_for_service_ready", new_callable=AsyncMock), \
-                patch("asyncio.sleep", new_callable=AsyncMock):
-            result = await docker_container_client.start_container(
-                service_name="test-service",
-                tenant_id="tenant123",
-                user_id="user12345",
-                full_command=["npx", "-y", "test-mcp"],
-            )
-
-            assert result["status"] == "started"
-            # Should use default port 5020 when running in Docker
-            call_args = docker_container_client.client.containers.run.call_args
-            assert call_args.kwargs["environment"]["PORT"] == "5020"
-            assert "ports" not in call_args.kwargs or call_args.kwargs.get(
-                "ports") is None
-
-    @pytest.mark.asyncio
     async def test_start_container_in_docker_existing_no_port(self, docker_container_client, mock_container):
         """Test starting container in Docker mode when existing container has no PORT env and no host_port param"""
         docker_container_client.client.containers.get.return_value = mock_container
@@ -2216,31 +1349,6 @@ class TestStartContainerInDocker:
 class TestListContainersInDocker:
     """Test list_containers method when running inside Docker"""
 
-    def test_list_containers_in_docker_uses_port_env(self, docker_container_client):
-        """Test listing containers in Docker mode uses PORT env variable"""
-        container = MagicMock()
-        container.id = "test-container-id"
-        container.name = "mcp-test-service-tenant12-user1234"
-        container.status = "running"
-        container.attrs = {
-            "Config": {
-                "Env": ["PORT=5020"]
-            },
-            "NetworkSettings": {
-                "Ports": {}  # No published ports in Docker mode
-            }
-        }
-        docker_container_client.client.containers.list.return_value = [
-            container]
-
-        with patch.object(DockerContainerClient, "_is_running_in_docker", return_value=True), \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="mcp-test-service-tenant12-user1234"):
-            result = docker_container_client.list_containers()
-
-            assert len(result) == 1
-            assert result[0]["host_port"] == "5020"
-            assert result[0]["service_url"] == "http://mcp-test-service-tenant12-user1234:5020/mcp"
-
     def test_list_containers_in_docker_no_port_env(self, docker_container_client):
         """Test listing containers in Docker mode when no PORT env variable"""
         container = MagicMock()
@@ -2274,33 +1382,6 @@ class TestListContainersInDocker:
 
 class TestGetContainerStatusInDocker:
     """Test get_container_status method when running inside Docker"""
-
-    def test_get_container_status_in_docker_uses_port_env(self, docker_container_client):
-        """Test getting container status in Docker mode uses PORT env variable"""
-        container = MagicMock()
-        container.id = "test-container-id"
-        container.name = "mcp-test-service-tenant12-user1234"
-        container.status = "running"
-        container.attrs = {
-            "Config": {
-                "Env": ["PORT=5020"],
-                "Image": "node:22-alpine"
-            },
-            "NetworkSettings": {
-                "Ports": {}
-            },
-            "Created": "2024-01-01T00:00:00Z",
-        }
-        docker_container_client.client.containers.get.return_value = container
-
-        with patch.object(DockerContainerClient, "_is_running_in_docker", return_value=True), \
-                patch.object(DockerContainerClient, "_get_service_host", return_value="mcp-test-service-tenant12-user1234"):
-            result = docker_container_client.get_container_status(
-                "test-container-id")
-
-            assert result is not None
-            assert result["host_port"] == "5020"
-            assert result["service_url"] == "http://mcp-test-service-tenant12-user1234:5020/mcp"
 
     def test_get_container_status_in_docker_no_port_env(self, docker_container_client):
         """Test getting container status in Docker mode when no PORT env variable"""

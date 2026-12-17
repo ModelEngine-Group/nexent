@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-751-rows",
+  "revision": "generated-775-rows",
   "routes": [
     {
       "method": "GET",
@@ -454,6 +454,17 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/agent/automations/runs/{run_id}/result",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/automation/agent_automation.py",
+      "route_id": "route-1c4d492d91a2c423",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "DELETE",
       "path": "/api/agent/automations/{task_id}",
       "transport": "http",
@@ -581,6 +592,17 @@
       "target": "management",
       "source": "backend/management/api/agent/agent.py",
       "route_id": "route-617f5eb608363e0b",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/agent/collaborator_candidates",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/agent/agent.py",
+      "route_id": "route-92270f4c2923ba2d",
       "credential_kinds": [
         "session"
       ]
@@ -2181,6 +2203,28 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/conversation/{conversation_id}/questions",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/conversation/conversation_management.py",
+      "route_id": "route-0fc0fc31c3f092f0",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/conversation/{conversation_id}/questions/{message_id}/preview",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/conversation/conversation_management.py",
+      "route_id": "route-dd02acb8ed33ecb1",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "PATCH",
       "path": "/api/conversation/{conversation_id}/target",
       "transport": "http",
@@ -2941,6 +2985,39 @@
     },
     {
       "method": "POST",
+      "path": "/api/groups/batch/delete",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-5c9091f1dc6a83d5",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/groups/batch/parent",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-eface6816ec7e9a9",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/groups/delete-impact",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-ddcf083a66150e6b",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/groups/list",
       "transport": "http",
       "target": "management",
@@ -2979,6 +3056,17 @@
       "target": "management",
       "source": "backend/management/api/identity/group.py",
       "route_id": "route-e48f60a26b7e2998",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/groups/tree",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-773571124d402ee1",
       "credential_kinds": [
         "session"
       ]
@@ -3050,12 +3138,34 @@
       ]
     },
     {
+      "method": "POST",
+      "path": "/api/groups/{group_id}/members/batch/delete",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-8230c52dbd028f34",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "DELETE",
       "path": "/api/groups/{group_id}/members/{user_id}",
       "transport": "http",
       "target": "management",
       "source": "backend/management/api/identity/group.py",
       "route_id": "route-b12c132bcb7c4d97",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/groups/{group_id}/parent",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/group.py",
+      "route_id": "route-645030d83e0f7ce4",
       "credential_kinds": [
         "session"
       ]
@@ -6467,6 +6577,17 @@
       ]
     },
     {
+      "method": "POST",
+      "path": "/api/tool/knowledge-options",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/tool/tool_config.py",
+      "route_id": "route-16c82239c0e62ac5",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "PUT",
       "path": "/api/tool/labels",
       "transport": "http",
@@ -7058,6 +7179,105 @@
       ]
     },
     {
+      "method": "PUT",
+      "path": "/api/user/username",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user_management.py",
+      "route_id": "route-01f8a93eb1073e72",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/users/batch-delete",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-8949c14f30d23624",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/users/batch-delete/preview",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-14fd45dd378492f3",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/users/import/preview",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-c74c632d2d008cbd",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/users/import/template",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-33d7985c3fc1ce7e",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/users/import/{batch_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-cf98b61288a76a40",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/users/import/{batch_id}/execute",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-4f3a8a3267ff4074",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/users/import/{batch_id}/problems",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-f3d3f7333439056c",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/users/import/{batch_id}/result",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-68558455dea772ad",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "POST",
       "path": "/api/users/list",
       "transport": "http",
@@ -7097,6 +7317,39 @@
       "target": "management",
       "source": "backend/management/api/identity/user.py",
       "route_id": "web-user-assignable-roles",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/users/{user_id}/password-reset",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-476461ab02e100ed",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/users/{user_id}/password-reset/generate",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-8d2d26655ab79a5a",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/users/{user_id}/password-reset/verify",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/user.py",
+      "route_id": "route-cdd88dfe7b1dac4a",
       "credential_kinds": [
         "session"
       ]
@@ -7591,6 +7844,18 @@
       "credential_kinds": [
         "anonymous",
         "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound_gates.knowledge.nb_download_knowledge_base_image",
+      "route_id": "route-5cde8ff49a551bae",
+      "capability_id": "knowledge.image.download",
+      "credential_kinds": [
+        "api_key"
       ]
     },
     {

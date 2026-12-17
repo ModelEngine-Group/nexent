@@ -6,7 +6,6 @@ import React from "react";
 import { useTranslation } from "react-i18next";
 
 import { Alert, Button, Dropdown, Input, Table, Tooltip } from "antd";
-import type { ColumnsType } from "antd/es/table";
 import {
   FolderOpenOutlined,
   MoreOutlined,
@@ -23,18 +22,10 @@ import AidpBatchMetadataDrawer from "@/ext_components/aidp/pages/knowledge-files
 import AidpBatchMetadataDeleteModal from "@/ext_components/aidp/pages/knowledge-files/AidpBatchMetadataDeleteModal";
 import AidpBatchTagModal from "@/ext_components/aidp/pages/knowledge-files/AidpBatchTagModal";
 import AidpResizableTitle from "@/ext_components/aidp/pages/knowledge-list/AidpResizableTitle";
-import AidpFolderTree from "@/ext_components/aidp/pages/knowledge-files/components/AidpFolderTree";
-import AidpFolderNameModal from "@/ext_components/aidp/pages/knowledge-files/components/AidpFolderNameModal";
-import AidpFolderPickerModal from "@/ext_components/aidp/pages/knowledge-files/components/AidpFolderPickerModal";
+import AidpDirectoryLayout from "./AidpDirectoryLayout";
 import AidpFilesEmptyState from "@/ext_components/aidp/pages/knowledge-files/components/AidpFilesEmptyState";
-import panelStyles from "@/ext_components/aidp/pages/knowledge-files/components/AidpKnowledgeFilesPanel.module.css";
+import { sumColumnWidths } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpKnowledgeDetailUtils";
 import {
-  folderTreeStatusMeta,
-  sumColumnWidths,
-} from "@/ext_components/aidp/pages/knowledge-files/utils/aidpKnowledgeDetailUtils";
-import { parentFolderPath } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpFolderUtils";
-import {
-  FILE_COLUMN_MIN_WIDTHS,
   toDocumentItem,
   type AidpKnowledgeFilesPanelProps,
   type FileTableRecord,
@@ -47,7 +38,8 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
   props
 ) => {
   const { t } = useTranslation();
-  const { knowledgeBase, canEdit, isAvailable, onOpenFile } = props;
+  const { knowledgeBase, canEdit, isAvailable, onOpenFile, withFolders } =
+    props;
   const state = useAidpFilesPanelState(props);
   const actions = useAidpFileActions(state, knowledgeBase, canEdit);
   const menus = useAidpFileMenus(
@@ -58,46 +50,21 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
     onOpenFile
   );
   const {
-    i18n,
     message,
-    modal,
     currentPath,
-    setCurrentPath,
     globalKeywordInput,
     setGlobalKeywordInput,
     globalKeyword,
-    folderKeywordInput,
-    setFolderKeywordInput,
     folderKeyword,
-    folderSearchOpen,
-    setFolderSearchOpen,
-    pageParams,
-    setPageParams,
-    searchPageParams,
-    setSearchPageParams,
+    activePage,
+    setActivePage,
+    totalReliable,
+    hasMore,
     selectedFileKeys,
     setSelectedFileKeys,
-    columnWidths,
-    treeReloadToken,
     importState,
     setImportState,
-    folderNameDialog,
-    setFolderNameDialog,
-    folderNameSaving,
-    setFolderNameSaving,
-    folderNameError,
-    setFolderNameError,
-    folderMoveTarget,
-    setFolderMoveTarget,
-    fileMoveRequest,
     setFileMoveRequest,
-    fileRenameTarget,
-    setFileRenameTarget,
-    fileRenameSaving,
-    setFileRenameSaving,
-    retryingFileUuid,
-    deleteConfirmOpen,
-    setDeleteConfirmOpen,
     metadataFile,
     setMetadataFile,
     batchMetadataFiles,
@@ -106,124 +73,133 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
     setMetadataDeleteFiles,
     tagEditFiles,
     setTagEditFiles,
-    metadataSubmitting,
-    setMetadataSubmitting,
     odId,
     metadataFields,
-    tagOptions,
     moveFailures,
     setMoveFailures,
     deleteFailures,
     setDeleteFailures,
     movingFileUuids,
-    dragOverFolderKey,
-    breadcrumbDropPath,
-    displayedFiles,
+    selectedFileItems,
+    canEditSelectedMetadata,
+    retryMetadata,
     displayedTotal,
-    searchQuery,
-    fileTotal,
     displayedLoading,
     displayedError,
-    globalSearchActive,
+    flatListActive,
     refreshAll,
-    openFolder,
     openImport,
     rows,
     showEmptyState,
     selectedFileUuids,
-    selectedDeletableUuids,
     selectedMovableUuids,
   } = state;
-  const {
-    performFileMove,
-    handleFileDragStart,
-    handleFileDragEnd,
-    handleInternalMoveDrop,
-    handleFolderRowDragOver,
-    handleFolderRowDragLeave,
-    getTableRowProps,
-    handleDownload,
-    handleDeleteFile,
-    handleBatchDeleteFiles,
-    handleDeleteFolder,
-    submitFolderName,
-    handleMoveFolder,
-    handleMoveFile,
-    handleRenameFile,
-  } = actions;
+  const { getTableRowProps, handleBatchDeleteFiles } = actions;
   const {
     columns,
-    segments,
     folderLabel,
-    fileRenameName,
-    folderMenuItems,
-    handleFolderMenuClick,
-    handleRetryFile,
-    fileMenuItems,
-    handleFileMenuClick,
-    getBreadcrumbDropProps,
+    metadataSubmitting,
     handleSaveFileMetadata,
     handleSaveBatchFileMetadata,
     handleDeleteBatchFileMetadata,
     handleSaveBatchFileTags,
   } = menus;
 
-  const selectedToolbarFiles = displayedFiles.filter(
-    (file) =>
-      Boolean(file.file_uuid) &&
-      selectedFileKeys.includes(`file:${file.file_uuid}`)
-  );
-  const toolbarNoSelection = selectedFileKeys.length === 0;
-  const toolbarSelectionInvalid =
-    selectedToolbarFiles.length !== selectedFileKeys.length;
-  const toolbarOverLimit = selectedToolbarFiles.length > 100;
+  const batchDisabled =
+    !canEditSelectedMetadata ||
+    selectedFileItems.length === 0 ||
+    selectedFileItems.length > 100;
+  const fieldsDisabled = batchDisabled || metadataFields.length === 0;
   const batchMetadataMenuItems = [
     {
       key: "metadata-add",
       icon: <TagsOutlined />,
       label: t("aidpKnowledge.batchMetadataTitle"),
-      disabled:
-        toolbarNoSelection ||
-        toolbarSelectionInvalid ||
-        toolbarOverLimit ||
-        metadataFields.length === 0,
+      disabled: fieldsDisabled,
     },
     {
       key: "metadata-delete",
       icon: <TagsOutlined />,
       label: t("aidpKnowledge.batchMetadataDeleteTitle"),
-      disabled:
-        toolbarNoSelection ||
-        toolbarSelectionInvalid ||
-        toolbarOverLimit ||
-        metadataFields.length === 0,
+      disabled: fieldsDisabled,
     },
     {
       key: "metadata-tag",
       icon: <TagsOutlined />,
       label: t("aidpKnowledge.batchTagsTitle"),
-      disabled:
-        toolbarNoSelection ||
-        toolbarSelectionInvalid ||
-        toolbarOverLimit ||
-        tagOptions.length === 0,
+      disabled: batchDisabled,
     },
   ];
   const handleBatchMetadataMenuClick = ({ key }: { key: string }) => {
-    if (toolbarNoSelection) return;
-    if (toolbarSelectionInvalid) {
-      message.warning(t("aidpKnowledge.batchMetadataUnavailable"));
-      return;
-    }
-    if (toolbarOverLimit) {
-      message.warning(t("aidpKnowledge.batchMetadataFileLimit", { max: 100 }));
-      return;
-    }
-    const files = selectedToolbarFiles.map(toDocumentItem);
+    const files = selectedFileItems.map(toDocumentItem);
     if (key === "metadata-add") setBatchMetadataFiles(files);
     if (key === "metadata-delete") setMetadataDeleteFiles(files);
     if (key === "metadata-tag") setTagEditFiles(files);
   };
+
+  const fileList = showEmptyState ? (
+    <AidpFilesEmptyState
+      keyword={flatListActive ? globalKeyword : folderKeyword}
+      folderLabel={folderLabel}
+      isRoot={currentPath === "/"}
+      canUpload={canEdit && isAvailable}
+      onDropFiles={(droppedFiles) => openImport(currentPath, droppedFiles)}
+    />
+  ) : (
+    <>
+      <Table<FileTableRecord>
+        rowKey={(record) => record.key}
+        columns={columns}
+        dataSource={rows}
+        loading={displayedLoading}
+        onRow={withFolders ? getTableRowProps : undefined}
+        rowSelection={
+          canEdit
+            ? {
+                selectedRowKeys: selectedFileKeys,
+                onChange: (keys) => setSelectedFileKeys(keys),
+                getCheckboxProps: (record) => {
+                  if (record.kind === "folder") {
+                    return { disabled: true };
+                  }
+                  const permissions = state.permissionsForFile(record.file);
+                  return {
+                    disabled:
+                      !permissions ||
+                      (!permissions.canDelete && !permissions.canMove),
+                  };
+                },
+              }
+            : undefined
+        }
+        pagination={false}
+        components={{
+          header: { cell: AidpResizableTitle },
+        }}
+        scroll={{ x: sumColumnWidths(columns) }}
+        size="middle"
+      />
+      <div className="mt-4 shrink-0 border-t border-gray-200 py-3">
+        <AidpPagination
+          currentPage={activePage.page}
+          pageSize={activePage.pageSize}
+          total={displayedTotal}
+          totalReliable={totalReliable}
+          hasMore={hasMore}
+          selectedCount={selectedFileKeys.length}
+          selectionHint={
+            withFolders && selectedFileUuids.length > 0
+              ? t("aidpKnowledge.fileDragHintShort")
+              : undefined
+          }
+          onPageChange={(page) =>
+            setActivePage((current) => ({ ...current, page }))
+          }
+          onPageSizeChange={(pageSize) => setActivePage({ page: 1, pageSize })}
+        />
+      </div>
+    </>
+  );
 
   return (
     <section className="flex min-h-[420px] grow shrink-0 basis-auto flex-col bg-white">
@@ -241,10 +217,13 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
             <Button
               aria-label={t("aidpKnowledge.refresh")}
               icon={<ReloadOutlined spin={displayedLoading} />}
-              onClick={refreshAll}
+              onClick={() => {
+                refreshAll();
+                void retryMetadata?.();
+              }}
             />
           </Tooltip>
-          {canEdit && (
+          {canEdit && withFolders && (
             <Button
               icon={<FolderOpenOutlined />}
               aria-label={t("aidpKnowledge.fileMoveAction")}
@@ -304,6 +283,15 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
           )}
         </div>
       </div>
+
+      {retryMetadata && (
+        <Alert
+          type="warning"
+          showIcon
+          title={t("aidpKnowledge.fileMetadataLoadFailed")}
+          className="mb-2"
+        />
+      )}
 
       {displayedError && (
         <Alert type="error" showIcon title={displayedError} className="mb-4" />
@@ -366,193 +354,20 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
         />
       )}
 
-      <div className="flex min-h-0 flex-auto gap-4 border-b border-gray-200">
-        <aside
-          className={`min-h-[240px] w-[240px] min-w-[200px] shrink-0 overflow-auto border-r border-gray-200 pr-2 ${panelStyles.folderRail}`}
+      {withFolders ? (
+        <AidpDirectoryLayout
+          knowledgeBase={knowledgeBase}
+          canEdit={canEdit}
+          isAvailable={isAvailable}
+          state={state}
+          actions={actions}
+          menus={menus}
         >
-          <AidpFolderTree
-            knowledgeBaseId={knowledgeBase.kds_id}
-            rootLabel={knowledgeBase.kds_name}
-            selectedPath={currentPath}
-            onSelect={openFolder}
-            reloadToken={treeReloadToken}
-            onDropFiles={
-              canEdit && isAvailable
-                ? (path, droppedFiles) => openImport(path, droppedFiles)
-                : undefined
-            }
-            onMoveFiles={
-              canEdit && isAvailable
-                ? (path, fileUuids) => void performFileMove(fileUuids, path)
-                : undefined
-            }
-            onCreateFolder={
-              canEdit
-                ? (parentPath) =>
-                    setFolderNameDialog({ mode: "create", parentPath })
-                : undefined
-            }
-            onRenameFolder={
-              canEdit
-                ? (target) => setFolderNameDialog({ mode: "rename", target })
-                : undefined
-            }
-            onMoveFolder={canEdit ? setFolderMoveTarget : undefined}
-            onDeleteFolder={canEdit ? handleDeleteFolder : undefined}
-          />
-        </aside>
-
-        <div className="flex min-w-0 flex-1 flex-col">
-          {segments.length > 0 && (
-            <div className="mb-2 flex flex-wrap items-center gap-1 text-xs text-gray-500">
-              <button
-                type="button"
-                {...getBreadcrumbDropProps("/")}
-                onClick={() => openFolder("/")}
-              >
-                {knowledgeBase.kds_name}
-              </button>
-              {segments.map((segment) => (
-                <React.Fragment key={segment.path}>
-                  <span>/</span>
-                  <button
-                    type="button"
-                    {...getBreadcrumbDropProps(segment.path)}
-                    onClick={() => openFolder(segment.path)}
-                  >
-                    {segment.label}
-                  </button>
-                </React.Fragment>
-              ))}
-            </div>
-          )}
-
-          {!globalSearchActive && (
-            <div className="mb-2 flex items-center justify-end gap-2">
-              {folderSearchOpen ? (
-                <Input
-                  allowClear
-                  autoFocus
-                  size="small"
-                  prefix={<SearchOutlined className="text-gray-400" />}
-                  value={folderKeywordInput}
-                  onChange={(event) =>
-                    setFolderKeywordInput(event.target.value)
-                  }
-                  placeholder={t("aidpKnowledge.detailFileSearchInFolder")}
-                  style={{ width: 220 }}
-                />
-              ) : (
-                <Tooltip title={t("aidpKnowledge.detailFileSearchInFolder")}>
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<SearchOutlined />}
-                    aria-label={t("aidpKnowledge.detailFileSearchInFolder")}
-                    onClick={() => setFolderSearchOpen(true)}
-                  />
-                </Tooltip>
-              )}
-            </div>
-          )}
-
-          {showEmptyState ? (
-            <AidpFilesEmptyState
-              keyword={globalSearchActive ? globalKeyword : folderKeyword}
-              folderLabel={folderLabel}
-              isRoot={currentPath === "/"}
-              canUpload={canEdit && isAvailable}
-              onDropFiles={(droppedFiles) =>
-                openImport(currentPath, droppedFiles)
-              }
-            />
-          ) : (
-            <>
-              <Table<FileTableRecord>
-                rowKey={(record) => record.key}
-                columns={columns}
-                dataSource={rows}
-                loading={displayedLoading}
-                onRow={(record) => getTableRowProps(record)}
-                rowSelection={
-                  canEdit
-                    ? {
-                        selectedRowKeys: selectedFileKeys,
-                        onChange: (keys) => setSelectedFileKeys(keys),
-                        getCheckboxProps: (record) => {
-                          if (record.kind === "folder") {
-                            return { disabled: true };
-                          }
-                          const permissions = folderTreeStatusMeta(
-                            record.file.status
-                          )?.permissions;
-                          return {
-                            disabled:
-                              !permissions ||
-                              (!permissions.canDelete && !permissions.canMove),
-                          };
-                        },
-                      }
-                    : undefined
-                }
-                pagination={false}
-                components={{
-                  header: { cell: AidpResizableTitle },
-                }}
-                scroll={{ x: sumColumnWidths(columns) }}
-                size="middle"
-              />
-              <div className="mt-4 shrink-0 border-t border-gray-200 py-3">
-                <AidpPagination
-                  currentPage={
-                    globalSearchActive ? searchPageParams.page : pageParams.page
-                  }
-                  pageSize={
-                    globalSearchActive
-                      ? searchPageParams.pageSize
-                      : pageParams.pageSize
-                  }
-                  total={displayedTotal}
-                  totalReliable={
-                    globalSearchActive
-                      ? Boolean(searchQuery.data?.total_reliable)
-                      : true
-                  }
-                  hasMore={
-                    globalSearchActive
-                      ? Boolean(searchQuery.data?.has_more)
-                      : pageParams.page * pageParams.pageSize < fileTotal
-                  }
-                  selectedCount={selectedFileKeys.length}
-                  selectionHint={
-                    selectedFileUuids.length > 0
-                      ? t("aidpKnowledge.fileDragHintShort")
-                      : undefined
-                  }
-                  onPageChange={(page) =>
-                    globalSearchActive
-                      ? setSearchPageParams((current) => ({ ...current, page }))
-                      : setPageParams((current) => ({ ...current, page }))
-                  }
-                  onPageSizeChange={(pageSize) =>
-                    globalSearchActive
-                      ? setSearchPageParams((current) => ({
-                          ...current,
-                          pageSize,
-                          page: 1,
-                        }))
-                      : setPageParams((current) => ({
-                          ...current,
-                          pageSize,
-                          page: 1,
-                        }))
-                  }
-                />
-              </div>
-            </>
-          )}
-        </div>
-      </div>
+          {fileList}
+        </AidpDirectoryLayout>
+      ) : (
+        <div className="flex min-w-0 flex-auto flex-col">{fileList}</div>
+      )}
 
       <AidpImportDrawer
         open={importState.open}
@@ -564,78 +379,6 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
           setImportState({ open: false, target: "/", files: [] });
         }}
         onUploadComplete={refreshAll}
-      />
-
-      <AidpFolderNameModal
-        open={folderNameDialog !== null}
-        title={
-          folderNameDialog?.mode === "rename"
-            ? t("aidpKnowledge.folderRenameTitle")
-            : t("aidpKnowledge.folderCreateTitle")
-        }
-        label={t("aidpKnowledge.folderNameLabel")}
-        initialValue={
-          folderNameDialog?.mode === "rename"
-            ? folderNameDialog.target.name
-            : ""
-        }
-        placeholder={t("aidpKnowledge.folderNameLabel")}
-        confirmLoading={folderNameSaving}
-        errorMessage={folderNameError}
-        onCancel={() => {
-          setFolderNameDialog(null);
-          setFolderNameError(null);
-        }}
-        onSubmit={(name) => void submitFolderName(name)}
-      />
-
-      <AidpFolderPickerModal
-        open={folderMoveTarget !== null}
-        knowledgeBaseId={knowledgeBase.kds_id}
-        rootLabel={knowledgeBase.kds_name}
-        title={t("aidpKnowledge.folderMoveTitle", {
-          name: folderMoveTarget?.name || "",
-        })}
-        initialPath={
-          folderMoveTarget
-            ? parentFolderPath(folderMoveTarget.path)
-            : currentPath
-        }
-        preselect={false}
-        invalidPrefix={folderMoveTarget?.path}
-        invalidHint={t("aidpKnowledge.folderMoveInvalidHint")}
-        onCancel={() => setFolderMoveTarget(null)}
-        onSelect={(path) => void handleMoveFolder(path)}
-      />
-
-      <AidpFolderPickerModal
-        open={fileMoveRequest !== null}
-        knowledgeBaseId={knowledgeBase.kds_id}
-        rootLabel={knowledgeBase.kds_name}
-        title={fileMoveRequest?.title || t("aidpKnowledge.fileMove")}
-        initialPath={currentPath}
-        preselect={false}
-        disabledPath={currentPath}
-        disabledHint={t("aidpKnowledge.fileMoveSameFolder")}
-        onCancel={() => setFileMoveRequest(null)}
-        onSelect={(path) => void handleMoveFile(path)}
-      />
-
-      <AidpFolderNameModal
-        open={fileRenameTarget !== null}
-        title={t("aidpKnowledge.fileRenameTitle")}
-        label={t("aidpKnowledge.fileNameLabel")}
-        initialValue={fileRenameName.stem}
-        suffix={fileRenameName.extension || undefined}
-        confirmLoading={fileRenameSaving}
-        onCancel={() => setFileRenameTarget(null)}
-        onSubmit={(name) => {
-          if (/[/\\]/.test(name)) {
-            message.error(t("aidpKnowledge.fileNameInvalid"));
-            return;
-          }
-          void handleRenameFile(`${name}${fileRenameName.extension}`);
-        }}
       />
 
       <AidpFileMetadataDrawer
@@ -681,7 +424,7 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
 
       <AidpBatchTagModal
         open={tagEditFiles !== null}
-        tagOptions={tagOptions}
+        odId={odId}
         count={tagEditFiles?.length ?? 0}
         mode="file"
         submitting={metadataSubmitting}

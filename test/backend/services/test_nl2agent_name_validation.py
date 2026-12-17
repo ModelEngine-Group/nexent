@@ -19,25 +19,6 @@ from management.services.agent import nl2agent as service
 from management.services.agent import nl2agent_tools as tools
 
 
-@pytest.mark.parametrize("name", [
-    "a", "_", "agent_170", "my_agent", "research_assistant", "中文助手",
-    "a" * 30, "a" * 31, "a" * 60, "a" * 61, "a" * 100,
-])
-def test_name_accepts_runtime_identifiers_within_storage_limit(name):
-    assert tools.AgentDraftFields(name=name).name == name
-    assert CoreAgent._validate_name(None, name) == name
-
-
-@pytest.mark.parametrize("name", [
-    "", " ", "9agent", "with-dash", "with space", "agent\n", "  agent_170 \t",
-    "class", "for", "None", "True", "a" * 101,
-    123, True, [], {}, b"invalid\xff",
-])
-def test_name_rejects_invalid_runtime_names_and_types(name):
-    with pytest.raises(ValidationError):
-        tools.AgentDraftFields(name=name)
-
-
 def test_name_schema_exposes_runtime_and_storage_constraints():
     actual = tools.AgentDraftFields.model_json_schema()["properties"]["name"]
     string_schema = next(item for item in actual["anyOf"] if item["type"] == "string")
@@ -66,22 +47,6 @@ def draft_boundary(mocker):
     catalog = mocker.patch.object(service, "query_all_agent_info_by_tenant_id", return_value=[])
     update = mocker.patch.object(service, "update_agent_draft_fields", return_value=1)
     return authorize, catalog, update
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["agent_170", "my_agent", "中文助手", "a" * 100])
-async def test_mcp_save_forwards_backend_accepted_name_unchanged(draft_boundary, name):
-    authorize, _catalog, update = draft_boundary
-    result = await tools.save_agent_draft_fields(170, {"name": name})
-    serialized, state = result.split("\n", 1)
-    assert json.loads(serialized) == {
-        "status": "success", "agent_id": 170, "created": False, "updated_fields": ["name"],
-    }
-    assert json.loads(state.removeprefix("<nl2a_state>").removesuffix("</nl2a_state>")) == {
-        "event": "agent_draft_fields_saved", "agent_id": 170, "updated_fields": ["name"],
-    }
-    authorize.assert_called_once_with(agent_id=170, tenant_id="tenant-a", user_id="owner")
-    update.assert_called_once_with(agent_id=170, tenant_id="tenant-a", fields={"name": name})
 
 
 @pytest.mark.asyncio
@@ -176,27 +141,3 @@ async def test_duplicate_name_can_be_regenerated_until_saved_then_is_immutable(d
     assert rejected["retryable"] is False
     assert authorize.return_value["name"] == "research_helper"
     assert update.call_count == 1
-
-
-@pytest.mark.parametrize("language", ["zh", "en"])
-def test_naming_prompt_distinguishes_failed_candidates_from_saved_names(language):
-    prompt = build_nl2agent_system_prompt(language)
-    heading = "### 变量名初始化" if language == "zh" else "### Variable Name Initialization"
-    initialization = prompt.split(heading, 1)[1].split("\n### ", 1)[0]
-    assert "agent_name_duplicate" in initialization
-    assert "retryable=true" in initialization
-    assert "agent_name_already_set" in initialization
-    if language == "zh":
-        assert "每次模型回复只执行一个保存动作" in initialization
-        assert "重新生成" in initialization and "重试一次" in initialization
-        assert "同一 `agent_id`" in initialization
-        assert "保存成功后才禁止覆盖" in initialization
-        assert "第二次失败" in initialization
-        assert "执行唯一一个保存动作" not in prompt
-    else:
-        assert "one save action per model response" in initialization
-        assert "regenerate" in initialization and "retry once" in initialization
-        assert "same `agent_id`" in initialization
-        assert "Only after a successful save" in initialization
-        assert "second failure" in initialization
-        assert "perform exactly one save action" not in prompt

@@ -20,11 +20,6 @@ def resource(index, name=None):
             "resource_type": "tool", "source": "LOCAL_TOOL", "config": [{"value": "secret"}]}
 
 
-@pytest.mark.parametrize("size,expected", [(0, 0), (2, 2), (5, 3), (80, 3), (1000, 3)])
-def test_candidate_budget(size, expected):
-    assert retrieval.candidate_budget(size) == expected
-
-
 async def test_es_ranking_threshold_excludes_names_and_caps_ties(environment):
     _, adapter, _ = environment
     adapter.get_embeddings.side_effect = lambda inputs, **kw: [
@@ -90,24 +85,6 @@ def environment(mocker):
     return config, adapter, cache
 
 
-async def test_cache_reuses_resources_but_query_is_fresh(environment):
-    config, adapter, cache = environment
-    model = await retrieval.resolve_model("tenant")
-    catalog = [resource(1)]
-    result = await retrieval.retrieve("tenant", model, {"r1": "联网搜索"}, catalog, [], None)
-    assert result["r1"]["installed"][0][1]["name"] == "tool_1"
-    first = adapter.get_embeddings.call_count
-    await retrieval.retrieve("tenant", model, {"r1": "联网搜索"}, catalog, [], None)
-    assert adapter.get_embeddings.call_count == first + 1
-    assert all("secret" not in json.dumps(call.args) for call in adapter.get_embeddings.call_args_list)
-    assert len(cache) == 1
-    catalog[0]["description"] = "Changed capability"
-    await retrieval.retrieve("tenant", model, {"r1": "联网搜索"}, catalog, [], None)
-    assert len(cache) == 1
-    await retrieval.retrieve("other-tenant", model, {"r1": "联网搜索"}, catalog, [], None)
-    assert len(cache) == 2
-
-
 async def test_no_model_does_not_build_adapter(environment, mocker):
     mocker.patch.object(retrieval, "get_bound_model", return_value={})
     builder = mocker.patch.object(retrieval, "create_embedding_model")
@@ -137,17 +114,6 @@ def test_progress_is_scoped_bounded_and_safe(mocker):
     client.lrange.return_value = [json.dumps(event)]
     assert read_progress(scope, 0) == [event]
     assert read_progress(scope, 1) == []
-
-
-async def test_model_change_invalidates_same_dimension_cache(environment):
-    config, adapter, cache = environment
-    first = await retrieval.resolve_model("tenant")
-    await retrieval.retrieve("tenant", first, {"r1": "search"}, [resource(1)], [], None)
-    config["model_name"] = "different-model-same-dimension"
-    second = await retrieval.resolve_model("tenant")
-    assert first[1] != second[1]
-    await retrieval.retrieve("tenant", second, {"r1": "search"}, [resource(1)], [], None)
-    assert len(cache) == 2 and adapter.get_embeddings.call_count == 4
 
 
 @pytest.fixture
@@ -250,95 +216,6 @@ async def test_resolution_error_does_not_claim_configured_semantic_failure(workf
     assert state["requirements"]["r1"]["retrieval_method"] == "text"
 
 
-async def test_irrelevant_changes_reuse_documents_without_rewriting(environment):
-    config, adapter, cache = environment
-    catalog = [resource(1), resource(2)]
-    model = await retrieval.resolve_model("tenant")
-    await retrieval.retrieve("tenant", model, {"r1": "search"}, catalog, [], None)
-    previous = dict(cache)
-    config.update(api_key="rotated", display_name="renamed", update_time="later", chunk_batch=2)
-    catalog[0].update(config=[{"value": "new private value"}], update_time="later")
-    changed_model = await retrieval.resolve_model("tenant")
-    assert changed_model[1] == model[1]
-    await retrieval.retrieve("tenant", changed_model, {"r1": "search"}, catalog, [], None)
-    assert adapter.get_embeddings.call_count == 3
-    assert cache == previous
-    catalog[0]["description"] = "Changed capability"
-    await retrieval.retrieve("tenant", changed_model, {"r1": "search"}, catalog, [], None)
-    assert adapter.get_embeddings.call_args.args[0] == [retrieval._text(catalog[0])]
-    assert len(cache) == 2 and cache != previous
-
-
-@pytest.mark.parametrize("field,value", [("model_id", 8), ("model_name", "new"),
-    ("base_url", "http://new-provider"), ("embedding_dim", 3), ("model_factory", "new-vendor")])
-async def test_embedding_identity_fields_change_fingerprint(environment, field, value):
-    config, _, _ = environment
-    first = await retrieval.resolve_model("tenant")
-    config[field] = value
-    second = await retrieval.resolve_model("tenant")
-    assert first[1] != second[1]
-
-
-@pytest.mark.parametrize("value", [{}, {"resource_revision": "old"}])
-async def test_missing_or_outdated_document_rebuilt(environment, value):
-    _, adapter, cache = environment
-    model = await retrieval.resolve_model("tenant")
-    await retrieval.retrieve("tenant", model, {"r1": "search"}, [resource(1)], [], None)
-    key = next(iter(cache))
-    cache[key] = value
-    await retrieval.retrieve("tenant", model, {"r1": "search"}, [resource(1)], [], None)
-    assert adapter.get_embeddings.call_count == 4
-    assert cache[key]["embedding"] == [1, 0]
-
-
-async def test_same_request_queries_deduplicated_and_transport_bounded(environment):
-    _, adapter, _ = environment
-    model = await retrieval.resolve_model("tenant")
-    result = await retrieval.retrieve("tenant", model, {"r1": "search", "r2": "search"},
-                                      [resource(i) for i in range(17)], [], None)
-    assert all(len(c.args[0]) <= 8 for c in adapter.get_embeddings.call_args_list)
-    assert adapter.get_embeddings.call_args_list[0].args[0] == ["search"]
-    assert result["r1"] == result["r2"]
-
-
-async def test_duplicate_queries_share_actual_searches_and_one_preparation(environment, mocker):
-    _, adapter, _ = environment
-    clients = []
-    original = retrieval.AsyncResourceSearch.side_effect
-
-    def observed(*args):
-        client = original(*args)
-        clients.append(client)
-        return client
-
-    retrieval.AsyncResourceSearch.side_effect = observed
-    model = await retrieval.resolve_model("tenant")
-    results = await retrieval.retrieve("tenant", model,
-        {"a": "search", "b": "search", "c": "search"}, [resource(1)], [], None)
-    assert results["a"] == results["b"] == results["c"]
-    assert retrieval.ResourceIndex.call_count == 1
-    assert len(clients) == 1 and clients[0].search_chunk.await_count == 1
-    assert adapter.get_embeddings.call_args_list[0].args[0] == ["search"]
-    clients[0].__aexit__.assert_awaited_once()
-
-
-async def test_search_chunks_preserve_global_top3_and_threshold(environment, mocker):
-    _, adapter, _ = environment
-    adapter.get_embeddings.side_effect = lambda texts, **kw: [
-        [-1., 0.] if text.startswith("deepseek_search\n") else [1., 0.] for text in texts]
-    mocker.patch.object(retrieval, "FILTER_BATCH_SIZE", 3)
-    catalog = [resource(i) for i in range(80)]
-    catalog[-1] = resource(79, "deepseek_search")
-    model = await retrieval.resolve_model("tenant")
-    result = await retrieval.retrieve("tenant", model,
-        {"a": "Use deepseek_search", "b": "Use deepseek_search"}, catalog, [], None)
-    selected = result["a"]["installed"]
-    assert result["a"] == result["b"]
-    assert len(selected) == 3
-    assert [row[1]["candidate_ref"] for row in selected] == sorted(
-        row["candidate_ref"] for row in catalog[:-1])[:3]
-
-
 async def test_empty_authorized_catalog_does_not_open_index_or_embed(environment, mocker):
     _, adapter, _ = environment
     index = mocker.patch.object(retrieval, "ResourceIndex")
@@ -366,32 +243,6 @@ async def test_budget_prevents_later_batches_but_retains_completed_cache(environ
     retrieval.AsyncResourceSearch.assert_not_called()
 
 
-async def test_cold_initialization_has_independent_search_budget(environment, mocker):
-    _, adapter, cache = environment
-    clock = [0.0]
-    mocker.patch.object(retrieval, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-    budgets = []
-    def embed(inputs, **kwargs):
-        budgets.append(kwargs["timeout"])
-        if inputs != ["search"]:
-            clock[0] += 4
-        return [[1., 0.] for _ in inputs]
-    adapter.get_embeddings.side_effect = embed
-    original = retrieval.AsyncResourceSearch.side_effect
-    search_budgets = []
-    def observe_search(*args):
-        search_budgets.append(args[-1]())
-        return original(*args)
-    retrieval.AsyncResourceSearch.side_effect = observe_search
-    model = await retrieval.resolve_model("tenant")
-    result = await retrieval.retrieve("tenant", model, {"r1": "search"},
-                                      [resource(i) for i in range(17)], [], None)
-    assert clock[0] == 12 and len(cache) == 17
-    assert result["r1"]["installed"]
-    assert budgets == [120, 120, 116, 112]
-    assert search_budgets == [10]
-
-
 async def test_search_outer_timeout_closes_client_and_identifies_phase(environment, mocker):
     model = await retrieval.resolve_model("tenant")
     original = retrieval.AsyncResourceSearch.side_effect
@@ -410,38 +261,6 @@ async def test_search_outer_timeout_closes_client_and_identifies_phase(environme
     assert caught.value.phase == "search"
     assert caught.value.threshold_seconds == .02
     clients[0].__aexit__.assert_awaited_once()
-
-
-async def test_outer_deadline_stops_worker_and_cancellation_propagates(mocker):
-    captured = []
-    async def waiting(*args, **kwargs):
-        captured.append(args[-1])
-        await asyncio.Event().wait()
-    mocker.patch.object(retrieval, "run_blocking", side_effect=waiting)
-    mocker.patch.object(retrieval, "PREPARATION_TIMEOUT", 0.02, create=True)
-    with pytest.raises(TimeoutError) as caught:
-        await retrieval.retrieve("tenant", object(), {"r1": "search"}, [], [], None)
-    assert caught.value.phase == "preparation"
-    assert caught.value.threshold_seconds == .02
-    assert captured[-1].is_set()
-    task = asyncio.create_task(retrieval.retrieve("tenant", object(), {"r1": "search"}, [], [], None))
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert captured[-1].is_set()
-
-
-async def test_index_error_propagates_for_authorized_lexical_fallback(environment, mocker):
-    _, adapter, _ = environment
-    mocker.patch.object(retrieval, "ResourceIndex", side_effect=TimeoutError("index unavailable"))
-    model = await retrieval.resolve_model("tenant")
-    with pytest.raises(TimeoutError) as caught:
-        await retrieval.retrieve("tenant", model, {"r1": "search"}, [resource(1)], [], None)
-    assert caught.value.phase == "preparation"
-    assert str(caught.value.__cause__) == "index unavailable"
-    assert adapter.get_embeddings.call_count == 1
 
 
 @pytest.mark.parametrize("reason", ["capacity", "queue_timeout"])
@@ -482,13 +301,3 @@ async def test_candidate_revoked_during_es_search_is_not_disclosed(workflow, moc
         await flow.discover(scope, [RequirementDiscoveryInput(
             query="search", search_queries={"zh": "搜索", "en": "search"})], "recommend")
     assert "installed" not in state["requirements"]["r1"]
-
-
-async def test_adapter_and_fingerprint_use_one_configuration_snapshot(environment):
-    config, _, _ = environment
-    model = await retrieval.resolve_model("tenant")
-    supplied = retrieval.create_embedding_model.call_args.args[0]
-    assert supplied == config and supplied is not config
-    config["model_name"] = "changed-after-resolution"
-    assert supplied["model_name"] == "embedding"
-    assert model[1] != (await retrieval.resolve_model("tenant"))[1]

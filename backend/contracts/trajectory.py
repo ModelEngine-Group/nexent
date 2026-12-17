@@ -2,8 +2,9 @@
 """Validation contracts for administrator trajectory queries."""
 
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
+from contracts.constants.constants import MAX_TRAJECTORY_CLEANUP_DAYS
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -14,7 +15,15 @@ from pydantic import (
     model_validator,
 )
 
-from contracts.constants.constants import MAX_TRAJECTORY_CLEANUP_DAYS
+ModelName = Annotated[str, Field(max_length=200)]
+RecordStatus = Literal["success", "error", "cancelled", "not_captured", "expired", "unarchived"]
+
+
+def filter_values(value: str | list[str] | None) -> list[str]:
+    """Accept a legacy scalar or repeated query parameters without splitting model names."""
+    if isinstance(value, str):
+        return [value] if value else []
+    return value or []
 
 
 class RecordsQuery(BaseModel):
@@ -24,8 +33,8 @@ class RecordsQuery(BaseModel):
     target_user_id: str | None = Field(None, min_length=1, max_length=128)
     agent_id: str | None = None
     conversation_id: str | None = None
-    model: str | None = Field(None, max_length=200)
-    status: Literal["success", "error", "cancelled", "not_captured", "expired", "unarchived"] | None = None
+    model: ModelName | list[ModelName] | None = None
+    status: RecordStatus | list[RecordStatus] | None = None
     started_from: str | None = None
     started_to: str | None = None
     id_query: str = Field("", max_length=200)
@@ -43,6 +52,13 @@ class RecordsQuery(BaseModel):
     search: str = Field("", max_length=200)
     cursor: str | None = Field(None, max_length=8192)
     limit: int = Field(20, ge=1, le=100)
+
+    @field_validator("model", "status")
+    @classmethod
+    def unique_selections(cls, value):
+        if isinstance(value, list):
+            return list(dict.fromkeys(item for item in value if item)) or None
+        return value or None
 
     @field_validator("agent_id", "conversation_id")
     @classmethod
@@ -81,7 +97,7 @@ class RecordsQuery(BaseModel):
         if (self.reply_started_from and self.reply_started_to
                 and datetime.fromisoformat(self.reply_started_from) > datetime.fromisoformat(self.reply_started_to)):
             raise ValueError("Reply start must not exceed end")
-        if self.view != "conversation" and self.status in {"not_captured", "expired"}:
+        if self.view != "conversation" and not {"not_captured", "expired"}.isdisjoint(filter_values(self.status)):
             raise ValueError("Availability filters require the conversation view")
         if (
             self.started_from

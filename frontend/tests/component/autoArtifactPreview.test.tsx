@@ -3,6 +3,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { useAutoArtifactPreview } from "@/app/newchat/components/use-auto-artifact-preview";
+import { useGlobalConfigStore } from "@/stores/global";
 import type {
   ArtifactAttachmentLike,
   ConversationArtifact,
@@ -147,6 +148,26 @@ test("does not auto-open missing sources or read-only views", () => {
   rerender({ ...initial, isRunning: true });
   rerender({ ...initial, artifacts: [file("missing.docx", "missing", "")] });
   expect(result.current.selected).toBeNull();
+});
+
+test("does not auto-open a document while file previews are disabled", () => {
+  useGlobalConfigStore.setState({
+    config: { DISABLE_FILE_PREVIEW: "true" },
+  });
+  try {
+    const doc = file("report.docx");
+    const { result, rerender } = renderHook(useAutoArtifactPreview, {
+      initialProps: initial,
+    });
+    rerender({ ...initial, isRunning: true, artifacts: [doc] });
+    rerender({ ...initial, artifacts: [doc] });
+    expect(result.current.selected).toBeNull();
+    // The panel still lets the reader open an entry explicitly.
+    act(() => result.current.open(doc));
+    expect(result.current.selected).toEqual(doc);
+  } finally {
+    useGlobalConfigStore.setState({ config: {} });
+  }
 });
 
 test("reloading the same conversation resets generation observation", () => {

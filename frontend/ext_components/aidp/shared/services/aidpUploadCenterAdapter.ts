@@ -17,6 +17,7 @@ import type {
   UploadBatchResult,
   UploadCapabilities,
   UploadContext,
+  UploadFileInput,
   UploadTransport,
   UploadValidationFailure,
   UploadValidationResult,
@@ -47,37 +48,53 @@ const maxBytesFor = (file: File): number =>
     ? AIDP_SMALL_FILE_MAX_SIZE_BYTES
     : AIDP_OTHER_FILE_MAX_SIZE_BYTES;
 
-const validateFiles = (
-  files: UploadBatchFile[],
-  context: UploadContext
-): UploadValidationResult => {
-  void context;
-  const failures: UploadValidationFailure[] = [];
-  const totalBytes = files.reduce((sum, file) => sum + file.file.size, 0);
-
-  if (files.length > AIDP_UPLOAD_CAPABILITIES.maxFilesTotal) {
-    return {
-      failures: files.map((file) =>
-        failure(file.id, "uploadCenter.validation.tooManyFiles", {
-          max: AIDP_UPLOAD_CAPABILITIES.maxFilesTotal,
-        })
-      ),
-    };
+// Keep the first occurrence of each name and retain files that fit the
+// selection, including smaller files added after a rejected large file.
+export const selectAidpUploadFiles = <T extends UploadFileInput>(
+  files: T[]
+) => {
+  const { maxFilesTotal, maxBytesTotal } = AIDP_UPLOAD_CAPABILITIES;
+  const accepted: T[] = [];
+  const duplicates: T[] = [];
+  const overCount: T[] = [];
+  const overSize: T[] = [];
+  const names = new Set<string>();
+  let bytes = 0;
+  for (const item of files) {
+    const { name, size } = item.file;
+    if (names.has(name)) duplicates.push(item);
+    else if (accepted.length >= maxFilesTotal) overCount.push(item);
+    else if (bytes + size > maxBytesTotal) overSize.push(item);
+    else {
+      names.add(name);
+      bytes += size;
+      accepted.push(item);
+    }
   }
-  if (totalBytes > AIDP_UPLOAD_CAPABILITIES.maxBytesTotal) {
-    return {
-      failures: files.map((file) =>
-        failure(file.id, "uploadCenter.validation.tooManyBytes", {
-          max: Math.round(
-            AIDP_UPLOAD_CAPABILITIES.maxBytesTotal / (1024 * 1024 * 1024)
-          ),
-        })
-      ),
-    };
-  }
+  return { accepted, duplicates, overCount, overSize };
+};
 
-  const seenNames = new Set<string>();
-  for (const file of files) {
+const validateFiles = (files: UploadBatchFile[]): UploadValidationResult => {
+  const { accepted, duplicates, overCount, overSize } =
+    selectAidpUploadFiles(files);
+  const failures = [
+    ...duplicates.map(({ id, file }) =>
+      failure(id, "uploadCenter.validation.duplicateFile", {
+        fileName: file.name,
+      })
+    ),
+    ...overCount.map(({ id }) =>
+      failure(id, "uploadCenter.validation.tooManyFiles", {
+        max: AIDP_UPLOAD_CAPABILITIES.maxFilesTotal,
+      })
+    ),
+    ...overSize.map(({ id }) =>
+      failure(id, "uploadCenter.validation.tooManyBytes", {
+        max: AIDP_UPLOAD_CAPABILITIES.maxBytesTotal / 1024 ** 3,
+      })
+    ),
+  ];
+  for (const file of accepted) {
     const extension = extensionOf(file.file.name);
     if (!(AIDP_ALLOWED_EXTENSIONS as readonly string[]).includes(extension)) {
       failures.push(
@@ -95,17 +112,7 @@ const validateFiles = (
           maxSize: maxBytes / (1024 * 1024),
         })
       );
-      continue;
     }
-    if (seenNames.has(file.file.name)) {
-      failures.push(
-        failure(file.id, "uploadCenter.validation.duplicateFile", {
-          fileName: file.file.name,
-        })
-      );
-      continue;
-    }
-    seenNames.add(file.file.name);
   }
   return { failures };
 };
@@ -120,14 +127,6 @@ const reasonForFailure = (
     : item.reason_en || item.reason_zh || "uploadCenter.error.unknown";
 };
 
-const relativeDirectory = (relativePath: string): string => {
-  const normalized = relativePath
-    .replaceAll("\\", "/")
-    .replace(/^\/+|\/+$/g, "");
-  const separator = normalized.lastIndexOf("/");
-  return separator >= 0 ? normalized.slice(0, separator) : "";
-};
-
 const uploadBatch = async (
   files: UploadBatchFile[],
   context: UploadContext,
@@ -136,36 +135,23 @@ const uploadBatch = async (
   onProgress: (loaded: number, total: number) => void
 ): Promise<UploadBatchResult> => {
   const byName = new Map(files.map((file) => [file.file.name, file.id]));
-  const byNameAndRelativeDir = new Map(
-    files.map((file) => [
-      `${relativeDirectory(file.relativePath)}\u0000${file.file.name}`,
-      file.id,
-    ])
-  );
-  const resolveFileId = (
-    fileName: string | undefined,
-    relativeDir: string | undefined
-  ): string | undefined => {
-    if (fileName) {
-      const matched = byNameAndRelativeDir.get(
-        `${relativeDir ?? ""}\u0000${fileName}`
-      );
-      if (matched) return matched;
-    }
-    return fileName ? byName.get(fileName) : undefined;
-  };
   const nonRetryableReason = (reason: string): boolean =>
     /已存在|already exists|启动入库失败|Failed to initiate file ingestion/i.test(
       reason
     );
-  const createDirectory = batch.mode === "create" && Boolean(batch.directory);
-  const targetFolder = createDirectory
-    ? (context.targetFolder ?? "/")
-    : joinFolderPath(context.targetFolder ?? "/", batch.directory);
-  const relativePaths =
-    createDirectory || batch.directory === ""
-      ? files.map((file) => file.relativePath)
-      : undefined;
+  // An explicit "/" targets the POC root. Flat uploads omit both directory fields.
+  let folder;
+  if (context.targetFolder) {
+    const suffix = batch.directory
+      .slice(batch.relativeRoot.length)
+      .replace(/^\//, "");
+    folder = {
+      targetFolder: joinFolderPath(context.targetFolder, batch.relativeRoot),
+      relativePaths: files.map(({ file }) =>
+        suffix ? suffix + "/" + file.name : file.name
+      ),
+    };
+  }
   let response;
   try {
     response = await aidpKnowledgeService.uploadDocsWithProgress(
@@ -173,10 +159,7 @@ const uploadBatch = async (
       files.map((file) => file.file),
       onProgress,
       signal,
-      {
-        targetFolder,
-        relativePaths,
-      }
+      folder
     );
   } catch (error) {
     if (signal.aborted) throw error;
@@ -202,14 +185,14 @@ const uploadBatch = async (
   const handled = new Set<string>();
 
   for (const item of response.success_list ?? []) {
-    const fileId = resolveFileId(item.file_name, item.relative_path);
+    const fileId = item.file_name && byName.get(item.file_name);
     if (fileId) {
       successFileIds.push(fileId);
       handled.add(fileId);
     }
   }
   for (const item of response.failed_list ?? []) {
-    const fileId = resolveFileId(item.file_name, item.relative_path);
+    const fileId = item.file_name && byName.get(item.file_name);
     if (!fileId) continue;
     const reason = reasonForFailure(item, context.language);
     failed.push({
@@ -236,4 +219,13 @@ export const aidpUploadTransport: UploadTransport = {
   capabilities: AIDP_UPLOAD_CAPABILITIES,
   validateFiles,
   uploadBatch,
+};
+
+export const aidpFlatUploadTransport: UploadTransport = {
+  ...aidpUploadTransport,
+  capabilities: {
+    ...AIDP_UPLOAD_CAPABILITIES,
+    supportsTargetFolder: false,
+    supportsRelativePaths: false,
+  },
 };

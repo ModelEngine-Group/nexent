@@ -1,16 +1,22 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { createContext } from "react";
 import type { QueryClient } from "@tanstack/react-query";
-import { conversationService } from "@/services/conversationService";
+import { createContext } from "react";
+import {
+  CONVERSATION_HISTORY_TURN_LIMIT,
+  conversationService,
+} from "@/services/conversationService";
 import type {
   ApiConversationDetail,
   ConversationDetailLoader,
+  ConversationDetailReader,
 } from "@/types/conversation";
 
 export const ConversationDetailContext = createContext<
   ConversationDetailLoader | undefined
 >(undefined);
+export const ConversationHistoryPagingContext =
+  createContext<ConversationDetailReader | null>(null);
 
 let nextScope = 0;
 
@@ -46,7 +52,10 @@ export function createConversationDetailLoader(
     const result = queryClient
       .fetchQuery({
         queryKey,
-        queryFn: () => conversationService.getById(id),
+        queryFn: () =>
+          conversationService.getById(id, {
+            turnLimit: CONVERSATION_HISTORY_TURN_LIMIT,
+          }),
         staleTime: Infinity,
         gcTime: 5 * 60_000,
         retry: false,

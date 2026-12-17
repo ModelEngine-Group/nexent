@@ -16,6 +16,10 @@ _CONFIG_DIRECTORY = Path(__file__).resolve().parents[2] / 'configs'
 # One deployment owns the execution Core; persisted Agent fields are legacy metadata.
 NEXENT_AGENT_CORE = parse_agent_core(os.getenv('NEXENT_AGENT_CORE', 'smolagents'))
 
+# Shared repository listings can be visible across tenants when enabled.
+# Install operations still create a copy owned by the caller tenant.
+ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY = os.getenv('ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY', 'false').lower() in ('true', '1', 'yes', 'on')
+
 # Operations service configuration
 OPS_PORT = parse_port(os.getenv('OPS_PORT'), 'OPS_PORT', 5016)
 OPS_MONITORING_ENABLED = (os.getenv('OPS_MONITORING_ENABLED') or 'true').lower() == 'true'
@@ -51,9 +55,12 @@ MAX_KNOWLEDGE_FILE_SIZE_BYTES = MAX_KNOWLEDGE_FILE_SIZE_MB * 1024 * 1024
 UPLOAD_FOLDER = os.getenv('UPLOAD_FOLDER', 'uploads')
 PROJECT_CONFIG_DIR = Path(os.getenv('PROJECT_CONFIG_DIR') or Path(UPLOAD_FOLDER) / 'project-config')
 FILE_UPLOAD_SIZE_LIMIT = os.getenv('FILE_UPLOAD_SIZE_LIMIT', '10')
+# Only an explicit "true" (case-insensitive) turns file previews into downloads.
+DISABLE_FILE_PREVIEW = os.getenv('DISABLE_FILE_PREVIEW', 'false').strip().lower() == 'true'
 AGENT_WORKSPACE_ROOT = os.getenv('AGENT_WORKSPACE_ROOT', '/mnt/nexent/workdir')
 NEXENT_SANDBOX_PROVIDER = os.getenv('NEXENT_SANDBOX_PROVIDER', 'docker').strip().lower()
 NEXENT_SANDBOX_ENABLED = os.getenv('NEXENT_SANDBOX_ENABLED', 'true').strip().lower() == 'true'
+NEXENT_SANDBOX_REQUIRE_REMOTE_ISOLATION = os.getenv('NEXENT_SANDBOX_REQUIRE_REMOTE_ISOLATION', 'false').strip().lower() != 'false'
 NEXENT_SANDBOX_WORKSPACE_MODE = os.getenv('NEXENT_SANDBOX_WORKSPACE_MODE', 'legacy')
 NEXENT_SANDBOX_CONTAINER_WORKSPACE_ROOT = os.getenv('NEXENT_SANDBOX_CONTAINER_WORKSPACE_ROOT', '')
 NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE = os.getenv('NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE', '')
@@ -190,6 +197,7 @@ IMAGE_FILTER = os.getenv('IMAGE_FILTER', 'false').lower() == 'true'
 MAX_TENANT_COUNT = parse_positive_int(os.getenv('MAX_TENANT_COUNT'), 'MAX_TENANT_COUNT', 100)
 MAX_USERS_PER_TENANT = parse_positive_int(os.getenv('MAX_USERS_PER_TENANT'), 'MAX_USERS_PER_TENANT', 10000)
 MAX_GROUPS_PER_TENANT = parse_positive_int(os.getenv('MAX_GROUPS_PER_TENANT'), 'MAX_GROUPS_PER_TENANT', 1000)
+MAX_GROUP_MEMBERS = parse_positive_int(os.getenv('MAX_GROUP_MEMBERS'), 'MAX_GROUP_MEMBERS', 1000)
 MAX_SUPER_ADMIN_COUNT = parse_positive_int(os.getenv('MAX_SUPER_ADMIN_COUNT'), 'MAX_SUPER_ADMIN_COUNT', 1)
 MAX_ADMINS_PER_TENANT = parse_positive_int(os.getenv('MAX_ADMINS_PER_TENANT'), 'MAX_ADMINS_PER_TENANT', 1000)
 MAX_KNOWLEDGE_BASES_PER_TENANT = parse_positive_int(os.getenv('MAX_KNOWLEDGE_BASES_PER_TENANT'), 'MAX_KNOWLEDGE_BASES_PER_TENANT', 10000)
@@ -421,6 +429,7 @@ _LOCAL_FILE_TELEMETRY = MONITORING_PROVIDER == 'local_file'
 _LOCAL_FILE_MONITORING_RAW = os.getenv('LOCAL_FILE_MONITORING_ENABLED') or (ENABLE_TELEMETRY_RAW if _LOCAL_FILE_TELEMETRY else None)
 LOCAL_FILE_MONITORING_ENABLED = (_LOCAL_FILE_MONITORING_RAW or 'true').strip().lower() == 'true'
 ENABLE_TELEMETRY = LOCAL_FILE_MONITORING_ENABLED if _LOCAL_FILE_TELEMETRY else (ENABLE_TELEMETRY_RAW or 'false').lower() == 'true'
+OTEL_EXPORT_TRAJECTORY_CONTENT = os.getenv('OTEL_EXPORT_TRAJECTORY_CONTENT', 'false').strip().lower() == 'true'
 OTEL_SERVICE_NAME_RAW = os.getenv('OTEL_SERVICE_NAME')
 OTEL_SERVICE_NAME = OTEL_SERVICE_NAME_RAW or 'nexent-backend'
 OTEL_EXPORTER_OTLP_ENDPOINT_RAW = os.getenv('OTEL_EXPORTER_OTLP_ENDPOINT')

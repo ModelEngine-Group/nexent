@@ -126,55 +126,6 @@ export const statusCode = (
 };
 
 /**
- * Status presentation for the upload-task history tab.
- *
- * Kept separate from the folder-tree contract below: the history view still
- * uses its older 1–6 vocabulary, where 4 means queued.
- */
-export interface AidpDocumentStatusMeta {
-  code: number;
-  labelKey: string | null;
-  dotClass: string;
-}
-
-const DOCUMENT_STATUS_META: Record<
-  number,
-  { labelKey: string; dotClass: string }
-> = {
-  0: {
-    labelKey: "aidpKnowledge.fileStatusNothingToDo",
-    dotClass: "bg-gray-400",
-  },
-  1: { labelKey: "aidpKnowledge.fileStatusIngested", dotClass: "bg-green-500" },
-  2: {
-    labelKey: "aidpKnowledge.fileStatusExtracting",
-    dotClass: "bg-blue-500",
-  },
-  3: { labelKey: "aidpKnowledge.fileStatusFailed", dotClass: "bg-red-500" },
-  4: { labelKey: "aidpKnowledge.fileStatusUploading", dotClass: "bg-gray-400" },
-  5: {
-    labelKey: "aidpKnowledge.fileStatusGraphFailed",
-    dotClass: "bg-orange-500",
-  },
-  6: { labelKey: "aidpKnowledge.fileStatusRemoving", dotClass: "bg-gray-400" },
-  7: {
-    labelKey: "aidpKnowledge.fileStatusRemoveFailed",
-    dotClass: "bg-red-500",
-  },
-};
-
-export const documentStatusMeta = (
-  status: AidpDocumentItem["status"]
-): AidpDocumentStatusMeta | null => {
-  const code = statusCode(status);
-  if (code === null) return null;
-  const meta = DOCUMENT_STATUS_META[code];
-  return meta
-    ? { code, ...meta }
-    : { code, labelKey: null, dotClass: "bg-gray-400" };
-};
-
-/**
  * Folder/Files status contract (new AIDP API).
  *
  * Folder/Files reports AIDP's HistoryStatus as 0–7: nothing to do (0),
@@ -182,6 +133,7 @@ export const documentStatusMeta = (
  * removing (6) and remove failed (7). The upload-task list uses the same set.
  */
 export interface AidpFolderTreeStatusPermissions {
+  canEditMetadata: boolean;
   canRename: boolean;
   canMove: boolean;
   canDelete: boolean;
@@ -190,11 +142,15 @@ export interface AidpFolderTreeStatusPermissions {
   canRetry: boolean;
 }
 
-export interface AidpFolderTreeStatusMeta extends AidpDocumentStatusMeta {
+export interface AidpFolderTreeStatusMeta {
+  code: number;
+  labelKey: string;
+  dotClass: string;
   permissions: AidpFolderTreeStatusPermissions;
 }
 
 const NONE_PERMISSIONS: AidpFolderTreeStatusPermissions = {
+  canEditMetadata: false,
   canRename: false,
   canMove: false,
   canDelete: false,
@@ -215,6 +171,7 @@ const FOLDER_TREE_STATUS_META: Record<
     labelKey: "aidpKnowledge.fileStatusNothingToDo",
     dotClass: "bg-gray-400",
     permissions: {
+      canEditMetadata: true,
       canRename: true,
       canMove: true,
       canDelete: true,
@@ -227,6 +184,7 @@ const FOLDER_TREE_STATUS_META: Record<
     labelKey: "aidpKnowledge.fileStatusIngested",
     dotClass: "bg-green-500",
     permissions: {
+      canEditMetadata: true,
       canRename: true,
       canMove: true,
       canDelete: true,
@@ -239,6 +197,7 @@ const FOLDER_TREE_STATUS_META: Record<
     labelKey: "aidpKnowledge.fileStatusExtracting",
     dotClass: "bg-blue-500",
     permissions: {
+      canEditMetadata: true,
       canRename: true,
       canMove: true,
       canDelete: false,
@@ -251,6 +210,7 @@ const FOLDER_TREE_STATUS_META: Record<
     labelKey: "aidpKnowledge.fileStatusFailed",
     dotClass: "bg-red-500",
     permissions: {
+      canEditMetadata: true,
       canRename: true,
       canMove: true,
       canDelete: true,
@@ -263,6 +223,7 @@ const FOLDER_TREE_STATUS_META: Record<
     labelKey: "aidpKnowledge.fileStatusUploading",
     dotClass: "bg-gray-400",
     permissions: {
+      canEditMetadata: true,
       canRename: true,
       canMove: true,
       canDelete: false,
@@ -275,6 +236,7 @@ const FOLDER_TREE_STATUS_META: Record<
     labelKey: "aidpKnowledge.fileStatusGraphFailed",
     dotClass: "bg-orange-500",
     permissions: {
+      canEditMetadata: true,
       canRename: true,
       canMove: true,
       canDelete: true,
@@ -431,8 +393,9 @@ export const TASK_COLUMN_MIN_WIDTHS: Record<string, number> = {
   file_type: 60,
   file_size: 70,
   updated_at: 100,
-  status: 90,
-  actions: 175,
+  uploaded_at: 110,
+  status: 210,
+  actions: 92,
 };
 
 // Attach the resizable header cell to every column; the declared column width

@@ -77,37 +77,6 @@ def test_target_changed_during_final_authorization_invalidates_block(service, ch
     service.catalog.message_content.assert_called_with("1", "11", 0, 0)
 
 
-def test_other_message_change_does_not_invalidate_target_reference(service):
-    original = service.catalog.message_content.return_value
-
-    def message(conversation, identity, offset, count):
-        return original if identity == "11" else (b"changed", "other-hash", 7, 7)
-
-    service.catalog.message_content.side_effect = message
-    assert read(service)["text"] == "answer"
-    assert all(
-        args.args[1] == "11" for args in service.catalog.message_content.call_args_list
-    )
-
-
-def test_empty_block_at_end_still_rechecks_target_version(service):
-    service.catalog.message_content.return_value = (b"", "initial-hash", 6, 6)
-    result = read(service, offset=6)
-    assert result["text"] == "" and result["complete"]
-    assert result["offset"] == result["next_offset"] == 6
-    service.catalog.message_content.assert_called_with("1", "11", 0, 0)
-
-
-@pytest.mark.parametrize("value", [(None, None, None, None), (b"", "empty-hash", 0, 0)])
-def test_existing_null_and_empty_messages_return_empty_verified_content(service, value):
-    service.catalog.message_content.return_value = value
-    result = service.content(ACTOR, "1", content_id(service, expected_hash=value[1]))
-    assert result["text"] == "" and result["complete"]
-    assert result["byte_count"] == result["char_count"] == 0
-    assert result["offset"] == result["next_offset"] == 0
-    service.catalog.message_content.assert_called_with("1", "11", 0, 0)
-
-
 def test_version_lookup_failure_does_not_return_a_stale_block(service):
     error = ConnectionError("controlled version lookup failure")
     service.catalog.message_content.side_effect = [

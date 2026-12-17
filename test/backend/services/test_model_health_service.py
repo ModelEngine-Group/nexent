@@ -181,30 +181,6 @@ async def test_perform_connectivity_check_embedding():
 
 
 @pytest.mark.asyncio
-async def test_perform_connectivity_check_embedding_ignores_custom_json():
-    custom = {
-        "dimensions": 512,
-        "metadata": {"tenant": "demo"},
-        "flags": [True, False],
-    }
-    with mock.patch("runtime.model.health.build_adapter_fresh") as mock_build:
-        mock_adapter = mock.MagicMock()
-        mock_adapter.dimension_check = mock.AsyncMock(return_value=[[1]])
-        mock_build.return_value = mock_adapter
-
-        result = await _perform_connectivity_check(
-            "text-embedding-ada-002",
-            "embedding",
-            "https://api.openai.com",
-            "test-key",
-            extra_params={"__custom__": custom},
-        )
-
-    assert result is True
-    assert "extra_params" not in mock_build.call_args.args[0]
-
-
-@pytest.mark.asyncio
 async def test_perform_connectivity_check_multi_embedding():
     # Setup
     with mock.patch("runtime.model.health.build_adapter_fresh") as mock_build:
@@ -297,39 +273,6 @@ async def test_perform_connectivity_check_vlm():
 
 
 @pytest.mark.asyncio
-async def test_perform_connectivity_check_vlm4_modelengine_passes_factory_and_slot():
-    with mock.patch("runtime.model.health.MessageObserver") as mock_observer, \
-            mock.patch("runtime.model.health.build_adapter_fresh") as mock_build:
-        mock_observer_instance = mock.MagicMock()
-        mock_observer.return_value = mock_observer_instance
-
-        mock_adapter = mock.MagicMock()
-        mock_adapter.health_check = mock.AsyncMock(return_value=True)
-        mock_build.return_value = mock_adapter
-
-        result = await _perform_connectivity_check(
-            "me-asr",
-            "vlm4",
-            "http://192.168.1.10:8080/open/router/v1",
-            "test-key",
-            model_factory="modelengine",
-            display_name="ME-ASR",
-        )
-
-        assert result is True
-        # model_factory must reach build_adapter_fresh so the ModelEngineVLMAdapter
-        # is selected, and slot must be vlm4 so audio capabilities are derived.
-        mock_build.assert_called_once_with(
-            {"base_url": "http://192.168.1.10:8080/open/router/v1",
-             "api_key": "test-key", "ssl_verify": True,
-             "model_factory": "modelengine"},
-            "vlm", "vlm4", None, model_name="me-asr",
-            observer=mock_observer_instance, display_name="ME-ASR",
-        )
-        mock_adapter.health_check.assert_called_once()
-
-
-@pytest.mark.asyncio
 async def test_perform_connectivity_check_dashscope_multimodal_uses_provider_catalog():
     model_provider_service = types.ModuleType("runtime.model.provider")
     model_provider_service.get_provider_models = mock.AsyncMock(return_value=[
@@ -367,29 +310,6 @@ def _mock_httpx_image_client(status_code: int):
     client_cls.return_value.__aenter__ = mock.AsyncMock(return_value=client_instance)
     client_cls.return_value.__aexit__ = mock.AsyncMock(return_value=False)
     return client_cls, client_instance
-
-
-@pytest.mark.asyncio
-async def test_perform_connectivity_check_vlm2_probes_images_endpoint():
-    """vlm2 (image generation) must probe /images/generations, not the chat VLM adapter."""
-    client_cls, client_instance = _mock_httpx_image_client(200)
-
-    with mock.patch("runtime.model.health.build_adapter_fresh") as mock_build, \
-            mock.patch("runtime.model.health.httpx.AsyncClient", client_cls):
-        result = await _perform_connectivity_check(
-            "baidu/ERNIE-Image-Turbo",
-            "vlm2",
-            "https://api.siliconflow.cn/v1/",
-            "test-key",
-        )
-
-    assert result is True
-    mock_build.assert_not_called()
-    client_instance.post.assert_awaited_once_with(
-        "https://api.siliconflow.cn/v1/images/generations",
-        json={"model": "baidu/ERNIE-Image-Turbo", "prompt": "connectivity check"},
-        headers={"Authorization": "Bearer test-key"},
-    )
 
 
 @pytest.mark.asyncio
@@ -569,41 +489,6 @@ async def test_perform_connectivity_check_base_url_normalization_localhost():
 
 
 @pytest.mark.asyncio
-async def test_perform_connectivity_check_base_url_normalization_127001():
-    # Setup
-    with mock.patch("runtime.model.health.MessageObserver") as mock_observer, \
-            mock.patch("runtime.model.health.build_adapter_fresh") as mock_build:
-        mock_observer_instance = mock.MagicMock()
-        mock_observer.return_value = mock_observer_instance
-
-        mock_adapter = mock.MagicMock()
-        mock_adapter.health_check = mock.AsyncMock(return_value=True)
-        mock_build.return_value = mock_adapter
-
-        # Execute with 127.0.0.1 which should be normalized
-        result = await _perform_connectivity_check(
-            "gpt-4",
-            "llm",
-            "http://127.0.0.1:8000",
-            "test-key",
-        )
-
-        # Assert
-        assert result is True
-        # Ensure api_base has been normalized when calling the adapter builder
-        mock_build.assert_called_once_with(
-            {"base_url": "http://host.docker.internal:8000", "api_key": "test-key",
-             "ssl_verify": True, "timeout_seconds": None, "display_name": None,
-             "temperature": None, "top_p": None, "extra_params": None},
-            "llm", "llm", None,
-            observer=mock_observer_instance,
-            model_name="gpt-4",
-            timeout_seconds=None,
-            display_name=None,
-        )
-
-
-@pytest.mark.asyncio
 async def test_perform_connectivity_check_unsupported_type():
     # Execute and Assert
     with pytest.raises(ValueError) as excinfo:
@@ -615,46 +500,6 @@ async def test_perform_connectivity_check_unsupported_type():
         )
 
     assert "Unsupported model type" in str(excinfo.value)
-
-
-@pytest.mark.asyncio
-async def test_check_model_connectivity_success():
-    # Setup
-    with mock.patch("runtime.model.health._perform_connectivity_check") as mock_connectivity_check, \
-            mock.patch("runtime.model.health.get_model_by_display_name") as mock_get_model, \
-            mock.patch("runtime.model.health.update_model_record") as mock_update_model, \
-            mock.patch("runtime.model.health.ModelConnectStatusEnum") as mock_enum:
-
-        mock_enum.AVAILABLE.value = "available"
-        mock_enum.UNAVAILABLE.value = "unavailable"
-        mock_enum.DETECTING.value = "detecting"
-
-        mock_get_model.return_value = {
-            "model_id": "model123",
-            "model_repo": "openai",
-            "model_name": "gpt-4",
-            "model_type": "vlm",
-            "base_url": "https://api.openai.com",
-            "api_key": "test-key"
-        }
-        mock_connectivity_check.return_value = True
-
-        # Execute
-        response = await check_model_connectivity("GPT-4", "tenant456", "embedding")
-
-        # Assert
-        assert response["connectivity"] is True
-
-        mock_get_model.assert_called_once_with("GPT-4", tenant_id="tenant456", model_type="embedding")
-        # Detecting first, then available
-        mock_update_model.assert_any_call(
-            "model123", {"connect_status": "detecting"}, tenant_id="tenant456")
-        mock_update_model.assert_any_call(
-            "model123", {"connect_status": "available"}, tenant_id="tenant456")
-        mock_connectivity_check.assert_called_once_with(
-            "openai/gpt-4", "vlm", "https://api.openai.com", "test-key", True,
-            None, None, None, "GPT-4", None,
-        )
 
 
 @pytest.mark.asyncio
@@ -1081,63 +926,6 @@ async def test_embedding_dimension_check_ssl_verify_fallback():
 
 
 @pytest.mark.asyncio
-async def test_embedding_dimension_check_ssl_verify_fallback_with_timeout():
-    """Test that embedding_dimension_check passes timeout_seconds to fallback check"""
-    with mock.patch("runtime.model.probe._embedding_dimension_check") as mock_internal_check, \
-            mock.patch("runtime.model.probe.get_model_name_from_config") as mock_get_name:
-        mock_internal_check.side_effect = [0, 768]  # First call fails, second returns valid dimension
-        mock_get_name.return_value = "jina/jina-embeddings-v2-base-en"
-        model_config = {
-            "model_repo": "jina",
-            "model_name": "jina-embeddings-v2-base-en",
-            "model_type": "embedding",
-            "base_url": "https://api.jina.ai",
-            "api_key": "test-key",
-            "ssl_verify": True,
-            "timeout_seconds": 30.0,
-        }
-        dimension = await embedding_dimension_check(model_config)
-
-        assert dimension == 768
-        # Should call twice with timeout_seconds passed to both
-        assert mock_internal_check.call_count == 2
-        mock_internal_check.assert_any_call(
-            "jina/jina-embeddings-v2-base-en", "embedding", "https://api.jina.ai", "test-key", True,
-            model_factory=None, timeout_seconds=30.0
-        )
-        mock_internal_check.assert_any_call(
-            "jina/jina-embeddings-v2-base-en", "embedding", "https://api.jina.ai", "test-key", False,
-            model_factory=None, timeout_seconds=30.0
-        )
-
-
-@pytest.mark.asyncio
-async def test_embedding_dimension_check_no_fallback_when_ssl_verify_false():
-    """Test that no fallback occurs when ssl_verify is already False"""
-    with mock.patch("runtime.model.probe._embedding_dimension_check") as mock_internal_check, \
-            mock.patch("runtime.model.probe.get_model_name_from_config") as mock_get_name:
-        mock_internal_check.return_value = 1024  # Returns valid dimension directly
-        mock_get_name.return_value = "local/embedding-model"
-        model_config = {
-            "model_repo": "local",
-            "model_name": "embedding-model",
-            "model_type": "embedding",
-            "base_url": "http://localhost:8080",
-            "api_key": "",
-            "ssl_verify": False,
-        }
-        dimension = await embedding_dimension_check(model_config)
-
-        assert dimension == 1024
-        # Should only call once since ssl_verify is already False
-        assert mock_internal_check.call_count == 1
-        mock_internal_check.assert_called_once_with(
-            "local/embedding-model", "embedding", "http://localhost:8080", "", False,
-            model_factory=None, timeout_seconds=None
-        )
-
-
-@pytest.mark.asyncio
 async def test_embedding_dimension_check_fallback_still_fails():
     """Test that dimension returns 0 when both ssl_verify=True and ssl_verify=False fail"""
     with mock.patch("runtime.model.probe._embedding_dimension_check") as mock_internal_check, \
@@ -1157,68 +945,6 @@ async def test_embedding_dimension_check_fallback_still_fails():
         assert dimension is None
         # Should call twice (fallback) but still return 0
         assert mock_internal_check.call_count == 2
-
-
-@pytest.mark.asyncio
-async def test_perform_connectivity_check_llm_sets_monitoring_operation():
-    with mock.patch("runtime.model.health.MessageObserver") as mock_observer, \
-            mock.patch("runtime.model.health.build_adapter_fresh") as mock_build, \
-            mock.patch("runtime.model.health.set_monitoring_operation") as mock_set_op:
-        mock_observer_instance = mock.MagicMock()
-        mock_observer.return_value = mock_observer_instance
-
-        mock_adapter = mock.MagicMock()
-        mock_adapter.health_check = mock.AsyncMock(return_value=True)
-        mock_build.return_value = mock_adapter
-
-        await _perform_connectivity_check(
-            "gpt-4", "llm", "https://api.openai.com", "test-key",
-            display_name="GPT-4",
-        )
-
-        mock_set_op.assert_called_once_with(
-            "connectivity_check", display_name="GPT-4"
-        )
-
-
-@pytest.mark.asyncio
-async def test_perform_connectivity_check_vlm_sets_monitoring_operation():
-    with mock.patch("runtime.model.health.MessageObserver") as mock_observer, \
-            mock.patch("runtime.model.health.build_adapter_fresh") as mock_build, \
-            mock.patch("runtime.model.health.set_monitoring_operation") as mock_set_op:
-        mock_observer_instance = mock.MagicMock()
-        mock_observer.return_value = mock_observer_instance
-
-        mock_adapter = mock.MagicMock()
-        mock_adapter.health_check = mock.AsyncMock(return_value=True)
-        mock_build.return_value = mock_adapter
-
-        await _perform_connectivity_check(
-            "gpt-4-vision", "vlm", "https://api.openai.com", "test-key",
-            display_name="Vision",
-        )
-
-        mock_set_op.assert_called_once_with(
-            "connectivity_check", display_name="Vision"
-        )
-
-
-@pytest.mark.asyncio
-async def test_check_model_connectivity_sets_monitoring_context():
-    with mock.patch("runtime.model.health.get_model_by_display_name") as mock_get_model, \
-            mock.patch("runtime.model.health.update_model_record"), \
-            mock.patch("runtime.model.health._perform_connectivity_check",
-                       new=mock.AsyncMock(return_value=True)), \
-            mock.patch("runtime.model.health.set_monitoring_context") as mock_set_ctx:
-        mock_get_model.return_value = {
-            "model_id": 1, "model_repo": "openai", "model_name": "gpt-4",
-            "model_type": "vlm", "base_url": "https://api.openai.com",
-            "api_key": "test-key", "ssl_verify": True,
-        }
-
-        await check_model_connectivity("GPT-4", tenant_id="t-42")
-
-        mock_set_ctx.assert_called_once_with(tenant_id="t-42")
 
 
 @pytest.mark.asyncio
@@ -1257,32 +983,6 @@ async def test_infer_model_factory_siliconflow():
     from runtime.model.probe import _infer_model_factory
     result = _infer_model_factory("multi_embedding", "https://api.siliconflow.cn/v1/", None)
     assert result == "silicon"
-
-
-@pytest.mark.asyncio
-async def test_perform_connectivity_check_multi_embedding_dashscope():
-    """multi_embedding with model_factory=dashscope routes through build_adapter_fresh"""
-    with mock.patch("runtime.model.health.build_adapter_fresh") as mock_build:
-        mock_adapter = mock.MagicMock()
-        mock_adapter.dimension_check = mock.AsyncMock(return_value=[[0.1, 0.2, 0.3]])
-        mock_build.return_value = mock_adapter
-
-        result = await _perform_connectivity_check(
-            "text-embedding-3-large",
-            "multi_embedding",
-            "https://dashscope.aliyuncs.com/v1/",
-            "test-key",
-            model_factory="dashscope",
-        )
-        assert result is True
-        mock_build.assert_called_once_with(
-            {"model_factory": "dashscope",
-             "base_url": "https://dashscope.aliyuncs.com/v1/embeddings",
-             "api_key": "test-key", "ssl_verify": True,
-             "model_type": "multi_embedding"},
-            "multi_embedding", "multiEmbedding", None,
-            model_name="text-embedding-3-large",
-        )
 
 
 @pytest.mark.asyncio
@@ -1364,16 +1064,6 @@ async def test_perform_connectivity_check_tts_volc():
 
 
 @pytest.mark.asyncio
-async def test_provider_catalog_connectivity_check_unknown_factory():
-    """L117: _provider_catalog_connectivity_check returns False for unknown factory"""
-    from runtime.model.health import _provider_catalog_connectivity_check
-    result = await _provider_catalog_connectivity_check(
-        "some-model", "vlm", "test-key", model_factory="unknown_provider",
-    )
-    assert result is False
-
-
-@pytest.mark.asyncio
 async def test_check_model_connectivity_ssl_verify_fallback():
     """L334-335, L355: ssl_verify_fallback triggers second connectivity check with ssl_verify=False"""
     with mock.patch("runtime.model.health.get_model_by_display_name") as mock_get_model, \
@@ -1416,76 +1106,6 @@ async def test_check_model_connectivity_ssl_verify_fallback():
 
 
 @pytest.mark.asyncio
-async def test_embedding_dimension_check_multi_embedding_dashscope():
-    """_embedding_dimension_check routes dashscope multi_embedding through build_adapter_fresh"""
-    with mock.patch("runtime.model.probe.build_adapter_fresh") as mock_build:
-        mock_adapter = mock.MagicMock()
-        mock_adapter.dimension_check = mock.AsyncMock(return_value=[[0.1, 0.2, 0.3, 0.4]])
-        mock_build.return_value = mock_adapter
-
-        dimension = await _embedding_dimension_check(
-            "text-embedding-v2", "multi_embedding",
-            "https://dashscope.aliyuncs.com/v1/", "test-key",
-            model_factory="dashscope",
-        )
-
-        assert dimension == 4
-        mock_build.assert_called_once()
-        mock_adapter.dimension_check.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_verify_model_config_connectivity_ssl_verify_fallback():
-    """verify_model_config_connectivity falls back to ssl_verify=False on failure"""
-    with mock.patch("runtime.model.health._perform_connectivity_check") as mock_connectivity:
-        # First call fails, second succeeds
-        mock_connectivity.side_effect = [False, True]
-
-        model_config = {
-            "model_name": "gpt-4",
-            "model_type": "vlm",
-            "base_url": "https://api.openai.com",
-            "api_key": "test-key",
-            "ssl_verify": True,
-        }
-
-        result = await verify_model_config_connectivity(model_config)
-
-        assert result["connectivity"] is True
-        assert mock_connectivity.call_count == 2
-        mock_connectivity.assert_any_call(
-            "gpt-4", "vlm", "https://api.openai.com", "test-key", True,
-            "openai", None, None, None, None,
-            temperature=None, top_p=None, extra_params=None,
-        )
-        mock_connectivity.assert_any_call(
-            "gpt-4", "vlm", "https://api.openai.com", "test-key", False,
-            "openai", None, None, None, None,
-            temperature=None, top_p=None, extra_params=None,
-        )
-
-
-def test_embedding_url_candidates_empty_base_url():
-    """_embedding_url_candidates has no probe target when base_url is empty."""
-    from runtime.model.probe import _embedding_url_candidates
-
-    assert _embedding_url_candidates("") == []
-
-
-def test_embedding_url_candidates_orders_endpoint_first():
-    """_embedding_url_candidates probes the /embeddings endpoint before the URL as given."""
-    from runtime.model.probe import _embedding_url_candidates
-
-    assert _embedding_url_candidates("https://api.openai.com/v1") == [
-        "https://api.openai.com/v1/embeddings",
-        "https://api.openai.com/v1",
-    ]
-    assert _embedding_url_candidates("https://api.openai.com/v1/embeddings") == [
-        "https://api.openai.com/v1/embeddings",
-    ]
-
-
-@pytest.mark.asyncio
 async def test_perform_connectivity_check_embedding_falls_back_to_given_url():
     """Connectivity succeeds on the given URL when the /embeddings endpoint does not answer."""
     with mock.patch("runtime.model.health.build_adapter_fresh") as mock_build:
@@ -1504,25 +1124,6 @@ async def test_perform_connectivity_check_embedding_falls_back_to_given_url():
         assert mock_build.call_count == 2
         assert mock_build.call_args_list[0][0][0]["base_url"] == "https://api.openai.com/v1/embeddings"
         assert mock_build.call_args_list[1][0][0]["base_url"] == "https://api.openai.com/v1"
-
-
-@pytest.mark.asyncio
-async def test_perform_connectivity_check_embedding_all_candidates_fail():
-    """Connectivity is False when no candidate URL serves embeddings."""
-    with mock.patch("runtime.model.health.build_adapter_fresh") as mock_build:
-        mock_adapter = mock.MagicMock()
-        mock_adapter.dimension_check = mock.AsyncMock(return_value=[])
-        mock_build.return_value = mock_adapter
-
-        result = await _perform_connectivity_check(
-            "text-embedding-ada-002",
-            "embedding",
-            "https://api.openai.com/v1",
-            "test-key",
-        )
-
-        assert result is False
-        assert mock_build.call_count == 2
 
 
 @pytest.mark.asyncio

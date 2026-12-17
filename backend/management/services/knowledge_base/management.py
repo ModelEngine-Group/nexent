@@ -113,7 +113,7 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
 
     @staticmethod
     async def full_delete_knowledge_base(
-        index_name: str, vdb_core: VectorDatabaseCore, user_id: str
+        index_name: str, vdb_core: VectorDatabaseCore, user_id: str, *, keep_agent_references: bool = False
     ):
         """
         Completely delete a knowledge base, including its index, associated files in MinIO,
@@ -245,7 +245,8 @@ class KnowledgeBaseManagementService(KnowledgeBaseFileService):
 
             try:
                 with get_db_session() as session:
-                    remove_tool_knowledge_references(session, index_names=[index_name])
+                    if not keep_agent_references:
+                        remove_tool_knowledge_references(session, index_names=[index_name])
                     remove_conversation_knowledge_bindings(session, index_names=[index_name])
             except Exception as exc:  # noqa: BLE001 - Binding cleanup must not fail knowledge-base deletion.
                 logger.warning("Failed to clean up bindings for deleted knowledge base '%s': %s", index_name, exc)

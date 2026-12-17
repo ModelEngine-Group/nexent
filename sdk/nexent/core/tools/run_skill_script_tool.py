@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+from concurrent.futures import CancelledError
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -22,7 +23,8 @@ class RunSkillScriptTool(Tool):
     """Tool for executing skill scripts."""
     name = "run_skill_script"
     description = (
-        "Execute a script for an enabled skill inside the configured Docker sandbox. "
+        "Execute a script for an enabled skill in the configured sandbox. "
+        "Use runtime metadata to identify the backend. "
         "Use source='skill' for scripts bundled with the skill and source='workspace' "
         "only for Python or Node.js scripts generated in the current run workspace. "
         "For source='workspace', script_path is workspace-root-relative: a script written "
@@ -97,6 +99,7 @@ class RunSkillScriptTool(Tool):
         self.workspace_path = workspace_path
         self.on_complete = on_complete
         self.execution_backend = execution_backend
+        self.requires_isolation = False
         self.isolated_skills_root = isolated_skills_root
         self.artifact_path_resolver = artifact_path_resolver
         self.artifact_uploader = artifact_uploader
@@ -290,6 +293,8 @@ class RunSkillScriptTool(Tool):
                 raise PermissionError(
                     f"Skill '{skill_name}' is not enabled for agent {self.agent_id}"
                 )
+            if self.requires_isolation and self.execution_backend is None:
+                raise PermissionError("Skill scripts require an authorized sandbox execution backend")
             manager = self._get_skill_manager()
             if self.execution_backend is not None:
                 backend_kwargs = dict(
@@ -318,7 +323,7 @@ class RunSkillScriptTool(Tool):
             else:
                 if normalized_source == "workspace":
                     raise RuntimeError(
-                        "Workspace scripts require an available Docker sandbox execution backend"
+                        "Workspace scripts require an available sandbox execution backend"
                     )
                 run_kwargs = {"tenant_id": self.tenant_id}
                 if self.workspace_path:
@@ -336,11 +341,19 @@ class RunSkillScriptTool(Tool):
                     observe_skill_usage(skill_id, skill_name, "script_started")
                 except Exception as error:
                     logger.warning("Skill monitoring failed after script start error=%s", type(error).__name__)
+            synced = True
             if self.on_complete is not None:
-                self.on_complete(result)
+                try:
+                    self.on_complete(result)
+                except CancelledError:
+                    raise
+                except Exception as error:
+                    # A later workspace pull may recover the files. Do not publish stale host copies.
+                    synced = False
+                    logger.warning("Skill completed but output synchronization failed: %s", type(error).__name__)
             artifacts = (
                 self._extract_file_artifacts(manager, skill_name, script_path, result)
-                if normalized_source == "skill"
+                if synced and normalized_source == "skill"
                 else []
             )
             if self.artifact_uploader is not None:

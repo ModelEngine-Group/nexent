@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 /**
@@ -43,7 +45,7 @@ export function SuQuotaModal({
   onSuccess,
   onUsageChange,
 }: SuQuotaModalProps) {
-  const { t } = useTranslation("common");
+  const { t, i18n } = useTranslation("common");
   const { message } = App.useApp();
   const [loading, setLoading] = useState(false);
   const [config, setConfig] = useState<any>(null);
@@ -94,7 +96,7 @@ export function SuQuotaModal({
       } catch (err: any) {
         if (!cancelled) {
           console.error("Failed to load quota config:", err);
-          message.error(err?.message || "Failed to load quota config");
+          message.error(err?.message || i18n.t("quota.loadSettingsFailed"));
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -104,7 +106,7 @@ export function SuQuotaModal({
     return () => {
       cancelled = true;
     };
-  }, [open, tenantId, onUsageChange]);
+  }, [open, tenantId, onUsageChange, i18n]);
 
   const handleSave = async () => {
     try {

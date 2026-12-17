@@ -20,7 +20,7 @@ import {
 } from "antd";
 import { motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   User,
   LogOut,
@@ -28,7 +28,6 @@ import {
   Shield,
   Mail,
   Edit,
-  Key,
   ChevronRight,
   KeySquare,
   KeyRound,
@@ -44,7 +43,8 @@ import { OAuthAccountsSection } from "@/components/settings/OAuthAccountsSection
 import log from "@/lib/logger";
 import { authService } from "@/services/authService";
 import { oauthService } from "@/services/oauthService";
-import { getPasswordChecks, getStrengthLevel } from "@/lib/utils";
+import { getStrengthLevel } from "@/lib/utils";
+import { isValidUsername } from "@/lib/userIdentity";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import {
@@ -53,7 +53,6 @@ import {
   createUserToken,
 } from "@/services/tokenService";
 import { ErrorCode } from "@/const/errorCode";
-import { UserIdentity } from "@/components/auth/UserIdentity";
 
 /**
  * UserProfileComp - User profile and account settings component
@@ -69,7 +68,12 @@ export default function UserProfileComp() {
   const { t } = useTranslation("common");
   const { message: antdMessage } = App.useApp();
   const { logout, revoke, isLoading } = useAuthenticationContext();
-  const { user, groupIds } = useAuthorizationContext();
+  const {
+    user,
+    groupIds,
+    refetch: refetchAuthorization,
+  } = useAuthorizationContext();
+  const queryClient = useQueryClient();
   const { confirm } = useConfirmModal();
   const { data: oauthConfig } = useQuery({
     queryKey: ["oauth", "config"],
@@ -106,11 +110,12 @@ export default function UserProfileComp() {
 
   // Modal states
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
 
-  // Password strength state for change password modal
-  const [newPasswordValue, setNewPasswordValue] = useState("");
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [passwordError, setPasswordError] = useState("");
 
   // AK/SK state
   // akInfo is what the user sees (always masked) and akCopyValue is the secret
@@ -123,12 +128,18 @@ export default function UserProfileComp() {
   const [isGeneratingAkSk, setIsGeneratingAkSk] = useState(false);
 
   // Form instances
-  const [editForm] = Form.useForm();
+  const [editForm] = Form.useForm<{ username: string }>();
   const [passwordForm] = Form.useForm();
+  const newPasswordValue = Form.useWatch<string>("newPassword", passwordForm);
+  const passwordStrength = newPasswordValue
+    ? getStrengthLevel(newPasswordValue, t)
+    : null;
 
   // Check if user is admin or super admin (cannot delete account)
   const isAdminOrSuperAdmin = hasRole(user, "ADMIN") || hasRole(user, "SU");
   const isCasUser = user?.authProvider === "cas";
+  const email = user?.email?.trim();
+  const username = user?.username?.trim() || (isCasUser ? email : undefined);
   const getRoleDisplayName = (role: string) => {
     switch (role) {
       case USER_ROLES.OPS:
@@ -242,14 +253,38 @@ export default function UserProfileComp() {
     }
   };
 
-  // Open edit modal
-  // const openEditModal = () => {
-  //   editForm.setFieldsValue({
-  //     email: user?.email || "",
-  //     displayName: user?.email?.split("@")[0] || "",
-  //   });
-  //   setIsEditModalOpen(true);
-  // };
+  const openEditModal = () => {
+    editForm.setFields([
+      { name: "username", value: user?.username ?? "", errors: [] },
+    ]);
+    setIsEditModalOpen(true);
+  };
+
+  const saveUsername = async ({
+    username: nextUsername,
+  }: {
+    username: string;
+  }) => {
+    setEditSaving(true);
+    try {
+      await authService.updateUsername(nextUsername.trim());
+      await refetchAuthorization();
+      void queryClient.invalidateQueries({ queryKey: ["users"] });
+      antdMessage.success(t("profile.updateSuccess"));
+      setIsEditModalOpen(false);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "";
+      const key =
+        detail === "USERNAME_ALREADY_EXISTS"
+          ? "auth.usernameTaken"
+          : detail === "USERNAME_INVALID"
+            ? "auth.usernameInvalid"
+            : "profile.updateUsernameFailed";
+      editForm.setFields([{ name: "username", errors: [t(key)] }]);
+    } finally {
+      setEditSaving(false);
+    }
+  };
 
   return (
     <Flex vertical className="h-full w-full">
@@ -300,7 +335,8 @@ export default function UserProfileComp() {
                   type="text"
                   size="small"
                   icon={<Edit className="h-4 w-4" />}
-                  disabled
+                  disabled={!user}
+                  onClick={openEditModal}
                 >
                   {t("common.edit") || "Edit"}
                 </Button>
@@ -308,19 +344,24 @@ export default function UserProfileComp() {
 
               {/* Info Items */}
               <div className="divide-y divide-gray-50 dark:divide-gray-700/50">
-                <div className="px-6 py-3 flex items-center justify-between">
-                  <span className="text-gray-500 dark:text-gray-400 text-sm">
-                    {isCasUser
-                      ? t("profile.username") || "Username"
-                      : t("common.email") || "Email"}
+                <div className="flex items-start justify-between gap-4 px-6 py-3">
+                  <span className="shrink-0 text-gray-500 dark:text-gray-400 text-sm">
+                    {t("profile.username")}
                   </span>
-                  <span className="text-gray-900 dark:text-gray-100 text-sm font-medium">
-                    <UserIdentity
-                      casUsername={user?.username}
-                      fallback={user?.email?.trim() || "-"}
-                    />
+                  <span className="min-w-0 text-right text-gray-900 dark:text-gray-100 text-sm font-medium [overflow-wrap:anywhere]">
+                    {username || "-"}
                   </span>
                 </div>
+                {!isCasUser && (
+                  <div className="flex items-start justify-between gap-4 px-6 py-3">
+                    <span className="shrink-0 text-gray-500 dark:text-gray-400 text-sm">
+                      {t("common.email")}
+                    </span>
+                    <span className="min-w-0 text-right text-gray-900 dark:text-gray-100 text-sm font-medium [overflow-wrap:anywhere]">
+                      {email || "-"}
+                    </span>
+                  </div>
+                )}
                 <div className="px-6 py-3 flex items-center justify-between">
                   <span className="text-gray-500 dark:text-gray-400 text-sm">
                     {t("profile.role") || "Role"}
@@ -379,7 +420,12 @@ export default function UserProfileComp() {
               </div>
 
               <div className="divide-y divide-gray-50 dark:divide-gray-700/50">
-                <div className="w-full px-6 py-3 flex items-center justify-between opacity-50 cursor-not-allowed">
+                <button
+                  type="button"
+                  className="w-full px-6 py-3 flex items-center justify-between text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors disabled:opacity-50"
+                  disabled={!user}
+                  onClick={openEditModal}
+                >
                   <div className="flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-900/20 flex items-center justify-center">
                       <Edit className="h-4 w-4 text-blue-500" />
@@ -395,7 +441,7 @@ export default function UserProfileComp() {
                     </div>
                   </div>
                   <ChevronRight className="h-4 w-4 text-gray-400" />
-                </div>
+                </button>
 
                 <div
                   className="w-full px-6 py-3 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors cursor-pointer"
@@ -577,31 +623,42 @@ export default function UserProfileComp() {
         open={isEditModalOpen}
         onOk={() => editForm.submit()}
         onCancel={() => setIsEditModalOpen(false)}
+        confirmLoading={editSaving}
+        cancelButtonProps={{ disabled: editSaving }}
+        closable={!editSaving}
+        keyboard={!editSaving}
+        mask={{ closable: !editSaving }}
         okText={t("common.save") || "Save"}
         cancelText={t("common.cancel") || "Cancel"}
       >
         <Form
+          name="profileUsername"
           form={editForm}
           layout="vertical"
-          onFinish={(values) => {
-            antdMessage.success(
-              t("profile.updateSuccess") || "Profile updated successfully"
-            );
-            setIsEditModalOpen(false);
-          }}
+          onFinish={saveUsername}
+          disabled={editSaving}
         >
           <Form.Item
-            name="displayName"
-            label={t("profile.displayName") || "Display Name"}
+            name="username"
+            label={t("profile.username")}
+            rules={[
+              {
+                required: true,
+                whitespace: true,
+                message: t("auth.usernameRequired"),
+              },
+              {
+                validator: (_, value: string | undefined) =>
+                  !value || isValidUsername(value)
+                    ? Promise.resolve()
+                    : Promise.reject(new Error(t("auth.usernameInvalid"))),
+              },
+            ]}
           >
             <Input
-              placeholder={
-                t("profile.enterDisplayName") || "Enter your display name"
-              }
+              autoComplete="username"
+              placeholder={t("auth.usernamePlaceholder")}
             />
-          </Form.Item>
-          <Form.Item name="email" label={t("common.email") || "Email"}>
-            <Input disabled placeholder={user?.email} />
           </Form.Item>
         </Form>
       </Modal>
@@ -609,52 +666,75 @@ export default function UserProfileComp() {
       {/* Change Password Modal */}
       <Modal
         title={
-          <Space>
-            <Key className="h-5 w-5 text-green-500" />
-            <span>{t("profile.changePassword") || "Change Password"}</span>
-          </Space>
+          <span className="flex items-center gap-2.5 text-lg font-semibold">
+            <KeyRound
+              size={18}
+              className="text-[var(--color-text-secondary)]"
+              aria-hidden
+            />
+            {t("profile.changePassword")}
+          </span>
         }
         open={isPasswordModalOpen}
         onOk={() => passwordForm.submit()}
         onCancel={() => {
           setIsPasswordModalOpen(false);
           passwordForm.resetFields();
-          setNewPasswordValue("");
+          setPasswordError("");
         }}
-        okText={t("common.save") || "Save"}
-        cancelText={t("common.cancel") || "Cancel"}
-        width={500}
-        confirmLoading={false}
+        okText={t("common.save")}
+        cancelText={t("common.cancel")}
+        centered
+        width={460}
+        confirmLoading={passwordSaving}
+        closable={!passwordSaving}
+        keyboard={!passwordSaving}
+        mask={{ closable: !passwordSaving }}
+        cancelButtonProps={{ disabled: passwordSaving }}
+        classNames={{
+          header:
+            "!mb-5 !border-b !border-[var(--color-border-separator)] !pb-4",
+          footer: "!mt-5 !pt-4",
+        }}
       >
+        {passwordError && (
+          <Alert className="mb-4" type="error" showIcon title={passwordError} />
+        )}
         <Form
           form={passwordForm}
           layout="vertical"
+          size="large"
+          disabled={passwordSaving}
+          className="[&_.ant-form-item-label]:!pb-1"
           onFinish={async (values) => {
-            const result = await authService.updatePassword(
-              values.currentPassword,
-              values.newPassword
-            );
-            if (result.errorCode) {
-              const errorMessages: Record<string, string> = {
-                [ErrorCode.INVALID_CREDENTIALS]: t(
-                  "profile.invalidOldPassword"
-                ),
-                [ErrorCode.PASSWORD_WEAK]: t("profile.passwordWeak"),
-                [ErrorCode.PASSWORD_SAME_AS_OLD]: t(
-                  "profile.passwordSameAsOld"
-                ),
-              };
-              const translatedError =
-                errorMessages[result.errorCode] || result.error;
-              antdMessage.error(translatedError);
-              return;
+            if (passwordSaving) return;
+            setPasswordSaving(true);
+            setPasswordError("");
+            try {
+              const result = await authService.updatePassword(
+                values.currentPassword,
+                values.newPassword
+              );
+              if (result.error || result.errorCode) {
+                const errorMessages: Record<string, string> = {
+                  [ErrorCode.INVALID_CREDENTIALS]: "profile.invalidOldPassword",
+                  [ErrorCode.PASSWORD_WEAK]: "profile.passwordWeak",
+                  [ErrorCode.PASSWORD_SAME_AS_OLD]: "profile.passwordSameAsOld",
+                };
+                setPasswordError(
+                  t(
+                    errorMessages[result.errorCode ?? ""] ??
+                      "profile.updatePasswordFailed"
+                  )
+                );
+                return;
+              }
+              antdMessage.success(t("profile.passwordUpdateSuccess"));
+              setIsPasswordModalOpen(false);
+              passwordForm.resetFields();
+            } finally {
+              setPasswordSaving(false);
             }
-            antdMessage.success(
-              t("profile.passwordUpdateSuccess") ||
-                "Password updated successfully"
-            );
-            setIsPasswordModalOpen(false);
-            passwordForm.resetFields();
           }}
         >
           <Form.Item
@@ -662,7 +742,7 @@ export default function UserProfileComp() {
             label={t("profile.currentPassword") || "Current Password"}
             rules={[{ required: true, message: t("auth.passwordRequired") }]}
           >
-            <Input.Password placeholder={t("auth.passwordLabel")} />
+            <Input.Password autoComplete="current-password" />
           </Form.Item>
           <Form.Item
             name="newPassword"
@@ -677,49 +757,36 @@ export default function UserProfileComp() {
               },
             ]}
           >
-            <Input.Password
-              placeholder={
-                t("profile.enterNewPassword") || "Enter new password"
-              }
-              onChange={(e) => setNewPasswordValue(e.target.value)}
-            />
+            <Input.Password autoComplete="new-password" />
           </Form.Item>
 
           {/* Password Strength Indicator */}
-          {newPasswordValue &&
-            (() => {
-              const checks = getPasswordChecks(newPasswordValue);
-              const levelInfo = getStrengthLevel(newPasswordValue, t);
-              return (
-                <div className="mb-4">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs text-gray-500">
-                      {t("auth.passwordStrength") || "Password strength"}
-                    </span>
-                    <span
-                      className="text-xs font-medium"
-                      style={{ color: levelInfo.color }}
-                    >
-                      {levelInfo.label}
-                    </span>
-                  </div>
-                  <div className="flex gap-1">
-                    {[0, 1, 2, 3].map((level) => (
-                      <div
-                        key={level}
-                        className="h-1 flex-1 rounded-full transition-colors"
-                        style={{
-                          backgroundColor:
-                            level <= levelInfo.level
-                              ? levelInfo.color
-                              : "#e5e7eb",
-                        }}
-                      />
-                    ))}
-                  </div>
-                </div>
-              );
-            })()}
+          {passwordStrength && (
+            <div className="mb-5 -mt-3">
+              <div className="mb-2 flex justify-between gap-2 text-xs">
+                <Typography.Text type="secondary">
+                  {t("auth.passwordStrength")}
+                </Typography.Text>
+                <Typography.Text strong aria-live="polite">
+                  {passwordStrength.label}
+                </Typography.Text>
+              </div>
+              <div className="flex gap-1.5" aria-hidden>
+                {[0, 1, 2, 3].map((level) => (
+                  <span
+                    key={level}
+                    className="h-1 flex-1 rounded-full motion-safe:transition-colors"
+                    style={{
+                      backgroundColor:
+                        level <= passwordStrength.level
+                          ? passwordStrength.color
+                          : "var(--color-border-separator)",
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
 
           <Form.Item
             name="confirmPassword"
@@ -739,7 +806,7 @@ export default function UserProfileComp() {
               }),
             ]}
           >
-            <Input.Password placeholder={t("auth.confirmPasswordLabel")} />
+            <Input.Password autoComplete="new-password" />
           </Form.Item>
         </Form>
       </Modal>

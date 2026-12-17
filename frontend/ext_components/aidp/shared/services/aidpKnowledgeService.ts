@@ -114,16 +114,20 @@ class AidpKnowledgeService {
   async listKbs(
     page: number = 1,
     pageSize: number = 10,
-    keyword?: string
+    keyword?: string,
+    unboundOnly = false,
+    signal?: AbortSignal
   ): Promise<AidpKnowledgeBaseListResponse> {
     const url = buildUrl(API_ENDPOINTS.aidpMgmt.knowledgeBases, {
       page,
       page_size: pageSize,
+      unbound_only: unboundOnly ? "true" : undefined,
       keyword: keyword?.trim() || undefined,
     });
 
     const response = await fetchWithErrorHandling(url, {
       method: "GET",
+      signal,
       headers: getAuthHeaders(),
     });
     const result = await response.json();
@@ -217,10 +221,18 @@ class AidpKnowledgeService {
         "X-User-Timezone",
         Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
       );
+      // XHR includes multipart framing. Keep progress in the same file bytes
+      // as the queue, including when the browser omits progress events.
+      const fileBytes = files.reduce((sum, file) => sum + file.size, 0);
       xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable) onProgress(event.loaded, event.total);
+        if (fileBytes > 0 && event.lengthComputable && event.total > 0) {
+          onProgress(
+            Math.floor((event.loaded / event.total) * fileBytes),
+            fileBytes
+          );
+        }
       };
-      xhr.upload.onload = () => onProgress(1, 1);
+      xhr.upload.onload = () => onProgress(fileBytes, fileBytes);
       xhr.onload = () => {
         cleanUp();
         if (xhr.status < 200 || xhr.status >= 300) {
@@ -836,7 +848,7 @@ class AidpKnowledgeService {
     id: string,
     payload: {
       od_id: number;
-      metadata_json?: Record<string, string | null>;
+      metadata_json?: Record<string, string | number | null>;
       tag?: string[];
       chunk_id_list?: number[];
       file_uuid_list?: string[];
@@ -885,7 +897,7 @@ class AidpKnowledgeService {
     domainId: string,
     payload: {
       kds_id: string;
-      metadata_json: Record<string, string>;
+      metadata_json: Record<string, string | number>;
       chunk_id_list: number[];
     },
     signal?: AbortSignal

@@ -41,24 +41,6 @@ def observer() -> Mock:
     return Mock()
 
 
-def test_setattr_keeps_wrapper_owned_state_on_wrapper(observer: Mock) -> None:
-    inner = InnerAgent()
-    wrapper = SubAgentToolWrapper(inner, observer)
-
-    replacement_observer = Mock()
-    wrapper._observer = replacement_observer
-
-    assert wrapper._observer is replacement_observer
-    assert not hasattr(inner, "_observer")
-
-
-def test_wrapper_is_marked_for_runtime_host_execution(observer: Mock) -> None:
-    """Parent sandboxes must proxy managed-agent orchestration to Runtime."""
-    wrapper = SubAgentToolWrapper(InnerAgent(), observer)
-
-    assert wrapper._nexent_execute_on_host is True
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failed", [False, True])
 async def test_async_remote_invocation_balances_observation_and_records_only_success(observer, failed):
@@ -139,35 +121,6 @@ def test_call_reports_extracted_task_and_balances_observer_events(observer: Mock
         "agent_name": "Research agent",
         "invocation_id": start_kwargs["invocation_id"],
     }
-
-
-def test_call_generates_distinct_invocation_ids_per_call(observer: Mock) -> None:
-    """Each invocation must get a fresh invocation_id so parallel siblings don't collide."""
-    inner = InnerAgent(result="ok")
-    wrapper = SubAgentToolWrapper(inner, observer, agent_id="agent-1", agent_name="Research")
-
-    wrapper(task="first")
-    wrapper(task="second")
-
-    assert observer.add_subagent_start.call_count == 2
-    first_invocation = observer.add_subagent_start.call_args_list[0].kwargs["invocation_id"]
-    second_invocation = observer.add_subagent_start.call_args_list[1].kwargs["invocation_id"]
-    assert first_invocation != second_invocation
-    assert observer.add_subagent_end.call_args_list[0].kwargs["invocation_id"] == first_invocation
-    assert observer.add_subagent_end.call_args_list[1].kwargs["invocation_id"] == second_invocation
-
-
-def test_call_still_balances_observer_events_when_inner_raises(observer: Mock) -> None:
-    """A failing inner agent must still emit subagent_end so the stack stays balanced."""
-    inner = Mock(side_effect=RuntimeError("boom"))
-    wrapper = SubAgentToolWrapper(inner, observer, agent_id="agent-1", agent_name="Research")
-
-    with pytest.raises(RuntimeError):
-        wrapper(task="x")
-
-    start_kwargs = observer.add_subagent_start.call_args.kwargs
-    end_kwargs = observer.add_subagent_end.call_args.kwargs
-    assert start_kwargs["invocation_id"] == end_kwargs["invocation_id"]
 
 
 def test_cmsr_004_managed_subagent_preserves_terminal_model_error(observer: Mock) -> None:

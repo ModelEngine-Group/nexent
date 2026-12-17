@@ -36,6 +36,7 @@ import type {
   DirectoryOption,
   RecordsRequest,
   TrajectoryFilters,
+  TrajectoryFilterStatus,
   TrajectoryRecord,
 } from "@/types/trajectory";
 import { useTrajectoryRecords } from "@/hooks/trajectory/useTrajectoryRecords";
@@ -174,6 +175,17 @@ export function ObservabilityCenter({ user }: { user: User }) {
         ? ("ascend" as const)
         : ("descend" as const)
       : null;
+  const statusOptions: { text: string; value: TrajectoryFilterStatus }[] = [
+    { text: t("trajectory.success"), value: "success" },
+    { text: t("trajectory.error"), value: "error" },
+    { text: t("trajectory.businessStatus.cancelled"), value: "cancelled" },
+    {
+      text: t("trajectory.availability.not_captured"),
+      value: "not_captured",
+    },
+    { text: t("trajectory.availability.expired"), value: "expired" },
+    { text: t("trajectory.availability.unarchived"), value: "unarchived" },
+  ];
   const modelHeader = (
     <div className="flex items-center justify-between gap-1">
       {t("trajectory.models")}
@@ -185,7 +197,9 @@ export function ObservabilityCenter({ user }: { user: User }) {
             facet="models"
             filters={{ tenant_id: tenant }}
             value={filters.model}
-            onChange={(option) => change({ ...filters, model: option?.id })}
+            onChange={(models) =>
+              change({ ...filters, model: models.length ? models : undefined })
+            }
           />
         }
       >
@@ -263,19 +277,9 @@ export function ObservabilityCenter({ user }: { user: User }) {
       title: t("trajectory.status"),
       key: "status",
       width: 110,
-      filteredValue: filters.status ? [filters.status] : null,
-      filters: [
-        { text: t("trajectory.success"), value: "success" },
-        { text: t("trajectory.error"), value: "error" },
-        { text: t("trajectory.businessStatus.cancelled"), value: "cancelled" },
-        {
-          text: t("trajectory.availability.not_captured"),
-          value: "not_captured",
-        },
-        { text: t("trajectory.availability.expired"), value: "expired" },
-        { text: t("trajectory.availability.unarchived"), value: "unarchived" },
-      ],
-      filterMultiple: false,
+      filteredValue: filters.status ?? null,
+      filters: statusOptions,
+      filterMultiple: true,
       render: (_, row) => (
         <div>
           <TrajectoryStatus status={row.status || row.availability} />
@@ -399,6 +403,7 @@ export function ObservabilityCenter({ user }: { user: User }) {
       key: "started_at",
       width: 180,
       sorter: true,
+      sortDirections: ["ascend", "descend", "ascend"],
       sortOrder: sortOrder("started_at"),
       render: (_, row) => formatTraceTime(row.started_at),
     },
@@ -573,38 +578,53 @@ export function ObservabilityCenter({ user }: { user: User }) {
               ].includes(key) &&
               !(!isSuperAdmin && key === "tenant_id")
           )
-          .map(([key, value]) => (
-            <Tag
-              key={key}
-              closable
-              onClose={() => {
-                if (
-                  [
-                    "tenant_id",
-                    "target_user_id",
-                    "agent_id",
-                    "conversation_id",
-                  ].includes(key)
-                )
-                  directoryChange(key as DirectoryField);
-                else {
-                  change({ ...filters, [key]: undefined });
-                  if (key === "id_query") setSearch("");
-                }
-              }}
-            >
-              {t(`trajectory.filterLabels.${key}`)}:{" "}
-              {[
-                "tenant_id",
-                "target_user_id",
-                "agent_id",
-                "conversation_id",
-              ].includes(key)
-                ? directoryLabels[key as DirectoryField] ||
-                  t("trajectory.unnamedOption")
-                : value}
-            </Tag>
-          ))}
+          .flatMap(([key, selected]) =>
+            (Array.isArray(selected) ? selected : [selected]).map((value) => (
+              <Tag
+                key={JSON.stringify([key, value])}
+                closable
+                onClose={() => {
+                  if (key === "status" || key === "model") {
+                    const remaining = filters[key]?.filter(
+                      (item) => item !== value
+                    );
+                    change({
+                      ...filters,
+                      [key]: remaining?.length ? remaining : undefined,
+                    });
+                    return;
+                  }
+                  if (
+                    [
+                      "tenant_id",
+                      "target_user_id",
+                      "agent_id",
+                      "conversation_id",
+                    ].includes(key)
+                  )
+                    directoryChange(key as DirectoryField);
+                  else {
+                    change({ ...filters, [key]: undefined });
+                    if (key === "id_query") setSearch("");
+                  }
+                }}
+              >
+                {t(`trajectory.filterLabels.${key}`)}:{" "}
+                {[
+                  "tenant_id",
+                  "target_user_id",
+                  "agent_id",
+                  "conversation_id",
+                ].includes(key)
+                  ? directoryLabels[key as DirectoryField] ||
+                    t("trajectory.unnamedOption")
+                  : key === "status"
+                    ? statusOptions.find((option) => option.value === value)
+                        ?.text
+                    : value}
+              </Tag>
+            ))
+          )}
       </div>
       <TrajectorySummary
         summary={records.data?.summary}
@@ -675,11 +695,15 @@ export function ObservabilityCenter({ user }: { user: User }) {
             },
           })}
           onChange={(_pagination, tableFilters, sorter, extra) => {
-            if (extra.action === "filter")
+            if (extra.action === "filter") {
+              const status = statusOptions
+                .filter(({ value }) => tableFilters.status?.includes(value))
+                .map(({ value }) => value);
               change({
                 ...filters,
-                status: tableFilters.status?.[0] as TrajectoryFilters["status"],
+                status: status.length ? status : undefined,
               });
+            }
             if (extra.action === "sort" && !Array.isArray(sorter)) {
               setSorting({
                 sort_by: sorter.order

@@ -24,6 +24,10 @@ from ...utils.tools_common_message import (
     ToolCategory,
     ToolSign,
     build_knowledge_search_response,
+    accept_legacy_knowledge_arguments,
+    knowledge_search_inputs,
+    parse_knowledge_indices,
+    validate_knowledge_query,
     resolve_knowledge_search_scope,
 )
 from ....utils.http_client_manager import http_client_manager
@@ -89,6 +93,16 @@ def extract_aidp_file_identity(metadata: Any) -> tuple[str, str]:
     return kds_id, file_uuid
 
 
+def extract_aidp_image_locator(file_url: str) -> tuple[str, str]:
+    """Resolve a FusionSearch image chunk to ``(kds_id, image_id)``.
+
+    FusionSearch returns image chunks with the fixed
+    ``{kds_id}/ViewImage/{file_id}`` locator.
+    """
+    kds_id, _, image_id = file_url.strip("/").split("/")
+    return kds_id, image_id
+
+
 class AidpSearchTool(Tool):
     name = AIDP_SEARCH_TOOL_NAME
     is_user_selectable: bool = False
@@ -104,19 +118,7 @@ class AidpSearchTool(Tool):
         "按已配置的向量、全文、图谱或组合方式检索 AIDP 知识库，返回可引用的文本、表格和图片结果。"
     )
 
-    inputs = {
-        "query": {
-            "type": "string",
-            "description": "The search query string.",
-            "description_zh": "搜索查询词",
-        },
-        "kds_list": {
-            "type": "array",
-            "description": "The list of knowledge base IDs (kds_id) to search. If not provided, uses the kds_list from tool configuration.",
-            "description_zh": "要检索的知识库 ID 列表，如不提供则使用工具配置中的 kds_list",
-            "nullable": True,
-        },
-    }
+    inputs = knowledge_search_inputs()
 
     init_param_descriptions = {
         "server_url": {
@@ -329,6 +331,16 @@ class AidpSearchTool(Tool):
             f"{quote(kds_id, safe='')}/files/{quote(file_uuid, safe='')}/download"
         )
 
+    def _build_northbound_image_download_url(
+        self, kds_id: str, image_id: str
+    ) -> str:
+        """Build the API-key protected download URL for one image chunk."""
+        return (
+            f"{self._northbound_download_base_url}/nb/v1/knowledge-bases/"
+            f"{quote(kds_id, safe='')}/images/{quote(image_id, safe='')}"
+            "/download?source=aidp"
+        )
+
     def _build_retrieve_url(self) -> str:
         path = f"/KnowledgeBase/Tenants/{self.tenant_id}/Retrieval/FusionSearch"
         return urljoin(self.base_url, path)
@@ -442,6 +454,21 @@ class AidpSearchTool(Tool):
                     f"Image marker: {image_marker}. Copy this marker unchanged into "
                     "the final answer immediately after the paragraph that this image illustrates."
                 )
+                if self._northbound_download_base_url:
+                    image_download_url = (
+                        self._build_northbound_image_download_url(
+                            *extract_aidp_image_locator(file_url)
+                        )
+                    )
+                    result["northbound_api_image_download_url"] = (
+                        image_download_url
+                    )
+                    result["text"] += (
+                        "\n\nNorthbound image download URL: "
+                        f"{image_download_url}. When the caller asks for the "
+                        "image download link, copy this URL unchanged; never "
+                        "expose the AIDP image URL or invent another URL."
+                    )
             kds_id, file_uuid = extract_aidp_file_identity(chunk.get("metadata"))
             if kds_id and file_uuid:
                 northbound_url = self._build_northbound_download_url(
@@ -628,15 +655,14 @@ class AidpSearchTool(Tool):
             scope_was_specified,
         )
 
-    def forward(
-        self,
-        query: str,
-        kds_list: Optional[List[str]] = None,
-    ) -> str:
-        if not query or not query.strip():
-            raise ValueError("query is required and must be a non-empty string")
-
-        scope = self._resolve_search_scope(kds_list)
+    @accept_legacy_knowledge_arguments(scope_alias="kds_list", positional_scope=1)
+    def forward(self, query: str, index_names: Optional[List[str]] = None) -> str:
+        validate_knowledge_query(query)
+        if index_names is not None:
+            index_names = parse_knowledge_indices(index_names)
+            if len(index_names) > _MAX_KDS:
+                raise ValueError(f"index_names supports up to {_MAX_KDS} knowledge bases")
+        scope = self._resolve_search_scope(index_names)
         search_kds_list = scope.used_scope
 
         logger.info(

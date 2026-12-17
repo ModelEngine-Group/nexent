@@ -109,7 +109,9 @@ def test_task_operations(transport):
         "ext_components.aidp.services.aidp_ontology_task_service"
     )
 
-    module.list_tasks_impl(SERVER, KEY, page=2, page_size=5, task_type="import")
+    module.list_tasks_impl(SERVER, KEY, page=2, page_size=5, task_type="ontology_import")
+    assert len(transport) == 1
+    assert transport[0][1]["params"] == {"page": 2, "page_size": 5, "task_type": "ontology_import"}
     module.get_task_impl(SERVER, KEY, "1")
     assert len(transport) == 2
 

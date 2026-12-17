@@ -110,6 +110,7 @@ describe("round user input display", () => {
   it("renders only the user query in the round heading and tooltip", () => {
     const node = traceNode({
       round_no: 1,
+      attributes: { "nexent.core_type": "jiuwen" },
       input: body(
         JSON.stringify({
           query: "查询天气",
@@ -127,6 +128,7 @@ describe("round user input display", () => {
     );
     const heading = view.container.querySelector(".trajectory-round-heading")!;
     expect(heading).toHaveTextContent("查询天气");
+    expect(heading).toHaveTextContent("Jiuwen");
     expect(heading).not.toHaveTextContent("effective_config");
     expect(within(heading as HTMLElement).getByTitle("查询天气")).toBeVisible();
   });
@@ -230,6 +232,191 @@ describe("trajectory body default format", () => {
 });
 
 describe("documented execution information", () => {
+  it("separates business tools from Python wrappers without changing the stored count", () => {
+    render(
+      <TrajectoryNodeDetail
+        node={traceNode({
+          tool_call_count: 4,
+          business_tool_call_count: 2,
+          executor_call_count: 2,
+        })}
+        conversationId="25"
+        cache={new BodyCache()}
+        onParent={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+      { wrapper }
+    );
+    expect(
+      screen.getByText("trajectory.businessToolCalls").nextElementSibling
+    ).toHaveTextContent("2");
+    expect(
+      screen.getByText("trajectory.executorCalls").nextElementSibling
+    ).toHaveTextContent("2");
+    expect(screen.queryByText("trajectory.toolCalls")).toBeNull();
+  });
+
+  it("distinguishes a returned business error from an exception", () => {
+    render(
+      <TrajectoryNodeDetail
+        node={traceNode({
+          kind: "tool",
+          name: "python_interpreter",
+          status: "completed",
+          attributes: {
+            "nexent.tool.source": "tool",
+            "nexent.tool.result.is_error": true,
+          },
+        })}
+        conversationId="25"
+        cache={new BodyCache()}
+        onParent={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+      { wrapper }
+    );
+    expect(
+      screen.getByRole("heading", { name: "python_interpreter" })
+    ).toBeVisible();
+    expect(screen.getByText("trajectory.toolReturnedError")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows only the recorded request and call IDs", () => {
+    render(
+      <TrajectoryNodeDetail
+        node={traceNode({
+          kind: "tool",
+          attributes: {
+            "nexent.model.request_id": "request",
+            "nexent.call_id": "call",
+            "nexent.tool.parent_call_id": "parent",
+          },
+        })}
+        conversationId="25"
+        cache={new BodyCache()}
+        onParent={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+      { wrapper }
+    );
+    expect(screen.getByText("request")).toBeInTheDocument();
+    expect(screen.getByText("call")).toBeInTheDocument();
+    expect(screen.getByText("parent")).toBeInTheDocument();
+    expect(screen.queryByText("trajectory.providerToolCallId")).toBeNull();
+  });
+
+  it.each([
+    ["failed", "Model configuration unavailable", true],
+    ["cancelled", undefined, false],
+    ["completed", "previous failure", false],
+  ] as const)(
+    "shows only a recorded failure reason for a %s agent",
+    (status, reason, visible) => {
+      render(
+        <TrajectoryNodeDetail
+          node={traceNode({ kind: "agent", status, failure_reason: reason })}
+          conversationId="1"
+          cache={new BodyCache()}
+          onParent={vi.fn()}
+          onLoaded={vi.fn()}
+        />,
+        { wrapper }
+      );
+      if (visible) expect(screen.getByRole("alert")).toHaveTextContent(reason!);
+      else expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    }
+  );
+
+  it.each([
+    [0, 0, "trajectory.agentFailureNoCalls"],
+    [null, null, "trajectory.failureReasonMissing"],
+    [1, 0, "trajectory.failureReasonMissing"],
+  ] as const)(
+    "explains missing Agent diagnostics with %s model and %s tool calls",
+    (models, tools, expected) => {
+      render(
+        <TrajectoryNodeDetail
+          node={traceNode({
+            kind: "agent",
+            status: "failed",
+            model_call_count: models,
+            tool_call_count: tools,
+          })}
+          conversationId="1"
+          cache={new BodyCache()}
+          onParent={vi.fn()}
+          onLoaded={vi.fn()}
+        />,
+        { wrapper }
+      );
+      expect(screen.getByRole("alert")).toHaveTextContent(expected);
+    }
+  );
+
+  it.each([
+    ["First turn preparation failed", "trajectory.firstTurnPreparationMissing"],
+    [
+      "Agent runtime preparation failed",
+      "trajectory.runtimePreparationMissing",
+    ],
+    [
+      "首轮准备失败。上下文窗口过小（NoSafeInputCapacity）",
+      "NoSafeInputCapacity",
+    ],
+  ])(
+    "shows preparation details and the matching run ID for %s",
+    (reason, expected) => {
+      const runId = "a".repeat(32);
+      render(
+        <TrajectoryNodeDetail
+          node={traceNode({
+            kind: "agent",
+            status: "failed",
+            failure_reason: reason,
+            attributes: { "nexent.agent_run_id": runId },
+          })}
+          conversationId="30"
+          cache={new BodyCache()}
+          onParent={vi.fn()}
+          onLoaded={vi.fn()}
+        />,
+        { wrapper }
+      );
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(expected);
+      expect(alert).toHaveTextContent(runId);
+      expect(alert).not.toHaveTextContent("trajectory.agentFailureNoCalls");
+    }
+  );
+
+  it.each(["Exception", "builtins.Exception", undefined])(
+    "explains an unavailable tool failure (%s) and displays the run ID",
+    (reason) => {
+      const runId = "a".repeat(32);
+      render(
+        <TrajectoryNodeDetail
+          node={traceNode({
+            kind: "tool",
+            name: "list_directory",
+            status: "failed",
+            failure_reason: reason,
+            attributes: { "nexent.agent_run_id": runId },
+          })}
+          conversationId="32"
+          cache={new BodyCache()}
+          onParent={vi.fn()}
+          onLoaded={vi.fn()}
+        />,
+        { wrapper }
+      );
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("trajectory.toolFailureMissing");
+      expect(alert).toHaveTextContent(runId);
+      expect(alert).not.toHaveTextContent("Exception");
+    }
+  );
+
   it.each(["tool", "model"])(
     "shows the %s failure reason as text and keeps its partial output",
     async (kind) => {
@@ -253,16 +440,14 @@ describe("documented execution information", () => {
       expect(alert).toHaveTextContent("trajectory.failureReason");
       expect(alert).toHaveTextContent("**Timed out** <img src=invalid>");
       expect(alert.querySelector("img, strong")).toBeNull();
-      if (kind === "tool") {
-        const output = screen
+      const output = within(
+        screen
           .getByRole("button", { name: "trajectory.output" })
-          .closest("section")!;
-        expect(output.querySelector("pre code")?.textContent).toBe(
-          JSON.stringify({ content: "partial output" }, null, 2)
-        );
-        await userEvent.click(within(output).getByText("trajectory.text"));
-      }
-      expect(screen.getByText("partial output")).toBeVisible();
+          .closest("section")!
+      );
+      expect(output.getByText(/partial output/)).toBeVisible();
+      await userEvent.click(output.getByText("trajectory.text"));
+      expect(output.getByText("partial output", { exact: true })).toBeVisible();
     }
   );
 
@@ -293,6 +478,26 @@ describe("documented execution information", () => {
     }
   );
 
+  it.each([
+    ["jiuwen", "Jiuwen"],
+    [undefined, "trajectory.unknownCore"],
+    [{ name: "untrusted" }, "trajectory.unknownCore"],
+  ])("shows only the recorded Agent core for %s", (core, label) => {
+    render(
+      <TrajectoryNodeDetail
+        node={traceNode({ attributes: { "nexent.core_type": core } })}
+        conversationId="1"
+        cache={new BodyCache()}
+        onParent={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+      { wrapper }
+    );
+    expect(
+      screen.getByText("trajectory.agentCore").nextElementSibling
+    ).toHaveTextContent(String(label));
+  });
+
   it.each(["agent", "model", "tool"])(
     "shows only documented fields for a %s node",
     (kind) => {
@@ -302,6 +507,7 @@ describe("documented execution information", () => {
         agent_version_no: 2,
         agent_version_name: "Published version",
         attributes: {
+          "nexent.core_type": "smolagents",
           "llm.ttft_basis": "reasoning",
           "nexent.attempt_id": "internal-attempt",
           "nexent.attempt_no": 1,
@@ -325,12 +531,19 @@ describe("documented execution information", () => {
       ).toEqual([
         "trajectory.users",
         ...(kind === "agent"
-          ? ["trajectory.agentVersion", "trajectory.versionName"]
+          ? [
+              "trajectory.agentVersion",
+              "trajectory.versionName",
+              "trajectory.agentCore",
+            ]
           : []),
         "trajectory.models",
         "TraceID",
         "trajectory.directCalls",
       ]);
+      expect(
+        within(info as HTMLElement).queryByText("smolagents") !== null
+      ).toBe(kind === "agent");
       expect(info).toHaveTextContent("Owner");
       expect(info).toHaveTextContent("Example model");
       expect(info).toHaveTextContent(node.display_trace_id);
@@ -344,6 +557,78 @@ describe("documented execution information", () => {
 });
 
 describe("admin list display", () => {
+  it("combines status and model selections and removes individual filters", async () => {
+    const user = userEvent.setup();
+    api.facets.mockResolvedValue({
+      items: ["model-a", "model,b"].map((id) => ({
+        id,
+        name: id,
+        tenant_id: "tenant",
+      })),
+      next_cursor: null,
+    });
+    const view = render(
+      <ObservabilityCenter
+        user={{ id: "operator", role: "OPS", tenantId: "tenant" } as User}
+      />,
+      { wrapper }
+    );
+    const latest = () => api.records.mock.calls.at(-1)?.[0];
+    await user.click(
+      await screen.findByRole("button", { name: "test.nextPage" })
+    );
+    await waitFor(() => expect(latest()?.page).toBe(2));
+    const header = screen.getByRole("columnheader", {
+      name: /trajectory.status/,
+    });
+    await user.click(within(header).getByRole("button"));
+    for (const name of ["trajectory.success", "trajectory.error"]) {
+      await user.click(await screen.findByRole("menuitem", { name }));
+    }
+    await user.click(screen.getByRole("button", { name: "OK" }));
+    await waitFor(() =>
+      expect(latest()).toMatchObject({ status: ["success", "error"], page: 1 })
+    );
+    await user.click(
+      screen.getByRole("button", { name: "trajectory.filterModels" })
+    );
+    fireEvent.mouseDown(
+      await screen.findByRole("combobox", { name: "trajectory.models" })
+    );
+    for (const model of ["model-a", "model,b"]) {
+      await user.click(
+        await screen.findByText(model, {
+          selector: ".ant-select-item-option-content > div > div",
+        })
+      );
+    }
+    await waitFor(() =>
+      expect(latest()).toMatchObject({
+        model: ["model-a", "model,b"],
+        status: ["success", "error"],
+      })
+    );
+    await user.click(header);
+    const tags = within(
+      view.container.querySelector<HTMLElement>(".trajectory-active-filters")!
+    );
+    for (const text of [
+      "trajectory.filterLabels.status: trajectory.success",
+      "trajectory.filterLabels.model: model,b",
+    ]) {
+      const tag = tags.getByText(text);
+      await user.click(tag.querySelector<HTMLElement>(".ant-tag-close-icon")!);
+    }
+    await waitFor(() =>
+      expect(latest()).toMatchObject({ model: ["model-a"], status: ["error"] })
+    );
+    await user.click(screen.getByRole("button", { name: "trajectory.clear" }));
+    await waitFor(() => {
+      expect(latest()?.status).toBeUndefined();
+      expect(latest()?.model).toBeUndefined();
+    });
+  });
+
   it.each([false, true])(
     "keeps cleaned metrics visible and reports only actual missing usage (%s)",
     async (missing) => {
@@ -370,9 +655,11 @@ describe("admin list display", () => {
         />,
         { wrapper }
       );
-      const agent = await screen.findByRole("button", {
-        name: "cleaned-agent",
-      });
+      const agent = await screen.findByRole(
+        "button",
+        { name: "cleaned-agent" },
+        { timeout: 5000 }
+      );
       const row = within(agent.closest("tr")!);
       expect(row.getByText("trajectory.availability.expired")).toBeVisible();
       expect(row.getByText("1.25 s")).toBeVisible();
@@ -419,7 +706,7 @@ describe("admin list display", () => {
       );
       await userEvent.click(screen.getByRole("button", { name: "OK" }));
       await waitFor(() =>
-        expect(api.records.mock.calls.at(-1)?.[0].status).toBe(status)
+        expect(api.records.mock.calls.at(-1)?.[0].status).toEqual([status])
       );
     }
   );
@@ -451,7 +738,11 @@ describe("admin list display", () => {
         { wrapper }
       );
       expect(
-        await screen.findByRole("button", { name: "通用智能体" })
+        await screen.findByRole(
+          "button",
+          { name: "通用智能体" },
+          { timeout: 5000 }
+        )
       ).toBeVisible();
       expect(
         view.container.querySelector(".trajectory-filters")

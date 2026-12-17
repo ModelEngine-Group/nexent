@@ -32,6 +32,7 @@ from infrastructure.agent_model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.conversation_admission_state import PreparedTurn, SavedUserTurn
 from infrastructure.rdb.first_conversation_submission import FirstTurnJob
+from nexent.core.concurrency.errors import ThreadCapacityExceeded
 from runtime.agentos import conversation_ingress, conversation_preparation, conversation_projection
 from test.backend.services.model_profile_helpers import canonical_record, legacy_record
 
@@ -263,6 +264,22 @@ async def test_wrong_confirmed_reference_does_not_open_another_stream(services):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["confirm", "replay"])
+async def test_overload_before_opening_sse_returns_429_with_admitted_run_id(services, stage):
+    manager, _, replay = services
+    target = manager.confirm if stage == "confirm" else replay
+    target.side_effect = ThreadCapacityExceeded("control-io", 48, 32)
+
+    response = await conversation_ingress.open_conversation(PAYLOAD, ACTOR)
+
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "1"
+    assert response.headers["x-agentos-run-id"] == REFERENCE.run_id
+    assert json.loads(response.body)["code"] == "THREAD_POOL_CAPACITY_FULL"
+    manager.project.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_rejection_releases_staged_turn_without_subscribing(services, monkeypatch):
     manager, admission, resume = services
     cleanup = AsyncMock()
@@ -360,7 +377,8 @@ async def test_capacity_rejection_preserves_response_when_local_cleanup_is_defer
     assert response.headers["x-agentos-run-id"] == REFERENCE.run_id
     cleanup.assert_awaited_once_with(
         "agentos-reject-prepared-turn", conversation_ingress.reject_unconfirmed_turn,
-        REFERENCE, ACTOR.user_id, ACTOR.tenant_id, lane="control-io", owner="runtime",
+        REFERENCE, ACTOR.user_id, ACTOR.tenant_id, lane="run-finalization", owner="runtime",
+        error_code="THREAD_POOL_CAPACITY_FULL",
     )
     manager.confirm.assert_not_awaited()
     replay.assert_not_awaited()
@@ -522,3 +540,35 @@ async def test_cursorless_plan_does_not_subscribe_to_an_unrelated_conversation(s
         assert await conversation_ingress.resume_cursorless_conversation(payload, ACTOR) is sentinel.legacy
         legacy.assert_awaited_once_with(payload, ACTOR)
     read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_northbound_turn_passes_northbound_run_to_the_native_snapshot(mocker):
+    """Northbound chat must mark the prepared resource for download links."""
+    preparation = conversation_preparation
+    request = AgentRequest(agent_id=7, query="hello")
+    payload = CompatibilityConversationRun(
+        request=request.model_dump(mode="json"), claimed_run_id=REFERENCE.run_id,
+    )
+
+    async def inline(_task, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    mocker.patch.object(preparation, "_io", side_effect=inline)
+    mocker.patch.object(
+        preparation.store, "allocate_conversation_id", return_value=REFERENCE.conversation_id,
+    )
+    mocker.patch.object(preparation, "resolve_root_version", return_value=2)
+    mocker.patch.object(preparation, "build_evaluation_input", return_value=SNAPSHOT.input)
+    compile_snapshot = mocker.patch.object(
+        preparation, "compile_native_conversation_snapshot", return_value=SNAPSHOT,
+    )
+    mocker.patch.object(preparation, "prepare_runtime_monitoring_catalog", return_value=None)
+    mocker.patch.object(preparation, "prepare_snapshot_memory", return_value=SNAPSHOT)
+    mocker.patch.object(preparation, "_turn_record", return_value=({"query": "hello"}, []))
+    mocker.patch.object(preparation, "set_conversation_admission")
+    mocker.patch.object(preparation.store, "stage_turn")
+
+    await preparation._stage_claimed(payload, request, ACTOR, northbound=True)
+
+    assert compile_snapshot.call_args.kwargs["northbound_run"] is True

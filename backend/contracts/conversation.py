@@ -7,7 +7,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Literal, Optional, TypedDict
+from typing import Any, Dict, List, Literal, NotRequired, Optional, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
@@ -229,6 +229,8 @@ class BranchConversationRequest(BaseModel):
     # Persisted answer ID, or the runtime's 1-based answer version before reload.
     source_message_id: Optional[StrictInt] = Field(default=None, gt=0)
     answer_index: Optional[StrictInt] = Field(default=None, gt=0)
+    # First loaded user when turn_index is relative to a paged history.
+    first_user_message_id: Optional[StrictInt] = Field(default=None, gt=0)
 
 
 class BatchDeleteConversationRequest(BaseModel):
@@ -308,6 +310,26 @@ class ConversationHistory(TypedDict):
     message_records: List[MessageRecord]
     search_records: List[SearchRecord]
     image_records: List[ImageRecord]
+    next_before_turn: NotRequired[int | None]
+    next_after_turn: NotRequired[int | None]
+
+
+def encode_history_cursor(conversation_id: int, turn: int) -> str:
+    """Encode an exclusive position for a conversation page."""
+    value = f"{conversation_id}:{turn}".encode("ascii")
+    return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
+
+
+def decode_history_cursor(conversation_id: int, cursor: str) -> int:
+    """Decode a position in the requested conversation's integer key space."""
+    try:
+        raw = base64.b64decode(cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True)
+        scope, turn = map(int, raw.split(b":"))
+        if scope != conversation_id or not -(2**30) <= turn < 2**32:
+            raise ValueError
+    except ValueError as exc:
+        raise ValueError("Invalid conversation history cursor") from exc
+    return turn
 
 
 class ConversationModelPreferencePatch(BaseModel):

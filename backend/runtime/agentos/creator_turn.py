@@ -16,7 +16,7 @@ from contracts.agentos import AgentVersionReference
 from contracts.constants import environment
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError, AgentRunConcurrencyExceededError, RuntimeCapacityExceededError,
-    RuntimeCoordinationUnavailableError,
+    RuntimeCoordinationUnavailableError, RuntimeQueueTimeoutError,
 )
 from infrastructure.agent_output.creator_checkpoints import checkpoint_creator_stream
 from infrastructure.agent_output.creator_history import creator_history_context, validate_creator_card_action
@@ -36,7 +36,7 @@ from infrastructure.rdb.creator_history import (
 )
 from infrastructure.rdb.system_agent_records import find_system_creator_id
 from infrastructure.redis.run_state import creator_runtime_state_service as state
-from nexent.core.concurrency import ThreadManagerError, run_blocking
+from nexent.core.concurrency import ThreadCapacityExceeded, ThreadManagerError, ThreadQueueTimedOut, run_blocking
 from nexent.core.model_service.profiles.protocol_parameters import without_outlet_token_limits
 from nexent.core.models.sampling import without_unset_sampling
 from nexent.monitor import AgentRunMetadata
@@ -54,8 +54,10 @@ _requests: dict[str, float] = {}
 async def _io(task, function, *args, **kwargs):
     try:
         return await run_blocking(task, function, *args, lane="control-io", owner="runtime", **kwargs)
-    except AgentRunConcurrencyExceededError as exc:
+    except (AgentRunConcurrencyExceededError, ThreadCapacityExceeded) as exc:
         raise RuntimeCapacityExceededError() from exc
+    except ThreadQueueTimedOut as exc:
+        raise RuntimeQueueTimeoutError(exc.timeout_seconds) from exc
     except ActiveExecutionError as exc:
         raise AgentRunAlreadyActiveError("Creator conversation already has an active run") from exc
     except (SQLAlchemyError, ThreadManagerError) as exc:
@@ -335,8 +337,13 @@ async def _admit(request, kind, actor, language):
 
     metadata = AgentRunMetadata(
         tenant_id=tenant_id, user_id=user_id, agent_id=executor_id, conversation_id=key[0], query=request.query,
-        is_debug=False, extra_metadata={"app_version": environment.APP_VERSION, "core_type": "smolagents",
-                                       "creator_mode": f"nl2{kind}", "trajectory_source_message_id": str(turn.source_message_id)},
+        is_debug=False,
+        extra_metadata={
+            "app_version": environment.APP_VERSION,
+            "core_type": environment.NEXENT_AGENT_CORE,
+            "creator_mode": f"nl2{kind}",
+            "trajectory_source_message_id": str(turn.source_message_id),
+        },
     )
     started = asyncio.Event()
     task = asyncio.create_task(_produce(source, metadata, turn, key, run_id, durable, channel, started))

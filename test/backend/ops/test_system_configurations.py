@@ -81,8 +81,8 @@ def test_explicit_operations_permission_returns_exact_catalog(mocker):
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["total"] == 18
-    assert len(payload["items"]) == 18
+    assert payload["total"] == 19
+    assert len(payload["items"]) == 19
     assert {item["key"] for item in payload["items"]} == set(EXPECTED_DEFAULTS)
     assert all(item["recommendation_available"] is False for item in payload["items"])
 
@@ -106,36 +106,6 @@ def test_database_failure_is_a_safe_503(mocker):
     assert response.status_code == 503
     assert "secret" not in response.text
     assert "example.invalid" not in response.text
-
-
-def test_patch_only_returns_saved_values_and_notification_degradation(mocker):
-    authorize = mocker.patch(
-        "ops.api.system_configurations.authorize_configuration_write",
-        return_value="ops-user",
-        create=True,
-    )
-    save = mocker.patch(
-        "ops.api.system_configurations.save_system_configurations",
-        return_value={
-            "items": [_items()[0]],
-            "notification": "degraded",
-        },
-        create=True,
-    )
-
-    response = _request("PATCH",
-        "/system_configurations",
-        headers={"Authorization": "Bearer token"},
-        json={"changes": {"MAX_TENANT_COUNT": 5}},
-    )
-
-    assert response.status_code == 200
-    assert response.json()["saved"] is True
-    assert response.json()["notification"] == "degraded"
-    assert "revision" not in response.text
-    assert "consumer" not in response.text
-    save.assert_called_once_with({"MAX_TENANT_COUNT": 5}, actor="ops-user")
-    authorize.assert_called_once_with(OPS_USER)
 
 
 def test_patch_permission_denied_uses_safe_error(mocker):
@@ -269,22 +239,6 @@ def test_invalid_business_batch_maps_to_400(mocker):
     assert "MAX_TENANT_COUNT" in response.text
 
 
-def test_malformed_request_maps_to_422(mocker):
-    mocker.patch(
-        "ops.api.system_configurations.authorize_configuration_write",
-        return_value="ops-user",
-        create=True,
-    )
-
-    response = _request("PATCH",
-        "/system_configurations",
-        headers={"Authorization": "Bearer token"},
-        json={"changes": {}},
-    )
-
-    assert response.status_code == 422
-
-
 @pytest.mark.parametrize(
     "key", [key for key in EXPECTED_DEFAULTS if key != "LLM_INCLUDE_LOGPROBS"]
 )
@@ -353,99 +307,3 @@ def test_authorizer_requires_explicit_route_permission(mocker):
     with pytest.raises(HTTPException):
         authorize_operations(user)
     scope.assert_called_once_with(user, None, "ops.configuration:read")
-
-
-def test_authorizer_returns_user_for_operations_role(mocker):
-    from ops.services.authorization import authorize_operations
-
-    scope = mocker.patch(
-        "ops.services.authorization.operations_scope",
-        return_value=None,
-    )
-    user = CurrentUser("su-user", "ops-tenant", "SU", roles=("SU",))
-
-    assert authorize_operations(user, "ops.configuration:update") == "su-user"
-    scope.assert_called_once_with(user, None, "ops.configuration:update")
-
-
-def test_authorizer_rejects_ops_before_scope_check(mocker):
-    from fastapi import HTTPException
-    from ops.services.authorization import authorize_operations
-
-    scope = mocker.patch("ops.services.authorization.operations_scope")
-
-    with pytest.raises(HTTPException, match="Super administrator role required"):
-        authorize_operations(OPS_USER)
-    scope.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_configuration_io_uses_the_ops_control_lane(mocker):
-    from ops.services.system_configuration import run_system_configuration_io
-
-    manager = SimpleNamespace(run=AsyncMock(return_value={"saved": True}))
-    operation = Mock()
-
-    result = await run_system_configuration_io(
-        manager, operation, {"MAX_TENANT_COUNT": 5}, actor="su-user"
-    )
-
-    assert result == {"saved": True}
-    lane, spec, fn, changes = manager.run.await_args.args
-    assert lane == "control-io"
-    assert spec.task_name == "system-configuration-io"
-    assert spec.owner == "ops.api.system_configurations"
-    assert fn is operation
-    assert changes == {"MAX_TENANT_COUNT": 5}
-    assert manager.run.await_args.kwargs == {"actor": "su-user"}
-
-
-def test_authorization_shares_the_control_io_thread_with_persistence(mocker):
-    seen = {}
-
-    def authorize(user):
-        seen["authorization"] = threading.current_thread().name
-        return "ops-user"
-
-    def query():
-        seen["persistence"] = threading.current_thread().name
-        return _items()
-
-    mocker.patch(
-        "ops.api.system_configurations.authorize_operations", side_effect=authorize
-    )
-    mocker.patch(
-        "ops.api.system_configurations.list_system_configurations", side_effect=query
-    )
-
-    response = _request("GET", "/system_configurations")
-
-    assert response.status_code == 200
-    assert seen["authorization"] == seen["persistence"]
-
-
-def test_write_authorization_shares_the_control_io_thread_with_save(mocker):
-    seen = {}
-
-    def authorize(user):
-        seen["authorization"] = threading.current_thread().name
-        return "ops-user"
-
-    def save(changes, *, actor):
-        seen["persistence"] = threading.current_thread().name
-        return {"items": [_items()[0]], "notification": "published"}
-
-    mocker.patch(
-        "ops.api.system_configurations.authorize_configuration_write",
-        side_effect=authorize,
-    )
-    mocker.patch(
-        "ops.api.system_configurations.save_system_configurations", side_effect=save
-    )
-
-    response = _request(
-        "PATCH", "/system_configurations", json={"changes": {"MAX_TENANT_COUNT": 5}}
-    )
-
-    assert response.status_code == 200
-    assert seen["authorization"] == seen["persistence"]

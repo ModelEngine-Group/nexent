@@ -30,7 +30,7 @@ from management.services.monitor.audit import AUDIT_DETAIL_LIST_LIMIT, record_se
 from management.services.agent.service import (
     get_agent_info_impl,
     get_agent_icon_impl,
-    update_agent_info_impl,
+    save_agent_draft as update_agent_info_impl,
     upload_agent_icon_impl,
     delete_agent_impl,
     import_agent_impl,
@@ -46,6 +46,7 @@ from management.services.agent.service import (
     check_skill_conflicts_impl,
 )
 from management.services.agent.prompt_generation import generate_guardrail_rules_impl
+from management.services.agent.authorization import require_agent_draft_edit
 from management.services.agent.policy import prepare_import_retrieval_params
 from management.services.knowledge_base.scope import get_agent_knowledge_capabilities
 from management.services.agent.workbench import (
@@ -71,6 +72,7 @@ from management.services.agent.versions import (
     compare_versions_impl,
     get_published_agent_for_chat,
     list_published_agents_impl,
+    list_collaborator_candidates,
     list_published_discovery_page,
     list_agent_monitoring_statuses,
 )
@@ -298,7 +300,7 @@ async def update_agent_info_api(
     except (AppException, HTTPException):
         raise
     except Exception as e:
-        logger.error(f"Agent update error: {str(e)}")
+        logger.error("Agent update error (%s)", type(e).__name__)
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Agent update error.")
 
 
@@ -774,6 +776,10 @@ async def publish_version_api(
     """
     try:
         user_id, tenant_id = get_current_user_id(authorization)
+        await run_blocking(
+            "agent-publish-authorize", require_agent_draft_edit,
+            agent_id=agent_id, tenant_id=tenant_id, user_id=user_id, owner="management",
+        )
         result = publish_version_impl(
             agent_id=agent_id,
             tenant_id=tenant_id,
@@ -789,6 +795,13 @@ async def publish_version_api(
             details={"agent_id": agent_id, "version_name": request.version_name},
         )
         return JSONResponse(status_code=HTTPStatus.OK, content=result)
+    except AgentDraftEditError as exc:
+        status = HTTPStatus.FORBIDDEN if exc.code in {"agent_read_only", "agent_deleted"} else HTTPStatus.NOT_FOUND
+        raise HTTPException(status_code=status, detail={"code": exc.code}) from exc
+    except ResourceBindingError as exc:
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": exc.code}) from exc
+    except ValidationError as exc:
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": "invalid_tool_configuration"}) from exc
     except ValueError as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
     except Exception as e:
@@ -1088,6 +1101,19 @@ async def list_published_agents_api(
     except Exception as e:
         logger.error(f"Published agents list error: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Published agents list error.")
+
+
+@agent_config_router.get("/collaborator_candidates")
+async def list_collaborator_candidates_api(
+    request: Request,
+    authorization: Optional[str] = Header(None),
+):
+    """List visible published candidates for the configuration editor."""
+    user_id, tenant_id, _ = await run_management_read(
+        "agent-list-identity", get_current_user_info, authorization, request,
+    )
+    tenant_ids = list(dict.fromkeys([tenant_id, ASSET_OWNER_TENANT_ID]))
+    return await list_collaborator_candidates(tenant_ids, user_id)
 
 
 @agent_config_router.get("/published_list/page")

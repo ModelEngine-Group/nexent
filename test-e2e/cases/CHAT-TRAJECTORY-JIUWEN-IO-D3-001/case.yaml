@@ -4,8 +4,8 @@ module: CHAT-MESSAGE
 case:
   case_id: CHAT-TRAJECTORY-JIUWEN-IO-D3-001
   feature_id: CHAT-TRAJECTORY
-  requirement_ids: [CHAT-LOCAL-TRAJECTORY-20261103, CHAT-TRAJECTORY-FINISH-ONLY-CAPTURE-20261202]
-  business_rule_ids: [TRJ-RULE-001, TRJ-RULE-004]
+  requirement_ids: [CHAT-TRAJECTORY-RUNTIME-DETAIL-20261215, CHAT-TRAJECTORY-CORE-PARITY-20261214, CHAT-TRAJECTORY-PRE-CALL-20261214, CHAT-LOCAL-TRAJECTORY-20261103, CHAT-TRAJECTORY-FINISH-ONLY-CAPTURE-20261202, CHAT-TRAJECTORY-OTLP-PARITY-20261211, CHAT-TRAJECTORY-CORE-20261214]
+  business_rule_ids: [TRJ-RULE-001, TRJ-RULE-004, TRJ-RULE-007]
   title: 从会话归档读取九问智能体的最终回复和工具输入输出
   type: AGENT-IT
   priority: P0
@@ -28,13 +28,29 @@ case:
     action: 模型拒绝请求或在生成中取消运行。取消前在仍生成时显式刷盘，结束后再刷盘并检查归档及根节点。
     expected: 运行保留失败或取消状态。取消前的刷盘不生成活动片段；终态归档只包含已结束的实际Span。没有最终答复时，根节点没有输出正文引用或预览。
   - order: 4
-    action: 通过九问运行器准备工具、启动受控 Docker 执行器、设置工作区并运行模型。记录工具构建、执行器获取与工作区设置的实际时间，归档后读取 Ops 快照。
-    expected: 运行准备包含沙箱分配前的工具构建，沙箱初始化覆盖执行器获取，工作区初始化随后独立计时，三个阶段同属当前智能体。冷读快照保留原始时间和耗时，模型调用次数和答复保持一致。
+    action: 先让九问只调用普通加法工具，再用独立会话执行模型请求的 Python 代码，按需获取执行器并在 Docker 模式下设置工作区。记录工具构建、执行器获取与工作区设置的实际时间，归档后读取 Ops 快照。
+    expected: 根节点下的调用前准备覆盖本轮起点到首次调用开始，归组准备工作且不重复累计耗时。调用前准备直接汇总执行初始化、沙箱分配前的工具构建、上下文组装和模型请求准备，普通工具不启动沙箱。首次 Python 调用下的沙箱初始化覆盖执行器获取，远端工作区初始化随后独立计时，两个阶段均不计入调用前准备。结果处理与资源清理覆盖末次调用结束到本轮结束。冷读快照保留各项耗时并排除独立阶段的重复计时，模型调用次数和答复保持一致。
+  - order: 5
+    action: 让模型返回含无效 JSON 的工具参数，下一次提供正确参数。另一次运行连续返回缺少必填字段的参数。分别归档并从新建 Ops 服务读取节点。
+    expected: 参数拒绝阶段与对应的已完成模型节点能通过请求标识定位到同一诊断。纠正成功的运行执行一次工具；持续失败的运行没有执行工具，根节点展示最后一次拒绝的诊断。
+  - order: 6
+    action: 让模型连续两次为 add 返回带错误引号的参数。在本地采集和远端 OTLP 同时启用时，使用默认导出和完整轨迹导出，分别检查已采样及未采样执行。对照归档导出的完整正文与本机 HTTP 接收器收到的记录。
+    expected: 开启完整导出后，接收端收到的每个已确认 span 都能与归档逐字段对应。两条失败阶段、实际模型请求、脱敏长正文与业务状态一致；普通导出沿用原过滤。会话外的应用 span 沿用常规导出。
+  - order: 7
+    action: 用与实际执行不一致的入口元数据运行九问，检查成功委派及失败时的清单、冷读节点和 OTLP。
+    expected: 清单、根节点、本地子智能体和远端根节点均记录 jiuwen。
+  - order: 8
+    action: 让九问先列出不存在的子目录，再列出临时工作区，完成后从新的 Ops 服务读取两个工具节点。
+    expected: 工具可关联到模型请求，业务工具计数为二，执行器计数为零。首次调用明确提示目录不存在，未返回正常输出。第二次调用成功且没有旧错误，本轮成功。
   expected_results:
   - 普通工具的执行参数、返回值和根最终答复能从快照预览及正文引用读取，成功归档只包含已结束的实际Span。
   - 委派工具的任务、结果和子智能体调用归属一致，根答复独立于子智能体返回值。
   - 失败和取消保留各自状态，根节点没有最终答复正文。执行中的刷盘不生成活动片段，终态归档只包含已结束的实际Span。
-  - 运行准备、沙箱初始化和工作区初始化分别对应实际操作，冷读快照保留三段时间及其智能体归属。
+  - 调用前准备在首次模型或工具调用开始时结束。普通工具不产生沙箱节点，Python 调用按需记录沙箱初始化和远端工作区初始化，冷读快照在同一智能体的调用前准备内显示初始化、构建、上下文和请求准备耗时，独立阶段不重复累计。最后一次调用结束后显示结果处理与资源清理。
+  - 已收到完整响应的模型节点保留已完成状态。无效 JSON 和缺少必填字段分别有准确诊断，包含可确认的缺失字段。诊断不包含参数原文或值，后续有效响应不继承拒绝诊断。
+  - 完整导出保留归档中的真实 ID、父子关系、时间、状态、属性、事件和链接，长正文能在两侧完整还原。单次会话 span 不重复发送，合成凭证不进入轨迹。
+  - 入口旧值不覆盖实际运行核心，委派与失败轨迹都可查到 jiuwen。
+  - 工具调用按执行器与业务工具分别统计，关联模型请求。两个独立工具节点分别保留目录不存在的安全诊断和成功结果。诊断不含路径或原始异常，不产生虚假输出。
   forbidden_side_effects:
   - 采集不得额外触发模型调用、工具或委派执行。
   - 不留下运行线程、HTTP 服务或本用例创建的轨迹目录。
@@ -55,13 +71,33 @@ case:
     expected_results: [3]
     forbidden_side_effects: [2]
   - id: AC-04
-    description: 九问运行准备、执行器获取与工作区初始化按实际顺序分别归档及显示，同属当前智能体。阶段采集无需额外构建工具、创建执行器或执行模型。
+    description: 九问分别归档执行初始化、智能体构建、上下文组装和模型请求准备，冷读直接归入调用前准备，不单列运行准备。结果处理与资源清理从最后一个实际调用结束计至本轮结束。普通工具不分配执行器。执行器获取与远端工作区初始化保留各自时间，归属实际 Python 调用，不重复计入调用前准备。阶段采集无需额外构建工具、创建执行器或执行模型。
     steps: [4]
     expected_results: [4]
     forbidden_side_effects: [1, 2]
+  - id: AC-05
+    description: 参数拒绝可在正确的模型请求上冷读，纠正成功及终态失败分别显示实际根结果、工具调用数及安全诊断。
+    steps: [5]
+    expected_results: [5]
+    forbidden_side_effects: [1, 2]
+  - id: AC-06
+    description: 使用本机 OTLP 接收器对照独立归档读取。完整导出时，同一执行的 span 集合与字段一致，含未采样执行；普通导出和非会话遥测保留既有行为。本地写入重试仍失败时，接收器没有收到未确认的 span，智能体完成原请求。
+    steps: [6]
+    expected_results: [6]
+    forbidden_side_effects: [1, 2]
+  - id: AC-07
+    description: 归档清单、冷读根与子节点和 OTLP 根节点均记录真实九问核心。
+    steps: [7]
+    expected_results: [7]
+    forbidden_side_effects: [1, 2]
+  - id: AC-08
+    description: 真实目录工具失败且恢复后，失败诊断在冷读中可见，调用次数和最终状态与实际执行一致。
+    steps: [8]
+    expected_results: [8]
+    forbidden_side_effects: [1, 2]
   source:
     spec_path: nexent-doc/docs/Developing/chat-local-file-trajectory/proposal.md
-    acceptance_criteria: [AC-003, AC-009]
+    acceptance_criteria: [AC-003, AC-009, AC-JIUWEN-ARGUMENT-DIAGNOSTIC, AC-OTLP-PARITY, AC-CORE, AC-TOOL-FAILURE-01]
   execution:
     profiles:
     - name: mock

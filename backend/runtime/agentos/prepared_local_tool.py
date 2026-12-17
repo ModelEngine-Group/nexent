@@ -161,6 +161,11 @@ def materialize_local_tools(
             row = by_tool.get((reference.tool_id, name))
         if row is None:
             raise HTTPException(status_code=404, detail={"code": "AGENTOS_LOCAL_TOOL_NOT_FOUND"})
+        if row.get("shared_tool_mount") and (
+            workbench_lookup is None
+            or (workbench_lookup.agent_id, workbench_lookup.agent_version) != (resource.agent_id, resource.version_no)
+        ):
+            raise ValueError("Official mounted Tool requires a scoped Workbench run")
         if (version == "2" and not set(row["skill_instance_ids"]) <= skill_ids
                 or version == "4" and not set(row["workbench_skill_ids"]) <= mounted_skill_ids):
             raise HTTPException(status_code=409, detail={"code": "AGENTOS_LOCAL_TOOL_REVISION_MISMATCH"})

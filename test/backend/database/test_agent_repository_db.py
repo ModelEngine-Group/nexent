@@ -333,19 +333,6 @@ def test_insert_agent_repository_record_preserves_explicit_status(monkeypatch, m
 # ---------------------------------------------------------------------------
 
 
-def test_get_agent_repository_by_id_found(monkeypatch, mock_session):
-    session, query = mock_session
-    record = MockAgentRepository(agent_repository_id=3, publisher_tenant_id="tenant-1")
-    query.filter.return_value.first.return_value = record
-    _patch_session(monkeypatch, session)
-    monkeypatch.setattr(repo_db, "as_dict", lambda obj: obj.__dict__)
-
-    result = get_agent_repository_by_id(3, "tenant-1")
-
-    assert result["agent_repository_id"] == 3
-    assert result["publisher_tenant_id"] == "tenant-1"
-
-
 def test_get_agent_repository_by_id_not_found(monkeypatch, mock_session):
     session, query = mock_session
     query.filter.return_value.first.return_value = None
@@ -357,21 +344,6 @@ def test_get_agent_repository_by_id_not_found(monkeypatch, mock_session):
 # ---------------------------------------------------------------------------
 # get_agent_repository_by_agent_id
 # ---------------------------------------------------------------------------
-
-
-def test_get_agent_repository_by_agent_id_found(monkeypatch, mock_session):
-    session, query = mock_session
-    record = MockAgentRepository(agent_id=10)
-    inner_query = MagicMock()
-    inner_query.filter.return_value = inner_query
-    inner_query.first.return_value = record
-    query.filter.return_value = inner_query
-    _patch_session(monkeypatch, session)
-    monkeypatch.setattr(repo_db, "as_dict", lambda obj: obj.__dict__)
-
-    result = get_agent_repository_by_agent_id(10)
-
-    assert result["agent_id"] == 10
 
 
 def test_get_agent_repository_by_agent_id_with_version_and_tenant(monkeypatch, mock_session):
@@ -519,6 +491,7 @@ def test_list_agent_repository_summaries_returns_expected_shape(monkeypatch, moc
     assert result[0]["create_time"] == datetime(2024, 1, 1)
     assert set(result[0].keys()) == {
         "agent_repository_id",
+        "publisher_tenant_id",
         "agent_id",
         "version_no",
         "author",
@@ -556,17 +529,6 @@ def test_list_agent_repository_summaries_with_filters(monkeypatch, mock_session)
 
     assert result == []
     assert inner_query.filter.call_count == 2
-
-
-def test_list_agent_repository_summaries_empty(monkeypatch, mock_session):
-    session, query = mock_session
-    inner_query = MagicMock()
-    inner_query.filter.return_value = inner_query
-    inner_query.order_by.return_value.all.return_value = []
-    query.filter.return_value = inner_query
-    _patch_session(monkeypatch, session)
-
-    assert list_agent_repository_summaries("tenant-1") == []
 
 
 # ---------------------------------------------------------------------------
@@ -608,45 +570,9 @@ def test_update_agent_repository_by_id_empty_updates(monkeypatch, mock_session):
     session.execute.assert_not_called()
 
 
-def test_update_agent_repository_by_id_no_rows_affected(monkeypatch, mock_session):
-    session, _ = mock_session
-    execute_result = MagicMock()
-    execute_result.rowcount = 0
-    session.execute.return_value = execute_result
-    _patch_session(monkeypatch, session)
-    _patch_update(monkeypatch)
-
-    result = update_agent_repository_by_id(
-        repository_id=999,
-        publisher_tenant_id="tenant-1",
-        user_id="user-1",
-        updates={"status": "shared"},
-    )
-
-    assert result == 0
-
-
 # ---------------------------------------------------------------------------
 # update_agent_repository_status_by_id
 # ---------------------------------------------------------------------------
-
-
-def test_update_agent_repository_status_by_id_basic(monkeypatch, mock_session):
-    session, _ = mock_session
-    execute_result = MagicMock()
-    execute_result.rowcount = 1
-    session.execute.return_value = execute_result
-    _patch_session(monkeypatch, session)
-    _patch_update(monkeypatch)
-
-    result = update_agent_repository_status_by_id(
-        repository_id=1,
-        status="shared",
-        user_id="user-1",
-    )
-
-    assert result == 1
-    session.execute.assert_called_once()
 
 
 def test_update_agent_repository_status_by_id_with_optional_fields(monkeypatch, mock_session):

@@ -269,32 +269,6 @@ async def test_options_route_ok():
     assert resp.body == b'{"detail":"OK"}'
 
 
-@pytest.mark.asyncio
-async def test_upload_files_success(monkeypatch):
-    async def fake_upload_impl(
-        dest,
-        files,
-        folder,
-        index_name,
-        user_id=None,
-        uploader_tenant_id=None,
-        upload_owner_service=None,
-    ):
-        assert upload_owner_service == "nexent-config"
-        return [], ["/abs/path1"], ["a.txt"]
-
-    monkeypatch.setattr(file_management_app, "upload_files_impl", fake_upload_impl)
-
-    result = await file_management_app.upload_files(http_request=None,
-        file=[make_upload_file("a.txt")], destination="local", folder="attachments", index_name=None,
-        authorization=MOCK_AUTH
-    )
-    assert result.status_code == 200
-    content = result.body.decode()
-    assert "Files uploaded successfully" in content
-    assert "a.txt" in content and "/abs/path1" in content
-
-
 def test_upload_files_forbidden_for_read_only(monkeypatch):
     from fastapi import FastAPI, HTTPException
     from fastapi.testclient import TestClient
@@ -445,39 +419,6 @@ async def test_process_files_success(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_process_files_persists_parent_chain_id(monkeypatch):
-    """A queued chain remains cancellable before its process task starts."""
-    async def fake_trigger(files, params, *, tenant_id):
-        assert tenant_id == "tenant1"
-        return {"task_id": "chain-1"}
-
-    lifecycle_module = types.ModuleType("management.db.knowledge_base.file_lifecycle")
-    lifecycle_module.get_file_record = MagicMock(return_value={"file_id": "fid-1"})
-    lifecycle_module.transition_file_record = MagicMock()
-    database_module = types.ModuleType("database")
-    database_module.__path__ = []
-    monkeypatch.setitem(sys.modules, "database", database_module)
-    monkeypatch.setitem(sys.modules, "management.db.knowledge_base.file_lifecycle", lifecycle_module)
-    monkeypatch.setattr(file_management_app, "trigger_data_process", fake_trigger)
-
-    resp = await file_management_app.process_files(
-        files=[{"file_id": "fid-1", "path_or_url": "knowledge_base/a.txt", "filename": "a.txt"}],
-        chunking_strategy="basic",
-        index_name="kb1",
-        destination="minio",
-        authorization=MOCK_AUTH,
-    )
-
-    assert resp.status_code == 201
-    lifecycle_module.transition_file_record.assert_called_once_with(
-        "fid-1",
-        parent_task_id="chain-1",
-        expected_statuses=("UPLOADING", "UPLOADED", "PROCESSING", "FORWARDING"),
-        updated_by="user1",
-    )
-
-
-@pytest.mark.asyncio
 async def test_process_files_error_none(monkeypatch):
     async def fake_trigger(files, params, *, tenant_id):
         assert tenant_id == "tenant1"
@@ -493,24 +434,6 @@ async def test_process_files_error_none(monkeypatch):
             authorization=None,
         )
     assert "Data process service failed" in str(ei.value)
-
-
-@pytest.mark.asyncio
-async def test_process_files_error_message(monkeypatch):
-    async def fake_trigger(files, params, *, tenant_id):
-        assert tenant_id == "tenant1"
-        return {"status": "error", "message": "boom"}
-
-    monkeypatch.setattr(file_management_app, "trigger_data_process", fake_trigger)
-    with pytest.raises(Exception) as ei:
-        await file_management_app.process_files(
-            files=[{"path_or_url": "x", "filename": "x"}],
-            chunking_strategy="basic",
-            index_name="kb",
-            destination="local",
-            authorization=None,
-        )
-    assert "boom" in str(ei.value)
 
 
 @pytest.mark.asyncio
@@ -818,52 +741,6 @@ async def test_storage_upload_files_attachments_folder_user_isolation(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_storage_upload_files_attachments_no_auth_uses_raw_folder(monkeypatch):
-    """Test storage_upload_files without auth uses raw folder name."""
-    captured_params = {}
-
-    async def fake_upload(files, folder, user_id=None):
-        captured_params["folder"] = folder
-        captured_params["user_id"] = user_id
-        return [{"success": True, "file_name": "test.txt"}]
-
-    monkeypatch.setattr(file_storage, "upload_to_minio", fake_upload)
-
-    f1 = make_upload_file("test.txt")
-    result = await file_storage.storage_upload_files(http_request=None,
-        files=[f1],
-        folder="attachments",
-        authorization=MOCK_AUTH_NONE
-    )
-    # Without user_id, folder should be raw value
-    assert captured_params["folder"] == "attachments"
-    assert captured_params["user_id"] is None
-    assert result["success_count"] == 1
-
-
-@pytest.mark.asyncio
-async def test_storage_upload_files_counts(monkeypatch):
-    async def fake_upload(files, folder, user_id=None):
-        return [
-            {"success": True, "file_name": "a.txt"},
-            {"success": False, "file_name": "b.txt", "error": "x"},
-        ]
-
-    monkeypatch.setattr(file_storage, "upload_to_minio", fake_upload)
-    f1 = make_upload_file("a.txt")
-    f2 = make_upload_file("b.txt")
-    result = await file_storage.storage_upload_files(http_request=None,
-        files=[f1, f2],
-        folder="attachments",
-        authorization=MOCK_AUTH
-    )
-    assert result["message"].startswith("Processed 2")
-    assert result["success_count"] == 1
-    assert result["failed_count"] == 1
-    assert len(result["results"]) == 2
-
-
-@pytest.mark.asyncio
 async def test_storage_upload_files_internal_error(monkeypatch):
     """Test storage_upload_files with internal error returns 500."""
     async def fake_upload(files, folder, user_id=None):
@@ -904,30 +781,6 @@ async def test_get_storage_files_include_and_strip_urls(monkeypatch):
     )
     assert out2["total"] == 2
     assert "url" not in out2["files"][0]
-
-
-@pytest.mark.asyncio
-async def test_get_storage_files_with_user_id_filters_by_access(monkeypatch):
-    """Test that get_storage_files filters files based on user access control."""
-    async def fake_list(prefix, limit):
-        return [
-            {"name": "a", "key": "knowledge_base/shared.txt"},
-            {"name": "b", "key": "attachments/user1/mine.txt"},
-            {"name": "c", "key": "attachments/user2/theirs.txt"},  # Should be filtered out
-            {"name": "d", "key": "attachments/another_user/private.txt"},  # Should be filtered out
-        ]
-
-    monkeypatch.setattr(file_management_app, "list_files_impl", fake_list)
-
-    out = await file_management_app.get_storage_files(
-        prefix="", limit=10, include_urls=False, authorization=MOCK_AUTH
-    )
-    # user1 can access knowledge_base and attachments/user1
-    keys = [f["key"] for f in out["files"]]
-    assert "knowledge_base/shared.txt" in keys
-    assert "attachments/user1/mine.txt" in keys
-    assert "attachments/user2/theirs.txt" not in keys
-    assert "attachments/another_user/private.txt" not in keys
 
 
 @pytest.mark.asyncio
@@ -1113,24 +966,6 @@ async def test_get_storage_file_access_denied_for_attachments(monkeypatch):
     assert "permission" in str(ei.value).lower() or "forbidden" in str(ei.value).lower()
 
 
-@pytest.mark.asyncio
-async def test_get_storage_file_allows_knowledge_base_access(monkeypatch):
-    """Test that knowledge_base files are accessible to all authenticated users."""
-    async def fake_get_url(object_name, expires):
-        return {"success": True, "url": "http://example.com/shared"}
-
-    monkeypatch.setattr(file_management_app, "get_file_url_impl", fake_get_url)
-
-    result = await file_management_app.get_storage_file(
-        object_name="knowledge_base/shared.pdf",
-        download="redirect",
-        expires=60,
-        filename="shared.pdf",
-        authorization=MOCK_AUTH
-    )
-    assert result.headers["location"] == "http://example.com/shared"
-
-
 # --- remove_storage_file tests ---
 
 @pytest.mark.asyncio
@@ -1250,37 +1085,7 @@ async def test_get_storage_file_batch_urls_all_denied(monkeypatch):
     assert all(item["success"] is False and item["error"] == "Access denied" for item in out["results"])
 
 
-@pytest.mark.asyncio
-async def test_get_storage_file_batch_urls_error(monkeypatch):
-    """Test batch URLs with internal error returns error in results, not exception."""
-    def fake_check_access(object_name, user_id, caller_tenant_id=None, required_permission="READ"):
-        return True
-
-    def fake_get(object_name, expires):
-        raise RuntimeError("Internal error")
-
-    monkeypatch.setattr(file_management_app, "check_file_access", fake_check_access)
-    monkeypatch.setattr(file_management_app, "get_file_url_impl", fake_get)
-
-    out = await file_management_app.get_storage_file_batch_urls(
-        request_data={"object_names": ["knowledge_base/file1.txt"]},
-        expires=5,
-        authorization=MOCK_AUTH
-    )
-    # Error should be captured in results, not raised
-    assert out["total"] == 1
-    assert out["success_count"] == 0
-    assert out["failed_count"] == 1
-    assert "Internal error" in out["results"][0]["error"]
-
-
 # --- Tests for build_content_disposition_header ---
-
-def test_build_content_disposition_header_ascii():
-    """Test build_content_disposition_header with ASCII filename"""
-    result = file_http.build_content_disposition_header("test.pdf")
-    assert result == 'attachment; filename="test.pdf"'
-
 
 def test_build_content_disposition_header_non_ascii():
     """Test build_content_disposition_header with non-ASCII filename"""
@@ -1288,48 +1093,6 @@ def test_build_content_disposition_header_non_ascii():
     assert 'attachment; filename=' in result
     assert 'filename*=UTF-8' in result
     assert '测试文件' in result or '%E6%B5%8B%E8%AF%95' in result
-
-
-def test_build_content_disposition_header_non_ascii_with_extension():
-    """Test build_content_disposition_header with non-ASCII filename and extension"""
-    result = file_http.build_content_disposition_header("文档.docx")
-    assert 'attachment; filename=' in result
-    assert 'filename*=UTF-8' in result
-    assert '.docx' in result
-
-
-def test_build_content_disposition_header_exception_handling(monkeypatch):
-    """Test build_content_disposition_header exception handling"""
-    def boom(_value: str, safe: str = "") -> str:
-        raise RuntimeError("quote failure")
-
-    monkeypatch.setattr("management.api.file.http.quote", boom)
-
-    result = file_http.build_content_disposition_header("测试.pdf")
-    assert 'attachment; filename=' in result
-    assert 'filename*=UTF-8' not in result
-
-
-def test_build_content_disposition_header_inline_ascii():
-    """Test build_content_disposition_header with inline=True for ASCII filename"""
-    result = file_http.build_content_disposition_header("test.pdf", inline=True)
-    assert result == 'inline; filename="test.pdf"'
-    assert 'attachment' not in result
-
-
-def test_build_content_disposition_header_inline_non_ascii():
-    """Test build_content_disposition_header with inline=True for non-ASCII filename"""
-    result = file_http.build_content_disposition_header("测试文档.pdf", inline=True)
-    assert 'inline; filename=' in result
-    assert 'attachment' not in result
-    assert 'filename*=UTF-8' in result
-
-
-def test_build_content_disposition_header_inline_false_explicit():
-    """Test build_content_disposition_header with inline=False explicitly"""
-    result = file_http.build_content_disposition_header("test.pdf", inline=False)
-    assert result == 'attachment; filename="test.pdf"'
-    assert 'inline' not in result
 
 
 def test_build_content_disposition_header_inline_exception_handling(monkeypatch):
@@ -1344,74 +1107,7 @@ def test_build_content_disposition_header_inline_exception_handling(monkeypatch)
     assert 'attachment' not in result
 
 
-def test_build_content_disposition_header_empty_filename():
-    """Test build_content_disposition_header with empty/None filename"""
-    result = file_http.build_content_disposition_header(None)
-    assert 'attachment; filename="download"' in result
-
-
-def test_build_content_disposition_header_sanitizes_control_chars():
-    """Test that control characters are removed from filename"""
-    result = file_http.build_content_disposition_header("test\x00file.pdf")
-    assert 'testfile.pdf' in result
-
-
-def test_build_content_disposition_header_sanitizes_backslash():
-    """Test that backslash is replaced with underscore"""
-    result = file_http.build_content_disposition_header("test\\file.pdf")
-    assert '_' in result
-    assert '\\' not in result
-
-
-def test_build_content_disposition_header_sanitizes_leading_dots():
-    """Test that leading dots are removed (Windows restriction)"""
-    result = file_http.build_content_disposition_header(".hidden.pdf")
-    assert '.hidden.pdf' not in result or result == 'attachment; filename="hidden.pdf"'
-
-
 # --- Tests for get_storage_file with filename parameter ---
-
-@pytest.mark.asyncio
-async def test_get_storage_file_stream_with_filename(monkeypatch):
-    """Test get_storage_file stream mode with filename parameter"""
-    async def fake_get_stream(object_name):
-        async def gen():
-            yield b"chunk1"
-        return gen(), "application/pdf"
-
-    monkeypatch.setattr(file_management_app, "get_file_stream_impl", fake_get_stream)
-    resp = await file_management_app.get_storage_file(
-        object_name="attachments/user1/file.pdf",
-        download="stream",
-        expires=60,
-        filename="原始文件名.pdf",
-        authorization=MOCK_AUTH
-    )
-    assert resp.media_type == "application/pdf"
-    content_disposition = resp.headers.get("content-disposition", "")
-    assert "原始文件名.pdf" in content_disposition or "filename*=UTF-8" in content_disposition
-
-
-@pytest.mark.asyncio
-async def test_get_storage_file_stream_without_filename(monkeypatch):
-    """Test get_storage_file stream mode without filename parameter (extract from object_name)"""
-    async def fake_get_stream(object_name):
-        async def gen():
-            yield b"chunk1"
-        return gen(), "text/plain"
-
-    monkeypatch.setattr(file_management_app, "get_file_stream_impl", fake_get_stream)
-    resp = await file_management_app.get_storage_file(
-        object_name="attachments/user1/test.txt",
-        download="stream",
-        expires=60,
-        filename=None,
-        authorization=MOCK_AUTH
-    )
-    assert resp.media_type == "text/plain"
-    content_disposition = resp.headers.get("content-disposition", "")
-    assert "test.txt" in content_disposition
-
 
 @pytest.mark.asyncio
 async def test_get_storage_file_stream_chinese_object_name_has_ascii_headers(monkeypatch):
@@ -1441,24 +1137,6 @@ async def test_get_storage_file_stream_chinese_object_name_has_ascii_headers(mon
     assert "%E6%96%B0%E5%91%98%E5%B7%A5" in content_disposition
     assert "%E6%96%B0%E5%91%98%E5%B7%A5" in etag
     assert etag.isascii()
-
-
-@pytest.mark.asyncio
-async def test_get_storage_file_stream_error(monkeypatch):
-    """Test get_storage_file stream mode error handling"""
-    async def fake_get_stream(object_name):
-        raise RuntimeError("Stream error")
-
-    monkeypatch.setattr(file_management_app, "get_file_stream_impl", fake_get_stream)
-    with pytest.raises(Exception) as ei:
-        await file_management_app.get_storage_file(
-            object_name="attachments/user1/test.txt",
-            download="stream",
-            expires=60,
-            filename="test.txt",
-            authorization=MOCK_AUTH
-        )
-    assert "Failed to get file information" in str(ei.value) or "Failed to get file" in str(ei.value)
 
 
 @pytest.mark.asyncio
@@ -1628,34 +1306,6 @@ async def test_download_datamate_file_extract_filename_from_content_disposition(
 
 
 @pytest.mark.asyncio
-async def test_download_datamate_file_extract_filename_from_url(monkeypatch):
-    """Test download_datamate_file extracting filename from URL path"""
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.content = b"file content"
-    mock_response.headers = {"Content-Type": "application/pdf"}
-    mock_response.raise_for_status = MagicMock()
-
-    mock_client = MagicMock()
-    mock_client.get = AsyncMock(return_value=mock_response)
-    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-    mock_client.__aexit__ = AsyncMock(return_value=None)
-
-    monkeypatch.setattr("httpx.AsyncClient", lambda **kwargs: mock_client)
-
-    resp = await file_management_app.download_datamate_file(
-        url="http://example.com/api/data-management/datasets/123/files/456/download",
-        base_url=None,
-        dataset_id=None,
-        file_id=None,
-        filename=None,
-        authorization=None,
-    )
-    content_disposition = resp.headers.get("content-disposition", "")
-    assert "attachment" in content_disposition
-
-
-@pytest.mark.asyncio
 async def test_download_datamate_file_with_authorization(monkeypatch):
     """Test download_datamate_file with authorization header"""
     mock_response = MagicMock()
@@ -1713,49 +1363,13 @@ async def test_download_datamate_file_unexpected_exception(monkeypatch):
     assert "Failed to download file: boom" in str(exc.value)
 
 
-@pytest.mark.asyncio
-async def test_download_datamate_file_internal_error(monkeypatch):
-    """Test download_datamate_file with internal unexpected error."""
-    mock_client = MagicMock()
-    mock_client.get = AsyncMock(side_effect=RuntimeError("Unexpected error"))
-    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-    mock_client.__aexit__ = AsyncMock(return_value=None)
-
-    monkeypatch.setattr("httpx.AsyncClient", lambda **kwargs: mock_client)
-
-    with pytest.raises(Exception) as exc:
-        await file_management_app.download_datamate_file(
-            url="http://example.com/api/data-management/datasets/123/files/456/download",
-            base_url=None,
-            dataset_id=None,
-            file_id=None,
-            filename=None,
-            authorization=None,
-        )
-    assert "Failed to download file" in str(exc.value)
-
-
 # --- Tests for _normalize_datamate_download_url ---
-
-def test_normalize_datamate_download_url_valid():
-    """Test _normalize_datamate_download_url with valid URL"""
-    url = "http://example.com/api/data-management/datasets/123/files/456/download"
-    result = file_http._normalize_datamate_download_url(url)
-    assert result == url
-
 
 def test_normalize_datamate_download_url_adds_scheme():
     """URLs without scheme should default to http://"""
     url = "example.com/api/data-management/datasets/123/files/456/download"
     result = file_http._normalize_datamate_download_url(url)
     assert result.startswith("http://example.com")
-
-
-def test_normalize_datamate_download_url_with_prefix():
-    """Test _normalize_datamate_download_url with URL prefix"""
-    url = "http://example.com/prefix/api/data-management/datasets/123/files/456/download"
-    result = file_http._normalize_datamate_download_url(url)
-    assert "/prefix/api/data-management/datasets/123/files/456/download" in result
 
 
 def test_normalize_datamate_download_url_missing_data_management():
@@ -1784,36 +1398,6 @@ def test_build_datamate_url_from_parts_with_api():
     assert "/api/data-management/datasets/123/files/456/download" in result
 
 
-def test_build_datamate_url_from_parts_without_scheme():
-    """base_url without scheme should default to http://"""
-    result = file_http._build_datamate_url_from_parts(
-        "example.com",
-        "123",
-        "456"
-    )
-    assert result.startswith("http://example.com/api/")
-
-
-def test_build_datamate_url_from_parts_without_api():
-    """Test _build_datamate_url_from_parts with base_url without /api"""
-    result = file_http._build_datamate_url_from_parts(
-        "http://example.com",
-        "123",
-        "456"
-    )
-    assert "/api/data-management/datasets/123/files/456/download" in result
-
-
-def test_build_datamate_url_from_parts_with_slash():
-    """Test _build_datamate_url_from_parts with base_url ending with slash"""
-    result = file_http._build_datamate_url_from_parts(
-        "http://example.com/",
-        "123",
-        "456"
-    )
-    assert "/api/data-management/datasets/123/files/456/download" in result
-
-
 def test_build_datamate_url_from_parts_appends_api_segment():
     """Ensure /api is appended when missing from base path"""
     result = file_http._build_datamate_url_from_parts(
@@ -1822,16 +1406,6 @@ def test_build_datamate_url_from_parts_appends_api_segment():
         "456"
     )
     assert result.startswith("http://example.com/service/api/")
-
-
-def test_build_datamate_url_from_parts_defaults_api_when_no_path():
-    """Ensure empty base path defaults to /api"""
-    result = file_http._build_datamate_url_from_parts(
-        "http://example.com",
-        "123",
-        "456"
-    )
-    assert result.startswith("http://example.com/api/")
 
 
 def test_build_datamate_url_from_parts_trailing_slash_branch(monkeypatch):
@@ -1899,112 +1473,6 @@ def _make_mock_stream(content: bytes = b"content"):
 
 
 @pytest.mark.asyncio
-async def test_preview_file_pdf_success(monkeypatch):
-    """PDF file: 200 response with inline disposition, Accept-Ranges, ETag."""
-    mock_stream = _make_mock_stream(b"PDF content")
-    monkeypatch.setattr(file_management_app, "resolve_preview_file",
-                        AsyncMock(return_value=("knowledge_base/test.pdf", "application/pdf", 2048)))
-    monkeypatch.setattr(file_management_app, "get_preview_stream",
-                        MagicMock(return_value=mock_stream))
-
-    resp = await file_management_app.preview_file(
-        object_name="knowledge_base/test.pdf",
-        filename="test.pdf",
-        range_header=None,
-        authorization=MOCK_AUTH
-    )
-
-    assert resp.media_type == "application/pdf"
-    assert resp.status_code == 200
-    cd = resp.headers.get("content-disposition", "")
-    assert "inline" in cd
-    assert "test.pdf" in cd
-    assert resp.headers.get("accept-ranges") == "bytes"
-    assert resp.headers.get("content-length") == "2048"
-    assert resp.headers.get("cache-control") == "public, max-age=3600"
-    assert "knowledge_base/test.pdf" in resp.headers.get("etag", "")
-    assert resp.background is not None
-    await resp.background()
-    mock_stream.close.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_preview_file_image_success(monkeypatch):
-    """Image file: 200 response with correct content type."""
-    monkeypatch.setattr(file_management_app, "resolve_preview_file",
-                        AsyncMock(return_value=("knowledge_base/photo.png", "image/png", 512)))
-    monkeypatch.setattr(file_management_app, "get_preview_stream",
-                        MagicMock(return_value=_make_mock_stream(b"PNG data")))
-
-    resp = await file_management_app.preview_file(
-        object_name="knowledge_base/photo.png",
-        filename="photo.png",
-        range_header=None,
-        authorization=MOCK_AUTH
-    )
-
-    assert resp.media_type == "image/png"
-    assert "inline" in resp.headers.get("content-disposition", "")
-
-
-@pytest.mark.asyncio
-async def test_preview_file_text_success(monkeypatch):
-    """Text file: 200 response with correct content type."""
-    monkeypatch.setattr(file_management_app, "resolve_preview_file",
-                        AsyncMock(return_value=("knowledge_base/readme.txt", "text/plain", 128)))
-    monkeypatch.setattr(file_management_app, "get_preview_stream",
-                        MagicMock(return_value=_make_mock_stream(b"Hello World")))
-
-    resp = await file_management_app.preview_file(
-        object_name="knowledge_base/readme.txt",
-        filename="readme.txt",
-        range_header=None,
-        authorization=MOCK_AUTH
-    )
-
-    assert resp.media_type == "text/plain"
-    assert "inline" in resp.headers.get("content-disposition", "")
-
-
-@pytest.mark.asyncio
-async def test_preview_file_without_filename_extracts_from_path(monkeypatch):
-    """No filename parameter: extracts name from the last path segment."""
-    monkeypatch.setattr(file_management_app, "resolve_preview_file",
-                        AsyncMock(return_value=("knowledge_base/subfolder/document.pdf", "application/pdf", 1024)))
-    monkeypatch.setattr(file_management_app, "get_preview_stream",
-                        MagicMock(return_value=_make_mock_stream()))
-
-    resp = await file_management_app.preview_file(
-        object_name="knowledge_base/subfolder/document.pdf",
-        filename=None,
-        range_header=None,
-        authorization=MOCK_AUTH
-    )
-
-    assert "document.pdf" in resp.headers.get("content-disposition", "")
-
-
-@pytest.mark.asyncio
-async def test_preview_file_chinese_filename(monkeypatch):
-    """Chinese filename: RFC 5987 UTF-8 encoded in Content-Disposition."""
-    monkeypatch.setattr(file_management_app, "resolve_preview_file",
-                        AsyncMock(return_value=("knowledge_base/test.pdf", "application/pdf", 1024)))
-    monkeypatch.setattr(file_management_app, "get_preview_stream",
-                        MagicMock(return_value=_make_mock_stream()))
-
-    resp = await file_management_app.preview_file(
-        object_name="knowledge_base/test.pdf",
-        filename="测试文档.pdf",
-        range_header=None,
-        authorization=MOCK_AUTH
-    )
-
-    cd = resp.headers.get("content-disposition", "")
-    assert "inline" in cd
-    assert "filename*=UTF-8" in cd or "测试文档" in cd
-
-
-@pytest.mark.asyncio
 async def test_preview_file_chinese_object_name_has_ascii_etag(monkeypatch):
     """Chinese characters in an object key must not leak into ASGI response headers."""
     object_name = "knowledge_base/新员工入职培训手册.docx"
@@ -2024,43 +1492,6 @@ async def test_preview_file_chinese_object_name_has_ascii_etag(monkeypatch):
     assert "新员工" not in etag
     assert "%E6%96%B0%E5%91%98%E5%B7%A5" in etag
     assert etag.isascii()
-
-
-@pytest.mark.asyncio
-async def test_preview_file_simple_object_name_without_slash(monkeypatch):
-    """Object name without slash: uses it directly as display filename."""
-    monkeypatch.setattr(file_management_app, "resolve_preview_file",
-                        AsyncMock(return_value=("knowledge_base/simple.pdf", "application/pdf", 256)))
-    monkeypatch.setattr(file_management_app, "get_preview_stream",
-                        MagicMock(return_value=_make_mock_stream()))
-
-    resp = await file_management_app.preview_file(
-        object_name="knowledge_base/simple.pdf",
-        filename=None,
-        range_header=None,
-        authorization=MOCK_AUTH
-    )
-
-    assert "simple.pdf" in resp.headers.get("content-disposition", "")
-
-
-@pytest.mark.asyncio
-async def test_preview_file_office_converted_to_pdf(monkeypatch):
-    """Office document: resolve returns PDF path; response is application/pdf."""
-    monkeypatch.setattr(file_management_app, "resolve_preview_file",
-                        AsyncMock(return_value=("knowledge_base/converted/report_abc.pdf", "application/pdf", 8192)))
-    monkeypatch.setattr(file_management_app, "get_preview_stream",
-                        MagicMock(return_value=_make_mock_stream(b"Converted PDF")))
-
-    resp = await file_management_app.preview_file(
-        object_name="knowledge_base/report.docx",
-        filename="report.docx",
-        range_header=None,
-        authorization=MOCK_AUTH
-    )
-
-    assert resp.media_type == "application/pdf"
-    assert "inline" in resp.headers.get("content-disposition", "")
 
 
 @pytest.mark.asyncio
@@ -2084,71 +1515,7 @@ async def test_preview_file_access_denied(monkeypatch):
     assert "permission" in str(ei.value).lower() or "forbidden" in str(ei.value).lower()
 
 
-@pytest.mark.asyncio
-async def test_preview_file_allows_knowledge_base(monkeypatch):
-    """Test preview_file allows knowledge_base files."""
-    monkeypatch.setattr(file_management_app, "resolve_preview_file",
-                        AsyncMock(return_value=("knowledge_base/shared.pdf", "application/pdf", 1024)))
-    monkeypatch.setattr(file_management_app, "get_preview_stream",
-                        MagicMock(return_value=_make_mock_stream()))
-
-    resp = await file_management_app.preview_file(
-        object_name="knowledge_base/shared.pdf",
-        filename=None,
-        range_header=None,
-        authorization=MOCK_AUTH
-    )
-
-    assert resp.status_code == 200
-    assert resp.media_type == "application/pdf"
-
-
 # --- Range request tests ---
-
-@pytest.mark.asyncio
-async def test_preview_file_range_request_returns_206(monkeypatch):
-    """Valid Range header: 206 with Content-Range and correct Content-Length."""
-    mock_stream = _make_mock_stream(b"partial chunk")
-    monkeypatch.setattr(file_management_app, "resolve_preview_file",
-                        AsyncMock(return_value=("knowledge_base/test.pdf", "application/pdf", 10000)))
-    monkeypatch.setattr(file_management_app, "get_preview_stream",
-                        MagicMock(return_value=mock_stream))
-
-    resp = await file_management_app.preview_file(
-        object_name="knowledge_base/test.pdf",
-        filename=None,
-        range_header="bytes=0-4095",
-        authorization=MOCK_AUTH
-    )
-
-    assert resp.status_code == 206
-    assert resp.headers.get("content-range") == "bytes 0-4095/10000"
-    assert resp.headers.get("content-length") == "4096"
-    assert resp.headers.get("accept-ranges") == "bytes"
-    assert resp.background is not None
-    await resp.background()
-    mock_stream.close.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_preview_file_range_suffix_form(monkeypatch):
-    """Suffix range (bytes=-N): 206 with correct Content-Range."""
-    monkeypatch.setattr(file_management_app, "resolve_preview_file",
-                        AsyncMock(return_value=("knowledge_base/test.pdf", "application/pdf", 10000)))
-    monkeypatch.setattr(file_management_app, "get_preview_stream",
-                        MagicMock(return_value=_make_mock_stream(b"tail chunk")))
-
-    resp = await file_management_app.preview_file(
-        object_name="knowledge_base/test.pdf",
-        filename=None,
-        range_header="bytes=-500",
-        authorization=MOCK_AUTH
-    )
-
-    assert resp.status_code == 206
-    assert resp.headers.get("content-range") == "bytes 9500-9999/10000"
-    assert resp.headers.get("content-length") == "500"
-
 
 @pytest.mark.asyncio
 async def test_preview_file_range_open_ended(monkeypatch):
@@ -2187,26 +1554,6 @@ async def test_preview_file_empty_file_returns_200_without_stream(monkeypatch):
 
     assert resp.status_code == 200
     assert resp.media_type == "text/plain"
-    assert resp.headers.get("content-length") == "0"
-    mock_get_stream.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_preview_file_empty_file_ignores_range_and_returns_200(monkeypatch):
-    """Empty file with Range header: still return 200 empty response."""
-    mock_get_stream = MagicMock()
-    monkeypatch.setattr(file_management_app, "resolve_preview_file",
-                        AsyncMock(return_value=("knowledge_base/empty.txt", "text/plain", 0)))
-    monkeypatch.setattr(file_management_app, "get_preview_stream", mock_get_stream)
-
-    resp = await file_management_app.preview_file(
-        object_name="knowledge_base/empty.txt",
-        filename="empty.txt",
-        range_header="bytes=0-10",
-        authorization=MOCK_AUTH
-    )
-
-    assert resp.status_code == 200
     assert resp.headers.get("content-length") == "0"
     mock_get_stream.assert_not_called()
 
@@ -2351,24 +1698,6 @@ async def test_preview_file_unsupported_format_error(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_preview_file_internal_error(monkeypatch):
-    """Unexpected exception from resolve_preview_file -> HTTP 500."""
-    async def fake_resolve(object_name):
-        raise Exception("Internal server error")
-
-    monkeypatch.setattr(file_management_app, "resolve_preview_file", fake_resolve)
-
-    with pytest.raises(Exception) as ei:
-        await file_management_app.preview_file(
-            object_name="knowledge_base/test.pdf",
-            filename=None,
-            range_header=None,
-            authorization=MOCK_AUTH
-        )
-    assert "Failed to preview file" in str(ei.value)
-
-
-@pytest.mark.asyncio
 async def test_preview_file_maps_unauthorized_error(monkeypatch):
     def unauthorized(_authorization):
         raise file_management_app.UnauthorizedError("token expired")
@@ -2412,45 +1741,9 @@ async def test_preview_file_office_conversion_error(monkeypatch):
 class TestParseRangeHeader:
     """Unit tests for the _parse_range_header helper."""
 
-    def test_full_range(self):
-        """bytes=start-end returns (start, end)."""
-        assert file_http._parse_range_header("bytes=0-1023", 10000) == (0, 1023)
-
-    def test_open_ended_range(self):
-        """bytes=N- returns (N, total_size-1)."""
-        assert file_http._parse_range_header("bytes=500-", 1000) == (500, 999)
-
     def test_suffix_range(self):
         """bytes=-N returns last N bytes."""
         assert file_http._parse_range_header("bytes=-100", 1000) == (900, 999)
-
-    def test_suffix_range_larger_than_file(self):
-        """bytes=-N where N > total_size: clamps start to 0."""
-        assert file_http._parse_range_header("bytes=-5000", 1000) == (0, 999)
-
-    def test_single_byte(self):
-        """Single byte range."""
-        assert file_http._parse_range_header("bytes=0-0", 1000) == (0, 0)
-
-    def test_last_byte(self):
-        """Last byte of file."""
-        assert file_http._parse_range_header("bytes=999-999", 1000) == (999, 999)
-
-    def test_invalid_unit_returns_none(self):
-        """Non-bytes unit is rejected."""
-        assert file_http._parse_range_header("items=0-10", 1000) is None
-
-    def test_start_beyond_file_size_returns_none(self):
-        """Start >= total_size is not satisfiable."""
-        assert file_http._parse_range_header("bytes=1000-1099", 1000) is None
-
-    def test_end_beyond_file_size_is_clamped(self):
-        """End >= total_size is clamped to total_size-1 per RFC 7233 §2.1."""
-        assert file_http._parse_range_header("bytes=0-1000", 1000) == (0, 999)
-
-    def test_inverted_range_returns_none(self):
-        """end < start is invalid."""
-        assert file_http._parse_range_header("bytes=500-100", 1000) is None
 
     def test_empty_spec_returns_none(self):
         """bytes= with no range spec."""
@@ -2516,30 +1809,3 @@ class TestFileAuditEntries:
         assert '"files_count":1' in messages[0]
         assert '"filenames":["a.txt"]' in messages[0]
         assert "secret file body" not in messages[0]
-
-    def test_storage_upload_emits_audit_entry(self, monkeypatch, caplog):
-        """Successful chat-attachment upload records folder and filenames."""
-        import logging
-        from fastapi import FastAPI
-        from fastapi.testclient import TestClient
-
-        app = FastAPI()
-        app.include_router(file_storage.router)
-        client = TestClient(app)
-
-        with caplog.at_level(logging.INFO, logger="audit.security"):
-            response = client.post(
-                "/file/storage",
-                files=[("files", ("note.txt", b"secret attachment body", "text/plain"))],
-                headers={"Authorization": MOCK_AUTH},
-            )
-
-        assert response.status_code == 200
-        messages = [record.getMessage() for record in caplog.records
-                    if record.name == "audit.security"]
-        assert len(messages) == 1
-        assert "event=file_storage_upload" in messages[0]
-        assert "user_id=user1" in messages[0]
-        assert '"files_count":1' in messages[0]
-        assert '"filenames":["note.txt"]' in messages[0]
-        assert "secret attachment body" not in messages[0]

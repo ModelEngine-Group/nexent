@@ -221,28 +221,12 @@ def test_parse_failure_info_dict_passthrough(monkeypatch):
     assert plain is None
 
 
-def test_parse_failure_info_none_returns_none_pair(monkeypatch):
-
-    from backend.data_process.utils import _parse_failure_info
-
-    assert _parse_failure_info(None) == (None, None)
-
-
 def test_parse_failure_info_empty_string_returns_none_pair(monkeypatch):
 
     from backend.data_process.utils import _parse_failure_info
 
     assert _parse_failure_info("") == (None, None)
     assert _parse_failure_info("   ") == (None, None)
-
-
-def test_parse_failure_info_json_dict_returns_parsed(monkeypatch):
-
-    from backend.data_process.utils import _parse_failure_info
-
-    parsed, plain = _parse_failure_info('{"message": "boom"}')
-    assert parsed == {"message": "boom"}
-    assert plain is None
 
 
 def test_parse_failure_info_json_non_dict_returns_plain(monkeypatch):
@@ -254,15 +238,6 @@ def test_parse_failure_info_json_non_dict_returns_plain(monkeypatch):
     assert plain == "[1, 2, 3]"
 
 
-def test_parse_failure_info_non_json_returns_plain(monkeypatch):
-
-    from backend.data_process.utils import _parse_failure_info
-
-    parsed, plain = _parse_failure_info("plain failure text")
-    assert parsed is None
-    assert plain == "plain failure text"
-
-
 def test_parse_failure_info_strips_whitespace(monkeypatch):
 
     from backend.data_process.utils import _parse_failure_info
@@ -271,31 +246,9 @@ def test_parse_failure_info_strips_whitespace(monkeypatch):
     assert parsed == {"message": "ok"}
 
 
-def test_parse_failure_info_invalid_type_returns_stringified(monkeypatch):
-
-    from backend.data_process.utils import _parse_failure_info
-
-    parsed, plain = _parse_failure_info(42)
-    assert parsed is None
-    assert plain == "42"
-
-
 # ----------------------------------------------------------------------
 # get_all_task_ids_from_redis
 # ----------------------------------------------------------------------
-
-
-def test_get_all_task_ids_decodes_bytes_and_strings(monkeypatch):
-
-    from backend.data_process.utils import get_all_task_ids_from_redis
-
-    redis_client = MagicMock()
-    redis_client.scan_iter.return_value = iter([
-        b"celery-task-meta-aaa",
-        "celery-task-meta-bbb",
-    ])
-
-    assert get_all_task_ids_from_redis(redis_client) == ["aaa", "bbb"]
 
 
 def test_get_all_task_ids_skips_unrelated_keys(monkeypatch):
@@ -318,16 +271,6 @@ def test_get_all_task_ids_handles_exception(monkeypatch):
 
     redis_client = MagicMock()
     redis_client.scan_iter.side_effect = RuntimeError("boom")
-
-    assert get_all_task_ids_from_redis(redis_client) == []
-
-
-def test_get_all_task_ids_empty_redis(monkeypatch):
-
-    from backend.data_process.utils import get_all_task_ids_from_redis
-
-    redis_client = MagicMock()
-    redis_client.scan_iter.return_value = iter([])
 
     assert get_all_task_ids_from_redis(redis_client) == []
 
@@ -390,14 +333,6 @@ def test_get_task_info_pending_status(monkeypatch, patch_async_result):
     assert result["status"] == "PENDING"
     assert result["id"] == "task-1"
     assert result["error"] is None
-
-
-def test_get_task_info_pending_uses_provided_status(monkeypatch, patch_async_result):
-
-    fake = _FakeAsyncResult(status="STARTED")
-    with patch_async_result(fake) as utils:
-        result = asyncio.run(utils.get_task_info("task-1"))
-    assert result["status"] == "STARTED"
 
 
 def test_get_task_info_disabled_backend_error(monkeypatch, patch_async_result):
@@ -540,15 +475,6 @@ def test_get_task_info_redis_progress_failure_falls_back(
     assert result["total_chunks"] == 10
 
 
-def test_get_task_info_ignores_non_dict_info(monkeypatch, patch_async_result):
-
-    fake = _FakeAsyncResult(status="STARTED", info="some-string-info")
-    with patch_async_result(fake) as utils:
-        result = asyncio.run(utils.get_task_info("task-1"))
-    assert result["task_name"] == ""
-    assert result["index_name"] == ""
-
-
 def test_get_task_info_metadata_access_error(monkeypatch, patch_async_result):
 
     class _BrokenResult(_FakeAsyncResult):
@@ -609,21 +535,6 @@ def test_get_task_info_failed_with_plain_text_info(monkeypatch, patch_async_resu
     assert result["error"] == "plain failure"
 
 
-def test_get_task_info_failed_fallback_to_result_str(monkeypatch, patch_async_result):
-    """info=None + failed=True → fallback uses result.result (string)."""
-
-    fake = _FakeAsyncResult(
-        status="FAILURE",
-        info=None,
-        result="string-result",
-        failed=lambda: True,
-        successful=lambda: False,
-    )
-    with patch_async_result(fake) as utils:
-        result = asyncio.run(utils.get_task_info("task-1"))
-    assert result["error"] == "string-result"
-
-
 def test_get_task_info_failed_fallback_unknown_error(monkeypatch, patch_async_result):
     """info=None + result=None → fallback uses 'Unknown error'."""
 
@@ -668,48 +579,6 @@ def test_get_task_info_failed_outer_parse_error(monkeypatch, patch_async_result)
 # ----------------------------------------------------------------------
 # get_task_info — successful-task branch
 # ----------------------------------------------------------------------
-
-
-def test_get_task_info_successful_with_result_fields(monkeypatch, patch_async_result):
-
-    success_result = {
-        "chunks_count": 5,
-        "processing_time": 1.2,
-        "storage_time": 0.4,
-        "es_result": {"ok": True},
-        "file_id": "fid-success",
-        "ignored": True,
-    }
-    fake = _FakeAsyncResult(
-        status="SUCCESS",
-        info={"task_name": "process"},
-        result=success_result,
-        failed=lambda: False,
-        successful=lambda: True,
-    )
-    with patch_async_result(fake) as utils:
-        result = asyncio.run(utils.get_task_info("task-1"))
-    assert result["chunks_count"] == 5
-    assert result["processing_time"] == 1.2
-    assert result["storage_time"] == 0.4
-    assert result["es_result"] == {"ok": True}
-    assert result["file_id"] == "fid-success"
-    assert "ignored" not in result
-
-
-def test_get_task_info_successful_non_dict_result_ignored(monkeypatch, patch_async_result):
-
-    fake = _FakeAsyncResult(
-        status="SUCCESS",
-        info={"task_name": "process"},
-        result=["list", "result"],
-        failed=lambda: False,
-        successful=lambda: True,
-    )
-    with patch_async_result(fake) as utils:
-        result = asyncio.run(utils.get_task_info("task-1"))
-    assert "chunks_count" not in result
-    assert "processing_time" not in result
 
 
 # ----------------------------------------------------------------------

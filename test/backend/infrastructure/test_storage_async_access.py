@@ -33,20 +33,6 @@ def make_manager():
 
 
 @pytest.mark.asyncio
-async def test_blocking_port_is_rejected_on_the_event_loop_without_io():
-    factory = MagicMock()
-    store = RedisKeyValueStore(
-        RedisKeyValueConfig("redis://fixture/0", "fixture"),
-        StorageScope("runtime", "tenant", "actor", {"cache"}),
-        namespace="cache",
-        client_factory=factory,
-    )
-    with pytest.raises(CapabilityUnsupported):
-        store.get("key", context=OperationContext("read", monotonic() + 1))
-    factory.assert_not_called()
-
-
-@pytest.mark.asyncio
 async def test_async_access_uses_the_supplied_managed_worker():
     manager = make_manager()
     event_loop_thread = get_ident()

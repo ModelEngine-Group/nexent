@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { conversationService } from "@/services/conversationService";
 import {
   ConversationDetailContext,
+  ConversationHistoryPagingContext,
   createConversationDetailLoader,
 } from "@/lib/conversationDetails";
 import type { ConversationDetailLoader } from "@/types/conversation";
@@ -259,7 +260,11 @@ export function WorkbenchSessionProvider({
     <ConversationDetailContext.Provider value={conversationDetails}>
       <AssistantRuntimeProvider runtime={runtime}>
         <SessionContext.Provider value={value}>
-          <TooltipProvider>{children}</TooltipProvider>
+          <ConversationHistoryPagingContext.Provider
+            value={conversationDetails.load}
+          >
+            <TooltipProvider>{children}</TooltipProvider>
+          </ConversationHistoryPagingContext.Provider>
         </SessionContext.Provider>
       </AssistantRuntimeProvider>
     </ConversationDetailContext.Provider>

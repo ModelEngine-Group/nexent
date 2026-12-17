@@ -1,8 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from typing import Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints, field_validator, model_validator
 
 from contracts.roles import normalize_roles
 
@@ -12,6 +12,7 @@ class UserSignUpRequest(BaseModel):
     """User registration request model"""
 
     email: EmailStr
+    username: Optional[str] = None
     password: str = Field(..., min_length=8)
     invite_code: str = Field(..., min_length=1)
     auto_login: Optional[bool] = True  # Whether to return session after signup
@@ -29,14 +30,29 @@ class UserSignUpRequest(BaseModel):
 class UserSignInRequest(BaseModel):
     """User login request model"""
 
-    email: EmailStr
+    email: Optional[EmailStr] = None
+    username: Optional[str] = None
     password: str
+
+    def login_identifier_error(self) -> str | None:
+        if (self.email is None) == (self.username is None):
+            return "Provide exactly one login identifier"
+        return None
+
+
+class UpdateOwnUsernameRequest(BaseModel):
+    """Change the authenticated account's login name."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str
 
 
 class OAuthCompleteRequest(BaseModel):
     """Complete a pending OAuth signup."""
 
     email: Optional[EmailStr] = None
+    username: Optional[str] = None
     password: str = Field(..., min_length=6)
     invite_code: str = Field(..., min_length=1)
 
@@ -180,23 +196,152 @@ class PaginationRequest(BaseModel):
 
 # Group Management Data Models
 # ---------------------------------------------------------------------------
+# A group name is stored in a column of this length and is shown inside the
+# slash-separated location of a group in the tree, so it is bounded and may
+# not contain the path separator. Surrounding whitespace is never part of it.
+GROUP_NAME_MAX_LENGTH = 100
+GROUP_NAME_PATH_SEPARATOR = "/"
+
+
+def normalize_group_name(group_name: Any) -> str:
+    """
+    Return a group name without surrounding whitespace.
+
+    This is the one definition of an acceptable group name. The request models
+    apply the same rules through their field constraints and validators, and
+    the group write applies it again for callers that do not come through HTTP.
+
+    Args:
+        group_name (Any): Name as supplied by the caller
+
+    Returns:
+        str: The trimmed name
+
+    Raises:
+        ValueError: When the name is not text, is empty after trimming, is
+            longer than GROUP_NAME_MAX_LENGTH or contains the path separator
+    """
+    if not isinstance(group_name, str):
+        raise ValueError("Group name must be text")
+    name = group_name.strip()
+    if not name:
+        raise ValueError("Group name cannot be empty")
+    if len(name) > GROUP_NAME_MAX_LENGTH:
+        raise ValueError(f"Group name cannot exceed {GROUP_NAME_MAX_LENGTH} characters")
+    if GROUP_NAME_PATH_SEPARATOR in name:
+        raise ValueError(f"Group name cannot contain '{GROUP_NAME_PATH_SEPARATOR}'")
+    return name
+
+
+def _trim_group_name(value: Any) -> Any:
+    """Request-model validator: surrounding whitespace is removed before the length limits apply."""
+    return value.strip() if isinstance(value, str) else value
+
+
+def _reject_group_name_separator(value: Optional[str]) -> Optional[str]:
+    """Request-model validator: a name may not contain the separator of the tree location."""
+    if value is not None and GROUP_NAME_PATH_SEPARATOR in value:
+        raise ValueError(f"Group name cannot contain '{GROUP_NAME_PATH_SEPARATOR}'")
+    return value
+
+
 class GroupCreateRequest(BaseModel):
     """Request model for creating a group"""
 
     tenant_id: str = Field(
         ..., min_length=1, description="Tenant ID where the group belongs"
     )
-    group_name: str = Field(..., min_length=1, description="Group display name")
+    group_name: str = Field(
+        ...,
+        min_length=1,
+        max_length=GROUP_NAME_MAX_LENGTH,
+        description=(
+            "Group display name without surrounding whitespace; 1 to "
+            f"{GROUP_NAME_MAX_LENGTH} characters and no '{GROUP_NAME_PATH_SEPARATOR}'"
+        ),
+    )
     group_description: Optional[str] = Field(
         None, description="Optional group description"
+    )
+    parent_group_id: Optional[int] = Field(
+        None, description="Parent group ID; omit or null to create a top-level group"
+    )
+    user_ids: Optional[List[str]] = Field(
+        None, description="User IDs to join the new group in the same transaction"
+    )
+
+    _trim_group_name = field_validator("group_name", mode="before")(_trim_group_name)
+    _reject_separator = field_validator("group_name")(_reject_group_name_separator)
+
+
+class GroupTreeRequest(BaseModel):
+    """Request model for fetching the full group tree of a tenant"""
+
+    tenant_id: str = Field(..., description="Tenant ID to fetch the group tree for")
+
+
+class GroupMoveRequest(BaseModel):
+    """Request model for moving a group under a new parent"""
+
+    parent_group_id: Optional[int] = Field(
+        ..., description="New parent group ID; explicit null moves the group to top level"
+    )
+
+
+class GroupBatchDeleteRequest(BaseModel):
+    """Request model for deleting several groups in one call"""
+
+    group_ids: List[int] = Field(
+        ..., min_length=1, description="Group IDs to delete; whole active subtrees are removed"
+    )
+    expected_group_ids: Optional[List[int]] = Field(
+        None,
+        description="Optional confirmed deletion scope (whole subtree, roots included); "
+        "when provided and it differs from the collected targets the delete is refused",
+    )
+    expected_member_binding_count: Optional[int] = Field(
+        None,
+        ge=0,
+        description="Optional confirmed member binding count; when provided and it differs "
+        "from the actual count the delete is refused",
+    )
+
+
+class GroupDeleteImpactRequest(BaseModel):
+    """Request model for previewing the cascade impact of deleting several groups"""
+
+    group_ids: List[int] = Field(
+        ..., min_length=1, description="Group IDs to preview; whole active subtrees are counted"
+    )
+
+
+class GroupBatchMoveRequest(BaseModel):
+    """Request model for moving several groups under one new parent"""
+
+    group_ids: List[int] = Field(
+        ..., min_length=1, description="Group IDs to move; each keeps its own subtree"
+    )
+    parent_group_id: Optional[int] = Field(
+        ..., description="New parent group ID; explicit null moves them to top level"
     )
 
 
 class GroupUpdateRequest(BaseModel):
     """Request model for updating group information"""
 
-    group_name: Optional[str] = Field(None, description="New group name")
+    group_name: Optional[str] = Field(
+        None,
+        min_length=1,
+        max_length=GROUP_NAME_MAX_LENGTH,
+        description=(
+            "New group display name without surrounding whitespace; 1 to "
+            f"{GROUP_NAME_MAX_LENGTH} characters and no '{GROUP_NAME_PATH_SEPARATOR}'"
+        ),
+    )
     group_description: Optional[str] = Field(None, description="New group description")
+
+    _trim_group_name = field_validator("group_name", mode="before")(_trim_group_name)
+    _reject_separator = field_validator("group_name")(_reject_group_name_separator)
 
 
 class GroupListRequest(BaseModel):
@@ -255,6 +400,14 @@ class GroupMembersUpdateRequest(BaseModel):
 
     user_ids: List[str] = Field(
         ..., description="List of user IDs to set as group members"
+    )
+
+
+class GroupMembersBatchRemoveRequest(BaseModel):
+    """Request model for removing several members from one group in one call"""
+
+    user_ids: List[str] = Field(
+        ..., min_length=1, description="User IDs to remove from the group"
     )
 
 
@@ -344,3 +497,24 @@ class InvitationUseResponse(BaseModel):
     invitation_id: int = Field(..., description="Invitation ID")
     code_type: str = Field(..., description="Code type")
     group_ids: Optional[List[int]] = Field(None, description="Associated group IDs")
+
+
+MAX_BULK_USERS = 500
+
+
+class ManagedUserSelection(BaseModel):
+    tenant_id: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    user_ids: Annotated[list[Annotated[str, StringConstraints(min_length=1, max_length=100)]],
+                        Field(min_length=1, max_length=MAX_BULK_USERS)]
+
+
+class PasswordResetVerification(BaseModel):
+    password: SecretStr
+
+
+class PasswordResetProof(BaseModel):
+    proof: SecretStr
+
+
+class PasswordResetRequest(PasswordResetProof):
+    password: SecretStr

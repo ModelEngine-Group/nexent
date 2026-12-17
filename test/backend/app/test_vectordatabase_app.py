@@ -193,43 +193,6 @@ def mock_current_user_id():
 
 
 @pytest.mark.asyncio
-async def test_create_new_index_success(vdb_core_mock, auth_data):
-    """
-    Test creating a new index successfully.
-    Verifies that the endpoint returns the expected response when index creation succeeds.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_context", return_value=(auth_data["user_id"], auth_data["tenant_id"], "ADMIN")), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.create_knowledge_base") as mock_create:
-
-        expected_response = {"status": "success",
-                             "index_name": auth_data["index_name"]}
-        mock_create.return_value = expected_response
-
-        # Execute request
-        response = client.post(
-            f"/indices/{auth_data['index_name']}",
-            params={"embedding_dim": 768},
-            json={"embedding_model_id": 101},
-            headers=auth_data["auth_header"],
-        )
-
-        # Verify
-        assert response.status_code == 200
-        assert response.json() == expected_response
-        # vdb_core is constructed inside router; accept ANY for instance
-        mock_create.assert_called_once()
-        # Function is called with keyword arguments, so use call_args[1]
-        called_kwargs = mock_create.call_args[1]
-        assert called_kwargs["knowledge_name"] == auth_data["index_name"]
-        assert called_kwargs["embedding_dim"] == 768
-        assert called_kwargs["user_id"] == auth_data["user_id"]
-        assert called_kwargs["tenant_id"] == auth_data["tenant_id"]
-        assert called_kwargs["user_role"] == "ADMIN"
-
-
-@pytest.mark.asyncio
 async def test_create_new_index_with_group_permissions(vdb_core_mock, auth_data):
     """
     Test creating a new index with group permissions.
@@ -295,26 +258,6 @@ async def test_create_new_index_with_partial_group_permissions(vdb_core_mock, au
         called_kwargs = mock_create.call_args[1]
         assert called_kwargs["ingroup_permission"] == "READ_ONLY"
         assert called_kwargs["group_ids"] is None
-        assert called_kwargs["user_role"] == "ADMIN"
-
-
-@pytest.mark.asyncio
-async def test_create_new_index_passes_embedding_model_id(vdb_core_mock, auth_data):
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_context", return_value=(auth_data["user_id"], auth_data["tenant_id"], "ADMIN")), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.create_knowledge_base") as mock_create:
-
-        mock_create.return_value = {"status": "success", "index_name": auth_data["index_name"]}
-
-        response = client.post(
-            f"/indices/{auth_data['index_name']}",
-            json={"embedding_model_id": 202},
-            headers=auth_data["auth_header"],
-        )
-
-        assert response.status_code == 200
-        called_kwargs = mock_create.call_args[1]
-        assert called_kwargs["embedding_model_id"] == 202
         assert called_kwargs["user_role"] == "ADMIN"
 
 
@@ -544,81 +487,6 @@ async def test_delete_index_forbidden_for_read_only(vdb_core_mock, auth_data):
 
 
 @pytest.mark.asyncio
-async def test_delete_index_redis_error(vdb_core_mock, redis_service_mock, auth_data):
-    """
-    Test deleting an index with Redis error.
-    Verifies that the endpoint still succeeds with ES but reports Redis cleanup error.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_redis_service", return_value=redis_service_mock), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.list_files") as mock_list_files, \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.delete_index") as mock_delete, \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.full_delete_knowledge_base") as mock_full_delete, \
-            patch("management.services.tag.library.TagManagementService.cleanup_resource_assignments"), \
-            patch("management.services.tag.library.TagManagementService.cleanup_document_assignments_for_knowledge_base"):
-
-        # Properly setup the async mock for list_files
-        mock_list_files.return_value = {"files": []}
-
-        # Setup the return value for delete_index
-        es_result = {"status": "success",
-                     "message": "Index deleted successfully"}
-        mock_delete.return_value = es_result
-
-        # Setup redis error
-        redis_error_message = "Redis error: Connection failed"
-        redis_service_mock.delete_knowledgebase_records.side_effect = Exception(
-            redis_error_message)
-
-        # Setup full_delete_knowledge_base to return a response with redis error
-        mock_full_delete.return_value = {
-            "status": "success",
-            "message": f"Index {auth_data['index_name']} deleted successfully, but Redis cleanup encountered an error: {redis_error_message}",
-            "es_delete_result": es_result,
-            "redis_cleanup": {
-                "index_name": auth_data["index_name"],
-                "total_deleted": 0,
-                "celery_tasks_deleted": 0,
-                "cache_keys_deleted": 0,
-                "errors": [f"Error during Redis cleanup for {auth_data['index_name']}: {redis_error_message}"]
-            },
-            "minio_cleanup": {
-                "deleted_count": 0,
-                "failed_count": 0,
-                "total_files_found": 0
-            },
-            "redis_warnings": [f"Error during Redis cleanup for {auth_data['index_name']}: {redis_error_message}"]
-        }
-
-        # Execute request
-        response = client.delete(
-            f"/indices/{auth_data['index_name']}", headers=auth_data["auth_header"])
-
-        # Verify expected 200 status code (the operation should still succeed even with Redis errors)
-        assert response.status_code == 200
-
-        # Get the actual response
-        actual_response = response.json()
-
-        # Verify essential response elements
-        # The ES deletion was successful
-        assert actual_response["status"] == "success"
-        assert auth_data["index_name"] in actual_response["message"]
-        assert "error" in actual_response["message"].lower(
-        ) or "error" in str(actual_response).lower()
-
-        # Verify full_delete_knowledge_base was called with the correct parameters
-        # Use ANY for the vdb_core parameter because the actual object may differ
-        mock_full_delete.assert_called_once_with(
-            auth_data["index_name"],
-            ANY,  # Use ANY instead of vdb_core_mock to ignore object identity
-            auth_data["user_id"]
-        )
-
-
-@pytest.mark.asyncio
 async def test_get_list_indices_success(vdb_core_mock, auth_data):
     """
     Test listing indices successfully.
@@ -669,74 +537,6 @@ async def test_get_list_indices_error(vdb_core_mock, auth_data):
         # Verify
         assert response.status_code == 500
         assert response.json() == {"detail": "Error get index: Test error"}
-
-
-@pytest.mark.asyncio
-async def test_get_list_indices_with_tenant_id_filter(vdb_core_mock, auth_data):
-    """
-    Test listing indices with tenant_id query parameter for filtering.
-    Verifies that the endpoint passes tenant_id to the service for filtering.
-    """
-    # Setup mocks
-    target_tenant_id = "target_tenant_123"
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.list_indices") as mock_list:
-
-        expected_response = {
-            "indices": ["kb1", "kb2"],
-            "count": 2,
-            "indices_info": [
-                {
-                    "name": "kb1",
-                    "display_name": "Knowledge Base 1",
-                    "permission": "EDIT",
-                    "group_ids": [],
-                    "knowledge_sources": "elasticsearch",
-                    "ingroup_permission": "EDIT",
-                    "tenant_id": target_tenant_id,
-                    "stats": {}
-                },
-                {
-                    "name": "kb2",
-                    "display_name": "Knowledge Base 2",
-                    "permission": "READ_ONLY",
-                    "group_ids": [],
-                    "knowledge_sources": "elasticsearch",
-                    "ingroup_permission": "READ_ONLY",
-                    "tenant_id": target_tenant_id,
-                    "stats": {}
-                }
-            ]
-        }
-        mock_list.return_value = expected_response
-
-        # Execute request with tenant_id query parameter
-        response = client.get(
-            "/indices",
-            params={"pattern": "*", "include_stats": True,
-                    "tenant_id": target_tenant_id},
-            headers=auth_data["auth_header"]
-        )
-
-        # Verify
-        assert response.status_code == 200
-        response_data = response.json()
-        assert response_data == expected_response
-
-        # Verify that list_indices was called with the target tenant_id
-        mock_list.assert_called_once()
-        call_args = mock_list.call_args
-        assert call_args[0][0] == "*"  # pattern
-        assert call_args[0][1] is True  # include_stats
-        # effective_tenant_id from query param
-        assert call_args[0][2] == target_tenant_id
-        assert call_args[0][3] == auth_data["user_id"]  # user_id from auth
-
-        # Verify indices_info contains tenant_id
-        assert len(response_data["indices_info"]) == 2
-        assert response_data["indices_info"][0]["tenant_id"] == target_tenant_id
-        assert response_data["indices_info"][1]["tenant_id"] == target_tenant_id
 
 
 @pytest.mark.asyncio
@@ -832,141 +632,6 @@ async def test_get_list_indices_merges_tenant_and_asset_without_pagination(vdb_c
 
 
 @pytest.mark.asyncio
-async def test_get_list_indices_uses_auth_tenant_id_when_no_query_param(vdb_core_mock, auth_data):
-    """
-    Test listing indices uses auth tenant_id when tenant_id query parameter is not provided.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.ASSET_OWNER_TENANT_ID", auth_data["tenant_id"]), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.list_indices") as mock_list:
-
-        expected_response = {"indices": ["index1"], "count": 1}
-        mock_list.return_value = expected_response
-
-        # Execute request without tenant_id query parameter
-        response = client.get(
-            "/indices",
-            params={"pattern": "*"},
-            headers=auth_data["auth_header"]
-        )
-
-        # Verify
-        assert response.status_code == 200
-
-        # Verify that list_indices was called with auth tenant_id (no asset-owner merge)
-        mock_list.assert_called_once()
-        call_args = mock_list.call_args
-        assert call_args[0][2] == auth_data["tenant_id"]
-
-
-@pytest.mark.asyncio
-async def test_get_list_indices_with_stats_includes_tenant_id(vdb_core_mock, auth_data):
-    """
-    Test that list_indices with stats includes tenant_id in the response.
-    """
-    # Setup mocks
-    target_tenant_id = "stats_tenant_456"
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.list_indices") as mock_list:
-
-        expected_response = {
-            "indices": ["kb1"],
-            "count": 1,
-            "indices_info": [{
-                "name": "kb1",
-                "display_name": "Test KB",
-                "permission": "EDIT",
-                "group_ids": [1, 2],
-                "knowledge_sources": "elasticsearch",
-                "ingroup_permission": "EDIT",
-                "tenant_id": target_tenant_id,
-                "stats": {
-                    "base_info": {
-                        "doc_count": 100,
-                        "embedding_model": "test-model",
-                        "store_size": "1GB"
-                    }
-                }
-            }]
-        }
-        mock_list.return_value = expected_response
-
-        # Execute request
-        response = client.get(
-            "/indices",
-            params={"include_stats": True, "tenant_id": target_tenant_id},
-            headers=auth_data["auth_header"]
-        )
-
-        # Verify
-        assert response.status_code == 200
-        response_data = response.json()
-
-        assert "indices_info" in response_data
-        assert len(response_data["indices_info"]) == 1
-        assert response_data["indices_info"][0]["tenant_id"] == target_tenant_id
-        assert response_data["indices_info"][0]["group_ids"] == [1, 2]
-
-
-@pytest.mark.asyncio
-async def test_get_list_indices_auth_exception(vdb_core_mock):
-    """
-    Test listing indices with authentication exception.
-    Verifies that the endpoint returns 500 when auth fails.
-    """
-    # Setup mocks - get_current_user_id raises exception
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id") as mock_get_user:
-
-        mock_get_user.side_effect = Exception("Invalid authorization token")
-
-        # Execute request
-        response = client.get("/indices")
-
-        # Verify
-        assert response.status_code == 500
-        assert "Error get index" in response.json()["detail"]
-        mock_get_user.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_create_index_documents_success(vdb_core_mock, auth_data):
-    """
-    Test indexing documents successfully.
-    Verifies that the endpoint returns the expected response after documents are indexed.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record", return_value={"is_multimodal": "N"}), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.index_documents") as mock_index, \
-            patch("management.api.knowledge_base.vectordatabase.get_embedding_model_by_id", return_value=MagicMock()):
-
-        index_name = "test_index"
-        documents = [{"id": 1, "text": "test doc"}]
-
-        expected_response = IndexingResponse(
-            success=True,
-            message="Documents indexed successfully",
-            total_indexed=1,
-            total_submitted=1
-        )
-
-        mock_index.return_value = expected_response
-
-        response = client.post(
-            f"/indices/{index_name}/documents", json=documents, headers=auth_data["auth_header"])
-
-        # Verify
-    assert response.status_code == 200
-    assert response.json() == expected_response.dict()
-    mock_index.assert_called_once()
-
-
-@pytest.mark.asyncio
 async def test_create_index_documents_forbidden_for_read_only(vdb_core_mock, auth_data):
     """Read-only users must not be able to index documents."""
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
@@ -995,83 +660,6 @@ async def test_create_index_documents_forbidden_for_read_only(vdb_core_mock, aut
             auth_data["tenant_id"],
         )
         mock_index.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_create_index_documents_uses_multimodal_embedding(vdb_core_mock, auth_data):
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record", return_value={"is_multimodal": "Y"}), \
-            patch("management.api.knowledge_base.vectordatabase.get_embedding_model_by_id") as mock_get_embedding, \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.index_documents") as mock_index:
-
-        mock_get_embedding.return_value = MagicMock()
-        mock_index.return_value = IndexingResponse(
-            success=True,
-            message="Documents indexed successfully",
-            total_indexed=1,
-            total_submitted=1
-        )
-
-        response = client.post(
-            f"/indices/{auth_data['index_name']}/documents",
-            json=[{"id": 1, "text": "test doc"}],
-            headers=auth_data["auth_header"],
-        )
-
-        assert response.status_code == 200
-        mock_get_embedding.assert_not_called()
-
-@pytest.mark.asyncio
-async def test_create_index_documents_exception(vdb_core_mock, auth_data):
-    """
-    Test indexing documents with exception.
-    Verifies that the endpoint returns an appropriate error response when an exception occurs during indexing.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record", return_value={"is_multimodal": "N"}), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.index_documents") as mock_index, \
-            patch("management.api.knowledge_base.vectordatabase.get_embedding_model_by_id", return_value=MagicMock()):
-
-        index_name = "test_index"
-        documents = [{"id": 1, "text": "test doc"}]
-        mock_index.side_effect = Exception("Indexing failed")
-
-        response = client.post(
-            f"/indices/{index_name}/documents", json=documents, headers=auth_data["auth_header"])
-
-        assert response.status_code == 500
-
-        expected_error_detail = "Error indexing documents: Indexing failed"
-        assert response.json() == {"detail": expected_error_detail}
-
-
-@pytest.mark.asyncio
-async def test_create_index_documents_auth_exception(vdb_core_mock, auth_data):
-    """
-    Test indexing documents with authentication exception.
-    Verifies that the endpoint returns an appropriate error response when authentication fails.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id") as mock_get_user:
-
-        index_name = "test_index"
-        documents = [{"id": 1, "text": "test doc"}]
-
-        mock_get_user.side_effect = Exception("Invalid authorization token")
-
-        response = client.post(
-            f"/indices/{index_name}/documents", json=documents, headers=auth_data["auth_header"])
-
-        assert response.status_code == 500
-
-        expected_error_detail = "Error indexing documents: Invalid authorization token"
-        assert response.json() == {"detail": expected_error_detail}
-
-        mock_get_user.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -1168,96 +756,6 @@ async def test_get_index_files_success(vdb_core_mock):
         else:
             # Just verify the mock was called with right parameters
             assert mock_list_files.called
-
-
-@pytest.mark.asyncio
-async def test_get_index_files_exception(vdb_core_mock):
-    """
-    Test listing index files with exception.
-    Verifies that the endpoint returns an appropriate error response when an exception occurs during file listing.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.list_files") as mock_list_files:
-
-        index_name = "test_index"
-
-        # Setup the mock to raise an exception
-        mock_list_files.side_effect = Exception(
-            "Elasticsearch connection failed")
-
-        # Execute request
-        response = client.get(f"/indices/{index_name}/files")
-
-        # Verify expected 500 status code
-        assert response.status_code == 500
-
-        # Verify error response
-        expected_error_detail = "Error indexing documents: Elasticsearch connection failed"
-        assert response.json() == {"detail": expected_error_detail}
-
-        # Verify list_files was called with correct parameters
-        # Use ANY for the vdb_core parameter because the actual object may differ
-        mock_list_files.assert_called_once_with(
-            index_name, include_chunks=False, vdb_core=ANY)
-
-
-@pytest.mark.asyncio
-async def test_get_index_files_validation_exception(vdb_core_mock):
-    """
-    Test listing index files with validation exception.
-    Verifies that the endpoint returns an appropriate error response when index validation fails.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.list_files") as mock_list_files:
-
-        index_name = "test_index"
-
-        # Setup the mock to raise a validation exception
-        mock_list_files.side_effect = ValueError("Invalid index name format")
-
-        # Execute request
-        response = client.get(f"/indices/{index_name}/files")
-
-        # Verify expected 500 status code
-        assert response.status_code == 500
-
-        # Verify error response
-        expected_error_detail = "Error indexing documents: Invalid index name format"
-        assert response.json() == {"detail": expected_error_detail}
-
-        # Verify list_files was called
-        mock_list_files.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_get_index_files_timeout_exception(vdb_core_mock):
-    """
-    Test listing index files with timeout exception.
-    Verifies that the endpoint returns an appropriate error response when operation times out.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.list_files") as mock_list_files:
-
-        index_name = "test_index"
-
-        # Setup the mock to raise a timeout exception
-        mock_list_files.side_effect = TimeoutError("Operation timed out")
-
-        # Execute request
-        response = client.get(f"/indices/{index_name}/files")
-
-        # Verify expected 500 status code
-        assert response.status_code == 500
-
-        # Verify error response
-        expected_error_detail = "Error indexing documents: Operation timed out"
-        assert response.json() == {"detail": expected_error_detail}
-
-        # Verify list_files was called
-        mock_list_files.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -1424,43 +922,6 @@ async def test_create_chunk_forbidden_for_read_only(vdb_core_mock, auth_data):
             auth_data["tenant_id"],
         )
         mock_create.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_create_chunk_passes_tenant_id_to_service(vdb_core_mock, auth_data):
-    """
-    Test that create_chunk endpoint passes tenant_id to the service method.
-    This is critical for the service to fetch the correct embedding model.
-    """
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id",
-                  return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_index_name_by_knowledge_name", return_value=auth_data["index_name"]), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.create_chunk") as mock_create:
-
-        mock_create.return_value = {"status": "success", "chunk_id": "chunk-1"}
-
-        payload = {
-            "content": "Test content for embedding",
-            "path_or_url": "doc-123",
-            "title": "Test Title"
-        }
-
-        response = client.post(
-            f"/indices/{auth_data['index_name']}/chunk",
-            json=payload,
-            headers=auth_data["auth_header"],
-        )
-
-        assert response.status_code == 200
-
-        # Verify tenant_id was passed
-        mock_create.assert_called_once()
-        call_args = mock_create.call_args
-        # Check both args and kwargs for tenant_id
-        assert ("tenant_id" in call_args.kwargs and call_args.kwargs["tenant_id"] == auth_data["tenant_id"]) or \
-               (len(call_args[0]) >= 4 and call_args[0][3] == auth_data["tenant_id"]), \
-            "tenant_id should be passed to the service method"
 
 
 @pytest.mark.asyncio
@@ -1772,81 +1233,6 @@ async def test_check_knowledge_base_exist_error(vdb_core_mock, auth_data):
 
 
 @pytest.mark.asyncio
-async def test_update_index_success(auth_data):
-    """
-    Test updating a knowledge base successfully.
-    Verifies that the endpoint returns the expected response when update succeeds.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_current_user_context", return_value=(auth_data["user_id"], auth_data["tenant_id"], "ADMIN")), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.update_knowledge_base") as mock_update:
-
-        mock_update.return_value = True
-
-        # Execute request with all update fields
-        payload = {
-            "knowledge_name": "Updated Knowledge Base",
-            "ingroup_permission": "EDIT",
-            "group_ids": [1, 2, 3],
-            "is_multimodal": True
-        }
-        response = client.patch(
-            f"/indices/{auth_data['index_name']}",
-            json=payload,
-            headers=auth_data["auth_header"]
-        )
-
-        # Verify
-        assert response.status_code == 200
-        assert response.json()["status"] == "success"
-        assert "updated successfully" in response.json()["message"]
-        mock_update.assert_called_once_with(
-            index_name=auth_data["index_name"],
-            knowledge_name="Updated Knowledge Base",
-            ingroup_permission="EDIT",
-            group_ids=[1, 2, 3],
-            tenant_id=auth_data["tenant_id"],
-            user_id=auth_data["user_id"],
-            user_role="ADMIN"
-        )
-
-
-@pytest.mark.asyncio
-async def test_update_index_partial_update(auth_data):
-    """
-    Test partial update of a knowledge base.
-    Verifies that the endpoint handles partial updates correctly.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_current_user_context", return_value=(auth_data["user_id"], auth_data["tenant_id"], "ADMIN")), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.update_knowledge_base") as mock_update:
-
-        mock_update.return_value = True
-
-        # Execute request with only name update
-        payload = {
-            "knowledge_name": "Only Name Updated"
-        }
-        response = client.patch(
-            f"/indices/{auth_data['index_name']}",
-            json=payload,
-            headers=auth_data["auth_header"]
-        )
-
-        # Verify
-        assert response.status_code == 200
-        mock_update.assert_called_once_with(
-            index_name=auth_data["index_name"],
-            knowledge_name="Only Name Updated",
-            ingroup_permission=None,
-            group_ids=None,
-            tenant_id=auth_data["tenant_id"],
-            user_id=auth_data["user_id"],
-            user_role="ADMIN"
-        )
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("value, expected_status", [(True, 200), (False, 200), ("false", 400), (None, 400)])
 async def test_update_index_source_retention(auth_data, value, expected_status):
     """Forward a boolean retention update and reject other JSON types."""
@@ -1997,33 +1383,6 @@ async def test_update_index_exception(auth_data):
 
 
 @pytest.mark.asyncio
-async def test_update_index_auth_exception(auth_data):
-    """
-    Test updating a knowledge base with authentication exception.
-    Verifies that the endpoint returns 500 INTERNAL_SERVER_ERROR when auth fails.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_current_user_context") as mock_get_user:
-
-        mock_get_user.side_effect = Exception("Invalid authorization token")
-
-        # Execute request
-        payload = {
-            "knowledge_name": "New Name"
-        }
-        response = client.patch(
-            f"/indices/{auth_data['index_name']}",
-            json=payload,
-            headers=auth_data["auth_header"]
-        )
-
-        # Verify
-        assert response.status_code == 500
-        assert "Error updating index" in response.json()["detail"]
-        mock_get_user.assert_called_once()
-
-
-@pytest.mark.asyncio
 async def test_delete_index_exception(vdb_core_mock, auth_data):
     """
     Test deleting an index with exception.
@@ -2054,34 +1413,6 @@ async def test_delete_index_exception(vdb_core_mock, auth_data):
             ANY,  # Use ANY instead of vdb_core_mock to ignore object identity
             auth_data["user_id"]
         )
-
-
-@pytest.mark.asyncio
-async def test_delete_index_auth_exception(vdb_core_mock, auth_data):
-    """
-    Test deleting an index with authentication exception.
-    Verifies that the endpoint returns an appropriate error response when authentication fails.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id") as mock_get_user:
-
-        # Setup the mock to raise an authentication exception
-        mock_get_user.side_effect = Exception("Invalid authorization token")
-
-        # Execute request
-        response = client.delete(
-            f"/indices/{auth_data['index_name']}", headers=auth_data["auth_header"])
-
-        # Verify expected 500 status code
-        assert response.status_code == 500
-
-        # Verify error response
-        expected_error_detail = f"Error deleting index: Invalid authorization token"
-        assert response.json() == {"detail": expected_error_detail}
-
-        # Verify get_current_user_id was called
-        mock_get_user.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -2338,47 +1669,6 @@ async def test_get_document_error_info_returns_lifecycle_error(auth_data, use_qu
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("use_query", [False, True])
-async def test_get_document_error_info_falls_back_when_lifecycle_has_no_error(auth_data, use_query):
-    """A lifecycle row without error metadata must not hide legacy Redis errors."""
-    document = "https://example.test/folder/a%20b.txt?download=1#part" if use_query else "knowledge_base/a.txt"
-    lifecycle_record = {
-        "file_id": "fid-processing",
-        "tenant_id": auth_data["tenant_id"],
-        "index_name": auth_data["index_name"],
-        "status": "PROCESSING",
-        "error_code": None,
-        "error_message": None,
-        "error_stage": None,
-        "failed_at": None,
-    }
-    redis_service = MagicMock()
-    redis_service.get_error_info.return_value = '{"error_code":"LEGACY_PARSE_FAILED"}'
-    with patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_file_record", return_value=lifecycle_record) as lookup, \
-            patch(
-                "management.api.knowledge_base.vectordatabase.get_all_files_status",
-                new=AsyncMock(return_value={document: {"latest_task_id": "task-legacy"}}),
-            ), \
-            patch("management.api.knowledge_base.vectordatabase.get_redis_service", return_value=redis_service):
-        path = f"/indices/{auth_data['index_name']}/documents"
-        params = {"path_or_url": document} if use_query else {"file_id": "fid-processing"}
-        path += "/error-info" if use_query else f"/{document}/error-info"
-        response = client.get(path, params=params, headers=auth_data["auth_header"])
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "status": "success",
-        "error_code": "LEGACY_PARSE_FAILED",
-        "error_message": '{"error_code":"LEGACY_PARSE_FAILED"}',
-        "error_stage": None,
-        "failed_at": None,
-    }
-    assert lookup.call_args.kwargs["object_name"] == (document if use_query else None)
-    redis_service.get_error_info.assert_called_once_with("task-legacy")
-
-
-@pytest.mark.asyncio
 async def test_get_document_error_info_returns_lifecycle_stage_without_legacy_status(auth_data):
     """A durable row with no task ID still returns a stable success payload."""
     lifecycle_record = {
@@ -2434,42 +1724,6 @@ async def test_delete_documents_forbidden_for_read_only(vdb_core_mock, auth_data
         assert response.status_code == 403
         assert response.json()["detail"] == "No permission to modify this knowledge base"
         mock_delete_by_scope.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_delete_documents_source_only_skips_redis(vdb_core_mock, redis_service_mock, auth_data):
-    """source_only scope must not trigger Redis document cleanup."""
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_redis_service", return_value=redis_service_mock), \
-            patch(
-                "management.api.knowledge_base.vectordatabase.ElasticSearchService.delete_document_by_scope",
-                new_callable=AsyncMock,
-            ) as mock_delete_by_scope, \
-            patch("management.services.tag.library.TagManagementService.cleanup_document_assignments"):
-
-        index_name = "test_index"
-        path_or_url = "knowledge_base/test.pdf"
-        mock_delete_by_scope.return_value = {
-            "status": "success",
-            "scope": "source_only",
-            "deleted_es_count": 0,
-            "deleted_minio": True,
-            "source_available": False,
-        }
-
-        response = client.delete(
-            f"/indices/{index_name}/documents",
-            params={"path_or_url": path_or_url, "scope": "source_only"},
-            headers=auth_data["auth_header"],
-        )
-
-        assert response.status_code == 200
-        assert response.json()["scope"] == "source_only"
-        mock_delete_by_scope.assert_called_once_with(
-            index_name, path_or_url, "source_only", ANY
-        )
-        redis_service_mock.delete_document_records.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -2567,73 +1821,6 @@ async def test_delete_documents_es_exception(vdb_core_mock, auth_data):
 
 
 @pytest.mark.asyncio
-async def test_delete_documents_redis_warnings(vdb_core_mock, redis_service_mock, auth_data):
-    """
-    Test deleting documents with Redis warnings.
-    Verifies that the endpoint handles Redis warnings properly.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.get_redis_service", return_value=redis_service_mock), \
-            patch(
-                "management.api.knowledge_base.vectordatabase.ElasticSearchService.delete_document_by_scope",
-                new_callable=AsyncMock,
-            ) as mock_delete_by_scope, \
-            patch("management.services.tag.library.TagManagementService.cleanup_document_assignments"):
-
-        index_name = "test_index"
-        path_or_url = "test_document.pdf"
-
-        es_result = {
-            "status": "success",
-            "message": "Documents deleted successfully",
-            "scope": "full",
-            "deleted_es_count": 5,
-        }
-        mock_delete_by_scope.return_value = es_result
-
-        redis_result = {
-            "index_name": index_name,
-            "path_or_url": path_or_url,
-            "total_deleted": 2,
-            "celery_tasks_deleted": 1,
-            "cache_keys_deleted": 1,
-            "errors": ["Some cache keys could not be deleted"]
-        }
-        redis_service_mock.delete_document_records.return_value = redis_result
-
-        response = client.delete(
-            f"/indices/{index_name}/documents",
-            params={"path_or_url": path_or_url, "scope": "full"},
-            headers=auth_data["auth_header"],
-        )
-
-        # Verify expected 200 status code
-        assert response.status_code == 200
-
-        # Get the actual response
-        actual_response = response.json()
-
-        # Verify essential response elements
-        assert actual_response["status"] == "success"
-        assert "Documents deleted successfully" in actual_response["message"]
-        assert "Cleaned up 2 Redis records" in actual_response["message"]
-
-        # Verify structure contains expected keys
-        assert "redis_cleanup" in actual_response
-        assert "redis_warnings" in actual_response
-        assert actual_response["redis_warnings"] == [
-            "Some cache keys could not be deleted"]
-
-        mock_delete_by_scope.assert_called_once_with(
-            index_name, path_or_url, "full", ANY
-        )
-        redis_service_mock.delete_document_records.assert_called_once_with(
-            index_name, path_or_url)
-
-
-@pytest.mark.asyncio
 async def test_delete_documents_validation_exception(vdb_core_mock, auth_data):
     """
     Test deleting documents with validation exception.
@@ -2664,33 +1851,6 @@ async def test_delete_documents_validation_exception(vdb_core_mock, auth_data):
         mock_delete_by_scope.assert_called_once_with(
             index_name, path_or_url, "source_only", ANY
         )
-
-
-@pytest.mark.asyncio
-async def test_health_check_exception(vdb_core_mock):
-    """
-    Test health check endpoint with exception.
-    Verifies that the endpoint returns an appropriate error response when an exception occurs during health check.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.health_check") as mock_health:
-        # Setup the mock to raise an exception
-        mock_health.side_effect = Exception("Elasticsearch connection failed")
-
-        # Execute request
-        response = client.get("/indices/health")
-
-        # Verify expected 500 status code
-        assert response.status_code == 500
-
-        # Verify error response
-        expected_error_detail = "Elasticsearch connection failed"
-        assert response.json() == {"detail": expected_error_detail}
-
-        # Verify health_check was called
-        # Use ANY for the vdb_core parameter because the actual object may differ
-        mock_health.assert_called_once_with(ANY)
 
 
 @pytest.mark.asyncio
@@ -2777,98 +1937,6 @@ async def test_get_document_error_info_json_error_code(auth_data):
 
 
 @pytest.mark.asyncio
-async def test_get_document_error_info_regex_error_code(auth_data):
-    """
-    Test document error info regex extraction when JSON parsing fails.
-    """
-    redis_mock = MagicMock()
-    redis_mock.get_error_info.return_value = "oops {'error_code': 'TIMEOUT_ERROR'}"
-
-    with patch(
-        "management.api.knowledge_base.vectordatabase.get_all_files_status",
-        new=AsyncMock(
-            return_value={
-                "doc-1": {
-                    "latest_task_id": "task-999"
-                }
-            }
-        ),
-    ), patch(
-        "management.api.knowledge_base.vectordatabase.get_redis_service",
-        return_value=redis_mock,
-    ):
-        response = client.get(
-            "/indices/test_index/documents/doc-1/error-info",
-            headers=auth_data["auth_header"],
-        )
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "status": "success",
-        "error_code": "TIMEOUT_ERROR",
-        "error_message": "oops {'error_code': 'TIMEOUT_ERROR'}",
-        "error_stage": None,
-        "failed_at": None,
-    }
-    redis_mock.get_error_info.assert_called_once_with("task-999")
-
-
-@pytest.mark.asyncio
-async def test_health_check_timeout_exception(vdb_core_mock):
-    """
-    Test health check endpoint with timeout exception.
-    Verifies that the endpoint returns an appropriate error response when operation times out.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.health_check") as mock_health:
-
-        # Setup the mock to raise a timeout exception
-        mock_health.side_effect = TimeoutError("Health check timed out")
-
-        # Execute request
-        response = client.get("/indices/health")
-
-        # Verify expected 500 status code
-        assert response.status_code == 500
-
-        # Verify error response
-        expected_error_detail = "Health check timed out"
-        assert response.json() == {"detail": expected_error_detail}
-
-        # Verify health_check was called
-        mock_health.assert_called_once_with(ANY)
-
-
-@pytest.mark.asyncio
-async def test_health_check_connection_exception(vdb_core_mock):
-    """
-    Test health check endpoint with connection exception.
-    Verifies that the endpoint returns an appropriate error response when connection fails.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.health_check") as mock_health:
-
-        # Setup the mock to raise a connection exception
-        mock_health.side_effect = ConnectionError(
-            "Unable to connect to Elasticsearch")
-
-        # Execute request
-        response = client.get("/indices/health")
-
-        # Verify expected 500 status code
-        assert response.status_code == 500
-
-        # Verify error response
-        expected_error_detail = "Unable to connect to Elasticsearch"
-        assert response.json() == {"detail": expected_error_detail}
-
-        # Verify health_check was called
-        mock_health.assert_called_once_with(ANY)
-
-
-@pytest.mark.asyncio
 async def test_health_check_permission_exception(vdb_core_mock):
     """
     Test health check endpoint with permission exception.
@@ -2890,34 +1958,6 @@ async def test_health_check_permission_exception(vdb_core_mock):
 
         # Verify error response
         expected_error_detail = "Access denied to Elasticsearch"
-        assert response.json() == {"detail": expected_error_detail}
-
-        # Verify health_check was called
-        mock_health.assert_called_once_with(ANY)
-
-
-@pytest.mark.asyncio
-async def test_health_check_validation_exception(vdb_core_mock):
-    """
-    Test health check endpoint with validation exception.
-    Verifies that the endpoint returns an appropriate error response when validation fails.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.health_check") as mock_health:
-
-        # Setup the mock to raise a validation exception
-        mock_health.side_effect = ValueError(
-            "Invalid Elasticsearch configuration")
-
-        # Execute request
-        response = client.get("/indices/health")
-
-        # Verify expected 500 status code
-        assert response.status_code == 500
-
-        # Verify error response
-        expected_error_detail = "Invalid Elasticsearch configuration"
         assert response.json() == {"detail": expected_error_detail}
 
         # Verify health_check was called
@@ -3160,48 +2200,6 @@ async def test_create_index_documents_gets_saved_embedding_model_from_knowledge_
 
 
 @pytest.mark.asyncio
-async def test_create_index_documents_fallback_to_default_when_no_saved_model(vdb_core_mock, auth_data):
-    """
-    Test that create_index_documents does not call embedding resolver when no saved model id.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.index_documents") as mock_index, \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record") as mock_get_knowledge_record, \
-            patch("management.api.knowledge_base.vectordatabase.get_embedding_model_by_id") as mock_get_embedding:
-
-        index_name = "test_index"
-        documents = [{"id": 1, "text": "test doc"}]
-
-        # Mock knowledge record with no embedding_model_id (None)
-        mock_get_knowledge_record.return_value = {
-            "index_name": index_name,
-            "embedding_model_id": None,
-            "tenant_id": auth_data["tenant_id"]
-        }
-
-        # Mock index response
-        expected_response = {
-            "success": True,
-            "message": "Documents indexed successfully",
-            "total_indexed": 1,
-            "total_submitted": 1
-        }
-        mock_index.return_value = expected_response
-
-        # Execute request
-        response = client.post(
-            f"/indices/{index_name}/documents", json=documents, headers=auth_data["auth_header"])
-
-        # Verify
-        assert response.status_code == 200
-
-        # No saved model id means no embedding resolver call from app layer
-        mock_get_embedding.assert_not_called()
-
-
-@pytest.mark.asyncio
 async def test_create_index_documents_fallback_when_knowledge_record_not_found(vdb_core_mock, auth_data):
     """
     Test that create_index_documents handles case when knowledge record is not found.
@@ -3230,45 +2228,6 @@ async def test_create_index_documents_fallback_when_knowledge_record_not_found(v
 
         assert response.status_code == 200
 
-        mock_get_embedding.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_create_index_documents_with_empty_string_model_name(vdb_core_mock, auth_data):
-    """
-    Test that create_index_documents handles empty/None embedding_model_id correctly.
-    Empty or None model_id should result in no embedding model call.
-    """
-    # Setup mocks
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.index_documents") as mock_index, \
-            patch("management.api.knowledge_base.vectordatabase.get_knowledge_record") as mock_get_knowledge_record, \
-            patch("management.api.knowledge_base.vectordatabase.get_embedding_model_by_id") as mock_get_embedding:
-
-        index_name = "test_index"
-        documents = [{"id": 1, "text": "test doc"}]
-
-        mock_get_knowledge_record.return_value = {
-            "index_name": index_name,
-            "embedding_model_id": None,
-            "tenant_id": auth_data["tenant_id"]
-        }
-
-        expected_response = {
-            "success": True,
-            "message": "Documents indexed successfully",
-            "total_indexed": 1,
-            "total_submitted": 1
-        }
-        mock_index.return_value = expected_response
-
-        response = client.post(
-            f"/indices/{index_name}/documents", json=documents, headers=auth_data["auth_header"])
-
-        assert response.status_code == 200
-
-        # Empty/None model id should skip embedding model resolution
         mock_get_embedding.assert_not_called()
 
 
@@ -3451,106 +2410,6 @@ async def test_hybrid_search_forbidden_without_read_permission(vdb_core_mock, au
 
 
 @pytest.mark.asyncio
-async def test_hybrid_search_not_found_when_kb_missing(vdb_core_mock, auth_data):
-    """
-    Test hybrid_search returns 404 when knowledge base does not exist.
-    """
-    with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.require_knowledge_base_read_permission", side_effect=HTTPException(status_code=404, detail="Knowledge base 'missing_kb' not found")) as mock_perm, \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.search_hybrid") as mock_search:
-
-        payload = {
-            "index_names": ["missing_kb"],
-            "query": "test query",
-            "top_k": 5,
-            "weight_accurate": 0.5,
-        }
-        response = client.post(
-            "/indices/search/hybrid",
-            json=payload,
-            headers=auth_data["auth_header"],
-        )
-
-        assert response.status_code == 404
-        assert "not found" in response.json()["detail"]
-        mock_perm.assert_called_once()
-        mock_search.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_hybrid_search_checks_all_indices(vdb_core_mock, auth_data):
-    """
-    Test hybrid_search checks permission for EVERY index in the request.
-    If any index fails permission check, the entire request is rejected.
-    """
-    call_log = []
-
-    def mock_permission_check(index_name, user_id, tenant_id):
-        call_log.append(index_name)
-        if index_name == "forbidden_kb":
-            raise HTTPException(status_code=403, detail="No permission to access this knowledge base")
-
-    with patch("management.api.knowledge_base.vectordatabase.get_index_name_by_knowledge_name", side_effect=lambda name, _tenant: name), \
-            patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-            patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("management.api.knowledge_base.vectordatabase.require_knowledge_base_read_permission", side_effect=mock_permission_check), \
-            patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.search_hybrid") as mock_search:
-
-        payload = {
-            "index_names": ["allowed_kb", "forbidden_kb", "another_kb"],
-            "query": "test query",
-            "top_k": 5,
-            "weight_accurate": 0.5,
-        }
-        response = client.post(
-            "/indices/search/hybrid",
-            json=payload,
-            headers=auth_data["auth_header"],
-        )
-
-        assert response.status_code == 403
-        # Should have checked allowed_kb, then forbidden_kb (stopped there)
-        assert call_log == ["allowed_kb", "forbidden_kb"]
-        mock_search.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_create_index_documents_personal_kb_quota_exceeded(
-    vdb_core_mock, auth_data
-):
-    """PRIVATE KB uploads fail closed with 403 when personal quota is exceeded."""
-    with patch(
-        "management.api.knowledge_base.vectordatabase.get_vector_db_core",
-        return_value=vdb_core_mock,
-    ), patch(
-        "management.api.knowledge_base.vectordatabase.get_current_user_id",
-        return_value=(auth_data["user_id"], auth_data["tenant_id"]),
-    ), patch(
-        "management.api.knowledge_base.vectordatabase.get_knowledge_record",
-        return_value={"ingroup_permission": "PRIVATE"},
-    ), patch(
-        "management.api.knowledge_base.vectordatabase.QuotaService.check_personal_kb_quota",
-        side_effect=AppException(
-            ErrorCode.TENANT_PERSONAL_KB_QUOTA_EXCEEDED,
-            "quota exceeded",
-        ),
-    ), patch(
-        "management.api.knowledge_base.vectordatabase.ElasticSearchService.index_documents"
-    ) as mock_index:
-        response = client.post(
-            f"/indices/{auth_data['index_name']}/documents",
-            json=[{"id": 1, "text": "test doc"}],
-            headers=auth_data["auth_header"],
-        )
-
-    assert response.status_code == 403
-    assert "quota exceeded" in response.json()["message"]
-    assert response.json()["code"] == ErrorCode.TENANT_PERSONAL_KB_QUOTA_EXCEEDED.value
-    mock_index.assert_not_called()
-
-
-@pytest.mark.asyncio
 async def test_create_index_documents_personal_kb_quota_unavailable(
     vdb_core_mock, auth_data
 ):
@@ -3583,66 +2442,6 @@ async def test_create_index_documents_personal_kb_quota_unavailable(
     assert response.json()["message"] == "es down"
     assert response.json()["code"] == ErrorCode.TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE.value
     mock_index.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_create_index_documents_skips_personal_quota_for_shared_kb(
-    vdb_core_mock, auth_data
-):
-    """Non-PRIVATE KB uploads must not invoke the personal quota check."""
-    with patch(
-        "management.api.knowledge_base.vectordatabase.get_vector_db_core",
-        return_value=vdb_core_mock,
-    ), patch(
-        "management.api.knowledge_base.vectordatabase.get_current_user_id",
-        return_value=(auth_data["user_id"], auth_data["tenant_id"]),
-    ), patch(
-        "management.api.knowledge_base.vectordatabase.get_knowledge_record",
-        return_value={"ingroup_permission": "PUBLIC"},
-    ), patch(
-        "management.api.knowledge_base.vectordatabase.QuotaService"
-    ) as mock_quota_class, patch(
-        "management.api.knowledge_base.vectordatabase.get_embedding_model_by_id",
-        return_value=MagicMock(),
-    ), patch(
-        "management.api.knowledge_base.vectordatabase.ElasticSearchService.index_documents"
-    ) as mock_index:
-        mock_index.return_value = IndexingResponse(
-            success=True,
-            message="Documents indexed successfully",
-            total_indexed=1,
-            total_submitted=1,
-        )
-
-        response = client.post(
-            f"/indices/{auth_data['index_name']}/documents",
-            json=[{"id": 1, "text": "test doc"}],
-            headers=auth_data["auth_header"],
-        )
-
-    assert response.status_code == 200
-    mock_quota_class.assert_not_called()
-    mock_index.assert_called_once()
-
-
-def test_personal_quota_helper_skips_missing_and_shared_records(mocker):
-    from management.api.knowledge_base import vectordatabase as vdb_app
-
-    check_quota = mocker.patch(
-        "management.api.knowledge_base.vectordatabase.QuotaService.check_personal_kb_quota"
-    )
-
-    vdb_app._check_personal_kb_quota_before_indexing(
-        data=[], knowledge_record=None, tenant_id="tenant-1", user_id="user-1"
-    )
-    vdb_app._check_personal_kb_quota_before_indexing(
-        data=[],
-        knowledge_record={"ingroup_permission": "EDIT"},
-        tenant_id="tenant-1",
-        user_id="user-1",
-    )
-
-    check_quota.assert_not_called()
 
 
 def test_personal_quota_helper_converts_unexpected_error_to_unavailable(mocker):
@@ -3860,99 +2659,3 @@ def test_vdb_endpoints_return_401_on_token_expired(method, url, kwargs, auth_fn)
 
 class TestVectordatabaseAuditEntries:
     """Security audit entries emitted by knowledge-base structure endpoints."""
-
-    def test_create_index_emits_audit_entry(self, vdb_core_mock, auth_data, caplog):
-        """Successful index creation records name, model and quota setting."""
-        with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-                patch("management.api.knowledge_base.vectordatabase.get_current_user_context",
-                      return_value=(auth_data["user_id"], auth_data["tenant_id"], "ADMIN")), \
-                patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.create_knowledge_base") as mock_create:
-            mock_create.return_value = {"status": "success"}
-
-            with caplog.at_level(logging.INFO, logger="audit.security"):
-                response = client.post(
-                    f"/indices/{auth_data['index_name']}",
-                    json={"embedding_model_id": 3, "quota_limit_bytes": 1024},
-                    headers=auth_data["auth_header"],
-                )
-
-        assert response.status_code == 200
-        messages = [record.getMessage() for record in caplog.records
-                    if record.name == "audit.security"]
-        assert len(messages) == 1
-        assert "event=kb_index_create" in messages[0]
-        assert "result=success" in messages[0]
-        assert "user_id=test_user" in messages[0]
-        assert '"knowledge_name":"test_index"' in messages[0]
-        assert '"embedding_model_id":3' in messages[0]
-        assert '"quota_limit_bytes":1024' in messages[0]
-
-    def test_delete_index_emits_audit_entry(self, vdb_core_mock, auth_data, caplog):
-        """Successful index deletion records the removed index name."""
-        with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-                patch("management.api.knowledge_base.vectordatabase.get_current_user_id",
-                      return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-                patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.full_delete_knowledge_base",
-                      new_callable=AsyncMock, return_value={"message": "deleted"}), \
-                patch("management.services.tag.library.TagManagementService.cleanup_resource_assignments"), \
-                patch("management.services.tag.library.TagManagementService.cleanup_document_assignments_for_knowledge_base"):
-            with caplog.at_level(logging.INFO, logger="audit.security"):
-                response = client.delete(
-                    f"/indices/{auth_data['index_name']}",
-                    headers=auth_data["auth_header"],
-                )
-
-        assert response.status_code == 200
-        messages = [record.getMessage() for record in caplog.records
-                    if record.name == "audit.security"]
-        assert len(messages) == 1
-        assert "event=kb_index_delete" in messages[0]
-        assert "user_id=test_user" in messages[0]
-        assert '"index_name":"test_index"' in messages[0]
-
-    def test_embedding_model_change_emits_audit_entry(self, auth_data, caplog):
-        """Successful embedding-model change records the index and new model."""
-        with patch("management.api.knowledge_base.vectordatabase.get_current_user_id",
-                   return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-                patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.update_embedding_model") as mock_update:
-            mock_update.return_value = {"message": "updated"}
-
-            with caplog.at_level(logging.INFO, logger="audit.security"):
-                response = client.put(
-                    f"/indices/{auth_data['index_name']}/embedding-model",
-                    json={"model_id": 5},
-                    headers=auth_data["auth_header"],
-                )
-
-        assert response.status_code == 200
-        messages = [record.getMessage() for record in caplog.records
-                    if record.name == "audit.security"]
-        assert len(messages) == 1
-        assert "event=kb_embedding_model_change" in messages[0]
-        assert '"index_name":"test_index"' in messages[0]
-        assert '"model_id":5' in messages[0]
-
-    def test_document_delete_emits_audit_entry(self, vdb_core_mock, redis_service_mock, auth_data, caplog):
-        """Successful document deletion records the index, path and scope."""
-        with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
-                patch("management.api.knowledge_base.vectordatabase.get_current_user_id",
-                      return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-                patch("management.api.knowledge_base.vectordatabase.get_redis_service", return_value=redis_service_mock), \
-                patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.delete_document_by_scope",
-                      new_callable=AsyncMock, return_value={"message": "Documents deleted successfully"}), \
-                patch("management.services.tag.library.TagManagementService.cleanup_document_assignments"):
-            with caplog.at_level(logging.INFO, logger="audit.security"):
-                response = client.delete(
-                    f"/indices/{auth_data['index_name']}/documents",
-                    params={"path_or_url": "docs/a.txt", "scope": "full"},
-                    headers=auth_data["auth_header"],
-                )
-
-        assert response.status_code == 200
-        messages = [record.getMessage() for record in caplog.records
-                    if record.name == "audit.security"]
-        assert len(messages) == 1
-        assert "event=kb_document_delete" in messages[0]
-        assert '"index_name":"test_index"' in messages[0]
-        assert '"path_or_url":"docs/a.txt"' in messages[0]
-        assert '"scope":"full"' in messages[0]

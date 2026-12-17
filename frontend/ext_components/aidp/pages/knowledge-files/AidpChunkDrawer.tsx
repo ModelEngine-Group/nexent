@@ -4,7 +4,9 @@
 
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Drawer, Input, Select } from "antd";
+import { Alert, Button, Drawer, Input } from "antd";
+import AidpOntologyTagSelect from "@/ext_components/aidp/shared/components/AidpOntologyTagSelect";
+
 import {
   CloseOutlined,
   DeleteOutlined,
@@ -15,8 +17,11 @@ import type { AidpChunk } from "@/ext_components/aidp/shared/types/chunks";
 import type { AidpOntologyMetadataField } from "@/ext_components/aidp/shared/types/ontology";
 import { normalizeAidpChunkType } from "@/ext_components/aidp/shared/utils/aidpChunkType";
 import { sanitizeAidpTableHtml } from "@/ext_components/aidp/shared/utils/aidpTableHtml";
-import AidpMetadataEditor, { type AidpMetadataRow } from "./AidpMetadataEditor";
-import { formatAidpMetadataDate } from "./utils/aidpMetadataDate";
+import AidpMetadataEditor, {
+  metadataFromRows,
+  parseMetadataValue,
+  type AidpMetadataRow,
+} from "./AidpMetadataEditor";
 import styles from "./AidpSemanticChunks.module.css";
 
 export const AIDP_CHUNK_TEXT_MAX_LENGTH = 10240;
@@ -32,7 +37,7 @@ export interface AidpChunkFormPayload {
   /** True when the tag set changed. */
   tagChanged: boolean;
   tag: string[];
-  metadata_json: Record<string, string | null>;
+  metadata_json: Record<string, string | number | null>;
 }
 
 interface AidpChunkDrawerProps {
@@ -44,8 +49,6 @@ interface AidpChunkDrawerProps {
   /** Bound ontology domain; without it the tag/metadata editors are hidden. */
   odId?: number | string | null;
   metadataFields: AidpOntologyMetadataField[];
-  /** Entity display names of the bound domain, offered as tag choices. */
-  tagOptions: string[];
   onClose: () => void;
   /** Rejecting keeps the drawer open with the entered values intact. */
   onSubmit: (payload: AidpChunkFormPayload) => Promise<void>;
@@ -61,10 +64,7 @@ const buildInitialRows = (
   return fields
     .map((field) => ({
       fieldName: field.field_name,
-      value:
-        field.field_type === "date"
-          ? formatAidpMetadataDate(raw[field.field_name])
-          : String(raw[field.field_name] ?? ""),
+      value: parseMetadataValue(field, raw[field.field_name]) ?? "",
     }))
     .filter((row) => row.value !== "");
 };
@@ -85,7 +85,6 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
   submitting,
   odId,
   metadataFields,
-  tagOptions,
   onClose,
   onSubmit,
 }) => {
@@ -237,12 +236,8 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
   const isTooLong = effectiveLength > AIDP_CHUNK_TEXT_MAX_LENGTH;
 
   const metadataJson = useMemo(() => {
-    const current: Record<string, string> = {};
-    for (const row of effectiveRows) {
-      const value = row.value.trim();
-      if (row.fieldName && value) current[row.fieldName] = value;
-    }
-    const result: Record<string, string | null> = {};
+    const current = metadataFromRows(effectiveRows);
+    const result: Record<string, string | number | null> = {};
     // A field that existed before and is now empty is an explicit deletion.
     for (const row of initialRows) {
       result[row.fieldName] = current[row.fieldName] ?? null;
@@ -260,10 +255,7 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
 
   const metadataChanged = useMemo(() => {
     if (!hasOntology) return false;
-    const initialJson: Record<string, string> = {};
-    for (const row of initialRows) {
-      if (row.value.trim()) initialJson[row.fieldName] = row.value.trim();
-    }
+    const initialJson = metadataFromRows(initialRows);
     const keys = new Set([
       ...Object.keys(metadataJson),
       ...Object.keys(initialJson),
@@ -281,7 +273,11 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
     );
   }, [cleanedTags, hasOntology, initialTags]);
 
-  const canSubmit = !isEmpty && !isTooLong && !submitting;
+  const canSubmit =
+    !isEmpty &&
+    !isTooLong &&
+    !submitting &&
+    !effectiveRows.some((row) => row.invalidNumber);
   // UCD values: 1px border, 4px radius, #DFDFDF default and #0067D1 focus.
   const textAreaBorderColor = isTooLong
     ? "#e02128"
@@ -494,16 +490,11 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
               </div>
               {tagRows.map((tag, index) => (
                 <div key={`tag-${index}`} className={styles.tagTableRow}>
-                  <Select
+                  <AidpOntologyTagSelect<string>
+                    domainId={odId}
                     className={styles.metadataFieldControl}
                     value={tag || undefined}
-                    showSearch
                     allowClear
-                    optionFilterProp="label"
-                    options={tagOptions.map((name) => ({
-                      value: name,
-                      label: name,
-                    }))}
                     placeholder={t("aidpKnowledge.chunkTagsSelectPlaceholder")}
                     onChange={(value?: string) =>
                       setTagRows((current) =>
@@ -575,7 +566,6 @@ const AidpChunkDrawer: React.FC<AidpChunkDrawerProps> = ({
   submitting,
   odId,
   metadataFields,
-  tagOptions,
   onClose,
   onSubmit,
 }) => (
@@ -597,7 +587,6 @@ const AidpChunkDrawer: React.FC<AidpChunkDrawerProps> = ({
         submitting={submitting}
         odId={odId}
         metadataFields={metadataFields}
-        tagOptions={tagOptions}
         onClose={onClose}
         onSubmit={onSubmit}
       />

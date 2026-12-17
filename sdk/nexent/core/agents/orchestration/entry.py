@@ -10,11 +10,16 @@ from dataclasses import replace
 from uuid import uuid4
 
 from nexent.consts.mcp_errors import (
-    classify_mcp_failure, describe_exception_leaf, find_mcp_server_url,
-    is_mcp_connection_timeout_error, is_mcp_timeout_error, mcp_failure_message,
+    classify_mcp_failure,
+    describe_exception_leaf,
+    find_mcp_server_url,
+    is_mcp_connection_timeout_error,
+    is_mcp_timeout_error,
+    mcp_failure_message,
 )
 from nexent.core.agents.contracts.adapter import ModelOutputProtocolExhaustedError
 from nexent.core.agents.contracts.run import AgentRunInfo
+from nexent.core.agents.factory import AgentCoreFactory
 from nexent.core.agents.orchestration.execution import (
     _emit_uncertainty_reserve_warning,
     _get_authorized_context_items,
@@ -49,6 +54,7 @@ from nexent.monitor import (
     set_monitoring_capacity_snapshot,
     set_monitoring_context_budget_snapshot,
 )
+from nexent.monitor.agent_core import recorded_core
 from nexent.monitor.agent_fact import AgentRunObservation
 from nexent.monitor.run_timing import RunTiming
 
@@ -210,12 +216,12 @@ def agent_run_thread(agent_run_info: AgentRunInfo):
     run_id = str(getattr(agent_run_info, "workspace_run_id", None) or uuid4())
     metadata = replace(
         current,
-        extra_metadata={
-            **(current.extra_metadata or {}),
-            "core_type": getattr(agent_run_info.agent_config, "agent_core", "smolagents"),
-        },
         monitoring_run_id=run_id,
         monitoring_root_run_id=run_id,
+        extra_metadata={
+            **(current.extra_metadata or {}),
+            "core_type": recorded_core(AgentCoreFactory.selected_name(agent_run_info)),
+        },
         monitoring_mcp_servers=getattr(agent_run_info, "monitoring_mcp_servers", None) or current.monitoring_mcp_servers,
         monitoring_parent_run_id=None,
         agent_name=current.agent_name or getattr(agent_run_info.agent_config, "name", None),
@@ -235,6 +241,7 @@ def agent_run_thread(agent_run_info: AgentRunInfo):
     agent_run_info.run_timing = timing
     with manager.start_agent_run(metadata, run_timing=timing) as span:
         observation = AgentRunObservation.from_context(get_agent_monitoring_context())
+        failure = None
         try:
             emit_preparation(agent_run_info)
             if local_capture_enabled(manager):
@@ -247,11 +254,16 @@ def agent_run_thread(agent_run_info: AgentRunInfo):
                     core_type=metadata.extra_metadata["core_type"],
                 )
             _agent_run_thread(agent_run_info, observation=observation)
+        except Exception as error:
+            failure = error
+            agent_run_info.attempt_outcome = "failed"
+            raise
         finally:
             try:
                 capture_run_result(
                     manager, span, outcome=getattr(agent_run_info, "attempt_outcome", None),
-                    result=getattr(agent_run_info, "run_result", None),
+                    result=getattr(agent_run_info, "run_result", None), failure=failure,
+                    lang=metadata.language or getattr(getattr(agent_run_info, "observer", None), "lang", "en"),
                 )
             finally:
                 result = timing.finish()

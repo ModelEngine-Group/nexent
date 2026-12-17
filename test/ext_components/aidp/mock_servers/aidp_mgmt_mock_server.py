@@ -1588,6 +1588,14 @@ _DERIVED_KB_FIELDS = frozenset(
 )
 
 
+def _kb_binding_fields(kds_id: str) -> Dict[str, Any]:
+    binding = next((row for row in _ONTOLOGY_BINDINGS if row["kds_id"] == kds_id), None)
+    if not binding:
+        return {"bind_lib_id": 0, "bind_lib_type": "none", "bind_lib_name": ""}
+    domain = _ONTOLOGY_DOMAINS.get(str(binding["od_id"]), {})
+    return {"bind_lib_id": binding["od_id"], "bind_lib_type": "ontology", "bind_lib_name": domain.get("name", "")}
+
+
 def _public_kb_detail(kb: Dict[str, Any]) -> Dict[str, Any]:
     """Mirror the live AIDP detail response, not the mock's internal record.
 
@@ -1845,6 +1853,7 @@ def _doc_effective_status(doc: Dict[str, Any]) -> int | str:
         "UPLOADING": 4,
         "QUEUED": 4,
         "GRAPH_INGESTION_FAILED": 5,
+        "GRAPHFAILED": 5,
     }
     if normalized in aliases:
         return aliases[normalized]
@@ -2332,7 +2341,7 @@ def list_knowledge_bases(
     # Match AIDP's catalog response: file counts come from the dedicated
     # KnowledgeFiles/Count endpoint, not from each KB row.
     items = [
-        {key: value for key, value in kb.items() if key != "document_count"}
+        {key: value for key, value in kb.items() if key != "document_count"} | _kb_binding_fields(kb["kds_id"])
         for kb in all_items[start:end]
     ]
 
@@ -2549,19 +2558,7 @@ def get_knowledge_base(
     # Match AIDP's detail response: file counts come from the Count endpoint
     # and configuration fields stay inside kms_config_str / graph_config.
     result = _public_kb_detail(kb)
-    binding = next(
-        (row for row in _ONTOLOGY_BINDINGS if row.get("kds_id") == kds_id),
-        None,
-    )
-    if binding:
-        domain = _ONTOLOGY_DOMAINS.get(str(binding["od_id"])) or {}
-        result["bind_lib_id"] = binding["od_id"]
-        result["bind_lib_type"] = "ontology"
-        result["bind_lib_name"] = domain.get("name") or ""
-    else:
-        result["bind_lib_id"] = 0
-        result["bind_lib_type"] = "none"
-        result["bind_lib_name"] = ""
+    result.update(_kb_binding_fields(kds_id))
 
     logger.info("GET  kds_id=%s", kds_id)
     return JSONResponse(content=result)
@@ -3420,9 +3417,9 @@ def _ensure_file_chunks(kds_id: str, document: Dict[str, Any]) -> List[Dict[str,
     for index, (text, pages) in enumerate(stubs):
         chunk_type = _DOCUMENT_CHUNK_TYPES[index % len(_DOCUMENT_CHUNK_TYPES)]
         if chunk_type == "IMAGE":
-            # Real AIDP stores each image chunk's picture under
-            # "{kds_id}/{file_ino_no}/{image_uuid}.png" served through
-            # ViewImage; text/table chunks report the literal "null".
+            # The Chunks API reports the picture path as
+            # "{kds_id}/{file_ino_no}/{image_uuid}.png"; FusionSearch exposes
+            # the ViewImage locator derived from it in _retrieval_chunks_for_kb.
             image_file_url = f"{kds_id}/{document.get('file_ino_no')}/{uuid.uuid4()}.png"
         else:
             image_file_url = "null"
@@ -3709,7 +3706,7 @@ def batch_chunk_metadata(
                 if value is None:
                     target.pop(key, None)
                 else:
-                    target[key] = str(value)
+                    target[key] = value
         if tag is not None:
             chunk["tag"] = list(tag)
         success += 1
@@ -3939,7 +3936,8 @@ def knowledge_file_history(
         "total_record_count": len(keyword_items),
         "success_record_count": sum(1 for item in items if item["status"] == 1),
         "processing_record_count": sum(1 for item in items if item["status"] == 2),
-        "failed_record_count": sum(1 for item in items if item["status"] in (3, 5)),
+        "failed_record_count": sum(1 for item in items if item["status"] == 3),
+        "graph_failed_record_count": sum(1 for item in items if item["status"] == 5),
         "waiting_record_count": sum(1 for item in items if item["status"] == 4),
     }
     page = body.page if isinstance(body.page, int) and body.page > 0 else 1
@@ -3980,7 +3978,7 @@ def retry_documents(
 
     success_list: List[Dict[str, str]] = []
     failed_list: List[Dict[str, str]] = []
-    retryable = {3, 5, "3", "5", STATUS_FAILED, "VECTOR_INGESTION_FAILED", "GRAPH_INGESTION_FAILED"}
+    retryable = {3, 5, "3", "5", STATUS_FAILED, "VECTOR_INGESTION_FAILED", "GRAPH_INGESTION_FAILED", "GRAPHFAILED"}
     file_uuids = [entry.file_uuid for entry in body.retry_file_info]
     for file_uuid in dict.fromkeys(file_uuids):
         doc = _find_document(kds_id, file_uuid)
@@ -4010,9 +4008,11 @@ def retry_documents(
 # FusionSearch (preserved from reference mock)
 # =============================================================================
 
-# External online image URLs for multi-modal search results
+# FusionSearch image locators. The first entry uses AIDP's live ViewImage shape
+# so the seeded image chunk can exercise image download paths; the mock serves
+# it through the ViewImage endpoint below.
 _MOCK_IMAGE_URLS = [
-    "https://vcg02.cfp.cn/creative/vcg/nowater800/new/VCG211574918167.jpeg",
+    "aidp-kb-faq/ViewImage/1008_00000000-0000-4000-8000-000000000008.png",
     "https://www.bing.com/th/id/OIP.eAfcHNjS5p2djMc0zAUAXQHaLH?w=193&h=290&c=8&rs=1&qlt=90&o=6&pid=3.1&rm=2",
 ]
 
@@ -4167,25 +4167,41 @@ def _match_metadata(chunk: Dict[str, Any], condition: Optional[MetadataCondition
     return all(results) if condition.logical_operator == "and" else any(results)
 
 
+def _fusion_image_url(file_url: Any) -> str:
+    """Map a Chunks API picture path to the FusionSearch ViewImage locator."""
+    value = str(file_url or "")
+    parts = value.strip("/").split("/")
+    if len(parts) == 3 and parts[1] != "ViewImage":
+        return f"{parts[0]}/ViewImage/{parts[1]}_{parts[2]}"
+    return value
+
+
 def _retrieval_chunks_for_kb(kb_id: str) -> List[Dict[str, Any]]:
     """Use seeded retrieval fixtures, or adapt uploaded document chunks.
 
     The management mock owns the chunks created through the Chunk CRUD
-    endpoints; FusionSearch needs the same data for local demos.
+    endpoints; FusionSearch needs the same data for local demos. FusionSearch
+    exposes image chunks as ``{kds_id}/ViewImage/{ino}_{uuid}.png``, while the
+    Chunks API keeps the raw ``{kds_id}/{ino}/{uuid}.png`` path.
     """
     static_chunks = _CHUNKS_BY_KB.get(kb_id)
     if static_chunks:
         return static_chunks
     chunks = []
     for chunk in _DOCUMENT_CHUNKS_BY_KB.get(kb_id, []):
+        chunk_type = str(chunk.get("chunk_type") or "text")
+        file_url = chunk.get("file_url", "")
+        if chunk_type.upper() == "IMAGE":
+            chunk_type = "image"
+            file_url = _fusion_image_url(file_url)
         chunks.append({
             "id": chunk.get("chunk_id"),
             "score": 0.8,
             "title": chunk.get("file_name", ""),
             "text": chunk.get("chunk_text", ""),
             "metadata": chunk.get("metadata", {}),
-            "chunk_type": chunk.get("chunk_type", "TEXT"),
-            "file_url": chunk.get("file_url", ""),
+            "chunk_type": chunk_type,
+            "file_url": file_url,
             "pages": chunk.get("page_ids", []),
             "retrieval_sources": ["vector_search", "full_text_search"],
             "_search_dynamic": True,

@@ -1,0 +1,71 @@
+schema_version: '1.0'
+stage: D4
+module: CHAT-SIDEBAR
+case:
+  case_id: CHAT-QUESTIONS-D4-001
+  feature_id: CHAT-SIDEBAR
+  requirement_ids: [CHAT-QUESTION-DIRECTORY-20261211]
+  business_rule_ids: [CHAT-SIDEBAR-RULE-016]
+  title: Navigate to an unloaded question from the independent directory
+  type: E2E
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify bounded directory, hover and dated history review in Agent chat and Workbench.
+  preconditions:
+  - The frontend is running with an isolated browser and controlled authenticated history APIs.
+  test_data:
+    profile: mock
+    history: 80 saved turns per surface, with the target outside the newest body and directory pages.
+  steps:
+  - order: 1
+    action: Open each surface and use the wheel beside the question ticks to scroll up. Hover an earlier question.
+    expected: On each surface the directory fits approximately 40 desktop ticks when space permits and fades edges with more ticks beyond them. Scrolling loads one earlier page without reading a preview. Hovering reads only the selected question's reply preview. The body keeps its original page.
+  - order: 2
+    action: Click the unloaded question, scroll within its history window and use the bottom arrow.
+    expected: A single targeted read shows the question and nearby history. The directory reveals questions from the window and highlights the current one. The composer stays visible and keeps the draft when using the bottom arrow to return to the latest live message.
+  - order: 3
+    action: Open an earlier question on both surfaces, try an empty send, then send a follow-up using the keyboard in Agent chat and the Send button in Workbench. Hold the response before rejecting the first attempt. Retry from the history window and hold the response before accepting it.
+    expected: Empty submission and typing preserve the history window. Each valid send scrolls to the follow-up in the live conversation and shows the sending status while response headers are withheld. Rejection clears the status, removes the optimistic message and restores the draft with an error in the live composer. Acceptance clears the status and shows the reply. Any post-send synchronization reads only the newest history page.
+  - order: 4
+    action: Jump to earlier history and scroll first to the upper edge, then to the lower edge.
+    expected: Each edge loads only its adjacent page and keeps the visible messages in place. Reaching a conversation boundary removes its load control.
+  expected_results:
+  - Directory and preview requests are bounded and independent of history paging on both surfaces.
+  - A direct jump can read an old target, track the active question in the window and return to the newest message in the existing live chat.
+  - Each valid attempt is sent once to the existing conversation from its live composer, which immediately shows the pending send and allows retry after rejection.
+  - The targeted history window expands in both directions without switching to the live viewport.
+  forbidden_side_effects:
+  - Reading history, typing and using the return arrow perform no generation or persisted conversation mutation.
+  - Sending a follow-up performs no additional write beyond the single requested run. The history window is never used as conversation context.
+  actor: Authenticated conversation owner
+  journey: [Open a conversation, Browse questions, Preview an answer, Jump to history, Return to the current chat]
+  final_business_result:
+  - The owner can locate an earlier turn without loading the intervening full history.
+  failure_evidence: [Playwright trace and API request log.]
+  cleanup: [Dispose the isolated mock routes and browser context.]
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  acceptance:
+  - id: AC-01
+    description: The scroll area shows approximately 40 ticks on a tall desktop viewport, indicates overflow with edge fades, and pages independently. Hovering a tick retrieves its preview without changing full history.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: The targeted jump, tick tracking and return to the latest message use only one bounded history request.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: On both surfaces the persistent composer returns to the latest position and shows the pending send before response headers. Empty submissions stay in history. Rejected attempts restore the draft with an error, and accepted attempts show the latest reply in the same conversation.
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1, 2]
+  - id: AC-04
+    description: Scrolling a targeted history window loads adjacent pages with stable viewport positioning.
+    steps: [4]
+    expected_results: [4]
+    forbidden_side_effects: [1]

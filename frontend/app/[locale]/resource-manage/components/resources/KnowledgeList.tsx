@@ -31,6 +31,8 @@ import { useKnowledgeList } from "@/hooks/knowledge/useKnowledgeList";
 import { useGroupList } from "@/hooks/group/useGroupList";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
+import { useTablePageSize } from "@/hooks/useTablePageSize";
+import { PAGE_SIZE_OPTIONS } from "@/lib/pagination";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import quotaService from "@/services/quotaService";
 import { type KnowledgeBase } from "@/types/knowledgeBase";
@@ -76,6 +78,9 @@ export default function KnowledgeList({
   const knowledgeBases = data || [];
   const [keyword, setKeyword] = useState("");
   const [groupFilters, setGroupFilters] = useState<number[]>([]);
+  // Client-side pagination of the filtered rows.
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useTablePageSize("resource-manage.knowledge");
   const [previewingKnowledgeId, setPreviewingKnowledgeId] = useState<
     string | null
   >(null);
@@ -190,9 +195,13 @@ export default function KnowledgeList({
   // Get group names for knowledge base
   const getGroupNames = (groupIds?: number[]) => {
     if (!groupIds || groupIds.length === 0) return [];
+    // A knowledge base may still carry IDs of groups deleted after the grant
+    // was written. Falling back to a raw "Group 28" label would surface an
+    // internal identifier as if it were a real group name, so unresolved IDs
+    // are dropped instead.
     return groupIds
-      .map((id) => groupNameMap.get(id) || `Group ${id}`)
-      .filter(Boolean);
+      .map((id) => groupNameMap.get(id))
+      .filter((name): name is string => Boolean(name));
   };
 
   const handleDelete = async (knowledgeId: string) => {
@@ -269,7 +278,9 @@ export default function KnowledgeList({
       setEditingQuotaKb(null);
       fetchQuotaUsage();
     } catch (err: any) {
-      message.error(err.message || "Failed to update quota");
+      message.error(
+        err.message || t("tenantResources.personalCapacity.quotaUpdateFailed")
+      );
     } finally {
       setSavingQuota(false);
     }
@@ -718,7 +729,21 @@ export default function KnowledgeList({
             dataSource={filteredKnowledgeBases}
             loading={isLoading}
             rowKey="id"
-            pagination={{ pageSize: 10 }}
+            pagination={{
+              current: page,
+              pageSize,
+              showSizeChanger: true,
+              pageSizeOptions: PAGE_SIZE_OPTIONS,
+              onChange: (nextPage, nextPageSize) => {
+                // A new page size restarts from page 1.
+                if (nextPageSize !== pageSize) {
+                  setPageSize(nextPageSize);
+                  setPage(1);
+                } else {
+                  setPage(nextPage);
+                }
+              },
+            }}
             className="flex-1 [&_.ant-table]:h-full"
             scroll={{ y: "calc(100vh - 560px)" }}
           />

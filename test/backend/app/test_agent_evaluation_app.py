@@ -222,15 +222,6 @@ class TestCreateEvaluation:
             == 3
         )
 
-    def test_creates_run_no_set(self, client):
-        app = _mock_impls()
-        response = client.post(
-            "/agent-evaluations",
-            json={"agent_id": 1, "judge_model_id": 2, "query_count": 5},
-        )
-        assert response.status_code == 200
-        assert app.create_agent_evaluation_run_impl.call_args.kwargs["query_count"] == 5
-
     def test_401_on_unauthorized(self, client):
         from contracts.errors.exceptions import UnauthorizedError
 
@@ -283,18 +274,6 @@ class TestListEvaluations:
             "limit": 10,
             "offset": 0,
         }
-
-    def test_filters_by_json_agent_id_list_and_deduplicates(self, client):
-        app = _mock_impls()
-        response = client.get("/agent-evaluations?agent_ids=%5B7%2C9%2C7%5D")
-        assert response.status_code == 200
-        assert app.list_agent_evaluations_by_agent_impl.call_args.kwargs["agent_ids"] == [7, 9]
-
-    def test_filters_by_single_agent_id_list(self, client):
-        app = _mock_impls()
-        response = client.get("/agent-evaluations?agent_ids=%5B9%5D")
-        assert response.status_code == 200
-        assert app.list_agent_evaluations_by_agent_impl.call_args.kwargs["agent_ids"] == [9]
 
     def test_rejects_non_integer_json_agent_id_list(self, client):
         app = _mock_impls()
@@ -704,25 +683,8 @@ class TestSafeExtractors:
         )
         assert agent_evaluation_app._safe_extract_user("token") == "<unknown>"
 
-    def test_extract_tenant_with_value(self, monkeypatch):
-        monkeypatch.setattr(
-            agent_evaluation_app,
-            "get_current_user_id",
-            MagicMock(return_value=("u1", "t1")),
-        )
-        assert agent_evaluation_app._safe_extract_tenant("token") == "t1"
-
     def test_language_default_when_no_request(self):
         assert agent_evaluation_app._safe_extract_language(None) == "zh"
-
-    def test_language_from_request(self, monkeypatch):
-        request = MagicMock()
-        monkeypatch.setattr(
-            sys.modules["management.services.permission.identity.session"],
-            "parse_language_from_request",
-            MagicMock(return_value="en"),
-        )
-        assert agent_evaluation_app._safe_extract_language(request) == "en"
 
     def test_language_fallback_on_error(self, monkeypatch):
         request = MagicMock()

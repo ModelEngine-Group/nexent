@@ -4,6 +4,7 @@
 
 import {
   useCallback,
+  useContext,
   useRef,
   useState,
   useTransition,
@@ -15,9 +16,12 @@ import { Layout, Spin } from "antd";
 import { SideNavigation } from "@/components/navigation/SideNavigation";
 import { SIDER_CONFIG } from "@/const/layoutConstants";
 import { AuthDialogs } from "@/components/auth/AuthDialogs";
+import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { getEffectiveRoutePath } from "@/lib/auth";
+import { REQUIRED_PASSWORD_CHANGE_PATH } from "@/lib/passwordChange";
+import { NotFoundRouteContext } from "@/lib/notFoundRoute";
 import { QuotaWarningMonitor } from "@/components/quota/QuotaWarningMonitor";
 import { MemoryEmbeddingMonitor } from "@/components/memory/MemoryEmbeddingMonitor";
 import { RouteTransitionContent } from "@/components/navigation/RouteTransitionContent";
@@ -39,7 +43,9 @@ export function ClientLayout({ children }: { children: ReactNode }) {
     },
     [router]
   );
-  const { isAuthorized } = useAuthorizationContext();
+  const { isAuthorized, user } = useAuthorizationContext();
+  const { isLoginModalOpen } = useAuthenticationContext();
+  const isNotFound = useContext(NotFoundRouteContext);
   const { isSpeedMode } = useDeployment();
   const [sidebarPinned, setSidebarPinned] = useState(false);
   const sidebarWidth = sidebarPinned ? 240 : SIDER_CONFIG.WIDTH;
@@ -47,7 +53,7 @@ export function ClientLayout({ children }: { children: ReactNode }) {
   const effectivePath = getEffectiveRoutePath(pathname);
   const isHomePage = effectivePath === "/";
   const isOAuthCompletePage = effectivePath === "/oauth/complete";
-  const isSharePage = effectivePath.startsWith("/share/");
+  const isSharePage = !isNotFound && effectivePath.startsWith("/share/");
 
   const layoutStyle: CSSProperties = {
     height: "100vh",
@@ -80,6 +86,25 @@ export function ClientLayout({ children }: { children: ReactNode }) {
     position: "relative",
     backgroundColor: "#fff",
   };
+
+  if (
+    effectivePath === REQUIRED_PASSWORD_CHANGE_PATH ||
+    user?.mustChangePassword
+  ) {
+    return (
+      <Layout style={layoutStyle}>
+        <Content className="overflow-auto">
+          {effectivePath === REQUIRED_PASSWORD_CHANGE_PATH ? (
+            children
+          ) : (
+            <div className="grid min-h-full place-items-center">
+              <Spin />
+            </div>
+          )}
+        </Content>
+      </Layout>
+    );
+  }
 
   if (isSharePage) {
     return (
@@ -126,20 +151,23 @@ export function ClientLayout({ children }: { children: ReactNode }) {
           }}
         >
           <Content ref={contentRef} style={contentStyle}>
-            <RouteTransitionContent
-              pendingPath={isNavigating ? targetPath : null}
-            >
-              {isHomePage ||
-              isOAuthCompletePage ||
-              isSharePage ||
-              isAuthorized ? (
-                children
-              ) : (
-                <div className="flex h-full w-full items-center justify-center">
-                  <Spin />
-                </div>
-              )}
-            </RouteTransitionContent>
+            <div hidden={isLoginModalOpen} className="h-full min-h-0">
+              <RouteTransitionContent
+                pendingPath={isNavigating ? targetPath : null}
+              >
+                {isHomePage ||
+                isNotFound ||
+                isOAuthCompletePage ||
+                isSharePage ||
+                isAuthorized ? (
+                  children
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center">
+                    <Spin />
+                  </div>
+                )}
+              </RouteTransitionContent>
+            </div>
           </Content>
         </Layout>
 

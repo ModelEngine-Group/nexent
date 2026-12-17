@@ -8,7 +8,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from infrastructure.rdb.client import get_db_session
-from management.db.models import TenantConfig, TenantGroupInfo
+from management.db.models import TenantConfig
+from management.db.identity.group import add_group
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID
 from contracts.constants.constants import DEFAULT_GROUP_ID, TENANT_ID, TENANT_NAME
 from infrastructure.system_configuration.runtime import get_config_snapshot
@@ -94,14 +95,14 @@ def get_tenant_config_info(tenant_id: str, user_id: str, select_key: str):
         return record_info
 
 
-def tenant_exists(tenant_id: str) -> bool:
+def tenant_exists(tenant_id: str, *, db_session=None) -> bool:
     """Return whether a real tenant identity row (TENANT_ID config) exists.
 
     The identity row is written atomically with tenant creation and soft-deleted
     by the cascade delete, so it is the authoritative existence signal. A
     stale TENANT_NAME-only row does not make a tenant exist.
     """
-    with get_db_session() as session:
+    with (get_db_session() if db_session is None else get_db_session(db_session)) as session:
         result = (
             session.query(TenantConfig.tenant_id)
             .filter(
@@ -217,7 +218,7 @@ def create_tenant_with_default_group(
     tenant_name: str,
     created_by: Optional[str] = None,
 ) -> int:
-    """Create the tenant configuration and its default group atomically."""
+    """Create the tenant, default group and tag libraries atomically."""
     with get_db_session() as session:
         session.execute(
             text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
@@ -242,15 +243,22 @@ def create_tenant_with_default_group(
                 updated_by=created_by,
             )
         )
-        default_group = TenantGroupInfo(
+        # The default group goes through add_group, the single writer of group
+        # rows, so it gets the same checks and the same path as every other
+        # group instead of a second copy of that logic. None of those checks
+        # can refuse a new tenant's first group: MAX_GROUPS_PER_TENANT is
+        # validated as a positive integer, so a count of zero is always below
+        # the limit, and a tenant without any group has no sibling name to
+        # duplicate. The outer session is handed over so add_group borrows this
+        # transaction; opening its own would let the tenant and its default
+        # group commit separately.
+        default_group_id = add_group(
             tenant_id=tenant_id,
             group_name="Default Group",
             group_description="Default group created automatically for new tenant",
             created_by=created_by,
-            updated_by=created_by,
+            db_session=session,
         )
-        session.add(default_group)
-        session.flush()
         session.add_all(
             [
                 TenantConfig(
@@ -263,13 +271,17 @@ def create_tenant_with_default_group(
                 TenantConfig(
                     tenant_id=tenant_id,
                     config_key=DEFAULT_GROUP_ID,
-                    config_value=str(default_group.group_id),
+                    config_value=str(default_group_id),
                     created_by=created_by,
                     updated_by=created_by,
                 ),
             ]
         )
-        return default_group.group_id
+        session.execute(
+            text("SELECT nexent.provision_unified_tag_management(:tenant_id, :actor)"),
+            {"tenant_id": tenant_id, "actor": created_by or "system"},
+        )
+        return default_group_id
 
 
 def delete_config_by_tenant_config_id(tenant_config_id: int):

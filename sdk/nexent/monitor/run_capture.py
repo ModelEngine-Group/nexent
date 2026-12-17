@@ -14,10 +14,14 @@ from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
 from pydantic import BaseModel
 
+from nexent.core.agents.contracts.adapter import ModelOutputProtocolExhaustedError
 from nexent.core.agents.contracts.output import RunResult
 
+from .agent_core import CORE_PACKAGES, recorded_core
+from .agent_failure import worker_failure_reason
 from .duration import duration_attributes
 from .local_content import local_capture_enabled, local_content_value, safe_local_content, set_local_span_content
+from .tool_arguments import ACTION_REASON_CODES, TOOL_ARGUMENT_REASON_CODES, valid_diagnostic_name
 
 
 def _gap(span, field):
@@ -56,7 +60,7 @@ def _configuration(value, availability, path='effective_config'):
 
 
 def capture_run_input(manager, span, *, query, agent_config, model_configs, history=None,
-                      context_items=None, attachments=None, app_version=None, core_type='smolagents'):
+                      context_items=None, attachments=None, app_version=None, core_type=None):
     """Keep the user query separate from authorized execution snapshots."""
     if not local_capture_enabled(manager) or span is None:
         return
@@ -74,13 +78,17 @@ def capture_run_input(manager, span, *, query, agent_config, model_configs, hist
             'nexent.local.nexent.run.snapshot': safe_local_content(body),
             'nexent.config_fingerprint_version': 1,
             'nexent.config_fingerprint': hashlib.sha256(canonical.encode()).hexdigest(),
-            'nexent.core_type': core_type,
             'nexent.core_adapter_version': 1,
             'nexent.trajectory.schema_version': 1,
             'nexent.availability.connection': 'redacted',
         }
-        core_package = 'openjiuwen' if core_type == 'jiuwen' else 'smolagents'
-        for package, field in (('nexent', 'sdk_version'), (core_package, 'core_version')):
+        packages = {'sdk_version': 'nexent'}
+        agent = configuration['agent_config']
+        core = recorded_core(core_type) or (recorded_core(agent.get('agent_core')) if isinstance(agent, dict) else None)
+        if core is not None:
+            attributes['nexent.core_type'] = core
+            packages['core_version'] = CORE_PACKAGES[core]
+        for field, package in packages.items():
             try:
                 attributes[f'nexent.{field}'] = version(package)
             except PackageNotFoundError:
@@ -94,13 +102,45 @@ def capture_run_input(manager, span, *, query, agent_config, model_configs, hist
         _gap(span, 'input')
 
 
-def capture_run_result(manager, span, *, outcome, result=None):
+def capture_run_result(manager, span, *, outcome, result=None, failure=None, lang="en"):
     """Record the worker outcome and the explicit public answer from the completed run."""
-    if not local_capture_enabled(manager) or span is None:
+    local = local_capture_enabled(manager)
+    if span is None or (not local and outcome != "failed"):
         return
     status = {'stopped': 'cancelled', 'completed': 'completed', 'failed': 'failed'}.get(outcome, 'interrupted')
     try:
-        span.set_attributes({'nexent.business_status': status, 'nexent.cancelled': status == 'cancelled'})
+        attributes = {'nexent.business_status': status, 'nexent.cancelled': status == 'cancelled'}
+        if status == 'failed':
+            error = result.error if isinstance(result, RunResult) and result.status == 'failed' else None
+            try:
+                reason = worker_failure_reason(failure, error, lang)
+                if reason:
+                    attributes['nexent.agent.failure_reason'] = reason
+            except Exception:
+                _gap(span, 'agent.failure_reason')
+            if (local and error is not None and error.category == 'INVALID_TOOL_ARGUMENTS' and error.scope == 'protocol'
+                    and error.message_source == 'system' and error.diagnostic_code in TOOL_ARGUMENT_REASON_CODES
+                    and valid_diagnostic_name(error.request_id)):
+                attributes.update({
+                    'nexent.local.nexent.terminal.request_id': error.request_id,
+                    'nexent.local.nexent.terminal.error_category': error.category,
+                    'nexent.local.nexent.terminal.diagnostic_code': error.diagnostic_code,
+                })
+            if local and isinstance(failure, ModelOutputProtocolExhaustedError):
+                from nexent.core.agents.cores.smolagents.output_protocol import ModelOutputProtocolError
+
+                cause = failure.__cause__
+                rejected = (
+                    getattr(cause, "trajectory_rejection", None) if isinstance(cause, ModelOutputProtocolError) else None
+                )
+                if (isinstance(rejected, tuple) and len(rejected) == 2 and valid_diagnostic_name(rejected[0])
+                        and isinstance(rejected[1], str) and rejected[1] in ACTION_REASON_CODES):
+                    attributes.update({
+                        "nexent.local.nexent.terminal.request_id": rejected[0],
+                        "nexent.local.nexent.terminal.error_category": "INVALID_ACTION",
+                        "nexent.local.nexent.terminal.diagnostic_code": rejected[1],
+                    })
+        span.set_attributes(attributes)
     except Exception:
         _gap(span, 'business_status')
     if (status == 'completed' and isinstance(result, RunResult) and result.final_content

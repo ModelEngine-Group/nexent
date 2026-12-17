@@ -78,10 +78,16 @@ def test_kb_metadata_uses_the_dedicated_document_count_endpoint(mock_aidp_server
     headers = {"Authorization": "Bearer mock-aidp-key"}
     kb_path = "/KnowledgeBase/Tenants/aidp/KnowledgeBases"
 
-    listed = client.get(kb_path, headers=headers).json()["value"][0]
+    listed = client.get(kb_path, params={"keyword": "测试知识库"}, headers=headers).json()["value"][0]
     detail = client.get(f"{kb_path}/kb-1", headers=headers).json()
     count = client.post(f"{kb_path}/kb-1/KnowledgeFiles/Count", headers=headers)
 
+    assert listed["bind_lib_id"] == detail["bind_lib_id"] == 0
+    assert listed["bind_lib_type"] == detail["bind_lib_type"] == "none"
+    server._ONTOLOGY_BINDINGS.append({"kds_id": "kb-1", "od_id": "25"})
+    bound = client.get(kb_path, params={"keyword": "测试知识库"}, headers=headers).json()["value"][0]
+    assert bound["bind_lib_id"] == "25"
+    assert bound["bind_lib_type"] == "ontology"
     assert "document_count" not in listed
     assert "document_count" not in detail
     assert "update_time" not in detail
@@ -489,6 +495,32 @@ def test_history_total_count_is_page_local(mock_aidp_server):
     assert first["next_link"] is not None and second["next_link"] is not None
 
 
+def test_history_separates_ingestion_and_graph_failure_counts(mock_aidp_server):
+    server = mock_aidp_server
+    server._KNOWLEDGE_BASES["kb-1"] = {"kds_name": "Demo"}
+    server._DOCUMENTS_BY_KB["kb-1"] = [
+        {"file_uuid": str(index), "status": status, "first_upload_time": time.time()}
+        for index, status in enumerate([3, 5, "GRAPHFAILED"])
+    ]
+    response = TestClient(server.app).post(
+        "/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/KnowledgeFiles/History",
+        headers={"Authorization": "Bearer mock-aidp-key"},
+        json={"dir_path": "/aidp/knowledge/kb-1", "page": 1, "page_size": 1},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["value"]) == 1
+    assert body["failed_record_count"] == 1
+    assert body["graph_failed_record_count"] == 2
+    client = TestClient(server.app)
+    base = "/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/KnowledgeFiles"
+    headers = {"Authorization": "Bearer mock-aidp-key"}
+    retry = client.post(f"{base}/Retry", headers=headers, json={
+        "retry_file_info": [{"file_uuid": "2", "only_retry_graph": True}]
+    })
+    assert retry.json()["summary"]["success"] == 1
+
+
 def test_history_total_record_count_is_computed_before_status_filter(mock_aidp_server):
     server = mock_aidp_server
     server._KNOWLEDGE_BASES["kb-1"] = {"kds_name": "测试知识库"}
@@ -599,6 +631,7 @@ def _chunk_client(server):
     server._DOCUMENTS_BY_KB[_CHUNK_KB] = [
         {
             "file_uuid": _CHUNK_FILE,
+            "file_ino_no": 1008,
             "file_name": "切片样例.pdf",
             "status": 1,
             "first_upload_time": time.time(),
@@ -633,6 +666,38 @@ def test_chunk_list_uses_query_and_null_next_link_on_last_page(mock_aidp_server)
     assert last.status_code == 200
     assert last.json()["next_link"] is None
     assert [item["chunk_type"] for item in last.json()["value"]] == ["IMAGE"]
+
+
+def test_fusion_search_uses_view_image_locator_for_dynamic_image_chunk(mock_aidp_server):
+    client = _chunk_client(mock_aidp_server)
+    auth = {"Authorization": "Bearer mock-aidp-key"}
+    path = f"/KnowledgeBase/Tenants/aidp/KnowledgeBases/{_CHUNK_KB}/Chunks"
+
+    client.get(path, params={"file_uuid": _CHUNK_FILE, "page": 1, "page_size": 100}, headers=auth)
+    raw_page = client.get(
+        path, params={"file_uuid": _CHUNK_FILE, "page": 3, "page_size": 2}, headers=auth
+    ).json()
+    raw_image = next(item for item in raw_page["value"] if item["chunk_type"] == "IMAGE")
+    assert raw_image["file_url"].startswith(f"{_CHUNK_KB}/1008/")
+    assert "/ViewImage/" not in raw_image["file_url"]
+
+    response = _fusion(
+        mock_aidp_server,
+        query="图片说明示例",
+        kds_list=[_CHUNK_KB],
+        search_method="vector_search",
+        topk=10,
+        multi_modal_enable=True,
+        hybrid_search_config=_hybrid(),
+    )
+    assert response.status_code == 200, response.text
+    images = [
+        item for item in response.json()["result"]
+        if item.get("chunk_type") == "image"
+    ]
+    assert len(images) == 1
+    assert images[0]["file_url"].startswith(f"{_CHUNK_KB}/ViewImage/1008_")
+    assert images[0]["file_url"].endswith(".png")
 
 
 def test_chunk_create_returns_string_id_and_appends_to_the_end(mock_aidp_server):

@@ -23,6 +23,7 @@ import httpx
 from nexent.core.agent_names import allocate_external_agent_names
 from nexent.core.agents.output.answer import normalize_public_answer
 from nexent.core.agents.resources.a2a_preview import A2AAnswerPreview
+from nexent.core.agents.sandbox.execution_policy import check_remote_isolation
 from nexent.core.concurrency import ManagedTaskSpec, RunCancellationScope, get_current_thread_manager
 from nexent.core.utils.observer import ProcessType
 
@@ -931,6 +932,7 @@ class ExternalA2AAgentWrapper:
         observer: Optional[Any] = None,
         cancellation_scope: Optional[RunCancellationScope] = None,
         user_context: Optional[Dict[str, Any]] = None,
+        require_remote_isolation: bool = False,
     ):
         """Initialize the external A2A agent wrapper.
 
@@ -959,6 +961,7 @@ class ExternalA2AAgentWrapper:
         self.observer = observer
         self._runtime_metadata: Dict[str, Any] = {}
         self._user_context: Dict[str, Any] = deepcopy(user_context or {})
+        self._require_remote_isolation = require_remote_isolation
         # Required by smolagents for managed agents
         self.inputs = {
             "task": {"type": "string", "description": "Task description for the external agent."},
@@ -993,6 +996,7 @@ class ExternalA2AAgentWrapper:
         Returns:
             The external agent's response as string.
         """
+        check_remote_isolation(self._require_remote_isolation)
         history = kwargs.get("history", [])
         query = task or kwargs.get("query", "")
 

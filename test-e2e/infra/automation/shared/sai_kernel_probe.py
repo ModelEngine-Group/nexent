@@ -9,19 +9,22 @@ import json
 import logging
 import re
 import secrets
+import tempfile
 import threading
 from html import unescape
 from pathlib import Path
 
+import docker
 import nexent.core.agents.sandbox as sandbox_package
-from nexent.core.agents.contracts import config as agent_configuration, run as agent_running
+from nexent.core.agents.contracts import config as agent_configuration
+from nexent.core.agents.contracts import run as agent_running
+from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.cores.smolagents import agent as nexent_agent
-from nexent.core.agents.sandbox import execution as sandbox
-from nexent.core.agents.resources import subagents as subagent_wrapper
-from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
+from nexent.core.agents.resources import subagents as subagent_wrapper
+from nexent.core.agents.sandbox import compatibility, config, execution, tls
+from nexent.core.agents.sandbox import execution as sandbox
 from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel, SandboxScope
-from nexent.core.agents.sandbox import execution, config, compatibility, tls
 from nexent.core.concurrency import LanePolicy, ThreadManager, cancellation
 from nexent.core.concurrency.cancellation import RunCancellationScope
 from nexent.core.concurrency.context import (
@@ -33,14 +36,12 @@ from nexent.core.tools.parallel_executor import _parallel_executor
 from nexent.core.utils.observer import MessageObserver
 from smolagents.models import ChatMessage, Model
 
-import docker
-
 
 def run_probe(batches=1, expected_sources=None, scope_name='session'):
     """Exercise actual CoreAgent instances, kernels and owner cleanup."""
     records, starts, ends, warnings = [], [], [], []
     barrier = threading.Barrier(2)
-    skill_workspace = '/home/sandbox/workdir/sai-regression'
+    skill_workspace = '/home/sandbox/workdir/sai-regression-' + secrets.token_hex(6)
     rendezvous_root = f'{skill_workspace}/rendezvous-{secrets.token_hex(8)}'
     batch = 0
 
@@ -94,8 +95,6 @@ def run_probe(batches=1, expected_sources=None, scope_name='session'):
             agent = super().create_single_agent(config, **kwargs)
             lease = agent.python_executor
             assert getattr(lease, '_nexent_kernel_lease', False), 'Docker fallback is forbidden'
-            for runner in self._sandbox_skill_runners:
-                runner._resolve_skills_root(skill_workspace)
             records.append({'agent': agent, 'lease': lease, 'kernel': lease.kernel_id})
             return agent
 
@@ -125,25 +124,33 @@ def run_probe(batches=1, expected_sources=None, scope_name='session'):
         sandbox.SANDBOX_CONTAINER_NAME = 'nexent-sai-system-' + secrets.token_hex(6)
     # This probe measures real kernel lifetimes from construction; TFP cases cover deferred activation.
     factory = ControlledFactory(observer, [], scope.stop_event, cancellation_scope=scope,
-        tool_fastpath_enabled=False,
+        tool_fastpath_enabled=False, workspace_path=skill_workspace,
         sandbox_config=SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope(scope_name),
             timeout_seconds=30, auto_sync_outputs=False))
     container = None
     results = []
     client = docker.from_env()
+    catalog = tempfile.TemporaryDirectory(prefix='sai-catalog-')
     try:
+        skill = Path(catalog.name) / 'fixture'
+        skill.mkdir()
+        (skill / 'run.py').write_text('print(1)', encoding='utf-8')
+        script = ToolConfig(name='run_skill_script', class_name='RunSkillScriptTool', source='builtin', params={
+            'local_skills_dir': catalog.name, 'workspace_path': skill_workspace,
+            'authorized_skill_names': ['fixture'], 'isolated_skills_root': True,
+        })
         child = AgentConfig(name='child', description='Concurrent worker', model_name='controlled', tools=[], max_steps=2)
         root = factory.create_single_agent(AgentConfig(name='parent', description='Parent',
-            model_name='controlled', tools=[], worker_agents=[child]))
+            model_name='controlled', tools=[script], worker_agents=[child]))
         factory.set_agent(root)
+        factory._prepare_file_workspace('fixture')
         assert len(records) == 1, 'Child resources must be lazy'
         parent_lease = records[0]['lease']
         container = parent_lease.container
-        skill_script = skill_workspace + '/skills/shared/run.py'
-        staged = container.exec_run(['python', '-c',
-            f"from pathlib import Path; p=Path({skill_script!r}); p.parent.mkdir(parents=True); p.write_text('print(1)')"])
-        assert staged.exit_code == 0, staged.output
-        factory._sandbox_skill_runners[0]._staged_skills['shared'] = str(Path(skill_script).parent)
+        script_result = root.tools['run_skill_script'].execute('fixture', 'run.py', raise_execution_errors=True)
+        assert script_result.strip() == '1'
+        runner, = factory._sandbox_skill_runners
+        skill_script = next(iter(runner._staged_skills.values())) + '/run.py'
         # Fail after allocating a real child kernel, then recover on the same definition.
         failed_offset = len(records)
         try:
@@ -222,6 +229,7 @@ def run_probe(batches=1, expected_sources=None, scope_name='session'):
             _reset_current_thread_manager(token)
             asyncio.run(manager.shutdown(timeout=10))
             client.close()
+            catalog.cleanup()
     return {'batches': results, 'successful_invocations': 2 * batches,
         'failed_invocations': 1, 'recovered_after_failure': True,
         'source_fingerprints': fingerprints, 'unhealthy': 0, 'replacements': 0, 'leftovers': 0,

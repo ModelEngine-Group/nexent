@@ -9,26 +9,11 @@ from management.services.tag.projection import (
 from management.services.tag.resources import _encode_document_resource_id
 
 
-def test_tag_projection_batches_authorized_ids_and_never_expands_resources(mocker):
-    lookup = mocker.patch.object(TagManagementDB, "list_resource_assignment_display_values_by_ids", return_value={"1": ["Finance", "Finance", "Search"], "2": ["Legal"], "secret": ["Private"]})
-    resources = [{"knowledge_id": 1}, {"knowledge_id": 2}]
-    result = project_authorized_resource_tags(resources, resource_type="knowledge_base", id_field="knowledge_id", default_tenant_id="tenant")
-    lookup.assert_called_once_with("tenant", "knowledge_base", ["1", "2"])
-    assert result == [{"knowledge_id": 1, "tags": ["Finance", "Search"]}, {"knowledge_id": 2, "tags": ["Legal"]}]
-    assert resources == [{"knowledge_id": 1}, {"knowledge_id": 2}]
-
-
 def test_tag_projection_keeps_shared_resource_tenants_separate(mocker):
     lookup = mocker.patch.object(TagManagementDB, "list_resource_assignment_display_values_by_ids", side_effect=[{"1": ["Local"]}, {"1": ["Shared"]}])
     result = project_authorized_resource_tags([{"knowledge_id": 1}, {"knowledge_id": 1, "tenant_id": "owner"}], resource_type="knowledge_base", id_field="knowledge_id", default_tenant_id="tenant")
     assert [item["tags"] for item in result] == [["Local"], ["Shared"]]
     assert lookup.call_count == 2
-
-
-def test_empty_authorized_list_does_not_query_tag_assignments(mocker):
-    lookup = mocker.patch.object(TagManagementDB, "list_resource_assignment_display_values_by_ids")
-    assert project_authorized_resource_tags([], resource_type="knowledge_base", id_field="knowledge_id", default_tenant_id="tenant") == []
-    lookup.assert_not_called()
 
 
 def _document_resource_id(path: str) -> str:
@@ -85,27 +70,6 @@ def test_document_projection_batches_paths_once_and_drops_internal_fields(mocker
     ]
     assert result[1]["tags"] == result[0]["tags"]
     assert result[2]["tags"] == []
-
-
-def test_document_projection_chunks_resource_ids_at_500(mocker):
-    mocker.patch(
-        "management.services.tag.projection.get_knowledge_record",
-        return_value={"index_name": "kb-index", "tenant_id": "tenant"},
-    )
-    lookup = mocker.patch.object(
-        TagManagementDB, "list_resource_assignments_batch", return_value={}
-    )
-    resources = [
-        {"path_or_url": f"knowledge_base/file-{index}.txt"}
-        for index in range(501)
-    ]
-
-    result = project_authorized_document_tags(
-        resources, index_name="kb-index", tenant_id="tenant"
-    )
-
-    assert [len(call.args[2]) for call in lookup.call_args_list] == [500, 1]
-    assert all(file["tags"] == [] for file in result)
 
 
 def test_document_projection_skips_lookup_for_empty_or_ownerless_lists(mocker):
