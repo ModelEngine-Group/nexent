@@ -6,7 +6,9 @@ change:
   title: Disable frontend planning for Workbench and creator entrypoints
   description: Explicitly serialize false for Workbench and creator runs, continuation
     and resume without inheriting legacy planning mode; preserve ordinary Agent planning
-    and prompt-led confirmation.
+    and prompt-led confirmation. Ordinary and comparison debug both permit model-led
+    planning on either supported runtime, independent of legacy chat mode; explicit
+    execute_direct false remains effective.
   affected_features:
     existing:
     - F-059
@@ -34,11 +36,16 @@ change:
       true or resume.
     - Preserve explicit true and default false for ordinary Agent calls and retain
       historic scoped stores.
+    - Ordinary and both comparison columns enable model-led planning on Smolagents
+      and Jiuwen; unsupported deployment stays false; explicit per-message direct
+      execution stays false.
     test_selectors:
     - frontend/tests/workbench/PlanningStreams.test.ts
     - frontend/tests/workbench/ClarificationRequest.test.ts
     - frontend/tests/workbench/WorkbenchPageLifecycle.test.tsx
     - frontend/tests/workbench/ConversationResume.test.tsx
+    - frontend/tests/workbench/AgentDebugHeader.test.tsx
+    - frontend/tests/workbench/AgentDebugCompare.test.tsx
     reason: Reuse existing frontend suites and strengthen entry-scope boundaries;
       no Python product change and no duplicate formal D1.
   notes: Frontend capability gate only. Preserve backend explicit opt-in and model/prompt-led

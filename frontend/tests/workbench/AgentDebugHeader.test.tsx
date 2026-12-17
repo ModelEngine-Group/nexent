@@ -45,6 +45,7 @@ function SourcesProbe({
 const fixture = vi.hoisted(() => ({
   locale: "zh" as "zh" | "en",
   supportsPlanning: true,
+  agentCore: "smolagents",
   agentId: 42 as number | null,
   editedAgent: {
     name: "Internal name",
@@ -82,7 +83,7 @@ vi.mock("@assistant-ui/react", () => ({
 }));
 vi.mock("@/components/providers/deploymentProvider", () => ({
   useDeployment: () => ({
-    agentCore: "smolagents",
+    agentCore: fixture.agentCore,
     supportsPlanning: fixture.supportsPlanning,
   }),
 }));
@@ -170,6 +171,7 @@ vi.mock("@/app/agents/[agentId]/components/debug/compare-panel", () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   fixture.locale = "zh";
+  fixture.agentCore = "smolagents";
   fixture.supportsPlanning = true;
   fixture.agentId = 42;
   fixture.editedAgent = {
@@ -483,3 +485,23 @@ it("renders the empty state without active header controls when no agent is sele
     screen.getByText(zh["systemPrompt.nonEditing.subtitle"])
   ).toBeInTheDocument();
 });
+
+it.each(["smolagents", "jiuwen"])(
+  "permits automatic planning in both debug views on %s",
+  (core) => {
+    fixture.agentCore = core;
+    render(<ControlledPanel />);
+    expect(screen.getByTestId("single-chat-mode")).toHaveTextContent(
+      "planning"
+    );
+    expect(screen.getByTestId("compare-chat-mode")).toHaveTextContent(
+      "planning"
+    );
+    expect(
+      fixture.runtime.thread.composer.setRunConfig
+    ).toHaveBeenLastCalledWith({
+      custom: expect.objectContaining({ enablePlan: true }),
+    });
+    expect(remoteChatModelAdapter.run).not.toHaveBeenCalled();
+  }
+);

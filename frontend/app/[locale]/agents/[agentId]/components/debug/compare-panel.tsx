@@ -25,6 +25,7 @@ import {
 } from "@assistant-ui/react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useConfig } from "@/hooks/useConfig";
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import { useAgentStore } from "@/stores/agentStore";
 import { useModelList } from "@/hooks/model/useModelList";
 import type { Agent } from "@/types/agentConfig";
@@ -271,6 +272,7 @@ export const AgentDebugComparePanel: FC<AgentDebugComparePanelProps> = ({
   const { t } = useTranslation();
   const { modelConfig } = useConfig();
   const { editedAgent } = useAgentStore();
+  const { supportsPlanning } = useDeployment();
   const { availableLlmModels } = useModelList();
   const [compareLeftModelId, setCompareLeftModelId] = useState<number | null>(
     null
@@ -352,7 +354,7 @@ export const AgentDebugComparePanel: FC<AgentDebugComparePanelProps> = ({
             clearEpoch={clearEpoch}
             agent={debugAgent}
             modelId={compareLeftModelId}
-            enablePlan={chatMode === "planning"}
+            enablePlan={supportsPlanning}
             chatMode={chatMode}
             isDictationConfigured={isDictationConfigured(modelConfig?.stt)}
             composerPortalTarget={composerPortalTarget}
@@ -371,7 +373,7 @@ export const AgentDebugComparePanel: FC<AgentDebugComparePanelProps> = ({
             clearEpoch={clearEpoch}
             agent={debugAgent}
             modelId={compareRightModelId}
-            enablePlan={chatMode === "planning"}
+            enablePlan={supportsPlanning}
             chatMode={chatMode}
             isDictationConfigured={isDictationConfigured(modelConfig?.stt)}
             onChatModeChange={setChatMode}

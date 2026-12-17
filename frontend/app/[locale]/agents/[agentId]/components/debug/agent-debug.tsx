@@ -141,9 +141,8 @@ const AgentDebugPanel: FC<AgentDebugPanelProps> = ({
   const agentId = useAgentStore((state) => state.agentId);
   const editedAgent = useAgentStore((state) => state.editedAgent);
   const [, setChatMode] = useState<ChatMode>("execution");
-  const { agentCore, supportsPlanning } = useDeployment();
-  const effectiveChatMode =
-    agentCore === "jiuwen" || !supportsPlanning ? "execution" : "planning";
+  const { supportsPlanning } = useDeployment();
+  const effectiveChatMode = supportsPlanning ? "planning" : "execution";
   const [clearEpoch, setClearEpoch] = useState(0);
   const [compareClearEpoch, setCompareClearEpoch] = useState(0);
   const [sourcesPanelCloseEpoch, setSourcesPanelCloseEpoch] = useState(0);

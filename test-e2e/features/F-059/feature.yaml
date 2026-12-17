@@ -14,6 +14,7 @@ feature:
       update_plan结构调整默认待确认，已完成/跳过事实不得回退。
   - rule_id: F-059-RULE-02
     description: 前端工作台及NL2Agent/创建入口的新请求、继续和恢复显式关闭enable_plan；普通智能体对话保留按需计划。北向默认false及后端显式opt-in兼容不变，存量计划历史显示保留。
+      普通调试和对比调试两列在两个支持的运行时均允许模型按需规划，不依赖旧chatMode；不使用计划执行的单次false优先。
   required_test_stages:
   - D3
   source:
