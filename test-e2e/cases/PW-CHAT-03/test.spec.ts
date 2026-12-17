@@ -6,7 +6,6 @@ import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario"
 import { runToken } from "../../infra/automation/d4/runner/runtime-config";
 import { loginCurrent } from "../../infra/automation/d4/runner/sessions";
 import { ChatPage } from "../../infra/automation/d4/pages/chat.page";
-import { resolveReadyAsset } from "../../infra/automation/d4/runner/assets";
 import { deploymentCoreSwitch } from "../../infra/automation/d4/runner/deployment-core";
 
 journey("PW-CHAT-03", async (context) => {
@@ -52,31 +51,6 @@ journey("PW-CHAT-03", async (context) => {
         const core =
           process.env.NEXENT_CORE_PHASE === "jiuwen" ? "jiuwen" : "smolagents";
         await deployment.select(core);
-        const id = Number(
-          resolveReadyAsset("agents", "d4_chat_id", "PW-CHAT-03"),
-        );
-        expect(Number.isSafeInteger(id) && id > 0).toBe(true);
-        const updated = await page.request.post("/api/agent/update", {
-          data: { agent_id: id, max_steps: 20 },
-        });
-        expect(updated.ok()).toBe(true);
-        const readBack = await page.request.post("/api/agent/search_info", {
-          data: { agent_id: id, version_no: 0 },
-        });
-        expect(readBack.ok()).toBe(true);
-        const payload = await readBack.json();
-        const saved = payload.data ?? payload;
-        expect(saved.agent_id).toBe(id);
-        expect(saved.max_steps).toBe(20);
-        const published = await page.request.post(`/api/agent/${id}/publish`, {
-          data: {
-            version_name: `planning-${token}`,
-            release_note: "Owned Planning turn budget",
-          },
-        });
-        expect(published.ok()).toBe(true);
-        await page.reload({ waitUntil: "domcontentloaded" });
-        await chat.openPreparedAgent("d4_chat", "PW-CHAT-03");
         return `verified runner-managed ${core} deployment through Gateway`;
       },
     ],

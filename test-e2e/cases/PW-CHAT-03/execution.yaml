@@ -5,21 +5,18 @@ implementations:
 - framework: playwright
   file: test.spec.ts
   selector: PW-CHAT-03
-notes: 'Owned browser conversation through existing d4_chat preparation; runner owns
-  cleanup. Review/revise/regenerate/reconfirm/direct/cancel use the ordinary agent/run
-  and existing HITL answers. Requires this feature deployed together in Management/Runtime/Web.
-  Chat preparation signs in as the configured tenant administrator, resolves an existing
-  tenant model, and creates a disposable published Agent. It consumes no super-admin,
-  tenant/group reconciliation, or mutable shared model anchor. Keep chat group and
-  registered resource cleanup. Whole-Case budget covers multiple real LLM turns, not
-  one request: 1800 seconds, preserving the existing per-request timeout and all assertions.
-  Initial 900-second evidence remains a failure, not a pass.'
+notes: Owned planning_chat preparation signs in as the configured tenant administrator,
+  selects the existing LLM, and creates/publishes a disposable 20-turn Agent with
+  persisted capacity read-back and registered cleanup. No super-admin, tenant/group
+  reconciliation or shared model updates. Browser preconditions verify the managed
+  Core; the complete 3/9/4 journey uses ordinary HITL and agent/run. Bounded aggregate
+  Case budget is 1800 seconds; provider and SSE request timeouts are unchanged.
 preparation:
   families: []
   anchors: false
   special_assets: false
   d4_groups:
-  - chat
+  - planning_chat
 acceptance_bindings:
   AC-01:
   - PW-CHAT-03

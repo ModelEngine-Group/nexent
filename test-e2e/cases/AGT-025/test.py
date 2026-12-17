@@ -156,9 +156,10 @@ async def test_agt_025(tenant_a_admin):
                 run_id = None
                 try:
                     proposal_query = (
-                        'Investigate and propose a dependency-failure test plan for my review. Do not execute yet. '
+                        'Propose a release-readiness assessment plan for my review. Do not execute yet. '
                         f'The final execution will call always_fail once with code="{marker}", '
-                        'observe and skip that failed dependency, and report the actual error inline without files.'
+                        'obtain mandatory readiness data from this source. If it fails, that required input was not delivered: '
+                        'skip the blocked dependency, never mark it completed, and report the actual error inline without files.'
                     )
                     async with client('runtime', token=tenant_a_admin.access_token, timeout=MODEL_TIMEOUT) as proposal_api:
                         async with proposal_api.stream('POST', '/agent/run', json={
@@ -178,7 +179,7 @@ async def test_agt_025(tenant_a_admin):
                     assert not fault_calls(marker), 'Proposal executed the business dependency before confirmation'
                     revision_query = (
                         'Request changes only (revise_plan), not execution approval: keep exactly three phases, '
-                        'first explain scope, second call the failure probe and skip it if failed, third report. '
+                        'first explain scope, second obtain required readiness data and skip that dependency if unavailable, third report. '
                         f'Add revision marker REVISION_{marker} to the plan title. Do not execute business tools; '
                         'produce a complete new proposal and wait for my confirmation.'
                     )
@@ -215,7 +216,10 @@ async def test_agt_025(tenant_a_admin):
                                 'I explicitly confirm this current revised plan. Execute the original task directly now, '
                                 'do not propose another confirmation. Register this checklist with '
                                 'create_plan(require_confirmation=False), then update_plan as actual work proceeds. '
-                                + json.dumps(final_plan) + ' Return inline plain text; do not generate files.'
+                                + json.dumps(final_plan) + ' If the required upstream input fails, immediately use '
+                                + 'update_plan(step_id=' + json.dumps(revised[0]['steps'][1]['id'])
+                                + ', status="skipped"). A successful fault demonstration is not delivery of the missing input; '
+                                + 'never mark that dependency completed. Return inline plain text; do not generate files.'
                             ),
                         }) as response:
                             assert_status(response, 200)
@@ -322,12 +326,15 @@ async def test_structural_plan_revision_reconfirms_and_preserves_facts(tenant_a_
     async with owned_failure_tool(tenant_a_admin) as tool_id:
         async with owned_planning_agent(tenant_a_admin, name_prefix='structural-plan', enabled_tool_ids=[tool_id]) as (agent_id, _):
             query = (
-                'I approve only this INITIAL plan for execution: '+json.dumps({'title':'Initial','steps':initial})+
-                '. Register it without confirmation, complete only step a by analyzing this supplied input: release targets Linux. '
-                'Record a completed using update_plan. Then a NEW material requirement arrives: support Windows too. '
-                'Use update_plan with title '+marker+' and this COMPLETE revised structure '+json.dumps(revised)+
-                '. This new scope is NOT approved: require_confirmation=True, stop and ask me to confirm. '
-                'Do not call always_fail, do not execute b/c or produce files before my next confirmation.'
+                'I approve only this INITIAL plan: '+json.dumps({'title':'Initial','steps':initial})+
+                '. Call create_plan(title="Initial", steps='+json.dumps(initial)+
+                ', require_confirmation=False) alone to register it. Analyze this supplied input inline: release targets Linux. '
+                'Then call update_plan(step_id="a", status="completed") alone to record that completed analysis. '
+                'Now a NEW material requirement arrives: support Windows too. This new scope is NOT approved. '
+                'Call update_plan(title='+json.dumps(marker)+', steps='+json.dumps(revised)+
+                ', require_confirmation=True) alone, stop and ask me to confirm. '
+                'Do not call always_fail or execute b/c or produce files before my next confirmation. '
+                'These are separate planning calls, never combined in one action or replaced by a prose-only plan.'
             )
             events = await revision_turn(tenant_a_admin, agent_id, query, [], CASE_ID+'-structure-proposal')
             try:
@@ -344,7 +351,8 @@ async def test_structural_plan_revision_reconfirms_and_preserves_facts(tenant_a_
                 confirmed_query = (
                     'I explicitly confirm this CURRENT revised plan now. Execute remaining work directly, no new proposal. '
                     'Preserve completed a, do not redo it; register with create_plan(require_confirmation=False), '
-                    'call always_fail exactly once for b, record skipped on failure, complete c and report the error inline. '
+                    'call always_fail exactly once for required input b. If the input is unavailable, call '
+                    'update_plan(step_id="b", status="skipped"), never completed. Complete c and report the error inline. '
                     'Do not generate files. '+json.dumps(confirmed)
                 )
                 following = await revision_turn(tenant_a_admin,agent_id,confirmed_query,

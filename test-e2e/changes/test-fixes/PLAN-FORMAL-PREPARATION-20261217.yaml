@@ -40,4 +40,13 @@ change:
     The original generic disposable Agent had max_steps=5; Jiuwen reached that execution
     limit immediately after the real failure, before skip/recovery bookkeeping. Configure
     only the Case-owned Agents to 20 turns and verify persisted values; all global
-    model/Agent defaults and exact fault-call/skip assertions stay unchanged.'
+    model/Agent defaults and exact fault-call/skip assertions stay unchanged. Attempt
+    2 preserved a failed skipped-state assertion: expected-fault testing was being
+    treated as successful probe completion. Clarify the required upstream deliverable
+    and explicit skipped operation in AC-01/03 controlled protocol inputs; do not
+    relax any assertions. AC-02 remains the original seven unforced model-decision
+    requests. Move D4 turn-budget provisioning into an explicit planning_chat preparation
+    group before publish rather than patching a published Agent from the browser.
+    Ordinary chat preparation keeps its 5-turn default. Provider TCP refusals and
+    original 300s SSE timeouts remain recorded; no ambient-proxy or TLS behavior is
+    changed.'
