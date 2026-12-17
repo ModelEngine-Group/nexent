@@ -19,7 +19,7 @@ from contracts.knowledge_maintenance import (
     SourceFinding,
     SourceInspectionPage,
 )
-from management.maintenance import knowledge as module
+from deploy.sql.tools import knowledge as module
 from nexent.storage.errors import Conflict, DeadlineExceeded, Unavailable
 
 
@@ -225,7 +225,7 @@ class Block(MetaPathFinder):
         if fullname.split('.')[0] in {'elasticsearch', 'elastic_transport'}:
             raise AssertionError('Unexpected native ES import')
 sys.meta_path.insert(0, Block())
-import management.maintenance.knowledge
+import deploy.sql.tools.knowledge
 print('source_cli_without_es_ok')
 '''
     root = Path(__file__).resolve().parents[3]

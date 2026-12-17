@@ -18,7 +18,6 @@ MIGRATED_MODULES = {
     'agent/nl2agent/knowledge_recommendations.py',
     'agent/nl2agent/prompt_service.py',
     'agent/nl2agent/resource_flow.py',
-    'model/migrate_model_outlets.py',
     'agent/nl2agent/receipts.py',
     'a2a/catalog.py',
     'a2a/http_client.py',

@@ -429,11 +429,11 @@ Runtime 使用现有 KB 状态行中的 collection_setup 作为当前初始化�
 Runtime用实际签名身份在读取前后重新请求Management授权。全量清单参与两次摘要核对，游标绑定实际user/tenant、KB资源版本与全量manifest版本，变化拒绝继续且不自动重试。游标只表示读取位置，不授予权限，不声称跨服务数据库事务快照。Management维护命令 `inspect-runtime` 另外读取 `Model.get` 的版本与配置维度，保留缺失模型/维度问题及 `migration_ready=false`。
 ### 历史文件显式重建
 
-维护命令 `management.maintenance.migration` 的 plan/admit/execute/restore 复用现有Management摄取流程，未增加AgentOS执行接口。计划与接纳先核对实际操作者的current edit DAC，通过 `Model.get` 固定模型、通过 `KnowledgeBase.inspect` 确认目标文件尚未登记。执行继续使用本地清洗与标准AgentOS File.upload/inspect，保留原file_id及source_generation。
+维护命令 `deploy.sql.tools.knowledge_migration` 的 plan/admit/execute/restore 复用现有Management摄取流程，未增加AgentOS执行接口。计划与接纳先核对实际操作者的current edit DAC，通过 `Model.get` 固定模型、通过 `KnowledgeBase.inspect` 确认目标文件尚未登记。执行继续使用本地清洗与标准AgentOS File.upload/inspect，保留原file_id及source_generation。
 
 Management的 `KnowledgeIngestionIntent.legacy_snapshot` 只保存历史状态和审计，不随子请求发送。普通意图没有该字段时序列化形状保持不变。显式失败重处理保留既有迁移快照。旧任务引用、非canonical ID、缺失或未固定源仍拒绝接纳；维护前必须先停旧接纳并排空旧worker。仅INGEST_ACCEPTED且尚未预约子执行时允许SQL状态撤销，完整执行后的回滚仍需单独验证。
 
-历史迁移维护入口增加只读 `management.maintenance.migration inspect`。它在当前实际用户 edit DAC 下通过 StorageInterface 核对已有计划回执，不要求 Runtime 在线，不调用模型或重新提交任务。旧任务盘点会跳过已确认的新摄取任务引用，无法解析的意图单独计数，避免把 AgentOS 任务误归入 Celery。
+历史迁移维护入口增加只读 `deploy.sql.tools.knowledge_migration inspect`。它在当前实际用户 edit DAC 下通过 StorageInterface 核对已有计划回执，不要求 Runtime 在线，不调用模型或重新提交任务。旧任务盘点会跳过已确认的新摄取任务引用，无法解析的意图单独计数，避免把 AgentOS 任务误归入 Celery。
 
 
 Model.get 与 Model.invoke 的执行配置读取现使用 Runtime 专用只读 StorageInterface RecordStore。ModelService 向读取函数传入实际签名 user/tenant 和同一 OperationContext，模型路由、KB 默认模型及 Memory 的推理组合复用该实现。私有记录保留凭据和 profile 原结构，public metadata/catalog 仍只返回白名单字段。读取受既有 10 秒预算约束，超时返回 MODEL_TIMEOUT，并记录 model_id、operation_id 与 phase，不自动重试。

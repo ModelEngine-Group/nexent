@@ -26,11 +26,10 @@ backend/
 ├── management/
 │   ├── api/
 │   ├── db/
-│   ├── maintenance/        # offline_recovery.py
 │   └── services/
 │       ├── agent/nl2agent/
 │       ├── evaluation/
-│       ├── model/          # configs/model_catalog.json, migrate_model_outlets.py
+│       ├── model/          # configs/model_catalog.json
 │       └── ...
 ├── mcp/
 ├── agentos/

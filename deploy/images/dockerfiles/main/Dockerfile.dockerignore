@@ -17,6 +17,7 @@
 !deploy/sql/init.sql
 !deploy/sql/ops-init.sql
 !deploy/sql/migrations/**
+!deploy/sql/tools/*.py
 !deploy/sql/tools/supabase_to_postgres/**
 
 # Exclude local development output inside the allowed directories.

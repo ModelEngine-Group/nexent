@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from unittest.mock import Mock
 
 import pytest
-from management.maintenance import legacy_broker
+from deploy.sql.tools import legacy_broker
 from nexent.storage.errors import ScopeDenied, Unavailable
 
 

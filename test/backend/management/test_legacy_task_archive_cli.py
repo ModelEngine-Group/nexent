@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from management.maintenance import knowledge as module
+from deploy.sql.tools import knowledge as module
 from management.services.knowledge_base.legacy import tasks as legacy_tasks
 from nexent.storage.errors import InvalidInput
 

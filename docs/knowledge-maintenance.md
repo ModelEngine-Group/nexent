@@ -5,14 +5,14 @@ operator's current membership and edit permission before reading source objects.
 Use the actual operator's user ID. The command never chooses a creator or task
 owner automatically and does not expose a public HTTP route.
 
-Run it from `backend/`, or inside the Management image with the same Python
-environment as the service.
+Run these commands inside the Management image or from the repository root
+with backend/ and sdk/ on PYTHONPATH and the service dependencies installed.
 
 Use the service's existing PG and MinIO configuration. No new environment flags
 are required.
 
 ```bash
-python -m management.maintenance.knowledge inspect \
+python -m deploy.sql.tools.knowledge inspect \
   --tenant-id tenant-id \
   --user-id actual-operator-id \
   --knowledge-id 42 \
@@ -63,7 +63,7 @@ Elasticsearch endpoint. The ES driver loads when this command runs; the source
 inspection command does not require that driver.
 
 ```bash
-python -m management.maintenance.knowledge inspect-vectors \
+python -m deploy.sql.tools.knowledge inspect-vectors \
   --tenant-id tenant-id \
   --user-id actual-operator-id \
   --knowledge-id 42 \
@@ -99,7 +99,7 @@ configured. It uses the same required `--tenant-id`, `--user-id`, `--knowledge-i
 `--output`, `--page-size` and total `--timeout` options as the source inspector.
 
 ```sh
-python -m management.maintenance.knowledge inspect-tasks \
+python -m deploy.sql.tools.knowledge inspect-tasks \
   --tenant-id TENANT --user-id ACTUAL_OPERATOR --knowledge-id 123 \
   --output /tmp/kb-123-tasks.jsonl --page-size 100 --timeout 300
 ```
@@ -125,7 +125,7 @@ claim an atomic revision across Redis databases or PG.
 ## Runtime manifest inspection
 
 ```sh
-python -m management.maintenance.knowledge inspect-runtime \
+python -m deploy.sql.tools.knowledge inspect-runtime \
   --tenant-id TENANT --user-id ACTUAL_OPERATOR --knowledge-id 123 \
   --output /tmp/kb-123-runtime.jsonl --page-size 100 --timeout 300
 ```
@@ -162,11 +162,11 @@ exclusive owner-only creation. Keep plans and results in a private persistent
 mount such as `/maintenance`; container temporary storage is not an archival copy.
 
 ```sh
-python -m management.maintenance.migration plan \
+python -m deploy.sql.tools.knowledge_migration plan \
   --tenant-id TENANT --user-id ACTUAL_OPERATOR --knowledge-id 123 \
   --file-id CANONICAL_32_HEX_ID --legacy-quiesced --output /maintenance/file-plan.jsonl
 
-python -m management.maintenance.migration execute \
+python -m deploy.sql.tools.knowledge_migration execute \
   --tenant-id TENANT --user-id ACTUAL_OPERATOR --knowledge-id 123 \
   --file-id CANONICAL_32_HEX_ID --legacy-quiesced \
   --plan /maintenance/file-plan.jsonl --output /maintenance/file-execution.jsonl
@@ -198,7 +198,7 @@ is a write operation and may start processing immediately.
 After a timeout or unknown write result, use the same plan for a read-only receipt:
 
 ```sh
-python -m management.maintenance.migration inspect \
+python -m deploy.sql.tools.knowledge_migration inspect \
   --tenant-id TENANT --user-id ACTUAL_OPERATOR --knowledge-id 123 \
   --file-id CANONICAL_32_HEX_ID \
   --plan /maintenance/file-plan.jsonl --output /maintenance/file-receipt.jsonl
@@ -213,7 +213,7 @@ not an instruction to replay an unknown write.
 Before switching a rebuilt file to Runtime retrieval, check its publication:
 
 ```sh
-python -m management.maintenance.migration verify-publication \
+python -m deploy.sql.tools.knowledge_migration verify-publication \
   --tenant-id TENANT --user-id ACTUAL_OPERATOR --knowledge-id 123 \
   --file-id CANONICAL_32_HEX_ID \
   --plan /maintenance/file-plan.jsonl --output /maintenance/file-publication.jsonl
@@ -249,7 +249,7 @@ ID with `document_id_hash` in the report and select a `standalone_candidate`.
 Copy its document revision and the page's collection revision.
 
 ```sh
-python -m management.maintenance.knowledge migrate-chunk \
+python -m deploy.sql.tools.knowledge migrate-chunk \
   --tenant-id TENANT --user-id ACTUAL_OPERATOR --knowledge-id 123 \
   --legacy-quiesced --document-id EXACT_LEGACY_DOCUMENT_ID \
   --collection-revision INVENTORY_COLLECTION_REVISION \
@@ -293,7 +293,7 @@ unresolved references and other cutover requirements need separate evidence.
 After stopping and draining old admission and workers, export one authorized KB:
 
 ```sh
-python -m management.maintenance.knowledge archive-tasks \
+python -m deploy.sql.tools.knowledge archive-tasks \
   --tenant-id TENANT --user-id ACTUAL_OPERATOR --knowledge-id 123 \
   --legacy-quiesced --output /maintenance/kb-123-task-archive.jsonl \
   --page-size 1 --timeout 300
@@ -330,13 +330,13 @@ For an otherwise eligible source, pass the same complete private archive when
 planning and first admitting or executing the rebuild:
 
 ```sh
-python -m management.maintenance.migration plan \
+python -m deploy.sql.tools.knowledge_migration plan \
   --tenant-id TENANT --user-id ACTUAL_OPERATOR --knowledge-id 123 \
   --file-id CANONICAL_32_HEX_ID --legacy-quiesced \
   --task-archive /maintenance/kb-123-task-archive.jsonl \
   --output /maintenance/file-plan.jsonl
 
-python -m management.maintenance.migration execute \
+python -m deploy.sql.tools.knowledge_migration execute \
   --tenant-id TENANT --user-id ACTUAL_OPERATOR --knowledge-id 123 \
   --file-id CANONICAL_32_HEX_ID --legacy-quiesced \
   --task-archive /maintenance/kb-123-task-archive.jsonl \
@@ -372,7 +372,7 @@ If inspection reports only unpinned source fields or an unbound ledger link,
 create the plan with an explicit choice:
 
 ```sh
-python -m management.maintenance.migration plan \
+python -m deploy.sql.tools.knowledge_migration plan \
   --tenant-id TENANT --user-id ACTUAL_OPERATOR --knowledge-id 123 \
   --file-id CANONICAL_32_HEX_ID --legacy-quiesced --bind-observed-source \
   --output /maintenance/file-plan.jsonl
