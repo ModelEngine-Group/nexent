@@ -45,17 +45,11 @@ export default function McpToolListModal({
       throw new Error(t("toolDisplayText.refreshRequired"));
     }
     const locale = getToolDisplayLocale();
-    const current = record.display_text?.[locale] ?? {};
-    const result = await updateToolDisplayText({
-      tool_id: record.tool_id,
-      locale,
-      display_name:
-        field === "display_name" ? value : current.display_name ?? null,
-      display_description:
-        field === "display_description"
-          ? value
-          : current.display_description ?? null,
-    });
+    const result = await updateToolDisplayText(
+      field === "display_name"
+        ? { tool_id: record.tool_id, locale, display_name: value }
+        : { tool_id: record.tool_id, locale, display_description: value }
+    );
     if (!result.success) {
       throw new Error(result.message);
     }

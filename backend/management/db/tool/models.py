@@ -35,7 +35,8 @@ class ToolDisplayText(TableBase):
     locale = Column(String(10), nullable=False, doc="Display locale, limited to zh or en in this release")
     display_name = Column(String(100), doc="Human-facing display name; null means not provided")
     display_description = Column(String(500), doc="Human-facing display description (max 500 chars); null means not provided")
-    text_source = Column(String(30), nullable=False, doc="Origin of the text: manual, seed, or protocol")
+    name_source = Column(String(30), doc="Origin of the display name: manual, seed, or protocol; null when no name is stored")
+    description_source = Column(String(30), doc="Origin of the display description: manual or seed; null when no description is stored")
 
 
 class OuterApiService(TableBase):

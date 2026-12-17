@@ -22,6 +22,7 @@ from contracts.roles import has_any_role, roles_from_record
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.db.mcp.remote import get_mcp_record_by_id_and_tenant
 from management.db.tool.display_text_repository import (
+    UNSET,
     query_display_text_by_tool_ids,
     query_seed_display_text_by_names,
     upsert_manual_display_text,
@@ -54,16 +55,19 @@ def _resolve_pack(tenant_by_locale: Dict, seed_by_locale: Dict) -> Dict:
     pack = {}
     for locale in SUPPORTED_LOCALES:
         row = tenant_by_locale.get(locale)
-        manual = row if row and row.get("text_source") == "manual" else None
-        protocol = row if row and row.get("text_source") == "protocol" else None
         seed = seed_by_locale.get(locale)
+        manual_name = row.get("display_name") if row and row.get("name_source") == "manual" else None
+        protocol_name = row.get("display_name") if row and row.get("name_source") == "protocol" else None
+        manual_description = (
+            row.get("display_description") if row and row.get("description_source") == "manual" else None
+        )
         name = _first_nonempty(
-            manual.get("display_name") if manual else None,
+            manual_name,
             seed.get("display_name") if seed else None,
-            protocol.get("display_name") if protocol else None,
+            protocol_name,
         )
         description = _first_nonempty(
-            manual.get("display_description") if manual else None,
+            manual_description,
             seed.get("display_description") if seed else None,
         )
         pack[locale] = {"display_name": name, "display_description": description}
@@ -208,12 +212,16 @@ def update_display_text(
     *,
     tool_id: int,
     locale: str,
-    display_name: Optional[str],
-    display_description: Optional[str],
+    display_name=UNSET,
+    display_description=UNSET,
     tenant_id: str,
     user_id: str,
 ) -> Dict:
-    """Validate ownership/permission and write a manual display text row; return the pack."""
+    """Validate ownership/permission and write the submitted display fields; return the pack.
+
+    ``UNSET`` fields are left unchanged (value and source), so editing only the
+    description keeps a protocol-sourced name refreshing on later scans.
+    """
     tools = query_tools_by_ids([tool_id])
     tool = next((t for t in tools if t.get("author") == tenant_id), None)
     if tool is None:
@@ -223,13 +231,14 @@ def update_display_text(
         raise ForbiddenError("Display text editing is limited to MCP protocol tools")
     if usage not in compute_editable_usages(tenant_id, user_id):
         raise ForbiddenError("No edit permission for this tool's MCP service")
-    upsert_manual_display_text(
-        tool_id=tool_id,
-        locale=locale,
-        display_name=_normalize(display_name),
-        display_description=_normalize(display_description),
-        user_id=user_id,
-    )
+    if display_name is not UNSET or display_description is not UNSET:
+        upsert_manual_display_text(
+            tool_id=tool_id,
+            locale=locale,
+            display_name=_normalize(display_name) if display_name is not UNSET else UNSET,
+            display_description=_normalize(display_description) if display_description is not UNSET else UNSET,
+            user_id=user_id,
+        )
     tenant_map, seed_map = _build_maps([tool])
     seed = seed_map.get(tool["name"], {}) if tool.get("source") == "local" else {}
     return _resolve_pack(tenant_map.get(tool_id, {}), seed)

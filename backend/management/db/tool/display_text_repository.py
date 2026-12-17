@@ -21,6 +21,10 @@ logger = logging.getLogger(__name__)
 
 SUPPORTED_LOCALES = ("zh", "en")
 
+# Sentinel distinguishing "field not submitted" (leave unchanged) from an explicit
+# null/whitespace clear. Only submitted fields are written and marked manual.
+UNSET = object()
+
 
 def _ensure_single_key(tool_id: Optional[int], tool_name: Optional[str]) -> None:
     """Exactly one of tool_id / tool_name must be non-null for a display text row."""
@@ -48,44 +52,50 @@ def upsert_manual_display_text(
     *,
     tool_id: int,
     locale: str,
-    display_name: Optional[str],
-    display_description: Optional[str],
+    display_name=UNSET,
+    display_description=UNSET,
     user_id: str,
 ) -> Dict:
     """Write a tenant-level manual display text row, keeping one active row per key.
 
-    Null field values clear that field. The advisory lock serializes concurrent
-    writers so the check-then-write cannot produce two active rows.
+    Only submitted fields are written and marked ``manual``; ``UNSET`` fields keep
+    their current value and source so a description-only edit never freezes a
+    protocol-sourced name. A submitted null/whitespace value clears that field.
+    The advisory lock serializes concurrent writers so the check-then-write cannot
+    produce two active rows.
     """
     _ensure_single_key(tool_id, None)
     with get_db_session() as session:
         _lock_tool_locale(session, tool_id, locale)
         row = _active_row(session, tool_id, locale)
+        values: Dict = {"updated_by": user_id, "update_time": func.now()}
+        if display_name is not UNSET:
+            values["display_name"] = display_name
+            values["name_source"] = "manual"
+        if display_description is not UNSET:
+            values["display_description"] = display_description
+            values["description_source"] = "manual"
         if row is not None:
             stmt = (
                 update(ToolDisplayText)
                 .where(ToolDisplayText.tool_display_text_id == row.tool_display_text_id)
-                .values(
-                    display_name=display_name,
-                    display_description=display_description,
-                    text_source="manual",
-                    updated_by=user_id,
-                    update_time=func.now(),
-                )
+                .values(**values)
             )
             session.execute(stmt)
             row_id = row.tool_display_text_id
         else:
-            stmt = insert(ToolDisplayText).values(
+            insert_values = dict(
                 tool_id=tool_id,
                 tool_name=None,
                 locale=locale,
-                display_name=display_name,
-                display_description=display_description,
-                text_source="manual",
                 created_by=user_id,
-                updated_by=user_id,
+                display_name=None,
+                display_description=None,
+                name_source=None,
+                description_source=None,
             )
+            insert_values.update(values)
+            stmt = insert(ToolDisplayText).values(**insert_values)
             row_id = session.execute(stmt).inserted_primary_key[0]
         refreshed = session.execute(
             select(ToolDisplayText).where(
@@ -98,16 +108,17 @@ def upsert_manual_display_text(
 def upsert_protocol_display_name(*, tool_id: int, display_name: str, user_id: str) -> None:
     """Store a captured MCP protocol title as the default display name.
 
-    The title is written for every supported locale unless a manual row already
-    exists for that locale; manual text is never overwritten. Seed rows are global
-    (local tools) and never collide with MCP protocol rows.
+    The title is written for every supported locale unless the name was manually
+    edited for that locale; a manual name is never overwritten. A description-only
+    manual edit leaves ``name_source`` untouched, so the title keeps refreshing.
+    Seed rows are global (local tools) and never collide with MCP protocol rows.
     """
     _ensure_single_key(tool_id, None)
     with get_db_session() as session:
         for locale in SUPPORTED_LOCALES:
             _lock_tool_locale(session, tool_id, locale)
             row = _active_row(session, tool_id, locale)
-            if row is not None and row.text_source == "manual":
+            if row is not None and row.name_source == "manual":
                 continue
             if row is not None:
                 session.execute(
@@ -115,7 +126,7 @@ def upsert_protocol_display_name(*, tool_id: int, display_name: str, user_id: st
                     .where(ToolDisplayText.tool_display_text_id == row.tool_display_text_id)
                     .values(
                         display_name=display_name,
-                        text_source="protocol",
+                        name_source="protocol",
                         updated_by=user_id,
                         update_time=func.now(),
                     )
@@ -128,7 +139,8 @@ def upsert_protocol_display_name(*, tool_id: int, display_name: str, user_id: st
                         locale=locale,
                         display_name=display_name,
                         display_description=None,
-                        text_source="protocol",
+                        name_source="protocol",
+                        description_source=None,
                         created_by=user_id,
                         updated_by=user_id,
                     )
@@ -155,7 +167,7 @@ def query_seed_display_text_by_names(tool_names: Sequence[str]) -> List[Dict]:
         stmt = select(ToolDisplayText).where(
             ToolDisplayText.tool_name.in_(list(tool_names)),
             ToolDisplayText.tool_id.is_(None),
-            ToolDisplayText.text_source == "seed",
+        ToolDisplayText.name_source == "seed",
             ToolDisplayText.delete_flag == "N",
         )
         return [_row_to_dict(row) for row in session.execute(stmt).scalars().all()]
@@ -169,7 +181,8 @@ def _row_to_dict(row) -> Dict:
         "locale": row.locale,
         "display_name": row.display_name,
         "display_description": row.display_description,
-        "text_source": row.text_source,
+        "name_source": row.name_source,
+        "description_source": row.description_source,
         "created_by": row.created_by,
         "updated_by": row.updated_by,
         "delete_flag": row.delete_flag,

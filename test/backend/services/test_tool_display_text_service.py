@@ -18,7 +18,8 @@ def _row(source, name=None, desc=None, locale="zh", tool_id=7, tool_name=None):
         "locale": locale,
         "display_name": name,
         "display_description": desc,
-        "text_source": source,
+        "name_source": source,
+        "description_source": source,
     }
 
 
@@ -41,6 +42,19 @@ def test_resolve_protocol_when_no_manual_or_seed():
     pack = dt._resolve_pack(tenant, {})
     assert pack["en"]["display_name"] == "Title"
     assert pack["en"]["display_description"] is None
+
+
+def test_resolve_description_only_manual_keeps_protocol_name():
+    # Only the description was manually edited; the name stays protocol-sourced
+    # so a later scan can still refresh it.
+    tenant = {"zh": {
+        "tool_id": 7, "locale": "zh", "display_name": "Protocol Title",
+        "display_description": "人工描述", "name_source": "protocol",
+        "description_source": "manual",
+    }}
+    pack = dt._resolve_pack(tenant, {})
+    assert pack["zh"]["display_name"] == "Protocol Title"
+    assert pack["zh"]["display_description"] == "人工描述"
 
 
 def test_resolve_empty_and_whitespace_treated_as_absent():
@@ -254,6 +268,18 @@ def test_update_success_none_values_normalize_to_none(monkeypatch):
     assert captured["display_name"] is None
     assert captured["display_description"] is None
     assert pack["zh"]["display_name"] is None
+
+
+def test_update_description_only_leaves_name_unset(monkeypatch):
+    monkeypatch.setattr(dt, "query_tools_by_ids", lambda ids: [_tool_row()])
+    monkeypatch.setattr(dt, "compute_editable_usages", lambda t, u: {"svc"})
+    captured = {}
+    monkeypatch.setattr(dt, "upsert_manual_display_text", lambda **k: captured.update(k))
+    monkeypatch.setattr(dt, "query_display_text_by_tool_ids", lambda ids: [])
+    monkeypatch.setattr(dt, "query_seed_display_text_by_names", lambda names: [])
+    dt.update_display_text(tool_id=7, locale="zh", display_description="新描述", tenant_id="t", user_id="u")
+    assert captured["display_name"] is dt.UNSET
+    assert captured["display_description"] == "新描述"
 
 
 def test_capture_protocol_titles_skips_empty_usage(monkeypatch):

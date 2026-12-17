@@ -339,8 +339,42 @@ describe("McpToolListModal display text editing", () => {
       tool_id: 7,
       locale: "zh",
       display_name: "新搜索",
-      display_description: "搜索文档",
     });
+    expect(mockedUpdate.mock.calls[0][0]).not.toHaveProperty("display_description");
     await waitFor(() => expect(screen.getByText("新搜索")).toBeInTheDocument());
+  });
+
+  it("persists an edited description without submitting the name", async () => {
+    mockedUpdate.mockResolvedValue({
+      success: true,
+      data: {
+        zh: { display_name: "搜索", display_description: "新描述" },
+        en: { display_name: "Search", display_description: "Search docs" },
+      },
+      message: "",
+    });
+    render(
+      <McpToolListModal
+        open
+        onCancel={vi.fn()}
+        loading={false}
+        tools={[editableTool]}
+        serverName="svc"
+      />,
+      { wrapper }
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "mcpConfig.toolsList.column.description" })
+    );
+    const input = screen.getByLabelText("mcpConfig.toolsList.column.description");
+    fireEvent.change(input, { target: { value: "新描述" } });
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalled());
+    expect(mockedUpdate.mock.calls[0][0]).toMatchObject({
+      tool_id: 7,
+      locale: "zh",
+      display_description: "新描述",
+    });
+    expect(mockedUpdate.mock.calls[0][0]).not.toHaveProperty("display_name");
   });
 });

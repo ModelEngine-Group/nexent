@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS nexent.ag_tool_display_text_t (
     locale VARCHAR(10) NOT NULL,
     display_name VARCHAR(100),
     display_description VARCHAR(500),
-    text_source VARCHAR(30) NOT NULL,
+    name_source VARCHAR(30),
+    description_source VARCHAR(30),
     create_time TIMESTAMP WITHOUT TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     update_time TIMESTAMP WITHOUT TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     created_by VARCHAR(100),
@@ -25,7 +26,8 @@ COMMENT ON COLUMN nexent.ag_tool_display_text_t.tool_name IS 'Tool identifier fo
 COMMENT ON COLUMN nexent.ag_tool_display_text_t.locale IS 'Display locale, limited to zh or en in this release';
 COMMENT ON COLUMN nexent.ag_tool_display_text_t.display_name IS 'Human-facing display name; null means not provided and the reader falls back';
 COMMENT ON COLUMN nexent.ag_tool_display_text_t.display_description IS 'Human-facing display description (max 500 chars); null means not provided and the reader falls back';
-COMMENT ON COLUMN nexent.ag_tool_display_text_t.text_source IS 'Origin of the text: manual (user edit), seed (built-in migration seed), protocol (captured MCP title)';
+COMMENT ON COLUMN nexent.ag_tool_display_text_t.name_source IS 'Origin of the display name: manual (user edit), seed (built-in migration seed), protocol (captured MCP title); null when no name is stored';
+COMMENT ON COLUMN nexent.ag_tool_display_text_t.description_source IS 'Origin of the display description: manual (user edit) or seed (built-in migration seed); null when no description is stored. Protocol titles never set a description';
 COMMENT ON COLUMN nexent.ag_tool_display_text_t.create_time IS 'Creation time';
 COMMENT ON COLUMN nexent.ag_tool_display_text_t.update_time IS 'Last update time';
 COMMENT ON COLUMN nexent.ag_tool_display_text_t.created_by IS 'Creating user or system actor';
@@ -42,8 +44,8 @@ CREATE INDEX IF NOT EXISTS idx_tool_display_text_name_locale_active
 -- Built-in tool display seeds (zh/en names and descriptions). Idempotent: re-running the
 -- migration inserts only rows whose (tool_name, locale) active row is still missing.
 INSERT INTO nexent.ag_tool_display_text_t
-    (tool_name, locale, display_name, display_description, text_source, created_by, updated_by)
-SELECT v.tool_name, v.locale, v.display_name, v.display_description, 'seed', 'system', 'system'
+    (tool_name, locale, display_name, display_description, name_source, description_source, created_by, updated_by)
+SELECT v.tool_name, v.locale, v.display_name, v.display_description, 'seed', 'seed', 'system', 'system'
 FROM (VALUES
     ('aidp_search', 'zh', 'AIDP 知识库检索', '按向量、全文、图谱或组合方式检索 AIDP 知识库，返回可引用的文本、表格和图片结果。'),
     ('aidp_search', 'en', 'AIDP Knowledge Search', 'Search AIDP knowledge bases with vector, full-text, graph or combined retrieval and return citable text, tables and images.'),

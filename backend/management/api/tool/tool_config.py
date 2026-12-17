@@ -28,6 +28,7 @@ from management.services.tool.configuration import (
 from contracts.tool import ToolDisplayTextUpdateRequest
 from contracts.errors.exceptions import ForbiddenError
 from management.services.tool.display_text import (
+    UNSET,
     get_managed_display_text,
     update_display_text,
 )
@@ -435,11 +436,12 @@ async def update_tool_display_text_api(
     """Edit an MCP tool's display text in one locale (stored as manual source)."""
     try:
         user_id, tenant_id = get_current_user_id(authorization)
+        submitted = request.model_fields_set
         pack = update_display_text(
             tool_id=request.tool_id,
             locale=request.locale,
-            display_name=request.display_name,
-            display_description=request.display_description,
+            display_name=request.display_name if "display_name" in submitted else UNSET,
+            display_description=request.display_description if "display_description" in submitted else UNSET,
             tenant_id=tenant_id,
             user_id=user_id,
         )

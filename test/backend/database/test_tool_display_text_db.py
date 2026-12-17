@@ -73,7 +73,8 @@ def _row(**overrides):
         locale="zh",
         display_name="名称",
         display_description="描述",
-        text_source="manual",
+        name_source="manual",
+        description_source="manual",
         created_by="user1",
         updated_by="user1",
         delete_flag="N",
@@ -109,7 +110,8 @@ def test_manual_upsert_inserts_and_locks_first(monkeypatch):
     assert params["tool_id"] == 7
     assert params["tool_name"] is None
     assert params["locale"] == "zh"
-    assert params["text_source"] == "manual"
+    assert params["name_source"] == "manual"
+    assert params["description_source"] == "manual"
     assert params["created_by"] == "user1"
     assert params["updated_by"] == "user1"
     assert result["tool_id"] == 7
@@ -128,7 +130,8 @@ def test_manual_upsert_updates_existing_active_row(monkeypatch):
     params = session.calls[2][1].compile().params
     assert params["display_name"] == "新"
     assert params["display_description"] is None
-    assert params["text_source"] == "manual"
+    assert params["name_source"] == "manual"
+    assert params["description_source"] == "manual"
     assert params["updated_by"] == "user2"
 
 
@@ -145,6 +148,22 @@ def test_manual_upsert_clears_fields_with_none(monkeypatch):
     assert params["display_description"] is None
 
 
+def test_manual_upsert_description_only_leaves_name_untouched(monkeypatch):
+    existing = _row(tool_display_text_id=5, display_name="Protocol", name_source="protocol")
+    session = FakeSession(select_results=[FakeResult([existing]), FakeResult([_row(tool_display_text_id=5)])])
+    _patch_session(monkeypatch, session)
+
+    repo.upsert_manual_display_text(
+        tool_id=7, locale="zh", display_description="新描述", user_id="user2"
+    )
+
+    params = session.calls[2][1].compile().params
+    assert params["display_description"] == "新描述"
+    assert params["description_source"] == "manual"
+    assert "display_name" not in params
+    assert "name_source" not in params
+
+
 def test_manual_upsert_after_soft_delete_inserts_new_active_row(monkeypatch):
     # Only a soft-deleted row exists: the active-row select returns nothing, so insert.
     session = FakeSession(select_results=[FakeResult([]), FakeResult([_row(tool_display_text_id=9)])])
@@ -158,7 +177,7 @@ def test_manual_upsert_after_soft_delete_inserts_new_active_row(monkeypatch):
 
 
 def test_protocol_upsert_skips_manual_locale(monkeypatch):
-    manual_zh = _row(locale="zh", text_source="manual")
+    manual_zh = _row(locale="zh", name_source="manual")
     session = FakeSession(select_results=[FakeResult([manual_zh]), FakeResult([])])
     _patch_session(monkeypatch, session)
 
@@ -168,19 +187,32 @@ def test_protocol_upsert_skips_manual_locale(monkeypatch):
     assert _kinds(session) == ["lock", "select", "lock", "select", "insert"]
     params = session.calls[4][1].compile().params
     assert params["locale"] == "en"
-    assert params["text_source"] == "protocol"
+    assert params["name_source"] == "protocol"
     assert params["display_name"] == "Title"
 
 
 def test_protocol_upsert_updates_existing_protocol_row(monkeypatch):
-    proto_zh = _row(locale="zh", text_source="protocol")
-    proto_en = _row(locale="en", text_source="protocol")
+    proto_zh = _row(locale="zh", name_source="protocol")
+    proto_en = _row(locale="en", name_source="protocol")
     session = FakeSession(select_results=[FakeResult([proto_zh]), FakeResult([proto_en])])
     _patch_session(monkeypatch, session)
 
     repo.upsert_protocol_display_name(tool_id=7, display_name="New Title", user_id="system")
 
     assert _kinds(session) == ["lock", "select", "update", "lock", "select", "update"]
+
+
+def test_protocol_upsert_refreshes_name_when_only_description_manual(monkeypatch):
+    row = _row(locale="zh", name_source="protocol", description_source="manual")
+    session = FakeSession(select_results=[FakeResult([row]), FakeResult([row])])
+    _patch_session(monkeypatch, session)
+
+    repo.upsert_protocol_display_name(tool_id=7, display_name="New Title", user_id="system")
+
+    assert _kinds(session) == ["lock", "select", "update", "lock", "select", "update"]
+    params = session.calls[2][1].compile().params
+    assert params["display_name"] == "New Title"
+    assert params["name_source"] == "protocol"
 
 
 def test_query_by_tool_ids_single_query_and_empty_short_circuit(monkeypatch):
@@ -196,7 +228,7 @@ def test_query_by_tool_ids_single_query_and_empty_short_circuit(monkeypatch):
 
 
 def test_query_seed_by_names_filters_seed_and_empty(monkeypatch):
-    rows = [_row(tool_id=None, tool_name="read_file", text_source="seed", locale="zh")]
+    rows = [_row(tool_id=None, tool_name="read_file", name_source="seed", locale="zh")]
     session = FakeSession(select_results=[FakeResult(rows)])
     _patch_session(monkeypatch, session)
 
@@ -204,7 +236,7 @@ def test_query_seed_by_names_filters_seed_and_empty(monkeypatch):
 
     assert _kinds(session) == ["select"]
     assert result[0]["tool_name"] == "read_file"
-    assert result[0]["text_source"] == "seed"
+    assert result[0]["name_source"] == "seed"
     assert repo.query_seed_display_text_by_names([]) == []
 
 
@@ -214,7 +246,8 @@ def test_model_inherits_audit_fields_and_delete_flag_default():
         assert audit in columns
     assert columns["delete_flag"].default.arg == "N"
     assert columns["locale"].nullable is False
-    assert columns["text_source"].nullable is False
+    assert columns["name_source"].nullable is True
+    assert columns["description_source"].nullable is True
 
 
 def _migration_seed_pairs():

@@ -26,7 +26,7 @@ EXPECTED_TOOLS = {
 }
 EXPECTED_COLUMNS = {
     "tool_display_text_id", "tool_id", "tool_name", "locale", "display_name",
-    "display_description", "text_source", "create_time", "update_time",
+    "display_description", "name_source", "description_source", "create_time", "update_time",
     "created_by", "updated_by", "delete_flag",
 }
 EXPECTED_INDEXES = {
@@ -70,7 +70,7 @@ class Postgres:
         return self.sql("""
             SELECT jsonb_agg(to_jsonb(s) ORDER BY tool_name, locale) FROM (
                 SELECT tool_name, locale, display_name, display_description,
-                       text_source, xmin::text row_version
+                       name_source, description_source, xmin::text row_version
                 FROM nexent.ag_tool_display_text_t WHERE delete_flag = 'N'
             ) s;
         """)
@@ -119,7 +119,7 @@ def test_structure_and_seed_coverage(postgres):
     covered = {}
     for row in rows:
         assert row["tool_id"] is None and row["tool_name"], row
-        assert row["text_source"] == "seed" and row["delete_flag"] == "N", row
+        assert row["name_source"] == "seed" and row["description_source"] == "seed" and row["delete_flag"] == "N", row
         assert row["display_name"] and row["display_description"], row
         covered.setdefault(row["tool_name"], set()).add(row["locale"])
     assert set(covered) == EXPECTED_TOOLS
@@ -145,17 +145,17 @@ def test_seed_preserves_manual_row(postgres):
     postgres.sql("TRUNCATE nexent.ag_tool_display_text_t RESTART IDENTITY;")
     postgres.sql("""
         INSERT INTO nexent.ag_tool_display_text_t
-            (tool_name, locale, display_name, display_description, text_source, created_by, updated_by)
-        VALUES ('read_file', 'zh', '自定义读取', '人工描述', 'manual', 'editor', 'editor');
+            (tool_name, locale, display_name, display_description, name_source, description_source, created_by, updated_by)
+        VALUES ('read_file', 'zh', '自定义读取', '人工描述', 'manual', 'manual', 'editor', 'editor');
     """)
     assert postgres.migrate().splitlines()[-1] == "INSERT 0 67"
     rows = postgres.active_rows()
     assert len(rows) == 68
     manual = [row for row in rows if row["tool_name"] == "read_file" and row["locale"] == "zh"]
     assert len(manual) == 1
-    assert manual[0]["text_source"] == "manual"
+    assert manual[0]["name_source"] == "manual"
     assert manual[0]["display_name"] == "自定义读取"
     assert manual[0]["display_description"] == "人工描述"
     english = next(row for row in rows if row["tool_name"] == "read_file" and row["locale"] == "en")
-    assert english["text_source"] == "seed"
-    assert not any(row["tool_name"] == "read_file" and row["locale"] == "zh" and row["text_source"] == "seed" for row in rows)
+    assert english["name_source"] == "seed"
+    assert not any(row["tool_name"] == "read_file" and row["locale"] == "zh" and row["name_source"] == "seed" for row in rows)
