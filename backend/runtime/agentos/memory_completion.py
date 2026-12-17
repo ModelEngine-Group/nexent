@@ -10,7 +10,7 @@ from contracts.agentos import AgentMemoryStore, AgentMemoryStored, ChatInvocatio
 from contracts.constants.environment import MEMORY_WRITE_TIMEOUT_SECONDS
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.memory.extraction import FaMemoryExtractor
-from infrastructure.memory.telemetry import memory_facts, memory_span
+from infrastructure.memory.telemetry import memory_facts, memory_payload, memory_sample, memory_span, memory_text
 from infrastructure.memory_io import memory_write_deadline, remaining_time
 from infrastructure.rdb import conversation_memory_completion as queue
 from infrastructure.rdb.conversation_memory_completion import get_units_by_message
@@ -108,10 +108,13 @@ async def _extract_answer(job, source, span):
             return
         extractor.model_client = RuntimeMemoryExtractionModel(int(model_id), source.user_id, source.tenant_id)
         with memory_span("memory.extraction.select", **{"memory.model_id": int(model_id)}) as selection_span:
+            memory_payload(selection_span, input_value={"turn_time": source.turn_time,
+                           "user_query": memory_text(source.query), "final_answer": memory_text(source.answer)})
             items = list(dict.fromkeys(await extractor.select_items(
                 source.answer, source.query, turn_time=source.turn_time,
             )))
             memory_facts(selection_span, selected_count=len(items))
+            memory_payload(selection_span, output_value={"items": memory_sample(items, memory_text)})
         if not await _io("memory-completion-checkpoint", queue.checkpoint, job, items):
             memory_facts(span, outcome="lease_lost")
             return
@@ -148,6 +151,8 @@ async def process_memory_job(job):
                            job.run_id, job.job_type, job.attempts, type(exc).__name__)
         settled = await _io("memory-completion-settle", queue.settle, job, retry=retry)
         memory_facts(span, settled=bool(settled), retry=retry)
+        memory_payload(span, input_value={"run_id": job.run_id, "job_type": job.job_type, "attempt": job.attempts},
+                       output_value={"settled": bool(settled), "retry": retry})
 
 
 async def recover_memory_jobs():

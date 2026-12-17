@@ -3,6 +3,7 @@
 
 import asyncio
 import logging
+from time import monotonic
 from dataclasses import dataclass
 from functools import cache
 
@@ -40,7 +41,10 @@ from infrastructure.agent_prompt_catalog import (
 )
 from infrastructure.agent_tool_config import STORE_MEMORY_TOOL, build_store_memory_tool
 from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.memory.telemetry import TRACE_DETAIL_LIMIT, memory_facts, memory_span
+from infrastructure.memory.telemetry import (
+    TRACE_DETAIL_LIMIT, TRACE_PAYLOAD_ITEMS, memory_facts, memory_payload, memory_payload_enabled, memory_sample,
+    memory_span, memory_text,
+)
 from infrastructure.memory_io import memory_deadline, optional_memory_io, remaining_time
 from infrastructure.rdb.memory_prompt import (
     read_active_agent_memory_ids,
@@ -72,6 +76,11 @@ def _retrieval_pipeline() -> RetrievalPipeline:
     ))
 
 
+
+def _trace_result(item):
+    return {"id": str(getattr(item, "memory_id", None) or getattr(item, "id", "")),
+            "score": item.score, "content": memory_text(item.content)}
+
 def _authorized_search_results(request: MemorySearchRequest, raw_hits: list[dict]) -> list[MemorySearchResult]:
     threshold = request.threshold if request.threshold is not None else MemoryRetrievalPolicy.DEFAULT_THRESHOLD
     candidates = {}
@@ -83,6 +92,9 @@ def _authorized_search_results(request: MemorySearchRequest, raw_hits: list[dict
         if score >= threshold:
             candidates.setdefault(memory_id, (score, hit.get("metadata") or {}))
     with memory_span("memory.presearch.postgresql_recheck") as span:
+        memory_payload(span, input_value={"threshold": threshold, "ranked_hits": memory_sample(
+            raw_hits, lambda hit: {"id": hit.get("memory_id"), "score": hit.get("score")},
+        )})
         records = read_prompt_memory_hits(request, list(candidates))
         results = [
             MemorySearchResult(
@@ -94,6 +106,14 @@ def _authorized_search_results(request: MemorySearchRequest, raw_hits: list[dict
         memory_facts(span, score_threshold=threshold, input_count=len(raw_hits),
                      above_threshold_count=len(candidates), authorized_count=len(results),
                      authorized_ids=[str(item.memory_id) for item in results[:TRACE_DETAIL_LIMIT]])
+        if memory_payload_enabled(span):
+            memory_payload(span, output_value={
+                "authorized": memory_sample(results, _trace_result),
+                "excluded_before_recheck_count": len(raw_hits) - len(candidates),
+                "no_longer_eligible": memory_sample(
+                    [memory_id for memory_id in candidates if memory_id not in records], str,
+                ),
+            })
     return results
 
 
@@ -102,27 +122,53 @@ async def _vector_search(request: MemorySearchRequest, actor: ServicePrincipal, 
         return []
     with memory_span("memory.presearch.local") as span:
         with memory_span("memory.presearch.postgresql_eligible") as eligible_span:
+            memory_payload(eligible_span, input_value={"agent_id": request.agent_id, "layer": "agent",
+                            "memory_type": "short_term", "status": "active", "deleted": False})
             ids = await optional_memory_io(
                 "prompt-memory-eligible-ids", read_active_agent_memory_ids, request, deadline=deadline,
             )
             memory_facts(eligible_span, count=len(ids) if ids is not None else None,
                          outcome="unavailable" if ids is None else "read")
+            if memory_payload_enabled(eligible_span):
+                samples = ids[:TRACE_PAYLOAD_ITEMS] if ids else []
+                records = await optional_memory_io(
+                    "prompt-memory-eligible-preview", read_prompt_memory_hits, request, samples,
+                    deadline=min(deadline, monotonic() + 0.05),
+                ) if samples else {}
+                memory_payload(eligible_span, output_value={
+                    "outcome": "unavailable" if ids is None else "read",
+                    "eligible_count": len(ids) if ids is not None else None,
+                    "eligible_sample": [
+                        {"id": memory_id, **(
+                            {"content": memory_text(records[memory_id]["content"])}
+                            if records and memory_id in records else {}
+                        )} for memory_id in samples
+                    ],
+                    "sampled": bool(ids and len(ids) > len(samples)),
+                    "preview_unavailable": records is None,
+                })
         if not ids:
             memory_facts(span, outcome="unavailable" if ids is None else "no_active_records")
+            memory_payload(span, output_value={"outcome": "unavailable" if ids is None else "no_active_records"})
             return None if ids is None else []
 
+        memory_payload(span, input_value={"eligible_ids": memory_sample(ids, str), "top_k": request.top_k})
         with memory_span("memory.presearch.embedding") as embedding_span:
+            memory_payload(embedding_span, input_value={"query": memory_text(request.query)})
             model = await optional_memory_io(
                 "prompt-memory-embedding-binding", _load_embedding, actor.tenant_id, deadline=deadline,
             )
             if model is None:
                 memory_facts(embedding_span, outcome="no_binding_or_unavailable")
+                memory_payload(embedding_span, output_value={"outcome": "no_binding_or_unavailable"})
                 memory_facts(span, outcome="embedding_unavailable")
                 return None
             service = get_memory_store_service()
             vector = await service.embed_text(request.query, model, actor, deadline)
             memory_facts(embedding_span, model_id=model.model_id, dimensions=len(vector or ()),
                          outcome="embedded" if vector is not None else "unavailable")
+            memory_payload(embedding_span, output_value={"model_id": model.model_id,
+                           "dimensions": len(vector or ()), "outcome": "embedded" if vector is not None else "unavailable"})
         if vector is None:
             memory_facts(span, outcome="embedding_unavailable")
             return None
@@ -132,6 +178,8 @@ async def _vector_search(request: MemorySearchRequest, actor: ServicePrincipal, 
             if remaining <= 0:
                 raise TimeoutError
             with memory_span("memory.presearch.elasticsearch") as es_span:
+                memory_payload(es_span, input_value={"index": model.get_index_name(), "top_k": request.top_k,
+                               "eligible_ids": memory_sample(ids, str), "dimensions": len(vector)})
                 hits = service.index_service.search_similar(
                     index_name=model.get_index_name(), embedding=vector,
                     tenant_id=request.tenant_id, user_id=request.user_id, agent_id=request.agent_id,
@@ -142,6 +190,9 @@ async def _vector_search(request: MemorySearchRequest, actor: ServicePrincipal, 
                              top_k=request.top_k, hit_count=len(hits),
                              hit_ids=[str(hit.get("memory_id")) for hit in hits[:TRACE_DETAIL_LIMIT]])
                 if es_span is not None and es_span.is_recording():
+                    memory_payload(es_span, output_value={"ranked_hits": memory_sample(
+                        hits, lambda hit: {"id": hit.get("memory_id"), "score": hit.get("score")},
+                    )})
                     for hit in hits[:TRACE_DETAIL_LIMIT]:
                         score = hit.get("score")
                         if isinstance(score, (int, float)):
@@ -153,24 +204,31 @@ async def _vector_search(request: MemorySearchRequest, actor: ServicePrincipal, 
         results = await optional_memory_io("prompt-memory-vector", lookup, deadline=deadline)
         memory_facts(span, outcome="unavailable" if results is None else "searched",
                      authorized_count=len(results) if results is not None else None)
+        if memory_payload_enabled(span):
+            memory_payload(span, output_value={"outcome": "unavailable" if results is None else "searched",
+                           "authorized": memory_sample(results or [], _trace_result)})
         return results
 
 
 def _search_external(request: MemorySearchRequest, top_k: int, deadline: float):
     with memory_span("memory.presearch.external") as span, trace_phase("memory.external_search", input_value={"query": request.query, "top_k": top_k}) as phase:
+        memory_payload(span, input_value={"query": memory_text(request.query), "top_k": top_k})
         results = asyncio.run(external_memory_provider().search_all_enabled(
             tenant_id=request.tenant_id, request=request.model_copy(update={"top_k": top_k}),
             limit=top_k, deadline=deadline,
         ))
         phase.set_output(results)
         memory_facts(span, returned_count=len(results), top_k=top_k)
-    return [
-        ExternalMemoryItem(
-            id=str(result.memory_id or result.external_id or ""), content=result.content,
-            score=result.score, provider=result.source or "external", metadata=result.metadata or {},
-        )
-        for result in results
-    ]
+        items = [
+            ExternalMemoryItem(
+                id=str(result.memory_id or result.external_id or ""), content=result.content,
+                score=result.score, provider=result.source or "external", metadata=result.metadata or {},
+            )
+            for result in results
+        ]
+        if memory_payload_enabled(span):
+            memory_payload(span, output_value={"results": memory_sample(items, _trace_result)})
+        return items
 
 
 def _record_selected_hits(request, local, context):
@@ -195,6 +253,8 @@ async def prepare_prompt_memory(
         "memory.agent_id": agent_id, "memory.agent_version": version,
         "memory.conversation_id": conversation_id, "memory.new_conversation": new_conversation,
     }) as span:
+        memory_payload(span, input_value={"query": memory_text(query), "agent_id": agent_id,
+                       "conversation_id": conversation_id})
         if span is not None and run_id:
             span.set_attribute("nexent.agent_run_id", run_id)
         settings = await optional_memory_io(
@@ -203,6 +263,7 @@ async def prepare_prompt_memory(
         )
         if settings is None:
             memory_facts(span, outcome="settings_denied_or_unavailable")
+            memory_payload(span, output_value={"outcome": "settings_denied_or_unavailable"})
             return None
         memory_facts(span, long_term_count=len(settings.long_term_items))
         request = MemorySearchRequest(
@@ -225,6 +286,15 @@ async def prepare_prompt_memory(
                     _record_selected_hits(request, local or [], context)
                     result = SearchMemoryTool().format_search_context(context, external)
                     internal = context.agent_short_term
+                    if memory_payload_enabled(span):
+                        memory_payload(span, output_value={
+                            "short_term": memory_sample(internal, _trace_result),
+                            "external": memory_sample(context.external, _trace_result),
+                            "long_term": memory_sample(settings.long_term_items, lambda item: {
+                                "id": item.get("version_id"), "scope": item.get("scope"),
+                                "content": memory_text(item["memory"]),
+                            }),
+                        })
                     memory_facts(span, selected_count=len(internal) + len(context.external),
                                  selected_external_count=len(context.external),
                                  selected_ids=[str(item.memory_id) for item in internal[:TRACE_DETAIL_LIMIT]],
@@ -237,6 +307,14 @@ async def prepare_prompt_memory(
                 result = "Vector memory unavailable. Continuing with other available context."
             else:
                 result = "No relevant memories found."
+            if not (local or external) and memory_payload_enabled(span):
+                memory_payload(span, output_value={
+                    "result": result,
+                    "long_term": memory_sample(settings.long_term_items, lambda item: {
+                        "id": item.get("version_id"), "scope": item.get("scope"),
+                        "content": memory_text(item["memory"]),
+                    }),
+                })
             phase.set_output(result)
             memory_facts(span, outcome="selected" if local or external else
                          "vector_unavailable" if local is None else "no_relevant_records",

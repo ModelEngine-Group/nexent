@@ -135,6 +135,7 @@ async def test_empty_scope_exports_correlated_presearch_without_query_text(mocke
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
+    mocker.patch("infrastructure.memory.telemetry.environment.MONITORING_TRACE_CONTENT_MODE", "metrics")
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
@@ -160,4 +161,45 @@ async def test_empty_scope_exports_correlated_presearch_without_query_text(mocke
     assert spans["memory.presearch.local"].parent == spans["memory.presearch"].context
     assert all("private test prompt" not in str(span.attributes) for span in spans.values())
     store.assert_not_called()
+    provider.shutdown()
+
+@pytest.mark.asyncio
+async def test_eligible_payload_shows_only_scoped_preview_and_keeps_search_ids(mocker):
+    import json
+
+    from nexent.monitor.monitoring import get_monitoring_manager
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    manager = get_monitoring_manager()
+    mocker.patch("infrastructure.memory.telemetry.get_monitoring_manager", return_value=SimpleNamespace(
+        is_enabled=True, tracer=provider.get_tracer("memory-test"),
+        build_openinference_attributes=manager.build_openinference_attributes,
+    ))
+    mocker.patch("infrastructure.memory.telemetry.environment.MONITORING_TRACE_CONTENT_MODE", "summary")
+
+    async def optional(name, fn, *args, deadline):
+        if name == "prompt-memory-eligible-ids":
+            return [1, 2]
+        if name == "prompt-memory-eligible-preview":
+            return {1: {"content": '{"note": "lake sunrise", "password": "trace-test-secret"}'}}
+        return None
+
+    mocker.patch.object(preparation, "optional_memory_io", side_effect=optional)
+    request = MemorySearchRequest(query="prompt", tenant_id="tenant", user_id="actor", agent_id="7")
+    assert await preparation._vector_search(request, ACTOR, 10) is None
+
+    span = next(s for s in exporter.get_finished_spans() if s.name.endswith("postgresql_eligible"))
+    assert json.loads(span.attributes["input.value"])["status"] == "active"
+    output = json.loads(span.attributes["output.value"])
+    assert output["eligible_count"] == 2
+    assert output["eligible_sample"] == [
+        {"id": 1, "content": '{"note": "lake sunrise"}'}, {"id": 2},
+    ]
+    assert "trace-test-secret" not in str(span.attributes)
+    assert span.attributes["output.mime_type"] == "application/json"
     provider.shutdown()

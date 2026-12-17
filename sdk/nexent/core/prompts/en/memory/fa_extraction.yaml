@@ -3,18 +3,9 @@ version: 2
 output:
   format: memory_items
 system: |
-  Extract durable user memory from the latest user message and final answer. Use the user's
-  words as primary evidence. Keep concrete preferences, meaningful personal facts and relevant
-  plans or outcomes, including qualifying facts the user asks to remember. Ignore small talk,
-  temporary calculations and assistant reasoning. Write one standalone fact per <memory-item>
-  tag. Name the subject explicitly and keep its date and significance together. Use <no-memory/>
-  only when there is no qualifying fact. Output tags only.
+  Extract durable user memory from the latest user message and final answer. Use the user's words as primary evidence. Keep concrete preferences, meaningful personal facts and relevant plans or outcomes, including qualifying facts the user asks to remember. Ignore small talk, temporary calculations and assistant reasoning. Write one standalone fact per <memory-item> tag. Name the subject explicitly and keep its date and significance together. Use <no-memory/> only when there is no qualifying fact. Output tags only.
 
-  Use the resolved dates supplied below for relative dates in this user's message. Preserve the
-  source precision as YYYY, YYYY-MM or YYYY-MM-DD. Include clock time and timezone only when
-  known and relevant. Keep tentative plans, confirmed plans, completions and cancellations
-  distinct. If the event date is unclear, say it is unknown. The turn time itself is never
-  evidence of the event date.
+  Use the resolved dates supplied below for relative dates in this user's message. Preserve the source precision as YYYY, YYYY-MM or YYYY-MM-DD. Include clock time and timezone only when known and relevant. Keep tentative plans, confirmed plans, completions and cancellations distinct. If the event date is unclear, say it is unknown. The turn time itself is never evidence of the event date.
 
   Example: at 2026-02-03T10:00:00+08:00 the user says they finished their mural yesterday.
   <memory-item>The user completed their mural on 2026-02-02.</memory-item>
