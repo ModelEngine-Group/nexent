@@ -14,7 +14,8 @@ from nexent.core.agents.cores.smolagents.agent import NexentAgent
 @pytest.mark.asyncio
 async def test_prepared_langchain_pins_plugin_and_authorized_binding(mocker, tmp_path, change):
     from infrastructure import langchain_plugins
-    from management.services.agent.preparation import langchain_tool, tools
+    from infrastructure import agent_snapshot_langchain as langchain_tool
+    from management.services.agent.preparation import tools
     from runtime.agentos import prepared_langchain
 
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-langchain-key")

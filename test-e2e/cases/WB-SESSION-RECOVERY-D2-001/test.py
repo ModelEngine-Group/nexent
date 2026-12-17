@@ -72,7 +72,7 @@ async def test_creator_http_reconnect_ownership_and_retry(monkeypatch, kind):
     from management.api.skill import creation as skill_api
     from management.services.conversation import creation_history
     from management.services.conversation.creator import checkpoints as creator_checkpoints
-    from management.services.conversation.creator import events as creator_events
+    from infrastructure.agent_output import creator_events
     from management.services.conversation.creator import runtime as creator_runtime
     from management.services.conversation.creator import execution as executor
 

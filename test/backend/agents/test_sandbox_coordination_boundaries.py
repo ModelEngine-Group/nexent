@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import fakeredis
 import pytest
-from management.services.agent.replay import CompactReplay
+from infrastructure.agent_stream_replay import CompactReplay
 from runtime.sandbox_coordination import SandboxRunBusy, SandboxRunCoordinator, SandboxRunLifecycle
 from runtime.sandbox_journal import SandboxCoordinationUnknown, SandboxRunJournal
 from runtime.sandbox_stream_state import SandboxStreamState

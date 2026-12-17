@@ -8,7 +8,7 @@ import pytest
 from contracts.agent import AgentRequest
 from contracts.agentos import AgentRunReference, PreparedAgentRun, PreparedEphemeralRun
 from infrastructure.agent_model_config import create_model_config_from_record
-from management.services.agent import authorization, tool_identity
+from management.services.agent import authorization
 from management.services.agent.preparation import evaluation_snapshot, run
 from management.services.model.run import controls as run_controls
 from nexent.core.agents.contracts.config import AgentConfig
@@ -39,7 +39,6 @@ async def test_prepared_profile_round_trip_keeps_child_model_defaults(mocker, se
         agent_id=7, version_no=0, name="root", description="", model_name=base.cite_name, tools=[], worker_agents=[child],
     )))
     stub_resolved_model_catalog(mocker, record)
-    mocker.patch.object(tool_identity, "resolve_tool_user_context", return_value={})
     lookup = mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=record)
 
     preferences = {"11": settings} if settings else {}

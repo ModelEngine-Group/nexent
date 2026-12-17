@@ -16,7 +16,7 @@ from infrastructure.rdb.agent_admission import AdmissionScopeError, Conversation
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
 from management.db.automation.models import AgentAutomationProposal
 from management.db.conversation import prepared_turn as store
-from management.db.conversation.projection_receipt import ConversationProjectionReceipt
+from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from test.backend.database.test_prepared_saved_user import database as database, saved, stage
 
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)

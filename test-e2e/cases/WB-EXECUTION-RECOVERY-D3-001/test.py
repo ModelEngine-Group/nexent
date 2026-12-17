@@ -14,7 +14,7 @@ import redis
 
 from infrastructure.redis import run_state
 from infrastructure.agent_stream_channels import StreamingChannel
-from management.services.agent.replay import subscribe_shared_checkpoint
+from infrastructure.agent_stream_replay import subscribe_shared_checkpoint
 
 
 CASE_ID = "WB-EXECUTION-RECOVERY-D3-001"

@@ -520,7 +520,6 @@ async def _assert_public_workbench_aidp_turn(monkeypatch, session_factory, runti
     from management.services.agent import conversation_submission
     from management.services.agent.prepared import turn as prepared_turn
     from management.services.agent.runtime import client as runtime_client
-    from management.services.agent import tool_identity
     from management.services.agent import workbench
     from management.services.agent.preparation import run as preparation, tools
     from management.services.knowledge_base import mount, scope
@@ -587,7 +586,6 @@ async def _assert_public_workbench_aidp_turn(monkeypatch, session_factory, runti
     monkeypatch.setattr(preparation, "create_model_config_list", model_catalog)
     monkeypatch.setattr(preparation, "create_agent_config", compile_agent)
     monkeypatch.setattr(preparation, "search_agent_info_by_agent_id", lambda **_kwargs: root_info)
-    monkeypatch.setattr(tool_identity, "resolve_tool_user_context", lambda *_args: {})
     monkeypatch.setattr(conversation_submission, "submit_conversation", claim)
     monkeypatch.setattr(prepared_turn, "run_blocking", inline)
     monkeypatch.setattr(prepared_turn, "set_conversation_admission", lambda *_args, **_kwargs: None)
@@ -4111,7 +4109,6 @@ async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypat
     from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, PreparedEphemeralRun
     from infrastructure import agent_model_config
     from infrastructure.agent_model_config import create_model_config_from_record
-    from management.services.agent import tool_identity
     from management.services.agent.preparation import run as preparation
     from management.services.model.run import controls as run_controls
     from nexent.core.agents.contracts.config import AgentConfig
@@ -4152,7 +4149,6 @@ async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypat
     monkeypatch.setattr(run_controls, "preflight_agent_turn_controls", lambda *_args: None)
     monkeypatch.setattr(preparation, "_ensure_agent_reasoning_snapshot", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(preparation, "search_agent_info_by_agent_id", lambda *_args, **_kwargs: {"model_params_override": {}})
-    monkeypatch.setattr(tool_identity, "resolve_tool_user_context", lambda *_args: {})
     with serve(provider) as provider_url:
         record = saved_llm_record(monkeypatch, {
             "model_id": 11, "tenant_id": actor.tenant_id, "delete_flag": "N", "model_type": "llm",

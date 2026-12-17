@@ -9,7 +9,7 @@ from contracts.agentos import PreparedAgentRun
 from infrastructure.rdb import conversation_projection as projection_store
 from infrastructure.rdb import conversation_turn_metrics as metrics_store
 from management.db.conversation import repository
-from management.db.conversation.projection_receipt import ConversationProjectionReceipt
+from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from management.services.agent.preparation.evaluation_snapshot import _prepare_conversation_history
 from infrastructure.agent_output.prepared_projection import _collect_checkpoint
 from sqlalchemy import MetaData, select

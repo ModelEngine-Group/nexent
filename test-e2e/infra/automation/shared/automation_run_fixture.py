@@ -20,7 +20,7 @@ from infrastructure.rdb import agent_execution, conversation_state, model_record
 from infrastructure.rdb.client import db_client
 from infrastructure.rdb.model_record import ModelRecord
 from management.db.conversation import prepared_turn, repository as conversations
-from management.db.conversation.projection_receipt import ConversationProjectionReceipt
+from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from management.db.models import (
     AgentAutomationRun, AgentAutomationTask, AgentInfo, ConversationMessage, ConversationMessageUnit,
     ConversationRecord, ConversationSourceImage, ConversationSourceSearch, TrajectoryExecution, UserAccount, UserTenant,

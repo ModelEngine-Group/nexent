@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from infrastructure.agent_stream_channels import StreamingChannel
-from management.services.agent.replay import CompactReplay, subscribe_shared_checkpoint
+from infrastructure.agent_stream_replay import CompactReplay, subscribe_shared_checkpoint
 
 
 def event(kind, content, **metadata):

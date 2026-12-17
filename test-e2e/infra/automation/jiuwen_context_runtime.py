@@ -63,7 +63,7 @@ def context_database(monkeypatch):
         from infrastructure.system_configuration import runtime as configuration_runtime
         from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
         from management.db.conversation import repository as conversation_db
-        from management.db.conversation.projection_receipt import ConversationProjectionReceipt
+        from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
         from management.db.models import (
             AgentInfo,
             ConversationMessage,

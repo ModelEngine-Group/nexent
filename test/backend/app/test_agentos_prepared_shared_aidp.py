@@ -288,7 +288,7 @@ def test_stored_platform_aidp_requires_workbench_run(mocker, platform_allowed, o
 
     from infrastructure.local_tool_execution import build_local_tool
     from management.services.agent.preparation import evaluation_snapshot
-    from management.services.agent.preparation.local_tool import export_local_tool
+    from infrastructure.agent_snapshot_local_tool import export_local_tool
     from nexent.core.agents.contracts.config import AgentConfig
     from runtime.agentos import prepared_local_tool
 

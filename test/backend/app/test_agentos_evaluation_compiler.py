@@ -373,7 +373,6 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     if persisted_parameters:
         mocker.patch.object(run, "get_model_by_model_id", return_value=record)
     mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[] if legacy_default else [record])
-    mocker.patch("management.services.agent.tool_identity.resolve_tool_user_context", return_value=None)
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=record)
     stub_resolved_model_catalog(mocker, record)
 

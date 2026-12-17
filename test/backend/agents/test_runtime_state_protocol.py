@@ -9,7 +9,7 @@ from unittest.mock import Mock
 import fakeredis
 import pytest
 from infrastructure.redis.run_state import RuntimeStateService
-from management.services.agent.replay import CompactReplay, subscribe_shared_checkpoint
+from infrastructure.agent_stream_replay import CompactReplay, subscribe_shared_checkpoint
 from runtime.sandbox_coordination import SandboxRunReference
 from runtime.sandbox_journal import SandboxCoordinationUnknown
 from runtime.sandbox_stream_state import SandboxStreamState

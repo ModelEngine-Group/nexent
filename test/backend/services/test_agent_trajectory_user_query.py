@@ -9,7 +9,7 @@ import pytest
 from contracts.agent import AgentRequest
 from contracts.agentos import AgentRunReference, PreparedAgentRun, PreparedEphemeralRun
 from infrastructure.agent_model_config import create_model_config_from_record
-from management.services.agent import authorization, tool_identity
+from management.services.agent import authorization
 from management.services.agent.preparation import evaluation_snapshot, run
 from management.services.model.run import controls as run_controls
 from nexent.core.agents.contracts.config import AgentConfig
@@ -60,7 +60,6 @@ async def test_stream_captures_query_before_runtime_time(mocker, runtime, query,
         agent_id=7, version_no=0 if debug else 3, name="test", description="", model_name=model.cite_name, tools=[],
     ))
     stub_resolved_model_catalog(mocker, row)
-    mocker.patch.object(tool_identity, "resolve_tool_user_context", return_value={})
     request = AgentRequest(agent_id=7, version_no=0 if debug else 3, query=query, is_debug=debug)
     reference = AgentRunReference(run_id="a" * 32, conversation_id=42)
     if debug:

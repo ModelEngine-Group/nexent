@@ -69,7 +69,7 @@ def test_automation_memory_enqueue_requires_the_matching_background_admission(da
     from infrastructure.rdb.agent_admission import ConversationRunAdmission
     from infrastructure.rdb import conversation_memory_completion as memory_completion
     from infrastructure.rdb import conversation_projection as projection_store
-    from management.db.conversation.projection_receipt import ConversationProjectionReceipt
+    from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 
     turn = store.stage_turn("scope", REFERENCE, "actor", "tenant", 8,
                             {"query": "hello", "minio_files": None, "agent_id": 7, "chat_mode": "execution",

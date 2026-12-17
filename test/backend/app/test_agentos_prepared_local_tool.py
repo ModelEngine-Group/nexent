@@ -222,7 +222,6 @@ async def test_request_connection_overrides_use_an_encrypted_scoped_reference(mo
 
 def test_nested_agent_snapshot_retains_request_parameter_owner(mocker, stored_tool, openai_profile):  # noqa: F811
     from contracts.agentos import PreparedEvaluationRun
-    from management.services.agent import tool_identity
     from infrastructure import agent_snapshot_local_tool as local_tool
     from management.services.agent.preparation import evaluation_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
@@ -265,7 +264,6 @@ def test_nested_agent_snapshot_retains_request_parameter_owner(mocker, stored_to
     mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch.object(local_tool, "_rerank_bindings", return_value=(None, None))
-    mocker.patch.object(tool_identity, "resolve_tool_user_context", return_value={})
     snapshot = evaluation_snapshot.export_snapshot(
         root, [model], "hello", None, user_id="user-a", tenant_id="tenant-a", conversation_id=None, language="zh",
     )
@@ -416,7 +414,7 @@ def test_workspace_and_ssh_tools_restore_persisted_parameters_without_exposing_t
 ])
 def test_web_search_installs_runtime_image_filter_after_rebinding(mocker, stored_tool, name, class_name, key_name):
     """UT-BE-DPR-WEB-IMAGE-02: export, rebind and SDK installation use a local port."""
-    from management.services.agent.preparation import local_tool
+    from infrastructure import agent_snapshot_local_tool as local_tool
     from runtime.agentos import prepared_local_tool
 
     row = {**stored_tool, "name": name, "class_name": class_name, "instance_params": {}, "params": [

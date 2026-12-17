@@ -49,7 +49,6 @@ COPY backend/management/db/permission /opt/backend/management/db/permission
 COPY backend/management/db/schema /opt/backend/management/db/schema
 COPY \
     backend/management/db/repository/__init__.py \
-    backend/management/db/repository/review_fields.py \
     backend/management/db/repository/review_model.py \
     /opt/backend/management/db/repository/
 COPY backend/management/db/agent/__init__.py backend/management/db/agent/models.py /opt/backend/management/db/agent/
@@ -66,9 +65,7 @@ COPY \
     backend/management/db/conversation/__init__.py \
     backend/management/db/conversation/branch_titles.py \
     backend/management/db/conversation/classification.py \
-    backend/management/db/conversation/memory_completion.py \
     backend/management/db/conversation/models.py \
-    backend/management/db/conversation/projection_receipt.py \
     backend/management/db/conversation/repository.py \
     /opt/backend/management/db/conversation/
 COPY \

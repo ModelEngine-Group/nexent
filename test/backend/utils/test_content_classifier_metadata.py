@@ -4,7 +4,7 @@
 
 import pytest
 
-from management.services.skill.classifier import ContentClassifier
+from infrastructure.agent_output.skill_content_classifier import ContentClassifier
 
 
 OPEN = "<skill_metadata>\n"
