@@ -118,7 +118,7 @@ Config, Runtime, and Northbound use `/health/live` startup probes, while Web pro
 
 Config and Data Process remain single-replica workloads. The application chart defaults to three Runtime replicas and uses `Recreate`. Each Runtime container requests 500m CPU and 256Mi memory, with limits of 2 CPUs and 2Gi memory.
 
-After startup, Runtime checks liveness through TCP port 5014 so slow HTTP responses under load do not trigger restarts. Readiness still checks `/health/ready` over HTTP. A stalled event loop can still accept TCP connections, so monitor readiness and request latency for application hangs.
+After startup, Runtime uses TCP port 5014 for both liveness and readiness so slow HTTP responses under load do not trigger restarts or remove Pods from service. A stalled event loop can still accept TCP connections, so monitor HTTP health and request latency separately.
 
 Set `nexent-web.replicaCount` to run multiple Web Pods with the same image and configuration (default `1`). Web uses `Recreate` for Pod template updates. Schedule downtime until the new Pods are ready. During a protocol or image change, the Service serves one protocol and one version of the bundled assets at a time. Each Pod rotates its own files under `web/<Pod UID>/` on the logs PVC. Cross-node replicas require a filesystem that supports concurrent writes from those nodes. See the [Kubernetes log paths](../../../../doc/docs/en/quick-start/kubernetes-installation.md#view-logs).
 
