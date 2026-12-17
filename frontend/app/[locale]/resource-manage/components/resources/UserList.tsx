@@ -319,16 +319,6 @@ export default function UserList({
   const columns: ColumnsType<User> = useMemo(
     () => [
       {
-        title: t("tenantResources.users.email"),
-        key: "email",
-        width: `calc((${dataColumnSpace}) * 0.31)`,
-        render: (_, record) => (
-          <span className="[overflow-wrap:anywhere]">
-            {record.email || record.username || "-"}
-          </span>
-        ),
-      },
-      {
         title: t("common.username"),
         dataIndex: "display_name",
         key: "display_name",
@@ -336,6 +326,16 @@ export default function UserList({
         render: (name: string | undefined, record: User) => (
           <span className="font-medium [overflow-wrap:anywhere]">
             {name?.trim() || displayName(record.cas_username, "-")}
+          </span>
+        ),
+      },
+      {
+        title: t("tenantResources.users.email"),
+        key: "email",
+        width: `calc((${dataColumnSpace}) * 0.31)`,
+        render: (_, record) => (
+          <span className="[overflow-wrap:anywhere]">
+            {record.email || record.username || "-"}
           </span>
         ),
       },
