@@ -357,7 +357,7 @@ def test_prepared_skill_tools_only_enable_artifact_publication_for_conversations
 @pytest.mark.parametrize("owner", ["tenant-a", ASSET_OWNER_TENANT_ID])
 def test_workbench_skills_pin_the_owned_configuration(skill_snapshot, mocker, tmp_path, change, status, debug, owner):
     from infrastructure.skill_execution import capture_skill_files
-    from management.services.agent.workbench import ResolvedSkillMount
+    from infrastructure.workbench_plan import ResolvedSkillMount
     from runtime.agentos import prepared_skills
 
     agent, _, directory, row, ordinary = skill_snapshot
@@ -468,7 +468,7 @@ def test_workbench_snapshot_allows_only_knowledge_tools_omitted_by_authorized_sc
     skill_snapshot, mocker, class_name, selected, allowed,
 ):
     from infrastructure.skill_execution import capture_skill_files
-    from management.services.agent.workbench import ResolvedSkillMount
+    from infrastructure.workbench_plan import ResolvedSkillMount
 
     agent, _, _, row, _ = skill_snapshot
     for tool in agent.tools:

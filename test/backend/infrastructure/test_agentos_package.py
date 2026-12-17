@@ -26,13 +26,11 @@ def test_protocol_has_no_host_or_storage_dependency():
 
 
 def test_agentos_operations_are_registered_from_the_owning_modules():
-    from agentos import errors, knowledge, protocol
-    from contracts.errors.exceptions import RuntimeUpstreamError
+    from agentos import knowledge, protocol
 
     for enum in (protocol.AgentOperation, protocol.ModelOperation, protocol.MemoryOperation, knowledge.KnowledgeOperation):
         for operation in enum:
             assert protocol.OPERATIONS_BY_PATH[operation.value] is operation
-    assert RuntimeUpstreamError is errors.RuntimeUpstreamError
 
 
 def test_service_implementations_never_import_the_peer():

@@ -11,7 +11,6 @@ from sqlalchemy import event
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from infrastructure import agent_model_config
-from management.services.model.run import bindings as run_bindings
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, MODEL_CONFIG_MAPPING
 from infrastructure.rdb import client
 from infrastructure.system_configuration.models import SystemConfiguration
@@ -68,9 +67,8 @@ def database_fixture(monkeypatch, provider, *, base_engine=None):
         if name.startswith(("management.db.", "infrastructure.rdb.")) and getattr(module, "get_db_session", None) is original_session:
             monkeypatch.setattr(module, "get_db_session", sessions)
     monkeypatch.setattr(client, "get_db_session", sessions)
-    for module in (agent_model_config, run_bindings):
-        monkeypatch.setattr(module, "_resolve_reasoning_capability",
-                            lambda model_name, **kwargs: BUDGET if "budget" in model_name else CAPABILITY)
+    monkeypatch.setattr(agent_model_config, "_resolve_reasoning_capability",
+                        lambda model_name, **kwargs: BUDGET if "budget" in model_name else CAPABILITY)
 
     models = {}
     try:

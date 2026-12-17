@@ -8,29 +8,17 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from agentos.settings import (
-    WorkbenchGenerationConfig as WorkbenchGenerationConfig,
-)
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from enum import Enum
 
 
-from nexent.core.model_service.profiles.configuration_inputs import ModelProfileSelection as ModelProfileSelection
-
-
-from nexent.core.model_service.profiles.configuration_inputs import ModelProfileProviderInfo as ModelProfileProviderInfo
-
-
-from nexent.core.model_service.profiles.configuration_inputs import ModelOutletContextPatch as ModelOutletContextPatch
-
-
-from nexent.core.model_service.profiles.configuration_inputs import ModelOutletContextConfigurationPatch as ModelOutletContextConfigurationPatch
+from nexent.core.model_service.profiles.configuration_inputs import ModelProfileProviderInfo
 
 
 ThinkingControlFormat = Literal["profile_default", "enable_thinking", "thinking_type", "chat_template"]
 
 
-from nexent.core.model_service.profiles.configuration_inputs import ModelProfilePreviewRequest as ModelProfilePreviewRequest
+from nexent.core.model_service.profiles.configuration_inputs import ModelProfilePreviewRequest
 
 
 class ModelProfilePreviewProviderInfo(ModelProfileProviderInfo):
@@ -44,18 +32,12 @@ class ModelProfilePreviewInput(ModelProfilePreviewRequest):
     request_model_id: str = Field(default="", max_length=100)
 
 
-from nexent.core.model_service.profiles.configuration_inputs import ModelOutletProfileSelection as ModelOutletProfileSelection
-
-
 class ModelOutletCreateRequest(ModelProfilePreviewRequest):
     connect_status: Optional[Literal["available", "unavailable"]] = None
     api_key: Optional[str] = Field(default=None, max_length=500, repr=False)
 
 
-from nexent.core.model_service.profiles.configuration_inputs import ModelOutletConnectionPatch as ModelOutletConnectionPatch
-
-
-from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest as ModelOutletPatchRequest
+from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
 
 
 class ConversationModelPreferencePatch(BaseModel):
@@ -96,8 +78,6 @@ class ModelOutletValidationRequest(BaseModel):
 
 ProfileKey = tuple[str, str]
 CapabilityProfileLike = Any
-
-
 
 
 class CapacitySuggestionMatchKind(str, Enum):

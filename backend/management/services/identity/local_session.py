@@ -14,7 +14,7 @@ from contracts.constants.environment import JWT_EXPIRY_SECONDS, JWT_ISSUER, JWT_
 from contracts.errors.exceptions import UnauthorizedError
 from permission.identity.token_codec import LOCAL_SESSION_PREFIX, decode_session, is_local_session_id
 from infrastructure.rdb.client import get_db_session
-from management.db.identity.models import UserAccount, UserTenant
+from infrastructure.rdb.account_record import UserAccount, UserTenant
 from management.services.identity.session import generate_session_jwt, get_jwt_expiry_seconds, require_active_account
 
 IDLE_SECONDS = 8 * 60 * 60

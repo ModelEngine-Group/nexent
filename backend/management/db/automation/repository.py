@@ -6,7 +6,6 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import desc, func, insert, select, text, update
 
 from infrastructure.rdb.automation_execution import (
-    _owned_tasks as _owned_tasks,
     cancel_run as cancel_run,
     create_task as create_task,
     finish_prepared_run as finish_prepared_run,
@@ -16,7 +15,7 @@ from infrastructure.rdb.automation_execution import (
     lease_is_unexpired as lease_is_unexpired,
     task_run_transaction as task_run_transaction,
     update_run as update_run,
-    update_task as update_task,
+    update_task,
 )
 from infrastructure.rdb.automation_proposal_store import (
     create_proposal as create_proposal,

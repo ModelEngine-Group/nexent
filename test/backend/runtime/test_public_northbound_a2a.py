@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from agentos.protocol import PreparedEphemeralRun, PreparedEvaluationRun
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceUnavailableError
+from agentos.errors import RuntimeServiceUnavailableError
 from agentos.northbound_a2a import NorthboundA2APrepare, NorthboundA2APrepared
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient

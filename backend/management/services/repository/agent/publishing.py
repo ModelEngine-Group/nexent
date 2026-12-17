@@ -23,9 +23,9 @@ from management.db.agent.catalog import (
     update_agent_repository_by_id,
     update_agent_repository_status_by_id,
 )
-from management.db.agent.repository import search_agent_info_by_agent_id
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.agent.version import search_version_by_version_no
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.identity.membership import get_user_tenant_by_user_id
 from management.services.agent.icon import read_icon_image
 from management.services.agent.transfer import (
     collect_skill_zip_entries,

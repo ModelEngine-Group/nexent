@@ -30,11 +30,10 @@ patch('infrastructure.object_storage.client.MinioClient',
 from contracts.errors.exceptions import (
     ForbiddenError,
     NotFoundException,
-    RuntimeServiceTimeoutError,
-    RuntimeServiceUnavailableError,
     TenantResourceLimitError,
     ValidationError,
 )
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from management.services.identity.tenants import (
     _delete_skills_for_tenant,
     get_tenant_info,

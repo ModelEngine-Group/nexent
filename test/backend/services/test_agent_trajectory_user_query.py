@@ -9,7 +9,7 @@ import pytest
 from contracts.agent import AgentRequest
 from agentos.protocol import AgentRunReference, PreparedAgentRun, PreparedEphemeralRun
 from infrastructure.agent_model_config import create_model_config_from_record
-from management.services.agent import authorization
+from infrastructure import agent_debug_access as authorization
 from management.services.agent.preparation import evaluation_snapshot, run
 from management.services.model.run import controls as run_controls
 from nexent.core.agents.contracts.config import AgentConfig
@@ -54,7 +54,7 @@ async def test_stream_captures_query_before_runtime_time(mocker, runtime, query,
     row = model_record(tenant_id=ACTOR.tenant_id)
     model = create_model_config_from_record(row)
     mocker.patch.object(run, "_ensure_agent_reasoning_snapshot")
-    mocker.patch.object(run, "create_model_config_list", return_value=[model])
+    mocker.patch.object(run, "load_agent_model_catalog", return_value=[model])
     mocker.patch.object(run, "search_agent_info_by_agent_id", return_value={})
     mocker.patch.object(run, "create_agent_config", return_value=AgentConfig(
         agent_id=7, version_no=0 if debug else 3, name="test", description="", model_name=model.cite_name, tools=[],

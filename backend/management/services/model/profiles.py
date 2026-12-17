@@ -12,10 +12,7 @@ from nexent.core.model_service.profiles.resolver import load_profile_catalog
 from nexent.core.model_service.registry import model_service_references
 
 
-from nexent.core.model_service.profiles.configuration import _patch_credentials as _patch_credentials
-
-
-from nexent.core.model_service.profiles.configuration import _validate_credential_input as _validate_credential_input
+from nexent.core.model_service.profiles.configuration import _patch_credentials
 
 
 @lru_cache(maxsize=1)
@@ -76,18 +73,6 @@ def list_profile_protocols():
                                        for reference in references["auth"]]}
 
 
-from nexent.core.model_service.profiles.configuration import _select_profile as _select_profile
-
-
-from nexent.core.model_service.profiles.configuration import _validate_request_output_limit as _validate_request_output_limit
-
-
-from nexent.core.model_service.profiles.configuration import _clear_sampling_parameters as _clear_sampling_parameters
-
-
-from nexent.core.model_service.profiles.configuration import _patch_context_limits as _patch_context_limits
-
-
 def build_outlet_draft(request, tenant_id, *, require_revision=False):
     from nexent.core.model_service.profiles.configuration import build_outlet_draft as compile_draft
 
@@ -95,7 +80,7 @@ def build_outlet_draft(request, tenant_id, *, require_revision=False):
 
 
 def preview_model_profile(request, tenant_id):
-    from contracts.model import ModelProfilePreviewRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelProfilePreviewRequest
 
     data = request.model_dump(exclude_unset=True)
     data["display_name"] = data.get("display_name") or None
@@ -319,9 +304,6 @@ async def probe_model_profile(profile, key, *, http_headers=None, user_id=None, 
     if not user_id:
         raise ValueError("Authenticated actor is required for model connectivity validation")
     return await profile_probe.probe_model_profile(profile, key, http_headers=http_headers or {})
-
-
-from nexent.core.model_service.profiles.probe_diagnostics import _probe_diagnostic as _probe_diagnostic
 
 
 def confirm_outlet_migration(model_id, request, user_id, tenant_id):

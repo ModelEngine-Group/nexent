@@ -14,7 +14,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 async def test_preparation_uses_one_deadline_and_does_not_publish_after_timeout(mocker, caplog):
     import asyncio
 
-    from contracts.errors.exceptions import RuntimeServiceTimeoutError
+    from agentos.errors import RuntimeServiceTimeoutError
 
     mocker.patch.object(knowledge_search, "PREPARATION_SECONDS", 0.02)
     closed = []

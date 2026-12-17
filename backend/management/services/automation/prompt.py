@@ -13,12 +13,7 @@ logger = logging.getLogger("agent_automation.prompt_generator")
 
 
 from contracts.automation import AutomationPromptContext, AutomationTaskContent
-from infrastructure.automation_prompt_text import (
-    PROPOSAL_CONFIRMATION_QUESTIONS as PROPOSAL_CONFIRMATION_QUESTIONS,
-    _fallback_title as _fallback_title,
-    _normalize_task_content as _normalize_task_content,
-    detect_instruction_language as detect_instruction_language,
-)
+from infrastructure.automation_prompt_text import _fallback_title, _normalize_task_content
 
 
 class AutomationPromptStrategy(ABC):

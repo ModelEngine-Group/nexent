@@ -6,7 +6,7 @@ from dataclasses import replace
 from time import monotonic
 
 import pytest
-from contracts.errors.exceptions import RuntimeServiceTimeoutError
+from agentos.errors import RuntimeServiceTimeoutError
 from management.services.tag.library import TagManagementService
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 

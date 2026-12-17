@@ -11,7 +11,7 @@ from nexent.core.agents.contracts.config import ModelConfig
 from agentos.protocol import TurnModelGeneration
 from contracts.constants import environment
 from contracts.errors.exceptions import RunModelControlsError
-from contracts.model import WorkbenchGenerationConfig
+from agentos.settings import WorkbenchGenerationConfig
 from infrastructure.model_reasoning import reasoning_controls
 
 

@@ -82,7 +82,7 @@ def test_saved_preferences_inherit_agent_or_tenant_selection(monkeypatch, config
 @pytest.mark.parametrize("selected", [None, 42])
 def test_creator_selection_copies_model_and_preserves_other_roots(monkeypatch, selected):
     from management.services.agent.preparation import run
-    from management.services.model.run import bindings as run_bindings
+    from infrastructure import agent_model_config as run_bindings
     record = {"model_id": 42}
     source = Mock()
     root = SimpleNamespace(cite_name="creator_root_model")

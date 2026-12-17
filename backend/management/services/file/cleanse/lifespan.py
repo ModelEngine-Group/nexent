@@ -4,6 +4,7 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager, suppress
+from functools import partial
 
 from contracts.constants import environment
 from nexent.storage.errors import InvalidInput
@@ -11,6 +12,7 @@ from nexent.storage.errors import InvalidInput
 from infrastructure.file_processing.root_process import CleanseProcess
 
 logger = logging.getLogger(__name__)
+create_cleanse_process = partial(CleanseProcess, entry_module="management.services.file.cleanse.root")
 
 
 class CleanseRootExited(RuntimeError):
@@ -35,7 +37,7 @@ def _finished(task, pid):
 
 
 @asynccontextmanager
-async def cleanse_lifespan(app, *, enabled=None, factory=CleanseProcess):
+async def cleanse_lifespan(app, *, enabled=None, factory=create_cleanse_process):
     enabled = (
         environment.MANAGEMENT_FILE_CLEANSE_ENABLED if enabled is None else enabled
     )

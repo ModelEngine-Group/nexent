@@ -36,11 +36,11 @@ from management.db.agent.repository import (
     query_all_agent_info_by_tenant_id,
     query_sub_agents_id_list,
     search_agent_id_by_agent_name,
-    search_agent_info_by_agent_id,
 )
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.agent.version import batch_search_version_names, query_version_labels, query_version_list
 from management.db.identity.group import query_group_ids_by_user
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.identity.membership import get_user_tenant_by_user_id
 from management.db.skill import repository as skill_db
 from management.db.tag.repository import TagManagementDB
 from management.db.tool.repository import (
@@ -54,7 +54,7 @@ from management.services.agent.read import (
     project_agent_models,
     load_agent_list_context,
 )
-from management.services.permission.asset_owner import (
+from infrastructure.agent_debug_access import (
     resolve_agent_list_permission,
 )
 from management.services.identity.display import enrich_cas_usernames

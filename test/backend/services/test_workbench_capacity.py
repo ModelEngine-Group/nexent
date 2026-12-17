@@ -11,7 +11,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.local_execution_registry import LocalExecutionRegistry
 from nexent.core.concurrency import ThreadCapacityExceeded
 from runtime.agentos import prepared_run
-from runtime.executions import AgentRunConcurrencyExceededError
+from contracts.errors.exceptions import AgentRunConcurrencyExceededError
 from ..app.test_agentos_prepared_run import ACTOR, payload, runtime
 
 

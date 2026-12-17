@@ -663,7 +663,7 @@ class TestTrialRun:
         assert response.status_code == 404
 
     def test_runtime_upstream_error_is_forwarded(self, client):
-        from contracts.errors.exceptions import RuntimeUpstreamError
+        from agentos.errors import RuntimeUpstreamError
 
         _mock_impls(
             run_evaluation_trial_in_worker=MagicMock(

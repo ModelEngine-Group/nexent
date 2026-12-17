@@ -3,7 +3,15 @@
 Tenant management API endpoints
 """
 
-from contracts.errors.exceptions import ForbiddenError, NotFoundException, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
+from contracts.errors.exceptions import (
+    ForbiddenError,
+    NotFoundException,
+    TenantResourceLimitError,
+    UnauthorizedError,
+    ValidationError,
+    tenant_resource_limit_error_payload,
+)
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 import logging
 from typing import Optional
 

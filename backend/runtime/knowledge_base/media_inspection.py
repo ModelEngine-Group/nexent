@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from agentos.knowledge import KnowledgeChunksGrant, KnowledgeContentRequest
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from agentos.knowledge_collections import (
     KnowledgeCollectionAuthorization,
     KnowledgeCollectionGrant,

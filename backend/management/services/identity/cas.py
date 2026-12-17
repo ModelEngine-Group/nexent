@@ -56,10 +56,8 @@ from management.db.identity.cas_session import (
     revoke_cas_sessions_by_user_id,
 )
 from management.db.identity.oauth_account import get_oauth_account_by_provider
-from management.db.identity.user_tenant import (
-    get_user_tenant_by_user_id,
-    upsert_user_tenant,
-)
+from management.db.identity.membership import get_user_tenant_by_user_id
+from management.db.identity.user_tenant import upsert_user_tenant
 from management.services.identity.oauth import (
     create_or_update_oauth_account,
     find_account_user_id_by_email,

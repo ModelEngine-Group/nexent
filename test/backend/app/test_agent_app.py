@@ -29,7 +29,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ForbiddenError, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
 from contracts.agent import NL2AgentRunRequest
 from contracts.errors.exceptions import AgentDraftEditError, AgentRunAlreadyActiveError
-from management.services.agent.nl2agent.drafts import Nl2AgentDraftSaveError
+from infrastructure.nl2agent_draft_validation import Nl2AgentDraftSaveError
 from infrastructure.agentos_identity import ServicePrincipal
 # Load the Runtime dependencies before the local SDK stubs.
 import runtime.agentos.ephemeral
@@ -264,7 +264,7 @@ async def test_agent_run_api(mocker, mock_auth_header):
     ("THREAD_POOL_QUEUE_TIMEOUT", "Thread pool queue wait timed out.", "3"),
 ])
 def test_ut_be_tlm_027_agent_run_overload_is_json_before_sse(mocker, mock_auth_header, expected_code, message, retry_after):
-    from contracts.errors.exceptions import RuntimeUpstreamError
+    from agentos.errors import RuntimeUpstreamError
 
     body = {"code": expected_code, "message": message, "retryable": True}
     mocker.patch.object(
@@ -776,7 +776,7 @@ def test_agent_stop_looks_up_and_stops_only_the_scoped_run(mocker, mock_auth_hea
 
 
 def test_agent_stop_hides_runtime_transport_error(mocker, mock_auth_header):
-    from contracts.errors.exceptions import RuntimeServiceUnavailableError
+    from agentos.errors import RuntimeServiceUnavailableError
 
     mocker.patch.object(conversation_run, "forward_scoped_stop", side_effect=RuntimeServiceUnavailableError("internal address"))
     response = runtime_client.get("/agent/stop/" + "a" * 32, headers=mock_auth_header)

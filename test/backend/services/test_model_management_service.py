@@ -1843,7 +1843,7 @@ async def test_list_models_for_admin_with_pagination():
     ]
 
     with mock.patch.object(svc, "get_model_records", return_value=records), \
-            mock.patch("contracts.model_names.add_repo_to_name", side_effect=_add_repo_to_name), \
+            mock.patch("nexent.core.model_service.compatibility.model_names.add_repo_to_name", side_effect=_add_repo_to_name), \
             mock.patch.object(svc.ModelConnectStatusEnum, "get_value", side_effect=lambda s: s or "not_detected"):
         # Page 1, page_size 10
         out = await svc.list_models_for_admin("t1", page=1, page_size=10)
@@ -1876,7 +1876,7 @@ async def test_list_models_for_admin_with_model_type_filter():
     ]
 
     with mock.patch.object(svc, "get_model_records", return_value=records) as mock_get_records, \
-            mock.patch("contracts.model_names.add_repo_to_name", side_effect=lambda model_repo, model_name: f"{model_repo}/{model_name}" if model_repo else model_name), \
+            mock.patch("nexent.core.model_service.compatibility.model_names.add_repo_to_name", side_effect=lambda model_repo, model_name: f"{model_repo}/{model_name}" if model_repo else model_name), \
             mock.patch.object(svc.ModelConnectStatusEnum, "get_value", side_effect=lambda s: s or "not_detected"):
         # Filter by llm
         out = await svc.list_models_for_admin("t1", model_type="llm")

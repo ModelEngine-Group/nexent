@@ -25,7 +25,7 @@ from contracts.errors.exceptions import (
 from contracts.roles import has_any_role, roles_from_record
 from management.db.repository.transactions import repository_transaction
 from management.db.identity.group import query_group_ids_by_user
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.identity.membership import get_user_tenant_by_user_id
 from management.db.mcp import remote as remote_mcp_db
 from management.db.mcp.market import (
     check_mcp_market_name_exists,

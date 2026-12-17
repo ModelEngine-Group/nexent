@@ -315,9 +315,9 @@ sys.modules["management.services.skill.service"] = skill_service_mock
 sys.modules["management.services.file.service"] = MagicMock()
 sys.modules["infrastructure.agent_stream_channels"] = MagicMock()
 
-model_gateway_service_mock = types.ModuleType("management.services.model.adapter")
+model_gateway_service_mock = types.ModuleType("infrastructure.model_adapter")
 model_gateway_service_mock.build_adapter_fresh = MagicMock()
-sys.modules["management.services.model.adapter"] = model_gateway_service_mock
+sys.modules["infrastructure.model_adapter"] = model_gateway_service_mock
 setattr(services_module, "model_gateway_service", model_gateway_service_mock)
 
 
@@ -664,7 +664,7 @@ from management.services.conversation.service import (
     update_unit_status,
     update_message_status,
 )
-from management.services.agent.preparation.context import (
+from infrastructure.agent_context_inputs import (
     prepend_current_time,
 )
 from infrastructure.agent_output.stream import (
@@ -10337,7 +10337,7 @@ def test_extract_skill_file_upload_payloads_no_path():
 
 def test_transform_skill_files_to_standard_format():
     """_transform_skill_files_to_standard_format should convert skill file format to frontend format."""
-    from management.services.agent.artifacts import (
+    from infrastructure.agent_output.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -10363,7 +10363,7 @@ def test_transform_skill_files_to_standard_format():
 
 def test_transform_skill_files_to_standard_format_missing_fields():
     """_transform_skill_files_to_standard_format should handle missing fields gracefully."""
-    from management.services.agent.artifacts import (
+    from infrastructure.agent_output.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -10882,7 +10882,7 @@ def test_delete_related_agent_impl_failure(mock_delete):
 
 def test_transform_skill_files_to_standard_format_ignores_preview_url():
     """An unapproved preview URL must not enter persisted attachment metadata."""
-    from management.services.agent.artifacts import (
+    from infrastructure.agent_output.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -10901,7 +10901,7 @@ def test_transform_skill_files_to_standard_format_ignores_preview_url():
 
 def test_transform_skill_files_to_standard_format_empty_list():
     """_transform_skill_files_to_standard_format should return empty list for empty input."""
-    from management.services.agent.artifacts import (
+    from infrastructure.agent_output.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -11116,7 +11116,7 @@ def test_extract_json_objects_nested():
 # Tests for transform_skill_files with missing url fields
 def test_transform_skill_files_missing_url_fields():
     """_transform_skill_files_to_standard_format should handle missing URL fields."""
-    from management.services.agent.artifacts import (
+    from infrastructure.agent_output.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -11997,7 +11997,7 @@ class TestTransformSkillFilesToStandardFormat:
 
     def test_transform_skill_files_empty(self):
         """Test _transform_skill_files_to_standard_format returns empty list for empty input."""
-        from management.services.agent.artifacts import (
+        from infrastructure.agent_output.artifacts import (
             transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
         )
 
@@ -12006,7 +12006,7 @@ class TestTransformSkillFilesToStandardFormat:
 
     def test_transform_skill_files_full_fields(self):
         """Test _transform_skill_files_to_standard_format transforms complete upload results."""
-        from management.services.agent.artifacts import (
+        from infrastructure.agent_output.artifacts import (
             transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
         )
 
@@ -12032,7 +12032,7 @@ class TestTransformSkillFilesToStandardFormat:
 
     def test_transform_skill_files_ignores_preview_url(self):
         """Temporary preview URLs are not part of the permanent file contract."""
-        from management.services.agent.artifacts import (
+        from infrastructure.agent_output.artifacts import (
             transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
         )
 
@@ -12050,7 +12050,7 @@ class TestTransformSkillFilesToStandardFormat:
 
     def test_transform_skill_files_uses_size_fallback(self):
         """Test _transform_skill_files_to_standard_format uses 'size' as fallback for 'file_size'."""
-        from management.services.agent.artifacts import (
+        from infrastructure.agent_output.artifacts import (
             transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
         )
 
@@ -12065,7 +12065,7 @@ class TestTransformSkillFilesToStandardFormat:
 
     def test_transform_skill_files_multiple(self):
         """Test _transform_skill_files_to_standard_format transforms multiple files."""
-        from management.services.agent.artifacts import (
+        from infrastructure.agent_output.artifacts import (
             transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
         )
 

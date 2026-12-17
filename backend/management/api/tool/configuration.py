@@ -10,10 +10,10 @@ from contracts.errors.exceptions import (
     MCPConnectionError,
     NotFoundException,
     ResourceBindingError,
-    RuntimeServiceTimeoutError,
     TokenExpiredError,
     ValidationError,
 )
+from agentos.errors import RuntimeServiceTimeoutError
 from contracts.tool import (
     ToolInstanceInfoRequest,
     ToolInstanceSearchRequest,

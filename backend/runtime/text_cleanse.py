@@ -18,7 +18,7 @@ from contracts.constants.constants import (
     DEFAULT_EXPECTED_CHUNK_SIZE,
     DEFAULT_MAXIMUM_CHUNK_SIZE,
 )
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, OperationCancelled
 from nexent.storage.models import ObjectRef, OperationContext, Revision
 from nexent.storage.objects import read_verified_object

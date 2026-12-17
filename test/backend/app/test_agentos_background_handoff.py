@@ -7,7 +7,7 @@ import pytest
 
 from contracts.agent import AgentRequest
 from agentos.protocol import AgentRunLookup, TrackedBackgroundResult
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from infrastructure.agentos_identity import ServicePrincipal
 from management.db.automation import repository
 from management.services.agent.background import dispatch as background

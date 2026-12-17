@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from agentos.knowledge import KnowledgeChunksGrant
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.errors.exceptions import RuntimeServiceTimeoutError
+from agentos.errors import RuntimeServiceTimeoutError
 from agentos.knowledge_chunk_mutation import (
     ChunkCreateData,
     ChunkMutationAuthorization,

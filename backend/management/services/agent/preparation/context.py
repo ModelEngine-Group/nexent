@@ -4,11 +4,7 @@
 
 from contracts.agent import AgentRunContext
 from contracts.constants.environment import APP_VERSION, OPS_MONITORING_ENABLED
-from infrastructure.agent_context_inputs import (
-    build_context_inputs as build_context_inputs,
-    prepend_current_time as prepend_current_time,
-    strip_current_time_prefix as strip_current_time_prefix,
-)
+from infrastructure.agent_context_inputs import build_context_inputs as build_context_inputs
 from nexent.monitor import AgentRunMetadata
 
 

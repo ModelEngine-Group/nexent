@@ -6,7 +6,11 @@ import pytest
 from pydantic import ValidationError
 
 from contracts.errors.exceptions import ModelOutletConflictError, ModelOutletValidationError
-from contracts.model import ModelOutletCreateRequest, ModelOutletPatchRequest, ModelProfilePreviewInput, ModelProfilePreviewRequest
+from contracts.model import ModelOutletCreateRequest, ModelProfilePreviewInput
+from nexent.core.model_service.profiles.configuration_inputs import (
+    ModelOutletPatchRequest,
+    ModelProfilePreviewRequest,
+)
 from management.services.model import profiles as service
 from nexent.core.model_service.adapters.openai_chat import OpenAIChatAdapter
 from nexent.core.model_service.profiles.outlet_storage import decode_resolved_model_profile, encode_resolved_model_profile

@@ -12,7 +12,7 @@ from agentos.knowledge import (
     KnowledgeSearchResult,
     ObjectReference,
 )
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from management.services.knowledge_base import hybrid
 from management.services.knowledge_base.common import KnowledgeBaseNeedsModelConfigError
 from management.services.knowledge_base.image_ticket import open_image_ticket

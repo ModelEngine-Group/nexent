@@ -9,10 +9,8 @@ def apply_workbench_runtime_plan(
 ) -> None:
     """Attach a validated Workbench plan to one in-memory run request."""
     from management.services.knowledge_base.scope import snapshot_runtime_knowledge_tree
-    from management.services.agent.workbench import (
-        attach_runtime_knowledge_tree,
-        runtime_skill_snapshot,
-    )
+    from management.services.agent.workbench import attach_runtime_knowledge_tree
+    from infrastructure.workbench_plan import runtime_skill_snapshot
 
     knowledge_tree = snapshot_runtime_knowledge_tree(
         int(resolved_plan.root.identity.agent_id),

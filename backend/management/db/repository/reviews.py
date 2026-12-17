@@ -4,7 +4,7 @@
 
 from contracts.roles import has_any_role
 from management.db.agent.models import AgentRepository
-from management.db.mcp.models import McpMarketRecord
+from infrastructure.rdb.mcp_execution_records import McpMarketRecord
 from infrastructure.rdb.resource_review_model import ResourceReview
 from infrastructure.rdb.skill_execution_records import SkillRepository
 from sqlalchemy import and_, func, or_, select

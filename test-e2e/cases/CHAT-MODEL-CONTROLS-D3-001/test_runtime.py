@@ -77,7 +77,7 @@ def test_selected_creator_runtime_wire(runtime, path, workbench):
         assert children and children[0].model_name == "business-C"
     if path == "/api/agent/run" and not workbench:
         from sqlalchemy import select, update
-        from management.db.conversation.models import ConversationRecord
+        from infrastructure.rdb.conversation_record import ConversationRecord
         conversation_id = int(response.headers["conversation_id"])
         model_key = str(runtime.models["selected-B"])
         legacy = {model_key: {"max_output_tokens": 7, "context_window_tokens": 256, "temperature": 0}}

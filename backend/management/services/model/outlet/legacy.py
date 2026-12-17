@@ -15,7 +15,7 @@ def create_legacy_llm_outlet(model_data, user_id, tenant_id):
     from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
     from nexent.core.model_service.registry import model_service_references
     from management.services.model.outlet.migration import build_legacy_outlet_snapshot
-    from contracts.model_names import add_repo_to_name
+    from nexent.core.model_service.compatibility.model_names import add_repo_to_name
 
     row = {**deepcopy(model_data), "model_id": 1, "tenant_id": tenant_id}
     name = add_repo_to_name(row.get("model_repo") or "", row["model_name"])
@@ -34,15 +34,15 @@ def create_legacy_llm_outlet(model_data, user_id, tenant_id):
 
 def update_legacy_llm_outlet(record, changes, user_id, tenant_id):
     """Translate partial old updates using saved rules, without consulting current TOML."""
-    from contracts.model import ModelOutletPatchRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from nexent.core.agents.contracts.config import ModelConfig
     from nexent.core.model_service.profiles.outlet_storage import (
         decode_resolved_model_profile,
     )
     from nexent.core.model_service.registry import model_service_references
-    from management.services.model.outlet.migration import _leaves
+    from nexent.core.model_service.compatibility.legacy_outlet import _leaves
     from management.services.model.profiles import update_model_outlet
-    from contracts.model_names import add_repo_to_name
+    from nexent.core.model_service.compatibility.model_names import add_repo_to_name
 
     if not record.get("profile_schema_version"):
         return _repair_legacy_outlet(record, changes, user_id, tenant_id)
@@ -106,7 +106,7 @@ def _repair_legacy_outlet(record, changes, user_id, tenant_id):
     from infrastructure.rdb.outlets import repair_legacy_model_record
     from nexent.core.model_service.registry import model_service_references
     from management.services.model.outlet.migration import build_legacy_outlet_snapshot
-    from contracts.model_names import add_repo_to_name
+    from nexent.core.model_service.compatibility.model_names import add_repo_to_name
 
     allowed = {"display_name", "model_name", "model_repo", "model_factory", "base_url", "api_key", "ssl_verify",
         "timeout_seconds", "concurrency_limit", "temperature", "top_p", "extra_params", "max_tokens",

@@ -11,7 +11,7 @@ from fastapi import FastAPI
 
 from agentos.protocol import AgentMemoryStored, AgentRunReference, ManagementOperation
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from management.api.automation import agentos_callback as automation_route
 from management.api.memory import agentos_callback as memory_route

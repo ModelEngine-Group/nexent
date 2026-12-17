@@ -37,7 +37,7 @@ from management.services.knowledge_base.service import (
 from infrastructure.mcp_execution import get_tenant_local_mcp_server
 from management.services.model.adapter import get_vlm_adapter
 from management.services.model.resolver import get_rerank_model
-from management.services.tool.catalog import (
+from infrastructure.local_tool_catalog import (
     get_local_tools_classes,
     get_local_tools_description_zh,
 )

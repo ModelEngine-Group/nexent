@@ -42,7 +42,7 @@ def dependency(monkeypatch, name, **attributes):
      "hello\n\n[Current time: 2026-08-31 00:00:00]\n\nRun workspace: /run/1"),
 ])
 def test_ac002_append_runtime_time(monkeypatch, query, zone, expected):
-    module = load_source(monkeypatch, "backend/management/services/agent/preparation/context.py", "slimming_time")
+    module = load_source(monkeypatch, "infrastructure/agent_context_inputs.py", "slimming_time")
     assert module.prepend_current_time(
         query, zone, now=datetime(2026, 8, 31, tzinfo=timezone.utc)
     ) == expected
@@ -54,7 +54,7 @@ def test_ac002_append_runtime_time(monkeypatch, query, zone, expected):
     ("hello\n\n[当前时间: now]\n\nRun workspace: /run/1", "hello\n\nRun workspace: /run/1"),
 ])
 def test_ac002_strip_runtime_time(monkeypatch, query, expected):
-    module = load_source(monkeypatch, "backend/management/services/agent/preparation/context.py", "slimming_time")
+    module = load_source(monkeypatch, "infrastructure/agent_context_inputs.py", "slimming_time")
     assert module.strip_current_time_prefix(query) == expected
 
 
@@ -202,7 +202,9 @@ def test_ac005_upload_normalization(monkeypatch, value):
 @pytest.mark.parametrize("debug", [False, True])
 def test_ac008_shared_run_preparation(monkeypatch, debug):
     calls = []
+    from contracts.agent import AgentRunContext
     dependency(monkeypatch, "nexent.monitor", AgentRunMetadata=types.SimpleNamespace)
+    dependency(monkeypatch, "nexent.monitor.local_content", local_capture_enabled=lambda manager: False)
 
     def memory(*args, **kwargs):
         calls.append((args, kwargs))
@@ -235,7 +237,7 @@ def model_resolver(monkeypatch):
         get_model_by_model_id_ignore_delete=lambda *args: None,
         get_valid_model_ids=lambda ids, tenant: [mid for mid in ids if mid != 9],
     )
-    dependency(monkeypatch, "management.services.model.adapter", build_adapter_fresh=lambda *args: args)
+    dependency(monkeypatch, "infrastructure.model_adapter", build_adapter_fresh=lambda *args: args)
     dependency(
         monkeypatch, "management.services.configuration.tenant.settings",
         tenant_config_manager=types.SimpleNamespace(get_model_config=lambda **kwargs: {}),
@@ -465,10 +467,10 @@ def test_ac016_management_services_are_grouped_by_business_package():
     assert all((services_root / package / "__init__.py").is_file() for package in business_packages)
 
     # The development clock is API-only. Northbound delegates storage to domain
-    # repositories. SQLAlchemy metadata and table registration belong to DB.
+    # repositories. Model and monitoring records live in infrastructure.rdb.
     for layer, extra, excluded in (
         ("api", {"dev"}, set()),
-        ("db", {"schema", "models"}, {"northbound"}),
+        ("db", {"schema", "models"}, {"northbound", "model", "monitoring"}),
     ):
         root = services_root.parent / layer
         assert {p.name for p in root.glob("*.py")} == {"__init__.py"}

@@ -77,7 +77,8 @@ from runtime.sandbox_runtime import get_coordinator, release_agentos_sandbox, re
 from runtime.sandbox_services import bind_runtime_sandbox
 from runtime.sandbox_workspace import KubernetesWorkspace
 from contracts.constants import environment
-from runtime.executions import AgentRunAlreadyActiveError, agent_run_manager
+from contracts.errors.exceptions import AgentRunAlreadyActiveError
+from runtime.executions import agent_run_manager
 from runtime.thread_management import runtime_thread_manager, unregister_after_worker_exit
 
 

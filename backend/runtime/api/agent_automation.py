@@ -8,12 +8,8 @@ from anyio import CancelScope
 from agentos.protocol import AgentRunReference, AgentStop
 from contracts.automation import AutomationResponse
 from agentos.automation_ingress import AutomationManualCompletion
-from contracts.errors.exceptions import (
-    AgentAutomationError,
-    RuntimeServiceTimeoutError,
-    RuntimeServiceUnavailableError,
-    RuntimeUpstreamError,
-)
+from contracts.errors.exceptions import AgentAutomationError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from fastapi import APIRouter, HTTPException
 from fastapi.encoders import jsonable_encoder
 from permission.identity.context import trusted_identity
@@ -26,7 +22,7 @@ from runtime.agentos.automation_admission import prepare_manual_admission
 from runtime.agentos.automation_completion import complete_manual_run
 from runtime.agentos.prepared_run import start_prepared_run
 from runtime.agentos.resume import stop_run
-from runtime.executions import AgentRunConcurrencyExceededError
+from contracts.errors.exceptions import AgentRunConcurrencyExceededError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import Response
 

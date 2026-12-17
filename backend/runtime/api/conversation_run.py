@@ -19,15 +19,8 @@ from agentos.protocol import (
 )
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.errors.domain import domain_error_body
-from contracts.errors.exceptions import (
-    AgentNotFoundError,
-    ForbiddenError,
-    RunModelControlsError,
-    RuntimeServiceTimeoutError,
-    RuntimeServiceUnavailableError,
-    RuntimeUpstreamError,
-    ValidationError,
-)
+from contracts.errors.exceptions import AgentNotFoundError, ForbiddenError, RunModelControlsError, ValidationError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from web.server.request_context import ConversationRunRoute, get_request_id
 from permission.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal

@@ -250,7 +250,7 @@ from contracts.constants.environment import TRAJECTORY_ROOT_DIR
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from infrastructure.rdb.client import get_db_session
 from infrastructure.trace.trajectory_store import TrajectoryFileStore
-from management.db.identity.models import UserAccount, UserTenant
+from infrastructure.rdb.account_record import UserAccount, UserTenant
 
 TrajectoryFileStore.provision(TRAJECTORY_ROOT_DIR)
 opener = build_opener(ProxyHandler({}))

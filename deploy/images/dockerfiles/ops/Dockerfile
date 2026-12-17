@@ -47,7 +47,6 @@ COPY \
     backend/management/db/__init__.py /opt/backend/management/db/
 COPY backend/management/db/permission /opt/backend/management/db/permission
 COPY backend/management/db/schema /opt/backend/management/db/schema
-COPY backend/management/db/agent/__init__.py backend/management/db/agent/models.py /opt/backend/management/db/agent/
 COPY \
     backend/management/db/configuration/__init__.py \
     backend/management/db/configuration/resource_denylist.py \

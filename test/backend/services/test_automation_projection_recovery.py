@@ -10,7 +10,7 @@ import pytest
 
 from agentos.protocol import AgentRunReference, AgentRunState, AgentStop
 from contracts.conversation import MessageSource
-from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from management.services.automation import runner
 
 REF = AgentRunReference(conversation_id=42, run_id="a" * 32)

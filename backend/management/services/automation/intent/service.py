@@ -4,12 +4,12 @@
 import logging
 from typing import Any, Dict, Optional
 
-from contracts.automation import AutomationIntentContext as AutomationIntentContext
+from contracts.automation import AutomationIntentContext
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from infrastructure.automation_intent import (
-    AutomationIntentAnalysisStrategy as AutomationIntentAnalysisStrategy,
+    AutomationIntentAnalysisStrategy,
     LLMAutomationIntentStrategy as SharedLLMStrategy,
-    RuleBasedAutomationIntentStrategy as RuleBasedAutomationIntentStrategy,
+    RuleBasedAutomationIntentStrategy,
 )
 from management.services.model.runtime_api import invoke_chat_prompt
 from infrastructure.rdb.model_records import get_model_by_model_id

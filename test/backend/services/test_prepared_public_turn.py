@@ -14,10 +14,8 @@ from agentos.protocol import (
     ModelBindings, RunModelBinding,
 )
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import (
-    AppException, NorthboundStopInProgressError, RuntimeMetadataVersionConflict,
-    RuntimeServiceUnavailableError, RuntimeUpstreamError,
-)
+from contracts.errors.exceptions import AppException, NorthboundStopInProgressError, RuntimeMetadataVersionConflict
+from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
 from management.services.agent.prepared import turn as prepared_turn
 from management.services.agent.runtime import client as runtime_client

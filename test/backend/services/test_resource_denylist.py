@@ -8,6 +8,7 @@ import pytest
 
 from contracts.errors.exceptions import ResourceBindingError
 from contracts.resource_denylist import GlobalDenylistUpdate, TenantDenylistUpdate
+from infrastructure import resource_denylist as policy_checks
 from management.services.configuration import resource_denylist as denylist
 
 
@@ -45,8 +46,9 @@ def test_policy_matches_global_name_or_tenant_resource(mocker):
     assert not policy.blocks("Search", 99)
     assert not denylist.load_tool_denylist("tenant-b").blocks("lookup", 98)
     policy_values.assert_called_with(session, "tenant-b")
+    mocker.patch.object(policy_checks, "load_tool_denylist", return_value=policy)
     with pytest.raises(ResourceBindingError, match="resource_blocked"):
-        denylist.require_tool_allowed("tenant-a", "search", 114)
+        policy_checks.require_tool_allowed("tenant-a", "search", 114)
 
 
 def test_policy_treats_missing_settings_as_empty_and_propagates_read_failure(mocker):
@@ -178,8 +180,9 @@ def test_mcp_and_skill_rules_keep_scope_and_type_distinct(mocker):
     assert policy.blocks_skill("other", 34)
     assert not policy.blocks_skill("Research", 98)
     resolve.assert_called_once_with(session, "tenant-a", {"search-service"}, {12})
+    mocker.patch.object(policy_checks, "load_tool_denylist", return_value=policy)
     with pytest.raises(ResourceBindingError, match="resource_blocked"):
-        denylist.require_skill_allowed("tenant-a", "research", 99)
+        policy_checks.require_skill_allowed("tenant-a", "research", 99)
 
 
 def test_resource_editor_locks_platform_mcp_and_preserves_legacy_tools(editor, mocker):

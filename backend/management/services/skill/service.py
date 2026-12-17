@@ -144,20 +144,12 @@ from management.services.skill.files import (
     _zip_members,
     get_skill_manager,
 )
-from management.services.skill.params import (
+from infrastructure.skill_yaml import (
     _apply_inline_comment_to_scalar,
-    _ast_literal_eval,
     _comment_from_map_block_header,
     _comment_text_from_token,
     _commented_tree_to_plain,
-    _extract_arg_from_add_argument,
-    _find_zip_member_config_yaml,
-    _find_zip_member_schema_yaml,
     _flatten_ca_comment_to_text,
-    _get_skill_inputs_from_code,
-    _get_skill_inputs_from_zip,
-    _get_type_name,
-    _is_add_argument_call,
     _is_before_next_sibling_comment_token,
     _params_dict_to_storable,
     _parse_skill_params_from_config_bytes,
@@ -165,12 +157,22 @@ from management.services.skill.params import (
     _parse_yaml_fallback_pyyaml,
     _parse_yaml_ruamel_plain,
     _parse_yaml_with_ruamel_merge_eol_comments,
-    _read_params_from_zip_config_yaml,
-    _read_schema_yaml_from_zip,
     _ruamel_tree_to_plain,
     _tooltip_for_commented_map_key,
     _tooltip_for_commented_seq_index,
     _tuple_slot2,
+)
+from management.services.skill.params import (
+    _ast_literal_eval,
+    _extract_arg_from_add_argument,
+    _find_zip_member_config_yaml,
+    _find_zip_member_schema_yaml,
+    _get_skill_inputs_from_code,
+    _get_skill_inputs_from_zip,
+    _get_type_name,
+    _is_add_argument_call,
+    _read_params_from_zip_config_yaml,
+    _read_schema_yaml_from_zip,
 )
 from management.db.repository.transactions import repository_unit_of_work
 from management.services.skill.permission import (
@@ -179,11 +181,9 @@ from management.services.skill.permission import (
     _can_manage_skill_access,
     _get_user_role,
     _has_skill_access_changes,
-    _to_group_id_set,
     _validate_skill_access_update,
-    can_view_skill,
-    resolve_skill_permission,
 )
+from infrastructure.workbench_skill_execution import _to_group_id_set, can_view_skill, resolve_skill_permission
 
 __all__ = (
     "UnsupportedSkillFilePreview",

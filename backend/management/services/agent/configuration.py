@@ -42,17 +42,14 @@ from management.db.agent.repository import (
     query_sub_agent_relations,
     query_sub_agents_id_list,
     resolve_sub_agent_version_no,
-    search_agent_info_by_agent_id,
     update_agent,
     update_agent_icon,
     update_related_agents,
 )
-from management.db.agent.version import (
-    batch_query_current_version_nos,
-    batch_search_version_names,
-    query_current_version_no,
-)
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+from management.db.agent.version import batch_query_current_version_nos, batch_search_version_names
+from infrastructure.rdb.agent_snapshot_records import query_current_version_no
+from management.db.identity.membership import get_user_tenant_by_user_id
 from infrastructure.rdb.model_records import get_model_by_model_id
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import (
@@ -67,7 +64,7 @@ from management.services.agent.naming import (
     generate_unique_agent_value,
     regenerate_agent_value,
 )
-from management.services.agent.authorization import authorize_debug_version
+from infrastructure.agent_debug_access import authorize_debug_version
 from management.services.agent.read import (
     apply_deleted_model_reason,
     check_agent_availability,
@@ -79,7 +76,7 @@ from nexent.core.concurrency import run_blocking
 from management.services.agent.preparation.reasoning import (
     snapshot_agent_reasoning_config as build_reasoning_snapshot,
 )
-from management.services.permission.asset_owner import resolve_agent_list_permission
+from infrastructure.agent_debug_access import resolve_agent_list_permission
 from management.services.agent.transfer import _get_user_group_ids
 from management.services.identity.display import enrich_cas_usernames
 from management.services.configuration.tenant.settings import tenant_config_manager

@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from agentos.protocol import RunInput
 from contracts.object_tickets import InvalidObjectTicket, open_object_ticket
 from infrastructure.agentos_identity import ServicePrincipal
-from management.services.agent.preparation.evaluation_snapshot import build_evaluation_input
+from infrastructure.agent_snapshot_input import build_evaluation_input
 from runtime.agentos import prepared_attachments
 
 ACTOR = ServicePrincipal("actor", "tenant")
@@ -140,7 +140,7 @@ async def test_evaluation_compiler_exports_history_refs_without_pre_rendering_li
     stub_resolved_model_catalog(mocker, record)
     mocker.patch.object(run, "_ensure_agent_reasoning_snapshot")
     mocker.patch.object(run, "search_agent_info_by_agent_id", return_value={})
-    mocker.patch.object(run, "create_model_config_list", return_value=[model])
+    mocker.patch.object(run, "load_agent_model_catalog", return_value=[model])
     compile_agent = mocker.patch.object(run, "create_agent_config", return_value=config)
     format_legacy = mocker.patch.object(run, "join_minio_file_description_to_query")
     result = await evaluation_snapshot.prepare_evaluation_snapshot(EvaluationAgentRun(

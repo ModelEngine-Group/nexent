@@ -30,7 +30,7 @@ from contracts.constants import environment as product_config
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.rdb.tenant_config_record import TenantConfig
-from management.db.conversation.models import (
+from infrastructure.rdb.conversation_source import (
     ConversationSourceImage,
     ConversationSourceSearch,
 )

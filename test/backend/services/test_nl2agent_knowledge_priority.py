@@ -64,7 +64,7 @@ def test_equal_scores_use_stable_reference_order(setup_policy):
 
 
 def test_native_bonus_is_small_and_uses_resource_identity(setup_policy, monkeypatch):
-    from management.services.agent.nl2agent.tools import ResourceRequirement
+    from contracts.nl2agent_resource_tools import ResourceRequirement
 
     requirement = ResourceRequirement(requirement_id="r", query="retrieve documents")
     monkeypatch.setattr(ranking, "_resource_similarity",

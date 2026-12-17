@@ -359,6 +359,8 @@ def test_ops_dockerfile_includes_dependencies_without_other_launchers():
     assert "backend/contracts/constants/environment.py" in files
     assert "infrastructure/rdb/client.py" in files
     assert "infrastructure/rdb/agent_monitoring.py" in files
+    assert "infrastructure/rdb/agent_record.py" in files
+    assert "backend/management/db/agent/models.py" not in files
     assert "infrastructure/rdb/knowledge_search_records.py" in files
     assert not any(path.startswith("backend/management/db/knowledge_base/") for path in files)
     assert "infrastructure/rdb/knowledge_file_record.py" not in files

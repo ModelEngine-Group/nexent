@@ -27,7 +27,7 @@ from agentos.knowledge import (
     knowledge_job_id,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from contracts.knowledge_cleanse import KnowledgeCleanseRequest
 from contracts.knowledge_deletion import KnowledgeDeletionIntent
 from deletion_probe import prove_deletion

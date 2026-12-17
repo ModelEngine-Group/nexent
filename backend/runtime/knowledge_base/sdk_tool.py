@@ -5,7 +5,7 @@ import asyncio
 from time import monotonic
 from uuid import uuid4
 
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.storage.errors import Conflict, NotFound, ScopeDenied
 from nexent.storage.models import OperationContext

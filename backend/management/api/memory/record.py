@@ -40,7 +40,7 @@ from contracts.memory import (
 )
 from contracts.roles import has_any_role, roles_from_record
 from management.services.identity.session import get_current_user_id
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.identity.membership import get_user_tenant_by_user_id
 from management.services.memory.context import get_memory_context_service
 from management.services.memory.records import (
     MemoryRecordError,

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from agentos.knowledge import KnowledgeContentGrant, ObjectReference
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from agentos.knowledge_collections import KnowledgeCollectionGrant
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import Page, Revision, VectorKey, VectorRecord, WriteReceipt

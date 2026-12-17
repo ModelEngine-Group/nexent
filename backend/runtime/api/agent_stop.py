@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from agentos.protocol import RUN_ID_PATTERN, AgentStop, CompatibilityStop, CreatorRunStop, DebugRunReference
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from permission.identity.context import trusted_identity
 from infrastructure.agentos_client import management_client
 from infrastructure.agentos_identity import ServicePrincipal

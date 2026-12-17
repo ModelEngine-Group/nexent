@@ -7,7 +7,7 @@ from typing import Any, Dict, Optional
 from agentos.protocol import EvaluationAnalysisTool
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
 from contracts.errors.exceptions import ValidationError
-from contracts.tool import ToolParamsRequest
+from agentos.settings import ToolParamsRequest
 from nexent.core.agents.contracts.config import ToolConfig
 
 from infrastructure.agent_preparation_analysis import prepare_analysis_tool

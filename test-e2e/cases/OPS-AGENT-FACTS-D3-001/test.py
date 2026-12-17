@@ -167,7 +167,7 @@ def isolated_monitoring(monkeypatch):
     store = runtime.control_store()
     catalog_tables = []
     from infrastructure.rdb import agent_monitoring
-    from management.db.agent.models import AgentInfo
+    from infrastructure.rdb.agent_record import AgentInfo
     from infrastructure.rdb.model_record import ModelRecord
     from ops.monitoring import query
 
@@ -430,7 +430,7 @@ async def _verify_ops_query(service, tenant, day, duration_ms, monkeypatch, ttft
     monkeypatch.setattr(environment, "TRAJECTORY_READ_ENABLED", False)
     monkeypatch.setattr(environment, "MONITORING_PROVIDER", "otlp")
     from ops.api import application
-    from management.db.agent.models import AgentInfo
+    from infrastructure.rdb.agent_record import AgentInfo
     from permission import rbac
 
     other = f"{tenant}-other"
@@ -744,7 +744,7 @@ def _mixed_result_events(tenant):
 async def test_mixed_agent_results_merge_across_days_and_replay(isolated_monitoring, monkeypatch, record_property):
     from contracts.constants import environment
     from management.services.identity import session as auth
-    from management.db.agent.models import AgentInfo
+    from infrastructure.rdb.agent_record import AgentInfo
     from permission import rbac
 
     service, tenant = isolated_monitoring
@@ -848,7 +848,7 @@ async def test_real_parent_and_child_facts_publish_and_replay(
 ):
     from contracts.constants import environment
     from management.services.identity import session as auth
-    from management.db.agent.models import AgentInfo
+    from infrastructure.rdb.agent_record import AgentInfo
     from permission import rbac
 
     service, tenant = isolated_monitoring
@@ -1390,7 +1390,7 @@ async def test_complete_main_timing_matches_raw_trajectory_and_published_queries
 async def test_agent_list_sorts_filtered_published_resource_totals(isolated_monitoring, monkeypatch, record_property):
     """Order actual multi-day publications through the authorized HTTP list before paging."""
     from contracts.constants import environment
-    from management.db.agent.models import AgentInfo
+    from infrastructure.rdb.agent_record import AgentInfo
     from management.services.identity import session as auth
     from permission import rbac
 
@@ -1729,7 +1729,7 @@ async def test_actual_jiuwen_agent_monitoring_pipeline(
                                ("duration_ms", "ttft_ms", "outcome", "agent_run_id", "parent_run_id"))
                 service.publish(tenant, "agent")
                 day = datetime.fromisoformat(root["execution_started_at"]).date()
-                from management.db.agent.models import AgentInfo
+                from infrastructure.rdb.agent_record import AgentInfo
 
                 with service.store.engine.begin() as connection:
                     for number, outlet in ((21, 7), (22, 8)):

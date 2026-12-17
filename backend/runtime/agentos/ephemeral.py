@@ -32,7 +32,8 @@ from runtime.agentos.debug import debug_owner
 from runtime.agentos.prepared_evaluation import discard_prepared_workspace, load_prepared_run, prepare_run_snapshot
 from runtime.agentos.prepared_agent_creator import prepare_agent_creator_run
 from runtime.agentos.prepared_skill_creator import prepare_skill_creator_run
-from runtime.executions import AgentRunConcurrencyExceededError, agent_run_manager
+from contracts.errors.exceptions import AgentRunConcurrencyExceededError
+from runtime.executions import agent_run_manager
 from runtime.sandbox_runtime import check_agentos_admission, release_agentos_sandbox, reserve_agentos_sandbox
 from runtime.thread_management import channel_cleanup_tasks, runtime_thread_manager, unregister_after_worker_exit
 

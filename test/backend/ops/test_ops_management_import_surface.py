@@ -23,7 +23,6 @@ _IMPORT = re.compile(r"^\s*(?:from|import)\s+(management(?:\.\w+)+)")
 # northbound monitoring work. Sorted; extend only after a decoupling review.
 DEVELOP_BASELINE = {
     "management.api.permission.ops_access",
-    "management.db.agent.models",
     "management.db.conversation.classification",
     "management.db.conversation.models",
     "management.db.conversation.agent_history",

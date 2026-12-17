@@ -29,8 +29,6 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 from sqlalchemy.sql import func
 
-from infrastructure.rdb.base import SCHEMA as SCHEMA, SimpleTableBase as SimpleTableBase, TableBase as TableBase
-
 
 _PRIMARY_KEY_DOC = "Primary key, auto-increment"
 

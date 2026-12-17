@@ -14,11 +14,7 @@ from nexent.storage.models import Comparison, Junction, OperationContext, PageRe
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.knowledge_catalog import CATALOG
 from infrastructure.knowledge_document_quota import document_quota_ports
-from infrastructure.object_storage.read_access import (
-    can_read_object,
-    validate_s3_url_access as validate_s3_url_access,
-    validate_urls_access as validate_urls_access,
-)
+from infrastructure.object_storage.read_access import can_read_object
 
 
 def partner_owns_knowledge_source(object_name: str, user_id: str, tenant_id: str) -> bool:

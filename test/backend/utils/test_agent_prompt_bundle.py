@@ -13,7 +13,7 @@ from nexent.core.prompts import load_prompt
 from infrastructure.agent_prompt_catalog import (
     load_agent_prompt_bundle,
 )
-from management.services.agent.preparation.context import (
+from infrastructure.agent_context_inputs import (
     build_context_inputs,
 )
 

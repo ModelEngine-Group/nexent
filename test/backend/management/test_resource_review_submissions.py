@@ -13,7 +13,7 @@ from sqlalchemy.dialects import postgresql
 from contracts.errors.exceptions import ReviewConflictError, UnauthorizedError
 from contracts.review import ReviewDecisionRequest, ReviewListQuery
 from management.db.agent.models import AgentRepository
-from management.db.mcp.models import McpMarketRecord
+from infrastructure.rdb.mcp_execution_records import McpMarketRecord
 from infrastructure.rdb.skill_execution_records import SkillRepository
 from management.db.repository.reviews import scope_conditions
 from management.services.repository import reviews
@@ -230,7 +230,7 @@ def test_latest_review_summary_is_batched_and_does_not_replace_repository_state(
     isolated.scalars.return_value.all.return_value = [record]
     mocker.patch.object(reviews, "get_db_session", return_value=nullcontext(isolated))
     mocker.patch(
-        "management.db.identity.user_tenant.get_user_tenant_by_user_id",
+        "management.db.identity.membership.get_user_tenant_by_user_id",
         return_value={"user_role": "DEV"},
     )
     items = [

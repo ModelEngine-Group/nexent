@@ -16,7 +16,7 @@ from agentos.knowledge import (
     KnowledgeJobLookup,
     ObjectReference,
 )
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from contracts.knowledge_cleanse import KnowledgeCleanseLookup
 from contracts.knowledge_ingestion import KnowledgeIngestionIntent
 from management.services.file.cleanse.authorization import KnowledgeCleanseAuthorization

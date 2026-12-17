@@ -9,13 +9,10 @@ from agentos.protocol import AgentResume
 from contracts.constants.environment import NEXENT_AGENT_CORE
 from infrastructure.agent_output import agentos_events
 from infrastructure.agent_output.agentos_events import (
-    active_run_error_response as active_run_error_response,
-    debug_preparation_events as debug_preparation_events,
     iter_sse_frames as iter_sse_frames,
-    knowledge_scope_event_content as knowledge_scope_event_content,
     present_legacy_journal as present_legacy_journal,
 )
-from management.services.agent.artifacts import enrich_file_uploads_with_presigned_urls
+from infrastructure.agent_output.artifacts import enrich_file_uploads_with_presigned_urls
 from nexent.core.concurrency import run_blocking
 
 

@@ -9,12 +9,8 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from starlette.responses import JSONResponse, Response
 
 from contracts.agent import reject_legacy_agent_fields
-from contracts.errors.exceptions import (
-    NorthboundStopInProgressError,
-    RuntimeServiceTimeoutError,
-    RuntimeServiceUnavailableError,
-    RuntimeUpstreamError,
-)
+from contracts.errors.exceptions import NorthboundStopInProgressError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from agentos.northbound_chat import NorthboundChatPreparation, NorthboundChatRequest
 from permission.identity.context import trusted_identity
 from infrastructure.agentos_identity import ServicePrincipal

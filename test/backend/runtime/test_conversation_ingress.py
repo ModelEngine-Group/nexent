@@ -27,7 +27,8 @@ from agentos.protocol import (
     WorkbenchDebugSkillLookup,
 )
 from contracts.conversation import MessageSource
-from contracts.errors.exceptions import AgentRunConcurrencyExceededError, RuntimeServiceUnavailableError
+from contracts.errors.exceptions import AgentRunConcurrencyExceededError
+from agentos.errors import RuntimeServiceUnavailableError
 from infrastructure.agent_model_config import create_model_config_from_record
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.conversation_admission_state import PreparedTurn, SavedUserTurn

@@ -10,7 +10,7 @@ from time import monotonic
 from uuid import uuid4
 
 from agentos.knowledge import KnowledgeJobLookup
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
 from nexent.storage.errors import InvalidInput, OperationCancelled, ScopeDenied
 from nexent.storage.models import OperationContext, PageRequest, RecordQuery, Sort

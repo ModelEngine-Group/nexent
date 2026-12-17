@@ -9,13 +9,13 @@ from pydantic import ValidationError
 
 from contracts.agent import AgentRequest
 from agentos.protocol import AgentRunReference, AgentStop, BackgroundRun, TrackedBackgroundResult
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.rdb.conversation_state import conversation_belongs_to
 from management.db.automation import repository as runs
 from management.db.conversation import prepared_turn as turns
-from management.services.agent.preparation.context import strip_current_time_prefix
+from infrastructure.agent_context_inputs import strip_current_time_prefix
 from management.services.agent.background.standard import run_background as run_compatible_background
 from management.services.agent.preparation.evaluation_snapshot import prepare_conversation_snapshot
 from management.services.automation.conversation import automation_conversation_adapter

@@ -8,8 +8,8 @@ from contracts.constants.constants import (
     MEMORY_SWITCH_KEY,
 )
 from contracts.errors.exceptions import AgentNotFoundError
-from management.db.agent.repository import search_agent_info_by_agent_id
-from management.db.agent.version import query_current_version_no
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from management.db.configuration.tenant import get_single_config_info
 from management.services.configuration.user.memory import get_user_configs
 

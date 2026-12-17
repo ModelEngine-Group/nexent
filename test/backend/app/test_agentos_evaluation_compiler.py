@@ -4,7 +4,7 @@
 import json
 from dataclasses import asdict
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import Mock, AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -15,9 +15,9 @@ from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import CompatibilityConversationRun, AgentRunReference, EvaluationAgentRun, PreparedAgentRun, PreparedEphemeralRun, PreparedEvaluationRun
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, WorkbenchError
-from contracts.model import WorkbenchGenerationConfig
+from agentos.settings import WorkbenchGenerationConfig
 from contracts.knowledge import ResolvedKnowledgeScope
-from contracts.tool import ToolParamsRequest
+from agentos.settings import ToolParamsRequest
 from infrastructure.agent_model_config import create_model_config_from_record, create_tenant_default_model_config
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent.runtime import client as runtime_client
@@ -161,7 +161,7 @@ async def test_workbench_debug_runs_through_agentos(mocker, mode, child_ids, sco
         from management.services.knowledge_base import mount, scope
 
         metadata_policy = mocker.patch(
-            "management.db.agent.repository.search_agent_info_by_agent_id",
+            "infrastructure.rdb.agent_snapshot_records.search_agent_info_by_agent_id",
             return_value={"allow_chat_metadata": True},
         )
         mocker.patch.object(scope, "snapshot_runtime_knowledge_tree", return_value=[
@@ -291,7 +291,7 @@ async def test_workbench_debug_checks_root_metadata_policy_before_dispatch(mocke
     config = WorkbenchSessionConfig(mode="generic_chat")
     mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(config, plan))
     policy = mocker.patch(
-        "management.db.agent.repository.search_agent_info_by_agent_id", return_value={"allow_chat_metadata": False},
+        "infrastructure.rdb.agent_snapshot_records.search_agent_info_by_agent_id", return_value={"allow_chat_metadata": False},
     )
     compile_run = mocker.patch.object(run, "create_agent_run_info")
     client = mocker.patch.object(runtime_client, "_agentos_client").return_value
@@ -369,7 +369,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
     mocker.patch("management.services.skill.service.SkillService.get_enabled_skills_for_agent", return_value=[])
     mocker.patch.object(compiler, "get_config_snapshot", return_value={"RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS": 37.25})
     mocker.patch.object(run, "_ensure_agent_reasoning_snapshot")
-    mocker.patch.object(run, "create_model_config_list", return_value=[model])
+    mocker.patch.object(run, "load_agent_model_catalog", return_value=[model])
     if persisted_parameters:
         mocker.patch.object(run, "get_model_by_model_id", return_value=record)
     mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[] if legacy_default else [record])
@@ -425,7 +425,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
             read_conversation.return_value.update(
                 selected_model_id=11, model_parameter_preferences=conversation_preferences,
             )
-            mocker.patch("management.db.agent.repository.search_agent_info_by_agent_id", side_effect=read_agent)
+            mocker.patch("infrastructure.rdb.agent_snapshot_records.search_agent_info_by_agent_id", side_effect=read_agent)
             mocker.patch("management.services.model.run.controls.get_model_by_model_id", return_value=record)
             mocker.patch.object(run, "get_model_by_model_id", return_value=record)
         if kind == "clear_metadata":
@@ -462,7 +462,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
             )
         if metadata is not None:
             permission = mocker.patch(
-                "management.db.agent.repository.search_agent_info_by_agent_id",
+                "infrastructure.rdb.agent_snapshot_records.search_agent_info_by_agent_id",
                 return_value={"allow_chat_metadata": kind not in {"workbench_metadata_denied", "metadata_denied", "northbound_metadata"}},
             )
         if kind in {"workbench_metadata_denied", "metadata_denied"}:
@@ -538,7 +538,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
             read_history.assert_called_once_with(42, 23, user, tenant)
             assert [item.id for item in info.context_input.items][-2:] == ["history_summary:51", "conversation_turn:21:22"]
     elif debug_planning:
-        from management.services.agent import authorization
+        from infrastructure import agent_debug_access as authorization
 
         authorize = mocker.patch.object(authorization, "authorize_debug_version", return_value={})
         mocker.patch("management.services.model.run.controls.preflight_turn_controls")
@@ -560,7 +560,7 @@ async def test_production_compiler_routes_root_and_child_parallel_executor_to_ru
         assert payload.debug is True and info.conversation_id is None and "conversation_id" not in payload.model_dump()
     elif kind == "a2a":
         lookup = mocker.patch(
-            "management.db.agent.repository.search_agent_info_by_agent_id",
+            "infrastructure.rdb.agent_snapshot_records.search_agent_info_by_agent_id",
             return_value={"allow_chat_metadata": True},
         )
         request = AgentRequest(
@@ -856,7 +856,7 @@ async def test_a2a_metadata_requires_permission_on_published_version(mocker):
     from contracts.errors.exceptions import AppException
 
     lookup = mocker.patch(
-        "management.db.agent.repository.search_agent_info_by_agent_id",
+        "infrastructure.rdb.agent_snapshot_records.search_agent_info_by_agent_id",
         return_value={"allow_chat_metadata": False},
     )
     compile_run = mocker.patch.object(run, "create_agent_run_info")
@@ -961,7 +961,7 @@ async def test_explicit_turn_controls_reject_missing_root_binding_without_legacy
 
     mocker.patch.object(run, "_ensure_agent_reasoning_snapshot")
     mocker.patch.object(run, "search_agent_info_by_agent_id", return_value={})
-    mocker.patch.object(run, "create_model_config_list", new=AsyncMock(return_value=[]))
+    mocker.patch.object(run, "load_agent_model_catalog", new=Mock(return_value=[]))
     mocker.patch.object(run, "create_agent_config", new=AsyncMock(return_value=AgentConfig(
         name="agent", description="agent", model_name="missing-root", tools=[],
     )))

@@ -29,7 +29,7 @@ def run(payload):
 
     from final_answers import final_answer_text
     from infrastructure.system_configuration.runtime import load_system_configuration
-    from management.services.model.run.bindings import create_model_config_list
+    from infrastructure.agent_model_catalog import load_agent_model_catalog
     from nexent.core import agent_names
     from nexent.core.agents.contracts.config import AgentConfig, ExternalA2AAgentConfig, ToolConfig
     from nexent.core.agents.cores.smolagents import agent as nexent_agent
@@ -51,7 +51,7 @@ def run(payload):
         fingerprints[relative] = digest
 
     load_system_configuration()
-    model_configs = asyncio.run(create_model_config_list(payload["tenant_id"]))
+    model_configs = load_agent_model_catalog(payload["tenant_id"])
     selected = next(item for item in model_configs if item.cite_name == payload["model_name"])
     assert selected.api_key and selected.url, "Existing real model configuration is incomplete"
     payload["_private_values"] = [payload["access_key"], *(item.api_key for item in model_configs if item.api_key)]

@@ -13,7 +13,7 @@ from contracts.errors.exceptions import (
     AutomationNotFoundError,
 )
 from management.services.automation import confirmation
-from management.services.automation.proposal import AutomationToolRuntimeContext
+from infrastructure.automation_proposal_tool import AutomationToolRuntimeContext
 
 
 def _proposal(proposal_id=7, status="PENDING", *, expired=False, task_id=None):

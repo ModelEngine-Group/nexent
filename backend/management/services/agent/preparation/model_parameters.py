@@ -5,7 +5,6 @@
 from nexent.core.model_service.profiles.outlet_controls import ensure_outlet_parameter_rules
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
 
-from infrastructure.agent_model_overrides import bind_agent_model_profiles as bind_agent_model_profiles
 
 
 def merge_agent_model_parameters(profile, entry):

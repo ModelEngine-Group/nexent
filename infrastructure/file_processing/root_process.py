@@ -50,7 +50,8 @@ def _children(pid):
 
 
 class CleanseProcess:
-    def __init__(self, *, startup_seconds=30, shutdown_seconds=15):
+    def __init__(self, *, entry_module: str, startup_seconds=30, shutdown_seconds=15):
+        self.entry_module = entry_module
         if any(
             type(value) not in {int, float}
             or not math.isfinite(value)
@@ -74,7 +75,7 @@ class CleanseProcess:
                     self.process = await asyncio.create_subprocess_exec(
                         sys.executable,
                         "-m",
-                        "management.services.file.cleanse.root",
+                        self.entry_module,
                         "--ready-fd",
                         str(write_fd),
                         pass_fds=(write_fd,),

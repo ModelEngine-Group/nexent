@@ -7,7 +7,7 @@ import logging
 from contracts.conversation import MessageSource
 from agentos.knowledge import validate_knowledge_source_reference
 
-from management.services.agent.preparation.context import (
+from infrastructure.agent_context_inputs import (
     strip_current_time_prefix,
 )
 from datetime import datetime
@@ -28,7 +28,42 @@ from contracts.conversation import (
 )
 from contracts.errors.exceptions import AppException, ConversationNotFoundError, ValidationError
 from contracts.constants.constants import CHAT_MODE_VALUES
-from management.db.conversation.repository import branch_conversation, create_conversation, create_conversation_message, create_message_unit, create_source_image, create_source_search, delete_conversation, delete_conversations_batch, get_conversation, get_conversation_history, get_historical_context, get_latest_assistant_message_id, get_latest_user_message_id, get_message_id_by_index, get_source_images_by_conversation, get_source_images_by_message, get_source_searches_by_conversation, get_source_searches_by_message, persist_assistant_run_batch as persist_assistant_run_batch_db, rename_conversation, save_history_summary, update_conversation_agent_id, update_conversation_chat_mode, update_conversation_knowledge_scope, replace_conversation_workbench_config, replace_conversation_workbench_and_metadata, update_conversation_message_content, update_conversation_message_status, update_message_minio_files, update_message_opinion, update_message_unit_content, update_message_unit_status
+from management.db.conversation.repository import (
+    branch_conversation,
+    create_conversation,
+    create_conversation_message,
+    create_message_unit,
+    create_source_image,
+    create_source_search,
+    delete_conversation,
+    delete_conversations_batch,
+    get_conversation,
+    get_conversation_history,
+    get_historical_context,
+    get_latest_assistant_message_id,
+    get_latest_user_message_id,
+    get_message_id_by_index,
+    get_source_images_by_conversation,
+    get_source_images_by_message,
+    get_source_searches_by_conversation,
+    get_source_searches_by_message,
+    rename_conversation,
+    save_history_summary,
+    update_conversation_agent_id,
+    update_conversation_chat_mode,
+    update_conversation_knowledge_scope,
+    replace_conversation_workbench_config,
+    replace_conversation_workbench_and_metadata,
+    update_conversation_message_content,
+    update_conversation_message_status,
+    update_message_minio_files,
+    update_message_opinion,
+    update_message_unit_content,
+    update_message_unit_status,
+)
+from infrastructure.rdb.conversation_projection import (
+    persist_assistant_run_batch as persist_assistant_run_batch_db,
+)
 # Public read facade consumed by Agent subscriptions; these are intentional re-exports.
 from management.db.conversation.repository import (  # noqa: F401
     get_last_unit_for_message,

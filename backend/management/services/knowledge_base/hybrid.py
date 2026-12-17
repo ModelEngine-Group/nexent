@@ -13,7 +13,7 @@ from agentos.knowledge import (
     ModelVersion,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from management.services.knowledge_base.common import KnowledgeBaseNeedsModelConfigError
 from management.services.knowledge_base.file.reader import KnowledgeFileReader
 from management.services.knowledge_base.image_ticket import issue_image_url

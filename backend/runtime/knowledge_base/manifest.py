@@ -16,7 +16,7 @@ from agentos.knowledge import (
     KnowledgeManifest,
     KnowledgeSearchAuthorization,
 )
-from contracts.errors.exceptions import RuntimeServiceTimeoutError
+from agentos.errors import RuntimeServiceTimeoutError
 from nexent.core.concurrency import RunCancellationScope, run_blocking
 from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput, ScopeDenied
 from nexent.storage.models import (

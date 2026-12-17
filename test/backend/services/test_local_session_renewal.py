@@ -289,7 +289,7 @@ def test_management_gateway_lookup_selects_the_session_store(mocker, sid, active
     mocker.patch("management.db.identity.account.get_account", return_value={
         "delete_flag": "N", "token_version": VERSION, "user_roles": ["USER"],
     })
-    membership = mocker.patch("management.db.identity.user_tenant.get_user_tenant_by_user_id",
+    membership = mocker.patch("management.db.identity.membership.get_user_tenant_by_user_id",
                               return_value={"tenant_id": TENANT_ID})
     local = mocker.patch("management.db.identity.local_session.is_local_session_active", return_value=active)
     cas = mocker.patch("management.db.identity.cas_session.is_cas_session_active", return_value=active)

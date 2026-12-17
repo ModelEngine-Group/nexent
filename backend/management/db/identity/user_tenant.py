@@ -25,18 +25,13 @@ from infrastructure.rdb.client import get_db_session
 from management.db.identity.account import set_account_profile
 from management.db.identity.membership import (
     check_admin_removal,
-    get_user_tenant_by_user_id as get_user_tenant_by_user_id,
+    get_user_tenant_by_user_id,
     lock_tenants,
     locked_members,
 )
 from management.db.identity.roles import replace_member_roles
-from management.db.identity.models import (
-    TenantGroupInfo,
-    TenantGroupUser,
-    UserAccount,
-    UserOAuthAccount,
-    UserTenant,
-)
+from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
+from management.db.identity.models import UserOAuthAccount
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.trajectory.repository import detach_owner
 from permission.role_assignment import check_managed_target

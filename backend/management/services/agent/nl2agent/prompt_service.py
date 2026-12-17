@@ -10,8 +10,7 @@ from nexent.core.concurrency import run_blocking
 from infrastructure.rdb.nl2agent_drafts import agent_draft_operation_lock, write_creator_prompt
 from infrastructure.nl2agent_prompt_workflow import (
     apply_prompt_action,
-    binding_revision as binding_revision,
-    card_payload as card_payload,
+    binding_revision,
     propose_prompt,
     read_pending_prompt,
     read_prompt_continuation,

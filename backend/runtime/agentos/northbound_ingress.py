@@ -16,12 +16,8 @@ from agentos.protocol import (
     AgentStop,
     CompatibilityStop,
 )
-from contracts.errors.exceptions import (
-    LimitExceededError,
-    NorthboundStopInProgressError,
-    RuntimeServiceUnavailableError,
-    RuntimeUpstreamError,
-)
+from contracts.errors.exceptions import LimitExceededError, NorthboundStopInProgressError
+from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from agentos.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation
 from infrastructure.agent_output.agentos_events import active_run_error_response
 from infrastructure.agent_output.northbound import announce_chat_creation, finish_chat_response

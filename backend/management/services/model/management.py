@@ -7,7 +7,7 @@ from nexent.core.models.sampling import resolve_sampling
 
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from contracts.model import ModelConnectStatusEnum
-from contracts.model_names import add_repo_to_name
+from nexent.core.model_service.compatibility.model_names import add_repo_to_name
 from infrastructure.rdb.model_records import get_created_model_ids as _ids_for_created_models
 from management.db.configuration.tenant import get_single_config_info, insert_config, update_config_by_tenant_config_id
 from infrastructure.rdb.model_records import get_model_by_model_id, get_model_records, get_model_records_page

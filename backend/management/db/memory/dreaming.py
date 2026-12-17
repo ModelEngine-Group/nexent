@@ -20,7 +20,7 @@ from management.db.models import (
 )
 from nexent.scheduler import ScheduleMode, ScheduleRuleType
 from contracts.automation import ScheduleTrigger
-from management.services.automation.scheduler import compute_next_fire_at
+from infrastructure.automation_schedule import compute_next_fire_at
 
 
 def advisory_lock_key(tenant_id: str, user_id: str, agent_id: str) -> int:

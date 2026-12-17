@@ -18,7 +18,7 @@ from management.db.agent.repository import (
     query_agent_records_for_nl2agent,
 )
 from management.db.identity.user_tenant import get_user_role_by_tenant
-from management.services.permission.asset_owner import resolve_agent_list_permission
+from infrastructure.agent_debug_access import resolve_agent_list_permission
 
 from infrastructure.agent_debug_access import (
     authorize_debug_version as authorize_debug_version,

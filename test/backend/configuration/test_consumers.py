@@ -138,7 +138,6 @@ def test_identity_limit_uses_snapshot_instead_of_import_time_constant(mocker):
 
 async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
     from infrastructure import agent_model_catalog
-    from management.services.model.run import bindings as run_bindings
 
     main_record = {
         "model_id": None,
@@ -163,8 +162,8 @@ async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
         ],
     )
 
-    enabled = await run_bindings.create_model_config_list("tenant-1")
-    disabled = await run_bindings.create_model_config_list("tenant-1")
+    enabled = agent_model_catalog.load_agent_model_catalog("tenant-1")
+    disabled = agent_model_catalog.load_agent_model_catalog("tenant-1")
 
     assert [item.extra_body for item in enabled] == [{"logprobs": True}] * 2
     assert [item.extra_body for item in disabled] == [None, None]
@@ -173,7 +172,6 @@ async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
 
 async def test_resolved_model_bindings_capture_current_logprobs_flag(mocker):
     from infrastructure import agent_model_catalog
-    from management.services.model.run import bindings as run_bindings
     from test.sdk.core.model_service.conftest import (
         openai_profile as resolved_profile_fixture,
     )
@@ -207,8 +205,8 @@ async def test_resolved_model_bindings_capture_current_logprobs_flag(mocker):
         ],
     )
 
-    enabled = await run_bindings.create_model_config_list("tenant-1")
-    disabled = await run_bindings.create_model_config_list("tenant-1")
+    enabled = agent_model_catalog.load_agent_model_catalog("tenant-1")
+    disabled = agent_model_catalog.load_agent_model_catalog("tenant-1")
 
     assert {item.cite_name: item.extra_body for item in enabled} == {
         "model": None,

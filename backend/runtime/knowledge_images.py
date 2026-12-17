@@ -10,7 +10,7 @@ from agentos.knowledge import (
     KnowledgeContentRequest,
     KnowledgeLegacyImageRequest,
 )
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from nexent.core.concurrency import get_current_thread_manager
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.concurrency.errors import ThreadManagerError

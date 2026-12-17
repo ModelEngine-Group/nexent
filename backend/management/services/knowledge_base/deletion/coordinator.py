@@ -11,7 +11,7 @@ from time import monotonic
 from uuid import uuid4
 
 from agentos.knowledge import KNOWLEDGE_JOB_NOT_FOUND
-from contracts.errors.exceptions import (
+from agentos.errors import (
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,

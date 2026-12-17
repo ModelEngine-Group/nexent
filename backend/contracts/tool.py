@@ -3,10 +3,6 @@
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional
 
-from agentos.settings import (
-    AgentToolParamsRequest as AgentToolParamsRequest,
-    ToolParamsRequest as ToolParamsRequest,
-)
 from pydantic import BaseModel, Field, field_validator
 
 

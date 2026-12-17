@@ -21,12 +21,10 @@ from contracts.memory import DreamingRunRequest, DreamingScheduleRequest
 from contracts.roles import roles_from_record
 from management.services.identity.session import get_current_user_id
 from management.db.permission.roles import check_role_permission
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.identity.membership import get_user_tenant_by_user_id
 from management.db.memory import dreaming as memory_dreaming_db
-from management.services.automation.scheduler import (
-    compute_next_fire_at,
-    is_valid_cron_expression,
-)
+from infrastructure.automation_schedule import compute_next_fire_at
+from management.services.automation.scheduler import is_valid_cron_expression
 from management.services.memory.access import dreaming_allowed
 from management.services.memory.dreaming.service import (
     DreamingConflictError,

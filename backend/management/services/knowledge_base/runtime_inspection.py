@@ -9,7 +9,7 @@ from agentos.knowledge import (
     ModelVersion,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError
+from agentos.errors import RuntimeServiceTimeoutError
 from agentos.knowledge_collections import KnowledgeCollectionsDescribe
 from contracts.knowledge_maintenance import RuntimeInspectionPage
 from management.services.knowledge_base.search_authorization import (

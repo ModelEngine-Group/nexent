@@ -13,14 +13,7 @@ from sqlalchemy import (
 
 from sqlalchemy.dialects.postgresql import ARRAY
 
-from management.db.schema.base import SCHEMA, TableBase
-from infrastructure.rdb.account_record import (
-    RolePermission as RolePermission,
-    TenantGroupUser as TenantGroupUser,
-    UserAccount as UserAccount,
-    UserTenant as UserTenant,
-    TenantGroupInfo as TenantGroupInfo,
-)
+from infrastructure.rdb.base import SCHEMA, TableBase
 # The usage ledger backs northbound accounting from every exposing service,
 # so the model lives in the shared storage adapter layer. Re-exported here so
 # the existing management call sites keep working.

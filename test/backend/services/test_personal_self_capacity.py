@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from agentos.knowledge_collections import KnowledgeCollectionsUsageResult
 from nexent.storage.errors import Conflict, ScopeDenied
 

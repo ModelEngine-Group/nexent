@@ -10,7 +10,7 @@ from agentos.knowledge import (
     ModelVersion,
 )
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from fastapi import HTTPException
 from nexent.core.agents.contracts.config import ToolConfig
 from runtime.knowledge_base.composition import default_service

@@ -6,7 +6,7 @@ from copy import deepcopy
 from typing import Optional
 
 from infrastructure.rdb.model_records import get_model_by_model_id
-from contracts.model_names import add_repo_to_name
+from nexent.core.model_service.compatibility.model_names import add_repo_to_name
 from infrastructure.model_reasoning import normalize_reasoning_params
 
 

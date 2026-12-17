@@ -6,11 +6,8 @@ import pytest
 from agentos.protocol import AgentOperation
 from contracts.constants import environment
 from agentos.creator_ingress import CreatorPromptAction
-from contracts.errors.exceptions import (
-    RuntimeCoordinationUnavailableError,
-    RuntimeServiceTimeoutError,
-    RuntimeUpstreamError,
-)
+from contracts.errors.exceptions import RuntimeCoordinationUnavailableError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from fastapi import FastAPI
 from management.services.agent.runtime import client as runtime_client
 from runtime.agentos.middleware import AgentOSMiddleware

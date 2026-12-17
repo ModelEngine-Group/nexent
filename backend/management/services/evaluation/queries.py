@@ -17,7 +17,7 @@ from management.db.evaluation.runs import (
     list_agent_evaluations_by_agent,
 )
 from management.db.evaluation.sets import hard_delete_evaluation_set
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.identity.membership import get_user_tenant_by_user_id
 from management.services.evaluation.common import (
     logger,
 )

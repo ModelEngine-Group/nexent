@@ -43,8 +43,9 @@ auth_utils_mock.get_current_user_info = MagicMock(return_value=("user_1", "tenan
 sys.modules["management.services.identity.session"] = auth_utils_mock
 sys.modules["management.services.identity.session"] = auth_utils_mock
 
-from contracts.errors.codes import RuntimeMetadataValidationCode
-from contracts.errors.exceptions import AppException, RuntimeMetadataValidationError
+from agentos.errors import RuntimeMetadataValidationCode
+from contracts.errors.exceptions import AppException
+from agentos.errors import RuntimeMetadataValidationError
 
 from management.api.a2a.client import router
 

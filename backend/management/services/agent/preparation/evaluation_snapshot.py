@@ -10,19 +10,25 @@ from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import (
     AgentRunReference, EvaluationAgentRun, PreparedAgentRun, PreparedConversationHistory, PreparedConversationScope, PreparedEphemeralRun,
 )
-from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
+from contracts.errors.codes import ErrorCode
+from agentos.errors import RuntimeMetadataValidationCode
 from contracts.errors.exceptions import (
-    AppException, ForbiddenError, RuntimeMetadataValidationError, RuntimeMetadataVersionConflict, SnapshotCompilationError, ValidationError,
+    AppException,
+    ForbiddenError,
+    RuntimeMetadataVersionConflict,
+    SnapshotCompilationError,
+    ValidationError,
 )
+from agentos.errors import RuntimeMetadataValidationError
 from contracts.knowledge import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
 from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields, validate_runtime_metadata
 from infrastructure.agent_attachments import validate_attachment_references
-from infrastructure.agent_snapshot import compile_snapshot as compile_snapshot
+from infrastructure.agent_snapshot import compile_snapshot
 from infrastructure.agent_snapshot_input import build_evaluation_input as build_evaluation_input
 from infrastructure.agent_snapshot_input import export_conversation_history
 from infrastructure.agent_snapshot_models import export_model_binding as _export_model
 from management.db.conversation.repository import get_conversation, get_historical_context
-from management.services.agent.preparation.context import prepend_current_time
+from infrastructure.agent_context_inputs import prepend_current_time
 from management.services.configuration.user.memory import get_memory_switch
 from nexent.core.concurrency import run_blocking
 
@@ -45,7 +51,7 @@ async def prepare_evaluation_snapshot(request: EvaluationAgentRun, user_id: str,
 
 
 async def _authorize_prepared_metadata(request: AgentRequest, tenant_id: str) -> None:
-    from management.db.agent.repository import search_agent_info_by_agent_id
+    from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 
     try:
         validate_runtime_metadata(request.metadata)
@@ -87,8 +93,6 @@ async def prepare_a2a_snapshot(request: AgentRequest, user_id: str, tenant_id: s
     )
 
 
-
-
 @dataclass(frozen=True)
 class PreparedDebug:
     payload: PreparedEphemeralRun
@@ -97,11 +101,14 @@ class PreparedDebug:
 
 
 async def _prepare_workbench_debug_snapshot(request, user_id, tenant_id, *, language, timezone):
-    from management.db.agent.repository import search_agent_info_by_agent_id
+    from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
     from management.services.agent.preparation.run import create_agent_run_info
     from management.services.agent.workbench import (
-        PreparedWorkbench, resolve_runtime_workbench_plan, resolve_workbench_knowledge, runtime_skill_snapshot,
+        PreparedWorkbench,
+        resolve_runtime_workbench_plan,
+        resolve_workbench_knowledge,
     )
+    from infrastructure.workbench_plan import runtime_skill_snapshot
     from infrastructure.agentos_identity import ServicePrincipal
     from management.services.model.run.controls import preflight_agent_turn_controls, validate_agent_model_selection
 
@@ -135,7 +142,7 @@ async def _prepare_workbench_debug_snapshot(request, user_id, tenant_id, *, lang
     tools = None
     compile_options = {}
     if config.knowledge_scope is not None:
-        from management.services.knowledge_base.scope import (
+        from infrastructure.agent_knowledge_scope import (
             build_runtime_knowledge_resources,
         )
 
@@ -180,7 +187,7 @@ async def prepare_debug_snapshot(
             request, user_id, tenant_id, language=language, timezone=timezone,
         )
 
-    from management.services.agent.authorization import authorize_debug_version
+    from infrastructure.agent_debug_access import authorize_debug_version
     from management.services.agent.preparation.run import create_agent_run_info
     from management.services.model.run.controls import preflight_turn_controls
 
@@ -200,7 +207,7 @@ async def prepare_debug_snapshot(
     knowledge = None
     compile_options = {}
     if request.knowledge_scope is not None:
-        from management.services.knowledge_base.scope import (
+        from infrastructure.agent_knowledge_scope import (
             build_runtime_knowledge_resources,
         )
 
@@ -293,7 +300,7 @@ async def prepare_conversation_snapshot(
     automation_confirmation: bool = False,
 ) -> PreparedAgentRun | None:
     """Compile a conversation bound to an owned row or an internal reserved sequence value."""
-    from management.db.agent.repository import search_agent_info_by_agent_id
+    from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
     from management.services.agent.preparation.run import create_agent_run_info
     from management.services.model.run.controls import (
         preflight_agent_turn_controls,
@@ -331,7 +338,7 @@ async def prepare_conversation_snapshot(
     compile_options = {}
     metadata_policy_version = request.version_no or 0
     if workbench is not None:
-        from management.services.agent.workbench import runtime_skill_snapshot
+        from infrastructure.workbench_plan import runtime_skill_snapshot
 
         root = workbench.plan.root.identity
         config = workbench.config
@@ -350,7 +357,7 @@ async def prepare_conversation_snapshot(
             "prepared_workbench": workbench,
         }
         if workbench.knowledge is not None:
-            from management.services.knowledge_base.scope import (
+            from infrastructure.agent_knowledge_scope import (
                 build_runtime_knowledge_resources,
             )
 
@@ -360,7 +367,7 @@ async def prepare_conversation_snapshot(
                 runtime_knowledge_context={"scope": build_runtime_knowledge_resources(workbench.knowledge)},
             )
     if native_knowledge is not None:
-        from management.services.knowledge_base.scope import (
+        from infrastructure.agent_knowledge_scope import (
             build_runtime_knowledge_resources,
         )
 
@@ -429,7 +436,7 @@ async def prepare_conversation_snapshot(
         memory_query_deadline=memory_query_deadline, **compile_options,
     )
     if snapshot is not None and metadata_from_northbound and request.metadata is not None:
-        from management.services.agent.mcp_passthrough import prepare_bound_mcp_header_metadata
+        from infrastructure.mcp_snapshot_headers import prepare_bound_mcp_header_metadata
 
         transport = await run_blocking(
             "snapshot-northbound-mcp-headers", prepare_bound_mcp_header_metadata, request.metadata,

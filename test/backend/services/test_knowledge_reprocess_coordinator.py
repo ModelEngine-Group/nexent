@@ -2,7 +2,7 @@
 """Existing process acceptance creates new work only after live child inspection."""
 
 import pytest
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from nexent.storage.errors import Conflict, ScopeDenied
 
 from test.backend.services.test_cleanse_jobs import context

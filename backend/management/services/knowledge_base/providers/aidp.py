@@ -16,7 +16,7 @@ from agentos.protocol import WorkbenchDebugSkillLookup, WorkbenchSkillLookup
 from contracts.errors.exceptions import ValidationError
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.ind_aidp_images import (
-    IndependentAidpServiceError as IndependentAidpServiceError,
+    IndependentAidpServiceError,
     _decode_image_ref,
     _normalize_image_path,
     _validate_tenant_id,

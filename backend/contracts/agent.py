@@ -10,9 +10,8 @@ from contracts.clarification import ClarificationResponse
 from contracts.constants.constants import WORKBENCH_OFFICIAL_SKILL_NAMES
 from contracts.conversation import HistoryItem
 from contracts.knowledge import ConversationKnowledgeScopeRequest, WorkbenchMode
-from contracts.model import WorkbenchGenerationConfig as WorkbenchGenerationConfig
 from contracts.skill import SkillResolution, SkillZipEntry
-from contracts.tool import ToolParamsRequest
+from agentos.settings import ToolParamsRequest
 from contracts.agent_prompt import normalize_imported_agent_bundle
 from nexent.core.agent_names import validate_agent_name
 from nexent.core.agents.contracts.config import AgentVerificationConfig, ToolConfig
@@ -31,7 +30,7 @@ from contracts.constants.constants import WORKBENCH_OFFICIAL_SKILL_NAMES
 from contracts.conversation import ConversationTarget, HistoryItem, MessageAnnotationItem
 from contracts.knowledge import ConversationKnowledgeScopeRequest, WorkbenchMode
 from contracts.skill import SkillResolution, SkillZipEntry
-from contracts.tool import ToolParamsRequest
+from agentos.settings import ToolParamsRequest
 from contracts.agent_prompt import normalize_imported_agent_bundle
 
 
@@ -127,8 +126,6 @@ class RuntimeSkillMount(BaseModel):
 
     skill_id: int = Field(gt=0)
     config_values: Dict[str, Any] = Field(default_factory=dict)
-
-
 
 
 class WorkbenchSessionConfig(BaseModel):
@@ -285,8 +282,6 @@ class AgentRequest(BaseModel):
     )
 
 
-
-
 class NL2ModelControlsRequest(BaseModel):
     """The same per-model preferences used by every Agent conversation."""
 
@@ -332,8 +327,6 @@ class NL2SkillRunRequest(NL2ModelControlsRequest):
     workbench_config: Optional[Dict[str, Any]] = None
     draft_snapshot: Optional[Dict[str, Any]] = None
     language: Optional[Literal["zh", "en"]] = None
-
-
 
 
 class OptimizePromptSectionRequest(BaseModel):

@@ -11,7 +11,7 @@ from contracts.agent import AgentRequest
 from agentos.protocol import CompatibilityConversationRun, PreparedEvaluationRun
 from contracts.errors.exceptions import ValidationError
 from infrastructure.agentos_identity import ServicePrincipal
-from management.services.agent import authorization
+from infrastructure import agent_debug_access as authorization
 from management.services.agent.runtime import client as runtime_client
 from management.services.agent.preparation import evaluation_snapshot, run
 from management.services.model.run import controls as run_controls
@@ -42,7 +42,7 @@ def preparation(mocker):
 @pytest.mark.asyncio
 async def test_debug_compiles_authorized_draft_with_request_controls(preparation, mocker):
     policy = mocker.patch(
-        "management.db.agent.repository.search_agent_info_by_agent_id",
+        "infrastructure.rdb.agent_snapshot_records.search_agent_info_by_agent_id",
         return_value={"allow_chat_metadata": True},
     )
     prefix = mocker.patch.object(evaluation_snapshot, "prepend_current_time", return_value="prefixed")

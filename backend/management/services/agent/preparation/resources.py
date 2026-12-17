@@ -6,12 +6,8 @@ import logging
 from typing import List
 
 from infrastructure.a2a_execution import (
-    _build_auth_header_for_scheme as _build_auth_header_for_scheme,
     build_external_agent_config as _build_external_agent_config,
-    _build_security_headers as _build_security_headers,
-    _collect_auth_headers as _collect_auth_headers,
     extract_url_from_card as _extract_url_from_card,
-    _resolve_scheme_field as _resolve_scheme_field,
 )
 from management.services.knowledge_base.summary.metadata import SummaryMetadata
 from nexent.storage.errors import DeadlineExceeded, OperationCancelled

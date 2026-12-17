@@ -19,7 +19,7 @@ from fastapi.responses import StreamingResponse
 
 from agentos.protocol import ChatInvocation, ChatMessage, ChatOptions, EmbeddingInvocation
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.agentos_client import AgentOSClient
 from management.services.model.runtime_api import embed_query_in_worker, invoke_chat_prompt, invoke_chat_prompt_in_worker

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from nexent.storage.errors import InvalidInput, OperationCancelled, OutcomeUnknown, ScopeDenied, Unavailable
 from runtime.knowledge_base import dispatch
 

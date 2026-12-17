@@ -12,10 +12,10 @@ from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.trajectory import QueryError
 from infrastructure.rdb.client import get_db_session
 from management.db.conversation.classification import is_workbench_history
-from management.db.conversation.models import ConversationMessage, ConversationRecord
-from management.db.agent.models import AgentInfo
+from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
+from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.tenant_config_record import TenantConfig
-from management.db.identity.models import UserAccount, UserTenant
+from infrastructure.rdb.account_record import UserAccount, UserTenant
 
 
 @contextmanager

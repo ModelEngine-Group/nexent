@@ -14,7 +14,7 @@ from agentos.knowledge import (
     KnowledgeOperation,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from fastapi import FastAPI
 from management.api.file import agentos_cleanse
 from nexent.storage.errors import ScopeDenied

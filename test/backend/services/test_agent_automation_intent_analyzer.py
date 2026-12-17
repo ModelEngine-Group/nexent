@@ -7,12 +7,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from contracts.automation import AutomationIntentContext
 from management.services.automation.intent.service import (
-    AutomationIntentContext,
     AutomationIntentStrategyFactory,
     LLMAutomationIntentStrategy,
-    RuleBasedAutomationIntentStrategy,
 )
+from infrastructure.automation_intent import RuleBasedAutomationIntentStrategy
 
 
 REFERENCE_TIME = datetime(2026, 7, 13, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
@@ -202,10 +202,8 @@ async def test_llm_analyzer_force_mode_checks_trusted_user_message_without_rule_
 async def test_llm_analyzer_uses_agentos_with_actor_and_sampling(monkeypatch):
     from types import SimpleNamespace
 
-    from management.services.automation.intent.service import (
-        LLMAutomationIntentStrategy,
-        RuleBasedAutomationIntentStrategy,
-    )
+    from management.services.automation.intent.service import LLMAutomationIntentStrategy
+    from infrastructure.automation_intent import RuleBasedAutomationIntentStrategy
 
     fake_payload = json.dumps({
         "is_automation_intent": True,

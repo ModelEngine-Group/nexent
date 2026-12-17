@@ -25,7 +25,7 @@ from management.services.identity.session import (
     get_current_user_context,
     get_current_user_id,
 )
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.identity.membership import get_user_tenant_by_user_id
 from management.services.identity.session import extract_session_id_from_authorization, get_current_user_context, get_current_user_id
 from web.server.security_audit import record_security_event
 from management.services.identity.roles import assignable_roles

@@ -67,7 +67,7 @@ async def test_modified_collection_body_never_reaches_service(protocol, operatio
 
 
 async def test_inspect_does_not_accept_ensure_fields_as_a_compatibility_payload(protocol):
-    from contracts.errors.exceptions import RuntimeUpstreamError
+    from agentos.errors import RuntimeUpstreamError
 
     s = protocol
     with pytest.raises(RuntimeUpstreamError) as caught:

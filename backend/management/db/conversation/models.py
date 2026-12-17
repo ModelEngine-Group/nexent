@@ -14,16 +14,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 
 
-from management.db.schema.base import SCHEMA, TableBase
-from infrastructure.rdb.conversation_source import (
-    ConversationSourceImage as ConversationSourceImage,
-    ConversationSourceSearch as ConversationSourceSearch,
-)
-from infrastructure.rdb.conversation_record import (
-    ConversationMessage as ConversationMessage,
-    ConversationMessageUnit as ConversationMessageUnit,
-    ConversationRecord as ConversationRecord,
-)
+from infrastructure.rdb.base import SCHEMA, TableBase
 
 
 class ConversationShare(TableBase):

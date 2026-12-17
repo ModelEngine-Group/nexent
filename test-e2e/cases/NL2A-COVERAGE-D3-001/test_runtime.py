@@ -17,17 +17,17 @@ import pytest
 from sqlalchemy import inspect, select
 
 from management.db.models import AgentInfo
-from management.db.tool.models import ToolInfo, ToolInstance
+from infrastructure.rdb.mcp_execution_records import ToolInfo, ToolInstance
 from management.services.mcp import service as mcp_service
 from model_controls.nl2agent_services import nl2agent_test_redis
 from model_controls.runtime import runtime_fixture
 from management.services.agent.nl2agent import drafts as nl2agent_service
 from infrastructure.redis import nl2agent_state as nl2agent_state_service
-from management.services.agent.nl2agent.prompt_service import PromptScope
+from infrastructure.redis.nl2agent_prompt_state import PromptScope
 from infrastructure.redis.nl2agent_state import ResourceScope
 from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
 from infrastructure import nl2agent_resource_index as storage
-from management.services.agent.nl2agent.tools import ResourceInstallationOption
+from contracts.nl2agent_resource_tools import ResourceInstallationOption
 
 pytestmark = [pytest.mark.case_id("NL2A-COVERAGE-D3-001"), pytest.mark.stage("D3")]
 PATH = "/api/agent/nl2agent/run"

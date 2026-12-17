@@ -8,7 +8,7 @@ import httpx
 import pytest
 from agentos.knowledge import KnowledgeOperation
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from agentos.knowledge_collections import (
     KnowledgeCollectionGrant,
     KnowledgeCollectionsGrant,
@@ -147,7 +147,7 @@ async def test_usage_client_total_deadline_closes_unresponsive_transport_once(
 ):
     import asyncio
 
-    from contracts.errors.exceptions import RuntimeServiceTimeoutError
+    from agentos.errors import RuntimeServiceTimeoutError
 
     from agentos import client as transport
 

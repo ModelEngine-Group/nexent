@@ -6,7 +6,7 @@ import asyncio
 import pytest
 import sqlalchemy as sa
 from agentos.knowledge import KnowledgeFileDelete
-from contracts.errors.exceptions import RuntimeServiceTimeoutError
+from agentos.errors import RuntimeServiceTimeoutError
 from runtime.knowledge_base.jobs import KnowledgeJobs
 
 from agentos import client as agentos_client

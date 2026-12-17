@@ -7,7 +7,8 @@ from typing import Any
 
 from contracts.constants.environment import MODEL_RESPONSE_DIAGNOSTIC_CHUNKS
 from contracts.errors.exceptions import RunModelControlsError
-from contracts.model_names import add_repo_to_name, get_model_name_from_config
+from nexent.core.model_service.compatibility.model_names import add_repo_to_name
+from contracts.model_names import get_model_name_from_config
 from nexent.core.agents.contracts.config import ModelConfig
 from nexent.core.model_service.compatibility.legacy_config import (
     legacy_extra_body,

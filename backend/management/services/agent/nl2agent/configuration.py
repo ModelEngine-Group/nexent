@@ -9,7 +9,7 @@ from contracts.errors.exceptions import AgentRelationConflict
 from contracts.nl2agent_configuration import ConfigurationSection, PATCH_MODELS
 from contracts.tag import AuthenticatedCaller
 from infrastructure.nl2agent_configuration_fields import (
-    ConfigurationError as ConfigurationError,
+    ConfigurationError,
     prepare_direct_patch,
     read_direct_section,
 )
@@ -20,7 +20,7 @@ from management.db.agent.repository import (
     update_agent_draft_fields,
     update_related_agents,
 )
-from management.db.agent.version import query_current_version_no
+from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from management.db.identity.group import query_group_ids_by_user_in_tenant, query_groups_by_tenant
 from infrastructure.rdb.model_records import get_model_records
 from management.services.agent.authorization import require_agent_draft_edit

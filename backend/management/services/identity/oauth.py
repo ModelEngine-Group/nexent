@@ -57,10 +57,8 @@ from management.db.identity.oauth_account import (
     reactivate_oauth_account,
     update_oauth_account_tokens,
 )
-from management.db.identity.user_tenant import (
-    get_user_tenant_by_user_id,
-    insert_user_tenant,
-)
+from management.db.identity.membership import get_user_tenant_by_user_id
+from management.db.identity.user_tenant import insert_user_tenant
 from management.services.permission.asset_owner import require_asset_owner_enabled
 from management.services.identity.authentication import (
     validate_password_strength,

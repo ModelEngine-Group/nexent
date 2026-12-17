@@ -427,6 +427,7 @@ sys.modules['agents.skill_creation_agent'] = agents_skill_creation_agent_mock
 # Now import the service module
 from management.services.skill import service as skill_service
 from management.services.skill import files as skill_support
+from infrastructure import skill_yaml
 from management.services.skill import params as skill_params
 
 @pytest.fixture(autouse=True)
@@ -460,7 +461,6 @@ from management.services.skill.service import (
 )
 from management.services.skill import files as skill_files
 from management.services.skill import permission as skill_permission
-from management.services.skill import params as skill_params
 from management.services.skill import transfer as skill_transfer
 
 # The full suite may import this module before the local ``consts`` stubs above
@@ -6710,7 +6710,7 @@ class TestParseYamlFallbackPyyaml:
 
     def test_invalid_yaml(self):
         """Test parsing invalid YAML raises exception."""
-        with pytest.raises(skill_params.SkillException):
+        with pytest.raises(SkillException):
             skill_service._parse_yaml_fallback_pyyaml("invalid: yaml: : :")
 
 
@@ -6801,18 +6801,18 @@ class TestCommentedTreeToPlain:
 
     def test_simple_dict(self):
         """Test converting simple dict."""
-        result = skill_params._commented_tree_to_plain({"key": "value"})
+        result = skill_yaml._commented_tree_to_plain({"key": "value"})
         assert result == {"key": "value"}
 
     def test_simple_list(self):
         """Test converting simple list."""
-        result = skill_params._commented_tree_to_plain([1, 2, 3])
+        result = skill_yaml._commented_tree_to_plain([1, 2, 3])
         assert result == [1, 2, 3]
 
     def test_nested_structure(self):
         """Test converting nested structure."""
         data = {"outer": {"inner": [1, 2, 3]}}
-        result = skill_params._commented_tree_to_plain(data)
+        result = skill_yaml._commented_tree_to_plain(data)
         assert result == data
 
 
@@ -6825,17 +6825,17 @@ class TestRuamelTreeToPlain:
 
     def test_simple_dict(self):
         """Test converting simple dict."""
-        result = skill_params._ruamel_tree_to_plain({"key": "value"})
+        result = skill_yaml._ruamel_tree_to_plain({"key": "value"})
         assert result == {"key": "value"}
 
     def test_simple_list(self):
         """Test converting simple list."""
-        result = skill_params._ruamel_tree_to_plain([1, 2, 3])
+        result = skill_yaml._ruamel_tree_to_plain([1, 2, 3])
         assert result == [1, 2, 3]
 
     def test_other_value(self):
         """Test with other value types."""
-        result = skill_params._ruamel_tree_to_plain("string")
+        result = skill_yaml._ruamel_tree_to_plain("string")
         assert result == "string"
 
 

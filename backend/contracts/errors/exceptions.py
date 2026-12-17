@@ -23,12 +23,6 @@ The exception handler automatically maps legacy exception class names to ErrorCo
 
 from typing import Dict, List, Optional
 
-from agentos.errors import (
-    RuntimeMetadataValidationError as RuntimeMetadataValidationError,
-    RuntimeServiceUnavailableError as RuntimeServiceUnavailableError,
-    RuntimeServiceTimeoutError as RuntimeServiceTimeoutError,
-    RuntimeUpstreamError as RuntimeUpstreamError,
-)
 from contracts.errors.codes import (
     ERROR_CODE_HTTP_STATUS,
     ErrorCode,
@@ -119,12 +113,8 @@ class AgentRunException(Exception):
     pass
 
 
-
-
 class NorthboundStopInProgressError(Exception):
     """The targeted run still occupies its conversation after the Northbound wait."""
-
-
 
 
 class AgentBackgroundError(Exception):
@@ -134,8 +124,6 @@ class AgentBackgroundError(Exception):
         super().__init__(code)
         self.code = code
         self.status_code = status_code
-
-
 
 
 class LimitExceededError(Exception):
@@ -260,8 +248,6 @@ class ValidationError(Exception):
     """Raised when validation fails."""
 
     pass
-
-
 
 
 class RuntimeMetadataVersionConflict(ValueError):

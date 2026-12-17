@@ -16,12 +16,12 @@ from agentos.protocol import (
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.conversation import MessageSource, format_annotations_for_llm
-from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
+from contracts.errors.codes import ErrorCode
+from agentos.errors import RuntimeMetadataValidationCode
 from contracts.errors.exceptions import (
     AppException,
     ForbiddenError,
     RunModelControlsError,
-    RuntimeMetadataValidationError,
     RuntimeMetadataVersionConflict,
     SnapshotCompilationError,
     UnknownMCPArgumentOverrideError,
@@ -29,6 +29,7 @@ from contracts.errors.exceptions import (
     WorkbenchConfigVersionConflict,
     WorkbenchError,
 )
+from agentos.errors import RuntimeMetadataValidationError
 from contracts.knowledge import (
     ConversationKnowledgeScopeRequest,
     ResolvedKnowledgeScope,

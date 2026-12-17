@@ -23,7 +23,7 @@ from agentos.knowledge import (
     ObjectReference,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from fastapi import FastAPI
 from management.api.file.agentos_cleanse import create_file_cleanse_router
 from nexent.core.concurrency import (

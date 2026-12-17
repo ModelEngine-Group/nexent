@@ -13,7 +13,7 @@ from agentos.protocol import (
     EmbeddingInvocation,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceUnavailableError
+from agentos.errors import RuntimeServiceUnavailableError
 from infrastructure.agentos_client import AgentOSClient
 from infrastructure.model_text import remove_think_blocks
 from nexent.core.concurrency.cancellation import RunTerminated

@@ -45,7 +45,7 @@ def test_unmatched_model_automatically_uses_agreed_defaults_and_retains_identity
 
 
 def test_old_explicit_window_and_sampling_values_override_atom_suggestions():
-    from contracts.model import ModelOutletPatchRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from management.services.model.profiles import apply_outlet_patch
     from nexent.core.model_service.adapters.openai_chat import ModelAdapterError
 

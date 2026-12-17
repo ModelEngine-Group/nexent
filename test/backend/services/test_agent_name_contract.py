@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from contracts.agent import AgentInfoRequest, ExportAndImportAgentInfo, ExportAndImportDataFormat
 from contracts.authentication import AuthenticatedIdentity
-from management.services.agent.nl2agent.tools import AgentDraftFields
+from infrastructure.nl2agent_draft_fields import AgentDraftFields
 
 
 @pytest.mark.parametrize("name", ["agent_one", "中文助手", "a" * 100])

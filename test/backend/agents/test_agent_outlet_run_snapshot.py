@@ -10,7 +10,6 @@ import pytest
 
 from infrastructure import agent_model_catalog, agent_model_config
 from management.services.agent.preparation import compiler, run as run_preparation
-from management.services.model.run import bindings as model_bindings
 from test.backend.database.model_outlet_helpers import REGISTRY, profile  # noqa: F401
 
 
@@ -40,7 +39,7 @@ async def test_model_list_skips_failed_rows_and_restores_default_aliases(monkeyp
         '_resolved_model_config',
         Mock(side_effect=lambda row, snap, cite_name=None, extra_body=None: cite_name),
     )
-    result = await model_bindings.create_model_config_list('tenant')
+    result = agent_model_catalog.load_agent_model_catalog('tenant')
     assert result == ['selected', 'main_model', 'sub_model']
     agent_model_catalog.create_model_config_from_record.assert_called_once_with(record)
 
@@ -111,7 +110,10 @@ async def test_run_captures_database_snapshot_and_validates_output_before_config
     selected = SimpleNamespace(cite_name='selected', resolved_profile=profile)
     monkeypatch.setattr(run_preparation, '_ensure_agent_reasoning_snapshot', Mock())
     monkeypatch.setattr(run_preparation, 'join_minio_file_description_to_query', AsyncMock(return_value='processed'))
-    monkeypatch.setattr(run_preparation, 'create_model_config_list', AsyncMock(return_value=[selected]))
+    catalog = Mock(return_value=[selected])
+    monkeypatch.setattr(run_preparation, 'load_agent_model_catalog', catalog)
+    dispatch = AsyncMock(wraps=run_preparation.run_blocking)
+    monkeypatch.setattr(run_preparation, 'run_blocking', dispatch)
     monkeypatch.setattr(run_preparation, 'search_agent_info_by_agent_id', Mock(return_value={'model_ids': [12]}))
     prepare = AsyncMock(side_effect=Prepared())
     monkeypatch.setattr(run_preparation, 'create_agent_config', prepare)
@@ -120,6 +122,8 @@ async def test_run_captures_database_snapshot_and_validates_output_before_config
         await run_preparation.create_agent_run_info(agent_id=1, minio_files=[], query='input', history=[],
             user_id='user', tenant_id='tenant-one', language='en', is_debug=True,
             model_parameter_preferences={'12': {'temperature': 0.4}})
+    dispatch.assert_awaited_once_with('agent-model-catalog', catalog, 'tenant-one', versions={})
+    catalog.assert_called_once_with('tenant-one', versions={})
     kwargs = prepare.call_args.kwargs
     assert 'runtime_output_tokens' not in kwargs
     assert kwargs['runtime_model_records'][12]['model_name'] == 'Exact/Model'
@@ -167,7 +171,7 @@ async def test_failed_default_does_not_supply_legacy_aliases(monkeypatch):
     monkeypatch.setattr(agent_model_catalog, "get_config_snapshot", Mock(return_value={"LLM_INCLUDE_LOGPROBS": False}))
     restore = Mock(side_effect=AssertionError("failed default must not be restored"))
     monkeypatch.setattr(agent_model_catalog, "restore_model_snapshot", restore)
-    assert await model_bindings.create_model_config_list("tenant") == ["selected"]
+    assert agent_model_catalog.load_agent_model_catalog("tenant") == ["selected"]
     restore.assert_not_called()
 
 

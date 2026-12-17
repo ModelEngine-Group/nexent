@@ -20,7 +20,7 @@ from agentos.automation_ingress import (
     AutomationPreparedSource,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity

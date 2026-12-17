@@ -17,10 +17,10 @@ from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.workbench_plan import (
     PublishedRootDescriptor as PublishedRootDescriptor,
-    ResolvedAgentPlan as ResolvedAgentPlan,
-    ResolvedSkillMount as ResolvedSkillMount,
-    RootRuntimeOverlay as RootRuntimeOverlay,
-    RuntimeAgentIdentity as RuntimeAgentIdentity,
+    ResolvedAgentPlan,
+    ResolvedSkillMount,
+    RootRuntimeOverlay,
+    RuntimeAgentIdentity,
     bind_workbench_skill_tools,
     create_workbench_plan,
     resolve_runtime_workbench_plan,
@@ -42,7 +42,7 @@ from contracts.errors.exceptions import (
 from contracts.knowledge import ConversationKnowledgeScopeRequest
 from contracts.roles import has_any_role
 from infrastructure.agent_runtime_config import clone_runtime_config
-from management.db.agent.repository import search_agent_info_by_agent_id
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.identity.group import query_group_ids_by_user
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import query_tools_by_ids
@@ -55,11 +55,8 @@ from management.services.knowledge_base.scope import (
     resolve_executable_knowledge_scope,
     resolve_root_version,
 )
-from management.services.skill.permission import (
-    _get_user_role,
-    _to_group_id_set,
-    can_view_skill,
-)
+from management.services.skill.permission import _get_user_role
+from infrastructure.workbench_skill_execution import _to_group_id_set, can_view_skill
 from management.services.skill.service import SkillService
 
 

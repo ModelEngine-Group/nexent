@@ -29,7 +29,7 @@ def payload(tool_id="analyze_text_file"):
 
 @pytest.mark.asyncio
 async def test_knowledge_trial_accepts_only_query_inputs_and_releases_scope(mocker):
-    from contracts.errors.exceptions import RuntimeUpstreamError
+    from agentos.errors import RuntimeUpstreamError
 
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-tool-test")
     manager = MagicMock()
@@ -89,7 +89,7 @@ async def test_tool_router_scope_deadline_and_allowed_binding(mocker, caplog, mo
             "analysis"
         ]
     else:
-        from contracts.errors.exceptions import RuntimeUpstreamError
+        from agentos.errors import RuntimeUpstreamError
 
         with pytest.raises(RuntimeUpstreamError) as error:
             await api.invoke_tool(
@@ -181,7 +181,7 @@ def test_runtime_owns_tool_monitoring_and_cancellation_scope(mocker):
 
 
 def test_internal_capabilities_are_not_exposed_as_tool_configuration(mocker):
-    from management.services.tool import catalog
+    from infrastructure import local_tool_catalog as catalog
     from nexent.core.tools.analyze_text_file_tool import AnalyzeTextFileTool
 
     mocker.patch.object(
@@ -193,7 +193,7 @@ def test_internal_capabilities_are_not_exposed_as_tool_configuration(mocker):
 
 @pytest.mark.asyncio
 async def test_tool_client_total_deadline_closes_transport_once(mocker, caplog):
-    from contracts.errors.exceptions import RuntimeServiceTimeoutError
+    from agentos.errors import RuntimeServiceTimeoutError
 
     from agentos import client as agentos_client
 

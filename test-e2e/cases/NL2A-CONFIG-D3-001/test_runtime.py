@@ -12,8 +12,8 @@ import pytest
 from sqlalchemy import inspect, select
 
 from management.db.models import AgentInfo
-from management.db.agent.models import AgentRelation
-from management.db.tag.models import (
+from infrastructure.rdb.agent_record import AgentRelation
+from infrastructure.rdb.tag_records import (
     ResourceTagAssignment, TagBucket, TagBucketResourceType, TagDefinition, TagValue,
 )
 from model_controls.nl2agent_evidence import tool_receipt

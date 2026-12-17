@@ -10,7 +10,7 @@ from fastapi import HTTPException
 
 from agentos.protocol import AgentRunReference, AgentStop, BackgroundRun, TrackedBackgroundResult
 from infrastructure.agentos_identity import ServicePrincipal
-from management.db.conversation.prepared_turn import SavedUserTurn
+from infrastructure.rdb.conversation_admission_state import SavedUserTurn
 from management.services.agent.background import dispatch as background
 from management.services.agent.runtime import client as runtime_client
 
@@ -173,8 +173,8 @@ async def test_background_disconnect_cancels_the_same_run_and_keeps_projection_m
 async def test_lost_background_ack_uses_owned_management_receipt_before_runtime_inspection(mocker, failure):
     from contracts.agent import AgentRequest
     from contracts.conversation import MessageSource
-    from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
-    from management.db.conversation import repository as messages
+    from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+    from infrastructure.rdb import conversation_projection as messages
 
     errors = {
         "timeout": RuntimeServiceTimeoutError("timeout"),

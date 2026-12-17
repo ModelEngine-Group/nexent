@@ -39,7 +39,8 @@ from runtime.agentos.prepared_evaluation import (
     discard_prepared_workspace, load_prepared_run, prepare_run_snapshot, release_prepared_run,
 )
 from runtime.agentos.history_sources import discover_summary_sources
-from runtime.executions import AgentRunConcurrencyExceededError, agent_run_manager
+from contracts.errors.exceptions import AgentRunConcurrencyExceededError
+from runtime.executions import agent_run_manager
 from runtime.sandbox_runtime import OwnedSandboxRun, release_agentos_sandbox, reserve_agentos_sandbox
 from runtime.thread_management import agent_stream_producer_tasks, runtime_thread_manager
 

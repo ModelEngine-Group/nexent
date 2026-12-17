@@ -3,6 +3,7 @@
 
 from dataclasses import dataclass
 
+from contracts.errors.exceptions import ResourceBindingError
 from contracts.resource_denylist import GlobalDenylist, TenantDenylist
 
 from infrastructure.rdb.client import get_db_session
@@ -38,3 +39,13 @@ def load_tool_denylist(
         tool_ids = blocked_tool_ids(db, tenant_id, mcp_names, mcp_ids) if mcp_names or mcp_ids else set()
     return ToolDenylist(frozenset(global_policy.tool_names), frozenset(refs),
                         frozenset(global_policy.resource_refs), frozenset(tool_ids))
+
+
+def require_tool_allowed(tenant_id, name, tool_id, *, session=None):
+    if load_tool_denylist(tenant_id, session=session).blocks(name, tool_id):
+        raise ResourceBindingError("resource_blocked")
+
+
+def require_skill_allowed(tenant_id, name, skill_id, *, session=None):
+    if load_tool_denylist(tenant_id, session=session).blocks_skill(name, skill_id):
+        raise ResourceBindingError("resource_blocked")

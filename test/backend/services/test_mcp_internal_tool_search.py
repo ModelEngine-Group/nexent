@@ -30,8 +30,6 @@ from management.services.agent.nl2agent.tools import (
     NL2A_WRAPPER_DESCRIPTION,
     NL2A_WRAPPER_LOCAL_NAME,
     NL2A_WRAPPER_NAME,
-    InstalledResourceBindingPayload,
-    RecommendResourcesOutput,
     RECOMMEND_RESOURCES_DESCRIPTION,
     RECOMMEND_RESOURCES_LOCAL_NAME,
     RECOMMEND_RESOURCES_NAME,
@@ -49,15 +47,19 @@ from management.services.agent.nl2agent.tools import (
     SAVE_AGENT_DRAFT_FIELDS_LOCAL_NAME,
     SAVE_AGENT_DRAFT_FIELDS_NAME,
     VALIDATE_AGENT_GENERATION_COMPLETE_NAME,
-    SearchUninstalledResourcesInput,
-    SuggestedResourceInstallationPayload,
-    build_nl2a_wrapper,
     nl2a_wrapper,
     recommend_resources,
     save_agent_draft_fields,
     search_installed_mcp_tools,
     search_installed_resources,
     search_uninstalled_resources,
+)
+from contracts.nl2agent_resource_tools import (
+    InstalledResourceBindingPayload,
+    RecommendResourcesOutput,
+    SearchUninstalledResourcesInput,
+    SuggestedResourceInstallationPayload,
+    build_nl2a_wrapper,
 )
 
 
@@ -69,7 +71,7 @@ def _unwrap_nl2a(result: str) -> dict:
 
 @pytest.mark.asyncio
 async def test_mcp_search_is_tenant_scoped_sorted_and_safe(mocker):
-    from management.services.configuration.resource_denylist import ToolDenylist
+    from infrastructure.resource_denylist import ToolDenylist
 
     mocker.patch("management.services.configuration.resource_denylist.load_tool_denylist",
                  return_value=ToolDenylist(frozenset(), frozenset()))

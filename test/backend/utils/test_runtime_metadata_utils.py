@@ -3,8 +3,8 @@ import math
 
 import pytest
 
-from contracts.errors.exceptions import RuntimeMetadataValidationError
-from contracts.errors.codes import RuntimeMetadataValidationCode
+from agentos.errors import RuntimeMetadataValidationError
+from agentos.errors import RuntimeMetadataValidationCode
 
 from agentos.runtime_metadata import (
     MAX_MCP_HEADERS_TOTAL_BYTES,

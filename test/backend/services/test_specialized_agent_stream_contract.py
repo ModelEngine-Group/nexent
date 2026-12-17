@@ -11,7 +11,7 @@ from contracts.agent import NL2AgentRunRequest
 from agentos.protocol import PreparedAgentCreatorRun
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent.creator import run as creator_run
-from management.services.agent.nl2agent.drafts import Nl2AgentDraftSaveError
+from infrastructure.nl2agent_draft_validation import Nl2AgentDraftSaveError
 
 _ACTOR = ServicePrincipal("owner", "tenant")
 _PAYLOAD = PreparedAgentCreatorRun.model_validate({

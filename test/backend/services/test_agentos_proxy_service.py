@@ -9,7 +9,7 @@ import pytest
 
 from agentos.protocol import AgentOperation, PreparedAgentCreatorRun, PreparedEphemeralRun, PreparedSkillCreatorRun
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.agentos_identity import ServicePrincipal, verify_call
 from management.services.agent.runtime import client as proxy
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context

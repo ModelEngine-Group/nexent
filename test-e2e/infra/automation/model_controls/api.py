@@ -19,7 +19,6 @@ from management.services.conversation.model_preferences import merge_model_prefe
 from management.services.model import creator_snapshot
 from permission.identity.context import identity_context
 from infrastructure import agent_model_config
-from management.services.model.run import bindings as run_bindings
 from contracts.agent import AgentRequest
 from contracts.errors.exceptions import ForbiddenError
 from management.services.model.run import controls as run_controls
@@ -110,10 +109,9 @@ def api_fixture(monkeypatch):
     monkeypatch.setattr(creator_snapshot, "get_model_by_model_id", lookup)
     monkeypatch.setattr(creator_snapshot, "_resolve_input_budget", lambda _: (32768, {}, None))
     monkeypatch.setattr(creator_snapshot, "_resolve_context_budget", lambda **_: None)
-    for module in (run_bindings, agent_model_config):
-        monkeypatch.setattr(module, "_resolve_reasoning_capability",
-                            lambda model_name, **kwargs: BUDGET if model_name == "budget" else
-                            {"status": "unsupported", "levels": []} if model_name == "plain" else CAPABILITY)
+    monkeypatch.setattr(agent_model_config, "_resolve_reasoning_capability",
+                        lambda model_name, **kwargs: BUDGET if model_name == "budget" else
+                        {"status": "unsupported", "levels": []} if model_name == "plain" else CAPABILITY)
 
     from model_controls.profiles import frozen_fixture_profile
     profiles = {row["model_id"]: frozen_fixture_profile(row, BUDGET if label == "budget" else

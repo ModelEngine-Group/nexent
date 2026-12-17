@@ -13,7 +13,7 @@ from agentos.knowledge import (
     KnowledgeChunksResult,
 )
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.errors.exceptions import RuntimeServiceTimeoutError
+from agentos.errors import RuntimeServiceTimeoutError
 from agentos.knowledge_chunk_projection import (
     PUBLIC_CHUNK_SOURCE_KEY,
     public_path_matches,

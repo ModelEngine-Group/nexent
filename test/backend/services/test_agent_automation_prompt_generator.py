@@ -13,8 +13,8 @@ from management.services.automation.prompt import (
     AutomationTaskContent,
     LLMAutomationPromptStrategy,
     TemplateAutomationPromptStrategy,
-    detect_instruction_language,
 )
+from infrastructure.automation_prompt_text import detect_instruction_language
 
 
 def test_detect_instruction_language_keeps_english_tasks_on_english_prompt():

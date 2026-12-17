@@ -17,13 +17,11 @@ from contracts.errors.exceptions import (
     AutomationNotFoundError,
     ForbiddenError,
     RunModelControlsError,
-    RuntimeServiceTimeoutError,
-    RuntimeServiceUnavailableError,
-    RuntimeUpstreamError,
     SnapshotCompilationError,
     ValidationError,
     WorkbenchError,
 )
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from nexent.core.concurrency import (

@@ -25,7 +25,7 @@ from infrastructure.agent_output.a2a import (
 from infrastructure.rdb.client import get_db_session
 from contracts.a2a import A2AAgentCard, A2AAgentCapabilities, A2AAgentProvider
 from contracts.constants.environment import CONFIGURED_NORTHBOUND_EXTERNAL_URL
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from contracts.agent import AgentRequest
 from infrastructure.agent_output.a2a import A2AAgentAdapter
 from contracts.a2a import A2AExecutionContext
@@ -411,7 +411,7 @@ class A2AServerService:
         if not server_agent.get("is_enabled"):
             raise EndpointNotFoundError(f"Endpoint {endpoint_id} is not enabled")
 
-        from management.db.agent.repository import search_agent_info_by_agent_id
+        from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
         agent_info = search_agent_info_by_agent_id(
             agent_id=server_agent["agent_id"],
             tenant_id=server_agent["tenant_id"]

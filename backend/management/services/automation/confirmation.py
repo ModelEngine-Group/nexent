@@ -7,14 +7,14 @@ import logging
 
 from agentos.protocol import ChatOptions
 from infrastructure.automation_chat_confirmation import (
-    ChatConfirmation as ChatConfirmation, confirm_from_chat as confirm_chat_reply,
+    ChatConfirmation, confirm_from_chat as confirm_chat_reply,
     route_chat_confirmation as resolve_chat_reply,
 )
 from management.services.model.runtime_api import invoke_chat_prompt
 from management.db.automation import repository
-from management.db.conversation.prepared_turn import previous_automation_invitation
+from infrastructure.rdb.conversation_admission_state import previous_automation_invitation
 from management.services.automation.intent.service import resolve_automation_model_id
-from management.services.automation.prompt import detect_instruction_language
+from infrastructure.automation_prompt_text import detect_instruction_language
 from management.services.automation.service import agent_automation_facade
 from infrastructure.model_text import remove_think_blocks
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt

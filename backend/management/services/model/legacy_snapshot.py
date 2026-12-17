@@ -51,7 +51,7 @@ def restore_legacy_outlet_snapshot(record):
             raise ModelOutletValidationError("LEGACY_SNAPSHOT_IDENTITY_INVALID")
         profile = decode_resolved_model_profile(row, registered_references=model_service_references(),
             protected_paths=("/api_key", "/authorization", "/headers", "/credentials", "/base_url"))
-        from contracts.model_names import add_repo_to_name
+        from nexent.core.model_service.compatibility.model_names import add_repo_to_name
 
         if (profile.identity.request_model_id != add_repo_to_name(record.get("model_repo") or "", record["model_name"])
                 or profile.identity.provider_id != (record.get("model_factory") or "custom")

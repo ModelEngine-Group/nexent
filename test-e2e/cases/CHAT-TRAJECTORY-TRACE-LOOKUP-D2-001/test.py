@@ -25,10 +25,10 @@ from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from infrastructure.rdb.trajectory.capture import CaptureCatalog
 from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
-from management.db.agent.models import AgentInfo
-from management.db.conversation.models import (
-    ConversationMessageUnit, ConversationShare, ConversationSourceImage, ConversationSourceSearch,
-)
+from infrastructure.rdb.agent_record import AgentInfo
+from infrastructure.rdb.conversation_record import ConversationMessageUnit
+from management.db.conversation.models import ConversationShare
+from infrastructure.rdb.conversation_source import ConversationSourceImage, ConversationSourceSearch
 from nexent.core.concurrency import LanePolicy, ThreadManager
 from ops.api import trajectory as api
 from ops.db.trajectory.catalog import TrajectoryCatalog

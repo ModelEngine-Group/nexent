@@ -9,11 +9,9 @@ import pytest
 from agentos.protocol import AgentRunLookup, AgentRunReference, AgentStop
 from agentos.protocol import TrackedBackgroundResult
 from agentos.automation_ingress import AutomationManualCompletion
-from contracts.errors.exceptions import (
-    AgentRunAlreadyActiveError, AutomationNotFoundError, RunModelControlsError,
-    RuntimeServiceUnavailableError, RuntimeUpstreamError,
-)
-from management.services.agent.prepared.projection import ProjectedRun
+from contracts.errors.exceptions import AgentRunAlreadyActiveError, AutomationNotFoundError, RunModelControlsError
+from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
+from infrastructure.agent_output.prepared_projection import ProjectedRun
 from management.services.automation import runner
 
 

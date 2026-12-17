@@ -149,7 +149,7 @@ async def test_cancellation_keeps_run_registered_until_worker_exits(mocker):
     from concurrent.futures import Future
 
     from runtime.agentos import prepared_evaluation
-    from runtime.executions import LocalExecutionRegistry
+    from infrastructure.local_execution_registry import LocalExecutionRegistry
 
     actor = ServicePrincipal("user-a", "tenant-a")
     payload = PreparedEvaluationRun.model_validate(evaluation_payload())
@@ -177,7 +177,7 @@ def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_cl
     from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
     from nexent.core.agents.context import ContextManagerConfig
     from infrastructure.agent_model_config import create_model_config_from_record
-    from management.services.agent.preparation.evaluation_snapshot import compile_snapshot
+    from infrastructure.agent_snapshot import compile_snapshot
 
     record = model_record(model_id=11)
     model = create_model_config_from_record(record)
@@ -220,7 +220,7 @@ def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_cl
 
 def test_exported_child_with_separate_model_and_explicit_overrides_round_trips(mocker):
     from infrastructure.agent_model_config import create_model_config_from_record
-    from management.services.agent.preparation.evaluation_snapshot import compile_snapshot
+    from infrastructure.agent_snapshot import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
 
     records = {
@@ -328,7 +328,7 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
 
     from infrastructure.a2a_execution import build_external_agent_config
     from infrastructure.agent_model_config import create_model_config_from_record
-    from management.services.agent.preparation.evaluation_snapshot import compile_snapshot
+    from infrastructure.agent_snapshot import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
 
     mocker.patch("contracts.constants.environment.JWT_SECRET", "synthetic-agentos-a2a-key")
@@ -401,7 +401,7 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
     from infrastructure.agent_model_config import create_model_config_from_record
     from infrastructure.mcp_execution import build_mcp_tool
     from management.services.agent.preparation import tools
-    from management.services.agent.preparation.evaluation_snapshot import compile_snapshot
+    from infrastructure.agent_snapshot import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
 
     mocker.patch("contracts.constants.environment.JWT_SECRET", "synthetic-agentos-mcp-key")
@@ -542,7 +542,7 @@ def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(
 ):
     from contracts.constants import environment
     from infrastructure.agent_model_config import create_model_config_from_record
-    from management.services.agent.preparation.evaluation_snapshot import compile_snapshot
+    from infrastructure.agent_snapshot import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
     from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
 

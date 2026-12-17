@@ -30,18 +30,16 @@ from infrastructure.rdb.client import get_db_session
 from management.db.models import ModelRecord
 from management.db.evaluation.sets import get_evaluation_set_cases_all, materialize_virtual_evaluation_set_for_run
 from management.db.evaluation.evaluator import get_evaluator
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.identity.membership import get_user_tenant_by_user_id
 from management.thread_management import config_thread_manager
-from management.services.evaluation.common import (
+from infrastructure.evaluation_scoring import (
     _EVALUATOR_FILENAME,
     _EVENT_LABELS,
-    _QUERY_FORMAT_ERR_MSG,
     _SKIP_TYPES,
     _TRIMMABLE_TYPES,
     ALLOWED_BUILTINS,
-    agent_run_manager,
-    logger,
 )
+from management.services.evaluation.common import _QUERY_FORMAT_ERR_MSG, agent_run_manager, logger
 from management.services.evaluation.sets import resolve_latest_published_version_no
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 from nexent.core.agents.prompt.evaluation import (
@@ -357,9 +355,8 @@ from management.services.evaluation.queries import (
     list_agent_evaluation_cases_impl,
     list_agent_evaluations_by_agent_impl,
 )
-from management.services.evaluation.scoring import (
+from infrastructure.evaluation_scoring import (
     _build_evaluator_prompt,
-    _call_one_llm_evaluator,
     _classify_step_event,
     _collect_llm_results,
     _distribute_budget_and_trim,
@@ -373,8 +370,8 @@ from management.services.evaluation.scoring import (
     _is_all_pass,
     _run_code_evaluators,
     _scan_evaluator_introspection,
-    _score_with_evaluators,
     _trim_content,
     _truncate_actual_answer,
     validate_code_evaluator,
 )
+from management.services.evaluation.scoring import _call_one_llm_evaluator, _score_with_evaluators

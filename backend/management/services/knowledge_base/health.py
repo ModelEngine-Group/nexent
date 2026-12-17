@@ -8,7 +8,7 @@ from time import monotonic
 from uuid import uuid4
 
 import httpx
-from contracts.errors.exceptions import RuntimeServiceTimeoutError
+from agentos.errors import RuntimeServiceTimeoutError
 from contracts.knowledge import VectorDatabaseType
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded, OperationCancelled, StorageError

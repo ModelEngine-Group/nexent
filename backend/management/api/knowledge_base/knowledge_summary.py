@@ -9,7 +9,8 @@ from fastapi.responses import StreamingResponse
 from nexent.storage.errors import Conflict, DeadlineExceeded, NotFound, OperationCancelled, ScopeDenied
 
 from contracts.knowledge import ChangeSummaryRequest, VectorDatabaseType
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, TokenExpiredError
+from agentos.errors import RuntimeServiceTimeoutError
+from contracts.errors.exceptions import TokenExpiredError
 from permission.models import CurrentUser
 from permission.resource_access import resource_read_tenant
 from management.services.knowledge_base.summary.metadata import read_default_summary_model, read_summary, update_summary

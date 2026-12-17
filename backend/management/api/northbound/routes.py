@@ -17,9 +17,21 @@ from contracts.agent import reject_legacy_agent_fields
 from contracts.authentication import NorthboundContext
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, RATE_LIMIT_EXCEEDED_DETAIL, CONFIG_SERVICE_NAME
 from contracts.conversation import GenerateTitleRequest
-from contracts.errors.exceptions import AppException, ConversationNotFoundError, ForbiddenError, LimitExceededError, NorthboundStopInProgressError, NotFoundException, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
+from contracts.errors.exceptions import (
+    AppException,
+    ConversationNotFoundError,
+    ForbiddenError,
+    LimitExceededError,
+    NorthboundStopInProgressError,
+    NotFoundException,
+    TenantResourceLimitError,
+    UnauthorizedError,
+    ValidationError,
+    tenant_resource_limit_error_payload,
+)
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.identity import ApiKeyTargetRequest, ApiUserBatchCreateRequest
-from contracts.tool import ToolParamsRequest
+from agentos.settings import ToolParamsRequest
 from fastapi import (
     APIRouter,
     Body,

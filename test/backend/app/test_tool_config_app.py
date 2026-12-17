@@ -44,7 +44,7 @@ client = TestClient(app)
 
 
 def test_knowledge_validation_timeout_returns_504_without_error_log(mocker, caplog):
-    from contracts.errors.exceptions import RuntimeServiceTimeoutError
+    from agentos.errors import RuntimeServiceTimeoutError
 
     mocker.patch.object(tool_config_app, "get_current_user_id", return_value=("user", "tenant"))
     validate = mocker.patch.object(tool_config_app, "validate_tool_impl", side_effect=RuntimeServiceTimeoutError("Timed out"))

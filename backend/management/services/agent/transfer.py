@@ -24,7 +24,16 @@ from contracts.agent import ExportAndImportAgentInfo, ExportAndImportDataFormat,
 from contracts.skill import SkillInstanceInfoRequest, SkillResolution, SkillZipEntry
 from contracts.tool import ToolInstanceInfoRequest
 from management.db.skill import repository as skill_db
-from management.db.agent.repository import create_agent, insert_related_agent, is_system_agent, query_all_agent_info_by_tenant_id, query_sub_agent_relations, query_sub_agents_id_list, resolve_sub_agent_version_no, search_agent_info_by_agent_id
+from management.db.agent.repository import (
+    create_agent,
+    insert_related_agent,
+    is_system_agent,
+    query_all_agent_info_by_tenant_id,
+    query_sub_agent_relations,
+    query_sub_agents_id_list,
+    resolve_sub_agent_version_no,
+)
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.identity.group import query_group_ids_by_user
 from infrastructure.rdb.model_records import get_model_by_model_id, get_model_id_by_display_name
 from management.db.mcp.remote import get_mcp_server_by_name_and_tenant

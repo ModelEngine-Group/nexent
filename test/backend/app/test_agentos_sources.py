@@ -7,7 +7,7 @@ import httpx
 import pytest
 from agentos.knowledge import KnowledgeOperation
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from fastapi import FastAPI
 from management.api.knowledge_base.agentos_authorization import (
     create_knowledge_authorization_router,

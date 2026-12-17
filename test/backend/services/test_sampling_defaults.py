@@ -5,7 +5,7 @@
 from copy import deepcopy
 
 import pytest
-from management.services.model.run.bindings import create_model_config_from_record
+from infrastructure.agent_model_config import create_model_config_from_record
 from management.services.model import management
 
 

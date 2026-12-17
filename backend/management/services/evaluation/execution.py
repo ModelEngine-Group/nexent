@@ -6,7 +6,8 @@ from agentos.protocol import EvaluationAgentResult, EvaluationAgentRun
 from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
 from contracts.evaluation import EvalCaseStatus, EvalPassStatus, EvalRunStatus
-from contracts.errors.exceptions import AppException, RuntimeUpstreamError
+from contracts.errors.exceptions import AppException
+from agentos.errors import RuntimeUpstreamError
 
 import asyncio
 import json
@@ -653,10 +654,8 @@ def execute_agent_evaluation_run(
 from typing import Any
 
 from management.services.evaluation.case_generation import _generate_test_queries
-from management.services.evaluation.scoring import (
-    _is_all_pass,
-    _score_with_evaluators,
-)
+from infrastructure.evaluation_scoring import _is_all_pass
+from management.services.evaluation.scoring import _score_with_evaluators
 
 
 async def _evaluate_query(

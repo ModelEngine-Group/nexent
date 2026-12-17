@@ -3,17 +3,14 @@
 import json
 
 import pytest
-from management.services.agent.preparation.context import (
+from infrastructure.agent_context_inputs import (
     strip_current_time_prefix,
 )
 
 from management.services.automation import proposal as adapter_module
 from contracts.errors.exceptions import AgentAutomationError, AutomationConversationAlreadyBoundError, AutomationScheduleInvalidError
-from management.services.automation.proposal import (
-    AgentLoopAutomationToolAdapter,
-    AutomationToolRuntimeContext,
-    link_persisted_proposal_card,
-)
+from management.services.automation.proposal import AgentLoopAutomationToolAdapter, link_persisted_proposal_card
+from infrastructure.automation_proposal_tool import AutomationToolRuntimeContext
 
 
 def test_build_tool_config_registers_scheduled_task_as_builtin(monkeypatch):

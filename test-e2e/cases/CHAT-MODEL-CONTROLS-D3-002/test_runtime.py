@@ -218,7 +218,7 @@ def test_cancel_retry_rejects_delayed_old_provider_output(runtime, path, workben
 @pytest.mark.parametrize("strict", [False, True])
 @pytest.mark.parametrize("recover", [False, True])
 def test_empty_stop_recovery_never_restarts_as_protocol_repair(runtime, strict, recover):
-    from management.db.agent.models import AgentInfo
+    from infrastructure.rdb.agent_record import AgentInfo
     with runtime.storage["sessions"]() as session:
         session.execute(update(AgentInfo).where(AgentInfo.agent_id == runtime.agent_id).values(
             enable_protocol_repair_retry=strict))

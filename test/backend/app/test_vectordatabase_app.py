@@ -115,7 +115,8 @@ RedisService = MagicMock()
 
 # Import routes and services
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, DuplicateError, RuntimeServiceTimeoutError
+from contracts.errors.exceptions import AppException, DuplicateError
+from agentos.errors import RuntimeServiceTimeoutError
 from contracts.knowledge import VectorDatabaseType
 from management.api.knowledge_base.vectordatabase import create_new_index, router
 from nexent.vector_database.elasticsearch_core import ElasticSearchCore

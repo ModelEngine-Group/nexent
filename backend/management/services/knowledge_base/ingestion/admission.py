@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from contracts.constants.environment import UPLOAD_FOLDER
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import (
+from agentos.errors import (
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
 )

@@ -113,7 +113,7 @@ async def test_root_timeout_is_one_warning_and_cancels(health, mocker, caplog):
 
 @pytest.mark.asyncio
 async def test_configuration_read_timeout_keeps_its_existing_warning_only(health, mocker, caplog):
-    from contracts.errors.exceptions import RuntimeServiceTimeoutError
+    from agentos.errors import RuntimeServiceTimeoutError
     from contracts.knowledge import VectorDatabaseType
 
     @contextmanager

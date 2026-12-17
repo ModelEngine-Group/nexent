@@ -18,7 +18,7 @@ from management.api.system.agentos_request import read_agentos_callback
 from management.api.skill.creation import open_nl2skill_response
 from management.db.identity.user_tenant import get_user_tenant_in_tenant
 from management.services.agent.creator.draft_commands import apply_owned_prompt
-from management.services.agent.runtime.client import bind_creator_trajectory
+from infrastructure.agent_output.creator_stream import bind_creator_trajectory
 from nexent.core.concurrency import run_blocking
 from permission.rbac import has_permission
 

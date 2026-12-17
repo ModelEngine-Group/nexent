@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from contracts.constants import environment
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, PERMISSION_READ
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from agentos.knowledge_collections import (
     KnowledgeCollectionsAuthorization,
     KnowledgeCollectionsDescribe,

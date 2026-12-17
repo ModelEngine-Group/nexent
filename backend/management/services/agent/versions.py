@@ -44,7 +44,6 @@ from management.db.agent.version import (
     query_published_discovery_cards,
     query_published_discovery_snapshots,
     query_version_lists,
-    query_current_version_no,
     query_version_list,
     restore_agent_draft,
     search_version_by_version_no,
@@ -54,7 +53,7 @@ from management.db.agent.version import (
 )
 from management.db.conversation.agent_history import list_recent_conversation_agent_ids
 from management.db.identity.group import query_group_ids_by_user
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.identity.membership import get_user_tenant_by_user_id
 from infrastructure.rdb.model_records import get_model_by_model_id, get_valid_model_ids
 from management.db.skill import repository as skill_db_module
 from management.services.a2a.validation import validate_a2a_agent_name
@@ -64,7 +63,7 @@ from management.services.agent.read import (
     load_agent_list_context,
 )
 from management.services.model.resolver import is_model_configured
-from management.services.permission.asset_owner import (
+from infrastructure.agent_debug_access import (
     resolve_agent_list_permission,
 )
 from management.services.identity.display import enrich_cas_usernames

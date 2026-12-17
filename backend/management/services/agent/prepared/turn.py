@@ -19,16 +19,24 @@ from contracts.knowledge import ResolvedKnowledgeScope
 from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
-    AppException, ForbiddenError, RunModelControlsError, RuntimeMetadataVersionConflict,
-    RuntimeServiceUnavailableError, RuntimeUpstreamError, ValidationError, WorkbenchConfigVersionConflict, WorkbenchError,
+    AppException,
+    ForbiddenError,
+    RunModelControlsError,
+    RuntimeMetadataVersionConflict,
+    ValidationError,
+    WorkbenchConfigVersionConflict,
+    WorkbenchError,
 )
+from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
 from infrastructure.rdb.agent_admission import AdmissionScopeError, conversation_claim_scope, set_conversation_admission
 from infrastructure.rdb.conversation_turn_metrics import finalize_turn_metrics, read_turn_metrics
 from management.db.conversation import prepared_turn as store
-from management.db.conversation.repository import get_conversation, get_prepared_projection_receipt
-from management.services.agent.runtime.events import knowledge_scope_event_content, present_legacy_journal, present_public_resume
-from management.services.agent.preparation.context import strip_current_time_prefix
+from management.db.conversation.repository import get_conversation
+from infrastructure.rdb.conversation_projection import get_prepared_projection_receipt
+from infrastructure.agent_output.agentos_events import knowledge_scope_event_content, present_legacy_journal
+from management.services.agent.runtime.events import present_public_resume
+from infrastructure.agent_context_inputs import strip_current_time_prefix
 from management.services.agent.preparation.evaluation_snapshot import prepare_conversation_snapshot, prepare_native_knowledge
 from management.services.agent.prepared.projection import acknowledge_projection, resume_assistant_projection
 from management.services.automation.confirmation import route_chat_confirmation

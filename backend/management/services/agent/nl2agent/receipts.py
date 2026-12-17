@@ -2,7 +2,7 @@
 """Serialize server-owned tool receipts for MCP and signed AgentOS callbacks."""
 from functools import wraps
 from fastmcp.tools.tool import ToolResult
-from management.services.agent.nl2agent import tools as tools
+from management.services.agent.nl2agent import tools
 from infrastructure.nl2agent_receipt import extract_nl2agent_receipt
 from infrastructure.nl2agent_tool_config import (
     NL2AGENT_RUN_ID_HEADER, NL2AGENT_CONVERSATION_ID_HEADER,

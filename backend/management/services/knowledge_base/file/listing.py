@@ -10,7 +10,7 @@ from time import monotonic
 from uuid import uuid4
 
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from agentos.knowledge_sources import KnowledgeSources, KnowledgeSourcesResult
 from management.services.knowledge_base.chunks_authorization import (
     chunks_resource_grant,

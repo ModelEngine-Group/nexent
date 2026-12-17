@@ -20,7 +20,7 @@ from sqlalchemy import text
 from contracts.constants import environment
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware
-from management.db.agent.models import AgentInfo
+from infrastructure.rdb.agent_record import AgentInfo
 from nexent.core.concurrency import LanePolicy, ThreadManager
 from ops.api import trajectory, trajectory_directory
 from ops.db.trajectory.catalog import TrajectoryCatalog

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import httpx
 
 from agentos.protocol import AgentResume, AgentRunReference, CompletedTurnHistoryCheckpointCandidate, HistoryCheckpointCandidate
-from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.turn_metrics import PENDING_TURN_METRICS
 from infrastructure.agent_output.agentos_events import iter_sse_frames
 from infrastructure.agent_output.artifacts import is_run_output_object, transform_skill_files_to_standard_format

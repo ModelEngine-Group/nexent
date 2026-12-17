@@ -14,7 +14,7 @@ from contracts.knowledge import (
     ConversationKnowledgeScopeRequest,
     ResolvedKnowledgeScope,
 )
-from contracts.tool import ToolParamsRequest
+from agentos.settings import ToolParamsRequest
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.ext_components.aidp.constants import AIDP_SEARCH_TOOL_CLASS
 

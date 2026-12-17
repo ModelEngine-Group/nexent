@@ -21,21 +21,6 @@ from infrastructure.mcp_header_passthrough import (
     apply_bound_mcp_headers,
     validate_mcp_header_passthrough,
 )
-from infrastructure.mcp_header_passthrough import (
-    extract_passthrough_headers as extract_passthrough_headers,
-)
-from infrastructure.mcp_header_passthrough import (
-    merge_static_priority as merge_static_priority,
-)
-from infrastructure.mcp_header_passthrough import (
-    resolve_placeholders as resolve_placeholders,
-)
-from infrastructure.mcp_header_passthrough import (
-    route_passthrough_headers as route_passthrough_headers,
-)
-from infrastructure.mcp_snapshot_headers import (
-    prepare_bound_mcp_header_metadata as prepare_bound_mcp_header_metadata,
-)
 
 logger = logging.getLogger("northbound-mcp-passthrough")
 
@@ -61,7 +46,7 @@ def apply_mcp_header_passthrough(
     if not isinstance(mcp_host, list) or not mcp_host:
         return
 
-    from management.db.agent.repository import search_agent_info_by_agent_id
+    from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 
     try:
         agent_record = search_agent_info_by_agent_id(

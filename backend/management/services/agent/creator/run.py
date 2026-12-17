@@ -16,15 +16,14 @@ from infrastructure.agent_output.creator_stream import with_creator_progress
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.nl2agent_creator_card import apply_creator_card
 from infrastructure.redis.nl2agent_state import ResourceScope
-from management.services.agent.runtime.events import iter_sse_frames
-from management.services.agent.nl2agent.drafts import (
+from infrastructure.agent_output.agentos_events import iter_sse_frames
+from infrastructure.nl2agent_draft_validation import (
     Nl2AgentDraftSaveError, _parse_nl2agent_card_action_agent_id,
     _requires_policy_clarification,
 )
-from management.services.agent.nl2agent.callback import (
-    NL2AgentToolScopeUnavailable, close_nl2agent_tool_grant, open_nl2agent_tool_grant,
-)
-from management.services.agent.preparation.evaluation_snapshot import build_evaluation_input
+from infrastructure.nl2agent_tool_scope import NL2AgentToolScopeUnavailable
+from management.services.agent.nl2agent.callback import close_nl2agent_tool_grant, open_nl2agent_tool_grant
+from infrastructure.agent_snapshot_input import build_evaluation_input
 from management.services.agent.runtime.client import forward_creator_run
 from management.services.conversation.creation_mode import has_agent_creation_confirmation
 from management.services.model.creator_snapshot import prepare_creator_model

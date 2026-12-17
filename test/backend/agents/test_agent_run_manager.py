@@ -5,12 +5,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from runtime.executions import (
-    AgentRunAlreadyActiveError,
-    AgentRunConcurrencyExceededError,
-    AgentRunManager,
-    agent_run_manager,
-)
+from contracts.errors.exceptions import AgentRunAlreadyActiveError, AgentRunConcurrencyExceededError
+from runtime.executions import AgentRunManager, agent_run_manager
 
 
 class TestAgentRunManager:

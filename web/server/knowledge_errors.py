@@ -3,7 +3,7 @@
 
 import logging
 
-from contracts.errors.exceptions import (
+from agentos.errors import (
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,

@@ -1031,7 +1031,7 @@ async def install_official_agents(
             )
 
         if root_agent is not None:
-            from management.db.identity.user_tenant import get_user_tenant_by_user_id
+            from management.db.identity.membership import get_user_tenant_by_user_id
 
             user_record = get_user_tenant_by_user_id(user_id) or {}
             user_email = str(user_record.get("user_email") or "").strip()

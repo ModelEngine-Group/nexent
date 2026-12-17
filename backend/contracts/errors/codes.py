@@ -25,12 +25,7 @@ Format: XXYYZZ (6 digits, string)
 - ZZ: Sequence in category (01-99)
 """
 
-from agentos.errors import (
-    RuntimeMetadataValidationCode as RuntimeMetadataValidationCode,
-)
 from enum import Enum
-
-
 
 
 class ErrorCode(Enum):

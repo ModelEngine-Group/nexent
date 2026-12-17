@@ -12,9 +12,9 @@ from starlette.responses import Response
 
 from contracts.agent import AgentRequest
 from agentos.protocol import AgentRunLookup, CompatibilityConversationRun
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from management.db.automation import repository as runs
-from management.db.conversation import repository as conversations
+from infrastructure.rdb import conversation_projection as conversations
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from management.services.agent.background import dispatch as background
 from management.services.agent.prepared import turn as prepared_turn

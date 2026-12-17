@@ -15,7 +15,7 @@ from contracts.constants.environment import (
     AGENT_AUTOMATION_POLL_INTERVAL_SECONDS,
     AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS,
 )
-from infrastructure.automation_schedule import compute_next_fire_at as compute_next_fire_at
+from infrastructure.automation_schedule import compute_next_fire_at
 from management.db.automation import repository as agent_automation_db
 from management.services.agent.runtime.client import _agentos_client
 from management.services.automation.runner import agent_automation_runner

@@ -54,6 +54,6 @@ def test_legacy_core_input_is_ignored_before_creation(create_boundary, legacy_co
 
 
 def test_agent_orm_has_no_core_column():
-    from management.db.agent.models import AgentInfo
+    from infrastructure.rdb.agent_record import AgentInfo
 
     assert "agent_core" not in AgentInfo.__table__.columns

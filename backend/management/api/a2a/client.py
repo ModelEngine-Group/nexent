@@ -16,8 +16,10 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
-from contracts.errors.exceptions import AgentNotFoundError, AppException, ForbiddenError, RuntimeMetadataValidationError
+from contracts.errors.codes import ErrorCode
+from agentos.errors import RuntimeMetadataValidationCode
+from contracts.errors.exceptions import AgentNotFoundError, AppException, ForbiddenError
+from agentos.errors import RuntimeMetadataValidationError
 from management.services.a2a.http_client import AGENT_CARD_TIMEOUT
 
 from management.services.a2a.catalog import (

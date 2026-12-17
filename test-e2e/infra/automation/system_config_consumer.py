@@ -5,8 +5,6 @@ import asyncio
 import json
 import os
 import sys
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
 
 import redis
 from infrastructure.system_configuration.repository import SystemConfigurationRepository
@@ -79,87 +77,18 @@ def _northbound_probe():
 
 
 async def _runtime_probe():
+    from infrastructure.agent_tool_config import build_parallel_executor_tool_config
     from infrastructure.system_configuration.runtime import get_config_snapshot
-    from management.services.agent.preparation import run as preparation
-    from management.services.agent.preparation.tools import (
-        _build_parallel_executor_tool_config,
-    )
     from nexent.core.tools.parallel_executor import ParallelExecutorTool
+    from runtime.agentos import prepared_evaluation
 
-    agent_config = SimpleNamespace(
-        model_name="model",
-        capacity_snapshot=None,
-        context_budget_snapshot=None,
-        sandbox_policy=None,
-    )
-    with (
-        patch.object(
-            preparation, "_build_run_workspace", return_value="/tmp/config-test"
-        ),
-        patch.object(preparation, "_collect_run_minio_files", return_value=[]),
-        patch.object(preparation, "_validate_run_minio_files", return_value=None),
-        patch.object(preparation, "query_current_version_no", return_value=0),
-        patch.object(
-            preparation, "_ensure_agent_reasoning_snapshot", return_value=None
-        ),
-        patch.object(
-            preparation,
-            "join_minio_file_description_to_query",
-            new=AsyncMock(return_value="query"),
-        ),
-        patch.object(
-            preparation, "create_model_config_list", new=AsyncMock(return_value=[])
-        ),
-        patch.object(
-            preparation,
-            "create_agent_config",
-            new=AsyncMock(return_value=agent_config),
-        ),
-        patch.object(preparation, "search_agent_info_by_agent_id", return_value={}),
-        patch(
-            "management.services.agent.preparation.model_parameters.bind_agent_model_profiles",
-            return_value=None,
-        ),
-        patch.object(preparation, "apply_root_model_preferences", return_value=None),
-        patch.object(
-            preparation,
-            "get_remote_mcp_server_list",
-            new=AsyncMock(return_value=[]),
-        ),
-        patch.object(
-            preparation,
-            "get_tenant_local_mcp_server",
-            return_value="http://example.invalid/mcp",
-        ),
-        patch.object(preparation, "filter_mcp_servers_and_tools", return_value=[]),
-        patch.object(preparation, "_convert_history_with_minio_files", return_value=[]),
-        patch(
-            "management.services.agent.policy.build_sandbox_policy", return_value=None
-        ),
-        patch(
-            "runtime.adapters.nexent.sandbox.resolve_sandbox_config", return_value=None
-        ),
-        patch.object(preparation, "get_redis_client", return_value=None),
-        patch.object(preparation, "resolve_tool_user_context", return_value={}),
-        patch.object(
-            preparation, "build_run_info", side_effect=lambda **kwargs: kwargs
-        ),
-    ):
-        prepared = await preparation.create_agent_run_info(
-            agent_id=1,
-            minio_files=[],
-            query="query",
-            history=[],
-            tenant_id="tenant-1",
-            user_id="user-1",
-        )
-    parallel_config = _build_parallel_executor_tool_config(
+    parallel_config = build_parallel_executor_tool_config(
         get_config_snapshot().get("RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS")
     )
     parallel_tool = ParallelExecutorTool(**parallel_config.params)
     return {
-        "mcp_request_timeout_seconds": prepared["mcp_request_timeout_seconds"],
-        "mcp_tool_timeout_seconds": prepared["mcp_tool_timeout_seconds"],
+        "mcp_request_timeout_seconds": prepared_evaluation.MCP_REQUEST_TIMEOUT_SECONDS,
+        "mcp_tool_timeout_seconds": prepared_evaluation.RUNTIME_MCP_TOOL_TIMEOUT_SECONDS,
         "parallel_timeout_seconds": parallel_tool.default_timeout_seconds,
     }
 

@@ -7,11 +7,12 @@ from types import SimpleNamespace
 import pytest
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE, MAX_RUNTIME_METADATA_BYTES
+from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
+from agentos.runtime_metadata import MAX_RUNTIME_METADATA_BYTES
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ConversationNotFoundError, ForbiddenError, RuntimeMetadataVersionConflict
 from contracts.knowledge import ResolvedKnowledgeScope
-from contracts.tool import ToolParamsRequest
+from agentos.settings import ToolParamsRequest
 from management.services.agent.conversation import preparation as preparation
 from management.services.agent import workbench
 from management.services.knowledge_base import scope as knowledge

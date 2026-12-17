@@ -22,24 +22,27 @@ from contracts.constants.environment import (
     NORTHBOUND_RATE_LIMIT_ENABLED,
     NORTHBOUND_RATE_LIMIT_PER_MINUTE,
 )
-from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
+from contracts.errors.codes import ErrorCode
+from agentos.errors import RuntimeMetadataValidationCode
 from contracts.errors.exceptions import (
     AppException,
     ConversationNotFoundError,
     LimitExceededError,
     NorthboundStopInProgressError,
+    UnauthorizedError,
+)
+from agentos.errors import (
     RuntimeMetadataValidationError,
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
-    UnauthorizedError,
 )
-from contracts.tool import ToolParamsRequest
+from agentos.settings import ToolParamsRequest
 from management.db.conversation.repository import (
     get_conversation_list,
     get_conversation_messages,
 )
-from management.db.identity.token import log_token_usage
+from infrastructure.rdb.token_usage import log_token_usage
 from agentos.protocol import AgentResume
 from management.db.knowledge_base.repository import get_knowledge_info_by_tenant_id
 from management.services.agent.catalog import get_agent_by_name_impl
@@ -60,11 +63,8 @@ from management.services.file.service import (
     upload_to_minio,
     validate_urls_access,
 )
-from management.services.knowledge_base.scope import (
-    AIDP_TOOL_CLASS,
-    LOCAL_TOOL_CLASS,
-    get_agent_knowledge_capabilities,
-)
+from infrastructure.agent_knowledge_scope import AIDP_TOOL_CLASS, LOCAL_TOOL_CLASS
+from management.services.knowledge_base.scope import get_agent_knowledge_capabilities
 from management.services.knowledge_base.service import ElasticSearchService
 from management.services.model.management import list_models_for_tenant
 from management.utils.model_credentials import sanitize_model_credentials

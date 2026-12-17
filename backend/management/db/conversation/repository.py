@@ -33,13 +33,11 @@ from contracts.errors.exceptions import (
     HistorySummaryPersistenceError,
     RuntimeMetadataVersionConflict,
     WorkbenchConfigVersionConflict,
-    WorkbenchError as WorkbenchError,
 )
 from contracts.roles import has_any_role, roles_from_record
 from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.conversation_admission_state import resolve_conversation_retry_user as _resolve_conversation_retry_user
 from infrastructure.rdb.conversation_history import read_historical_context_in_session
-from infrastructure.rdb.conversation_memory_completion import get_units_by_message as get_units_by_message
 from infrastructure.rdb.conversation_message_write import (
     enforce_user_conversation_limit,
     lock_conversation_limit_scope as _lock_conversation_limit_scope,
@@ -47,8 +45,6 @@ from infrastructure.rdb.conversation_message_write import (
     insert_conversation_message,
 )
 from infrastructure.rdb.conversation_projection import (
-    fail_unfinished_assistant_projection as fail_unfinished_assistant_projection,
-    get_prepared_projection_receipt as get_prepared_projection_receipt,
     persist_assistant_run_batch as persist_assistant_run_batch,
     persist_prepared_assistant_projection as persist_prepared_assistant_projection,
     save_history_summary_in_session,
@@ -61,14 +57,9 @@ from management.db.conversation.classification import (
     is_standalone_nl2agent_history,
     is_workbench_history,
 )
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.db.conversation.models import (
-    ConversationMessage,
-    ConversationMessageUnit,
-    ConversationRecord,
-    ConversationSourceImage,
-    ConversationSourceSearch,
-)
+from management.db.identity.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
+from infrastructure.rdb.conversation_source import ConversationSourceImage, ConversationSourceSearch
 from infrastructure.rdb.knowledge_search_records import KnowledgeRecord
 from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking
 from infrastructure.rdb.creator_history import (
@@ -698,7 +689,6 @@ def branch_conversation(
             "update_time": int(new_conversation.update_time),
             "branched_message_count": len(branch_rows),
         }
-
 
 
 def create_message_unit(
@@ -1548,7 +1538,6 @@ def delete_conversations_batch(
     """
     with (nullcontext(session) if session is not None else get_db_session()) as session:
         return delete_owned_conversations(session, conversation_ids, user_id)
-
 
 
 def soft_delete_all_conversations_by_user(user_id: str) -> int:
@@ -2535,7 +2524,6 @@ def retain_creator_histories(user_id, executor_id, target, *, session=None):
             session, user_id, executor_id, target,
             delete=lambda active_session, ids, owner: delete_conversations_batch(ids, owner, session=active_session),
         )
-
 
 
 def bind_creation_conversation_target(conversation_id, executor_id, expected_target, target, user_id):

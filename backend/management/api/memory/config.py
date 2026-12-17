@@ -42,7 +42,7 @@ from management.services.configuration.user.memory import (
 )
 from contracts.roles import has_any_role, roles_from_record
 from management.db.configuration.tenant import upsert_single_tenant_setting
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.identity.membership import get_user_tenant_by_user_id
 from management.services.memory.access import TENANT_MEMORY_SWITCH_KEY, tenant_memory_enabled
 from management.db.memory import dreaming as memory_dreaming_db
 from management.services.memory.records import (

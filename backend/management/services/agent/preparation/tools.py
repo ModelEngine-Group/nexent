@@ -14,15 +14,15 @@ from contracts.constants.environment import (
 )
 from agentos.protocol import EvaluationAnalysisTool
 from contracts.errors.exceptions import ValidationError
-from contracts.tool import ToolParamsRequest
+from agentos.settings import ToolParamsRequest
 from infrastructure.agent_preparation_skill_tools import build_fixed_skill_tools
 from infrastructure.agent_portable_tools import (
-    _get_agent_tool_overrides as _get_agent_tool_overrides,
-    _merge_tool_params as _merge_tool_params,
-    _normalize_tool_params_request as _normalize_tool_params_request,
+    _get_agent_tool_overrides,
+    _merge_tool_params,
+    _normalize_tool_params_request,
     compile_portable_tool_records,
 )
-from management.db.agent.repository import search_agent_info_by_agent_id
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.knowledge_base.repository import (
     get_knowledge_name_map_by_index_names,
 )
@@ -153,7 +153,7 @@ async def create_tool_config_list(
 
     # Look up agent name for use in error messages.
     if runtime_knowledge_tools is not None:
-        from management.services.knowledge_base.mount import MANAGED_CLASSES
+        from infrastructure.agent_knowledge_scope import MANAGED_CLASSES
 
         tools_list = [
             tool for tool in tools_list if tool.get("class_name") not in MANAGED_CLASSES

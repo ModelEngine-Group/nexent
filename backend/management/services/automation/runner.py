@@ -16,17 +16,21 @@ from agentos.automation_ingress import AutomationPreparedSource
 from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.conversation import MessageSource
 from contracts.errors.exceptions import (
-    AgentRunAlreadyActiveError, AutomationNotFoundError,
-    RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
-    RunModelControlsError, WorkbenchError,
+    AgentRunAlreadyActiveError,
+    AutomationNotFoundError,
+    RunModelControlsError,
+    WorkbenchError,
 )
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.automation_execution import finish_legacy_run, finish_prepared_projection, finish_prepared_run_state
 from infrastructure.automation_schedule import advance_scheduled_task
 from infrastructure.rdb.automation_agent_identity import bound_agent_deleted as _bound_agent_deleted
 from management.db.automation import repository as agent_automation_db
-from management.db.conversation.repository import get_conversation, get_prepared_projection_receipt
+from management.db.conversation.repository import get_conversation
+from infrastructure.rdb.conversation_projection import get_prepared_projection_receipt
 from management.services.agent.preparation.evaluation_snapshot import prepare_conversation_snapshot
-from management.services.agent.prepared.projection import ProjectedRun, acknowledge_projection, resume_assistant_projection
+from infrastructure.agent_output.prepared_projection import ProjectedRun
+from management.services.agent.prepared.projection import acknowledge_projection, resume_assistant_projection
 from management.services.agent.runtime.client import (
     _agentos_client, forward_active_run, forward_scoped_stop, forward_tracked_background,
 )
@@ -646,7 +650,7 @@ class AgentAutomationRunner:
         task: Dict[str, Any],
         after: datetime,
     ) -> tuple[int, Optional[datetime], str]:
-        from management.services.automation.scheduler import compute_next_fire_at
+        from infrastructure.automation_schedule import compute_next_fire_at
 
         return advance_scheduled_task(task, after, compute_next=compute_next_fire_at)
 

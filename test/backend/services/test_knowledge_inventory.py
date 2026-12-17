@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 import sqlalchemy as sa
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from agentos.knowledge_collections import (
     KnowledgeCollectionDescription,
     KnowledgeCollectionMetrics,

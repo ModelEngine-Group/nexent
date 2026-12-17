@@ -30,14 +30,16 @@ with (
 ):
     from contracts.constants.constants import ASSET_OWNER_TENANT_ID
     from contracts.errors.exceptions import WorkbenchAgentError
-    from management.db.agent.models import AgentInfo, AgentVersion, AgentRelation
+    from infrastructure.rdb.agent_record import AgentInfo, AgentVersion, AgentRelation
     from management.db.agent import repository
     from management.db.conversation import repository as history_db
-    from management.db.conversation.models import (
-        ConversationRecord, ConversationMessage, ConversationMessageUnit,
-        ConversationSourceSearch, ConversationSourceImage,
+    from infrastructure.rdb.conversation_record import (
+        ConversationRecord,
+        ConversationMessage,
+        ConversationMessageUnit,
     )
-    from management.db.tool.models import ToolInstance, ToolInfo
+    from infrastructure.rdb.conversation_source import ConversationSourceSearch, ConversationSourceImage
+    from infrastructure.rdb.mcp_execution_records import ToolInstance, ToolInfo
     from infrastructure.rdb.skill_execution_records import SkillInstance, SkillInfo, SkillToolRelation
     from management.services.agent.system import provider as provider_module
     from management.services.agent.system import release as release_module

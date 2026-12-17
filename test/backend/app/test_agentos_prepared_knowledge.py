@@ -127,7 +127,7 @@ async def test_prepared_knowledge_search_preserves_scope_and_model_revision(mock
 
     runtime_records = [] if change == "foreign" else [dict(index, embedding_model_id=13) if change == "stale" else index]
     from agentos.knowledge import KnowledgeBaseGrant, KnowledgeSearchGrant
-    from contracts.errors.exceptions import RuntimeUpstreamError
+    from agentos.errors import RuntimeUpstreamError
 
     from infrastructure.knowledge_search import knowledge_search_revision
     def current_grant(binding, actor, client):
@@ -238,7 +238,7 @@ async def test_portable_tool_compiler_resolves_knowledge_without_building_legacy
     from types import SimpleNamespace
 
     from contracts.agent import AgentRequest, WorkbenchSessionConfig
-    from contracts.tool import ToolParamsRequest
+    from agentos.settings import ToolParamsRequest
     from management.services.agent import workbench
     from management.services.agent.preparation import knowledge_search
     from management.services.agent.preparation import tools

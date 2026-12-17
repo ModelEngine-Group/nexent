@@ -681,7 +681,7 @@ def test_capture_backend_bootstrap_reconciles_pg_and_archive(tmp_path, monkeypat
     from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
     from infrastructure.rdb.tenant_config_record import TenantConfig
     from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
-    from management.db.agent.models import AgentInfo
+    from infrastructure.rdb.agent_record import AgentInfo
     from shared.factories.scratch_database import isolated_schema_database
     from shared.postgres import postgres_target, postgres_url
 

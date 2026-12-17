@@ -10,11 +10,8 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, StrictInt, TypeAdapter, ValidationError
 
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import (
-    AppException,
-    RuntimeUpstreamError,
-    UnauthorizedError,
-)
+from contracts.errors.exceptions import AppException, UnauthorizedError
+from agentos.errors import RuntimeUpstreamError
 
 # AppException is caught by global middleware (maps ErrorCode to HTTP status)
 from management.db.evaluation.runs import update_annotation_schema_ids

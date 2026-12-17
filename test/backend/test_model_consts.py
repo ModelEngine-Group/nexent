@@ -8,6 +8,7 @@ from contracts import knowledge as model_consts_knowledge
 from contracts import memory as model_consts_memory
 from contracts import model as model_consts_model
 from contracts import skill as model_consts_skill
+from agentos.settings import AgentToolParamsRequest, ToolParamsRequest
 from contracts import tool as model_consts_tool
 from contracts import voice as model_consts_voice
 from contracts.constants import constants as model_consts_model_constants
@@ -476,9 +477,9 @@ def test_agent_request_validation():
     # With tool_params
     req = model_consts.AgentRequest(
         query="Search",
-        tool_params=model_consts_tool.ToolParamsRequest(
+        tool_params=ToolParamsRequest(
             agents={
-                "main": model_consts_tool.AgentToolParamsRequest(
+                "main": AgentToolParamsRequest(
                     tools={"search": {"max_results": 10}}
                 )
             }

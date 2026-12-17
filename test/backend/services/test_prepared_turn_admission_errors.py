@@ -15,9 +15,14 @@ from agentos.protocol import AgentStop, ToolBinding
 from contracts.conversation import MessageSource
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
-    AppException, ForbiddenError, RunModelControlsError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
-    ValidationError, WorkbenchConfigVersionConflict, WorkbenchError,
+    AppException,
+    ForbiddenError,
+    RunModelControlsError,
+    ValidationError,
+    WorkbenchConfigVersionConflict,
+    WorkbenchError,
 )
+from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from management.services.agent.prepared import turn as prepared_turn
 from management.services.automation import confirmation
 from test.backend.services.test_prepared_public_turn import ACTOR, PAYLOAD, REFERENCE, flow

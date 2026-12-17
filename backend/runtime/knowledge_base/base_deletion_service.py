@@ -7,7 +7,7 @@ from dataclasses import replace
 from time import monotonic
 from uuid import uuid4
 
-from contracts.errors.exceptions import RuntimeServiceTimeoutError
+from agentos.errors import RuntimeServiceTimeoutError
 from agentos.knowledge_base_deletion import (
     KnowledgeBaseDelete,
     KnowledgeBaseDeleteAuthorization,

@@ -14,12 +14,8 @@ from contracts.constants.constants import (
     SUMMARY_FREQUENCY_OPTIONS_FOR_API,
     VALID_SUMMARY_FREQUENCIES,
 )
-from contracts.errors.exceptions import (
-    AppException,
-    DuplicateError,
-    RuntimeServiceTimeoutError,
-    TokenExpiredError,
-)
+from contracts.errors.exceptions import AppException, DuplicateError, TokenExpiredError
+from agentos.errors import RuntimeServiceTimeoutError
 from contracts.knowledge import (
     ChunkCreateRequest,
     ChunkUpdateRequest,

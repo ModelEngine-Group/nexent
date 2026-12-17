@@ -36,7 +36,7 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
         ObjectReference,
     )
     from contracts.constants import environment
-    from contracts.errors.exceptions import RuntimeUpstreamError
+    from agentos.errors import RuntimeUpstreamError
     from contracts.knowledge_cleanse import KnowledgeCleanseRequest
     from contracts.knowledge_deletion import KnowledgeDeletionIntent
     from coordinator_probe import check_management_coordinator

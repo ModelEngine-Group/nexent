@@ -111,10 +111,8 @@ def seed_agent(engine):
 
 
 def save_configuration(engine, cm):
-    from management.db.agent.repository import (
-        search_agent_info_by_agent_id,
-        update_agent_draft_fields,
-    )
+    from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+    from management.db.agent.repository import update_agent_draft_fields
     from management.db.models import AgentInfo
     assert update_agent_draft_fields(42, "spike-tenant", {"enable_context_manager": cm}) == 1
     assert search_agent_info_by_agent_id(42, "spike-tenant", 0)["enable_context_manager"] == cm
@@ -136,7 +134,7 @@ def message(conversation, index, role, content, files=None, status="completed"):
 
 def record_output(conversation, index, output):
     from contracts.conversation import MessageSource
-    from management.db.conversation.repository import persist_prepared_assistant_projection
+    from infrastructure.rdb.conversation_projection import persist_prepared_assistant_projection
     from infrastructure.agent_output.prepared_projection import _collect_checkpoint
     from infrastructure.agent_output.stream import serialize_stream_unit_content
 
@@ -163,8 +161,8 @@ def record_output(conversation, index, output):
 
 async def run_context_scenario(monkeypatch, engine, original="smolagents", protocol="native", cm=False,
                                fault=None, existing_checkpoint=False, turn_metrics=None):
-    from management.db.agent.repository import search_agent_info_by_agent_id
-    from management.db.agent.version import query_current_version_no
+    from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+    from infrastructure.rdb.agent_snapshot_records import query_current_version_no
     from management.db.conversation.repository import (
         create_conversation,
         get_conversation_history,
@@ -279,7 +277,7 @@ async def run_context_scenario(monkeypatch, engine, original="smolagents", proto
     manager.start()
     infos, outputs = [], []
     def info_for(query, current_mid, core):
-        from management.services.agent.preparation.compiler import build_agent_context_policy
+        from infrastructure.agent_context_policy import build_agent_context_policy
 
         version = query_current_version_no(42, "spike-tenant")
         saved = search_agent_info_by_agent_id(42, "spike-tenant", version)

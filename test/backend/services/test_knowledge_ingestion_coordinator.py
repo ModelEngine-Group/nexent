@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 import sqlalchemy as sa
 from agentos.knowledge import KNOWLEDGE_UPLOAD_DISPATCH_UNAVAILABLE, KnowledgeJobState
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from contracts.knowledge_cleanse import KnowledgeCleanseState
 from management.services.knowledge_base.ingestion.coordinator import (
     IngestionCoordinator,

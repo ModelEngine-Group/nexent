@@ -9,25 +9,26 @@ from dataclasses import dataclass
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE, LANGUAGE
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
-from contracts.errors.codes import ErrorCode, RuntimeMetadataValidationCode
+from contracts.errors.codes import ErrorCode
+from agentos.errors import RuntimeMetadataValidationCode
 from contracts.errors.exceptions import (
     AppException,
     ConversationNotFoundError,
     ForbiddenError,
-    RuntimeMetadataValidationError,
     RuntimeMetadataVersionConflict,
     ValidationError,
     WorkbenchError,
 )
+from agentos.errors import RuntimeMetadataValidationError
 from contracts.knowledge import (
     ConversationKnowledgeScopeRequest,
     ResolvedKnowledgeScope,
 )
 from agentos.runtime_metadata import validate_runtime_metadata
-from management.db.agent.repository import search_agent_info_by_agent_id
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.conversation.repository import resolve_conversation_runtime_metadata
-from management.services.agent.runtime.events import knowledge_scope_event_content
-from management.services.agent.preparation.context import prepend_current_time
+from infrastructure.agent_output.agentos_events import knowledge_scope_event_content
+from infrastructure.agent_context_inputs import prepend_current_time
 from management.services.agent.preparation.request import apply_workbench_runtime_plan
 from management.services.conversation.service import (
     create_new_conversation,
@@ -38,10 +39,8 @@ from management.services.conversation.service import (
     update_conversation_workbench_and_metadata_service,
     update_conversation_workbench_config_service,
 )
-from management.services.knowledge_base.scope import (
-    build_runtime_knowledge_resources,
-    resolve_knowledge_scope,
-)
+from infrastructure.agent_knowledge_scope import build_runtime_knowledge_resources
+from management.services.knowledge_base.scope import resolve_knowledge_scope
 from nexent.core.concurrency import run_blocking
 
 logger = logging.getLogger(__name__)

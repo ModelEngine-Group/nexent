@@ -38,12 +38,10 @@ from contracts.conversation import MessageSource
 from contracts.errors.exceptions import (
     NorthboundStopInProgressError,
     RunModelControlsError,
-    RuntimeServiceTimeoutError,
-    RuntimeServiceUnavailableError,
-    RuntimeUpstreamError,
     ValidationError,
     WorkbenchError,
 )
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.redis.workbench_debug_grant import (
@@ -52,14 +50,10 @@ from infrastructure.redis.workbench_debug_grant import (
     open_workbench_debug_grant,
 )
 from infrastructure.agentos_client import AgentOSClient
-from management.services.agent.runtime.events import (
-    active_run_error_response,
-    debug_preparation_events,
-    present_ephemeral_stream,
-    present_public_resume,
-)
+from infrastructure.agent_output.agentos_events import active_run_error_response, debug_preparation_events
+from management.services.agent.runtime.events import present_ephemeral_stream, present_public_resume
 from nexent.core.concurrency import run_blocking
-from infrastructure.agent_output.creator_stream import bind_creator_trajectory as bind_creator_trajectory
+from infrastructure.agent_output.creator_stream import bind_creator_trajectory
 
 logger = logging.getLogger(__name__)
 
@@ -76,10 +70,8 @@ async def apply_creator_prompt_in_runtime(scope, action, data, *, resume_confirm
     import json
 
     from agentos.creator_ingress import CreatorPromptAction
-    from contracts.errors.exceptions import (
-        AgentDraftEditError, RuntimeCoordinationUnavailableError,
-        RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
-    )
+    from contracts.errors.exceptions import AgentDraftEditError, RuntimeCoordinationUnavailableError
+    from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
     from infrastructure.redis.nl2agent_state import ResourceStateError
 
     payload = CreatorPromptAction(
@@ -217,7 +209,7 @@ async def forward_conversation_run(
     if payload.user_message == "saved":
         if request.is_debug or payload.resume or (request.conversation_id or 0) <= 0:
             raise HTTPException(status_code=422, detail={"code": "AGENTOS_INVALID_SAVED_USER_REQUEST"})
-        from management.services.agent.preparation.context import strip_current_time_prefix
+        from infrastructure.agent_context_inputs import strip_current_time_prefix
 
         message_index = 2 * sum(item.role == "user" for item in request.history or [])
         try:
@@ -444,7 +436,7 @@ async def forward_tracked_background(
             raise
         if agent_request.conversation_id is not None and agent_request.conversation_id > 0:
             from management.db.automation import repository as runs
-            from management.db.conversation.repository import (
+            from infrastructure.rdb.conversation_projection import (
                 get_prepared_projection_receipt,
             )
 

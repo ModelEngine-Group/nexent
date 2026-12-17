@@ -7,7 +7,8 @@ import os
 # Add the project root to the Python path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../../')))
 
-from contracts.model_names import split_repo_name, add_repo_to_name, split_display_name, sort_models_by_id
+from contracts.model_names import split_repo_name, split_display_name, sort_models_by_id
+from nexent.core.model_service.compatibility.model_names import add_repo_to_name
 
 class TestModelNameUtils:
     """Test cases for model_name_utils.py"""

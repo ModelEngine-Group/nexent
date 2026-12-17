@@ -15,7 +15,7 @@ from infrastructure.rdb.agent_monitoring import excluded_monitoring_agent_ids, m
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.mcp_execution_records import McpRecord, ToolInfo
 from infrastructure.rdb.skill_execution_records import SkillInfo
-from management.db.agent.models import AgentInfo
+from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.model_record import ModelRecord
 from management.utils.serialization import convert_string_to_list
 from ops.monitoring.agent import summarize_agent

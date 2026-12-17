@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator, model
 from enum import Enum
 
 if TYPE_CHECKING:
-    from contracts.tool import ToolParamsRequest
+    from agentos.settings import ToolParamsRequest
 
 KEY_TENANT_HARD_LIMIT_BYTES = "KB_QUOTA_TENANT_HARD_LIMIT_BYTES"
 KEY_PLATFORM_CAPACITY_BYTES = "PLATFORM_KB_STORAGE_CAPACITY_BYTES"

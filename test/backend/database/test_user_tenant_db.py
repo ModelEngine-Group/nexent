@@ -113,7 +113,6 @@ from management.db.identity.user_tenant import (
     get_all_tenant_ids,
     get_user_email_map,
     get_user_tenant_by_email,
-    get_user_tenant_by_user_id,
     get_user_tenant_in_tenant,
     get_users_by_tenant_id,
     insert_user_tenant,
@@ -121,6 +120,7 @@ from management.db.identity.user_tenant import (
     soft_delete_users_by_tenant_id,
     update_user_tenant_role,
 )
+from management.db.identity.membership import get_user_tenant_by_user_id
 
 
 class MockUserTenant:

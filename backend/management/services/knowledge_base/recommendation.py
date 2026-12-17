@@ -9,15 +9,8 @@ from nexent.core.concurrency import run_blocking
 from contracts.constants.constants import MANAGED_KNOWLEDGE_TOOL_NAMES as MANAGED_KNOWLEDGE_NAMES
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.knowledge_base.inventory import visible_knowledge_records
-from infrastructure.nl2agent_binding_facts import selection_values as selection_values
 from infrastructure.nl2agent_knowledge_ranking import (
     aidp_knowledge_metadata,
-)
-from infrastructure.nl2agent_knowledge_ranking import (
-    merge_selection as merge_selection,
-)
-from infrastructure.nl2agent_knowledge_ranking import (
-    rank_knowledge as rank_knowledge,
 )
 
 

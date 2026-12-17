@@ -1,7 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Tenant-scoped model administration. Only inference crosses the AgentOS boundary."""
 
-from contracts.errors.exceptions import ModelProviderError, RuntimeServiceUnavailableError
+from contracts.errors.exceptions import ModelProviderError
+from agentos.errors import RuntimeServiceUnavailableError
 from contracts.model_administration import (
     ModelBatchUpdate, ModelHealthcheck, ModelProbe, ModelProviderDiscovery, ModelProviderImport,
     ModelProviderList, ModelRegistration, ModelSelection, ModelUpdate,

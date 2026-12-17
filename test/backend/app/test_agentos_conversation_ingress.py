@@ -21,7 +21,8 @@ from agentos.protocol import (
     WorkbenchDebugSkillLookup,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import RunModelControlsError, RuntimeServiceUnavailableError, WorkbenchError
+from contracts.errors.exceptions import RunModelControlsError, WorkbenchError
+from agentos.errors import RuntimeServiceUnavailableError
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from management.api.agent.ingress import conversation as conversation_ingress

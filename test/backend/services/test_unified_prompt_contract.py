@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
 from contracts.agent import AgentImportRequest, AgentInfoRequest, ExportAndImportAgentInfo
 from infrastructure.rdb.orm import as_dict, filter_property
-from management.db.agent.models import AgentInfo
+from infrastructure.rdb.agent_record import AgentInfo
 from contracts.agent_prompt import normalize_imported_agent_bundle, normalize_imported_agent_prompt
 from management.services.repository.agent.listing import _extract_root_agent_from_snapshot
 from nexent.core.utils.observer import MessageObserver

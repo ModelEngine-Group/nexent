@@ -8,7 +8,7 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from contracts.errors.exceptions import (
+from agentos.errors import (
     RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,

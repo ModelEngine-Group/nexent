@@ -97,7 +97,7 @@ async def test_signed_inspect_supports_owned_terminal_message_reference(mocker):
 
     from agentos.protocol import AgentMessageRunLookup, AgentOperation
     from contracts.constants import environment
-    from contracts.errors.exceptions import RuntimeUpstreamError
+    from agentos.errors import RuntimeUpstreamError
     from infrastructure.agentos_client import AgentOSClient
     from runtime.agentos.middleware import AgentOSMiddleware
 
@@ -142,7 +142,7 @@ async def test_scheduler_reads_recovery_cutoff_through_the_signed_route(mocker):
 
     from agentos.protocol import AgentOperation
     from contracts.constants import environment
-    from contracts.errors.exceptions import RuntimeUpstreamError
+    from agentos.errors import RuntimeUpstreamError
     from infrastructure.agentos_identity import sign_call
     from infrastructure.agentos_client import AgentOSClient
     from runtime.agentos.middleware import AgentOSMiddleware

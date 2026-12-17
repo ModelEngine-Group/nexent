@@ -6,15 +6,19 @@ from agentos.protocol import AgentRunReference, TrackedBackgroundResult
 from contracts.conversation import MessageSource
 from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from contracts.errors.exceptions import (
-    AgentBackgroundError, RuntimeMetadataVersionConflict, RuntimeServiceUnavailableError, RuntimeUpstreamError,
-    WorkbenchConfigVersionConflict, WorkbenchError,
+    AgentBackgroundError,
+    RuntimeMetadataVersionConflict,
+    WorkbenchConfigVersionConflict,
+    WorkbenchError,
 )
+from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.rdb.agent_admission import (
     AdmissionRequestConflict, AdmissionScopeError, claim_conversation_run, conversation_claim_scope,
     conversation_request_fingerprint, set_conversation_admission,
 )
 from management.db.conversation import prepared_turn as store
-from management.db.conversation.repository import get_conversation, get_prepared_projection_receipt
+from management.db.conversation.repository import get_conversation
+from infrastructure.rdb.conversation_projection import get_prepared_projection_receipt
 from management.services.agent.preparation.evaluation_snapshot import prepare_conversation_snapshot, prepare_native_knowledge
 from management.services.agent.prepared.projection import acknowledge_projection, resume_assistant_projection
 from management.services.conversation.service import get_current_run_user_message_id

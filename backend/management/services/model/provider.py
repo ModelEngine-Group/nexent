@@ -9,7 +9,8 @@ from contracts.model import ModelRequest
 from contracts.constants.constants import DASHSCOPE_REALTIME_BASE_URL
 from contracts.model import ProviderEnum
 from infrastructure.rdb.model_records import get_models_by_tenant_factory_type
-from contracts.model_names import add_repo_to_name, split_repo_name
+from nexent.core.model_service.compatibility.model_names import add_repo_to_name
+from contracts.model_names import split_repo_name
 from management.services.model.probe import (
     _infer_model_factory,
     embedding_dimension_check,

@@ -24,7 +24,7 @@ from contracts.automation import AutomationProposalConfirmRequest, AutomationPro
 from management.services.automation.prompt import (
     automation_prompt_generator,
 )
-from management.services.automation.scheduler import compute_next_fire_at
+from infrastructure.automation_schedule import compute_next_fire_at
 
 logger = logging.getLogger("agent_automation.facade")
 

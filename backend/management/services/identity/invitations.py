@@ -45,7 +45,7 @@ from management.db.identity.invitation import (
     remove_invitation,
 )
 from management.db.identity.roles import lock_tenants, locked_members
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.identity.membership import get_user_tenant_by_user_id
 from management.db.models import TenantInvitationCode, TenantInvitationRecord
 from management.services.permission.asset_owner import require_asset_owner_enabled
 from management.services.identity.groups import get_tenant_default_group_id

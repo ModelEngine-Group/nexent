@@ -78,7 +78,8 @@ def test_project_imports_do_not_reference_removed_packages(source_root):
 
 def test_shared_helpers_do_not_import_database_clients():
     helpers = [BACKEND / "management/utils" / name
-               for name in ("audit_fields.py", "skill_params.py", "a2a.py")]
+               for name in ("group_tree.py", "skill_params.py", "a2a.py")]
+    helpers.append(ROOT / "infrastructure/rdb/audit_fields.py")
     for path in [ROOT / "infrastructure/rdb/orm.py", BACKEND / "management/api/file/http.py", *helpers]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
@@ -97,7 +98,7 @@ def test_model_registry_retains_shared_metadata_without_opening_clients():
 import json
 import sys
 from management.db import models
-from management.db.schema.base import SimpleTableBase, TableBase
+from infrastructure.rdb.base import SimpleTableBase, TableBase
 classes = {value for value in vars(models).values()
            if isinstance(value, type) and hasattr(value, '__tablename__')}
 assert len(classes) == 77
@@ -130,3 +131,21 @@ print(json.dumps({'tables': len(classes), 'client_loaded': False}))
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert json.loads(result.stdout) == {"tables": 77, "client_loaded": False}
+
+
+@pytest.mark.parametrize(("directory", "forbidden"), [
+    (ROOT / "infrastructure", "management"),
+    (BACKEND / "management/db", "management.services"),
+])
+def test_persistence_does_not_import_business_services(directory, forbidden):
+    for path in directory.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_bytes())):
+            if isinstance(node, ast.ImportFrom):
+                names = [f"{node.module}.{alias.name}" for alias in node.names]
+            elif isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            else:
+                continue
+            for name in names:
+                module = name.removeprefix("backend.")
+                assert module != forbidden and not module.startswith(forbidden + "."), (path, node.lineno, module)

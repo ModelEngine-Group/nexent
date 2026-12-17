@@ -24,7 +24,7 @@ from nexent.core.agents.contracts.config import ModelConfig as RuntimeModelConfi
 import agentos.protocol
 from contracts.errors.exceptions import ValidationError as SkillValidationError
 from infrastructure.workspace_paths import create_run_workspace
-from management.services.agent.preparation import evaluation_snapshot
+from infrastructure import agent_snapshot
 from test.backend.configuration.helpers import system_config_snapshot
 
 from test.common.test_mocks import bootstrap_test_env
@@ -624,7 +624,7 @@ import management.services.agent.preparation.resources as resource_preparation
 import management.services.agent.preparation.run as run_preparation
 import management.services.agent.preparation.tools as tool_preparation
 from infrastructure import agent_run_budget as model_budget
-import management.services.model.run.bindings as model_bindings
+import infrastructure.agent_model_config as model_bindings
 from infrastructure import agent_model_catalog, model_capacity_catalog
 
 preparation_compiler.get_agent_prompt_template = MagicMock()
@@ -634,7 +634,7 @@ run_preparation.urljoin = MagicMock()
 from management.services.agent.preparation.tools import discover_langchain_tools
 from management.services.agent.preparation.tools import create_tool_config_list
 from management.services.agent.preparation.compiler import create_agent_config
-from management.services.model.run.bindings import create_model_config_list
+from infrastructure.agent_model_catalog import load_agent_model_catalog
 from management.services.agent.preparation.tools import filter_mcp_servers_and_tools
 from management.services.agent.preparation.inputs import join_minio_file_description_to_query
 from management.services.agent.preparation.inputs import prepare_prompt_templates
@@ -642,17 +642,17 @@ from management.services.agent.preparation.resource_resolver import _get_skills_
 from management.services.agent.preparation.tools import _get_skill_script_tools
 from management.services.agent.preparation.resources import _extract_url_from_card
 from management.services.agent.preparation.resources import _build_external_agent_config
-from management.services.agent.preparation.resources import _build_security_headers
-from management.services.agent.preparation.resources import _resolve_scheme_field
-from management.services.agent.preparation.resources import _build_auth_header_for_scheme
+from infrastructure.a2a_execution import _build_security_headers
+from infrastructure.a2a_execution import _resolve_scheme_field
+from infrastructure.a2a_execution import _build_auth_header_for_scheme
 from management.services.agent.preparation.resources import _get_external_a2a_agents
 from management.services.agent.preparation.inputs import _build_internal_s3_url
-from management.services.agent.preparation.inputs import _format_minio_files_for_content
+from infrastructure.agent_attachments import _format_minio_files_for_content
 
-from management.services.agent.preparation.inputs import _convert_history_with_minio_files
-from management.services.agent.preparation.tools import _normalize_tool_params_request
-from management.services.agent.preparation.tools import _get_agent_tool_overrides
-from management.services.agent.preparation.tools import _merge_tool_params
+from infrastructure.agent_attachments import _convert_history_with_minio_files
+from infrastructure.agent_portable_tools import _normalize_tool_params_request
+from infrastructure.agent_portable_tools import _get_agent_tool_overrides
+from infrastructure.agent_portable_tools import _merge_tool_params
 from management.services.agent.preparation.resource_resolver import _resolve_runtime_tool_records
 from infrastructure.agent_run_budget import _resolve_input_budget
 from infrastructure.agent_run_budget import _resolve_context_budget
@@ -717,7 +717,7 @@ HistoryItem = sys.modules["contracts.conversation"].HistoryItem
 ValidationError = sys.modules["contracts.errors.exceptions"].ValidationError
 
 # Import ToolParamsRequest for testing
-ToolParamsRequest = sys.modules["contracts.tool"].ToolParamsRequest
+from agentos.settings import AgentToolParamsRequest, ToolParamsRequest
 
 # Import constants for testing
 
@@ -4107,7 +4107,7 @@ class TestCreateAgentConfig:
                 assert last_tool.source == "local"
 
 class TestCreateModelConfigList:
-    """Tests for the create_model_config_list function"""
+    """Tests for the load_agent_model_catalog function"""
 
     def test_reasoning_helpers_filter_model_fields_and_resolve_effort(self):
         from nexent.core.model_service.compatibility import legacy_config as module
@@ -4190,7 +4190,7 @@ class TestCreateModelConfigList:
         )
 
     @pytest.mark.asyncio
-    async def test_create_model_config_list(self, monkeypatch):
+    async def test_load_agent_model_catalog(self, monkeypatch):
         """Test case for model configuration list creation"""
         # Reset mock call count before test
         mock_model_config.reset_mock()
@@ -4230,7 +4230,7 @@ class TestCreateModelConfigList:
             mock_add_repo.side_effect = ["openai/gpt-4", "anthropic/claude-3"]
             mock_get_model_name.return_value = "main_model_name"
 
-            result = await create_model_config_list("tenant_1")
+            result = load_agent_model_catalog("tenant_1")
 
             # Should have 4 models: 2 from database + 2 default (main_model, sub_model)
             assert len(result) == 4
@@ -4273,7 +4273,7 @@ class TestCreateModelConfigList:
             assert calls[3][1]['url'] == "http://main.url"
 
     @pytest.mark.asyncio
-    async def test_create_model_config_list_includes_reasoning_metadata(self, monkeypatch):
+    async def test_load_agent_model_catalog_includes_reasoning_metadata(self, monkeypatch):
         mock_model_config.reset_mock()
         monkeypatch.setattr("infrastructure.agent_model_config.ModelConfig", mock_model_config)
         capability = {"status": "supported", "levels": ["low", "high"], "default": "high"}
@@ -4297,7 +4297,7 @@ class TestCreateModelConfigList:
                 "base_url": "https://api.openai.com/v1",
             }
 
-            await create_model_config_list("tenant-1")
+            load_agent_model_catalog("tenant-1")
 
         first_call = mock_model_config.call_args_list[0].kwargs
         assert first_call["enable_thinking"] is True
@@ -4305,7 +4305,7 @@ class TestCreateModelConfigList:
         assert first_call["reasoning_capability"] == capability
 
     @pytest.mark.asyncio
-    async def test_create_model_config_list_empty_database(self):
+    async def test_load_agent_model_catalog_empty_database(self):
         """Test case when database returns no records"""
         # Reset mock call count before test
         mock_model_config.reset_mock()
@@ -4326,7 +4326,7 @@ class TestCreateModelConfigList:
 
             mock_get_model_name.return_value = "main_model_name"
 
-            result = await create_model_config_list("tenant_1")
+            result = load_agent_model_catalog("tenant_1")
 
             # Should have 2 models: only default models (main_model, sub_model)
             assert len(result) == 2
@@ -4340,7 +4340,7 @@ class TestCreateModelConfigList:
             assert calls[1][1]['cite_name'] == "sub_model"
 
     @pytest.mark.asyncio
-    async def test_create_model_config_list_no_model_name_in_config(self):
+    async def test_load_agent_model_catalog_no_model_name_in_config(self):
         """Test case when tenant config has no model_name"""
         # Reset mock call count before test
         mock_model_config.reset_mock()
@@ -4359,7 +4359,7 @@ class TestCreateModelConfigList:
                 # No model_name field
             }
 
-            result = await create_model_config_list("tenant_1")
+            result = load_agent_model_catalog("tenant_1")
 
             # Should have 2 models: only default models (main_model, sub_model)
             assert len(result) == 2
@@ -4476,19 +4476,19 @@ class TestFilterMcpServersAndTools:
 class TestCreateAgentRunInfo:
     @pytest.fixture
     def compiler(self, monkeypatch):
-        from management.services.agent.preparation import evaluation_snapshot
+        from infrastructure import agent_snapshot
 
         config = types.SimpleNamespace(model_name="llm", agent_core="smolagents", worker_agents=[])
         compile_agent = AsyncMock(return_value=config)
-        catalog = AsyncMock(return_value=[])
+        catalog = Mock(return_value=[])
         read_version = Mock(return_value=3)
         export = Mock()
         monkeypatch.setattr(run_preparation, "create_agent_config", compile_agent)
-        monkeypatch.setattr(run_preparation, "create_model_config_list", catalog)
+        monkeypatch.setattr(run_preparation, "load_agent_model_catalog", catalog)
         monkeypatch.setattr(run_preparation, "_ensure_agent_reasoning_snapshot", Mock())
         monkeypatch.setattr(run_preparation, "query_current_version_no", read_version)
         monkeypatch.setattr(run_preparation, "search_agent_info_by_agent_id", Mock(return_value={}))
-        monkeypatch.setattr(evaluation_snapshot, "compile_snapshot", export)
+        monkeypatch.setattr(agent_snapshot, "compile_snapshot", export)
         return types.SimpleNamespace(config=config, compile_agent=compile_agent, catalog=catalog,
                                      read_version=read_version, export=export)
 
@@ -6336,7 +6336,7 @@ class TestNormalizeToolParamsRequest:
 
     def test_normalize_with_tool_params_request(self):
         """Test that ToolParamsRequest is returned as-is."""
-        req = ToolParamsRequest(agents={"agent1": MockAgentToolParamsRequest(tools={"tool1": {"param1": "value1"}})})
+        req = ToolParamsRequest(agents={"agent1": AgentToolParamsRequest(tools={"tool1": {"param1": "value1"}})})
         result = _normalize_tool_params_request(req)
         assert result is req
 
@@ -6369,25 +6369,25 @@ class TestGetAgentToolOverrides:
 
     def test_get_overrides_with_none_agent_name(self):
         """Test that None agent_name returns empty dict."""
-        tool_params = ToolParamsRequest(agents={"agent1": MockAgentToolParamsRequest(tools={"tool1": {"param1": "value1"}})})
+        tool_params = ToolParamsRequest(agents={"agent1": AgentToolParamsRequest(tools={"tool1": {"param1": "value1"}})})
         result = _get_agent_tool_overrides(tool_params, None)
         assert result == {}
 
     def test_get_overrides_with_empty_agent_name(self):
         """Test that empty agent_name returns empty dict."""
-        tool_params = ToolParamsRequest(agents={"agent1": MockAgentToolParamsRequest(tools={"tool1": {"param1": "value1"}})})
+        tool_params = ToolParamsRequest(agents={"agent1": AgentToolParamsRequest(tools={"tool1": {"param1": "value1"}})})
         result = _get_agent_tool_overrides(tool_params, "")
         assert result == {}
 
     def test_get_overrides_with_unknown_agent(self):
         """Test that unknown agent returns empty dict."""
-        tool_params = ToolParamsRequest(agents={"agent1": MockAgentToolParamsRequest(tools={"tool1": {"param1": "value1"}})})
+        tool_params = ToolParamsRequest(agents={"agent1": AgentToolParamsRequest(tools={"tool1": {"param1": "value1"}})})
         result = _get_agent_tool_overrides(tool_params, "unknown_agent")
         assert result == {}
 
     def test_get_overrides_with_existing_agent(self):
         """Test that existing agent returns its tool overrides."""
-        tool_params = ToolParamsRequest(agents={"agent1": MockAgentToolParamsRequest(tools={"tool1": {"param1": "value1"}, "tool2": {"param2": "value2"}})})
+        tool_params = ToolParamsRequest(agents={"agent1": AgentToolParamsRequest(tools={"tool1": {"param1": "value1"}, "tool2": {"param2": "value2"}})})
         result = _get_agent_tool_overrides(tool_params, "agent1")
         assert result == {"tool1": {"param1": "value1"}, "tool2": {"param2": "value2"}}
 
@@ -7457,19 +7457,19 @@ class TestBuildSecurityHeaders:
 
     def test_resolve_scheme_field_empty_scheme_string(self):
         """scheme['scheme'] is empty string -> None."""
-        from management.services.agent.preparation.resources import _resolve_scheme_field
+        from infrastructure.a2a_execution import _resolve_scheme_field
         scheme = {"scheme": ""}
         assert _resolve_scheme_field(scheme, "httpAuthSecurityScheme") is None
 
     def test_build_auth_header_empty_auth_scheme(self):
         """httpAuth with empty scheme -> None."""
-        from management.services.agent.preparation.resources import _build_auth_header_for_scheme
+        from infrastructure.a2a_execution import _build_auth_header_for_scheme
         scheme = {"httpAuthSecurityScheme": {"scheme": ""}}
         assert _build_auth_header_for_scheme(scheme, "cred") is None
 
     def test_collect_auth_headers_non_dict_req(self):
         """Requirement is not a dict -> skipped."""
-        from management.services.agent.preparation.resources import _build_security_headers
+        from infrastructure.a2a_execution import _build_security_headers
         agent = {
             "security_schemes": {"k": {"apiKeySecurityScheme": {"name": "X", "location": "header"}}},
             "security_requirements": ["not_a_dict"],
@@ -7479,7 +7479,7 @@ class TestBuildSecurityHeaders:
 
     def test_build_security_headers_missing_credential(self):
         """scheme_id in requirements but not in credentials -> skipped."""
-        from management.services.agent.preparation.resources import _build_security_headers
+        from infrastructure.a2a_execution import _build_security_headers
         agent = {
             "security_schemes": {"k": {"apiKeySecurityScheme": {"name": "X", "location": "header"}}},
             "security_requirements": [{"schemes": {"k": {}, "missing": {}}}],
@@ -7490,7 +7490,7 @@ class TestBuildSecurityHeaders:
 
     def test_build_security_headers_scheme_builds_none(self):
         """Credential present but header build returns None (e.g. query location) -> skipped."""
-        from management.services.agent.preparation.resources import _build_security_headers
+        from infrastructure.a2a_execution import _build_security_headers
         agent = {
             "security_schemes": {"k": {"apiKeySecurityScheme": {"name": "key", "location": "query"}}},
             "security_requirements": [{"schemes": {"k": {}}}],

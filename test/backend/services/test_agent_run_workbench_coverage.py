@@ -17,7 +17,7 @@ from agentos.protocol import CompatibilityConversationRun
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.knowledge import ResolvedKnowledgeScope
-from contracts.tool import ToolParamsRequest
+from agentos.settings import ToolParamsRequest
 from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
 from management.api.agent import conversation_run
 from management.services.agent.conversation import submission as conversation_submission

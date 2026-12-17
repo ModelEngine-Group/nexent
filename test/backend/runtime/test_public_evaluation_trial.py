@@ -19,11 +19,11 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AgentNotFoundError,
     AppException,
-    RuntimeServiceUnavailableError,
     SnapshotCompilationError,
     ValidationError,
     WorkbenchError,
 )
+from agentos.errors import RuntimeServiceUnavailableError
 from contracts.evaluation import AgentEvaluationTrialRunRequest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient

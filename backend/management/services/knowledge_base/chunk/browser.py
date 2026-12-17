@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from agentos.knowledge import KnowledgeChunks, KnowledgeChunksResult, KnowledgeLegacyImageLocator
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError
+from agentos.errors import RuntimeServiceTimeoutError
 from agentos.knowledge_chunk_projection import (
     PUBLIC_CHUNK_FIELDS,
     PUBLIC_CHUNK_SOURCE_KEY,

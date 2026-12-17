@@ -65,7 +65,7 @@ from management.services.identity.signatures import (
 from management.db.identity.cas_session import is_cas_session_active
 from management.db.identity.local_session import is_local_session_active
 from permission.identity.token_codec import is_local_session_id
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.identity.membership import get_user_tenant_by_user_id
 from management.utils.request_context import get_user_language
 from permission.models import CurrentUser
 

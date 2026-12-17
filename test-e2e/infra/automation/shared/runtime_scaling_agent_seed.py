@@ -9,7 +9,7 @@ from uuid import UUID, uuid5
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from contracts.constants.environment import POSTGRES_HOST
 from infrastructure.rdb.client import get_db_session
-from management.db.agent.models import AgentInfo
+from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.tenant_config_record import TenantConfig
 from infrastructure.rdb.model_record import ModelRecord
 from management.services.model.outlet.migration import build_legacy_outlet_snapshot

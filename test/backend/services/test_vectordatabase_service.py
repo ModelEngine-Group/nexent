@@ -374,13 +374,13 @@ sys.modules['management.services.permission.asset_owner'] = asset_owner_visibili
 setattr(sys.modules['services'], 'asset_owner_visibility', asset_owner_visibility_mock)
 
 
-# Mock management.services.model.adapter so vectordatabase_service can import
+# Mock infrastructure.model_adapter so vectordatabase_service can import
 # ``build_adapter_fresh`` (the gateway bridge). Tests that exercise the
 # embedding/rerank paths patch the bound name on vectordatabase_service
 # directly, so this mock only needs to satisfy the import.
-model_gateway_service_mock = types.ModuleType('management.services.model.adapter')
+model_gateway_service_mock = types.ModuleType('infrastructure.model_adapter')
 model_gateway_service_mock.build_adapter_fresh = MagicMock()
-sys.modules['management.services.model.adapter'] = model_gateway_service_mock
+sys.modules['infrastructure.model_adapter'] = model_gateway_service_mock
 setattr(
     sys.modules['services'],
     'model_gateway_service',
@@ -2582,7 +2582,7 @@ def test_resolve_knowledge_base_permission_missing_membership_is_denied(
         speed_mode=True,
     )
     monkeypatch.setattr(
-        "management.services.knowledge_base.permission.ResourceAccessControl.check",
+        "permission.dac.ResourceAccessControl.check",
         lambda resource, **kwargs: SimpleNamespace(permission_label="EDIT"),
     )
 

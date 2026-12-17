@@ -20,11 +20,8 @@ from management.db.identity.oauth_account import (
     soft_delete_all_oauth_accounts_by_user_id,
 )
 from management.db.identity.token import soft_delete_tokens_by_user
-from management.db.identity.user_tenant import (
-    get_user_tenant_by_user_id,
-    get_users_by_tenant_id,
-    soft_delete_user_tenant_by_user_id,
-)
+from management.db.identity.membership import get_user_tenant_by_user_id
+from management.db.identity.user_tenant import get_users_by_tenant_id, soft_delete_user_tenant_by_user_id
 from management.db.memory.config import soft_delete_all_configs_by_user_id
 from management.services.knowledge_base.deprovision import (
     KnowledgeCleanupPlan,

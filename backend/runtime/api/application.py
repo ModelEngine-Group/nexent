@@ -26,7 +26,6 @@ from runtime.agentos.first_conversation import recover_first_turns
 from runtime.agentos.memory_completion import recover_memory_jobs
 from runtime.recovery import recover_streaming_runs, watch_executions
 from infrastructure.model_adapter import get_adapter_from_config
-from runtime.agentos.debug import stop_agentos_debug as stop_agentos_debug
 from runtime.agentos.ephemeral import create_ephemeral_run_router
 from runtime.agentos.evaluation import create_evaluation_router
 from runtime.api.voice.streaming import voice_runtime_router as voice_router

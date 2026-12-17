@@ -22,7 +22,7 @@ from infrastructure.agent_prompt_catalog import (
 from management.services.agent.preparation.context import (
     build_authorized_context_input,
 )
-from management.services.agent.preparation.context import (
+from infrastructure.agent_context_inputs import (
     build_context_inputs as _runtime_build_context_inputs,
 )
 

@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 import sqlalchemy as sa
 from agentos.knowledge import KnowledgeJobState
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from management.services.knowledge_base.deletion.coordinator import DeletionCoordinator, DeletionReconciliationRequired
 from nexent.core.concurrency import (
     LanePolicy,

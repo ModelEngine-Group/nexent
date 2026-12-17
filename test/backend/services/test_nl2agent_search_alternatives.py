@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from contracts.nl2agent_resources import RequirementDiscoveryInput, RequirementEdit, ResourceCardAction, VerificationCheck
 from infrastructure import nl2agent_resource_flow as shared_flow
+from infrastructure.nl2agent_resource_recommendation import _recommended_resource
 from management.services.agent.nl2agent import resource_flow as flow
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
@@ -112,7 +113,7 @@ def test_legacy_inflight_batches_remain_compatible():
 
 
 def test_coverage_and_binding_defaults_preserve_all_positive_candidates():
-    from management.services.agent.nl2agent.tools import ResourceCandidate
+    from contracts.nl2agent_resource_tools import ResourceCandidate
 
     catalog = [{**resource(index, name, "Search public web information"), "config": []}
                for index, name in enumerate(["exa_search", "linkup_search", "tavily_search", "deepseek_search"])]
@@ -124,7 +125,7 @@ def test_coverage_and_binding_defaults_preserve_all_positive_candidates():
     assert coverage["coverage_status"] == "covered"
     assert [item["candidate_ref"] for item in coverage["covered_resources"]] == accepted
     # Use the real card-resource projection; recommendation flags do not filter candidates.
-    output = [flow.legacy._recommended_resource(
+    output = [_recommended_resource(
         actual=actual, supplied=ResourceCandidate(
             candidate_ref=item["candidate_ref"], resource_type="tool", source="LOCAL_TOOL",
             name=item["name"], description=item["description"], requirement_ids=["r"], score=0.8),

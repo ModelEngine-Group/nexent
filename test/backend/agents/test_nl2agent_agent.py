@@ -13,8 +13,8 @@ from smolagents import CodeAgent
 from smolagents.memory import TaskStep
 
 from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.nl2agent_draft_fields import AgentDraftFields
 from management.services.agent.nl2agent.tools import (
-    AgentDraftFields,
     DISCOVER_REQUIREMENTS_NAME,
     VERIFY_REQUIREMENTS_NAME,
     SHOW_RESOURCE_CARD_NAME,
@@ -23,14 +23,16 @@ from management.services.agent.nl2agent.tools import (
     READ_GENERATION_CONTEXT_NAME,
     NL2A_WRAPPER_NAME,
     RECOMMEND_RESOURCES_NAME,
-    RecommendResourcesInput,
-    RequirementClarificationPayload,
-    ResourceCandidate,
-    ResourceRequirement,
     SAVE_AGENT_DRAFT_FIELDS_NAME,
     VALIDATE_AGENT_GENERATION_COMPLETE_NAME,
     SEARCH_INSTALLED_RESOURCES_NAME,
     SEARCH_UNINSTALLED_RESOURCES_NAME,
+)
+from contracts.nl2agent_resource_tools import (
+    RecommendResourcesInput,
+    RequirementClarificationPayload,
+    ResourceCandidate,
+    ResourceRequirement,
     SearchInstalledResourcesInput,
     build_nl2a_wrapper,
 )

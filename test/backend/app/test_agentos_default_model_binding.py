@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from agentos.protocol import RunModelBinding, TurnModelGeneration
-from contracts.model import WorkbenchGenerationConfig
+from agentos.settings import WorkbenchGenerationConfig
 from infrastructure import agent_snapshot_models
 from infrastructure.agent_model_config import create_model_config_from_record, create_tenant_default_model_config
 from infrastructure.agent_model_overrides import apply_turn_model_generation

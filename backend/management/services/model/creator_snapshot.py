@@ -8,7 +8,8 @@ from infrastructure.agent_model_config import model_record_revision
 from infrastructure.rdb.model_records import get_model_by_model_id, get_model_records
 from management.services.configuration.tenant.settings import tenant_config_manager
 from infrastructure.agent_run_budget import _resolve_context_budget, _resolve_input_budget
-from management.services.model.run.controls import preflight_turn_controls, validate_selected_record
+from management.services.model.run.controls import preflight_turn_controls
+from infrastructure.agent_model_config import validate_selected_record
 
 
 def prepare_creator_model(request: NL2ModelControlsRequest, tenant_id: str) -> dict:

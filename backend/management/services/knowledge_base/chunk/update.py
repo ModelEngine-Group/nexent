@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from agentos.knowledge import KnowledgeFileReference
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError
+from agentos.errors import RuntimeServiceTimeoutError
 from agentos.knowledge_chunk_mutation import (
     ChunkMutationIntent,
     ChunkMutationLookup,

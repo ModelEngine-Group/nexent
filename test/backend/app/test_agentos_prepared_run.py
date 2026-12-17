@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, AgentRunReference, PreparedAgentRun
 from contracts.errors.exceptions import AgentRunConcurrencyExceededError
-from contracts.constants.constants import MAX_RUNTIME_METADATA_BYTES
+from agentos.runtime_metadata import MAX_RUNTIME_METADATA_BYTES
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import ActiveExecutionError
 from nexent.core.concurrency import LanePolicy, ThreadCapacityExceeded, ThreadManager, ThreadQueueTimedOut

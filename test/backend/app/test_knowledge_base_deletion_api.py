@@ -10,7 +10,7 @@ import pytest
 from agentos.protocol import ManagementOperation
 from agentos.knowledge import KnowledgeOperation
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError
+from agentos.errors import RuntimeServiceTimeoutError
 from agentos.knowledge_base_deletion import (
     KnowledgeBaseDelete,
     KnowledgeBaseDeleteAuthorization,

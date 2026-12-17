@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
 from agentos.protocol import AgentRunLookup, AgentRunReference, AgentStop
-from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.agent_output.prepared_projection import read_assistant_projection
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb import conversation_admission_state as store

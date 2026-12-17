@@ -44,7 +44,7 @@ from ext_components.aidp.services.aidp_permission_service import (
 )
 from ext_components.aidp.services.aidp_service import list_aidp_docs_impl
 from management.db.agent.catalog import get_agent_repository_by_id
-from management.db.agent.repository import search_agent_info_by_agent_id
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.knowledge_base.repository import get_knowledge_record
 from management.db.mcp.market import get_mcp_market_record_by_id
 from management.db.mcp.remote import get_mcp_record_by_id_and_tenant
@@ -54,7 +54,7 @@ from management.services.knowledge_base.service import (
     ElasticSearchService as service,
 )
 from management.services.mcp.service import get_remote_mcp_server_list
-from management.services.permission.asset_owner import resolve_agent_list_permission
+from infrastructure.agent_debug_access import resolve_agent_list_permission
 from management.services.tag.identity import (
     KNOWLEDGE_CONTENT_LIBRARY_CODE,
     LOCAL_DOCUMENT_PROVIDER,

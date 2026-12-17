@@ -4,14 +4,8 @@ from sqlalchemy import BigInteger, CheckConstraint, Column, Index, Integer, Stri
 
 from sqlalchemy.dialects.postgresql import JSONB
 
-from infrastructure.rdb.tag_records import (
-    ResourceTagAssignment as ResourceTagAssignment,
-    TagBucket as TagBucket,
-    TagBucketResourceType as TagBucketResourceType,
-    TagDefinition as TagDefinition,
-    TagValue as TagValue,
-)
-from management.db.schema.base import SCHEMA, TableBase, _TENANT_ID_DOC
+from infrastructure.rdb.base import SCHEMA, TableBase
+from management.db.schema.base import _TENANT_ID_DOC
 
 
 class DocumentTagProjection(TableBase):

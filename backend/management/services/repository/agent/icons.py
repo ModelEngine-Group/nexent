@@ -4,7 +4,7 @@ import uuid
 from typing import Dict
 
 from management.db.agent.catalog import get_agent_repository_by_agent_id
-from management.db.agent.repository import search_agent_info_by_agent_id
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.services.agent.icon import read_icon_image, upload_icon_image
 from nexent.core.concurrency import run_blocking
 

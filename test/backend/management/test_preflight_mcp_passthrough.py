@@ -12,7 +12,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.mcp_execution import build_mcp_tool
-from management.db.agent import repository
+from infrastructure.rdb import agent_snapshot_records as repository
 from infrastructure import mcp_snapshot_headers
 from management.services.agent.preparation import evaluation_snapshot, run
 from management.services.model.run import controls as run_controls
@@ -53,7 +53,7 @@ def preparation(mocker):
     agent_policy = mocker.patch.object(mcp_snapshot_headers, "search_agent_info_by_agent_id", return_value=policy)
     mocker.patch.object(run, "_ensure_agent_reasoning_snapshot")
     mocker.patch.object(run, "search_agent_info_by_agent_id", return_value={})
-    mocker.patch.object(run, "create_model_config_list", return_value=[model])
+    mocker.patch.object(run, "load_agent_model_catalog", return_value=[model])
     mocker.patch.object(run, "create_agent_config", side_effect=lambda **kw: agent.model_copy(deep=True))
     mocker.patch("infrastructure.agent_snapshot.read_bound_mcp_tools", return_value=[row])
     mocker.patch("infrastructure.agent_snapshot.read_mcp_execution_servers", return_value=[server, unbound])

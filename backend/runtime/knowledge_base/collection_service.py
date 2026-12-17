@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from agentos.protocol import ModelMetadata
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.errors.exceptions import RuntimeServiceTimeoutError
+from agentos.errors import RuntimeServiceTimeoutError
 from agentos.knowledge_collections import (
     CollectionSetup,
     KnowledgeCollectionAuthorization,

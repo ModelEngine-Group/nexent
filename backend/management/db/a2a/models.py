@@ -14,11 +14,8 @@ from sqlalchemy import (
 from sqlalchemy.sql import func
 
 
-from infrastructure.rdb.a2a_execution_records import A2AExternalAgent as A2AExternalAgent
-from infrastructure.rdb.a2a_execution_records import A2AExternalAgentRelation as A2AExternalAgentRelation
-from infrastructure.rdb.a2a_execution_records import A2AServerAgent as A2AServerAgent
-from infrastructure.rdb.a2a_task_records import A2AMessage as A2AMessage, A2ATask as A2ATask
-from management.db.schema.base import SCHEMA, SimpleTableBase, TableBase, _PRIMARY_KEY_DOC
+from infrastructure.rdb.base import SCHEMA, SimpleTableBase, TableBase
+from management.db.schema.base import _PRIMARY_KEY_DOC
 
 
 class A2ANacosConfig(TableBase):

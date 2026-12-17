@@ -45,7 +45,7 @@ def _conversation_agent_entry(conversation_id, outlet_id, user_id, tenant_id):
             or conversation.get("target") is not None or not conversation.get("agent_id")):
         return {}
     from types import SimpleNamespace
-    from management.db.agent.repository import search_agent_info_by_agent_id
+    from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
     from management.services.model.run.controls import _agent_record_for_run
 
     request = SimpleNamespace(agent_id=conversation["agent_id"], version_no=None, is_debug=False)
@@ -164,7 +164,7 @@ def patch_model_selection(conversation_id, request, user_id, tenant_id):
     """Both Agent chat modes save selection through the same ownership and row-lock path."""
     from types import SimpleNamespace
     from contracts.errors.exceptions import ConversationNotFoundError
-    from management.db.agent.repository import search_agent_info_by_agent_id
+    from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
     from management.db.conversation.model_preferences import model_preferences
     from management.services.conversation.service import get_conversation_service
     from management.services.model.run.controls import validate_agent_model_selection

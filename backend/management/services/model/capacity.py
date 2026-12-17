@@ -12,7 +12,7 @@ from contracts.model import CapabilityProfileLike, CapacitySuggestionConfidence,
 from infrastructure.model_provider import pick_provider_from_base_url
 from infrastructure.rdb.model_records import get_model_records
 from infrastructure.rdb.model_records import get_capacity_model_records
-from contracts.model_names import add_repo_to_name
+from nexent.core.model_service.compatibility.model_names import add_repo_to_name
 
 logger = logging.getLogger(__name__)
 

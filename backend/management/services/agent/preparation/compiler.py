@@ -13,21 +13,18 @@ from contracts.constants.environment import (
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.errors.exceptions import RunModelControlsError, WorkbenchError
-from contracts.tool import ToolParamsRequest
+from agentos.settings import ToolParamsRequest
 from infrastructure.agent_tool_config import (
     build_automation_proposal_tool, build_parallel_executor_tool_config, build_store_memory_tool,
 )
-from management.db.agent.repository import (
-    query_sub_agent_relations,
-    resolve_sub_agent_version_no,
-    search_agent_info_by_agent_id,
-)
+from management.db.agent.repository import query_sub_agent_relations, resolve_sub_agent_version_no
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from infrastructure.rdb.model_records import get_model_by_model_id
 from management.services.knowledge_base.summary.metadata import run_summary_metadata
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.agent_context_inputs import build_context_inputs
 from infrastructure.agent_context_policy import (
-    build_agent_context_policy as build_agent_context_policy,
+    build_agent_context_policy,
     read_tenant_context_policy,
 )
 from management.services.agent.preparation.core_policy import apply_agent_core_policy
@@ -38,9 +35,9 @@ from management.services.agent.preparation.resources import (
 from management.services.agent.preparation.tools import (
     _get_skill_script_tools,
     _inject_plan_tools,
-    _normalize_tool_params_request,
     create_tool_config_list,
 )
+from infrastructure.agent_portable_tools import _normalize_tool_params_request
 from infrastructure.agent_prompt_catalog import (
     filter_agent_prompt_tools,
     load_agent_prompt_bundle,
@@ -131,7 +128,7 @@ async def create_agent_config(
         child_tool_params = normalized_tool_params.model_copy(deep=True)
         root_override = child_tool_params.agents.get(agent_info.get("name"))
         if root_override is not None:
-            from management.services.knowledge_base.mount import MANAGED_CLASSES
+            from infrastructure.agent_knowledge_scope import MANAGED_CLASSES
 
             managed_names = MANAGED_CLASSES | {
                 tool.get("name")
@@ -315,7 +312,7 @@ async def create_agent_config(
     # Build the system prompt from the single stored Agent instruction field
     prompt = agent_info.get("prompt", "")
     if agent_info.get("agent_origin") == "SYSTEM":
-        from management.services.agent.system.provider import localized_system_prompt
+        from infrastructure.agent_prompt_catalog import localized_system_prompt
 
         prompt = localized_system_prompt(agent_info, language)
 

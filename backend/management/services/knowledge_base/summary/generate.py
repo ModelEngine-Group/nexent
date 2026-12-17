@@ -7,7 +7,7 @@ from typing import Dict, List, Optional
 
 from agentos.knowledge import KnowledgeSampleResult
 from contracts.constants.constants import LANGUAGE
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from management.services.model.runtime_api import invoke_chat_prompt_in_worker
 from management.services.knowledge_base.clustering import (
     analyze_cluster_coherence,

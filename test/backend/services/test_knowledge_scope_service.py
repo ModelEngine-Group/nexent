@@ -6,22 +6,24 @@ from types import SimpleNamespace
 import pytest
 
 from contracts.knowledge import ConversationKnowledgeScopeRequest
-from contracts.tool import ToolParamsRequest
+from agentos.settings import ToolParamsRequest
 from contracts.errors.exceptions import ValidationError
 from management.services.knowledge_base.scope import (
     ResolvedKnowledgeScope,
-    STATIC_SCOPE_PATTERN,
-    _merge_tool_params,
-    _parse_list,
-    _resolve_aidp_override,
     _resolve_local_override,
-    _tool_default,
     _walk_agent_tree,
-    build_runtime_knowledge_resources,
     get_agent_knowledge_capabilities,
     resolve_root_version,
     resolve_knowledge_scope,
     resolve_executable_knowledge_scope,
+)
+from infrastructure.agent_knowledge_scope import (
+    STATIC_SCOPE_PATTERN,
+    _merge_tool_params,
+    _parse_list,
+    _resolve_aidp_override,
+    _tool_default,
+    build_runtime_knowledge_resources,
 )
 
 

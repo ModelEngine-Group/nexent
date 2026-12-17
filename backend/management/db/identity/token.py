@@ -15,7 +15,9 @@ from infrastructure.rdb.client import get_db_session
 # here) because northbound accounting is performed by every /nb-exposing
 # service, not only management.
 from infrastructure.rdb.token_usage import log_token_usage as log_token_usage
-from management.db.identity.models import UserTenant, UserTokenInfo, UserTokenUsageLog
+from infrastructure.rdb.account_record import UserTenant
+from management.db.identity.models import UserTokenInfo
+from infrastructure.rdb.token_usage import UserTokenUsageLog
 
 
 def generate_access_key() -> str:

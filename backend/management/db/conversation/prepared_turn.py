@@ -21,19 +21,19 @@ from infrastructure.rdb.conversation_admission_state import (
     NO_ASSISTANT_MESSAGE as NO_ASSISTANT_MESSAGE,
 )
 from infrastructure.rdb.conversation_admission_state import (
-    LegacyResumeReceipt as LegacyResumeReceipt,
+    LegacyResumeReceipt,
 )
 from infrastructure.rdb.conversation_admission_state import (
-    LegacyTerminalMessage as LegacyTerminalMessage,
+    LegacyTerminalMessage,
 )
 from infrastructure.rdb.conversation_admission_state import (
-    PreparedTurn as PreparedTurn,
+    PreparedTurn,
 )
 from infrastructure.rdb.conversation_admission_state import (
-    PreparedTurnConflict as PreparedTurnConflict,
+    PreparedTurnConflict,
 )
 from infrastructure.rdb.conversation_admission_state import (
-    SavedUserTurn as SavedUserTurn,
+    SavedUserTurn,
 )
 from infrastructure.rdb.conversation_admission_state import (
     automation_source as automation_source,

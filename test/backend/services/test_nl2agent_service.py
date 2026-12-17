@@ -20,16 +20,11 @@ from pydantic import ValidationError
 from contracts.constants.environment import NEXENT_MCP_INTERNAL_TOKEN
 from contracts.conversation import HistoryItem
 from contracts.agent import NL2AgentRunRequest
+from infrastructure.nl2agent_draft_validation import Nl2AgentCompletionError, Nl2AgentDraftSaveError
+from infrastructure.nl2agent_resource_recommendation import Nl2AgentResourceError
 from management.services.agent.nl2agent.drafts import (
-    Nl2AgentCompletionError,
-    Nl2AgentDraftSaveError,
-    Nl2AgentResourceError,
     _load_internal_uninstalled_resource_catalog,
     _load_installed_resource_catalog,
-    _normalize_skill_config,
-    _normalize_tool_config,
-    _redact_installation_snapshot,
-    _resource_similarity,
     recommend_installed_resources_impl,
     recommend_resources_impl,
     recommend_uninstalled_resources_impl,
@@ -39,8 +34,11 @@ from management.services.agent.nl2agent.drafts import (
     search_installed_mcp_tools_by_query,
     validate_agent_generation_complete_impl,
 )
+from infrastructure.nl2agent_binding_facts import _normalize_skill_config, _normalize_tool_config
+from infrastructure.nl2agent_installable_catalog import _redact_installation_snapshot
+from infrastructure.nl2agent_resource_ranking import _resource_similarity
+from infrastructure.nl2agent_draft_fields import AgentDraftFields
 from management.services.agent.nl2agent.tools import (
-    AgentDraftFields,
     NL2AGENT_AGENT_ID_HEADER,
     NL2AGENT_CONVERSATION_ID_HEADER,
     NL2AGENT_POLICY_CLARIFICATION_HEADER,
@@ -49,10 +47,9 @@ from management.services.agent.nl2agent.tools import (
     NL2A_MCP_LEGACY_TOOL_NAMES,
     NL2A_MCP_TOOL_NAMES,
     NL2A_WRAPPER_NAME,
-    ResourceCandidate,
-    ResourceRequirement,
     SAVE_AGENT_DRAFT_FIELDS_NAME,
 )
+from contracts.nl2agent_resource_tools import ResourceCandidate, ResourceRequirement
 from runtime.agentos.prepared_agent_creator import _Nl2AgentBoundaryObserver
 from management.services.agent.nl2agent.prompt_service import build_verified_bound_resources_context
 

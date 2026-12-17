@@ -3,7 +3,7 @@
 
 Paths use the canonical slash-delimited form "/1/5/12/" (leading and trailing
 slash) so prefix checks never confuse "/1/5/" with "/1/50/". This module has
-no database or service dependencies and is shared by the service and DB layers.
+no database or service dependencies.
 """
 
 from typing import Any, Iterable, List, Mapping

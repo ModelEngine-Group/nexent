@@ -11,12 +11,11 @@ import os
 from contracts.errors.exceptions import (
     ForbiddenError,
     NotFoundException,
-    RuntimeServiceTimeoutError,
-    RuntimeServiceUnavailableError,
     TenantResourceLimitError,
     ValidationError,
     UnauthorizedError,
 )
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 

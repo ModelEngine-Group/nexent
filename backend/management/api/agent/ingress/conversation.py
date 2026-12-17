@@ -21,11 +21,8 @@ from agentos.protocol import (
     WorkbenchDebugSkillLookup,
 )
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
-from contracts.errors.exceptions import (
-    RunModelControlsError,
-    RuntimeServiceUnavailableError,
-    WorkbenchError,
-)
+from contracts.errors.exceptions import RunModelControlsError, WorkbenchError
+from agentos.errors import RuntimeServiceUnavailableError
 from infrastructure.agent_output.agentos_events import debug_preparation_events
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.redis.workbench_debug_grant import (

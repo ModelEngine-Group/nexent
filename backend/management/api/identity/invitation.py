@@ -25,7 +25,7 @@ from contracts.identity import (
 )
 from management.services.identity.session import get_current_user_id
 from management.utils.managed_read import managed_read
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.identity.membership import get_user_tenant_by_user_id
 from web.server.security_audit import record_security_event
 from management.services.identity.invitations import (
     check_invitation_available,
@@ -37,7 +37,7 @@ from management.services.identity.invitations import (
     update_invitation_code_status,
     use_invitation_code,
 )
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.identity.membership import get_user_tenant_by_user_id
 from management.services.identity.session import get_current_user_id
 
 logger = logging.getLogger(__name__)

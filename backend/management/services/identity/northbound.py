@@ -31,8 +31,9 @@ from management.services.identity.signatures import (
     calculate_hmac_signature,
     validate_timestamp,
 )
-from management.db.identity.token import get_token_by_access_key, log_token_usage
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.identity.token import get_token_by_access_key
+from infrastructure.rdb.token_usage import log_token_usage
+from management.db.identity.membership import get_user_tenant_by_user_id
 from management.utils.request_context import get_user_language
 
 logger = logging.getLogger(__name__)
@@ -155,7 +156,7 @@ def get_user_and_tenant_by_access_key(access_key: str) -> Dict[str, str]:
 # (web/server/northbound.py) because the ops /nb mirror accounts into
 # the same ledger; re-exported here so existing management call sites keep
 # working.
-from web.server.northbound import record_api_key_usage as record_api_key_usage
+from web.server.northbound import record_api_key_usage
 
 
 def submit_api_key_usage(principal: AuthenticatedIdentity, request=None) -> None:

@@ -18,9 +18,9 @@ from infrastructure.agent_tool_config import build_automation_proposal_tool, bui
 from jiuwen_bridge_fixture import profile_for, provider
 from jiuwen_bridge_runtime import stop_infrastructure
 from jiuwen_context_runtime import context_database
-from management.db.agent.models import AgentInfo
-from management.db.agent.repository import search_agent_info_by_agent_id
-from management.services.agent.preparation.context import build_context_inputs
+from infrastructure.rdb.agent_record import AgentInfo
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+from infrastructure.agent_context_inputs import build_context_inputs
 from infrastructure.agent_prompt_catalog import load_agent_prompt_bundle
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo

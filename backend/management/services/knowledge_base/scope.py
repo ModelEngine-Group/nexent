@@ -14,32 +14,28 @@ from nexent.core.ext_components.aidp.retrieval_config import (
     prepare_config,
 )
 
-from management.services.agent.preparation.tools import _get_agent_tool_overrides
+from infrastructure.agent_portable_tools import _get_agent_tool_overrides
 from management.services.agent.preparation.resource_resolver import _resolve_runtime_tool_records
 from contracts.errors.exceptions import ValidationError
 from contracts.knowledge import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
-from contracts.tool import ToolParamsRequest
-from management.db.agent.repository import query_sub_agent_relations, resolve_sub_agent_version_no, search_agent_info_by_agent_id
-from management.db.agent.version import query_current_version_no
+from agentos.settings import ToolParamsRequest
+from management.db.agent.repository import query_sub_agent_relations, resolve_sub_agent_version_no
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from management.db.knowledge_base.repository import get_knowledge_info_by_ids_and_tenant, get_knowledge_info_by_tenant_id, get_knowledge_name_map_by_index_names
 from management.services.knowledge_base.service import ElasticSearchService
 
 
 from infrastructure import agent_knowledge_scope as runtime_scope
 from infrastructure.agent_knowledge_scope import (
-    AIDP_MAX_SELECT as AIDP_MAX_SELECT,
-    AIDP_RANGE_PARAM as AIDP_RANGE_PARAM,
-    AIDP_TOOL_CLASS as AIDP_TOOL_CLASS,
-    LOCAL_MAX_SELECT as LOCAL_MAX_SELECT,
-    LOCAL_RANGE_PARAM as LOCAL_RANGE_PARAM,
-    LOCAL_TOOL_CLASS as LOCAL_TOOL_CLASS,
-    STATIC_SCOPE_PATTERN as STATIC_SCOPE_PATTERN,
-    _merge_tool_params as _merge_tool_params,
-    _parse_list as _parse_list,
-    _resolve_aidp_override as _resolve_aidp_override,
-    _tool_default as _tool_default,
-    build_runtime_knowledge_policy as build_runtime_knowledge_policy,
-    build_runtime_knowledge_resources as build_runtime_knowledge_resources,
+    AIDP_MAX_SELECT,
+    AIDP_RANGE_PARAM,
+    AIDP_TOOL_CLASS,
+    LOCAL_MAX_SELECT,
+    LOCAL_RANGE_PARAM,
+    LOCAL_TOOL_CLASS,
+    STATIC_SCOPE_PATTERN,
+    _tool_default,
     resolve_aidp_access_snapshot as _resolve_aidp_access_snapshot,
 )
 

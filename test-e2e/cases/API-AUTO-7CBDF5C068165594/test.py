@@ -14,7 +14,8 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from agentos.protocol import AgentOperation
 from contracts.authentication import NorthboundContext
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeQueueTimeoutError, RuntimeUpstreamError
+from contracts.errors.exceptions import RuntimeQueueTimeoutError
+from agentos.errors import RuntimeUpstreamError
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from management.api.northbound import routes as northbound
 from management.api.agent import conversation_run

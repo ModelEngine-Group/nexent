@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from runtime.executions import (
-    AgentRunConcurrencyExceededError,
-    AgentRunManager,
-)
+from contracts.errors.exceptions import AgentRunConcurrencyExceededError
+from runtime.executions import AgentRunManager
 
 
 @pytest.fixture

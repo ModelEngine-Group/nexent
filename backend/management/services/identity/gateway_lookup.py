@@ -9,7 +9,7 @@ from contracts.roles import roles_from_record, primary_role
 def resolve_gateway_identity(query: dict) -> dict:
     from management.db.identity.account import get_account
     from management.db.identity.token import get_token_by_access_key
-    from management.db.identity.user_tenant import get_user_tenant_by_user_id
+    from management.db.identity.membership import get_user_tenant_by_user_id
     from management.db.identity.cas_session import is_cas_session_active
     from management.db.identity.local_session import is_local_session_active
     from contracts.constants.constants import ASSET_OWNER_ROLE, ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID

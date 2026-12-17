@@ -18,12 +18,8 @@ from contracts.constants.environment import (
     NEXENT_MCP_INTERNAL_TOKEN,
     RUNTIME_MCP_TOOL_TIMEOUT_SECONDS,
 )
-from contracts.errors.exceptions import (
-    MCPConnectionError,
-    NotFoundException,
-    RuntimeServiceTimeoutError,
-    ToolExecutionException,
-)
+from contracts.errors.exceptions import MCPConnectionError, NotFoundException, ToolExecutionException
+from agentos.errors import RuntimeServiceTimeoutError
 from contracts.tool import ToolSourceEnum, ToolValidateRequest
 from fastmcp import Client
 from management.db.mcp.remote import (

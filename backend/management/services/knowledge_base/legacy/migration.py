@@ -10,7 +10,7 @@ from agentos.knowledge import (
     KnowledgeSearchAuthorization,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from contracts.knowledge_ingestion import (
     KnowledgeIngestionIntent,
     LegacyIngestionSnapshot,

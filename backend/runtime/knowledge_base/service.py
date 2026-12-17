@@ -12,7 +12,7 @@ from agentos.knowledge import (
     KnowledgeFileUpload,
     KnowledgeJobLookup,
 )
-from contracts.errors.exceptions import RuntimeServiceTimeoutError
+from agentos.errors import RuntimeServiceTimeoutError
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput
 from nexent.storage.models import OperationContext

@@ -41,14 +41,14 @@ def child(mocker):
 @pytest.mark.asyncio
 async def test_start_waits_for_dedicated_pipe_and_closes_descriptors(child):
     process, spawn, ready = child
-    owner = root_process.CleanseProcess()
+    owner = root_process.CleanseProcess(entry_module="fixture.cleanse.root")
     await owner.start()
     ready.assert_awaited_once()
     descriptor = ready.call_args.args[0]
     with pytest.raises(OSError):
         os.fstat(descriptor)
     args = spawn.call_args.args
-    assert args[1:3] == ("-m", "management.services.file.cleanse.root")
+    assert args[1:3] == ("-m", "fixture.cleanse.root")
     assert spawn.call_args.kwargs["pass_fds"]
     assert spawn.call_args.kwargs["start_new_session"] is True
     await owner.stop()
@@ -62,7 +62,7 @@ async def test_start_waits_for_dedicated_pipe_and_closes_descriptors(child):
 async def test_failed_handshake_reclaims_child_without_restart(child):
     process, spawn, ready = child
     ready.side_effect = Unavailable()
-    owner = root_process.CleanseProcess()
+    owner = root_process.CleanseProcess(entry_module="fixture.cleanse.root")
     with pytest.raises(Unavailable):
         await owner.start()
     process.terminate.assert_called_once()
@@ -77,7 +77,7 @@ async def test_ready_deadline_stops_the_owned_process_once(child, caplog):
         await asyncio.Event().wait()
 
     ready.side_effect = stall
-    owner = root_process.CleanseProcess(startup_seconds=0.01)
+    owner = root_process.CleanseProcess(entry_module="fixture.cleanse.root", startup_seconds=0.01)
     with pytest.raises(TimeoutError):
         await owner.start()
     process.terminate.assert_called_once()
@@ -95,7 +95,7 @@ async def test_stop_deadline_reclaims_only_owned_descendants_once(
     unowned = MagicMock(pid=789)
     mocker.patch.object(root_process, "_children", return_value=[own])
     process.terminate.side_effect = None
-    owner = root_process.CleanseProcess(shutdown_seconds=0.01)
+    owner = root_process.CleanseProcess(entry_module="fixture.cleanse.root", shutdown_seconds=0.01)
     await owner.start()
     await owner.stop()
     own.kill.assert_called_once()
@@ -137,5 +137,5 @@ async def test_unsupported_platform_never_spawns(child, mocker):
     _, spawn, _ = child
     mocker.patch.object(root_process, "_POSIX", False)
     with pytest.raises(CapabilityUnsupported):
-        await root_process.CleanseProcess().start()
+        await root_process.CleanseProcess(entry_module="fixture.cleanse.root").start()
     spawn.assert_not_called()

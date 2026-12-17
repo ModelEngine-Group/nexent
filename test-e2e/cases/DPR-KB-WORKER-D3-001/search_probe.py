@@ -2,7 +2,7 @@
 """Signed search HTTP, live Management grants and actual visible ES records."""
 
 from agentos.knowledge import KnowledgeOperation, KnowledgeSearch
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 

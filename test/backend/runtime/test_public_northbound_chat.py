@@ -19,9 +19,8 @@ from agentos.protocol import (
     CompatibilityStop,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import (
-    LimitExceededError, NorthboundStopInProgressError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
-)
+from contracts.errors.exceptions import LimitExceededError, NorthboundStopInProgressError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from agentos.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundChatRequest
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware

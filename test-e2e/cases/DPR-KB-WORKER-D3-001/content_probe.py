@@ -5,7 +5,7 @@ from io import BytesIO
 from types import SimpleNamespace
 
 from agentos.knowledge import CleanseArtifact, KnowledgeContentRequest
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from contracts.knowledge_cleanse import KnowledgeCleanseRequest
 from management.services.file.cleanse.projection import cleanse_object
 from nexent.storage.models import ObjectRef, Revision

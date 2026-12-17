@@ -9,7 +9,7 @@ from contracts.model import ModelDescriptor
 from infrastructure.knowledge_search import embedding_adapter_spec
 from infrastructure.rdb.model_bindings import find_named_rerank_record as _find_named_rerank_record
 from infrastructure.rdb.model_records import get_model_by_model_id, get_model_records
-from management.services.model.adapter import build_adapter_fresh
+from infrastructure.model_adapter import build_adapter_fresh
 from management.services.configuration.tenant.settings import tenant_config_manager
 
 logger = logging.getLogger(__name__)

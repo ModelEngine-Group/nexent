@@ -3,7 +3,6 @@
 
 from hashlib import sha256
 
-from contracts.errors.exceptions import ResourceBindingError
 from contracts.resource_denylist import GlobalDenylist, TenantDenylist
 from management.db.configuration import resource_denylist as repository
 
@@ -31,16 +30,6 @@ def load_tool_denylist(tenant_id, *, session=None):
         tenant_id, session=session, sessions=client.get_db_session,
         read_policy=repository.policy_values, blocked_tool_ids=repository.blocked_mcp_tool_ids,
     )
-
-
-def require_tool_allowed(tenant_id, name, tool_id, *, session=None):
-    if load_tool_denylist(tenant_id, session=session).blocks(name, tool_id):
-        raise ResourceBindingError("resource_blocked")
-
-
-def require_skill_allowed(tenant_id, name, skill_id, *, session=None):
-    if load_tool_denylist(tenant_id, session=session).blocks_skill(name, skill_id):
-        raise ResourceBindingError("resource_blocked")
 
 
 def filter_uninstalled_resources(catalog, tenant_id):

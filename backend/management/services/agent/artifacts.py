@@ -8,7 +8,6 @@ import os
 
 from infrastructure.agent_output.artifacts import (
     enrich_file_uploads_with_presigned_urls as enrich_file_uploads_with_presigned_urls,
-    is_run_output_object as is_run_output_object,
     transform_skill_files_to_standard_format as transform_skill_files_to_standard_format,
 )
 from management.db.file.attachment import upload_fileobj

@@ -256,7 +256,7 @@ async def test_retry_retains_rejected_or_pending_claim_after_dispatch_error(clai
 @pytest.mark.asyncio
 @pytest.mark.parametrize("acknowledged", [True, False])
 async def test_management_owns_claim_and_retries_never_dispatch(monkeypatch, acknowledged):
-    from contracts.errors.exceptions import RuntimeServiceTimeoutError
+    from agentos.errors import RuntimeServiceTimeoutError
 
     async def control_io(_task, function, *args, lane, owner, **kwargs):
         return function(*args, **kwargs)

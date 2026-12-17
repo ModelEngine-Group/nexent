@@ -20,38 +20,26 @@ from pydantic import (
 from contracts.errors.exceptions import AgentDraftEditError, UnauthorizedError
 from contracts.nl2agent_resource_tools import (
     INSTALLED_RESOURCE_SOURCES,
-    MAX_REQUIREMENT_CLARIFICATION_QUESTIONS as MAX_REQUIREMENT_CLARIFICATION_QUESTIONS,
-    MAX_RESOURCE_REQUIREMENTS_PER_SEARCH as MAX_RESOURCE_REQUIREMENTS_PER_SEARCH,
-    NL2A_SUBTYPES as NL2A_SUBTYPES,
+    MAX_RESOURCE_REQUIREMENTS_PER_SEARCH,
     UNINSTALLED_RESOURCE_SOURCES,
-    InstalledResourceBindingPayload as InstalledResourceBindingPayload,
-    RequirementClarificationOption as RequirementClarificationOption,
-    RequirementClarificationPayload as RequirementClarificationPayload,
     RequirementClarificationQuestion,
-    SuggestedResourceInstallationPayload as SuggestedResourceInstallationPayload,
-    build_nl2a_wrapper as build_nl2a_wrapper,
-    KnowledgeBaseRecommendation as KnowledgeBaseRecommendation,
-    RecommendResourcesInput as RecommendResourcesInput,
-    RecommendResourcesOutput as RecommendResourcesOutput,
-    RecommendedResource as RecommendedResource,
-    ResourceCandidate as ResourceCandidate,
-    ResourceInstallationOption as ResourceInstallationOption,
-    ResourceRequirement as ResourceRequirement,
+    build_nl2a_wrapper,
+    RecommendResourcesInput,
+    RecommendResourcesOutput,
     ResourceSearchOutput as ResourceSearchOutput,
-    ResourceToolError as ResourceToolError,
-    SearchInstalledResourcesInput as SearchInstalledResourcesInput,
-    SearchUninstalledResourcesInput as SearchUninstalledResourcesInput,
-    _dump_resource_search_input_error as _dump_resource_search_input_error,
-    _dump_resource_tool_error as _dump_resource_tool_error,
+    SearchInstalledResourcesInput,
+    SearchUninstalledResourcesInput,
+    _dump_resource_search_input_error,
+    _dump_resource_tool_error,
 )
 from infrastructure.nl2agent_draft_fields import (
     AgentDraftFields as AgentDraftFields,
-    SaveAgentDraftFieldsError as SaveAgentDraftFieldsError,
-    SaveAgentDraftFieldsInput as SaveAgentDraftFieldsInput,
-    SaveAgentDraftFieldsSuccess as SaveAgentDraftFieldsSuccess,
+    SaveAgentDraftFieldsError,
+    SaveAgentDraftFieldsInput,
+    SaveAgentDraftFieldsSuccess,
     serialize_agent_draft_save_result as _serialize_agent_draft_save_result,
 )
-from infrastructure.nl2agent_tool_scope import NL2AgentToolScope as NL2AgentToolScope
+from infrastructure.nl2agent_tool_scope import NL2AgentToolScope
 from infrastructure.nl2agent_tool_config import (
     NL2A_WRAPPER_DESCRIPTION,
     SAVE_AGENT_DRAFT_FIELDS_DESCRIPTION,
@@ -500,10 +488,8 @@ async def recommend_resources(
     try:
         from contracts.errors.exceptions import AgentDraftEditError
         from management.services.agent.authorization import require_agent_draft_edit
-        from management.services.agent.nl2agent.drafts import (
-            Nl2AgentResourceError,
-            recommend_resources_impl,
-        )
+        from infrastructure.nl2agent_resource_recommendation import Nl2AgentResourceError
+        from management.services.agent.nl2agent.drafts import recommend_resources_impl
 
         user_id, tenant_id = _tool_actor()
         require_agent_draft_edit(
@@ -651,10 +637,8 @@ async def save_agent_draft_fields(
         )
 
     try:
-        from management.services.agent.nl2agent.drafts import (
-            Nl2AgentDraftSaveError,
-            save_agent_draft_fields_impl,
-        )
+        from infrastructure.nl2agent_draft_validation import Nl2AgentDraftSaveError
+        from management.services.agent.nl2agent.drafts import save_agent_draft_fields_impl
 
         headers = tool_headers()
         user_id, tenant_id = _tool_actor()
@@ -758,10 +742,8 @@ async def _pending_prompt_error(headers, agent_id, user_id, tenant_id):
 
 async def validate_agent_generation_complete() -> str:
     """Validate the trusted run target without saving or marking a failed save."""
-    from management.services.agent.nl2agent.drafts import (
-        Nl2AgentCompletionError,
-        validate_agent_generation_complete_impl,
-    )
+    from infrastructure.nl2agent_draft_validation import Nl2AgentCompletionError
+    from management.services.agent.nl2agent.drafts import validate_agent_generation_complete_impl
 
     try:
         headers = tool_headers()

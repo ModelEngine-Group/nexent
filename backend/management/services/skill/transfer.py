@@ -16,10 +16,8 @@ from management.services.skill.files import (
     _resolve_local_skill_path,
     get_skill_manager,
 )
-from management.services.skill.params import (
-    _get_skill_inputs_from_code,
-    _parse_skill_schema_from_yaml_bytes,
-)
+from management.services.skill.params import _get_skill_inputs_from_code
+from infrastructure.skill_yaml import _parse_skill_schema_from_yaml_bytes
 
 logger = logging.getLogger(__name__)
 

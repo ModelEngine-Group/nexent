@@ -21,13 +21,18 @@ from infrastructure.rdb.agent_execution import AgentExecution
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
 from infrastructure.redis.run_state import runtime_state_service
-from management.db.agent.models import AgentInfo
+from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.automation_ownership import AgentAutomationRun, AgentAutomationTask
 from management.db.automation.repository import (
-    claim_due_tasks, create_run, create_task, get_task, list_runs, release_task_lock, renew_task_lock,
+    claim_due_tasks,
+    create_run,
+    list_runs,
+    release_task_lock,
+    renew_task_lock,
     update_task_if_lock_owner,
 )
-from management.db.conversation.models import ConversationMessage, ConversationRecord
+from infrastructure.rdb.automation_execution import create_task, get_task
+from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 
 
 def seed_occurrence(session, identifier, tenant, owner, instruction, agent_id, model_id, fixture_lock, max_fires):

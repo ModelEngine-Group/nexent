@@ -22,7 +22,7 @@ from agentos.protocol import (
     TrackedBackgroundResult,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from permission.identity.middleware import GatewayIdentityMiddleware
 from permission.identity.context import trusted_identity
 from infrastructure import (
@@ -295,13 +295,13 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
     from infrastructure.local_tool_execution import build_local_tool
     from infrastructure.rdb import account_access, client as rdb_client
     from agentos.protocol import PreparedConversationScope
-    from contracts.model import WorkbenchGenerationConfig
+    from agentos.settings import WorkbenchGenerationConfig
     from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID
     from management.services.agent.preparation import evaluation_snapshot
     from management.services.agent.preparation.run import apply_root_generation_overlay
     from nexent.core.agents.contracts.config import AgentConfig
     from runtime.agentos import prepared_evaluation, prepared_local_tool, prepared_run
-    from runtime.executions import LocalExecutionRegistry
+    from infrastructure.local_execution_registry import LocalExecutionRegistry
 
     provider = FastAPI()
     searches = []
@@ -536,7 +536,7 @@ async def _assert_public_workbench_aidp_turn(monkeypatch, session_factory, runti
     async def memory_disabled(*_args, **_kwargs):
         return False
 
-    async def model_catalog(_tenant, *, versions):
+    def model_catalog(_tenant, *, versions):
         config = create_model_config_from_record(model)
         versions[config.cite_name] = (model["model_id"], model["update_time"])
         return [config]
@@ -583,7 +583,7 @@ async def _assert_public_workbench_aidp_turn(monkeypatch, session_factory, runti
     monkeypatch.setattr(run_controls, "preflight_agent_turn_controls", lambda *_args: None)
     monkeypatch.setattr(memory_io, "optional_memory_io", memory_disabled)
     monkeypatch.setattr(preparation, "_ensure_agent_reasoning_snapshot", lambda **_kwargs: None)
-    monkeypatch.setattr(preparation, "create_model_config_list", model_catalog)
+    monkeypatch.setattr(preparation, "load_agent_model_catalog", model_catalog)
     monkeypatch.setattr(preparation, "create_agent_config", compile_agent)
     monkeypatch.setattr(preparation, "search_agent_info_by_agent_id", lambda **_kwargs: root_info)
     monkeypatch.setattr(conversation_submission, "submit_conversation", claim)
@@ -690,7 +690,7 @@ async def _assert_stored_local_tool_over_signed_http(monkeypatch, tmp_path, *, c
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
     from nexent.core.utils.observer import ProcessType
     from runtime.agentos import prepared_evaluation, prepared_langchain, prepared_local_tool
-    from runtime.executions import LocalExecutionRegistry
+    from infrastructure.local_execution_registry import LocalExecutionRegistry
 
     system_name = "tenant_" + system_class.removesuffix("Tool").lower() if system_class else None
     model_record = saved_llm_record(monkeypatch, {
@@ -986,7 +986,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         prepared_analysis, prepared_attachments, prepared_evaluation, prepared_knowledge,
         prepared_local_tool, prepared_mcp, prepared_skills,
     )
-    from runtime.executions import LocalExecutionRegistry
+    from infrastructure.local_execution_registry import LocalExecutionRegistry
 
     key = "synthetic-prepared-evaluation-fixture-secret"
     monkeypatch.setattr(environment, "JWT_SECRET", key)
@@ -1777,7 +1777,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     from contracts.agent import AgentRequest
     from agentos.protocol import AgentMemoryReceipt, AgentMemoryStored, ManagementOperation, PreparedMemorySearch
     from contracts.conversation import MessageSource
-    from contracts.errors.exceptions import RuntimeServiceUnavailableError
+    from agentos.errors import RuntimeServiceUnavailableError
     from infrastructure.agent_model_config import create_model_config_from_record
     from infrastructure.agent_tool_config import build_store_memory_tool
     from infrastructure.rdb.agent_execution import ActiveExecutionError
@@ -1854,7 +1854,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
         "extra_params": {"enable_thinking": True, "__custom__": {"temperature": 0.1}},
     })
 
-    async def read_models(tenant_id, *, versions):
+    def read_models(tenant_id, *, versions):
         assert tenant_id == actor.tenant_id
         versions[model_record["display_name"]] = (model_record["model_id"], model_record["update_time"])
         return [create_model_config_from_record(model_record)]
@@ -1908,7 +1908,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
 
     monkeypatch.setattr(evaluation_snapshot, "get_historical_context", read_history)
     monkeypatch.setattr(agent_snapshot_models, "get_model_records", lambda *_args: [model_record])
-    monkeypatch.setattr(compile_run, "create_model_config_list", read_models)
+    monkeypatch.setattr(compile_run, "load_agent_model_catalog", read_models)
     monkeypatch.setattr(compile_run, "query_current_version_no", lambda **kwargs: 3)
     monkeypatch.setattr(compile_run, "create_agent_config", compile_agent)
     monkeypatch.setattr(compile_run, "_ensure_agent_reasoning_snapshot", lambda **kwargs: None)
@@ -1916,7 +1916,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     monkeypatch.setattr(prepared_evaluation, "get_model_by_model_id", lambda *_args: model_record)
     monkeypatch.setattr(prepared_evaluation, "AGENT_WORKSPACE_ROOT", str(tmp_path))
     monkeypatch.setattr(environment, "NEXENT_SANDBOX_DEFAULT_LEVEL", "local")
-    monkeypatch.setattr("management.db.agent.repository.search_agent_info_by_agent_id", lambda **_: {"model_ids": [11]})
+    monkeypatch.setattr("infrastructure.rdb.agent_snapshot_records.search_agent_info_by_agent_id", lambda **_: {"model_ids": [11]})
     monkeypatch.setattr(
         "management.services.model.run.controls.get_model_by_model_id",
         lambda model_id, tenant_id: model_record if (model_id, tenant_id) == (11, actor.tenant_id) else None,
@@ -2006,7 +2006,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
             "covered_through_message_id": 22, "previous_summary_unit_id": 51,
         })})
 
-    from runtime.executions import LocalExecutionRegistry
+    from infrastructure.local_execution_registry import LocalExecutionRegistry
     registry = LocalExecutionRegistry()
     monkeypatch.setattr(prepared_run, "agent_run_manager", registry)
     monkeypatch.setattr(prepared_run, "release_prepared_run", lambda info, cid, uid, status:
@@ -2359,7 +2359,7 @@ async def _assert_workbench_root_skills_over_signed_http(monkeypatch, tmp_path, 
     from management.api.knowledge_base import ind_aidp
     from management.services.knowledge_base.providers import aidp
     from management.services.agent.preparation import evaluation_snapshot
-    from management.services.agent.workbench import ResolvedSkillMount
+    from infrastructure.workbench_plan import ResolvedSkillMount
     from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
     from runtime.agentos import prepared_mcp, prepared_run, prepared_skills, prepared_workbench
@@ -3119,7 +3119,7 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
     from contracts.agent import AgentRequest
     from agentos.protocol import PreparedEphemeralRun
     from contracts.knowledge import ResolvedKnowledgeScope
-    from contracts.tool import ToolParamsRequest
+    from agentos.settings import ToolParamsRequest
     from management.api.agent import conversation_run
     from management.services.agent.runtime import events as agentos_events
     from management.services.agent import authorization
@@ -3132,7 +3132,7 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
     from nexent.monitor import get_agent_monitoring_context
     from runtime.agentos import debug as debug_lifecycle, ephemeral, resume
     from runtime.agentos.prepared_skills import skill_stage_path
-    from runtime.executions import LocalExecutionRegistry
+    from infrastructure.local_execution_registry import LocalExecutionRegistry
 
     actor = ServicePrincipal("ephemeral-user", "ephemeral-tenant")
     run_id = "d" * 32
@@ -3330,7 +3330,8 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
 
     authorize = Mock(return_value={})
     conversation_read = Mock(side_effect=AssertionError("Debug accessed the correlated conversation"))
-    monkeypatch.setattr(authorization, "authorize_debug_version", authorize)
+    from infrastructure import agent_debug_access
+    monkeypatch.setattr(agent_debug_access, "authorize_debug_version", authorize)
     monkeypatch.setattr(run_controls, "preflight_turn_controls", Mock())
     monkeypatch.setattr(evaluation_snapshot, "get_conversation", conversation_read)
     monkeypatch.setattr(evaluation_snapshot, "run_blocking", inline)
@@ -3886,7 +3887,7 @@ async def test_background_management_handoff_over_signed_http(monkeypatch, mode)
     from fastapi import HTTPException
     from web.server.app_factory import create_app
     from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, ManagementOperation
-    from management.db.conversation.prepared_turn import SavedUserTurn
+    from infrastructure.rdb.conversation_admission_state import SavedUserTurn
     from management.services.agent.background import dispatch as background
     from management.services.agent.runtime import client as runtime_client
     from contracts.conversation import HistoryItem
@@ -4165,7 +4166,7 @@ async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypat
             "resolved_profile": merge_runtime_parameters(base.resolved_profile, {}, preferences),
         })
 
-        async def models(tenant, *, versions):
+        def models(tenant, *, versions):
             assert tenant == actor.tenant_id
             versions[base.cite_name] = (11, "revision-1")
             return [base.model_copy(deep=True)]
@@ -4176,7 +4177,7 @@ async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypat
                                                          model_name=base.cite_name, tools=[],
                                                          sandbox_policy={"level": child_level, "auto_sync_outputs": False} if child_level else None)])
 
-        monkeypatch.setattr(preparation, "create_model_config_list", models)
+        monkeypatch.setattr(preparation, "load_agent_model_catalog", models)
         monkeypatch.setattr(preparation, "create_agent_config", agent)
         monkeypatch.setattr(agent_snapshot_models, "get_model_records", lambda filters, tenant: [record] if filters["display_name"] == base.cite_name else [])
         monkeypatch.setattr(prepared_evaluation, "get_model_by_model_id", lambda model_id, tenant: record if (model_id, tenant) == (11, actor.tenant_id) else None)
@@ -4405,7 +4406,7 @@ async def test_background_without_automation_record_over_signed_agentos(monkeypa
 @pytest.mark.parametrize("phase", ["headers", "body", "open_deadline", "admitted_stream"])
 @pytest.mark.asyncio
 async def test_agentos_validation_transport_timeouts(monkeypatch, phase):
-    from contracts.errors.exceptions import RuntimeServiceTimeoutError
+    from agentos.errors import RuntimeServiceTimeoutError
 
     monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-timeout-key")
     monkeypatch.setattr(sys.modules[__name__], "_LOCAL_HTTP_TIMEOUT", httpx.Timeout(0.1))
@@ -4544,7 +4545,7 @@ async def test_draft_and_prompt_use_signed_owner_commands(monkeypatch):
     from unittest.mock import AsyncMock, Mock
 
     from agentos.protocol import NL2AgentToolCall
-    from contracts.errors.exceptions import RuntimeUpstreamError
+    from agentos.errors import RuntimeUpstreamError
     from infrastructure.nl2agent_tool_scope import NL2AgentToolScope
     from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
     from management.api.agent.creator import tools_callback as nl2agent_callback

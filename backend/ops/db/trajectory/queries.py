@@ -7,7 +7,7 @@ from sqlalchemy import bindparam, text
 
 # isort: split
 from contracts.errors.trajectory import QueryError
-from management.db.agent.models import AgentInfo
+from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.trajectory.models import TrajectoryStatistics
 from infrastructure.rdb.trajectory.repository import scope_uuid
 from ops.db.trajectory.catalog import _session

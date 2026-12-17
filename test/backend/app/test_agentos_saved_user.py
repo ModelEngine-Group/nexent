@@ -8,9 +8,10 @@ from fastapi import HTTPException
 from starlette.responses import StreamingResponse
 
 from agentos.protocol import CompatibilityConversationRun
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, ValidationError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
+from contracts.errors.exceptions import ValidationError
 from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionScopeError
-from management.db.conversation.prepared_turn import PreparedTurnConflict, SavedUserTurn
+from infrastructure.rdb.conversation_admission_state import PreparedTurnConflict, SavedUserTurn
 from web.server import conversation_submission
 from management.services.agent.prepared import turn as prepared_turn
 from management.services.agent.runtime import client as runtime_client

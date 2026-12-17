@@ -34,7 +34,8 @@ from contracts.errors.exceptions import (
 )
 from contracts.roles import has_any_role, roles_from_record
 from infrastructure.rdb.client import get_db_session
-from management.db.identity.user_tenant import get_user_email_map, get_user_tenant_by_user_id
+from management.db.identity.user_tenant import get_user_email_map
+from management.db.identity.membership import get_user_tenant_by_user_id
 from management.db.skill.catalog import (
     count_skill_repository_agent_references,
     get_skill_repository_by_id_and_publisher,

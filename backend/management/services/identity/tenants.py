@@ -31,12 +31,11 @@ from contracts.constants.environment import CONTAINER_SKILLS_PATH
 from contracts.errors.exceptions import (
     ForbiddenError,
     NotFoundException,
-    RuntimeServiceTimeoutError,
-    RuntimeServiceUnavailableError,
     TenantResourceLimitError,
     UserRegistrationException,
     ValidationError,
 )
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from contracts.roles import has_any_role
 from management.db.agent.repository import (
     delete_agent_by_id,

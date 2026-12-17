@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from contracts.agent import AgentRequest
 from agentos.protocol import CompatibilityConversationRun, PreparedEphemeralRun
 from contracts.knowledge import ResolvedKnowledgeScope
-from contracts.tool import ToolParamsRequest
+from agentos.settings import ToolParamsRequest
 from infrastructure.agentos_identity import ServicePrincipal
 from management.services.agent.runtime import client as runtime_client
 from management.services.agent import workbench

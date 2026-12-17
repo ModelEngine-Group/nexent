@@ -214,7 +214,7 @@ async def test_cs03_disconnected_probe_never_overwrites_last_result(probe, disco
 
 
 def test_probe_and_agent_terminal_share_exact_bilingual_diagnostics():
-    from management.services.model.profiles import _probe_diagnostic
+    from nexent.core.model_service.profiles.probe_diagnostics import _probe_diagnostic
     from nexent.core.model_service.adapters.openai_chat import ModelAdapterError
     from nexent.core.model_service.compatibility.legacy_chat_model import LegacyChatModel
     from nexent.core.model_service.errors import normalize_model_error
@@ -236,7 +236,7 @@ def test_probe_and_agent_terminal_share_exact_bilingual_diagnostics():
 
 @pytest.mark.asyncio
 async def test_ecs01_edit_probe_checks_unsaved_patch_without_writing(probe):
-    from contracts.model import ModelOutletPatchRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
 
     profile, _, invoke, update = probe
     patch = ModelOutletPatchRequest(expected_revision=1, connection={"timeout_seconds": 17},
@@ -275,8 +275,8 @@ async def test_fd02_create_saves_draft_result_without_repeating_inference(probe,
 
 @pytest.mark.parametrize("patch,key", [({}, "old-key"), ({"api_key": None}, None), ({"api_key": "new-key"}, "new-key")])
 def test_ecs01_edit_credential_keep_clear_replace_share_the_same_merge(patch, key):
-    from contracts.model import ModelOutletPatchRequest
-    from management.services.model.profiles import _patch_credentials
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
+    from nexent.core.model_service.profiles.configuration import _patch_credentials
 
     request = ModelOutletPatchRequest(expected_revision=1, http_headers={"X-Gateway": None}, **patch)
     actual_key, headers = _patch_credentials(request, "old-key", {"x-gateway": "existing-secret"})
@@ -297,7 +297,7 @@ def test_ecs04_edit_checks_require_one_consistent_saved_revision(payload):
 
 @pytest.mark.parametrize("status", ["available", "unavailable", None])
 def test_fd04_draft_status_contract_accepts_only_completed_results(status):
-    from contracts.model import ModelOutletPatchRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     assert ModelOutletPatchRequest(expected_revision=1, connect_status=status).connect_status == status
     assert ModelOutletCreateRequest(**draft_request().model_dump(), connect_status=status).connect_status == status
 
@@ -305,7 +305,7 @@ def test_fd04_draft_status_contract_accepts_only_completed_results(status):
 @pytest.mark.parametrize("field,value", [("connect_status", "detecting"), ("connect_status", "not_detected"),
                                         ("connect_status", True), ("check_receipt", "obsolete")])
 def test_fd04_draft_status_rejects_invalid_or_obsolete_fields(field, value):
-    from contracts.model import ModelOutletPatchRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from pydantic import ValidationError
     for body, cls in [(dict(expected_revision=1), ModelOutletPatchRequest),
                       (draft_request().model_dump(), ModelOutletCreateRequest)]:

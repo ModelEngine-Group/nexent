@@ -6,7 +6,8 @@ from unittest.mock import patch
 import pytest
 
 from management.db.identity import token as token_db
-from management.db.identity.models import UserTokenInfo, UserTokenUsageLog
+from management.db.identity.models import UserTokenInfo
+from infrastructure.rdb.token_usage import UserTokenUsageLog
 
 
 class MockQuery:

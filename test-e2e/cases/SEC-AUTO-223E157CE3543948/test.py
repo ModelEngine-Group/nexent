@@ -9,14 +9,14 @@ import types
 import pytest
 
 import contracts.constants.environment as const
-from management.services.agent.policy import build_sandbox_policy, get_sandbox_minio_client
+from infrastructure.sandbox_deployment import default_sandbox_policy, get_sandbox_minio_client
 
 
 @pytest.mark.case_id('SEC-AUTO-223E157CE3543948')
 @pytest.mark.stage('D5')
 def test_sandbox_policy_resolution_and_secure_degradation(monkeypatch, caplog):
     monkeypatch.setattr(const, 'NEXENT_SANDBOX_DEFAULT_LEVEL', 'local')
-    assert build_sandbox_policy('tenant_id', 'general') is None
+    assert default_sandbox_policy() is None
 
     docker_config = {
         'NEXENT_SANDBOX_DEFAULT_LEVEL': 'docker',
@@ -33,7 +33,7 @@ def test_sandbox_policy_resolution_and_secure_degradation(monkeypatch, caplog):
     for name, value in docker_config.items():
         monkeypatch.setattr(const, name, value)
 
-    policy = build_sandbox_policy('tenant_id', 'general')
+    policy = default_sandbox_policy()
     assert isinstance(policy, dict)
     expected_policy = {
         'level': 'docker',
@@ -53,7 +53,7 @@ def test_sandbox_policy_resolution_and_secure_degradation(monkeypatch, caplog):
 
     monkeypatch.setattr(const, 'NEXENT_SANDBOX_NETWORK_DISABLED', True)
     monkeypatch.setattr(const, 'NEXENT_SANDBOX_SHELL_POLICY', 'disabled')
-    policy = build_sandbox_policy('tenant_id', 'general')
+    policy = default_sandbox_policy()
     assert policy['network_disabled'] is True
     assert policy['shell_policy'] == 'disabled'
 

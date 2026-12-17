@@ -103,7 +103,7 @@ async def test_signed_catalog_http_round_trip_and_invalid_page(mocker):
     import httpx
     from agentos.protocol import ModelCatalogEntry, ModelCatalogPage
     from contracts.constants import environment
-    from contracts.errors.exceptions import RuntimeUpstreamError
+    from agentos.errors import RuntimeUpstreamError
     from fastapi import FastAPI
     from runtime.agentos.middleware import AgentOSMiddleware
     from runtime.agentos.model import create_model_router

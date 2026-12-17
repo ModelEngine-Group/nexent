@@ -15,8 +15,8 @@ from contracts.conversation import (
     encode_agent_group_cursor,
 )
 from infrastructure.rdb.client import get_db_session
-from management.db.agent.models import AgentInfo
-from management.db.conversation.models import ConversationRecord
+from infrastructure.rdb.agent_record import AgentInfo
+from infrastructure.rdb.conversation_record import ConversationRecord
 from management.db.conversation.classification import is_workbench_history
 
 

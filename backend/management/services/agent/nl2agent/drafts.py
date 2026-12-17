@@ -9,43 +9,30 @@ from contracts.constants.environment import ENABLE_AIDP_KNOWLEDGE
 from contracts.errors.exceptions import AgentDraftEditError
 from contracts.tool import ToolSourceEnum
 from infrastructure.nl2agent_binding_facts import (
-    _bound_config_ready as _bound_config_ready,
+    _bound_config_ready,
     _collapse_whitespace,
-    _normalize_skill_config as _normalize_skill_config,
-    _normalize_tool_config as _normalize_tool_config,
     _parse_tool_inputs,
     verified_binding_facts,
 )
-from infrastructure.nl2agent_catalog import (
-    _flatten_resource_text as _flatten_resource_text,
-    _normalize_labels,
-    build_creator_catalog,
-    is_recommendable_tool,
-)
+from infrastructure.nl2agent_catalog import _normalize_labels, build_creator_catalog, is_recommendable_tool
 from infrastructure.nl2agent_draft_validation import (
     AGENT_DRAFT_FIELD_ORDER,
     Nl2AgentCompletionError as Nl2AgentCompletionError,
-    Nl2AgentDraftSaveError as Nl2AgentDraftSaveError,
-    _parse_nl2agent_card_action_agent_id as _parse_nl2agent_card_action_agent_id,
+    Nl2AgentDraftSaveError,
     _requires_policy_clarification as _requires_policy_clarification,
     ordered_updated_fields,
     validate_draft_completion,
     validate_draft_patch,
 )
-from infrastructure.nl2agent_installable_catalog import (
-    _redact_installation_snapshot as _redact_installation_snapshot,
-    project_installable_catalog,
-)
+from infrastructure.nl2agent_installable_catalog import project_installable_catalog
 from infrastructure.nl2agent_resource_ranking import (
-    MINIMUM_RESOURCE_SCORE as MINIMUM_RESOURCE_SCORE,
-    _normalize_search_text as _normalize_search_text,
-    _rank_resource_catalog as _rank_resource_catalog,
+    _normalize_search_text,
+    _rank_resource_catalog,
     _resource_similarity as _resource_similarity,
     _score_resource_requirement as _score_resource_requirement,
 )
 from infrastructure.nl2agent_resource_recommendation import (
-    Nl2AgentResourceError as Nl2AgentResourceError,
-    _recommended_resource as _recommended_resource,
+    Nl2AgentResourceError,
     recommend_installed_resources,
     recommend_installable_resources,
 )
@@ -57,15 +44,17 @@ from management.db.tool.repository import (
 )
 from management.services.agent.authorization import require_agent_draft_edit
 from infrastructure.nl2agent_binding_facts import runtime_input_contract as _runtime_input_contract
+from infrastructure.nl2agent_draft_fields import AgentDraftFields
 from management.services.agent.nl2agent.tools import (
-    AgentDraftFields,
     INSTALLED_RESOURCE_SOURCES,
     InstalledMcpToolRecommendation,
+    UNINSTALLED_RESOURCE_SOURCES,
+)
+from contracts.nl2agent_resource_tools import (
     RecommendResourcesOutput,
     ResourceCandidate,
     ResourceRequirement,
     ResourceSearchOutput,
-    UNINSTALLED_RESOURCE_SOURCES,
 )
 from management.services.knowledge_base.recommendation import load_visible_knowledge
 from nexent.core.agent_names import validate_agent_name
@@ -473,7 +462,7 @@ async def _load_verified_nl2agent_state(
     )
     facts = verified_binding_facts(catalog, tools, skills, config_ready=_bound_config_ready)
     if include_binding_revision:
-        from management.services.agent.nl2agent.prompt_service import binding_revision
+        from infrastructure.nl2agent_prompt_workflow import binding_revision
 
         return draft, facts, binding_revision(facts, tools, skills)
     return draft, facts

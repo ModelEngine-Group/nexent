@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from management.services.file.cleanse.lifespan import cleanse_lifespan
 
 from web.server.health import install_health_contract
-from infrastructure.file_processing.root_process import CleanseProcess
+from management.services.file.cleanse.lifespan import create_cleanse_process
 from infrastructure.rdb.cleanse_jobs import cleanse_jobs
 
 
@@ -35,7 +35,7 @@ async def main():
     created = []
 
     def factory():
-        owner = CleanseProcess()
+        owner = create_cleanse_process()
         created.append(owner)
         return owner
 

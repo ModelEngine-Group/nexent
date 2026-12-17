@@ -3,7 +3,7 @@
 import pytest
 
 from contracts.errors.exceptions import ValidationError
-from contracts.tool import ToolParamsRequest
+from agentos.settings import ToolParamsRequest
 from management.services.knowledge_base import scope as service
 
 

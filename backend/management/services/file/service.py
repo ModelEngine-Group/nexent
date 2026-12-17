@@ -724,12 +724,8 @@ async def list_files_impl(prefix: str, limit: Optional[int] = None):
 
 
 
-from management.services.file.access import (
-    check_file_access,
-    check_file_access_batch,
-    validate_s3_url_access,
-    validate_urls_access,
-)
+from management.services.file.access import check_file_access, check_file_access_batch
+from infrastructure.object_storage.read_access import validate_s3_url_access, validate_urls_access
 from management.services.model.media import (
     get_llm_model,
 )

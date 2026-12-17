@@ -60,13 +60,13 @@ from contracts.model import (
     ModelCapacitySuggestionResponse,
     ModelOutletCreateRequest,
     ModelOutletMigrationReviewRequest,
-    ModelOutletPatchRequest,
     ModelOutletValidationRequest,
     ModelProbeRequest,
     ModelProfilePreviewInput,
     ModelRequest,
     ProviderModelRequest,
 )
+from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
 from contracts.model import CapacitySuggestionRequestFields as CapacitySuggestionFields
 from contracts.roles import has_any_role
 from management.services.identity.session import authenticate, get_current_user_id

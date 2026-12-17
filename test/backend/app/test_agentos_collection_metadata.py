@@ -9,7 +9,7 @@ import pytest
 from agentos.protocol import ManagementOperation
 from agentos.knowledge import KnowledgeOperation
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeUpstreamError
+from agentos.errors import RuntimeUpstreamError
 from agentos.knowledge_collections import (
     KnowledgeCollectionDescription,
     KnowledgeCollectionEnsure,

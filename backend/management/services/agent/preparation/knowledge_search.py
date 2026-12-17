@@ -13,7 +13,8 @@ from agentos.protocol import (
     ModelListQuery,
     RevisionedModelBinding,
 )
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, ValidationError
+from agentos.errors import RuntimeServiceTimeoutError
+from contracts.errors.exceptions import ValidationError
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.knowledge_base.permission import (
     resolve_knowledge_base_permissions,

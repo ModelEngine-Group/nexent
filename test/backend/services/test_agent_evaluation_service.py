@@ -260,12 +260,12 @@ _evaluator_db_mock.get_evaluator = MagicMock(return_value={"evaluator_id": 1, "p
 sys.modules["management.db.evaluation.evaluator"] = _evaluator_db_mock
 _db_pkg.evaluator_db = _evaluator_db_mock
 
-# ---- 补齐 user_tenant_db（service：from management.db.identity.user_tenant import get_user_tenant_by_user_id）----
+# ---- 补齐 user_tenant_db（service：from management.db.identity.membership import get_user_tenant_by_user_id）----
 # Default role is USER (fail-closed) so existing creator-only rejection tests
 # keep their semantics; the delete-permission tests override the role per case.
 _user_tenant_db_mock = MagicMock()
 _user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(return_value={"user_role": "USER"})
-sys.modules["management.db.identity.user_tenant"] = _user_tenant_db_mock
+sys.modules["management.db.identity.membership"] = _user_tenant_db_mock
 _db_pkg.user_tenant_db = _user_tenant_db_mock
 
 # infrastructure.rdb.client / management.db.models are imported by both service modules.
@@ -2437,7 +2437,7 @@ class TestEvaluateQuery:
 
 class TestCasePassStatusHelpers:
     def test_runtime_upstream_detail_handles_bytes_and_strings(self, service_module):
-        from contracts.errors.exceptions import RuntimeUpstreamError
+        from agentos.errors import RuntimeUpstreamError
         from management.services.evaluation.execution import _runtime_upstream_detail
 
         assert _runtime_upstream_detail(
@@ -2451,7 +2451,7 @@ class TestCasePassStatusHelpers:
         ) == "HTTP 503:"
 
     def test_friendly_error_message_surfaces_runtime_upstream_detail(self, service_module):
-        from contracts.errors.exceptions import RuntimeUpstreamError
+        from agentos.errors import RuntimeUpstreamError
 
         exc = RuntimeUpstreamError(401, b'{"code":"TOKEN_EXPIRED"}', {})
         message = service_module._generate_friendly_error_message(
@@ -2684,7 +2684,7 @@ class TestSetupNoSetAndExecute:
         update.assert_not_called()
 
     def test_runtime_upstream_failure_reports_dispatch_detail(self, service_module, monkeypatch):
-        from contracts.errors.exceptions import RuntimeUpstreamError
+        from agentos.errors import RuntimeUpstreamError
 
         # Model fallback stays healthy; the runtime 401 hits at dispatch time.
         bind_import_attribute(service_module, 'get_db_session', MagicMock(side_effect=RuntimeError('db down')))

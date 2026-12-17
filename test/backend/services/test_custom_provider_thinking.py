@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from contracts.model import ModelOutletPatchRequest, ModelProfilePreviewRequest
+from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest, ModelProfilePreviewRequest
 from contracts.errors.exceptions import ModelOutletValidationError
 from management.services.model import profiles as service
 from management.services.conversation.model_preferences import merge_model_preferences

@@ -14,7 +14,7 @@ from agentos.protocol import EvaluationAnalysisTool, EvaluationFileTool, Evaluat
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ValidationError
 from contracts.knowledge import ResolvedKnowledgeScope
-from contracts.tool import ToolParamsRequest
+from agentos.settings import ToolParamsRequest
 from management.services.agent.preparation import evaluation_snapshot as snapshot
 from management.services.agent.preparation import run as preparation
 from management.services.knowledge_base import scope

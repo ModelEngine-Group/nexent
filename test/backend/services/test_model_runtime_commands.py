@@ -7,7 +7,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.errors.exceptions import ModelProviderError, RuntimeServiceUnavailableError
+from contracts.errors.exceptions import ModelProviderError
+from agentos.errors import RuntimeServiceUnavailableError
 from management.services.model import runtime_api as client
 from management.services.model import commands
 

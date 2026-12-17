@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import Mock, AsyncMock, MagicMock
 from types import SimpleNamespace
 import sys
 import types
@@ -88,17 +88,17 @@ def test_materialize_runtime_skill_snapshot_rejects_invalid_or_changed_source(sk
 
 @pytest.mark.asyncio
 async def test_create_agent_run_info_forwards_all_workbench_runtime_overrides(monkeypatch):
-    from management.services.agent.preparation import evaluation_snapshot
-    from management.services.model.run import controls as run_controls
+    from infrastructure import agent_snapshot
+    from infrastructure import agent_model_config as run_controls
 
     frozen_snapshot = [{"name": "demo", "files": [("SKILL.md", b"Demo")]}]
     agent_config = MagicMock(model_name="model", agent_core="smolagents", worker_agents=[])
     create_config = AsyncMock(return_value=agent_config)
     export = MagicMock()
-    monkeypatch.setattr(evaluation_snapshot, "compile_snapshot", export)
+    monkeypatch.setattr(agent_snapshot, "compile_snapshot", export)
     monkeypatch.setattr(run_controls, "validate_selected_record", MagicMock())
     monkeypatch.setattr(run_preparation, "get_model_by_model_id", MagicMock())
-    monkeypatch.setattr(run_preparation, "create_model_config_list", AsyncMock(return_value=[]))
+    monkeypatch.setattr(run_preparation, "load_agent_model_catalog", Mock(return_value=[]))
     monkeypatch.setattr(run_preparation, "create_agent_config", create_config)
     monkeypatch.setattr(run_preparation, "query_current_version_no", lambda **_kwargs: 3)
     monkeypatch.setattr(run_preparation, "_ensure_agent_reasoning_snapshot", MagicMock())
@@ -187,9 +187,9 @@ async def test_create_agent_config_filters_root_knowledge_tools_before_cycle_che
         lambda **_kwargs: {"name": "root"},
     )
     monkeypatch.setattr(preparation_compiler, "query_sub_agent_relations", lambda **_kwargs: [])
-    runtime_mount = types.ModuleType("management.services.knowledge_base.mount")
+    runtime_mount = types.ModuleType("infrastructure.agent_knowledge_scope")
     runtime_mount.MANAGED_CLASSES = {"knowledge_search"}
-    monkeypatch.setitem(sys.modules, "management.services.knowledge_base.mount", runtime_mount)
+    monkeypatch.setitem(sys.modules, "infrastructure.agent_knowledge_scope", runtime_mount)
 
     with pytest.raises(WorkbenchError, match="WORKBENCH_AGENT_CYCLE"):
         await preparation_compiler.create_agent_config(

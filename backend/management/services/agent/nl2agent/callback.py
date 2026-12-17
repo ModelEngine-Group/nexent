@@ -4,7 +4,7 @@
 from agentos.protocol import NL2AgentToolCall
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.nl2agent_tool_scope import (
-    NL2AgentToolScopeUnavailable as NL2AgentToolScopeUnavailable,
+    NL2AgentToolScopeUnavailable,
     close_nl2agent_tool_grant as close_tool_grant,
     open_nl2agent_tool_grant as open_tool_grant,
     load_nl2agent_tool_grant,
@@ -13,7 +13,7 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 from infrastructure.redis.client import get_redis_client
 from nexent.core.concurrency import run_blocking
-from management.services.agent.nl2agent import tools as tools
+from management.services.agent.nl2agent import tools
 
 _TOOL_ARGUMENTS = {
     "search_installed_resources": ({"requirements"}, set()),

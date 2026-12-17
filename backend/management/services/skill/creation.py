@@ -7,8 +7,8 @@ from uuid import uuid4
 
 from contracts.agent import NL2SkillRunRequest
 from agentos.protocol import PreparedSkillCreatorRun
-from management.services.agent.runtime.events import iter_sse_frames
-from management.services.agent.preparation.evaluation_snapshot import build_evaluation_input
+from infrastructure.agent_output.agentos_events import iter_sse_frames
+from infrastructure.agent_snapshot_input import build_evaluation_input
 from management.services.agent.runtime.client import forward_creator_run
 from management.services.model.creator_snapshot import prepare_creator_model
 from infrastructure.agent_output.skill_creation import _extract_target_files, _normalize_draft_snapshot, project_creation_events

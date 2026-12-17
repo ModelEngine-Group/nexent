@@ -11,7 +11,8 @@ from agentos.protocol import (
     CompatibilityStop,
     CursorlessConversationResume,
 )
-from contracts.errors.exceptions import RuntimeServiceUnavailableError, WorkbenchError
+from agentos.errors import RuntimeServiceUnavailableError
+from contracts.errors.exceptions import WorkbenchError
 from infrastructure.rdb import conversation_admission_state as store
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from nexent.core.concurrency import run_blocking

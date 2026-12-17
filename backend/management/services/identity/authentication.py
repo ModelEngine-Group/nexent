@@ -63,10 +63,8 @@ from management.db.identity.token import (
 from management.db.identity.token import (
     list_tokens_by_user as list_tokens_by_user_record,
 )
-from management.db.identity.user_tenant import (
-    get_user_tenant_by_user_id,
-    insert_user_tenant,
-)
+from management.db.identity.membership import get_user_tenant_by_user_id
+from management.db.identity.user_tenant import insert_user_tenant
 from management.db.models import RolePermission, UserAccount
 from management.services.permission.asset_owner import (
     filter_accessible_routes_for_asset_owner_feature,

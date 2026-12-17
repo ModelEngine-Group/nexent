@@ -71,7 +71,7 @@ async def test_unsupported_knowledge_configuration_never_calls_runtime(mocker):
 
 @pytest.mark.asyncio
 async def test_public_validation_preserves_runtime_timeout_without_error_log(mocker, caplog):
-    from contracts.errors.exceptions import RuntimeServiceTimeoutError
+    from agentos.errors import RuntimeServiceTimeoutError
     from management.services.tool import validation
 
     caplog.clear()
