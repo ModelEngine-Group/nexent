@@ -138,7 +138,7 @@ def project_catalog_tool(tool: dict, local_tool_descriptions: dict) -> dict:
         description_zh = sdk_info.get("description_zh")
 
         # Merge params description_zh from SDK (independent of tool-level description_zh)
-        params = tool.get("params", [])
+        params = [dict(param) for param in tool.get("params") or []]
         if params:
             for param in params:
                 if not param.get("description_zh"):
@@ -148,6 +148,7 @@ def project_catalog_tool(tool: dict, local_tool_descriptions: dict) -> dict:
                                 "description_zh"
                             )
                             break
+            tool = {**tool, "params": params}
 
         # Merge SDK inputs: use DB as base, merge description_zh for existing keys,
         # add new keys from SDK. This ensures new inputs like kds_list appear even

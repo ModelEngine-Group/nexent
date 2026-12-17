@@ -4,33 +4,19 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Input,
-  Card,
-  Typography,
-  Tooltip,
-  Modal,
-  Form,
-  Tag,
-  Segmented,
-  Button,
-} from "antd";
+import { Input, Typography, Form, Tag, Segmented, Button } from "antd";
 import { Braces, FlaskConical, ListChecks, Play, X } from "lucide-react";
 
 import { ParamLabel } from "@/components/resource-picker/ParamDialog";
 
 import { Tool, ToolParam } from "@/types/agentConfig";
 import { KnowledgeBase } from "@/types/knowledgeBase";
-import {
-  validateTool,
-  parseToolInputs,
-  extractParameterNames,
-} from "@/services/agentConfigService";
+import { validateTool, parseToolInputs } from "@/services/agentConfigService";
 import log from "@/lib/logger";
 import { DEFAULT_TYPE } from "@/const/constants";
-import { getLocalizedDescription, mapKbIdsToDisplayNames } from "@/lib/utils";
+import { getLocalizedDescription } from "@/lib/utils";
 
-const { Text, Title } = Typography;
+const { Text } = Typography;
 
 function isBoundKnowledgeScope(
   value: unknown,
@@ -97,6 +83,7 @@ export interface ToolTestPanelProps {
   tool: Tool | null;
   /** Current configuration parameters */
   configParams: ToolParam[];
+  savedBinding?: { agentId: number; toolId: number };
   /** Restrict a retrieval test to the Agent's currently accessible bindings. */
   boundKnowledgeIds?: readonly string[];
   /** Callback when panel is closed */
@@ -151,24 +138,32 @@ export default function ToolTestPanel({
   visible,
   tool,
   configParams,
+  savedBinding,
   boundKnowledgeIds,
   onClose,
   toolRequiresKbSelection = false,
+  knowledgeBases = [],
   selectedKbIds = [],
   selectedKbDisplayNames = [],
   onOpenKbSelector,
-  onRemoveKb,
-  onTestPanelKbSelect,
   onTestPanelKbRemove,
-  testPanelKbIds = [],
-  testPanelKbDisplayNames = [],
+  testPanelKbIds = selectedKbIds,
+  testPanelKbDisplayNames = selectedKbDisplayNames,
   onTestPanelKbIdsChange,
   configInvalid = false,
-  toolKbType = null,
 }: ToolTestPanelProps) {
   const { t, i18n } = useTranslation("common");
   const [form] = Form.useForm();
   const query = Form.useWatch<string>("param_query", form);
+  const displayedScopeNames = testPanelKbIds.map((id, index) => {
+    const knowledgeBase = knowledgeBases.find((item) => String(item.id) === id);
+    return (
+      knowledgeBase?.display_name ||
+      knowledgeBase?.name ||
+      testPanelKbDisplayNames[index] ||
+      id
+    );
+  });
 
   // Track if form has been initialized (to avoid resetting user input)
   const formInitializedRef = useRef<boolean>(false);
@@ -176,8 +171,6 @@ export default function ToolTestPanel({
   const lastToolRef = useRef<string>("");
   // Track the last config params JSON to detect config changes
   const lastConfigParamsJsonRef = useRef<string>("");
-  // Track previous manual input mode to detect transitions (for syncing testPanelKbIds)
-  const prevManualInputModeRef = useRef(false);
 
   // Tool test related state
   const [testExecuting, setTestExecuting] = useState<boolean>(false);
@@ -189,12 +182,7 @@ export default function ToolTestPanel({
   const [isManualInputMode, setIsManualInputMode] = useState(false);
   const [manualJsonInput, setManualJsonInput] = useState<string>("");
   const [isParseSuccessful, setIsParseSuccessful] = useState<boolean>(false);
-  const isAidpRuntimeSelection =
-    toolKbType === "aidp_search" || toolKbType === "ind_aidp_search";
-  const knowledgeScopeParam = isAidpRuntimeSelection ? "kds_list" : "index_names";
-  const isKnowledgeBaseSearchTool =
-    tool?.origin_name === "knowledge_base_search" ||
-    tool?.name === "knowledge_base_search";
+  const knowledgeScopeParam = "index_names";
 
   // Reset form initialization flag when modal is closed or tool changes
   useEffect(() => {
@@ -244,7 +232,22 @@ export default function ToolTestPanel({
 
     // Parse inputs definition from tool inputs field
     try {
-      const parsedInputs = parseToolInputs(tool.inputs || "");
+      const parsedInputs = parseToolInputs(tool.inputs || "") || {};
+      if (toolRequiresKbSelection) {
+        const scope =
+          parsedInputs.index_names ??
+          parsedInputs.kds_list ??
+          parsedInputs.dataset_ids;
+        const queryInput = parsedInputs.query ?? parsedInputs.question;
+        delete parsedInputs.kds_list;
+        delete parsedInputs.dataset_ids;
+        delete parsedInputs.question;
+        parsedInputs.query = queryInput ?? {
+          type: "string",
+          description: "Query",
+        };
+        parsedInputs.index_names = { ...scope, type: "array" };
+      }
       // Check if parsing was successful (not empty object)
       const isSuccessful = Object.keys(parsedInputs).length > 0;
       setIsParseSuccessful(isSuccessful);
@@ -258,31 +261,8 @@ export default function ToolTestPanel({
         Object.entries(parsedInputs).forEach(([paramName, paramInfo]) => {
           const paramType = paramInfo?.type || DEFAULT_TYPE;
 
-          // Check if this is the KB selector parameter and KB selection is enabled
-          // Haotian and iData use dataset_ids, ragflow_search also uses dataset_ids, others use index_names
-          const isKbSelectorParam =
-            (paramName === "index_names" &&
-              toolRequiresKbSelection &&
-              toolKbType !== "haotian_search" &&
-              toolKbType !== "idata_search" &&
-              !isAidpRuntimeSelection &&
-              toolKbType !== "ragflow_search") ||
-            (paramName === "dataset_ids" &&
-              toolRequiresKbSelection &&
-              (toolKbType === "haotian_search" ||
-                toolKbType === "idata_search" ||
-                toolKbType === "ragflow_search")) ||
-            (paramName === "kds_list" &&
-              toolRequiresKbSelection &&
-              isAidpRuntimeSelection);
-
-          if (isKbSelectorParam) {
-            // For aidp_search kds_list: use testPanelKbIds (independent from config's selectedKbIds)
-            // For other tools: use selectedKbIds
-            const kbIds =
-              paramName === "kds_list" && isAidpRuntimeSelection
-                ? testPanelKbIds
-                : selectedKbIds;
+          if (toolRequiresKbSelection && paramName === knowledgeScopeParam) {
+            const kbIds = testPanelKbIds;
             if (kbIds.length > 0) {
               parameterValues[paramName] = kbIds;
               formValues[`param_${paramName}`] = kbIds;
@@ -381,142 +361,35 @@ export default function ToolTestPanel({
     }
   }, [tool, toolRequiresKbSelection, visible, form, configParams]);
 
-  // Sync KB selection with form values when the relevant IDs change.
-  // - aidp_search: uses testPanelKbIds (independent test panel state)
-  // - other tools: uses selectedKbIds (shared config state)
   useEffect(() => {
-    if (!toolRequiresKbSelection) return;
-
-    const isHaotianOrIdata =
-      toolKbType === "haotian_search" || toolKbType === "idata_search";
-    const isAidpOrKbSearch =
-      isAidpRuntimeSelection || isKnowledgeBaseSearchTool;
-
-    // Determine source of truth, field name, and state key for each tool type
-    let ids: string[];
-    let fieldName: string;
-    let stateKey: string;
-
-    if (isAidpOrKbSearch) {
-      // aidp_search and knowledge_base_search use independent test panel KB state
-      ids = testPanelKbIds;
-      fieldName = isAidpRuntimeSelection
-        ? "param_kds_list"
-        : "param_index_names";
-      stateKey = isAidpRuntimeSelection ? "kds_list" : "index_names";
-    } else if (isHaotianOrIdata) {
-      ids = selectedKbIds;
-      fieldName = "param_dataset_ids";
-      stateKey = "dataset_ids";
-    } else {
-      ids = selectedKbIds;
-      fieldName = "param_index_names";
-      stateKey = "index_names";
-    }
-
-    const currentValue = form.getFieldValue(fieldName);
-    const idsMatch =
-      Array.isArray(currentValue) &&
-      currentValue.length === ids.length &&
-      currentValue.every((id: string, i: number) => id === ids[i]);
-
-    if (idsMatch) return;
-
-    form.setFieldValue(fieldName, ids);
-    setParameterValues((prev) => ({ ...prev, [stateKey]: ids }));
-    setManualJsonInput((prev) => {
+    if (!visible || !toolRequiresKbSelection) return;
+    const currentIds = form.getFieldValue("param_index_names");
+    if (
+      Array.isArray(currentIds) &&
+      currentIds.length === testPanelKbIds.length &&
+      currentIds.every(
+        (id: string, index: number) => id === testPanelKbIds[index]
+      )
+    )
+      return;
+    form.setFieldValue("param_index_names", testPanelKbIds);
+    setParameterValues((previous) => ({
+      ...previous,
+      index_names: testPanelKbIds,
+    }));
+    setManualJsonInput((previous) => {
       try {
-        const parsed = JSON.parse(prev);
-        parsed[stateKey] = ids;
-        return JSON.stringify(parsed, null, 2);
+        const values = JSON.parse(previous);
+        return JSON.stringify(
+          { ...values, index_names: testPanelKbIds },
+          null,
+          2
+        );
       } catch {
-        return prev;
+        return previous;
       }
     });
-  }, [
-    selectedKbIds,
-    testPanelKbIds,
-    toolRequiresKbSelection,
-    toolKbType,
-    isAidpRuntimeSelection,
-    form,
-  ]);
-
-  // Handle aidp_search testPanelKbIds that may arrive after initial form setup.
-  // This runs when testPanelKbIds transitions from [] to non-empty so the form
-  // and parameterValues are pre-populated before the user sees the panel.
-  // For both aidp_search and knowledge_base_search, when testPanelKbIds arrives
-  // (after modal reopens or parent sync), pre-populate the form and manual JSON.
-  useEffect(() => {
-    if (!visible) return;
-    if (!toolRequiresKbSelection) return;
-    if (testPanelKbIds.length === 0) return;
-    if (!isAidpRuntimeSelection && !isKnowledgeBaseSearchTool) return;
-
-    const fieldName = isAidpRuntimeSelection
-      ? "param_kds_list"
-      : "param_index_names";
-    const stateKey = isAidpRuntimeSelection ? "kds_list" : "index_names";
-
-    const currentValue = form.getFieldValue(fieldName);
-    const idsMatch =
-      Array.isArray(currentValue) &&
-      currentValue.length === testPanelKbIds.length &&
-      currentValue.every((id: string, i: number) => id === testPanelKbIds[i]);
-
-    if (idsMatch) return;
-
-    form.setFieldValue(fieldName, testPanelKbIds);
-    setParameterValues((prev) => ({ ...prev, [stateKey]: testPanelKbIds }));
-    setManualJsonInput((prev) => {
-      try {
-        const parsed = JSON.parse(prev);
-        parsed[stateKey] = testPanelKbIds;
-        return JSON.stringify(parsed, null, 2);
-      } catch {
-        return prev;
-      }
-    });
-  }, [
-    testPanelKbIds,
-    visible,
-    toolRequiresKbSelection,
-    isAidpRuntimeSelection,
-    form,
-  ]);
-
-  // When switching back from manual mode to parsed mode, extract kds_list/index_names from
-  // the manual JSON and notify the parent so testPanelKbIds stays in sync.
-  useEffect(() => {
-    if (prevManualInputModeRef.current && !isManualInputMode) {
-      // Transitioned from manual → parsed mode
-      if (
-        (isAidpRuntimeSelection || isKnowledgeBaseSearchTool) &&
-        onTestPanelKbIdsChange &&
-        !boundKnowledgeIds
-      ) {
-        try {
-          const parsed = JSON.parse(manualJsonInput);
-          const kbIds = isAidpRuntimeSelection
-            ? parsed.kds_list
-            : parsed.index_names;
-          if (Array.isArray(kbIds) && kbIds.length > 0) {
-            onTestPanelKbIdsChange(kbIds, kbIds);
-          }
-        } catch {
-          // ignore invalid JSON
-        }
-      }
-    }
-    prevManualInputModeRef.current = isManualInputMode;
-  }, [
-    isManualInputMode,
-    manualJsonInput,
-    isAidpRuntimeSelection,
-    isKnowledgeBaseSearchTool,
-    onTestPanelKbIdsChange,
-    boundKnowledgeIds,
-  ]);
+  }, [form, testPanelKbIds, toolRequiresKbSelection, visible]);
 
   // Close test panel
   const handleClose = () => {
@@ -526,31 +399,6 @@ export default function ToolTestPanel({
   // Execute tool test
   const executeTest = async () => {
     if (!tool || testExecuting || configInvalid) return;
-
-    // Validate that knowledge base is selected when required
-    // For aidp_search and knowledge_base_search, use test panel's independent KB state
-    let kbIds =
-      isAidpRuntimeSelection || isKnowledgeBaseSearchTool
-        ? testPanelKbIds
-        : selectedKbIds;
-    if (isManualInputMode && isAidpRuntimeSelection) {
-      try {
-        const manualParams = JSON.parse(manualJsonInput);
-        if (Array.isArray(manualParams.kds_list)) {
-          kbIds = manualParams.kds_list;
-        }
-      } catch {
-        // The detailed invalid-JSON error is reported below.
-      }
-    }
-    if (
-      toolRequiresKbSelection &&
-      !isKnowledgeBaseSearchTool &&
-      kbIds.length === 0
-    ) {
-      setTestResult(`Test failed: Please select at least one knowledge base`);
-      return;
-    }
 
     setTestExecuting(true);
 
@@ -609,47 +457,10 @@ export default function ToolTestPanel({
             }
           }
 
-          // KB selector params for non-knowledge_base_search tools
-          const isKbSelectorParam =
-            (paramName === "index_names" ||
-              paramName === "dataset_ids" ||
-              paramName === "kds_list") &&
-            toolRequiresKbSelection;
-
-          // For knowledge_base_search: index_names is a runtime input (not config).
-          // The KB selector uses testPanelKbIds (independent from config).
-          // Handle explicitly: read from form if available, else from testPanelKbIds.
-          if (isKnowledgeBaseSearchTool && paramName === "index_names") {
-            if (Array.isArray(effectiveValue) && effectiveValue.length > 0) {
-              toolParams.index_names = effectiveValue;
-            } else if (testPanelKbIds.length > 0) {
-              toolParams.index_names = testPanelKbIds;
-            }
-            return;
-          }
-
-          // For aidp_search kds_list: prioritize testPanelKbIds (from test panel KB selector)
-          // over form value (which may be [] from initialization timing).
-          // Fallback to form value if testPanelKbIds is also empty.
-          if (paramName === "kds_list" && isAidpRuntimeSelection) {
-            if (Array.isArray(effectiveValue) && effectiveValue.length > 0) {
-              toolParams[paramName] = effectiveValue;
-            } else if (testPanelKbIds.length > 0) {
-              toolParams[paramName] = testPanelKbIds;
-            }
-            return;
-          }
-
-          if (isKbSelectorParam && !isKnowledgeBaseSearchTool) {
-            if (Array.isArray(effectiveValue) && effectiveValue.length > 0) {
-              toolParams[paramName] = effectiveValue;
-            } else {
-              const kbIds =
-                paramName === "kds_list" && isAidpRuntimeSelection
-                  ? testPanelKbIds
-                  : selectedKbIds;
-              toolParams[paramName] = kbIds;
-            }
+          if (toolRequiresKbSelection && paramName === knowledgeScopeParam) {
+            toolParams.index_names = Array.isArray(effectiveValue)
+              ? effectiveValue
+              : testPanelKbIds;
             return;
           }
 
@@ -697,103 +508,44 @@ export default function ToolTestPanel({
         });
       }
 
-      if (isKnowledgeBaseSearchTool) {
-        if (
-          !Array.isArray(toolParams.index_names) ||
-          toolParams.index_names.length === 0
-        ) {
-          setTestResult(
-            `Test failed: Please provide non-empty index_names in input params`
-          );
-          return;
-        }
-      }
-
-      // Prepare KB selection parameter based on tool type
-      // These are init-time configuration parameters, not forward() parameters
-      let kbSelectionConfig: Record<string, any> = {};
-      // Determine KB selection config based on tool type
-      // For aidp_search, use testPanelKbIds (independent from config's selectedKbIds)
-      const aidpKbIds = isAidpRuntimeSelection ? testPanelKbIds : selectedKbIds;
-      if (toolRequiresKbSelection && aidpKbIds.length > 0) {
-        // Determine the correct parameter name based on tool type
-        if (tool?.name === "dify_search" || tool?.name === "ragflow_search") {
-          kbSelectionConfig = { dataset_ids: JSON.stringify(aidpKbIds) };
-        } else if (
-          tool?.name === "haotian_search" ||
-          tool?.name === "idata_search"
-        ) {
-          // Haotian and iData use dataset_ids as an array
-          kbSelectionConfig = { dataset_ids: aidpKbIds };
-        } else if (isAidpRuntimeSelection) {
-          // AIDP uses kds_list as an array
-          kbSelectionConfig = { kds_list: aidpKbIds };
-        } else if (!isKnowledgeBaseSearchTool) {
-          // datamate_search uses index_names in config
-          kbSelectionConfig = { index_names: aidpKbIds };
-        }
-      }
-
-      // Prepare configuration parameters from currentParams
-      // Filter out index_names/dataset_ids from configs when KB selection is enabled
-      // since KB IDs are provided via kbSelectionConfig above
       const configs = (configParams || []).reduce(
         (acc: Record<string, any>, param: ToolParam) => {
-          // Skip index_names when KB selection is enabled (provided via kbSelectionConfig)
-          // For haotian_search and idata_search: skip only index_names (dataset_ids is handled by kbSelectionConfig)
-          // For other KB tools: skip both index_names and dataset_ids
-          if (toolRequiresKbSelection) {
-            if (param.name === "index_names" && !isKnowledgeBaseSearchTool) {
-              return acc;
-            }
-            if (
-              param.name === "dataset_ids" &&
-              tool?.name !== "haotian_search" &&
-              tool?.name !== "idata_search"
-            ) {
-              return acc;
-            }
-            if (
-              param.name === "kds_list" &&
-              tool?.name !== "aidp_search" &&
-              tool?.name !== "ind_aidp_search"
-            ) {
-              return acc;
-            }
+          if (savedBinding && param.configured && (param.value == null || param.value === "")) {
+            return acc;
           }
-          // Ensure top_k is always a number, not an array
-          if (param.name === "top_k" && Array.isArray(param.value)) {
-            acc[param.name] = param.value[0] || 3;
-          } else {
-            acc[param.name] = param.value;
+          if (
+            toolRequiresKbSelection &&
+            ["index_names", "dataset_ids", "kds_list"].includes(param.name)
+          ) {
+            return acc;
           }
+          acc[param.name] =
+            param.name === "top_k" && Array.isArray(param.value)
+              ? param.value[0] || 3
+              : param.value;
           return acc;
         },
-        {} as Record<string, any>
+        {}
       );
 
-      if (boundKnowledgeIds) {
+      if (toolRequiresKbSelection) {
+        const allowedIds = boundKnowledgeIds ?? selectedKbIds;
         const searchQuery =
           typeof toolParams.query === "string" ? toolParams.query.trim() : "";
-        const ids =
-          toolParams[knowledgeScopeParam] === undefined
-            ? testPanelKbIds
-            : toolParams[knowledgeScopeParam];
+        const ids = toolParams.index_names ?? testPanelKbIds;
         if (
           !searchQuery ||
-          !isBoundKnowledgeScope(ids, boundKnowledgeIds) ||
+          !isBoundKnowledgeScope(ids, allowedIds) ||
           ids.length === 0
         ) {
           setTestResult(t("agent.knowledge.test.invalidInputs"));
           return;
         }
         toolParams.query = searchQuery;
-        toolParams[knowledgeScopeParam] = ids;
-        kbSelectionConfig = { [knowledgeScopeParam]: ids };
+        toolParams.index_names = ids;
+        configs.index_names = allowedIds;
       }
 
-      // Merge KB selection config into configs
-      const finalConfigs = { ...configs, ...kbSelectionConfig };
       // Call validateTool with parameters
       const toolName = tool.origin_name || tool.name || "";
       const toolSource = tool.source || "";
@@ -802,8 +554,9 @@ export default function ToolTestPanel({
         toolSource, // Tool source
         tool.usage || "", // Tool usage
         toolParams, // tool input parameters
-        finalConfigs, // tool configuration parameters
-        i18n.language.toLowerCase().startsWith("en") ? "en" : "zh"
+        configs, // tool configuration parameters
+        i18n.language.toLowerCase().startsWith("en") ? "en" : "zh",
+        ...(savedBinding ? [savedBinding] as const : [])
       );
 
       // Format the JSON string response
@@ -888,7 +641,7 @@ export default function ToolTestPanel({
                 ]}
                 onChange={(value) => {
                   const newMode = value === "json";
-                  if (newMode || !boundKnowledgeIds) {
+                  if (newMode || !toolRequiresKbSelection) {
                     setIsManualInputMode(newMode);
                   }
 
@@ -900,22 +653,11 @@ export default function ToolTestPanel({
                     Object.keys(parameterValues).forEach((paramName) => {
                       const formValue = currentFormValues[`param_${paramName}`];
 
-                      // Check if this is a KB selector parameter
-                      const isKbSelectorParam =
-                        (paramName === "index_names" ||
-                          paramName === "dataset_ids" ||
-                          paramName === "kds_list") &&
-                        toolRequiresKbSelection;
-
-                      // Handle KB selector parameters - use testPanelKbIds for aidp, selectedKbIds for others
-                      if (isKbSelectorParam && !isKnowledgeBaseSearchTool) {
-                        const kbIds =
-                          paramName === "kds_list" && isAidpRuntimeSelection
-                            ? testPanelKbIds
-                            : selectedKbIds;
-                        if (kbIds.length > 0) {
-                          currentParamsJson[paramName] = kbIds;
-                        }
+                      if (
+                        toolRequiresKbSelection &&
+                        paramName === knowledgeScopeParam
+                      ) {
+                        currentParamsJson[paramName] = testPanelKbIds;
                         return;
                       }
 
@@ -972,13 +714,20 @@ export default function ToolTestPanel({
                     // Switching to parsed mode - parse manual JSON and set to form
                     try {
                       const manualParams = JSON.parse(manualJsonInput);
-                      if (boundKnowledgeIds) {
+                      if (toolRequiresKbSelection) {
                         const ids =
                           manualParams[knowledgeScopeParam] === undefined
                             ? testPanelKbIds
                             : manualParams[knowledgeScopeParam];
-                        if (!isBoundKnowledgeScope(ids, boundKnowledgeIds)) {
-                          setTestResult(t("agent.knowledge.test.invalidInputs"));
+                        if (
+                          !isBoundKnowledgeScope(
+                            ids,
+                            boundKnowledgeIds ?? selectedKbIds
+                          )
+                        ) {
+                          setTestResult(
+                            t("agent.knowledge.test.invalidInputs")
+                          );
                           return;
                         }
                         manualParams[knowledgeScopeParam] = [...new Set(ids)];
@@ -992,9 +741,7 @@ export default function ToolTestPanel({
 
                         // Check if this is a KB selector parameter
                         const isKbSelectorParam =
-                          (paramName === "index_names" ||
-                            paramName === "dataset_ids" ||
-                            paramName === "kds_list") &&
+                          paramName === knowledgeScopeParam &&
                           toolRequiresKbSelection;
 
                         if (manualValue !== undefined) {
@@ -1030,7 +777,7 @@ export default function ToolTestPanel({
                         }
                       });
                       form.setFieldsValue(formValues);
-                      if (boundKnowledgeIds) {
+                      if (toolRequiresKbSelection) {
                         const ids = manualParams[knowledgeScopeParam];
                         onTestPanelKbIdsChange?.(ids, ids);
                         setTestResult((result) =>
@@ -1041,7 +788,7 @@ export default function ToolTestPanel({
                         setIsManualInputMode(false);
                       }
                     } catch (error) {
-                      if (boundKnowledgeIds) {
+                      if (toolRequiresKbSelection) {
                         setTestResult(t("agent.knowledge.test.invalidInputs"));
                       }
                       log.error(
@@ -1087,26 +834,9 @@ export default function ToolTestPanel({
                   const fieldName = `param_${paramName}`;
                   const rules: any[] = [];
 
-                  // Check if this is the KB selector parameter and KB selection is enabled
-                  // Haotian uses dataset_ids, others use index_names
-                  // For aidp_search, kds_list should be shown in both config AND input areas
                   const isKbSelectorParam =
-                    (paramName === "index_names" ||
-                      paramName === "dataset_ids" ||
-                      paramName === "kds_list") &&
-                    toolRequiresKbSelection;
-
-                  // KB selection is configured in the upper config area.
-                  // For index_names/dataset_ids: do not render duplicated KB params in test input area.
-                  // For aidp_search kds_list: render it in test input area so user can override KB selection.
-                  const shouldHideKbSelector =
-                    isKbSelectorParam &&
-                    !isKnowledgeBaseSearchTool &&
-                    !(isAidpRuntimeSelection && paramName === "kds_list");
-
-                  if (shouldHideKbSelector) {
-                    return null;
-                  }
+                    toolRequiresKbSelection &&
+                    paramName === knowledgeScopeParam;
 
                   // Add type-specific validation rules
                   switch (paramInfo?.type || DEFAULT_TYPE) {
@@ -1195,21 +925,10 @@ export default function ToolTestPanel({
                         rules={rules}
                         style={{ marginBottom: 16 }}
                       >
-                        {/* KB selector for knowledge_base_search tool */}
-                        {isKnowledgeBaseSearchTool &&
-                        paramName === "index_names" ? (
+                        {isKbSelectorParam ? (
                           <KbSelectorDisplay
                             selectedKbIds={testPanelKbIds}
-                            selectedKbDisplayNames={testPanelKbDisplayNames}
-                            kbPlaceholder={kbPlaceholder}
-                            onOpenKbSelector={onOpenKbSelector}
-                            onKbRemove={onTestPanelKbRemove}
-                          />
-                        ) : isAidpRuntimeSelection &&
-                          paramName === "kds_list" ? (
-                          <KbSelectorDisplay
-                            selectedKbIds={testPanelKbIds}
-                            selectedKbDisplayNames={testPanelKbDisplayNames}
+                            selectedKbDisplayNames={displayedScopeNames}
                             kbPlaceholder={kbPlaceholder}
                             onOpenKbSelector={onOpenKbSelector}
                             onKbRemove={onTestPanelKbRemove}
@@ -1240,9 +959,9 @@ export default function ToolTestPanel({
             testExecuting ||
             configInvalid ||
             Boolean(
-              boundKnowledgeIds &&
-                !isManualInputMode &&
-                (!query?.trim() || !testPanelKbIds.length)
+              toolRequiresKbSelection &&
+              !isManualInputMode &&
+              (!query?.trim() || !testPanelKbIds.length)
             )
           }
         >

@@ -268,6 +268,7 @@ export const API_ENDPOINTS = {
     list: `${API_BASE_URL}/tool/list`,
     update: `${API_BASE_URL}/tool/update`,
     search: `${API_BASE_URL}/tool/search`,
+    knowledgeOptions: `${API_BASE_URL}/tool/knowledge-options`,
     updateTool: `${API_BASE_URL}/tool/scan_tool`,
     validate: `${API_BASE_URL}/tool/validate`,
     loadConfig: (toolId: number) =>
@@ -733,6 +734,7 @@ export const API_ENDPOINTS = {
       const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
       return `${API_BASE_URL}/skills/${skillName}/files/${encodedPath}`;
     },
+    instance: `${API_BASE_URL}/skills/instance`,
     instanceList: `${API_BASE_URL}/skills/instance/list`,
     instanceUpdate: `${API_BASE_URL}/skills/instance/update`,
     scan: `${API_BASE_URL}/skills/scan_skill`,
@@ -993,6 +995,7 @@ export const API_ENDPOINTS = {
     delete: (groupId: number) => `${API_BASE_URL}/groups/${groupId}`,
     move: (groupId: number) => `${API_BASE_URL}/groups/${groupId}/parent`,
     batchDelete: `${API_BASE_URL}/groups/batch/delete`,
+    deleteImpact: `${API_BASE_URL}/groups/delete-impact`,
     batchMove: `${API_BASE_URL}/groups/batch/parent`,
     batchAddMembers: `${API_BASE_URL}/groups/members/batch`,
     // Group members

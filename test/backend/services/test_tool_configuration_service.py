@@ -207,6 +207,7 @@ sys.modules['redis.lock'] = MagicMock()
 
 # Mock nexent.core.utils.observer before management.services.skill.service is imported
 nexent_core_utils = _create_package_mock('nexent.core.utils')
+nexent_core_utils.__path__ = [str(SDK_ROOT / 'nexent/core/utils')]
 sys.modules['nexent.core.utils'] = nexent_core_utils
 nexent_core_utils_observer = types.ModuleType('nexent.core.utils.observer')
 nexent_core_utils_observer.MessageObserver = MagicMock()
@@ -490,6 +491,10 @@ gateway_stub = types.ModuleType('management.services.model.adapter')
 gateway_stub.get_llm_adapter = MagicMock()
 gateway_stub.get_vlm_adapter = MagicMock()
 sys.modules[gateway_stub.__name__] = gateway_stub
+knowledge_service = sys.modules["management.services.knowledge_base.service"]
+knowledge_service.ElasticSearchService.filter_accessible_indices.side_effect = (
+    lambda indices, **_: list(indices)
+)
 backend_services_module = importlib.import_module(
     'management.services.tool.configuration')
 # Ensure services package can resolve tool_configuration_service for patching
@@ -1073,13 +1078,24 @@ class TestListAllTools:
         assert result[0]["params"] == []  # default value
 
 
+@pytest.fixture
+def shared_catalog_ids(monkeypatch):
+    from management.services.skill import shared_tool
+
+    lookup = Mock(return_value=set())
+    monkeypatch.setattr(shared_tool, "shared_catalog_tool_ids", lookup)
+    return lookup
+
+
+@pytest.mark.usefixtures("shared_catalog_ids")
 class TestListAllToolsWithLabels:
     """Test list_all_tools with the labels parameter exercising the real function body."""
 
     @patch_import_context('management.services.tool.configuration.get_local_tools_description_zh')
     @patch_import_context('management.services.tool.configuration.query_all_tools')
-    async def test_list_all_tools_without_labels(self, mock_query, mock_descriptions):
-        """list_all_tools without labels calls query_all_tools."""
+    async def test_list_all_tools_without_labels(self, mock_query, mock_descriptions, shared_catalog_ids):
+        """Mark a shared Local Tool in the unfiltered catalog."""
+        shared_catalog_ids.return_value = {1}
         mock_query.return_value = [
             {"tool_id": 1, "name": "t1", "description": "d1", "source": "local",
              "params": [], "inputs": "{}", "is_available": True, "create_time": "", "usage": ""}
@@ -1091,6 +1107,8 @@ class TestListAllToolsWithLabels:
 
         assert len(result) == 1
         assert result[0]["tool_id"] == 1
+        assert result[0]["config_source"] == "tool"
+        shared_catalog_ids.assert_called_once_with("tenant1", [1])
         mock_query.assert_called_once_with("tenant1")
 
     @patch_import_context('management.services.tool.configuration.get_user_email_map')
@@ -2649,6 +2667,7 @@ class TestGetLocalToolsDescriptionZh:
         assert "params" in tool_info
         assert "inputs" in tool_info
 
+@pytest.mark.usefixtures("shared_catalog_ids")
 class TestGetLocalToolsDescriptionZhCoverage:
     """Additional tests for description_zh coverage in get_local_tools and list_all_tools."""
 
@@ -3463,10 +3482,12 @@ class TestUpdateToolInfoImplAidpPermission:
 
 
 @patch_import_context("management.services.tool.configuration._resolve_aidp_snapshot")
-@patch_import_context("management.services.tool.configuration._is_aidp_search_tool", return_value=True)
+@patch_import_context("management.services.tool.discovery.query_tools_by_ids", return_value=[
+    {"name": "shared_knowledge", "class_name": "AidpSearchTool", "source": "local"},
+])
 @patch_import_context("management.services.tool.configuration.query_tool_instances_by_id")
 def test_search_aidp_tool_config_only_returns_visible_selected_ids(
-    mock_existing, _mock_is_aidp, mock_snapshot
+    mock_existing, _mock_definition, mock_snapshot
 ):
     mock_existing.return_value = {
         "params": {"kds_list": ["visible", "hidden"], "top_k": 5},
@@ -3478,8 +3499,10 @@ def test_search_aidp_tool_config_only_returns_visible_selected_ids(
 
     from management.services.tool.configuration import search_tool_info_impl
     result = search_tool_info_impl(3, 9, "tenant1", "user1")
+    canonical = search_tool_info_impl(3, 9, "tenant1", "user1", canonical_schema=True)
 
     assert result["params"] == {"kds_list": ["visible"], "top_k": 5}
+    assert canonical["params"] == {"index_names": ["visible"], "top_k": 5}
 
 
 class TestValidateLocalToolAidpSearch:
@@ -3980,6 +4003,7 @@ def test_aidp_catalog_optional_candidates_are_numeric_and_following(mocker):
     assert params["vector_candidates"]["constraints"]=={"ge":1,"le":500}
     assert params["graph_reranking_enable"]["type"]=="boolean"
 
+@pytest.mark.usefixtures("shared_catalog_ids")
 class TestDeepSeekSearchConfiguration:
     @pytest.mark.asyncio
     async def test_stale_catalog_uses_current_parameter_names_and_tooltip(self):

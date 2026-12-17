@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: SBL-DELEGATION-20261215
+  change_type: bugfix
+  bug_id: SBL-DELEGATION-20261215
+  title: Keep authorized delegation independent of parent kernel availability
+  description: PR 4641 review found two missed delegation forms and a SESSION callback dependency.
+  observed_behavior: External and parallel delegations acquired a parent kernel. A Linux SESSION created by a worker without tools lacked the host mapping needed by a later sibling.
+  expected_behavior: Dispatch only identity-verified delegates and literal parallel batches without a parent kernel. Enforce remote isolation before transport and provision the native SESSION callback mapping at creation.
+  escaped_stage: D1
+  coverage_gap:
+    type: missing_assertion
+    description: Existing tests covered single local delegation and first workers that already needed callbacks.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SBL-001]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SBL-CORE-D3-001, SBL-REMOTE-D3-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Exercise A2A allow and deny paths without building a local Python executor.
+    - Accept bound parallel delegation and reject replacements, shadowed bindings and mixed actions.
+    - Verify native Docker callback mapping even when the first worker has no host tools.
+    reason: Factory, grammar and Docker creation arguments require deterministic unit checks.
+    test_selectors:
+    - test/sdk/core/agents/test_nexent_agent_tool_fastpath_policy.py
+    - test/sdk/core/agents/test_sandbox.py
+    - test/sdk/core/agents/test_sandbox_system_network.py
+  notes: Reuse SBL-CORE for lifecycle and SBL-REMOTE for transport regression. Unit tests separately verify delegation and host mapping under SBL-R01, SBL-R02 and SBL-R05.

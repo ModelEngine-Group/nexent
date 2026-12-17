@@ -766,7 +766,16 @@ class TestGroupDeletion:
 
     def test_delete_group_rejected_with_children_payload(self):
         """Test structured HAS_CHILDREN rejection is returned as the JSON body"""
-        payload = {"reason": "HAS_CHILDREN", "message": "Delete or move child groups first"}
+        payload = {
+            "reason": "HAS_CHILDREN",
+            "child_count": 2,
+            "member_count": 3,
+            "member_names": ["Zhang Wei", "Li Na", "Wang Fang"],
+            "message": (
+                "Group still has 2 child groups and 3 members: Zhang Wei, Li Na, Wang Fang. "
+                "Delete or move the child groups and remove the members first"
+            ),
+        }
         error = ValidationError(payload["message"])
         error.payload = payload
         with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
@@ -1187,7 +1196,10 @@ class TestGroupBatchDelete:
             data = response.json()
             assert data["message"] == "Groups deleted successfully"
             assert data["data"] == result
-            mock_batch_delete.assert_called_once_with(group_ids=[5], user_id="user-123")
+            mock_batch_delete.assert_called_once_with(
+                group_ids=[5], user_id="user-123",
+                expected_group_ids=None, expected_member_binding_count=None,
+            )
 
     def test_batch_delete_groups_rejects_empty_selection(self):
         """An empty group_ids list fails schema validation before reaching the service"""
@@ -1265,6 +1277,74 @@ class TestGroupBatchDelete:
 
             assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
             assert response.json()["detail"] == "Failed to delete groups"
+
+    def test_batch_delete_groups_passes_the_confirmed_scope(self):
+        """The optional expected-scope fields reach the service unchanged."""
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_delete_groups') as mock_batch_delete:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_delete.return_value = {
+                "deleted_group_ids": [5, 6], "deleted_count": 2,
+                "unbound_member_count": 1, "requested_count": 1,
+            }
+
+            response = client.post(
+                "/groups/batch/delete",
+                json={"group_ids": [5], "expected_group_ids": [5, 6], "expected_member_binding_count": 1},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.OK
+            mock_batch_delete.assert_called_once_with(
+                group_ids=[5], user_id="user-123",
+                expected_group_ids=[5, 6], expected_member_binding_count=1,
+            )
+
+    def test_batch_delete_groups_scope_changed_maps_to_409_with_payload(self):
+        """A confirmed scope that changed under the lock is a 409 carrying the structured reason."""
+        payload = {
+            "reason": "SCOPE_CHANGED",
+            "group_ids": [5, 6],
+            "member_binding_count": 2,
+            "message": "The deletion scope changed since it was previewed; review the impact and confirm again",
+        }
+        error = ValidationError(payload["message"])
+        error.payload = payload
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_delete_groups') as mock_batch_delete:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_delete.side_effect = error
+
+            response = client.post(
+                "/groups/batch/delete",
+                json={"group_ids": [5], "expected_group_ids": [5]},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.CONFLICT
+            assert response.json() == payload
+
+    def test_batch_delete_groups_structured_payload_maps_to_400(self):
+        """A non-scope structured rejection keeps the 400 + payload shape of the single delete."""
+        payload = {"reason": "HAS_MEMBERS", "member_count": 2, "message": "Remove them first"}
+        error = ValidationError(payload["message"])
+        error.payload = payload
+        with patch('management.api.identity.group.get_current_user_id') as mock_get_user, \
+             patch('management.api.identity.group.batch_delete_groups') as mock_batch_delete:
+
+            mock_get_user.return_value = ("user-123", "tenant-123")
+            mock_batch_delete.side_effect = error
+
+            response = client.post(
+                "/groups/batch/delete",
+                json={"group_ids": [5]},
+                headers={"Authorization": "Bearer token"},
+            )
+
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            assert response.json() == payload
 
 
 class TestGroupBatchMove:
