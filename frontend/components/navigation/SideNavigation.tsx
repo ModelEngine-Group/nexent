@@ -206,9 +206,10 @@ function isRouteAccessible(
     return false;
   }
 
-  // Ontology has its own menu and is only available in AIDP mode.
+  // The ontology entry is an AIDP-mode child of the knowledge configuration
+  // permission. It must not appear in the local knowledge-base deployment.
   if (route.path === "/knowledges/ontology") {
-    return enableAidpKnowledge && canAccessRoute(route.path);
+    return enableAidpKnowledge && canAccessRoute("/knowledges");
   }
 
   return canAccessRoute(route.path);

@@ -306,42 +306,26 @@ export default function RoleList({
     return labels;
   }, [catalogActions]);
 
-  const displayCatalog = useMemo(
-    () =>
-      catalog
-        .map((pageDef) => ({
-          ...pageDef,
-          resources: pageDef.resources.filter((resource) => {
-            if (resource.key === "kb") return !enableAidpKnowledge;
-            if (resource.key === "aidp_kb" || resource.key === "aidp_ontology")
-              return enableAidpKnowledge;
-            return true;
-          }),
-        }))
-        .filter((pageDef) => pageDef.resources.length > 0),
-    [catalog, enableAidpKnowledge]
-  );
-
   const pageByResourceKey = useMemo(() => {
     const map = new Map<string, PermissionPage>();
-    displayCatalog.forEach((pageDef) =>
+    catalog.forEach((pageDef) =>
       pageDef.resources.forEach((resource) => map.set(resource.key, pageDef))
     );
     return map;
-  }, [displayCatalog]);
+  }, [catalog]);
 
   const pointByCode = useMemo(() => {
     const map = new Map<string, PermissionPoint>();
-    displayCatalog.forEach((pageDef) =>
+    catalog.forEach((pageDef) =>
       pageDef.resources.forEach((resource) =>
         resource.points.forEach((point) => map.set(point.code, point))
       )
     );
     return map;
-  }, [displayCatalog]);
+  }, [catalog]);
 
-  // Add hard prerequisites transitively. Unknown points (for example AIDP
-  // points when AIDP is disabled) are ignored because they are not selectable.
+  // Add hard prerequisites transitively. Unknown points are ignored because
+  // they are not selectable.
   const withDependencies = (source: Set<string>) => {
     let changed = true;
     while (changed) {
@@ -373,7 +357,7 @@ export default function RoleList({
 
   const matrixRows = useMemo<MatrixRow[]>(() => {
     const rows: MatrixRow[] = [];
-    displayCatalog.forEach((pageDef) => {
+    catalog.forEach((pageDef) => {
       rows.push({ key: `menu:${pageDef.key}`, kind: "menu", page: pageDef });
       if (pageDef.resources.length > 1) {
         pageDef.resources.forEach((resource) =>
@@ -387,14 +371,14 @@ export default function RoleList({
       }
     });
     return rows;
-  }, [displayCatalog]);
+  }, [catalog]);
 
   const fixedRoutes = useMemo(
     () =>
-      displayCatalog
+      catalog
         .filter((pageDef) => pageDef.fixed)
         .map((pageDef) => pageDef.route),
-    [displayCatalog]
+    [catalog]
   );
 
   const fetchRoles = async (
@@ -563,7 +547,7 @@ export default function RoleList({
       const menus = new Set(copyFrom.menus);
       // The same permission-to-menu derivation runs for copied roles, so a
       // copied role starts with every page its permission points can open.
-      displayCatalog.forEach((pageDef) => {
+      catalog.forEach((pageDef) => {
         if (pageHasMenuPoint(pageDef, permissions)) {
           menus.add(pageDef.route);
         }
@@ -1185,7 +1169,7 @@ export default function RoleList({
   const detailView = drawerMode === "view" || Boolean(detail?.is_builtin);
 
   const renderDetailSummary = () => {
-    const selectedPages = displayCatalog
+    const selectedPages = catalog
       .map((pageDef) => ({
         pageDef,
         resources: pageDef.resources
@@ -1433,7 +1417,7 @@ export default function RoleList({
     return null;
   };
 
-  const previewMenus = displayCatalog.map((page) => {
+  const previewMenus = catalog.map((page) => {
     const tabs = previewTabs(page)?.map((tab) => ({
       ...tab,
       id: page.key + "." + tab.key,

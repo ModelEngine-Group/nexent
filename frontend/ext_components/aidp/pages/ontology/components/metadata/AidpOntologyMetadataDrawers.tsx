@@ -2,7 +2,6 @@
 
 "use client";
 
-import { usePermission } from "@/hooks/permission/usePermission";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -201,7 +200,6 @@ export const AidpMetadataDetailDrawer: React.FC<{
   onEdit: (field: AidpOntologyMetadataField) => void;
   onDelete: (field: AidpOntologyMetadataField) => void;
 }> = ({ field, items, onClose, onEdit, onDelete }) => {
-  const { can } = usePermission();
   const { t } = useTranslation();
   return (
     <Drawer
@@ -212,7 +210,8 @@ export const AidpMetadataDetailDrawer: React.FC<{
       onClose={onClose}
       destroyOnHidden
       title={field?.field_name ?? t("aidpKnowledge.ontologyMetadataDetailTitle")}
-      extra={can("aidp_ontology:edit") && field ? (
+      extra={
+        field ? (
           <div className={styles.headerActions}>
             <Tooltip title={t("aidpKnowledge.ontologyMetadataEdit")}>
               <Button

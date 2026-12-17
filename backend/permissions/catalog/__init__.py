@@ -35,19 +35,11 @@ __all__ = [
 ]
 
 
-def permission_catalog_payload(aidp_enabled: bool = True) -> dict[str, Any]:
-    """Return the catalog grouped by menu and resource type.
-
-    ``aidp_enabled`` follows the deployment switch: when AIDP knowledge bases
-    are off, AIDP resources and ontology pages are omitted.
-    """
+def permission_catalog_payload() -> dict[str, Any]:
+    """Return the catalog grouped by menu and resource type."""
     pages: list[dict[str, Any]] = []
     for menu in MENUS:
-        resources = [
-            resource
-            for resource in RESOURCE_TYPES
-            if resource.menu_key == menu.key and (aidp_enabled or not resource.aidp_only)
-        ]
+        resources = [resource for resource in RESOURCE_TYPES if resource.menu_key == menu.key]
         if not resources:
             continue
         pages.append(

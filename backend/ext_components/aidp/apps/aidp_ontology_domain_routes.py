@@ -14,8 +14,7 @@ from fastapi.responses import JSONResponse
 from nexent.core.concurrency import run_blocking
 
 from contracts.errors.exceptions import AppException
-from ext_components.aidp.apps.aidp_ontology_validation import _ontology_auth
-from ext_components.aidp.apps.aidp_mgmt_common import _credentials
+from ext_components.aidp.apps.aidp_mgmt_common import _auth, _credentials
 from ext_components.aidp.apps.aidp_ontology_common import (
     _add_entity_relation,
     _binding_count,
@@ -35,6 +34,7 @@ from ext_components.aidp.apps.aidp_ontology_models import (
 from ext_components.aidp.apps.aidp_ontology_validation import (
     _bad_request,
     _domain_id_path,
+    _require_ontology_manager,
 )
 from ext_components.aidp.services.aidp_ontology_binding_service import (
     list_ontology_bindings_impl,
@@ -74,7 +74,7 @@ async def list_ontology_domains(
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     search: Annotated[str | None, Query(max_length=128)] = None,
 ) -> JSONResponse:
-    await _ontology_auth(request, "view")
+    await _auth(request)
     server_url, api_key = _credentials()
     envelope = await run_blocking(
         "aidp-ontology-domain-list",
@@ -133,7 +133,8 @@ async def create_ontology_domain(
     request: Request,
     body: OntologyDomainRequest,
 ) -> JSONResponse:
-    await _ontology_auth(request, "create")
+    user_id, tenant_id = await _auth(request)
+    _require_ontology_manager(user_id, tenant_id)
     server_url, api_key = _credentials()
     result = await run_blocking(
         "aidp-ontology-domain-create",
@@ -152,7 +153,7 @@ async def get_ontology_domain(
     request: Request,
     domain_id: Annotated[str, _domain_id_path()],
 ) -> JSONResponse:
-    await _ontology_auth(request, "view")
+    await _auth(request)
     server_url, api_key = _credentials()
 
     async def load_entity_count() -> int | None:
@@ -221,7 +222,8 @@ async def update_ontology_domain(
     domain_id: Annotated[str, _domain_id_path()],
     body: OntologyDomainUpdateRequest,
 ) -> JSONResponse:
-    await _ontology_auth(request, "edit")
+    user_id, tenant_id = await _auth(request)
+    _require_ontology_manager(user_id, tenant_id)
     payload = body.model_dump(exclude_none=True)
     server_url, api_key = _credentials()
     result = await run_blocking(
@@ -245,7 +247,8 @@ async def delete_ontology_domain(
     request: Request,
     domain_id: Annotated[str, _domain_id_path()],
 ) -> JSONResponse:
-    await _ontology_auth(request, "delete")
+    user_id, tenant_id = await _auth(request)
+    _require_ontology_manager(user_id, tenant_id)
     server_url, api_key = _credentials()
     success = await run_blocking(
         "aidp-ontology-domain-delete",
@@ -269,7 +272,7 @@ async def list_ontology_entities(
     keyword: Annotated[str | None, Query(max_length=128)] = None,
     kind: Annotated[Literal["type", "entity"] | None, Query()] = None,
 ) -> JSONResponse:
-    await _ontology_auth(request, "view")
+    await _auth(request)
     server_url, api_key = _credentials()
     page_size = size or page_size
     envelope = await run_blocking(
@@ -295,7 +298,8 @@ async def create_ontology_entity(
     domain_id: Annotated[str, _domain_id_path()],
     body: OntologyEntityCreateRequest,
 ) -> JSONResponse:
-    await _ontology_auth(request, "edit")
+    user_id, tenant_id = await _auth(request)
+    _require_ontology_manager(user_id, tenant_id)
     server_url, api_key = _credentials()
 
     payload: dict[str, Any] = {
@@ -376,7 +380,7 @@ async def get_ontology_entity(
     domain_id: Annotated[str, _domain_id_path()],
     entity_id: Annotated[str, Path(..., min_length=1, max_length=64)],
 ) -> JSONResponse:
-    await _ontology_auth(request, "view")
+    await _auth(request)
     server_url, api_key = _credentials()
     result = await run_blocking(
         "aidp-ontology-entity-get",
@@ -411,7 +415,8 @@ async def update_ontology_entity(
     entity_id: Annotated[str, Path(..., min_length=1, max_length=64)],
     body: OntologyEntityUpdateRequest,
 ) -> JSONResponse:
-    await _ontology_auth(request, "edit")
+    user_id, tenant_id = await _auth(request)
+    _require_ontology_manager(user_id, tenant_id)
     payload = body.model_dump(
         exclude_none=True,
         exclude={"relation_additions", "removed_relation_ids"},
@@ -491,7 +496,8 @@ async def delete_ontology_entity(
     entity_id: Annotated[str, Path(..., min_length=1, max_length=64)],
     kind: Annotated[Literal["type", "entity"] | None, Query()] = None,
 ) -> JSONResponse:
-    await _ontology_auth(request, "edit")
+    user_id, tenant_id = await _auth(request)
+    _require_ontology_manager(user_id, tenant_id)
     server_url, api_key = _credentials()
     success = await run_blocking(
         "aidp-ontology-entity-delete",
@@ -516,7 +522,7 @@ async def list_ontology_relations(
     size: Annotated[int, Query(ge=1, le=100)] = 100,
     relation_type: Annotated[Literal["is", "is-a"] | None, Query()] = None,
 ) -> JSONResponse:
-    await _ontology_auth(request, "view")
+    await _auth(request)
     server_url, api_key = _credentials()
     envelope = await run_blocking(
         "aidp-ontology-relation-list",
@@ -539,7 +545,8 @@ async def create_ontology_relation(
     domain_id: Annotated[str, _domain_id_path()],
     body: OntologyRelationRequest,
 ) -> JSONResponse:
-    await _ontology_auth(request, "edit")
+    user_id, tenant_id = await _auth(request)
+    _require_ontology_manager(user_id, tenant_id)
     server_url, api_key = _credentials()
     result = await run_blocking(
         "aidp-ontology-relation-create",
@@ -574,7 +581,8 @@ async def delete_ontology_relation(
     domain_id: Annotated[str, _domain_id_path()],
     relation_id: Annotated[str, Path(..., min_length=1, max_length=64)],
 ) -> JSONResponse:
-    await _ontology_auth(request, "edit")
+    user_id, tenant_id = await _auth(request)
+    _require_ontology_manager(user_id, tenant_id)
     server_url, api_key = _credentials()
     success = await run_blocking(
         "aidp-ontology-relation-delete",

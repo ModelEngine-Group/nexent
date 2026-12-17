@@ -2,7 +2,6 @@
 
 "use client";
 
-import { usePermission } from "@/hooks/permission/usePermission";
 import React, { useMemo, useState } from "react";
 import { useConfirmModal } from "@/ext_components/aidp/shared/hooks/useConfirmModal";
 import { useTranslation } from "react-i18next";
@@ -28,8 +27,10 @@ import {
   SettingOutlined,
 } from "@ant-design/icons";
 
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
+import { AIDP_ONTOLOGY_MANAGER_ROLES } from "@/ext_components/aidp/shared/utils/aidpOntologyRoles";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
 import { ruleOperatorLabel } from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
@@ -70,8 +71,9 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
   const confirm = useConfirmModal();
   const scope = useAidpQueryScope();
   const queryClient = useQueryClient();
-  const { can } = usePermission();
-  const canManage = can("aidp_ontology:edit");
+  const { user, isAuthzReady } = useAuthorizationContext();
+  const canManage =
+    !!user && AIDP_ONTOLOGY_MANAGER_ROLES.has(user.role) && isAuthzReady;
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [search, setSearch] = useState("");
@@ -440,10 +442,7 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
       },
       canManage ? 32 : 0
     );
-  const permittedColumns = canManage
-    ? columns
-    : columns.filter((column) => column.key !== "actions");
-  const resizableColumns = permittedColumns.map((column, index) => {
+  const resizableColumns = columns.map((column, index) => {
     const key = columnKeys[index];
     const nextKey = columnKeys[index + 1];
     return {
@@ -554,29 +553,29 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
             icon={<ReloadOutlined spin={query.isFetching} />}
             onClick={refresh}
           />
-          {canManage && (
-            <>
-              <Button
-                disabled={selectedKeys.length === 0}
-                onClick={handleBatchDelete}
-              >
-                {t("aidpKnowledge.ontologyDelete")}
-              </Button>
-              <Tooltip
-                title={
-                  atLimit ? t("aidpKnowledge.ontologyRulesLimitReached", { limit: RULE_LIMIT }) : undefined
-                }
-              >
-                <Button
-                  type="primary"
-                  disabled={atLimit}
-                  onClick={openCreate}
-                >
-                  {t("aidpKnowledge.ontologyRulesCreateAction")}
-                </Button>
-              </Tooltip>
-            </>
-          )}
+          <Button
+            disabled={!canManage || selectedRules.length === 0}
+            onClick={handleBatchDelete}
+          >
+            {t("aidpKnowledge.ontologyDelete")}
+          </Button>
+          <Tooltip
+            title={
+              atLimit
+                ? t("aidpKnowledge.ontologyRulesLimitReached", {
+                    limit: RULE_LIMIT,
+                  })
+                : undefined
+            }
+          >
+            <Button
+              type="primary"
+              disabled={!canManage || atLimit}
+              onClick={openCreate}
+            >
+              {t("aidpKnowledge.ontologyRulesCreateAction")}
+            </Button>
+          </Tooltip>
           <Dropdown
             trigger={["click"]}
             menu={{

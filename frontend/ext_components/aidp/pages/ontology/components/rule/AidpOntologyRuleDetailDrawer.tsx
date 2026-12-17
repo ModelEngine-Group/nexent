@@ -2,7 +2,6 @@
 
 "use client";
 
-import { usePermission } from "@/hooks/permission/usePermission";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Descriptions, Drawer, Tag, Tooltip } from "antd";
@@ -25,7 +24,6 @@ interface AidpOntologyRuleDetailDrawerProps {
 const AidpOntologyRuleDetailDrawer: React.FC<
   AidpOntologyRuleDetailDrawerProps
 > = ({ open, rule, onClose, onEdit, onDelete }) => {
-  const { can } = usePermission();
   const { t } = useTranslation();
   const conditions = rule?.condition?.value?.conditions ?? [];
   const action = rule?.action?.value;
@@ -66,7 +64,8 @@ const AidpOntologyRuleDetailDrawer: React.FC<
       destroyOnHidden
       mask={false}
       title={rule?.name ?? t("aidpKnowledge.ontologyRulesDetailTitle")}
-      extra={can("aidp_ontology:edit") && rule ? (
+      extra={
+        rule ? (
           <div className={styles.headerActions}>
             <Tooltip title={t("aidpKnowledge.ontologyEdit")}>
               <Button

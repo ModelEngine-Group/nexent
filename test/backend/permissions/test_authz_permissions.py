@@ -49,10 +49,10 @@ def test_catalog_defines_seven_actions_in_display_order():
     ]
 
 
-def test_catalog_has_seventeen_resources_and_76_unique_points():
-    assert len(RESOURCE_TYPES) == 17
-    assert len(PERMISSION_POINTS) == 76
-    assert len(PERMISSION_POINT_CODES) == 76
+def test_catalog_has_fifteen_resources_and_67_unique_points():
+    assert len(RESOURCE_TYPES) == 15
+    assert len(PERMISSION_POINTS) == 67
+    assert len(PERMISSION_POINT_CODES) == 67
     assert all(point.code == f"{point.resource_key}:{point.action}" for point in PERMISSION_POINTS)
     assert is_valid_permission("kb:view")
     assert not is_valid_permission("kb:read")
@@ -62,14 +62,13 @@ def test_catalog_has_seventeen_resources_and_76_unique_points():
     points = {point.code: point for point in PERMISSION_POINTS}
     assert "model:use" in points["agent:create"].requires
     assert "model:use" in points["kb:create"].requires
-    assert "model:use" in points["aidp_kb:create"].requires
-    assert points["aidp_ontology:delete"].requires == ("aidp_ontology:view",)
+    assert points["kb:delete"].requires == ("kb:view",)
     assert "agent:view" in points["agent:create"].requires
     assert "view" not in points["agent:create"].requires
 
 
 def test_catalog_payload_groups_by_menu_and_keeps_order():
-    payload = permission_catalog_payload(aidp_enabled=True)
+    payload = permission_catalog_payload()
     assert [action["code"] for action in payload["actions"]] == [
         "view",
         "create",
@@ -81,7 +80,7 @@ def test_catalog_payload_groups_by_menu_and_keeps_order():
     ]
     assert [page["key"] for page in payload["pages"]] == [menu.key for menu in MENUS]
     kb_page = next(page for page in payload["pages"] if page["key"] == "kb")
-    assert [resource["key"] for resource in kb_page["resources"]] == ["kb", "aidp_kb"]
+    assert [resource["key"] for resource in kb_page["resources"]] == ["kb"]
     assert kb_page["route"] == "/knowledges"
     memory_page = next(page for page in payload["pages"] if page["key"] == "memory")
     assert memory_page["fixed"] is True
@@ -89,16 +88,12 @@ def test_catalog_payload_groups_by_menu_and_keeps_order():
     assert set(point) == {"code", "name_zh", "name_en", "description_zh", "description_en", "requires"}
 
 
-def test_catalog_payload_hides_aidp_when_disabled():
-    payload = permission_catalog_payload(aidp_enabled=False)
-    kb_page = next(page for page in payload["pages"] if page["key"] == "kb")
-    assert [resource["key"] for resource in kb_page["resources"]] == ["kb"]
-    assert all(page["key"] != "ontology" for page in payload["pages"])
-    assert not any(
-        resource["key"] == "aidp_kb"
-        for page in payload["pages"]
-        for resource in page["resources"]
-    )
+def test_catalog_payload_exposes_every_resource_and_point():
+    payload = permission_catalog_payload()
+    resources = [resource for page in payload["pages"] for resource in page["resources"]]
+    assert [resource["key"] for resource in resources] == [resource.key for resource in RESOURCE_TYPES]
+    codes = [point["code"] for resource in resources for point in resource["points"]]
+    assert codes == [point.code for point in PERMISSION_POINTS]
 
 
 def test_normalize_roles_accepts_custom_ids_after_builtin_roles():

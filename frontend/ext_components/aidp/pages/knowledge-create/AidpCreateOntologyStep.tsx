@@ -2,7 +2,6 @@
 
 "use client";
 
-import { usePermission } from "@/hooks/permission/usePermission";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
@@ -44,7 +43,6 @@ const AidpCreateOntologyStep: React.FC<AidpCreateOntologyStepProps> = ({
   selectedDomainId,
   onSelect,
 }) => {
-  const { can } = usePermission();
   const { t } = useTranslation();
   const params = useParams();
   const locale = (params?.locale as string) || "zh";
@@ -158,7 +156,7 @@ const AidpCreateOntologyStep: React.FC<AidpCreateOntologyStepProps> = ({
                 : t("aidpKnowledge.createOntologyEmpty")
             }
           >
-            {!search && can("aidp_ontology:create") && (
+            {!search && (
               <Button
                 type="primary"
                 onClick={() => {

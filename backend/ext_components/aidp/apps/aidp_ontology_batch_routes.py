@@ -14,8 +14,7 @@ from nexent.core.concurrency import run_blocking
 
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from ext_components.aidp.apps.aidp_ontology_validation import _ontology_auth
-from ext_components.aidp.apps.aidp_mgmt_common import _credentials
+from ext_components.aidp.apps.aidp_mgmt_common import _auth, _credentials
 from ext_components.aidp.apps.aidp_ontology_models import (
     OntologyExportRequest,
     OntologyImportRequest,
@@ -23,6 +22,7 @@ from ext_components.aidp.apps.aidp_ontology_models import (
 from ext_components.aidp.apps.aidp_ontology_validation import (
     _bad_request,
     _domain_id_path,
+    _require_ontology_manager,
 )
 from ext_components.aidp.services.aidp_ontology_common import (
     _domain_id_value,
@@ -97,7 +97,8 @@ async def export_ontology(
     domain_id: Annotated[str, _domain_id_path()],
     body: OntologyExportRequest,
 ) -> JSONResponse:
-    await _ontology_auth(request, "edit")
+    user_id, tenant_id = await _auth(request)
+    _require_ontology_manager(user_id, tenant_id)
     server_url, api_key = _credentials()
     payload = await run_blocking(
         "aidp-ontology-export",
@@ -149,7 +150,8 @@ async def import_ontology(
     domain_id: Annotated[str, _domain_id_path()],
     body: OntologyImportRequest,
 ) -> JSONResponse:
-    await _ontology_auth(request, "edit")
+    user_id, tenant_id = await _auth(request)
+    _require_ontology_manager(user_id, tenant_id)
     server_url, api_key = _credentials()
     try:
         domain = await run_blocking(

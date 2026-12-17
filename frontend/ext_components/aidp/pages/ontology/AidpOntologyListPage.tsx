@@ -2,7 +2,6 @@
 
 "use client";
 
-import { usePermission } from "@/hooks/permission/usePermission";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
@@ -33,9 +32,11 @@ import {
   UpOutlined,
 } from "@ant-design/icons";
 
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { formatAidpDate } from "@/ext_components/aidp/shared/utils/aidpTime";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
+import { AIDP_ONTOLOGY_MANAGER_ROLES } from "@/ext_components/aidp/shared/utils/aidpOntologyRoles";
 import { aidpKnowledgeVisualTheme } from "@/ext_components/aidp/shared/styles/aidpKnowledgeVisualTheme";
 import typography from "@/ext_components/aidp/shared/styles/aidpKnowledgeTypography.module.css";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
@@ -75,11 +76,8 @@ const AidpOntologyListPage: React.FC = () => {
   const locale = (params?.locale as string) || "zh";
   const queryClient = useQueryClient();
   const scope = useAidpQueryScope();
-  const { can } = usePermission();
-  const canCreate = can("aidp_ontology:create");
-  const canEdit = can("aidp_ontology:edit");
-  const canDelete = can("aidp_ontology:delete");
-  const canManage = canEdit || canDelete;
+  const { user } = useAuthorizationContext();
+  const canManage = !!user && AIDP_ONTOLOGY_MANAGER_ROLES.has(user.role);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [searchInput, setSearchInput] = useState("");
@@ -162,7 +160,7 @@ const AidpOntologyListPage: React.FC = () => {
     queryKey,
     queryFn: () =>
       aidpOntologyService.listDomains(page, pageSize, search || undefined),
-    enabled: scope.enabled && can("aidp_ontology:view"),
+    enabled: scope.enabled,
     staleTime: 30_000,
     retry: false,
   });
@@ -209,18 +207,18 @@ const AidpOntologyListPage: React.FC = () => {
   );
 
   const openCreate = () => {
-    if (!canCreate) return;
+    if (!canManage) return;
     router.push(`/${locale}/knowledges/ontology/create`);
   };
 
   const openEdit = (domain: AidpOntologyDomain) => {
-    if (!canEdit) return;
+    if (!canManage) return;
     setEditing(domain);
     setDrawerOpen(true);
   };
 
   const handleDelete = (domain: AidpOntologyDomain) => {
-    if (!canDelete) return;
+    if (!canManage) return;
     setDeletingDomain(domain);
   };
 
@@ -231,18 +229,24 @@ const AidpOntologyListPage: React.FC = () => {
     else if (key === "delete") handleDelete(domain);
   };
 
-  const cardMenuItems: NonNullable<MenuProps["items"]> = [];
-  if (canEdit) {
-    cardMenuItems.push(
-      { key: "edit", label: t("aidpKnowledge.ontologyEdit") },
-      { key: "create-metadata", label: t("aidpKnowledge.ontologyCreateMetadata") },
-      { key: "create-entity", label: t("aidpKnowledge.ontologyEntityCreate") }
-    );
-  }
-  if (canDelete) {
-    if (canEdit) cardMenuItems.push({ type: "divider" });
-    cardMenuItems.push({ key: "delete", label: t("aidpKnowledge.ontologyDelete") });
-  }
+  const cardMenuItems: MenuProps["items"] = canManage
+    ? [
+        { key: "edit", label: t("aidpKnowledge.ontologyEdit") },
+        {
+          key: "create-metadata",
+          label: t("aidpKnowledge.ontologyCreateMetadata"),
+        },
+        {
+          key: "create-entity",
+          label: t("aidpKnowledge.ontologyEntityCreate"),
+        },
+        { type: "divider" },
+        {
+          key: "delete",
+          label: t("aidpKnowledge.ontologyDelete"),
+        },
+      ]
+    : [];
 
   const makeColumn = (
     key: ColumnKey,
@@ -312,7 +316,7 @@ const AidpOntologyListPage: React.FC = () => {
         key: "actions",
         render: (_value, record) => (
           <div className={styles.rowActions}>
-            {canEdit && (<> <Button
+            <Button
               type="link"
               size="small"
               onClick={() => openCreateEntity(record)}
@@ -329,13 +333,13 @@ const AidpOntologyListPage: React.FC = () => {
             <Button type="link" size="small" onClick={() => openEdit(record)}>
               {t("aidpKnowledge.ontologyEdit")}
             </Button>
-             </>)}{canDelete && (<Button
+            <Button
               type="link"
               size="small"
               onClick={() => handleDelete(record)}
             >
               {t("aidpKnowledge.ontologyDelete")}
-            </Button>)}
+            </Button>
           </div>
         ),
       })
@@ -433,7 +437,7 @@ const AidpOntologyListPage: React.FC = () => {
               : t("aidpKnowledge.ontologyListEmpty")
           }
         >
-          {!search && canCreate && (
+          {!search && canManage && (
             <Button type="primary" onClick={openCreate}>
               {t("aidpKnowledge.ontologyCreateDomain")}
             </Button>
@@ -513,7 +517,7 @@ const AidpOntologyListPage: React.FC = () => {
                 icon={<ReloadOutlined spin={query.isFetching} />}
                 onClick={refresh}
               />
-              {canCreate && (
+              {canManage && (
                 <Button type="primary" onClick={openCreate}>
                   {t("aidpKnowledge.ontologyCreateDomain")}
                 </Button>

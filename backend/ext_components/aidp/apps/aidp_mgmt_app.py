@@ -105,7 +105,6 @@ from ext_components.aidp.services.aidp_service import (
     update_aidp_kb_impl,
     upload_aidp_docs_impl,
 )
-from permissions.rbac import has_permission
 from management.db.identity.user_tenant import get_user_role_by_tenant
 from management.services.knowledge_base.providers.shared_aidp import (
     delete_aidp_kb_impl,
@@ -601,10 +600,7 @@ def _is_user_role(user_id: str, tenant_id: str) -> bool:
     cannot bypass the personal-KB boundary while its tenant context is being
     provisioned.
     """
-    return _personal_only(get_user_role_by_tenant(user_id, tenant_id))
-
-
-def _personal_only(role) -> bool:
+    role = get_user_role_by_tenant(user_id, tenant_id)
     return has_any_role(role, {"USER"}) and not has_any_role(role, {"DEV", "ADMIN", "SU", "ASSET_OWNER"})
 
 
@@ -905,12 +901,8 @@ async def create_knowledge_base(
     """Create a KB. Idempotent via ``kds_id`` unique-index backstop."""
     user_id, tenant_id = await _auth(request)
 
-    roles = get_user_role_by_tenant(user_id, tenant_id)
-    for point in ("aidp_kb:create", "model:use"):
-        if not has_permission(roles, point, tenant_id=tenant_id):
-            raise AppException(ErrorCode.COMMON_FORBIDDEN, f"Missing required permission: {point}")
     ingroup = body.ingroup_permission or READ_ONLY
-    is_user = _personal_only(roles)
+    is_user = _is_user_role(user_id, tenant_id)
     if is_user:
         # Personal KB is the only KB type a USER may create. Normalize rather
         # than trusting the client, so direct API callers cannot create a
@@ -1238,7 +1230,7 @@ async def get_knowledge_base_bound_agents(
     """List agents bound to this AIDP knowledge base for deletion confirmation."""
     user_id, tenant_id = await _auth(request)
     try:
-        perms.require_permission(kds_id, user_id, tenant_id, required="EDIT", action="delete")
+        perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
     except AidpKbNotFoundError:
         return JSONResponse(status_code=HTTPStatus.OK, content={"agents": []})
     preview = await run_blocking(
@@ -1255,7 +1247,7 @@ async def delete_knowledge_base(
     kds_id: Annotated[str, Path(description="Knowledge base ID")],
 ) -> JSONResponse:
     user_id, tenant_id = await _auth(request)
-    perms.require_permission(kds_id, user_id, tenant_id, required="EDIT", action="delete")
+    perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
 
     server_url, api_key = _credentials()
     success = delete_aidp_kb_impl(server_url, api_key, kds_id)

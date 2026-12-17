@@ -29,14 +29,12 @@ class PermissionResourceType:
     name_en: str
     description_zh: str
     description_en: str
-    aidp_only: bool = False
 
 
 # Order follows the left navigation.
 MENUS: tuple[PermissionMenu, ...] = (
     PermissionMenu(key="model", name_zh="模型配置", name_en="Model Settings", route="/models"),
     PermissionMenu(key="kb", name_zh="知识库配置", name_en="Knowledge Base", route="/knowledges"),
-    PermissionMenu(key="ontology", name_zh="本体库", name_en="Ontology", route="/knowledges/ontology"),
     PermissionMenu(key="agent", name_zh="智能体配置", name_en="Agent Settings", route="/agents"),
     PermissionMenu(key="memory", name_zh="记忆配置", name_en="Memory", route="/memory", fixed=True),
     PermissionMenu(key="evaluation", name_zh="智能体评估", name_en="Evaluation", route="/evaluation"),
@@ -61,24 +59,6 @@ RESOURCE_TYPES: tuple[PermissionResourceType, ...] = (
         name_en="Knowledge Base",
         description_zh="本地知识库，在对话和智能体里使用",
         description_en="Local knowledge bases used in conversations and agents",
-    ),
-    PermissionResourceType(
-        key="aidp_kb",
-        menu_key="kb",
-        name_zh="AIDP 知识库",
-        name_en="AIDP Knowledge Base",
-        description_zh="对接 AIDP 的知识库",
-        description_en="Knowledge bases served by AIDP",
-        aidp_only=True,
-    ),
-    PermissionResourceType(
-        key="aidp_ontology",
-        menu_key="ontology",
-        name_zh="本体库",
-        name_en="Ontology",
-        description_zh="AIDP 本体域、实体、关系、元数据和规则",
-        description_en="AIDP domains, entities, relationships, metadata and rules",
-        aidp_only=True,
     ),
     PermissionResourceType(
         key="agent",

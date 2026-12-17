@@ -231,12 +231,7 @@ export function useAuthorization(): AuthorizationContextType {
   // Support prefix matching so nested routes such as /evaluation/{id} are
   // covered by /evaluation.
   const isWithinAccessiblePrefix = accessibleRoutes.some(
-    (route) =>
-      route !== "/" &&
-      !(
-        route === "/knowledges" && cleanPath.startsWith("/knowledges/ontology")
-      ) &&
-      cleanPath.startsWith(route + "/")
+    (route) => route !== "/" && cleanPath.startsWith(route + "/")
   );
 
   const hasRouteAccess =

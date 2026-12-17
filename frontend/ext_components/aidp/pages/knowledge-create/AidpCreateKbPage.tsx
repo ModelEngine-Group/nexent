@@ -2,7 +2,6 @@
 
 "use client";
 
-import { usePermission } from "@/hooks/permission/usePermission";
 import React, {
   useCallback,
   useEffect,
@@ -94,8 +93,6 @@ const AIDP_CREATE_DEFAULTS = {
  * directly. Files are uploaded from the knowledge base detail page.
  */
 const AidpCreateKbPage: React.FC = () => {
-  const { can } = usePermission();
-  const canBind = can("aidp_ontology:view");
   const { t } = useTranslation();
   const { message } = App.useApp();
   const { handleError, getI18nErrorMessage } = useErrorHandler();
@@ -395,14 +392,14 @@ const AidpCreateKbPage: React.FC = () => {
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-4">
-        {canBind && (<Steps
+        <Steps
           className="mb-5"
           current={step}
           items={[
             { title: t("aidpKnowledge.createStepConfig") },
             { title: t("aidpKnowledge.createStepOntology") },
           ]}
-        />)}
+        />
         {(modelsQuery.isError || (graphEnabled && templateQuery.isError)) && (
           <Alert
             type="error"
@@ -465,7 +462,7 @@ const AidpCreateKbPage: React.FC = () => {
             onRestorePrompt={restoreDefaultPrompt}
           />
         )}
-        {canBind && step === 1 && (
+        {step === 1 && (
           <AidpCreateOntologyStep
             selectedDomainId={selectedDomainId}
             onSelect={setSelectedDomainId}
@@ -487,7 +484,7 @@ const AidpCreateKbPage: React.FC = () => {
               {t("aidpKnowledge.createPrevious")}
             </Button>
           )}
-          {canBind && step < 1 && (
+          {step < 1 && (
             <Button disabled={loading} onClick={() => void goNext()}>
               {t("aidpKnowledge.createNext")}
             </Button>

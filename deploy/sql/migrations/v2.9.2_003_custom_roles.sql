@@ -51,15 +51,6 @@ VALUES
     ('ADMIN','RESOURCE','kb','edit',''),
     ('ADMIN','RESOURCE','kb','delete',''),
     ('ADMIN','RESOURCE','kb','full_scope',''),
-    ('ADMIN','RESOURCE','aidp_kb','view',''),
-    ('ADMIN','RESOURCE','aidp_ontology','view',''),
-    ('ADMIN','RESOURCE','aidp_ontology','create',''),
-    ('ADMIN','RESOURCE','aidp_ontology','edit',''),
-    ('ADMIN','RESOURCE','aidp_ontology','delete',''),
-    ('ADMIN','RESOURCE','aidp_kb','create',''),
-    ('ADMIN','RESOURCE','aidp_kb','edit',''),
-    ('ADMIN','RESOURCE','aidp_kb','delete',''),
-    ('ADMIN','RESOURCE','aidp_kb','full_scope',''),
     ('ADMIN','RESOURCE','agent','view',''),
     ('ADMIN','RESOURCE','agent','create',''),
     ('ADMIN','RESOURCE','agent','edit',''),
@@ -126,11 +117,6 @@ VALUES
     ('DEV','RESOURCE','kb','create',''),
     ('DEV','RESOURCE','kb','edit',''),
     ('DEV','RESOURCE','kb','delete',''),
-    ('DEV','RESOURCE','aidp_kb','view',''),
-    ('DEV','RESOURCE','aidp_ontology','view',''),
-    ('DEV','RESOURCE','aidp_kb','create',''),
-    ('DEV','RESOURCE','aidp_kb','edit',''),
-    ('DEV','RESOURCE','aidp_kb','delete',''),
     ('DEV','RESOURCE','agent','view',''),
     ('DEV','RESOURCE','agent','create',''),
     ('DEV','RESOURCE','agent','edit',''),
@@ -168,11 +154,6 @@ VALUES
     ('USER','RESOURCE','kb','create',''),
     ('USER','RESOURCE','kb','edit',''),
     ('USER','RESOURCE','kb','delete',''),
-    ('USER','RESOURCE','aidp_kb','view',''),
-    ('USER','RESOURCE','aidp_ontology','view',''),
-    ('USER','RESOURCE','aidp_kb','create',''),
-    ('USER','RESOURCE','aidp_kb','edit',''),
-    ('USER','RESOURCE','aidp_kb','delete',''),
     ('USER','RESOURCE','agent','view',''),
     ('USER','RESOURCE','model','view',''),
     ('USER','RESOURCE','agent_market','view',''),
@@ -203,15 +184,6 @@ VALUES
     ('ASSET_OWNER','RESOURCE','kb','edit',''),
     ('ASSET_OWNER','RESOURCE','kb','delete',''),
     ('ASSET_OWNER','RESOURCE','kb','full_scope',''),
-    ('ASSET_OWNER','RESOURCE','aidp_kb','view',''),
-    ('ASSET_OWNER','RESOURCE','aidp_ontology','view',''),
-    ('ASSET_OWNER','RESOURCE','aidp_ontology','create',''),
-    ('ASSET_OWNER','RESOURCE','aidp_ontology','edit',''),
-    ('ASSET_OWNER','RESOURCE','aidp_ontology','delete',''),
-    ('ASSET_OWNER','RESOURCE','aidp_kb','create',''),
-    ('ASSET_OWNER','RESOURCE','aidp_kb','edit',''),
-    ('ASSET_OWNER','RESOURCE','aidp_kb','delete',''),
-    ('ASSET_OWNER','RESOURCE','aidp_kb','full_scope',''),
     ('ASSET_OWNER','RESOURCE','agent','view',''),
     ('ASSET_OWNER','RESOURCE','agent','create',''),
     ('ASSET_OWNER','RESOURCE','agent','edit',''),
@@ -266,16 +238,5 @@ VALUES
     ('OPS','RESOURCE','ops.dashboard','update',''),
     ('OPS','RESOURCE','ops.dashboard','delete',''),
     ('OPS','RESOURCE','resource.inventory','read','');
-
--- Ontology navigation follows the built-in AIDP audience. Custom roles opt in separately.
-INSERT INTO nexent.role_permission_t (user_role, permission_category, permission_type, permission_subtype, tenant_id)
-SELECT r.role_id, 'VISIBILITY', 'LEFT_NAV_MENU', '/knowledges/ontology', ''
-FROM nexent.role_t r
-WHERE r.is_builtin AND r.role_id IN ('SU', 'ADMIN', 'DEV', 'USER', 'ASSET_OWNER')
-  AND NOT EXISTS (
-      SELECT 1 FROM nexent.role_permission_t p
-      WHERE p.user_role = r.role_id AND p.permission_category = 'VISIBILITY'
-        AND p.permission_type = 'LEFT_NAV_MENU' AND p.permission_subtype = '/knowledges/ontology'
-  );
 
 COMMIT;

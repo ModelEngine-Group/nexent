@@ -2,7 +2,6 @@
 
 "use client";
 
-import { usePermission } from "@/hooks/permission/usePermission";
 import React, { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
@@ -16,9 +15,11 @@ import {
   Skeleton,
 } from "antd";
 
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { aidpKnowledgeTypographyTheme } from "@/ext_components/aidp/shared/styles/aidpKnowledgeVisualTheme";
 import typography from "@/ext_components/aidp/shared/styles/aidpKnowledgeTypography.module.css";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
+import { AIDP_ONTOLOGY_MANAGER_ROLES } from "@/ext_components/aidp/shared/utils/aidpOntologyRoles";
 import {
   ONTOLOGY_DESCRIPTION_MAX_BYTES,
   ONTOLOGY_NAME_MAX_BYTES,
@@ -44,8 +45,8 @@ const AidpOntologyCreatePage: React.FC = () => {
   const router = useRouter();
   const params = useParams();
   const locale = (params?.locale as string) || "zh";
-  const { can, isReady: isAuthzReady } = usePermission();
-  const canManage = can("aidp_ontology:create");
+  const { user, isAuthzReady } = useAuthorizationContext();
+  const canManage = !!user && AIDP_ONTOLOGY_MANAGER_ROLES.has(user.role);
   const [form] = Form.useForm<CreateFormValues>();
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
