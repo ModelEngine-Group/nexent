@@ -34,7 +34,7 @@ def run_context(monkeypatch):
         resolve_monitoring_user_email=lambda *_args: "user@example.test",
     )
     module = load_source(
-        monkeypatch, "backend/management/services/agent/context.py", "trajectory_user_query_context",
+        monkeypatch, "backend/management/services/agent/preparation/context.py", "trajectory_user_query_context",
     )
     monkeypatch.setattr(module, "AgentRunMetadata", SimpleNamespace)
     return SimpleNamespace(module=module, manager=manager, memory=memory)

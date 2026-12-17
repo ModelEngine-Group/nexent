@@ -18,7 +18,7 @@ from contracts.errors.exceptions import (
 )
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from management.api.file.file_management import upload_files
+from management.api.file.management import upload_files
 from management.api.knowledge_base import quota as quota_app
 from management.api.knowledge_base.quota import (
     personal_quota_router,
@@ -504,12 +504,12 @@ class TestQuotaEnforcementAPI:
         )
         upload_file = MagicMock()
         with patch(
-            "management.api.file.file_management.get_current_user_id",
+            "management.api.file.management.get_current_user_id",
             return_value=("user-id", "tenant-id"),
         ), patch(
-            "management.api.file.file_management.require_knowledge_base_edit_permission"
+            "management.api.file.management.require_knowledge_base_edit_permission"
         ), patch(
-            "management.api.file.file_management.upload_files_impl",
+            "management.api.file.management.upload_files_impl",
             side_effect=error,
         ):
             with pytest.raises(QuotaExceededError) as raised:

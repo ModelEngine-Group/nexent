@@ -12,7 +12,7 @@ from contracts.agent import NL2AgentRunRequest
 from agentos.protocol import PreparedAgentCreatorRun
 from infrastructure.agentos_identity import ServicePrincipal
 from management.api.agent.creator import routes as creator
-from management.services.agent import creator_run
+from management.services.agent.creator import run as creator_run
 from infrastructure.redis.nl2agent_state import ResourceStateError
 
 

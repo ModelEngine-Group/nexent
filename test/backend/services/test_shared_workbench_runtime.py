@@ -130,7 +130,7 @@ def test_shared_plan_mounts_published_capabilities_with_tenant_runtime(mocker):
 
 
 def test_runtime_reasoning_backfill_never_mutates_system_snapshots(mocker):
-    from management.services.agent import reasoning
+    from management.services.agent.preparation import reasoning
 
     mocker.patch.object(
         preparation,

@@ -18,8 +18,8 @@ from nexent.core.concurrency import (
     set_default_thread_manager,
 )
 
-from management.api.agent import agent as agent_app
-from management.api.tool import tool_config as tool_app
+from management.api.agent import configuration as agent_app
+from management.api.tool import configuration as tool_app
 
 
 tool_service = importlib.import_module(tool_app.validate_tool_impl.__module__)

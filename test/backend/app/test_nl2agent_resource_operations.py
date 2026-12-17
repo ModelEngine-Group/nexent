@@ -16,7 +16,7 @@ from contracts.nl2agent_resources import (
 from management.services.agent import authorization
 from management.api.agent.creator import routes as execution
 from management.services.agent.nl2agent import resource_flow as flow
-from management.services.agent.nl2agent.service import Nl2AgentResourceError
+from management.services.agent.nl2agent.drafts import Nl2AgentResourceError
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 

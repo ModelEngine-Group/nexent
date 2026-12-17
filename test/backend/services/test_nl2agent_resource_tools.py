@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from contracts.errors.exceptions import AgentDraftEditError, UnauthorizedError
-from management.services.agent.nl2agent.service import Nl2AgentResourceError
+from management.services.agent.nl2agent.drafts import Nl2AgentResourceError
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 from infrastructure import nl2agent_resource_flow as shared_flow
 from backend.tools.mcp import nl2agent_resource_tools as tools

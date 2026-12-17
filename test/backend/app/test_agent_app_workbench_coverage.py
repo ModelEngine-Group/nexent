@@ -7,10 +7,10 @@ from fastapi import HTTPException, Request
 
 from contracts.agent import AgentRequest
 from contracts.errors.exceptions import WorkbenchConfigVersionConflict, WorkbenchError
-from management.api.agent import agent as agent_app
+from management.api.agent import configuration as agent_app
 from management.api.agent import conversation_run
 from management.api.agent.creator import routes as creator_api
-from management.services.agent import conversation_submission
+from management.services.agent.conversation import submission as conversation_submission
 from management.services.agent.prepared import turn as prepared_turn
 from management.services.agent.runtime import client as runtime_client
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown

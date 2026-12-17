@@ -16,9 +16,9 @@ from infrastructure.agent_output import creator_stream
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.agent_model_config import create_model_config_from_record
 from management.api.agent.creator import routes as creator
-from management.services.agent import creator_run
+from management.services.agent.creator import run as creator_run
 from management.services.agent import authorization
-from management.services.agent.nl2agent import service as nl2agent
+from management.services.agent.nl2agent import drafts as nl2agent
 from management.services.conversation.creator import execution as creator_execution
 from nexent.core.agents.context import ContextItemInput, ContextItemType
 from runtime.agentos import creator_definition, prepared_agent_creator

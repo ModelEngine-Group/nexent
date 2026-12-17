@@ -23,7 +23,7 @@ WorkbenchError = legacy.WorkbenchError
 
 
 import management.services.agent.preparation.compiler as preparation_compiler
-import management.services.agent.resource_resolver as resource_resolver
+import management.services.agent.preparation.resource_resolver as resource_resolver
 import management.services.agent.preparation.run as run_preparation
 import management.services.agent.preparation.tools as tool_preparation
 

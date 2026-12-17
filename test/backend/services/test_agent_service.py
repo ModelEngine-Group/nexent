@@ -25,7 +25,7 @@ from fastapi import Request
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_hides_system_agent_before_capability_reads(monkeypatch):
     """UT-BE-SAL-010: ordinary detail lookup must not disclose a system Agent."""
-    from management.services.agent import service as agent_service
+    from management.services.agent import configuration as agent_service
 
     monkeypatch.setattr(
         agent_service,
@@ -617,8 +617,8 @@ for _package in ("nexent", "nexent.core", "nexent.core.agents", "nexent.core.mod
 
 # Now import backend modules
 # Load the consolidated context after its external collaborators are isolated.
-sys.modules.pop("management.services.agent.context", None)
-from management.services.agent import context as agent_context
+sys.modules.pop("management.services.agent.preparation.context", None)
+from management.services.agent.preparation import context as agent_context
 agent_context.build_authorized_context_input = (
     lambda agent_run_info, historical_context=None: MockContextInput(
         items=tuple(agent_run_info.agent_config.context_items or ())
@@ -626,26 +626,28 @@ agent_context.build_authorized_context_input = (
 )
 
 from management.services.agent import naming as naming_service
-from management.services.agent import management as agent_management
-from management.services.agent import service as agent_service
+from management.services.agent import catalog as agent_management
+from management.services.agent import configuration as agent_service
 from management.services.agent import transfer as agent_transfer
 from management.services.agent import transfer as agent_transfer_backend
 from management.services.agent.icon import ICON_MAX_BYTES
-from management.services.agent.service import update_agent_info_impl
-from management.services.agent.service import list_all_agent_info_impl
-from management.services.agent.service import list_agent_page_impl
-from management.services.agent.service import get_agent_info_impl
-from management.services.agent.service import get_enable_tool_id_by_agent_id
-from management.services.agent.service import (
+from management.services.agent.configuration import update_agent_info_impl
+from management.services.agent.catalog import list_all_agent_info_impl
+from management.services.agent.catalog import list_agent_page_impl
+from management.services.agent.configuration import get_agent_info_impl
+from management.services.agent.configuration import get_enable_tool_id_by_agent_id
+from management.services.agent.catalog import (
     get_agent_call_relationship_impl,
     delete_agent_impl,
+    get_agent_by_name_impl,
+    clear_agent_new_mark_impl,
+)
+from management.services.agent.transfer import (
     export_agent_impl,
     export_agent_by_agent_id,
     import_agent_by_agent_id,
     import_agent_impl,
-    get_agent_by_name_impl,
     _resolve_model_ids_with_fallback,
-    clear_agent_new_mark_impl,
 )
 from contracts.constants.constants import STREAM_STATUS_EVENT
 from contracts.constants.environment import RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS
@@ -662,7 +664,7 @@ from management.services.conversation.service import (
     update_unit_status,
     update_message_status,
 )
-from management.services.agent.context import (
+from management.services.agent.preparation.context import (
     prepend_current_time,
 )
 from infrastructure.agent_output.stream import (
@@ -748,7 +750,7 @@ async def test_get_enable_tool_id_by_agent_id():
     ]
 
     with patch(
-        "management.services.agent.service.query_all_enabled_tool_instances"
+        "management.services.agent.configuration.query_all_enabled_tool_instances"
     ) as mock_query:
         mock_query.return_value = mock_tool_instances
 
@@ -760,13 +762,13 @@ async def test_get_enable_tool_id_by_agent_id():
         mock_query.assert_called_once_with(agent_id=123, tenant_id="test_tenant")
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_success(
     mock_search_agent_info,
@@ -811,7 +813,7 @@ async def test_get_agent_info_impl_success(
     # skill_db.get_valid_skill_ids is hit as a fallback check; mock it to keep the
     # flow self-contained without requiring a live DB.
     with patch(
-        "management.services.agent.service.skill_db.get_valid_skill_ids",
+        "management.services.agent.configuration.skill_db.get_valid_skill_ids",
         return_value={1},
     ):
         # Mock check_agent_availability - agent is available
@@ -846,14 +848,14 @@ async def test_get_agent_info_impl_success(
     mock_check_availability.assert_called_once()
 
 
-@patch("management.services.agent.service.query_current_version_no")
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.query_current_version_no")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_with_version_no(
     mock_search_agent_info,
@@ -939,10 +941,10 @@ async def test_get_agent_info_impl_with_version_no(
     mock_query_current_version_no.assert_called_once_with(123, "test_tenant")
 
 
-@patch('management.services.agent.service.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
 @patch('management.db.tool.repository.query_tool_instances_by_id')
 @patch('management.services.agent.transfer.query_all_tools')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_success(mock_update_agent, mock_query_all_tools, mock_query_tool_instances_by_id, mock_create_or_update_tool):
     """
@@ -972,7 +974,7 @@ async def test_cmsr_006_read_only_agent_cannot_change_protocol_repair_policy():
     request.requested_output_tokens = None
     request.example_questions = None
     apply_default_agent_request_fields(request)
-    with patch('management.services.agent.service.search_agent_info_by_agent_id', return_value={'agent_id': 123, 'tenant_id': 'test_tenant'}), patch('management.services.agent.service.get_user_tenant_by_user_id', return_value={'user_role': 'USER'}), patch('management.services.agent.service.resolve_agent_list_permission', return_value='READ_ONLY'), patch('management.services.agent.service.update_agent') as mock_update:
+    with patch('management.services.agent.configuration.search_agent_info_by_agent_id', return_value={'agent_id': 123, 'tenant_id': 'test_tenant'}), patch('management.services.agent.configuration.get_user_tenant_by_user_id', return_value={'user_role': 'USER'}), patch('management.services.agent.configuration.resolve_agent_list_permission', return_value='READ_ONLY'), patch('management.services.agent.configuration.update_agent') as mock_update:
         with pytest.raises(agent_service.ForbiddenError):
             await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     mock_update.assert_not_called()
@@ -989,16 +991,16 @@ async def test_cmsr_006_editable_agent_can_disable_protocol_repair_policy():
     request.enabled_tool_ids = None
     request.related_agent_ids = None
     apply_default_agent_request_fields(request)
-    with patch('management.services.agent.service.search_agent_info_by_agent_id', return_value={'agent_id': 123, 'tenant_id': 'test_tenant'}), patch('management.services.agent.service.get_user_tenant_by_user_id', return_value={'user_role': 'USER'}), patch('management.services.agent.service.resolve_agent_list_permission', return_value='EDIT'), patch('management.services.agent.service.update_agent') as mock_update:
+    with patch('management.services.agent.configuration.search_agent_info_by_agent_id', return_value={'agent_id': 123, 'tenant_id': 'test_tenant'}), patch('management.services.agent.configuration.get_user_tenant_by_user_id', return_value={'user_role': 'USER'}), patch('management.services.agent.configuration.resolve_agent_list_permission', return_value='EDIT'), patch('management.services.agent.configuration.update_agent') as mock_update:
         result = await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result['agent_id'] == 123
     mock_update.assert_called_once_with(123, request, 'test_user')
 
 
-@patch("management.services.agent.management.delete_tools_by_agent_id")
-@patch("management.services.agent.management.delete_agent_relationship")
-@patch("management.services.agent.management.delete_agent_by_id")
-@patch("management.services.agent.management.skill_db.delete_skills_by_agent_id")
+@patch("management.services.agent.catalog.delete_tools_by_agent_id")
+@patch("management.services.agent.catalog.delete_agent_relationship")
+@patch("management.services.agent.catalog.delete_agent_by_id")
+@patch("management.services.agent.catalog.skill_db.delete_skills_by_agent_id")
 @pytest.mark.asyncio
 async def test_delete_agent_impl_success(
     mock_delete_skills, mock_delete_agent, mock_delete_related, mock_delete_tools
@@ -1021,11 +1023,11 @@ async def test_delete_agent_impl_success(
     mock_delete_skills.assert_called_once_with(123, "test_tenant", "test_user")
 
 
-@patch("management.services.agent.management.delete_tools_by_agent_id")
-@patch("management.services.agent.management.delete_agent_relationship")
-@patch("management.services.agent.management.delete_agent_by_id")
-@patch("management.services.agent.management.skill_db.delete_skills_by_agent_id")
-@patch("management.services.agent.management.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.delete_tools_by_agent_id")
+@patch("management.services.agent.catalog.delete_agent_relationship")
+@patch("management.services.agent.catalog.delete_agent_by_id")
+@patch("management.services.agent.catalog.skill_db.delete_skills_by_agent_id")
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_delete_agent_impl_cleans_up_tags_for_tenant_owned_agent(
     mock_search_agent,
@@ -1044,7 +1046,7 @@ async def test_delete_agent_impl_cleans_up_tags_for_tenant_owned_agent(
     cleanup.assert_called_once_with("test_tenant", "agent", "123", "test_user")
 
 
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_exception_handling(mock_search_agent_info):
     """
@@ -1066,7 +1068,7 @@ async def test_get_agent_info_impl_exception_handling(mock_search_agent_info):
     mock_search_agent_info.assert_called_once_with(123, "test_tenant", 0)
 
 
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_exception_handling(mock_update_agent):
     """
@@ -1090,7 +1092,7 @@ async def test_update_agent_info_impl_exception_handling(mock_update_agent):
     assert 'Failed to update agent info' in str(context.value)
 
 
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_reraises_agent_quota_error(mock_update_agent):
     """Agent quota errors must pass through without generic error wrapping."""
@@ -1120,10 +1122,10 @@ def _empty_tool_denylist(mocker):
     )
 
 
-@patch('management.services.agent.service.query_tools_by_ids')
-@patch('management.services.agent.service.create_or_update_tool_by_tool_info')
-@patch('management.services.agent.service.query_tool_instances_by_agent_id')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.query_tools_by_ids')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.query_tool_instances_by_agent_id')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_with_enabled_tool_ids(mock_update_agent, mock_query_tool_instances_by_agent_id, mock_create_or_update_tool, mock_query_tools_by_ids):
     """
@@ -1157,10 +1159,10 @@ async def test_update_agent_info_impl_with_enabled_tool_ids(mock_update_agent, m
     assert tool_info.params == {}
 
 
-@patch('management.services.agent.service.query_tools_by_ids')
-@patch('management.services.agent.service.create_or_update_tool_by_tool_info')
-@patch('management.services.agent.service.query_tool_instances_by_agent_id')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.query_tools_by_ids')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.query_tool_instances_by_agent_id')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_skips_unavailable_enabled_tools(mock_update_agent, mock_query_tool_instances_by_agent_id, mock_create_or_update_tool, mock_query_tools_by_ids):
     """Unavailable tools must not be recreated from a stale Agent save."""
@@ -1178,10 +1180,10 @@ async def test_update_agent_info_impl_skips_unavailable_enabled_tools(mock_updat
     mock_create_or_update_tool.assert_not_called()
 
 
-@patch('management.services.agent.service.query_tools_by_ids')
-@patch('management.services.agent.service.create_or_update_tool_by_tool_info')
-@patch('management.services.agent.service.query_tool_instances_by_agent_id')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.query_tools_by_ids')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.query_tool_instances_by_agent_id')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_with_enabled_tool_ids_instance_having_null_tool_id(mock_update_agent, mock_query_tool_instances_by_agent_id, mock_create_or_update_tool, mock_query_tools_by_ids):
     """
@@ -1208,10 +1210,10 @@ async def test_update_agent_info_impl_with_enabled_tool_ids_instance_having_null
     assert tool_info.enabled is True
 
 
-@patch('management.services.agent.service.query_tools_by_ids')
-@patch('management.services.agent.service.create_or_update_tool_by_tool_info')
-@patch('management.services.agent.service.query_tool_instances_by_agent_id')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.query_tools_by_ids')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.query_tool_instances_by_agent_id')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_with_enabled_tool_ids_disabled_existing_tool(mock_update_agent, mock_query_tool_instances_by_agent_id, mock_create_or_update_tool, mock_query_tools_by_ids):
     """
@@ -1244,9 +1246,9 @@ async def test_update_agent_info_impl_with_enabled_tool_ids_disabled_existing_to
     assert tool_info.params == {}
 
 
-@patch('management.services.agent.service.update_related_agents')
-@patch('management.services.agent.service.query_sub_agents_id_list')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.update_related_agents')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_with_related_agent_ids(mock_update_agent, mock_query_sub_agents_id_list, mock_update_related_agents):
     """
@@ -1270,8 +1272,8 @@ async def test_update_agent_info_impl_with_related_agent_ids(mock_update_agent, 
     mock_update_related_agents.assert_called_once_with(parent_agent_id=123, tenant_id='test_tenant', user_id='test_user', related_agents=[{'agent_id': 456, 'version_no': None}, {'agent_id': 789, 'version_no': None}])
 
 
-@patch('management.services.agent.service.query_sub_agents_id_list')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_circular_dependency_detection(mock_update_agent, mock_query_sub_agents_id_list):
     """
@@ -1294,12 +1296,12 @@ async def test_update_agent_info_impl_circular_dependency_detection(mock_update_
         await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
 
 
-@patch('management.services.agent.service.query_tools_by_ids')
-@patch('management.services.agent.service.create_or_update_tool_by_tool_info')
-@patch('management.services.agent.service.query_tool_instances_by_agent_id')
-@patch('management.services.agent.service.update_related_agents')
-@patch('management.services.agent.service.query_sub_agents_id_list')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.query_tools_by_ids')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.query_tool_instances_by_agent_id')
+@patch('management.services.agent.configuration.update_related_agents')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_with_both_tool_and_related_agents(mock_update_agent, mock_query_sub_agents_id_list, mock_update_related_agents, mock_query_tool_instances_by_agent_id, mock_create_or_update_tool, mock_query_tools_by_ids):
     """
@@ -1325,10 +1327,10 @@ async def test_update_agent_info_impl_with_both_tool_and_related_agents(mock_upd
     mock_update_related_agents.assert_called_once_with(parent_agent_id=123, tenant_id='test_tenant', user_id='test_user', related_agents=[{'agent_id': 456, 'version_no': None}])
 
 
-@patch('management.services.agent.service.query_tools_by_ids')
-@patch('management.services.agent.service.create_or_update_tool_by_tool_info')
-@patch('management.services.agent.service.query_tool_instances_by_agent_id')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.query_tools_by_ids')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.query_tool_instances_by_agent_id')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_tool_update_exception(mock_update_agent, mock_query_tool_instances_by_agent_id, mock_create_or_update_tool, mock_query_tools_by_ids):
     """
@@ -1349,9 +1351,9 @@ async def test_update_agent_info_impl_tool_update_exception(mock_update_agent, m
         await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
 
 
-@patch('management.services.agent.service.update_related_agents')
-@patch('management.services.agent.service.query_sub_agents_id_list')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.update_related_agents')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_related_agent_update_exception(mock_update_agent, mock_query_sub_agents_id_list, mock_update_related_agents):
     """
@@ -1372,7 +1374,7 @@ async def test_update_agent_info_impl_related_agent_update_exception(mock_update
         await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
 
 
-@patch("management.services.agent.management.delete_agent_by_id")
+@patch("management.services.agent.catalog.delete_agent_by_id")
 @pytest.mark.asyncio
 async def test_delete_agent_impl_exception_handling(mock_delete_agent):
     """
@@ -1403,7 +1405,7 @@ def test_get_user_group_ids_success(mock_get_group_ids):
     3. Uses convert_list_to_string utility function
     """
     # Setup
-    from management.services.agent.service import _get_user_group_ids
+    from management.services.agent.transfer import _get_user_group_ids
 
     mock_get_group_ids.return_value = [1, 2, 3]
 
@@ -1424,7 +1426,7 @@ def test_get_user_group_ids_empty_groups(mock_get_group_ids):
     1. When user has no groups, returns empty string
     """
     # Setup
-    from management.services.agent.service import _get_user_group_ids
+    from management.services.agent.transfer import _get_user_group_ids
 
     mock_get_group_ids.return_value = []
 
@@ -1445,7 +1447,7 @@ def test_get_user_group_ids_exception_handling(mock_get_group_ids):
     1. When get_group_ids_by_user raises exception, logs warning and returns empty string
     """
     # Setup
-    from management.services.agent.service import _get_user_group_ids
+    from management.services.agent.transfer import _get_user_group_ids
 
     mock_get_group_ids.side_effect = Exception("Database error")
 
@@ -1458,7 +1460,7 @@ def test_get_user_group_ids_exception_handling(mock_get_group_ids):
 
 
 @patch('management.services.agent.transfer.query_group_ids_by_user')
-@patch('management.services.agent.service.create_agent')
+@patch('management.services.agent.configuration.create_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_create_agent_auto_group_ids(mock_create_agent, mock_get_group_ids):
     """
@@ -1469,7 +1471,7 @@ async def test_update_agent_info_impl_create_agent_auto_group_ids(mock_create_ag
     2. The group_ids are automatically set to the current user's groups
     3. The create_agent function is called with the correct parameters including group_ids
     """
-    from management.services.agent.service import update_agent_info_impl
+    from management.services.agent.configuration import update_agent_info_impl
     mock_get_group_ids.return_value = [1, 2, 3]
     mock_create_agent.return_value = {'agent_id': 456}
     request = MagicMock()
@@ -1498,9 +1500,9 @@ async def test_update_agent_info_impl_create_agent_auto_group_ids(mock_create_ag
     assert call_args['group_ids'] == '1,2,3'
 
 
-@patch('management.services.agent.service.query_all_agent_info_by_tenant_id')
+@patch('management.services.agent.configuration.query_all_agent_info_by_tenant_id')
 @patch('management.services.agent.transfer.query_group_ids_by_user')
-@patch('management.services.agent.service.create_agent')
+@patch('management.services.agent.configuration.create_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_create_agent_resolves_duplicate_names(mock_create_agent, mock_get_group_ids, mock_query_all_agents):
     """
@@ -1594,9 +1596,9 @@ async def test_export_agent_impl_no_mcp_tools(mock_export_agent_by_id, mock_expo
     mock_export_data_format.assert_called_once()
 
 
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 async def test_get_agent_info_impl_with_tool_error(
     mock_search_agent_info, mock_get_model_by_model_id, mock_check_availability
 ):
@@ -1620,10 +1622,10 @@ async def test_get_agent_info_impl_with_tool_error(
     # Mock the search_tools_for_sub_agent function to raise an exception
     with (
         patch(
-            "management.services.agent.service.search_tools_for_sub_agent"
+            "management.services.agent.configuration.search_tools_for_sub_agent"
         ) as mock_search_tools,
         patch(
-            "management.services.agent.service.query_sub_agents_id_list"
+            "management.services.agent.configuration.query_sub_agents_id_list"
         ) as mock_query_sub_agents_id,
     ):
         mock_search_tools.side_effect = Exception("Tool search error")
@@ -1643,11 +1645,11 @@ async def test_get_agent_info_impl_with_tool_error(
         mock_search_agent_info.assert_called_once_with(123, "test_tenant", 0)
 
 
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_sub_agent_error(
     mock_search_agent_info,
@@ -1697,13 +1699,13 @@ async def test_get_agent_info_impl_sub_agent_error(
     )
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_with_model_id_success(
     mock_search_agent_info,
@@ -1782,11 +1784,11 @@ async def test_get_agent_info_impl_with_model_id_success(
     mock_get_model_by_model_id.assert_any_call(456)
 
 
-@patch("management.services.agent.service.check_agent_availability")
-@patch("management.services.agent.service.convert_string_to_list")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.agent.configuration.convert_string_to_list")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_converts_group_ids_when_present(
     mock_search_agent_info,
@@ -1814,13 +1816,13 @@ async def test_get_agent_info_impl_converts_group_ids_when_present(
     mock_convert_string_to_list.assert_called_once_with("1,2")
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_with_model_id_no_display_name(
     mock_search_agent_info,
@@ -1897,13 +1899,13 @@ async def test_get_agent_info_impl_with_model_id_no_display_name(
     mock_get_model_by_model_id.assert_any_call(456)
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_with_model_id_none_model_info(
     mock_search_agent_info,
@@ -1974,13 +1976,13 @@ async def test_get_agent_info_impl_with_model_id_none_model_info(
     mock_get_model_by_model_id.assert_any_call(456)
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
-@patch("management.services.agent.service.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.agent.configuration.get_model_by_model_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_with_business_logic_model(
     mock_search_agent_info,
@@ -2082,13 +2084,13 @@ async def test_get_agent_info_impl_with_business_logic_model(
     mock_get_model_by_model_id.assert_any_call(789)
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
-@patch("management.services.agent.service.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.agent.configuration.get_model_by_model_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_with_business_logic_model_none(
     mock_search_agent_info,
@@ -2181,13 +2183,13 @@ async def test_get_agent_info_impl_with_business_logic_model_none(
     mock_get_model_by_model_id.assert_any_call(789)
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
-@patch("management.services.agent.service.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
+@patch("management.services.agent.configuration.get_model_by_model_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_with_business_logic_model_no_display_name(
     mock_search_agent_info,
@@ -2288,15 +2290,15 @@ async def test_get_agent_info_impl_with_business_logic_model_no_display_name(
     mock_get_model_by_model_id.assert_any_call(789)
 
 
-@patch("management.services.agent.service.query_current_version_no")
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.query_current_version_no")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_marks_mcp_model_unavailable_when_deleted(
     mock_search_agent_info,
@@ -2351,14 +2353,14 @@ async def test_get_agent_info_impl_marks_mcp_model_unavailable_when_deleted(
     assert result["tools"][1]["unavailable_reasons"] == []
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_handles_tools_without_params(
     mock_search_agent_info,
@@ -2404,14 +2406,14 @@ async def test_get_agent_info_impl_handles_tools_without_params(
     mock_get_model_by_model_id_ignore_delete.assert_not_called()
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_skips_unset_selected_model_default(
     mock_search_agent_info,
@@ -2450,14 +2452,14 @@ async def test_get_agent_info_impl_skips_unset_selected_model_default(
     mock_get_model_by_model_id_ignore_delete.assert_not_called()
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_selected_model_not_found(
     mock_search_agent_info,
@@ -2494,14 +2496,14 @@ async def test_get_agent_info_impl_selected_model_not_found(
     mock_get_model_by_model_id_ignore_delete.assert_called_once_with(555, "test_tenant")
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_selected_model_not_deleted(
     mock_search_agent_info,
@@ -2540,14 +2542,14 @@ async def test_get_agent_info_impl_selected_model_not_deleted(
     assert result["tools"][0]["unavailable_reasons"] == []
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_skips_non_list_params(
     mock_search_agent_info,
@@ -2582,14 +2584,14 @@ async def test_get_agent_info_impl_skips_non_list_params(
     mock_get_model_by_model_id_ignore_delete.assert_not_called()
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_param_loop_skips_non_dict_entries(
     mock_search_agent_info,
@@ -2635,14 +2637,14 @@ async def test_get_agent_info_impl_param_loop_skips_non_dict_entries(
     mock_get_model_by_model_id_ignore_delete.assert_called_once_with(9, "test_tenant")
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.agent.read.get_model_by_model_id_ignore_delete")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_breaks_after_selected_model_id(
     mock_search_agent_info,
@@ -3306,11 +3308,11 @@ def test_order_agents_by_publish_time_degrades_when_version_lookup_fails(monkeyp
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_success(
     mock_query_agents,
     mock_query_groups,
@@ -3412,11 +3414,11 @@ async def test_list_all_agent_info_impl_success(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_emits_is_main_agent(
     mock_query_agents,
     mock_query_groups,
@@ -3458,11 +3460,11 @@ async def test_list_all_agent_info_impl_emits_is_main_agent(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_is_published_field(
     mock_query_agents,
     mock_query_groups,
@@ -3550,11 +3552,11 @@ async def test_list_all_agent_info_impl_is_published_field(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_model_cache_miss_fetches_model(
     mock_query_all,
     mock_query_groups,
@@ -3598,11 +3600,11 @@ async def test_list_all_agent_info_impl_model_cache_miss_fetches_model(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_with_unavailable_tools(
     mock_query_agents,
     mock_query_groups,
@@ -3674,8 +3676,8 @@ async def test_list_all_agent_info_impl_with_unavailable_tools(
 
 
 @pytest.mark.asyncio
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_query_error(
     mock_query_agents,
     mock_get_user_tenant,
@@ -3701,11 +3703,11 @@ async def test_list_all_agent_info_impl_query_error(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_model_unavailable(
     mock_query_agents,
     mock_query_groups,
@@ -3754,11 +3756,11 @@ async def test_list_all_agent_info_impl_model_unavailable(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_duplicate_names(
     mock_query_agents,
     mock_query_groups,
@@ -3822,11 +3824,11 @@ async def test_list_all_agent_info_impl_duplicate_names(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_user_permission_read_only(
     mock_query_agents,
     mock_query_groups,
@@ -3898,11 +3900,11 @@ async def test_list_all_agent_info_impl_user_permission_read_only(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_group_filtering(
     mock_query_agents,
     mock_query_groups,
@@ -3984,11 +3986,11 @@ async def test_list_all_agent_info_impl_group_filtering(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_creator_can_see_own_agent_without_group_overlap(
     mock_query_agents,
     mock_query_groups,
@@ -4073,11 +4075,11 @@ async def test_list_all_agent_info_impl_creator_can_see_own_agent_without_group_
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_disabled_agents_filtered(
     mock_query_agents,
     mock_query_groups,
@@ -4131,11 +4133,11 @@ async def test_list_all_agent_info_impl_disabled_agents_filtered(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_group_query_error_handled(
     mock_query_agents,
     mock_query_groups,
@@ -4182,11 +4184,11 @@ async def test_list_all_agent_info_impl_group_query_error_handled(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_group_query_error_for_user_role(
     mock_query_agents,
     mock_query_groups,
@@ -4843,9 +4845,9 @@ async def test_get_agent_id_by_name(mock_search):
     assert "agent_name required" in str(excinfo.value)
 
 
-@patch("management.services.agent.management.search_agent_info_by_agent_id")
-@patch("management.services.agent.management.search_tools_for_sub_agent")
-@patch("management.services.agent.management.query_sub_agents_id_list")
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.search_tools_for_sub_agent")
+@patch("management.services.agent.catalog.query_sub_agents_id_list")
 def test_get_agent_call_relationship_impl_success(
     mock_query_sub_agents, mock_search_tools, mock_search_agent_info
 ):
@@ -4926,9 +4928,9 @@ def test_get_agent_call_relationship_impl_success(
     mock_query_sub_agents.assert_called()
 
 
-@patch("management.services.agent.management.search_agent_info_by_agent_id")
-@patch("management.services.agent.management.search_tools_for_sub_agent")
-@patch("management.services.agent.management.query_sub_agents_id_list")
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.search_tools_for_sub_agent")
+@patch("management.services.agent.catalog.query_sub_agents_id_list")
 def test_get_agent_call_relationship_impl_with_unknown_source(
     mock_query_sub_agents, mock_search_tools, mock_search_agent_info
 ):
@@ -4968,9 +4970,9 @@ def test_get_agent_call_relationship_impl_with_unknown_source(
     assert len(result["sub_agents"]) == 0
 
 
-@patch("management.services.agent.management.search_agent_info_by_agent_id")
-@patch("management.services.agent.management.search_tools_for_sub_agent")
-@patch("management.services.agent.management.query_sub_agents_id_list")
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.search_tools_for_sub_agent")
+@patch("management.services.agent.catalog.query_sub_agents_id_list")
 def test_get_agent_call_relationship_impl_with_none_source(
     mock_query_sub_agents, mock_search_tools, mock_search_agent_info
 ):
@@ -5010,9 +5012,9 @@ def test_get_agent_call_relationship_impl_with_none_source(
     assert len(result["sub_agents"]) == 0
 
 
-@patch("management.services.agent.management.search_agent_info_by_agent_id")
-@patch("management.services.agent.management.search_tools_for_sub_agent")
-@patch("management.services.agent.management.query_sub_agents_id_list")
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.search_tools_for_sub_agent")
+@patch("management.services.agent.catalog.query_sub_agents_id_list")
 def test_get_agent_call_relationship_impl_with_empty_tools(
     mock_query_sub_agents, mock_search_tools, mock_search_agent_info
 ):
@@ -5043,7 +5045,7 @@ def test_get_agent_call_relationship_impl_with_empty_tools(
     assert len(result["sub_agents"]) == 0
 
 
-@patch("management.services.agent.management.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
 def test_get_agent_call_relationship_impl_agent_not_found(mock_search_agent_info):
     """
     Test agent call relationship when agent is not found.
@@ -5062,9 +5064,9 @@ def test_get_agent_call_relationship_impl_agent_not_found(mock_search_agent_info
     mock_search_agent_info.assert_called_once_with(999, "test_tenant")
 
 
-@patch("management.services.agent.management.search_agent_info_by_agent_id")
-@patch("management.services.agent.management.search_tools_for_sub_agent")
-@patch("management.services.agent.management.query_sub_agents_id_list")
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.search_tools_for_sub_agent")
+@patch("management.services.agent.catalog.query_sub_agents_id_list")
 def test_get_agent_call_relationship_impl_sub_agent_error_handling(
     mock_query_sub_agents, mock_search_tools, mock_search_agent_info
 ):
@@ -5106,9 +5108,9 @@ def test_get_agent_call_relationship_impl_sub_agent_error_handling(
     assert mock_search_agent_info.call_count >= 2
 
 
-@patch("management.services.agent.management.search_agent_info_by_agent_id")
-@patch("management.services.agent.management.search_tools_for_sub_agent")
-@patch("management.services.agent.management.query_sub_agents_id_list")
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.search_tools_for_sub_agent")
+@patch("management.services.agent.catalog.query_sub_agents_id_list")
 def test_get_agent_call_relationship_impl_tool_name_fallback(
     mock_query_sub_agents, mock_search_tools, mock_search_agent_info
 ):
@@ -5164,7 +5166,7 @@ def test_insert_related_agent_impl_failure_returns_400():
     """When insertion fails, should return 400 JSONResponse."""
     with (
         patch(
-            "management.services.agent.service.query_sub_agents_id_list",
+            "management.services.agent.configuration.query_sub_agents_id_list",
             return_value=[],
         ) as _,
         patch(
@@ -5181,11 +5183,11 @@ def test_insert_related_agent_impl_failure_returns_400():
 @pytest.mark.asyncio
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_with_disabled_agents(
     mock_query_agents,
     mock_query_groups,
@@ -5269,11 +5271,11 @@ async def test_list_all_agent_info_impl_with_disabled_agents(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_all_disabled_agents(
     mock_query_agents,
     mock_query_groups,
@@ -6734,7 +6736,7 @@ async def test_import_agent_impl_dfs_import_order(monkeypatch):
         return None
     monkeypatch.setattr('management.services.agent.transfer.import_agent_by_agent_id', fake_import_agent_by_agent_id, raising=False)
     monkeypatch.setattr('management.services.agent.transfer.insert_related_agent', fake_insert_related_agent, raising=False)
-    monkeypatch.setattr('management.services.agent.service.update_tool_list', fake_update_tool_list, raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.update_tool_list', fake_update_tool_list, raising=False)
     await import_agent_impl(export_data, identity=AuthenticatedIdentity('user1', 'tenant1'), force_import=False)
     assert imported_ids == [2, 1]
     assert relationships == [(100 + 1, 100 + 2, 'tenant1', 'user1', 1)]
@@ -6748,7 +6750,7 @@ async def test_import_agent_impl_dfs_import_order(monkeypatch):
 @pytest.mark.asyncio
 async def test_check_agent_name_conflict_batch_impl_detects_conflicts(monkeypatch):
     existing_agents = [{'agent_id': 10, 'name': 'dup_name', 'display_name': 'Dup Display'}, {'agent_id': 11, 'name': 'unique', 'display_name': 'Unique'}]
-    monkeypatch.setattr('management.services.agent.service.query_all_agent_info_by_tenant_id', lambda tenant_id: existing_agents, raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: existing_agents, raising=False)
     from contracts.agent import AgentNameBatchCheckItem, AgentNameBatchCheckRequest
     request = AgentNameBatchCheckRequest(items=[AgentNameBatchCheckItem(name='dup_name', display_name='Another'), AgentNameBatchCheckItem(name='', display_name=None)])
     result = await agent_service.check_agent_name_conflict_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
@@ -6762,7 +6764,7 @@ async def test_check_agent_name_conflict_batch_impl_detects_conflicts(monkeypatc
 
 @pytest.mark.asyncio
 async def test_check_agent_name_conflict_batch_impl_checks_display_name_without_name(monkeypatch):
-    monkeypatch.setattr('management.services.agent.service.query_all_agent_info_by_tenant_id', lambda tenant_id: [{'agent_id': 3, 'name': 'alpha', 'display_name': 'Shown'}], raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: [{'agent_id': 3, 'name': 'alpha', 'display_name': 'Shown'}], raising=False)
     request = AgentNameBatchCheckRequest(items=[AgentNameBatchCheckItem(display_name='Shown')])
     result = await agent_service.check_agent_name_conflict_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result[0]['name_conflict'] is False
@@ -6773,7 +6775,7 @@ async def test_check_agent_name_conflict_batch_impl_checks_display_name_without_
 @pytest.mark.asyncio
 async def test_check_agent_name_conflict_batch_impl_display_conflict(monkeypatch):
     existing_agents = [{'agent_id': 3, 'name': 'alpha', 'display_name': 'Shown'}]
-    monkeypatch.setattr('management.services.agent.service.query_all_agent_info_by_tenant_id', lambda tenant_id: existing_agents, raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: existing_agents, raising=False)
     request = AgentNameBatchCheckRequest(items=[AgentNameBatchCheckItem(name='beta', display_name='Shown')])
     result = await agent_service.check_agent_name_conflict_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result[0]['name_conflict'] is False
@@ -6784,7 +6786,7 @@ async def test_check_agent_name_conflict_batch_impl_display_conflict(monkeypatch
 @pytest.mark.asyncio
 async def test_check_agent_name_conflict_batch_impl_skips_same_agent(monkeypatch):
     existing_agents = [{'agent_id': 7, 'name': 'self', 'display_name': 'Self Display'}]
-    monkeypatch.setattr('management.services.agent.service.query_all_agent_info_by_tenant_id', lambda tenant_id: existing_agents, raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: existing_agents, raising=False)
     request = AgentNameBatchCheckRequest(items=[AgentNameBatchCheckItem(agent_id=7, name='self', display_name='Self Display')])
     result = await agent_service.check_agent_name_conflict_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result[0]['name_conflict'] is False
@@ -6794,13 +6796,13 @@ async def test_check_agent_name_conflict_batch_impl_skips_same_agent(monkeypatch
 
 @pytest.mark.asyncio
 async def test_regenerate_agent_name_batch_impl_uses_llm(monkeypatch):
-    monkeypatch.setattr('management.services.agent.service.query_all_agent_info_by_tenant_id', lambda tenant_id: [{'agent_id': 2, 'name': 'dup_name', 'display_name': 'Dup'}], raising=False)
-    monkeypatch.setattr('management.services.agent.service.tenant_config_manager.get_model_config', lambda key, tenant_id: {'model_id': 'model-1', 'display_name': 'LLM'}, raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: [{'agent_id': 2, 'name': 'dup_name', 'display_name': 'Dup'}], raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.tenant_config_manager.get_model_config', lambda key, tenant_id: {'model_id': 'model-1', 'display_name': 'LLM'}, raising=False)
 
     async def fake_to_thread(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     monkeypatch.setattr('asyncio.to_thread', fake_to_thread, raising=False)
-    monkeypatch.setattr('management.services.agent.service.regenerate_agent_value', AsyncMock(side_effect=lambda **kwargs: 'regenerated_name' if kwargs['field_key'] == 'name' else 'Regenerated Display'), raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.regenerate_agent_value', AsyncMock(side_effect=lambda **kwargs: 'regenerated_name' if kwargs['field_key'] == 'name' else 'Regenerated Display'), raising=False)
     request = AgentNameBatchRegenerateRequest(items=[AgentNameBatchRegenerateItem(agent_id=1, name='dup_name', display_name='Dup', task_description='desc')])
     result = await agent_service.regenerate_agent_name_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result == [{'name': 'regenerated_name', 'display_name': 'Regenerated Display'}]
@@ -6808,8 +6810,8 @@ async def test_regenerate_agent_name_batch_impl_uses_llm(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_regenerate_agent_name_batch_impl_no_model(monkeypatch):
-    monkeypatch.setattr('management.services.agent.service.query_all_agent_info_by_tenant_id', lambda tenant_id: [], raising=False)
-    monkeypatch.setattr('management.services.agent.service.tenant_config_manager.get_model_config', lambda key, tenant_id: None, raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: [], raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.tenant_config_manager.get_model_config', lambda key, tenant_id: None, raising=False)
     from contracts.agent import AgentNameBatchRegenerateItem, AgentNameBatchRegenerateRequest
     request = AgentNameBatchRegenerateRequest(items=[AgentNameBatchRegenerateItem(agent_id=1, name='dup', display_name='Dup')])
     with pytest.raises(ValueError):
@@ -6818,14 +6820,14 @@ async def test_regenerate_agent_name_batch_impl_no_model(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_regenerate_agent_name_batch_impl_llm_failure_fallback(monkeypatch):
-    monkeypatch.setattr('management.services.agent.service.query_all_agent_info_by_tenant_id', lambda tenant_id: [{'agent_id': 2, 'name': 'dup', 'display_name': 'Dup'}], raising=False)
-    monkeypatch.setattr('management.services.agent.service.tenant_config_manager.get_model_config', lambda key, tenant_id: {'model_id': 'model-1', 'display_name': 'LLM'}, raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: [{'agent_id': 2, 'name': 'dup', 'display_name': 'Dup'}], raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.tenant_config_manager.get_model_config', lambda key, tenant_id: {'model_id': 'model-1', 'display_name': 'LLM'}, raising=False)
 
     async def run_in_thread(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     monkeypatch.setattr('asyncio.to_thread', run_in_thread, raising=False)
-    monkeypatch.setattr('management.services.agent.service.regenerate_agent_value', AsyncMock(side_effect=Exception('llm-fail')), raising=False)
-    monkeypatch.setattr('management.services.agent.service.generate_unique_agent_value', lambda field_key, base_value, *args, **kwargs: f'{base_value}_fallback', raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.regenerate_agent_value', AsyncMock(side_effect=Exception('llm-fail')), raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.generate_unique_agent_value', lambda field_key, base_value, *args, **kwargs: f'{base_value}_fallback', raising=False)
     request = AgentNameBatchRegenerateRequest(items=[AgentNameBatchRegenerateItem(agent_id=1, name='dup', display_name='Dup', task_description='desc')])
     result = await agent_service.regenerate_agent_name_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result == [{'name': 'dup_fallback', 'display_name': 'Dup_fallback'}]
@@ -6855,7 +6857,7 @@ class TestResolveModelWithFallback:
         # Arrange - explicit model_id is valid
         mock_get_model_by_id.return_value = {"display_name": "GPT-4"}
 
-        from management.services.agent.service import _resolve_model_ids_with_fallback
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
         # Act
         result = _resolve_model_ids_with_fallback(
@@ -6891,7 +6893,7 @@ class TestResolveModelWithFallback:
             "display_name": "Default LLM Model",
         }
 
-        from management.services.agent.service import _resolve_model_ids_with_fallback
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
         # Act
         result = _resolve_model_ids_with_fallback(
@@ -6924,7 +6926,7 @@ class TestResolveModelWithFallback:
         mock_get_model_id.return_value = None
         mock_get_model_config.return_value = None  # No quick config model
 
-        from management.services.agent.service import _resolve_model_ids_with_fallback
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
         # Act
         result = _resolve_model_ids_with_fallback(
@@ -6953,7 +6955,7 @@ class TestResolveModelWithFallback:
     ):
         """Test when model_display_names is None."""
         # Arrange
-        from management.services.agent.service import _resolve_model_ids_with_fallback
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
         # Act - both model_ids and model_display_names are None
         result = _resolve_model_ids_with_fallback(
@@ -6982,7 +6984,7 @@ class TestResolveModelWithFallback:
     ):
         """Test when model_display_names is an empty list."""
         # Arrange
-        from management.services.agent.service import _resolve_model_ids_with_fallback
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
         # Act
         result = _resolve_model_ids_with_fallback(
@@ -7013,7 +7015,7 @@ class TestResolveModelWithFallback:
         # Arrange - business logic model with explicit id present
         mock_get_model_by_id.return_value = {"display_name": "Qwen/QwQ-32B"}
 
-        from management.services.agent.service import _resolve_model_ids_with_fallback
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
         # Act
         result = _resolve_model_ids_with_fallback(
@@ -7049,7 +7051,7 @@ class TestResolveModelWithFallback:
             # No model_id field
         }
 
-        from management.services.agent.service import _resolve_model_ids_with_fallback
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
         # Act
         result = _resolve_model_ids_with_fallback(
@@ -7080,7 +7082,7 @@ class TestResolveModelWithFallback:
         # Arrange
         mock_get_model_by_id.return_value = {"display_name": "TestModel"}
 
-        from management.services.agent.service import _resolve_model_ids_with_fallback
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
         # Act & Assert - Test with "Model" label
         result1 = _resolve_model_ids_with_fallback(
@@ -7120,7 +7122,7 @@ class TestResolveModelWithFallback:
         # Arrange
         mock_get_model_by_id.side_effect = Exception("Database connection error")
 
-        from management.services.agent.service import _resolve_model_ids_with_fallback
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
         # Act & Assert
         with pytest.raises(Exception, match="Database connection error"):
@@ -7151,7 +7153,7 @@ class TestResolveModelWithFallback:
         mock_get_model_id.return_value = None
         mock_get_model_config.side_effect = Exception("Config service error")
 
-        from management.services.agent.service import _resolve_model_ids_with_fallback
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
         # Act & Assert
         with pytest.raises(Exception, match="Config service error"):
@@ -7565,11 +7567,11 @@ def test_check_agent_availability_with_model_cache(
 
 
 @pytest.mark.asyncio
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 async def test_get_agent_info_impl_with_unavailable_agent(
     mock_search_agent_info,
     mock_search_tools,
@@ -7966,10 +7968,10 @@ async def test_clear_agent_new_mark_impl_success():
     mock_module.clear_agent_new_mark.return_value = 1
     with (
         patch(
-            "management.services.agent.management.clear_agent_new_mark",
+            "management.services.agent.catalog.clear_agent_new_mark",
             new=mock_module.clear_agent_new_mark,
         ),
-        patch("management.services.agent.management.logger") as mock_logger,
+        patch("management.services.agent.catalog.logger") as mock_logger,
     ):
         # Execute
         result = await clear_agent_new_mark_impl(
@@ -8000,10 +8002,10 @@ async def test_clear_agent_new_mark_impl_no_rows_affected():
     mock_module.clear_agent_new_mark.return_value = 0
     with (
         patch(
-            "management.services.agent.management.clear_agent_new_mark",
+            "management.services.agent.catalog.clear_agent_new_mark",
             new=mock_module.clear_agent_new_mark,
         ),
-        patch("management.services.agent.management.logger") as mock_logger,
+        patch("management.services.agent.catalog.logger") as mock_logger,
     ):
         # Execute
         result = await clear_agent_new_mark_impl(
@@ -8034,10 +8036,10 @@ async def test_clear_agent_new_mark_impl_multiple_rows_affected():
     mock_module.clear_agent_new_mark.return_value = 3
     with (
         patch(
-            "management.services.agent.management.clear_agent_new_mark",
+            "management.services.agent.catalog.clear_agent_new_mark",
             new=mock_module.clear_agent_new_mark,
         ),
-        patch("management.services.agent.management.logger") as mock_logger,
+        patch("management.services.agent.catalog.logger") as mock_logger,
     ):
         # Execute
         result = await clear_agent_new_mark_impl(
@@ -8070,10 +8072,10 @@ async def test_clear_agent_new_mark_impl_database_error():
     )
     with (
         patch(
-            "management.services.agent.management.clear_agent_new_mark",
+            "management.services.agent.catalog.clear_agent_new_mark",
             new=mock_module.clear_agent_new_mark,
         ),
-        patch("management.services.agent.management.logger") as mock_logger,
+        patch("management.services.agent.catalog.logger") as mock_logger,
     ):
         # Execute and Assert
         with pytest.raises(Exception, match="Database connection failed"):
@@ -8101,10 +8103,10 @@ async def test_clear_agent_new_mark_impl_with_special_characters():
     mock_module.clear_agent_new_mark.return_value = 1
     with (
         patch(
-            "management.services.agent.management.clear_agent_new_mark",
+            "management.services.agent.catalog.clear_agent_new_mark",
             new=mock_module.clear_agent_new_mark,
         ),
-        patch("management.services.agent.management.logger") as mock_logger,
+        patch("management.services.agent.catalog.logger") as mock_logger,
     ):
         # Execute
         result = await clear_agent_new_mark_impl(
@@ -8124,12 +8126,12 @@ async def test_clear_agent_new_mark_impl_with_special_characters():
 
 
 # Tests for ingroup_permission and group_ids functionality
-@patch('management.services.agent.service.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
 @patch('management.db.tool.repository.query_tool_instances_by_id')
 @patch('management.services.agent.transfer.query_all_tools')
-@patch('management.services.agent.service.create_agent')
-@patch('management.services.agent.service.convert_list_to_string')
-@patch('management.services.agent.service._get_user_group_ids')
+@patch('management.services.agent.configuration.create_agent')
+@patch('management.services.agent.configuration.convert_list_to_string')
+@patch('management.services.agent.configuration._get_user_group_ids')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_create_agent_with_ingroup_permission(mock_get_user_group_ids, mock_convert_list_to_string, mock_create_agent, mock_query_all_tools, mock_query_tool_instances_by_id, mock_create_or_update_tool):
     """Test creating agent with ingroup_permission set."""
@@ -8164,11 +8166,11 @@ async def test_update_agent_info_impl_create_agent_with_ingroup_permission(mock_
     assert call_args['group_ids'] == '1,2'
 
 
-@patch('management.services.agent.service.create_or_update_tool_by_tool_info')
+@patch('management.services.agent.configuration.create_or_update_tool_by_tool_info')
 @patch('management.db.tool.repository.query_tool_instances_by_id')
 @patch('management.services.agent.transfer.query_all_tools')
-@patch('management.services.agent.service.create_agent')
-@patch('management.services.agent.service._get_user_group_ids')
+@patch('management.services.agent.configuration.create_agent')
+@patch('management.services.agent.configuration._get_user_group_ids')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_create_agent_with_ingroup_permission_none(mock_get_user_group_ids, mock_create_agent, mock_query_all_tools, mock_query_tool_instances_by_id, mock_create_or_update_tool):
     """Test creating agent with ingroup_permission None."""
@@ -8203,11 +8205,11 @@ async def test_update_agent_info_impl_create_agent_with_ingroup_permission_none(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_creator_with_private_permission_no_group_overlap(
     mock_query_agents,
     mock_query_groups,
@@ -8265,11 +8267,11 @@ async def test_list_all_agent_info_impl_creator_with_private_permission_no_group
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_creator_with_private_permission_with_group_overlap(
     mock_query_agents,
     mock_query_groups,
@@ -8326,11 +8328,11 @@ async def test_list_all_agent_info_impl_creator_with_private_permission_with_gro
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_non_creator_with_private_permission_hidden(
     mock_query_agents,
     mock_query_groups,
@@ -8386,11 +8388,11 @@ async def test_list_all_agent_info_impl_non_creator_with_private_permission_hidd
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_permission_assignment_creator_gets_edit(
     mock_query_agents,
     mock_query_groups,
@@ -8446,11 +8448,11 @@ async def test_list_all_agent_info_impl_permission_assignment_creator_gets_edit(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_permission_assignment_non_creator_uses_ingroup_permission(
     mock_query_agents,
     mock_query_groups,
@@ -8533,11 +8535,11 @@ async def test_list_all_agent_info_impl_permission_assignment_non_creator_uses_i
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_admin_gets_edit_permission(
     mock_query_agents,
     mock_query_groups,
@@ -8593,11 +8595,11 @@ async def test_list_all_agent_info_impl_admin_gets_edit_permission(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_asset_owner_agent_read_only_for_admin(
     mock_query_agents,
     mock_query_groups,
@@ -8668,14 +8670,14 @@ def _mock_get_agent_info_impl_dependencies(
     mock_skill_service.return_value = mock_skill_service_instance
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
-@patch("management.services.agent.service.get_user_tenant_by_user_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.get_user_tenant_by_user_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_asset_owner_agent_read_only_for_admin(
     mock_get_user_tenant,
@@ -8717,14 +8719,14 @@ async def test_get_agent_info_impl_asset_owner_agent_read_only_for_admin(
     assert result["permission"] == PERMISSION_READ
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
-@patch("management.services.agent.service.get_user_tenant_by_user_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.get_user_tenant_by_user_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_asset_owner_agent_read_only_for_dev(
     mock_get_user_tenant,
@@ -8766,14 +8768,14 @@ async def test_get_agent_info_impl_asset_owner_agent_read_only_for_dev(
     assert result["permission"] == PERMISSION_READ
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
-@patch("management.services.agent.service.get_user_tenant_by_user_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.get_user_tenant_by_user_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_asset_owner_role_gets_edit(
     mock_get_user_tenant,
@@ -8817,11 +8819,11 @@ async def test_get_agent_info_impl_asset_owner_role_gets_edit(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_non_creator_no_group_overlap_hidden(
     mock_query_agents,
     mock_query_groups,
@@ -8875,11 +8877,11 @@ async def test_list_all_agent_info_impl_non_creator_no_group_overlap_hidden(
 
 @pytest.mark.asyncio
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_creator_no_group_overlap_hidden(
     mock_query_agents,
     mock_query_groups,
@@ -8942,16 +8944,16 @@ async def test_list_all_agent_info_impl_creator_no_group_overlap_hidden(
 
 
 # Tests for get_agent_by_name_impl
-@patch("management.services.agent.management.query_version_list")
-@patch("management.services.agent.management.search_agent_id_by_agent_name")
+@patch("management.services.agent.catalog.query_version_list")
+@patch("management.services.agent.catalog.search_agent_id_by_agent_name")
 def test_get_agent_by_name_impl_empty_name(mock_search, mock_query_versions):
     """Test that empty agent name raises Exception."""
     with pytest.raises(Exception, match="agent_name required"):
         get_agent_by_name_impl("", "tenant_1")
 
 
-@patch("management.services.agent.management.query_version_list")
-@patch("management.services.agent.management.search_agent_id_by_agent_name")
+@patch("management.services.agent.catalog.query_version_list")
+@patch("management.services.agent.catalog.search_agent_id_by_agent_name")
 def test_get_agent_by_name_impl_success(mock_search, mock_query_versions):
     """Test successful get_agent_by_name_impl."""
     mock_search.return_value = 123
@@ -8963,8 +8965,8 @@ def test_get_agent_by_name_impl_success(mock_search, mock_query_versions):
     assert result["latest_version_no"] == 5
 
 
-@patch("management.services.agent.management.query_version_list")
-@patch("management.services.agent.management.search_agent_id_by_agent_name")
+@patch("management.services.agent.catalog.query_version_list")
+@patch("management.services.agent.catalog.search_agent_id_by_agent_name")
 def test_get_agent_by_name_impl_not_found(mock_search, mock_query_versions):
     """An expected Agent lookup miss retains its domain exception."""
     from contracts.errors.exceptions import AgentNotFoundError
@@ -8978,8 +8980,8 @@ def test_get_agent_by_name_impl_not_found(mock_search, mock_query_versions):
     mock_query_versions.assert_not_called()
 
 
-@patch("management.services.agent.management.query_version_list")
-@patch("management.services.agent.management.search_agent_id_by_agent_name")
+@patch("management.services.agent.catalog.query_version_list")
+@patch("management.services.agent.catalog.search_agent_id_by_agent_name")
 def test_get_agent_by_name_impl_empty_name_service(mock_search, mock_query_versions):
     """Test that empty agent name in impl raises Exception."""
     with pytest.raises(Exception, match="agent_name required"):
@@ -8988,8 +8990,8 @@ def test_get_agent_by_name_impl_empty_name_service(mock_search, mock_query_versi
 
 # Unexpected lookup failures must remain distinct from an Agent lookup miss.
 @pytest.mark.parametrize("failure_stage", ["lookup", "versions"])
-@patch("management.services.agent.management.query_version_list")
-@patch("management.services.agent.management.search_agent_id_by_agent_name")
+@patch("management.services.agent.catalog.query_version_list")
+@patch("management.services.agent.catalog.search_agent_id_by_agent_name")
 def test_get_agent_by_name_impl_preserves_internal_errors(
     mock_search, mock_query_versions, failure_stage
 ):
@@ -9033,9 +9035,9 @@ def test_delete_related_agent_impl_exception(mock_delete):
 
 
 # Tests for get_agent_call_relationship_impl max depth
-@patch("management.services.agent.management.search_tools_for_sub_agent")
-@patch("management.services.agent.management.search_agent_info_by_agent_id")
-@patch("management.services.agent.management.query_sub_agents_id_list")
+@patch("management.services.agent.catalog.search_tools_for_sub_agent")
+@patch("management.services.agent.catalog.search_agent_info_by_agent_id")
+@patch("management.services.agent.catalog.query_sub_agents_id_list")
 def test_get_agent_call_relationship_impl_deep_recursion(
     mock_query_sub, mock_search_info, mock_search_tools
 ):
@@ -9056,7 +9058,7 @@ def test_get_agent_call_relationship_impl_deep_recursion(
 @pytest.fixture(autouse=True)
 def _stub_agent_output_reserve_normalization():
     with patch(
-        "management.services.agent.service._normalize_agent_output_reserve",
+        "management.services.agent.configuration._normalize_agent_output_reserve",
         return_value=None,
     ):
         yield
@@ -9089,8 +9091,8 @@ def _bridge_legacy_model_lookup_patch():
 
 
 # Tests for update_agent_info_impl skill handling exception
-@patch('management.services.agent.service.skill_db.create_or_update_skill_by_skill_info')
-@patch('management.services.agent.service.skill_db.query_skill_instances_by_agent_id')
+@patch('management.services.agent.configuration.skill_db.create_or_update_skill_by_skill_info')
+@patch('management.services.agent.configuration.skill_db.query_skill_instances_by_agent_id')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_skill_update_exception(mock_query_skills, mock_create_skill):
     """Test that exception in skill update is raised as ValueError."""
@@ -9161,7 +9163,7 @@ def test_check_skill_conflicts_impl_uses_current_tenant():
 @patch('management.services.agent.transfer.export_agent_dict_impl')
 async def test_export_agent_with_skills_impl_no_skills(mock_export_dict_impl, mock_collect_skills):
     """Test export_agent_with_skills_impl returns dict when agent has no skill instances."""
-    from management.services.agent.service import export_agent_with_skills_impl
+    from management.services.agent.transfer import export_agent_with_skills_impl
     mock_export_dict_impl.return_value = {'agent_id': 1, 'agent_info': {}}
     mock_collect_skills.return_value = []
     result = await export_agent_with_skills_impl(agent_id=1, identity=AuthenticatedIdentity('user_123', 'tenant_abc'))
@@ -9174,7 +9176,7 @@ async def test_export_agent_with_skills_impl_no_skills(mock_export_dict_impl, mo
 @patch('management.services.agent.transfer.export_agent_dict_impl')
 async def test_export_agent_with_skills_impl_skills_but_no_names(mock_export_dict_impl, mock_collect_skills):
     """Test export_agent_with_skills_impl returns dict when skill export yields nothing."""
-    from management.services.agent.service import export_agent_with_skills_impl
+    from management.services.agent.transfer import export_agent_with_skills_impl
     mock_export_dict_impl.return_value = {'agent_id': 1, 'agent_info': {}}
     mock_collect_skills.return_value = []
     result = await export_agent_with_skills_impl(agent_id=1, identity=AuthenticatedIdentity('user_123', 'tenant_abc'))
@@ -9187,7 +9189,7 @@ async def test_export_agent_with_skills_impl_skills_but_no_names(mock_export_dic
 @patch('management.services.agent.transfer.collect_skill_zip_entries')
 async def test_export_agent_with_skills_impl_with_zip(mock_collect_skills, mock_search_info):
     """Test export_agent_with_skills_impl returns ZIP when agent has skills."""
-    from management.services.agent.service import export_agent_with_skills_impl
+    from management.services.agent.transfer import export_agent_with_skills_impl
     from management.services.agent import transfer as ag_svc
     from contracts.skill import SkillZipEntry
     import io
@@ -9208,7 +9210,7 @@ async def test_export_agent_with_skills_impl_with_zip(mock_collect_skills, mock_
 @pytest.mark.asyncio
 async def test_import_agent_with_skills_impl_duplicate_returns_suggestions_before_writes():
     """Duplicate skills should return deterministic suggestions before creating data."""
-    from management.services.agent.service import import_agent_with_skills_impl
+    from management.services.agent.transfer import import_agent_with_skills_impl
     from management.services.agent import transfer as ag_svc
     agent_info = types.SimpleNamespace(agent_id=1, agent_info={})
     skills = [types.SimpleNamespace(skill_name='SkillA', skill_zip_base64='eA=='), types.SimpleNamespace(skill_name='SkillA 副本', skill_zip_base64='eA==')]
@@ -9229,7 +9231,7 @@ async def test_import_agent_with_skills_impl_duplicate_returns_suggestions_befor
 @pytest.mark.asyncio
 async def test_import_agent_with_skills_impl_success():
     """Test import_agent_with_skills_impl successfully imports agent with skills."""
-    from management.services.agent.service import import_agent_with_skills_impl
+    from management.services.agent.transfer import import_agent_with_skills_impl
     from management.services.agent import transfer as ag_svc
     existing_skills = [{"name": "ExistingSkill"}]
     new_skills = [MagicMock(skill_name="NewSkill", skill_zip_base64="SGVsbG8gV29ybGQ=")]
@@ -9258,7 +9260,7 @@ async def test_import_agent_with_skills_impl_success():
 @pytest.mark.asyncio
 async def test_import_agent_with_skills_impl_reuses_existing_skills():
     """A use-existing resolution links the existing skill instead of failing."""
-    from management.services.agent.service import import_agent_with_skills_impl
+    from management.services.agent.transfer import import_agent_with_skills_impl
     from management.services.agent import transfer as ag_svc
     from contracts.skill import SkillResolution
     existing_skills = [{'name': 'ExistingSkill', 'skill_id': 99}]
@@ -9281,7 +9283,7 @@ async def test_import_agent_with_skills_impl_reuses_existing_skills():
 @pytest.mark.asyncio
 async def test_import_agent_with_skills_impl_duplicate_raises_by_default():
     """Default behaviour still hard-gates duplicate skill names."""
-    from management.services.agent.service import import_agent_with_skills_impl
+    from management.services.agent.transfer import import_agent_with_skills_impl
     from management.services.agent import transfer as ag_svc
     from contracts.errors.exceptions import SkillDuplicateError
     existing_skills = [{'name': 'ExistingSkill', 'skill_id': 99}]
@@ -9297,7 +9299,7 @@ async def test_import_agent_with_skills_impl_duplicate_raises_by_default():
 @pytest.mark.asyncio
 async def test_import_agent_with_skills_impl_no_main_agent():
     """Test import_agent_with_skills_impl handles case where main agent is not in mapping."""
-    from management.services.agent.service import import_agent_with_skills_impl
+    from management.services.agent.transfer import import_agent_with_skills_impl
     from management.services.agent import transfer as ag_svc
     existing_skills = []
     # Use valid base64 encoded string "Hello World"
@@ -9326,7 +9328,7 @@ async def test_import_agent_with_skills_impl_no_main_agent():
 async def test_import_agent_with_skills_impl_resolves_existing_and_renamed_per_agent(language, suffix):
     """Use-existing and renamed skills should link to their original owning agents."""
     from contracts.skill import SkillResolution
-    from management.services.agent.service import import_agent_with_skills_impl
+    from management.services.agent.transfer import import_agent_with_skills_impl
 
     agent_info = types.SimpleNamespace(
         agent_id=1,
@@ -9415,10 +9417,10 @@ def test_render_prompt_template_empty_string():
 
 # Test for update_agent_info_impl related_agent_ids query error
 @pytest.mark.asyncio
-@patch('management.services.agent.service.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
 async def test_update_agent_info_impl_related_agent_query_error(mock_query_sub):
     """Test update_agent_info_impl handles related agent query error."""
-    from management.services.agent.service import update_agent_info_impl
+    from management.services.agent.configuration import update_agent_info_impl
     from contracts.agent import AgentInfoRequest
     mock_request = MagicMock(spec=AgentInfoRequest)
     mock_request.agent_id = 1
@@ -9450,12 +9452,12 @@ async def test_update_agent_info_impl_related_agent_query_error(mock_query_sub):
 
 # Test for update_agent_info_impl related_external_agent_ids
 @pytest.mark.asyncio
-@patch('management.services.agent.service.update_related_agents')
-@patch('management.services.agent.service.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.update_related_agents')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
 async def test_update_agent_info_impl_related_external_agents(mock_query_sub, mock_update_related):
     """Test update_agent_info_impl handles external agent relations."""
-    from management.services.agent.service import update_agent_info_impl
-    from management.services.agent import service as ag_svc
+    from management.services.agent.configuration import update_agent_info_impl
+    from management.services.agent import configuration as ag_svc
     from contracts.agent import AgentInfoRequest
     mock_query_sub.return_value = []
     mock_request = MagicMock(spec=AgentInfoRequest)
@@ -9490,12 +9492,12 @@ async def test_update_agent_info_impl_related_external_agents(mock_query_sub, mo
 
 
 @pytest.mark.asyncio
-@patch('management.services.agent.service.update_related_agents')
-@patch('management.services.agent.service.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.update_related_agents')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
 async def test_update_agent_info_impl_external_agent_remove_relation(mock_query_sub, mock_update_related):
     """Test that external agent relation can be removed."""
-    from management.services.agent.service import update_agent_info_impl
-    from management.services.agent import service as ag_svc
+    from management.services.agent.configuration import update_agent_info_impl
+    from management.services.agent import configuration as ag_svc
     from contracts.agent import AgentInfoRequest
     mock_query_sub.return_value = []
     mock_request = MagicMock(spec=AgentInfoRequest)
@@ -9530,12 +9532,12 @@ async def test_update_agent_info_impl_external_agent_remove_relation(mock_query_
 
 
 @pytest.mark.asyncio
-@patch('management.services.agent.service.update_related_agents')
-@patch('management.services.agent.service.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.update_related_agents')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
 async def test_update_agent_info_impl_external_agent_relation_exists(mock_query_sub, mock_update_related):
     """Test that existing external agent relation is skipped (no exception)."""
-    from management.services.agent.service import update_agent_info_impl
-    from management.services.agent import service as ag_svc
+    from management.services.agent.configuration import update_agent_info_impl
+    from management.services.agent import configuration as ag_svc
     from contracts.agent import AgentInfoRequest
     mock_query_sub.return_value = []
     mock_request = MagicMock(spec=AgentInfoRequest)
@@ -9576,7 +9578,7 @@ async def test_update_agent_info_impl_external_agent_relation_exists(mock_query_
 @pytest.mark.asyncio
 async def test_import_agent_impl_already_imported():
     """Test import_agent_impl handles already-imported agent (continue path)."""
-    from management.services.agent.service import import_agent_impl
+    from management.services.agent.transfer import import_agent_impl
     from contracts.agent import ExportAndImportDataFormat, ExportAndImportAgentInfo
     mock_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
     mock_agent_info.agent_core = "smolagents"
@@ -9613,11 +9615,11 @@ async def test_import_agent_impl_already_imported():
 
 # Test for update_agent_info_impl skill unselected handling (lines 952-954)
 @pytest.mark.asyncio
-@patch('management.services.agent.service.skill_db.create_or_update_skill_by_skill_info')
-@patch('management.services.agent.service.skill_db.query_skill_instances_by_agent_id')
+@patch('management.services.agent.configuration.skill_db.create_or_update_skill_by_skill_info')
+@patch('management.services.agent.configuration.skill_db.query_skill_instances_by_agent_id')
 async def test_update_agent_info_impl_skill_unselected(mock_query_skills, mock_create_skill):
     """Test that unselected skills are disabled (lines 952-954)."""
-    from management.services.agent.service import update_agent_info_impl
+    from management.services.agent.configuration import update_agent_info_impl
     from contracts.agent import AgentInfoRequest
     mock_query_skills.return_value = [{'skill_id': 1, 'skill_description': 'desc1'}, {'skill_id': 3, 'skill_description': 'desc3'}]
     mock_request = MagicMock(spec=AgentInfoRequest)
@@ -9650,13 +9652,13 @@ async def test_update_agent_info_impl_skill_unselected(mock_query_skills, mock_c
 
 
 @pytest.mark.asyncio
-@patch('management.services.agent.service.skill_db.get_valid_skill_ids')
-@patch('management.services.agent.service.skill_db.create_or_update_skill_by_skill_info')
-@patch('management.services.agent.service.skill_db.query_skill_instances_by_agent_id')
+@patch('management.services.agent.configuration.skill_db.get_valid_skill_ids')
+@patch('management.services.agent.configuration.skill_db.create_or_update_skill_by_skill_info')
+@patch('management.services.agent.configuration.skill_db.query_skill_instances_by_agent_id')
 async def test_update_agent_info_impl_persists_structured_skill_config(mock_query_skills, mock_create_skill, mock_get_valid_skill_ids):
     """The main agent save persists per-agent skill values in the same transaction flow."""
     from contracts.agent import AgentInfoRequest, AgentSkillInstanceRequest
-    from management.services.agent.service import update_agent_info_impl
+    from management.services.agent.configuration import update_agent_info_impl
     mock_get_valid_skill_ids.return_value = {2}
     mock_query_skills.return_value = [{'skill_id': 1, 'config_values': {'preserved': True}}]
     request = MagicMock(spec=AgentInfoRequest)
@@ -9698,13 +9700,13 @@ async def test_update_agent_info_impl_persists_structured_skill_config(mock_quer
 
 
 @pytest.mark.asyncio
-@patch('management.services.agent.service.skill_db.get_valid_skill_ids')
-@patch('management.services.agent.service.skill_db.query_skill_instances_by_agent_id')
+@patch('management.services.agent.configuration.skill_db.get_valid_skill_ids')
+@patch('management.services.agent.configuration.skill_db.query_skill_instances_by_agent_id')
 async def test_update_agent_info_impl_rejects_unavailable_skill_id(mock_query_skills, mock_get_valid_skill_ids):
     """Updating with a skill id that does not exist must raise a domain error, not 500."""
     from contracts.agent import AgentInfoRequest, AgentSkillInstanceRequest
     from contracts.errors.exceptions import AppException
-    from management.services.agent.service import update_agent_info_impl
+    from management.services.agent.configuration import update_agent_info_impl
     mock_get_valid_skill_ids.return_value = set()
     mock_query_skills.return_value = []
 
@@ -9736,7 +9738,7 @@ async def test_update_agent_info_impl_rejects_unavailable_skill_id(mock_query_sk
 @pytest.mark.asyncio
 async def test_import_agent_impl_continue_path():
     """Test import_agent_impl handles continue in DFS loop."""
-    from management.services.agent.service import import_agent_impl
+    from management.services.agent.transfer import import_agent_impl
     from contracts.agent import ExportAndImportDataFormat, ExportAndImportAgentInfo
     mock_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
     mock_agent_info.agent_id = 1
@@ -9787,7 +9789,7 @@ async def test_import_agent_impl_continue_path():
 @patch("management.services.agent.transfer.query_all_tools")
 async def test_import_agent_by_agent_id_tool_param_error(mock_query_tools, mock_create):
     """Test import_agent_by_agent_id raises error for invalid tool param."""
-    from management.services.agent.service import import_agent_by_agent_id
+    from management.services.agent.transfer import import_agent_by_agent_id
     from contracts.agent import ExportAndImportAgentInfo
 
     mock_tool = MagicMock()
@@ -9832,7 +9834,7 @@ async def test_import_agent_by_agent_id_tool_param_error(mock_query_tools, mock_
 @pytest.mark.asyncio
 async def test_import_agent_by_agent_id_invalid_max_steps():
     """Test import_agent_by_agent_id raises error for invalid max_steps."""
-    from management.services.agent.service import import_agent_by_agent_id
+    from management.services.agent.transfer import import_agent_by_agent_id
     from contracts.agent import ExportAndImportAgentInfo
 
     mock_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
@@ -9863,7 +9865,7 @@ async def test_import_agent_by_agent_id_invalid_max_steps():
 @pytest.mark.asyncio
 async def test_import_agent_by_agent_id_invalid_name():
     """Test import_agent_by_agent_id raises error for invalid agent name."""
-    from management.services.agent.service import import_agent_by_agent_id
+    from management.services.agent.transfer import import_agent_by_agent_id
     from contracts.agent import ExportAndImportAgentInfo
 
     mock_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
@@ -9899,7 +9901,7 @@ async def test_import_agent_by_agent_id_publish_version_error(
     mock_query_tools, mock_create, mock_publish
 ):
     """Test import_agent_by_agent_id handles publish_version_impl exception."""
-    from management.services.agent.service import import_agent_by_agent_id
+    from management.services.agent.transfer import import_agent_by_agent_id
     from contracts.agent import ExportAndImportAgentInfo
 
     mock_agent_info = MagicMock(spec=ExportAndImportAgentInfo)
@@ -9961,8 +9963,8 @@ async def test_import_agent_by_agent_id_publish_version_error(
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_external_agent_list_error():
     """Test update_agent_info_impl handles external agent list error."""
-    from management.services.agent.service import update_agent_info_impl
-    from management.services.agent import service as ag_svc
+    from management.services.agent.configuration import update_agent_info_impl
+    from management.services.agent import configuration as ag_svc
     from contracts.agent import AgentInfoRequest
     mock_request = MagicMock(spec=AgentInfoRequest)
     mock_request.agent_id = 1
@@ -10021,7 +10023,7 @@ async def test_update_agent_info_impl_example_questions_exceed_limit():
 @patch('management.services.agent.transfer.export_agent_by_agent_id')
 async def test_export_agent_dict_impl_uses_pinned_sub_agent_versions(mock_export_agent_by_id, mock_query_relations, mock_resolve_version):
     """BFS export should enqueue sub-agents with their pinned version numbers."""
-    from management.services.agent.service import export_agent_dict_impl
+    from management.services.agent.transfer import export_agent_dict_impl
     from contracts.agent import ExportAndImportAgentInfo
     root_agent = ExportAndImportAgentInfo(agent_id=1, name='root', display_name='Root', description='desc', business_description='biz', max_steps=5, provide_run_summary=False, enabled=True, tools=[], managed_agents=[2])
     child_agent = ExportAndImportAgentInfo(agent_id=2, name='child', display_name='Child', description='desc', business_description='biz', max_steps=5, provide_run_summary=False, enabled=True, tools=[], managed_agents=[])
@@ -10045,7 +10047,7 @@ async def test_export_agent_dict_impl_uses_pinned_sub_agent_versions(mock_export
 @patch("management.services.agent.transfer._export_agent_dict_core")
 async def test_export_agent_dict_for_repository_impl(mock_export_core):
     """Repository export helper should delegate to core export without auth header."""
-    from management.services.agent.service import export_agent_dict_for_repository_impl
+    from management.services.agent.transfer import export_agent_dict_for_repository_impl
 
     mock_export_core.return_value = {
         "agent_id": 10,
@@ -10386,7 +10388,7 @@ def test_safe_agent_stream_error_chunk():
 
 def test_get_user_group_ids_success():
     """_get_user_group_ids should return comma-separated group IDs."""
-    from management.services.agent.service import _get_user_group_ids
+    from management.services.agent.transfer import _get_user_group_ids
 
     with patch(
         "management.services.agent.transfer.query_group_ids_by_user",
@@ -10398,7 +10400,7 @@ def test_get_user_group_ids_success():
 
 def test_get_user_group_ids_empty():
     """_get_user_group_ids should return empty string when no groups."""
-    from management.services.agent.service import _get_user_group_ids
+    from management.services.agent.transfer import _get_user_group_ids
 
     with patch(
         "management.services.agent.transfer.query_group_ids_by_user", return_value=[]
@@ -10409,7 +10411,7 @@ def test_get_user_group_ids_empty():
 
 def test_get_user_group_ids_exception():
     """_get_user_group_ids should return empty string on exception."""
-    from management.services.agent.service import _get_user_group_ids
+    from management.services.agent.transfer import _get_user_group_ids
 
     with patch(
         "management.services.agent.transfer.query_group_ids_by_user",
@@ -10640,10 +10642,10 @@ async def test_process_skill_file_uploads_uses_content_type(
 @pytest.mark.asyncio
 async def test_delete_agent_impl_exception():
     """delete_agent_impl should raise ValueError on database errors."""
-    from management.services.agent.service import delete_agent_impl
+    from management.services.agent.catalog import delete_agent_impl
 
     with patch(
-        "management.services.agent.management.delete_agent_by_id",
+        "management.services.agent.catalog.delete_agent_by_id",
         side_effect=Exception("DB error"),
     ):
         with pytest.raises(ValueError, match="Failed to delete agent"):
@@ -10707,7 +10709,7 @@ async def test_process_skill_file_uploads_empty_filename_uses_basename(
 @patch("management.services.agent.transfer.get_model_by_model_id")
 def test_resolve_model_ids_with_fallback_duplicate_ids_in_list(mock_get_model):
     """_resolve_model_ids_with_fallback should skip duplicate ids in the list."""
-    from management.services.agent.service import _resolve_model_ids_with_fallback
+    from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
     mock_get_model.return_value = {"display_name": "gpt-4"}
     result = _resolve_model_ids_with_fallback(
@@ -10725,7 +10727,7 @@ def test_resolve_model_ids_with_fallback_duplicate_ids_in_list(mock_get_model):
 @patch("management.services.agent.transfer.get_model_by_model_id")
 def test_resolve_model_ids_with_fallback_model_not_found_in_catalog(mock_get_model):
     """_resolve_model_ids_with_fallback should log and skip missing model ids."""
-    from management.services.agent.service import _resolve_model_ids_with_fallback
+    from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
     # First id found, second id not found in tenant catalog
     mock_get_model.side_effect = [
@@ -11179,7 +11181,7 @@ def test_collect_skill_names_from_tree_with_sub_agents(
     mock_skill_db, mock_relations, mock_resolve
 ):
     """_collect_skill_names_from_tree should recursively collect skills from sub-agents."""
-    from management.services.agent.service import _collect_skill_names_from_tree
+    from management.services.agent.transfer import _collect_skill_names_from_tree
 
     # Agent 1 has skill "Skill1" and sub-agent 2
     mock_skill_db.query_skill_instances_by_agent_id.side_effect = [
@@ -11213,7 +11215,7 @@ def test_collect_skill_names_from_tree_with_sub_agents(
 @patch("management.services.agent.transfer.skill_db")
 def test_collect_skill_names_from_tree_no_skills(mock_skill_db, mock_relations):
     """_collect_skill_names_from_tree should return empty list when no skills found."""
-    from management.services.agent.service import _collect_skill_names_from_tree
+    from management.services.agent.transfer import _collect_skill_names_from_tree
 
     mock_skill_db.query_skill_instances_by_agent_id.return_value = []
     mock_relations.return_value = []
@@ -11228,7 +11230,7 @@ def test_collect_skill_names_from_tree_no_skills(mock_skill_db, mock_relations):
 @patch("management.services.agent.transfer.skill_db")
 def test_collect_skill_names_from_tree_skill_not_found(mock_skill_db):
     """_collect_skill_names_from_tree should handle missing skills gracefully."""
-    from management.services.agent.service import _collect_skill_names_from_tree
+    from management.services.agent.transfer import _collect_skill_names_from_tree
 
     mock_skill_db.query_skill_instances_by_agent_id.return_value = [{"skill_id": 1}]
     mock_skill_db.get_skill_by_id.return_value = None  # Skill not found
@@ -11384,7 +11386,7 @@ async def test_export_agent_by_agent_id_knowledge_base_tool(monkeypatch):
 @patch("management.services.agent.transfer._collect_skill_names_from_tree")
 def test_collect_skill_zip_entries_with_skills(mock_collect, mock_service):
     """collect_skill_zip_entries should export skills when found."""
-    from management.services.agent.service import collect_skill_zip_entries
+    from management.services.agent.transfer import collect_skill_zip_entries
 
     mock_collect.return_value = ["Skill1", "Skill2"]
 
@@ -11405,13 +11407,13 @@ def test_collect_skill_zip_entries_with_skills(mock_collect, mock_service):
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_self_reference(monkeypatch):
     """update_agent_info_impl should raise error when agent references itself."""
-    from management.services.agent import service as agent_service
+    from management.services.agent import configuration as agent_service
     agent_request = MagicMock()
     agent_request.agent_id = 1
     agent_request.related_agent_ids = [1]
     agent_request.enabled_skill_ids = None
     agent_request.skill_instances = None
-    with patch('management.services.agent.service.search_agent_info_by_agent_id') as mock_search:
+    with patch('management.services.agent.configuration.search_agent_info_by_agent_id') as mock_search:
         mock_search.return_value = {'agent_id': 1, 'name': 'test', 'enabled': True}
         with pytest.raises(ValueError) as exc_info:
             await agent_service.update_agent_info_impl(agent_request, AuthenticatedIdentity('user1', 'tenant1'))
@@ -11427,7 +11429,7 @@ async def test_update_agent_info_impl_self_reference(monkeypatch):
 @patch("management.services.agent.transfer._collect_skill_names_from_tree")
 def test_collect_skill_zip_entries_no_skills(mock_collect, mock_service):
     """collect_skill_zip_entries should return empty list when no skills found."""
-    from management.services.agent.service import collect_skill_zip_entries
+    from management.services.agent.transfer import collect_skill_zip_entries
 
     mock_collect.return_value = []
 
@@ -11507,11 +11509,9 @@ class TestNormalizeAgentOutputReserve:
 
     @pytest.mark.parametrize("reserve", [None, 128, 4096, 999999])
     def test_retired_reserve_is_normalized_without_model_lookup(self, reserve):
-        from management.services.agent.service import (
-            AgentInfoRequest, _normalize_agent_output_reserve,
-        )
+        from management.services.agent.configuration import AgentInfoRequest, _normalize_agent_output_reserve
         request = AgentInfoRequest(agent_id=1, model_ids=[5], requested_output_tokens=reserve)
-        with patch("management.services.agent.service.get_model_by_model_id") as lookup:
+        with patch("management.services.agent.configuration.get_model_by_model_id") as lookup:
             _normalize_agent_output_reserve(request)
         assert request.requested_output_tokens is None
         lookup.assert_not_called()
@@ -11538,11 +11538,11 @@ class TestNormalizeAgentOutputReserve:
 @pytest.mark.asyncio
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_filters_deleted_models(
     mock_query_agents,
     mock_query_groups,
@@ -11608,11 +11608,11 @@ async def test_list_all_agent_info_impl_filters_deleted_models(
 @pytest.mark.asyncio
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_all_models_deleted(
     mock_query_agents,
     mock_query_groups,
@@ -11666,11 +11666,11 @@ async def test_list_all_agent_info_impl_all_models_deleted(
 @pytest.mark.asyncio
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_empty_model_ids(
     mock_query_agents,
     mock_query_groups,
@@ -11718,13 +11718,13 @@ async def test_list_all_agent_info_impl_empty_model_ids(
 # ============================================================================
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_filters_deleted_models(
     mock_search_agent_info,
@@ -11785,13 +11785,13 @@ async def test_get_agent_info_impl_filters_deleted_models(
     assert result["model_name"] == "Model 1"  # First model's display_name
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_all_models_deleted(
     mock_search_agent_info,
@@ -11837,40 +11837,16 @@ async def test_get_agent_info_impl_all_models_deleted(
 # =============================================================================
 
 
-class TestBuildSandboxPolicy:
-    """Tests for build_sandbox_policy function.
-
-    Note: The function imports contracts.constants.environment inside the function body,
-    so we test the function signature and basic existence here.
-    Integration tests would require mocking at the consts module level.
-    """
-
-    def test_build_sandbox_policy_function_exists(self):
-        """Test that build_sandbox_policy function exists and is callable."""
-        from management.services.agent.service import build_sandbox_policy
-
-        assert callable(build_sandbox_policy)
-
-    def test_build_sandbox_policy_accepts_required_args(self):
-        """Test that build_sandbox_policy accepts tenant_id and agent_type arguments."""
-        from management.services.agent.service import build_sandbox_policy
-        import inspect
-
-        sig = inspect.signature(build_sandbox_policy)
-        params = list(sig.parameters.keys())
-
-        assert "tenant_id" in params
-        assert "agent_type" in params
-
+class TestDefaultSandboxPolicy:
     def test_build_sandbox_policy_includes_configurable_host_tool_timeout(self):
         from contracts.constants import environment as const_module
-        from management.services.agent.service import build_sandbox_policy
+        from infrastructure.sandbox_deployment import default_sandbox_policy
 
         with (
             patch.object(const_module, "NEXENT_SANDBOX_DEFAULT_LEVEL", "docker"),
             patch.object(const_module, "NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_S", 900),
         ):
-            policy = build_sandbox_policy("tenant-1", "")
+            policy = default_sandbox_policy()
 
         assert policy["host_tool_timeout_seconds"] == 900
 
@@ -11880,7 +11856,7 @@ class TestGetSandboxMinioClient:
 
     def test_get_sandbox_minio_client_function_exists(self):
         """Test that get_sandbox_minio_client function exists and is callable."""
-        from management.services.agent.service import get_sandbox_minio_client
+        from infrastructure.sandbox_deployment import get_sandbox_minio_client
 
         assert callable(get_sandbox_minio_client)
 
@@ -12134,7 +12110,7 @@ class TestGetUserGroupIds:
     @patch("management.services.agent.transfer.query_group_ids_by_user")
     def test_get_user_group_ids_success(self, mock_query_groups):
         """Test _get_user_group_ids returns comma-separated group IDs."""
-        from management.services.agent.service import _get_user_group_ids
+        from management.services.agent.transfer import _get_user_group_ids
 
         mock_query_groups.return_value = ["1", "2", "3"]
 
@@ -12146,7 +12122,7 @@ class TestGetUserGroupIds:
     @patch("management.services.agent.transfer.query_group_ids_by_user")
     def test_get_user_group_ids_empty(self, mock_query_groups):
         """Test _get_user_group_ids returns empty string when no groups."""
-        from management.services.agent.service import _get_user_group_ids
+        from management.services.agent.transfer import _get_user_group_ids
 
         mock_query_groups.return_value = []
 
@@ -12158,7 +12134,7 @@ class TestGetUserGroupIds:
     @patch("management.services.agent.transfer.logger")
     def test_get_user_group_ids_exception(self, mock_logger, mock_query_groups):
         """Test _get_user_group_ids returns empty string on exception."""
-        from management.services.agent.service import _get_user_group_ids
+        from management.services.agent.transfer import _get_user_group_ids
 
         mock_query_groups.side_effect = Exception("Database error")
 
@@ -12178,7 +12154,7 @@ class TestResolveModelIdsWithFallback:
         self, mock_config, mock_get_by_name, mock_get_by_id
     ):
         """Test _resolve_model_ids_with_fallback uses explicit model_ids when available."""
-        from management.services.agent.service import _resolve_model_ids_with_fallback
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
         mock_get_by_id.return_value = {"display_name": "Test Model"}
 
@@ -12198,7 +12174,7 @@ class TestResolveModelIdsWithFallback:
         self, mock_config, mock_get_by_name, mock_get_by_id
     ):
         """Test _resolve_model_ids_with_fallback falls back to display names."""
-        from management.services.agent.service import _resolve_model_ids_with_fallback
+        from management.services.agent.transfer import _resolve_model_ids_with_fallback
 
         mock_get_by_id.return_value = None
         mock_get_by_name.return_value = 5
@@ -12220,7 +12196,7 @@ class TestCollectSkillNamesFromTree:
     @patch("management.services.agent.transfer.query_sub_agent_relations")
     def test_collect_skill_names_empty(self, mock_relations, mock_skill_db):
         """Test _collect_skill_names_from_tree returns empty list when no skills."""
-        from management.services.agent.service import _collect_skill_names_from_tree
+        from management.services.agent.transfer import _collect_skill_names_from_tree
 
         mock_skill_db.query_skill_instances_by_agent_id.return_value = []
         mock_relations.return_value = []
@@ -12233,7 +12209,7 @@ class TestCollectSkillNamesFromTree:
     @patch("management.services.agent.transfer.query_sub_agent_relations")
     def test_collect_skill_names_single_skill(self, mock_relations, mock_skill_db):
         """Test _collect_skill_names_from_tree collects skill names."""
-        from management.services.agent.service import _collect_skill_names_from_tree
+        from management.services.agent.transfer import _collect_skill_names_from_tree
 
         mock_skill_db.query_skill_instances_by_agent_id.return_value = [{"skill_id": 1}]
         mock_skill_db.get_skill_by_id.return_value = {"name": "TestSkill"}
@@ -12247,7 +12223,7 @@ class TestCollectSkillNamesFromTree:
     @patch("management.services.agent.transfer.query_sub_agent_relations")
     def test_collect_skill_names_deduplicates(self, mock_relations, mock_skill_db):
         """Test _collect_skill_names_from_tree deduplicates skill names."""
-        from management.services.agent.service import _collect_skill_names_from_tree
+        from management.services.agent.transfer import _collect_skill_names_from_tree
 
         mock_skill_db.query_skill_instances_by_agent_id.return_value = [
             {"skill_id": 1},
@@ -12266,7 +12242,7 @@ class TestCollectSkillNamesFromTree:
         self, mock_relations, mock_skill_db
     ):
         """Test _collect_skill_names_from_tree handles missing skill gracefully."""
-        from management.services.agent.service import _collect_skill_names_from_tree
+        from management.services.agent.transfer import _collect_skill_names_from_tree
 
         mock_skill_db.query_skill_instances_by_agent_id.return_value = [{"skill_id": 1}]
         mock_skill_db.get_skill_by_id.return_value = None
@@ -12283,7 +12259,7 @@ class TestCollectSkillZipEntries:
     @patch("management.services.agent.transfer._collect_skill_names_from_tree")
     def test_collect_skill_zip_entries_empty(self, mock_collect):
         """Test collect_skill_zip_entries returns empty list when no skills."""
-        from management.services.agent.service import collect_skill_zip_entries
+        from management.services.agent.transfer import collect_skill_zip_entries
 
         mock_collect.return_value = []
 
@@ -12295,7 +12271,7 @@ class TestCollectSkillZipEntries:
     @patch("management.services.agent.transfer._collect_skill_names_from_tree")
     def test_collect_skill_zip_entries_success(self, mock_collect, mock_skill_service):
         """Test collect_skill_zip_entries returns skill zip entries."""
-        from management.services.agent.service import collect_skill_zip_entries
+        from management.services.agent.transfer import collect_skill_zip_entries
 
         mock_collect.return_value = ["TestSkill"]
         mock_service_instance = MagicMock()
@@ -12314,11 +12290,11 @@ class TestCollectSkillZipEntries:
 class TestClearAgentNewMarkImpl:
     """Tests for clear_agent_new_mark_impl function."""
 
-    @patch("management.services.agent.management.clear_agent_new_mark")
-    @patch("management.services.agent.management.logger")
+    @patch("management.services.agent.catalog.clear_agent_new_mark")
+    @patch("management.services.agent.catalog.logger")
     async def test_clear_agent_new_mark_impl_success(self, mock_logger, mock_clear):
         """Test clear_agent_new_mark_impl calls clear_agent_new_mark and logs result."""
-        from management.services.agent.service import clear_agent_new_mark_impl
+        from management.services.agent.catalog import clear_agent_new_mark_impl
 
         mock_clear.return_value = 1
 
@@ -12426,11 +12402,11 @@ class TestInsertRelatedAgentImpl:
 @pytest.mark.asyncio
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_filters_deleted_models(
     mock_query_agents,
     mock_query_groups,
@@ -12496,11 +12472,11 @@ async def test_list_all_agent_info_impl_filters_deleted_models(
 @pytest.mark.asyncio
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_all_models_deleted(
     mock_query_agents,
     mock_query_groups,
@@ -12554,11 +12530,11 @@ async def test_list_all_agent_info_impl_all_models_deleted(
 @pytest.mark.asyncio
 @patch("management.services.agent.read.get_valid_model_ids")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.management.check_agent_availability")
-@patch("management.services.agent.management.convert_string_to_list")
-@patch("management.services.agent.management.get_user_tenant_by_user_id")
-@patch("management.services.agent.management.query_group_ids_by_user")
-@patch("management.services.agent.management.query_all_agent_info_by_tenant_id")
+@patch("management.services.agent.catalog.check_agent_availability")
+@patch("management.services.agent.catalog.convert_string_to_list")
+@patch("management.services.agent.catalog.get_user_tenant_by_user_id")
+@patch("management.services.agent.catalog.query_group_ids_by_user")
+@patch("management.services.agent.catalog.query_all_agent_info_by_tenant_id")
 async def test_list_all_agent_info_impl_empty_model_ids(
     mock_query_agents,
     mock_query_groups,
@@ -12606,13 +12582,13 @@ async def test_list_all_agent_info_impl_empty_model_ids(
 # ============================================================================
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_filters_deleted_models(
     mock_search_agent_info,
@@ -12673,13 +12649,13 @@ async def test_get_agent_info_impl_filters_deleted_models(
     assert result["model_name"] == "Model 1"  # First model's display_name
 
 
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_all_models_deleted(
     mock_search_agent_info,
@@ -12720,17 +12696,17 @@ async def test_get_agent_info_impl_all_models_deleted(
     assert result["model_name"] is None
 
 
-@patch("management.services.agent.service.batch_search_agent_display_names")
-@patch("management.services.agent.service.batch_search_version_names")
-@patch("management.services.agent.service.batch_query_current_version_nos")
-@patch("management.services.agent.service.query_sub_agent_relations")
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.batch_search_agent_display_names")
+@patch("management.services.agent.configuration.batch_search_version_names")
+@patch("management.services.agent.configuration.batch_query_current_version_nos")
+@patch("management.services.agent.configuration.query_sub_agent_relations")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_sub_agent_relations_with_pinned_version(
     mock_search_agent_info,
@@ -12781,17 +12757,17 @@ async def test_get_agent_info_impl_sub_agent_relations_with_pinned_version(
     assert rel["version_name"] == "v2.0"
 
 
-@patch("management.services.agent.service.batch_search_agent_display_names")
-@patch("management.services.agent.service.batch_search_version_names")
-@patch("management.services.agent.service.batch_query_current_version_nos")
-@patch("management.services.agent.service.query_sub_agent_relations")
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.batch_search_agent_display_names")
+@patch("management.services.agent.configuration.batch_search_version_names")
+@patch("management.services.agent.configuration.batch_query_current_version_nos")
+@patch("management.services.agent.configuration.query_sub_agent_relations")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_sub_agent_relations_null_version_fallback(
     mock_search_agent_info,
@@ -12841,17 +12817,17 @@ async def test_get_agent_info_impl_sub_agent_relations_null_version_fallback(
     assert rel["version_name"] == "v3.0"
 
 
-@patch("management.services.agent.service.batch_search_agent_display_names")
-@patch("management.services.agent.service.batch_search_version_names")
-@patch("management.services.agent.service.batch_query_current_version_nos")
-@patch("management.services.agent.service.query_sub_agent_relations")
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.batch_search_agent_display_names")
+@patch("management.services.agent.configuration.batch_search_version_names")
+@patch("management.services.agent.configuration.batch_query_current_version_nos")
+@patch("management.services.agent.configuration.query_sub_agent_relations")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_sub_agent_relations_zero_version_fallback(
     mock_search_agent_info,
@@ -12900,17 +12876,17 @@ async def test_get_agent_info_impl_sub_agent_relations_zero_version_fallback(
     assert rel["version_name"] == "v1.0"
 
 
-@patch("management.services.agent.service.batch_search_agent_display_names")
-@patch("management.services.agent.service.batch_search_version_names")
-@patch("management.services.agent.service.batch_query_current_version_nos")
-@patch("management.services.agent.service.query_sub_agent_relations")
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.batch_search_agent_display_names")
+@patch("management.services.agent.configuration.batch_search_version_names")
+@patch("management.services.agent.configuration.batch_query_current_version_nos")
+@patch("management.services.agent.configuration.query_sub_agent_relations")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_sub_agent_relations_no_resolved_version(
     mock_search_agent_info,
@@ -12959,17 +12935,17 @@ async def test_get_agent_info_impl_sub_agent_relations_no_resolved_version(
     assert rel["agent_name"] == "Sub Agent"
 
 
-@patch("management.services.agent.service.batch_search_agent_display_names")
-@patch("management.services.agent.service.batch_search_version_names")
-@patch("management.services.agent.service.batch_query_current_version_nos")
-@patch("management.services.agent.service.query_sub_agent_relations")
-@patch("management.services.agent.service.SkillService")
-@patch("management.services.agent.service.query_external_sub_agents")
-@patch("management.services.agent.service.check_agent_availability")
+@patch("management.services.agent.configuration.batch_search_agent_display_names")
+@patch("management.services.agent.configuration.batch_search_version_names")
+@patch("management.services.agent.configuration.batch_query_current_version_nos")
+@patch("management.services.agent.configuration.query_sub_agent_relations")
+@patch("management.services.agent.configuration.SkillService")
+@patch("management.services.agent.configuration.query_external_sub_agents")
+@patch("management.services.agent.configuration.check_agent_availability")
 @patch("management.services.model.resolver.get_model_by_model_id")
-@patch("management.services.agent.service.query_sub_agents_id_list")
-@patch("management.services.agent.service.search_tools_for_sub_agent")
-@patch("management.services.agent.service.search_agent_info_by_agent_id")
+@patch("management.services.agent.configuration.query_sub_agents_id_list")
+@patch("management.services.agent.configuration.search_tools_for_sub_agent")
+@patch("management.services.agent.configuration.search_agent_info_by_agent_id")
 @pytest.mark.asyncio
 async def test_get_agent_info_impl_sub_agent_relations_with_none_agent_id(
     mock_search_agent_info,
@@ -13029,9 +13005,9 @@ async def test_get_agent_info_impl_sub_agent_relations_with_none_agent_id(
     assert rel_none["version_name"] is None
 
 
-@patch('management.services.agent.service.update_related_agents')
-@patch('management.services.agent.service.query_sub_agents_id_list')
-@patch('management.services.agent.service.update_agent')
+@patch('management.services.agent.configuration.update_related_agents')
+@patch('management.services.agent.configuration.query_sub_agents_id_list')
+@patch('management.services.agent.configuration.update_agent')
 @pytest.mark.asyncio
 async def test_update_agent_info_impl_with_related_agents_objects(mock_update_agent, mock_query_sub_agents_id_list, mock_update_related_agents):
     """Test update_agent_info_impl passes related_agents dicts when RelatedAgentInfo objects are provided."""

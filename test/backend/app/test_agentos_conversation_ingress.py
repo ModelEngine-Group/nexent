@@ -24,7 +24,7 @@ from contracts.constants import environment
 from contracts.errors.exceptions import RunModelControlsError, RuntimeServiceUnavailableError, WorkbenchError
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
 from infrastructure.rdb.agent_admission import AdmissionScopeError
-from management.api.agent import conversation_ingress
+from management.api.agent.ingress import conversation as conversation_ingress
 
 ACTOR = ServicePrincipal("owner", "tenant")
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)

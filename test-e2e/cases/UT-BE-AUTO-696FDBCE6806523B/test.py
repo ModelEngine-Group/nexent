@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from infrastructure import nl2agent_catalog
-from management.services.agent.nl2agent import service as nl2agent_service
+from management.services.agent.nl2agent import drafts as nl2agent_service
 from management.services.mcp import service as mcp_service
 from management.services.skill import service as skill_service
 from management.services.tool import configuration as tool_configuration

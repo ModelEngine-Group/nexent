@@ -5,7 +5,7 @@ import pytest
 from fastapi import HTTPException
 
 from contracts.agent import AgentRequest
-from management.services.agent import background
+from management.services.agent.background import dispatch as background
 from management.services.automation.conversation import automation_conversation_adapter
 from .test_agentos_background_dispatch import ACTOR, PAYLOAD, REFERENCE, dispatch
 

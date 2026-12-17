@@ -21,7 +21,7 @@ from nexent.core.concurrency import ManagedTaskSpec, get_current_thread_manager
 from infrastructure.agent_tool_config import build_automation_proposal_tool
 from infrastructure.automation_proposal_tool import AutomationToolRuntimeContext as AutomationToolRuntimeContext, propose_from_tool
 
-from management.services.agent.context import strip_current_time_prefix as strip_current_time_prefix
+from management.services.agent.preparation.context import strip_current_time_prefix as strip_current_time_prefix
 from management.services.automation.service import agent_automation_facade
 
 

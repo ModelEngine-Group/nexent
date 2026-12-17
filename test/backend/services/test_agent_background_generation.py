@@ -9,7 +9,7 @@ from starlette.responses import Response
 from contracts.errors.exceptions import AgentBackgroundError
 from infrastructure.rdb.agent_admission import AdmissionClaim
 from management.api.agent import conversation_run
-from management.services.agent import background_compatibility as service
+from management.services.agent.background import standard as service
 from management.services.conversation.creator import runtime as creator_runtime
 from .test_agentos_compatibility_background import ACTOR, PAYLOAD, REFERENCE, flow
 

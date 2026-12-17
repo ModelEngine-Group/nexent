@@ -272,7 +272,7 @@ async def _load_internal_uninstalled_resource_catalog(
 ) -> list[dict[str, Any]]:
     from management.services.repository.mcp.service import list_community_mcp_services
     from management.services.skill.transfer import get_official_skills_with_status
-    from management.services.skill.skill_repository import (
+    from management.services.skill.repository import (
         list_skill_repository_listings_impl,
     )
 
@@ -292,7 +292,7 @@ async def _load_internal_uninstalled_resource_catalog(
             page=page,
             page_size=UNINSTALLED_SOURCE_PAGE_SIZE,
             lane="control-io",
-            owner="management.services.agent.nl2agent.service",
+            owner="management.services.agent.nl2agent.drafts",
         )
         items = result["items"]
         if not isinstance(items, list):

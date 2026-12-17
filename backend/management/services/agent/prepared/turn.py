@@ -27,8 +27,8 @@ from infrastructure.rdb.agent_admission import AdmissionScopeError, conversation
 from infrastructure.rdb.conversation_turn_metrics import finalize_turn_metrics, read_turn_metrics
 from management.db.conversation import prepared_turn as store
 from management.db.conversation.repository import get_conversation, get_prepared_projection_receipt
-from management.services.agent.agentos_events import knowledge_scope_event_content, present_legacy_journal, present_public_resume
-from management.services.agent.context import strip_current_time_prefix
+from management.services.agent.runtime.events import knowledge_scope_event_content, present_legacy_journal, present_public_resume
+from management.services.agent.preparation.context import strip_current_time_prefix
 from management.services.agent.preparation.evaluation_snapshot import prepare_conversation_snapshot, prepare_native_knowledge
 from management.services.agent.prepared.projection import acknowledge_projection, resume_assistant_projection
 from management.services.automation.confirmation import route_chat_confirmation

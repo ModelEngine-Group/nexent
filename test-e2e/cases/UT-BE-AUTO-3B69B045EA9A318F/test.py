@@ -9,7 +9,7 @@ import pytest
 
 from nexent.core.agents.context import ContextItemType
 from nexent.core.agents.prompt import AgentPromptBundle
-from management.services.agent.context import (
+from management.services.agent.preparation.context import (
     build_context_inputs,
 )
 

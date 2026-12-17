@@ -13,7 +13,7 @@ from management.db.agent.system import (
     latest_workbench_release, next_workbench_version, select_workbench_snapshot,
 )
 from infrastructure.rdb.client import get_db_session
-from management.services.agent.system.service import SystemAgentProvider
+from management.services.agent.system.provider import SystemAgentProvider
 
 
 def _publish_workbench(session, provider, existing):

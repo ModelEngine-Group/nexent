@@ -148,7 +148,7 @@ def snapshot_agent_reasoning_config(
             # Validate only explicit overrides; omitted values keep inheriting the outlet.
             from nexent.core.model_service.profiles.outlet_storage import decode_resolved_model_profile
             from nexent.core.model_service.registry import model_service_references
-            from management.services.agent.model_parameters import merge_agent_model_parameters
+            from management.services.agent.preparation.model_parameters import merge_agent_model_parameters
 
             if not entry:
                 continue

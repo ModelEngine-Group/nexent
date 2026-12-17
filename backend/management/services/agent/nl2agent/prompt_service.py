@@ -31,7 +31,7 @@ from infrastructure.redis.nl2agent_state import (
 
 
 async def snapshot(scope):
-    from management.services.agent.nl2agent.service import read_generation_state
+    from management.services.agent.nl2agent.drafts import read_generation_state
 
     state = await read_generation_state(
         agent_id=scope.agent_id, tenant_id=scope.tenant_id, user_id=scope.user_id,
@@ -58,7 +58,7 @@ async def build_verified_bound_resources_context(
     prompt_scope: ResourceScope | None = None,
 ) -> ContextItemInput:
     """Build model context from the verified draft and record its basis when generating a Prompt."""
-    from management.services.agent.nl2agent.service import read_generation_state
+    from management.services.agent.nl2agent.drafts import read_generation_state
 
     state = await read_generation_state(
         agent_id=agent_id, tenant_id=tenant_id, user_id=user_id, include_bindings=include_bindings,

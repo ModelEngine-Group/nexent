@@ -75,7 +75,7 @@ def main(*, require_image=True):
                     values["verification_config"] = {
                         **verification, "guardrail_config": GuardrailConfig().model_dump(mode="json"),
                     }
-            from management.services.agent.reasoning import snapshot_agent_reasoning_config
+            from management.services.agent.preparation.reasoning import snapshot_agent_reasoning_config
 
             # Match the management API's effective reasoning snapshot without writing the source.
             values["model_params_override"] = snapshot_agent_reasoning_config(

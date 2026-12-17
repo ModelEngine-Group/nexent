@@ -20,13 +20,13 @@ from management.db.tag.repository import TagManagementDB
 from management.db.identity.user_identity import get_repository_agent_identity_ids
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.services.agent.icon import read_icon_image, upload_icon_image
-from management.services.agent.service import (
+from management.services.agent.transfer import (
     collect_skill_zip_entries,
     export_agent_dict_for_repository_impl,
     import_agent_impl,
     import_agent_with_skills_impl,
-    list_all_agent_info_impl,
 )
+from management.services.agent.catalog import list_all_agent_info_impl
 from management.services.notification.service import (
     create_repository_pending_review_notification,
     create_repository_review_notification,

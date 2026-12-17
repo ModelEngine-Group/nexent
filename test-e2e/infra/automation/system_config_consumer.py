@@ -117,7 +117,7 @@ async def _runtime_probe():
         ),
         patch.object(preparation, "search_agent_info_by_agent_id", return_value={}),
         patch(
-            "management.services.agent.model_parameters.bind_agent_model_profiles",
+            "management.services.agent.preparation.model_parameters.bind_agent_model_profiles",
             return_value=None,
         ),
         patch.object(preparation, "apply_root_model_preferences", return_value=None),

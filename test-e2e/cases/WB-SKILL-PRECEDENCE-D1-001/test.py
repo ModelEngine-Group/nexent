@@ -15,7 +15,8 @@ from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.agent_snapshot import _workbench_skill_row
 from infrastructure.skill_execution import skill_execution_revision
-from management.services.agent import resource_resolver, workbench
+from management.services.agent.preparation import resource_resolver
+from management.services.agent import workbench
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
 from runtime.agentos import prepared_evaluation, prepared_skills
 

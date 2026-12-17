@@ -5,8 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from infrastructure.monitoring import catalog as pure_catalog
-from management.services.agent import monitoring_catalog as catalog_mod
-from management.services.agent.monitoring_catalog import (
+from management.services.agent.preparation import monitoring_catalog as catalog_mod
+from management.services.agent.preparation.monitoring_catalog import (
     build_mcp_server_catalog,
     build_run_monitoring_catalog,
 )

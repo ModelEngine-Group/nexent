@@ -18,7 +18,7 @@ from management.db.tag.models import (
 )
 from model_controls.nl2agent_evidence import tool_receipt
 from model_controls.runtime import runtime_fixture
-from management.services.agent.nl2agent import service as nl2agent_service
+from management.services.agent.nl2agent import drafts as nl2agent_service
 
 pytestmark = [pytest.mark.case_id("NL2A-CONFIG-D3-001"), pytest.mark.stage("D3")]
 PATH = "/api/agent/nl2agent/run"

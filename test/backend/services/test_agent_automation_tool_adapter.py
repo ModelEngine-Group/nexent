@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from management.services.agent.context import (
+from management.services.agent.preparation.context import (
     strip_current_time_prefix,
 )
 

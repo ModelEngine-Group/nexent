@@ -404,7 +404,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
             prompt_templates={"system_prompt": "Evaluate the search"}, model_name="eval_llm",
             tools=[build_local_tool(row, "en", None, None)],
         )
-        prepared = evaluation_snapshot.export_snapshot(
+        prepared = evaluation_snapshot.compile_snapshot(
             agent, [create_model_config_from_record(model)], "question", None,
             tenant_id="tenant-a", conversation_id=-61, language="en",
         )
@@ -434,7 +434,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
         models = [create_model_config_from_record(model)]
         source_alias = apply_root_generation_overlay(models, workbench_agent, generation.model_dump())
         reference = AgentRunReference(conversation_id=61, run_id="e" * 32)
-        scoped = evaluation_snapshot.export_snapshot(
+        scoped = evaluation_snapshot.compile_snapshot(
             workbench_agent, models, "question", None, tenant_id="tenant-a", conversation_id=61, language="en",
             prepared_conversation=PreparedConversationScope(**reference.model_dump(), workbench_config_version=3),
             root_generation=generation, source_model_alias=source_alias,
@@ -517,7 +517,7 @@ async def _assert_public_workbench_aidp_turn(monkeypatch, session_factory, runti
     from infrastructure.agent_model_config import create_model_config_from_record
     from management.api.agent import conversation_run
     from management.db.tool import repository
-    from management.services.agent import conversation_submission
+    from management.services.agent.conversation import submission as conversation_submission
     from management.services.agent.prepared import turn as prepared_turn
     from management.services.agent.runtime import client as runtime_client
     from management.services.agent import workbench
@@ -874,7 +874,7 @@ async def _assert_stored_local_tool_over_signed_http(monkeypatch, tmp_path, *, c
                 *[build_local_tool(item, "en", None, None) for item in system_rows],
             ],
         )
-        prepared = evaluation_snapshot.export_snapshot(
+        prepared = evaluation_snapshot.compile_snapshot(
             agent, [model], "question", None, tenant_id="tenant-a", conversation_id=-60, language="en",
         )
         assert isinstance(prepared, PreparedEvaluationRun)
@@ -1372,7 +1372,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
             "presigned_url": "previous-link-from-history",
         }])], "user-a", "tenant-a",
     )
-    prepared = evaluation_snapshot.export_snapshot(
+    prepared = evaluation_snapshot.compile_snapshot(
         agent, [model], case.query, None, tenant_id="tenant-a", conversation_id=-42, language="zh", run_input=request_input,
     )
     assert isinstance(prepared, PreparedEvaluationRun)
@@ -1784,7 +1784,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     from infrastructure.redis.agent_events import START
     from management.api.agent import conversation_run
     from management.api.memory import agentos_callback as memory_api
-    from management.services.agent import agentos_events
+    from management.services.agent.runtime import events as agentos_events
     from management.services.agent.prepared import projection as prepared_projection
     from management.services.agent.runtime import client as runtime_client
     from management.services.agent.preparation import evaluation_snapshot, run as compile_run
@@ -3121,7 +3121,7 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
     from contracts.knowledge import ResolvedKnowledgeScope
     from contracts.tool import ToolParamsRequest
     from management.api.agent import conversation_run
-    from management.services.agent import agentos_events
+    from management.services.agent.runtime import events as agentos_events
     from management.services.agent import authorization
     from management.services.agent.runtime import client as runtime_client
     from management.services.agent.preparation import evaluation_snapshot, run as compile_run
@@ -3711,10 +3711,10 @@ async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
     from agentos.protocol import ManagementOperation, NL2AgentToolCall
     from infrastructure.nl2agent_tool_config import NL2A_WRAPPER_NAME, SAVE_AGENT_DRAFT_FIELDS_NAME
     from management.api.agent.creator import routes as creator
-    from management.api.agent import nl2agent_callback as callback_api
-    from management.services.agent import creator_run
+    from management.api.agent.creator import tools_callback as callback_api
+    from management.services.agent.creator import run as creator_run
     from management.services.agent.nl2agent import callback as nl2agent_callback
-    from management.services.agent.nl2agent import service as nl2agent
+    from management.services.agent.nl2agent import drafts as nl2agent
     from management.services.agent.runtime import client as runtime_client
     from management.services.model import creator_snapshot
     from nexent.core.agents.orchestration import entry as sdk_runner
@@ -3773,7 +3773,7 @@ async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
         return save(agent_id=agent_id, fields=fields, tenant_id=tenant_id, user_id=user_id)
 
     monkeypatch.setattr(nl2agent, "save_agent_draft_fields_impl", save)
-    from management.services.agent import draft_commands
+    from management.services.agent.creator import draft_commands
     monkeypatch.setattr(draft_commands, "save_creator_draft_fields", save_local)
     monkeypatch.setattr(nl2agent_draft_tools, "authorize_creator_draft",
                         lambda agent_id, tenant_id, user_id: authorize(
@@ -3887,7 +3887,7 @@ async def test_background_management_handoff_over_signed_http(monkeypatch, mode)
     from web.server.app_factory import create_app
     from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, ManagementOperation
     from management.db.conversation.prepared_turn import SavedUserTurn
-    from management.services.agent import background
+    from management.services.agent.background import dispatch as background
     from management.services.agent.runtime import client as runtime_client
     from contracts.conversation import HistoryItem
 
@@ -4243,8 +4243,8 @@ async def test_background_without_automation_record_over_signed_agentos(monkeypa
     from web.server.app_factory import create_app
     from agentos.protocol import BODY_KEY, PRINCIPAL_KEY
     from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionRequestConflict
-    from management.services.agent import background
-    from management.services.agent import background_compatibility as compatible
+    from management.services.agent.background import dispatch as background
+    from management.services.agent.background import standard as compatible
     from management.services.agent.prepared import projection as prepared_projection
     from management.services.agent.runtime import client as runtime_client
     from runtime.agentos import prepared_run
@@ -4547,8 +4547,8 @@ async def test_draft_and_prompt_use_signed_owner_commands(monkeypatch):
     from contracts.errors.exceptions import RuntimeUpstreamError
     from infrastructure.nl2agent_tool_scope import NL2AgentToolScope
     from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
-    from management.api.agent import nl2agent_callback
-    from management.services.agent import draft_commands
+    from management.api.agent.creator import tools_callback as nl2agent_callback
+    from management.services.agent.creator import draft_commands
     from runtime.agentos.nl2agent_draft_tools import execute_draft_tool
     from runtime.agentos.nl2agent_prompt import apply_creator_prompt_action
 

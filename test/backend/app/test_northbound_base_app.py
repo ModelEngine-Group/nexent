@@ -280,12 +280,12 @@ northbound_app_module._get_northbound_context = _get_northbound_context_fake
 sys.modules['management.services.identity.northbound'] = northbound_app_module
 northbound_app_module.get_northbound_context = _get_northbound_context_fake
 
-# Mock management.api.file.file_management - used by northbound_knowledge_app
-file_management_app_module = types.ModuleType("management.api.file.file_management")
+# Mock management.api.file.management - used by northbound_knowledge_app
+file_management_app_module = types.ModuleType("management.api.file.management")
 file_management_app_module.build_content_disposition_header = MagicMock(
     return_value='attachment; filename="file.txt"'
 )
-sys.modules["management.api.file.file_management"] = file_management_app_module
+sys.modules["management.api.file.management"] = file_management_app_module
 
 # Mock web.server.app_factory (imported by northbound_base_app)
 app_factory_module = types.ModuleType("web.server.app_factory")

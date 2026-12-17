@@ -3,7 +3,7 @@
 from unittest.mock import AsyncMock
 
 import pytest
-from management.services.agent.nl2agent.service import (
+from management.services.agent.nl2agent.drafts import (
     _score_resource_requirement,
     search_installed_resources_impl,
 )
@@ -60,7 +60,7 @@ def provider_catalog(mocker):
 async def test_provider_scoring_prefers_default_unless_named(
     mocker, provider_catalog, enabled, query, hint, expected_datamate
 ):
-    mocker.patch("management.services.agent.nl2agent.service.ENABLE_AIDP_KNOWLEDGE", enabled)
+    mocker.patch("management.services.agent.nl2agent.drafts.ENABLE_AIDP_KNOWLEDGE", enabled)
     result = await search_installed_resources_impl(
         requirements=[
             ResourceRequirement(

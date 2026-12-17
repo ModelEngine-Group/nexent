@@ -77,7 +77,7 @@ async def search_tool_info_api(request: ToolInstanceSearchRequest, authorization
             tenant_id,
             user_id,
             lane="control-io",
-            owner="management.api.tool.tool_config",
+            owner="management.api.tool.configuration",
         )
     except (HTTPException, AppException):
         raise
@@ -113,7 +113,7 @@ async def update_tool_info_api(
             tenant_id,
             user_id,
             lane="control-io",
-            owner="management.api.tool.tool_config",
+            owner="management.api.tool.configuration",
         )
     except ValidationError as exc:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc)) from exc

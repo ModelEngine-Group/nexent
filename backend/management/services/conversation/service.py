@@ -7,7 +7,7 @@ import logging
 from contracts.conversation import MessageSource
 from agentos.knowledge import validate_knowledge_source_reference
 
-from management.services.agent.context import (
+from management.services.agent.preparation.context import (
     strip_current_time_prefix,
 )
 from datetime import datetime

@@ -782,7 +782,7 @@ async def test_install_bundle_with_skills():
     bundle = _make_bundle(name="research", skill_count=1)
     fake_tool = types.ModuleType("management.services.tool.configuration")
     fake_tool.update_tool_list = AsyncMock()
-    fake_agent = types.ModuleType("management.services.agent.service")
+    fake_agent = types.ModuleType("management.services.agent.transfer")
     fake_agent.import_agent_impl = AsyncMock()
     fake_agent.import_agent_with_skills_impl = AsyncMock(return_value={1: 100})
     fake_agent._create_skills_for_install = AsyncMock(
@@ -796,7 +796,7 @@ async def test_install_bundle_with_skills():
         sys.modules,
         {
             "management.services.tool.configuration": fake_tool,
-            "management.services.agent.service": fake_agent,
+            "management.services.agent.transfer": fake_agent,
         },
     ):
         result = await official_agent_service._install_bundle(
@@ -822,7 +822,7 @@ async def test_install_bundle_without_skills():
     bundle = _make_bundle(name="research", skill_count=0)
     fake_tool = types.ModuleType("management.services.tool.configuration")
     fake_tool.update_tool_list = AsyncMock()
-    fake_agent = types.ModuleType("management.services.agent.service")
+    fake_agent = types.ModuleType("management.services.agent.transfer")
     fake_agent.import_agent_impl = AsyncMock(return_value={1: 100})
     fake_agent.import_agent_with_skills_impl = AsyncMock()
     fake_agent._create_skills_for_install = AsyncMock()
@@ -834,7 +834,7 @@ async def test_install_bundle_without_skills():
         sys.modules,
         {
             "management.services.tool.configuration": fake_tool,
-            "management.services.agent.service": fake_agent,
+            "management.services.agent.transfer": fake_agent,
         },
     ):
         result = await official_agent_service._install_bundle(
@@ -1167,7 +1167,7 @@ async def test_install_bundle_creates_kb_and_remaps_refs():
     ]
     fake_tool = types.ModuleType("management.services.tool.configuration")
     fake_tool.update_tool_list = AsyncMock()
-    fake_agent = types.ModuleType("management.services.agent.service")
+    fake_agent = types.ModuleType("management.services.agent.transfer")
     fake_agent.import_agent_impl = AsyncMock()
     fake_agent.import_agent_with_skills_impl = AsyncMock()
     fake_agent.import_agent_with_skills_impl = AsyncMock()
@@ -1185,7 +1185,7 @@ async def test_install_bundle_creates_kb_and_remaps_refs():
         sys.modules,
         {
             "management.services.tool.configuration": fake_tool,
-            "management.services.agent.service": fake_agent,
+            "management.services.agent.transfer": fake_agent,
         },
     ):
         await official_agent_service._install_bundle(
@@ -1212,7 +1212,7 @@ async def test_install_bundle_derives_embedding_model_when_not_given():
     bundle = _make_bundle(name="research", has_knowledge=True)
     fake_tool = types.ModuleType("management.services.tool.configuration")
     fake_tool.update_tool_list = AsyncMock()
-    fake_agent = types.ModuleType("management.services.agent.service")
+    fake_agent = types.ModuleType("management.services.agent.transfer")
     fake_agent.import_agent_impl = AsyncMock()
     fake_agent.import_agent_with_skills_impl = AsyncMock()
     fake_agent._create_skills_for_install = AsyncMock()
@@ -1234,7 +1234,7 @@ async def test_install_bundle_derives_embedding_model_when_not_given():
         sys.modules,
         {
             "management.services.tool.configuration": fake_tool,
-            "management.services.agent.service": fake_agent,
+            "management.services.agent.transfer": fake_agent,
         },
     ):
         await official_agent_service._install_bundle(bundle, "tenant-1", "u", "auth")
@@ -1254,7 +1254,7 @@ async def test_install_bundle_raises_when_embedding_missing():
     bundle = _make_bundle(name="research", has_knowledge=True)
     fake_tool = types.ModuleType("management.services.tool.configuration")
     fake_tool.update_tool_list = AsyncMock()
-    fake_agent = types.ModuleType("management.services.agent.service")
+    fake_agent = types.ModuleType("management.services.agent.transfer")
     fake_agent.import_agent_impl = AsyncMock()
     fake_agent.import_agent_with_skills_impl = AsyncMock()
     fake_agent._create_skills_for_install = AsyncMock()
@@ -1271,7 +1271,7 @@ async def test_install_bundle_raises_when_embedding_missing():
         sys.modules,
         {
             "management.services.tool.configuration": fake_tool,
-            "management.services.agent.service": fake_agent,
+            "management.services.agent.transfer": fake_agent,
         },
     ):
         with pytest.raises(ValueError):
@@ -1475,7 +1475,7 @@ async def test_install_bundle_records_steps():
     bundle = _make_bundle(name="research", skill_count=0)
     fake_tool = types.ModuleType("management.services.tool.configuration")
     fake_tool.update_tool_list = AsyncMock()
-    fake_agent = types.ModuleType("management.services.agent.service")
+    fake_agent = types.ModuleType("management.services.agent.transfer")
     fake_agent.import_agent_impl = AsyncMock(return_value={1: 100})
     fake_agent.import_agent_with_skills_impl = AsyncMock()
     fake_agent._create_skills_for_install = AsyncMock()
@@ -1488,7 +1488,7 @@ async def test_install_bundle_records_steps():
         sys.modules,
         {
             "management.services.tool.configuration": fake_tool,
-            "management.services.agent.service": fake_agent,
+            "management.services.agent.transfer": fake_agent,
         },
     ):
         await official_agent_service._install_bundle(
@@ -1505,7 +1505,7 @@ async def test_install_bundle_records_skill_step():
     bundle = _make_bundle(name="research", skill_count=1)
     fake_tool = types.ModuleType("management.services.tool.configuration")
     fake_tool.update_tool_list = AsyncMock()
-    fake_agent = types.ModuleType("management.services.agent.service")
+    fake_agent = types.ModuleType("management.services.agent.transfer")
     fake_agent.import_agent_impl = AsyncMock()
     fake_agent.import_agent_with_skills_impl = AsyncMock()
     fake_agent._create_skills_for_install = AsyncMock(
@@ -1520,7 +1520,7 @@ async def test_install_bundle_records_skill_step():
         sys.modules,
         {
             "management.services.tool.configuration": fake_tool,
-            "management.services.agent.service": fake_agent,
+            "management.services.agent.transfer": fake_agent,
         },
     ):
         await official_agent_service._install_bundle(
@@ -1534,7 +1534,7 @@ async def test_install_bundle_records_failed_step():
     bundle = _make_bundle(name="research")
     fake_tool = types.ModuleType("management.services.tool.configuration")
     fake_tool.update_tool_list = AsyncMock(side_effect=RuntimeError("boom"))
-    fake_agent = types.ModuleType("management.services.agent.service")
+    fake_agent = types.ModuleType("management.services.agent.transfer")
     fake_agent.import_agent_impl = AsyncMock()
     fake_agent.import_agent_with_skills_impl = AsyncMock()
     fake_agent._create_skills_for_install = AsyncMock()
@@ -1547,7 +1547,7 @@ async def test_install_bundle_records_failed_step():
         sys.modules,
         {
             "management.services.tool.configuration": fake_tool,
-            "management.services.agent.service": fake_agent,
+            "management.services.agent.transfer": fake_agent,
         },
     ):
         with pytest.raises(RuntimeError):
@@ -1810,7 +1810,7 @@ async def test_install_bundle_reuses_existing_agent_after_kb_repair():
     bundle = _make_bundle(name="research", has_knowledge=True)
     fake_tool = types.ModuleType("management.services.tool.configuration")
     fake_tool.update_tool_list = AsyncMock()
-    fake_agent = types.ModuleType("management.services.agent.service")
+    fake_agent = types.ModuleType("management.services.agent.transfer")
     fake_agent.import_agent_impl = AsyncMock()
     fake_agent.import_agent_with_skills_impl = AsyncMock()
     steps = []
@@ -1829,7 +1829,7 @@ async def test_install_bundle_reuses_existing_agent_after_kb_repair():
                     sys.modules,
                     {
                         "management.services.tool.configuration": fake_tool,
-                        "management.services.agent.service": fake_agent,
+                        "management.services.agent.transfer": fake_agent,
                     },
                 ):
                     result = await official_agent_service._install_bundle(

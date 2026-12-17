@@ -354,7 +354,7 @@ async def search_installed_mcp_tools(keywords: list[str]) -> dict[str, Any]:
 
     try:
         # Keep NL2Agent runtime dependencies out of the MCP server startup path.
-        from management.services.agent.nl2agent.service import search_installed_mcp_tools_by_query
+        from management.services.agent.nl2agent.drafts import search_installed_mcp_tools_by_query
 
         _, tenant_id = _tool_actor()
         recommendations = search_installed_mcp_tools_by_query(
@@ -397,7 +397,7 @@ async def search_installed_resources(
     try:
         from contracts.errors.exceptions import AgentDraftEditError
         from management.services.agent.authorization import require_agent_draft_edit
-        from management.services.agent.nl2agent.service import search_installed_resources_impl
+        from management.services.agent.nl2agent.drafts import search_installed_resources_impl
 
         user_id, tenant_id = _tool_actor()
         require_agent_draft_edit(
@@ -448,7 +448,7 @@ async def search_uninstalled_resources(
     try:
         from contracts.errors.exceptions import AgentDraftEditError
         from management.services.agent.authorization import require_agent_draft_edit
-        from management.services.agent.nl2agent.service import search_uninstalled_resources_impl
+        from management.services.agent.nl2agent.drafts import search_uninstalled_resources_impl
 
         user_id, tenant_id = _tool_actor()
         require_agent_draft_edit(
@@ -500,7 +500,7 @@ async def recommend_resources(
     try:
         from contracts.errors.exceptions import AgentDraftEditError
         from management.services.agent.authorization import require_agent_draft_edit
-        from management.services.agent.nl2agent.service import (
+        from management.services.agent.nl2agent.drafts import (
             Nl2AgentResourceError,
             recommend_resources_impl,
         )
@@ -583,7 +583,7 @@ async def nl2a_wrapper(
                 resource_result=supplied,
             )
 
-        from management.services.agent.nl2agent.service import recommend_resources_impl
+        from management.services.agent.nl2agent.drafts import recommend_resources_impl
 
         sources = {resource.candidate.source for resource in supplied.resources}
         required_sources = (
@@ -651,7 +651,7 @@ async def save_agent_draft_fields(
         )
 
     try:
-        from management.services.agent.nl2agent.service import (
+        from management.services.agent.nl2agent.drafts import (
             Nl2AgentDraftSaveError,
             save_agent_draft_fields_impl,
         )
@@ -758,7 +758,7 @@ async def _pending_prompt_error(headers, agent_id, user_id, tenant_id):
 
 async def validate_agent_generation_complete() -> str:
     """Validate the trusted run target without saving or marking a failed save."""
-    from management.services.agent.nl2agent.service import (
+    from management.services.agent.nl2agent.drafts import (
         Nl2AgentCompletionError,
         validate_agent_generation_complete_impl,
     )

@@ -26,7 +26,7 @@ from management.db.agent.repository import search_agent_info_by_agent_id
 from management.db.knowledge_base.repository import (
     get_knowledge_name_map_by_index_names,
 )
-from management.services.agent.resource_resolver import _resolve_runtime_tool_records
+from management.services.agent.preparation.resource_resolver import _resolve_runtime_tool_records
 from management.services.file.service import validate_urls_access
 from management.services.knowledge_base.service import (
     ElasticSearchService,

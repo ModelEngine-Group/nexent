@@ -30,7 +30,7 @@ from infrastructure.agent_context_policy import (
     build_agent_context_policy as build_agent_context_policy,
     read_tenant_context_policy,
 )
-from management.services.agent.core_policy import apply_agent_core_policy
+from management.services.agent.preparation.core_policy import apply_agent_core_policy
 from management.services.agent.preparation.resources import (
     _build_effective_knowledge_base_summary,
     _get_external_a2a_agents,
@@ -48,7 +48,7 @@ from infrastructure.agent_prompt_catalog import (
     should_enable_automation_tool_policy,
     should_enable_memory_tool_policy,
 )
-from management.services.agent.resource_resolver import _get_skills_for_template
+from management.services.agent.preparation.resource_resolver import _get_skills_for_template
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.memory.access import tenant_memory_enabled
 from management.services.configuration.user.memory import build_memory_context
@@ -315,7 +315,7 @@ async def create_agent_config(
     # Build the system prompt from the single stored Agent instruction field
     prompt = agent_info.get("prompt", "")
     if agent_info.get("agent_origin") == "SYSTEM":
-        from management.services.agent.system.service import localized_system_prompt
+        from management.services.agent.system.provider import localized_system_prompt
 
         prompt = localized_system_prompt(agent_info, language)
 

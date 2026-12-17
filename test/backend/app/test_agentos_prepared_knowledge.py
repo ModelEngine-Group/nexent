@@ -114,7 +114,7 @@ async def test_prepared_knowledge_search_preserves_scope_and_model_revision(mock
     )
     mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[llm])
     stub_resolved_model_catalog(mocker, llm)
-    snapshot = evaluation_snapshot.export_snapshot(
+    snapshot = evaluation_snapshot.compile_snapshot(
         agent, [selected], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
     )
     assert snapshot is not None
@@ -393,7 +393,7 @@ def test_prepared_model_revision_matches_database_list_and_id_formats(mocker):
     mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=row)
     agent = AgentConfig(agent_id=7, version_no=2, name="agent", description="", model_name=selected.cite_name, tools=[])
     mocker.patch("contracts.constants.environment.NEXENT_SANDBOX_DEFAULT_LEVEL", "local")
-    prepared = evaluation_snapshot.export_snapshot(agent, [selected], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
+    prepared = evaluation_snapshot.compile_snapshot(agent, [selected], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
 
     assert prepared.models.llm.revision == listed["update_time"]
     actor = ServicePrincipal("user-a", "tenant-a")

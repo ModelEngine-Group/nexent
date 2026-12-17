@@ -26,8 +26,8 @@ from contracts.knowledge import (
 from agentos.runtime_metadata import validate_runtime_metadata
 from management.db.agent.repository import search_agent_info_by_agent_id
 from management.db.conversation.repository import resolve_conversation_runtime_metadata
-from management.services.agent.agentos_events import knowledge_scope_event_content
-from management.services.agent.context import prepend_current_time
+from management.services.agent.runtime.events import knowledge_scope_event_content
+from management.services.agent.preparation.context import prepend_current_time
 from management.services.agent.preparation.request import apply_workbench_runtime_plan
 from management.services.conversation.service import (
     create_new_conversation,

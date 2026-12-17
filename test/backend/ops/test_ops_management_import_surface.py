@@ -26,7 +26,7 @@ DEVELOP_BASELINE = {
     "management.db.agent.models",
     "management.db.conversation.classification",
     "management.db.conversation.models",
-    "management.db.identity.conversation_agent_history_db",
+    "management.db.conversation.agent_history",
     "management.db.identity.models",
     "management.services.configuration.resource_denylist",
     "management.services.identity.session",

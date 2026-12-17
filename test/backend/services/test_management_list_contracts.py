@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from contracts.agent import AgentUnavailableReason as Reason
-from management.services.agent import management, read, versions
+from management.services.agent import catalog as management, read, versions
 
 
 def agent(number, **overrides):

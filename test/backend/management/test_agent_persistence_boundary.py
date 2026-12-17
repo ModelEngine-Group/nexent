@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from management.services.agent.persistence import finalize_assistant_projection
+from management.services.agent.conversation.projection import finalize_assistant_projection
 
 
 async def invoke(_lane, _spec, fn, *args, **kwargs):

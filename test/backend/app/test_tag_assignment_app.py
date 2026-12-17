@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import pytest
-from management.api.tag import tag_management as tag_management_app
+from management.api.tag import management as tag_management_app
 from contracts.errors.exceptions import TagManagementNotFoundError
 from contracts.tag import TagAssignmentBulkTarget, TagAssignmentReplaceRequest
 from fastapi import FastAPI, HTTPException

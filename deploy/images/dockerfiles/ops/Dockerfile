@@ -53,6 +53,7 @@ COPY \
     backend/management/db/configuration/resource_denylist.py \
     /opt/backend/management/db/configuration/
 COPY \
+    backend/management/db/conversation/agent_history.py \
     backend/management/db/conversation/__init__.py \
     backend/management/db/conversation/branch_titles.py \
     backend/management/db/conversation/classification.py \
@@ -63,7 +64,6 @@ COPY \
     backend/management/db/identity/__init__.py \
     backend/management/db/identity/account.py \
     backend/management/db/identity/cas_session.py \
-    backend/management/db/identity/conversation_agent_history_db.py \
     backend/management/db/identity/local_session.py \
     backend/management/db/identity/membership.py \
     backend/management/db/identity/models.py \

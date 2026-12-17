@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "sdk"), str(ROOT / "backend"), str(ROOT / "test-e2e/infra/automation")]
 
 from jiuwen_bridge_runtime import run_worker, stop_infrastructure
-from management.services.agent import core_policy
+from management.services.agent.preparation import core_policy
 from runtime.agentos import prepared_agent_creator
 from nexent.core.agents.contracts.config import AgentConfig
 
@@ -167,7 +167,7 @@ def test_global_creator_native_mcp_card_and_history(monkeypatch, protocol):
     from management.db.models import ConversationMessageUnit
     from jiuwen_output_runtime import context_database
     from management.db.conversation.repository import create_conversation, get_conversation_history
-    from management.services.agent import creator_run
+    from management.services.agent.creator import run as creator_run
     from management.services.agent.nl2agent import receipts as nl2agent_receipts
     from management.services.conversation.creator.checkpoints import checkpoint_creator_stream
     from management.services.conversation.service import get_conversation_history_service, save_message

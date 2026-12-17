@@ -15,7 +15,7 @@ from management.db.agent.models import AgentInfo
 from contracts.agent_prompt import normalize_imported_agent_bundle, normalize_imported_agent_prompt
 from management.services.repository.agent.listing import _extract_root_agent_from_snapshot
 from nexent.core.utils.observer import MessageObserver
-from management.services.agent.nl2agent import service as service
+from management.services.agent.nl2agent import drafts as service
 from management.services.agent.nl2agent import tools as tools
 from management.services.agent.nl2agent.prompt_service import build_verified_bound_resources_context
 

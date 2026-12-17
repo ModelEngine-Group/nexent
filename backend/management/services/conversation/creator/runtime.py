@@ -28,8 +28,8 @@ from management.db.conversation.repository import (
     get_message_units,
 )
 from infrastructure.redis.run_state import creator_runtime_state_service as runtime_state_service
-from management.services.agent.admission import shutdown_creator_settlements
-from management.services.agent.control import get_owned_execution
+from management.services.agent.creator.admission import shutdown_creator_settlements
+from management.services.agent.runtime.ownership import get_owned_execution
 from nexent.core.agents.orchestration.entry import DeferredAgentRun
 from nexent.core.concurrency import ManagedTaskSpec, RunCancellationScope, run_blocking
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut

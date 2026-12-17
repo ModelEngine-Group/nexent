@@ -7,7 +7,7 @@ from management.db.agent.repository import query_agent_records_for_nl2agent
 from management.db.conversation.repository import bind_creation_conversation_target, get_conversation_history
 from management.db.skill import repository as skill_db
 from management.services.agent.authorization import require_agent_draft_edit
-from management.services.agent.system.service import system_agent_provider
+from management.services.agent.system.provider import system_agent_provider
 from management.services.skill.permission import _can_edit_skill
 
 

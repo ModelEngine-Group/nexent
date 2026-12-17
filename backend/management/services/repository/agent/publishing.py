@@ -27,7 +27,7 @@ from management.db.agent.repository import search_agent_info_by_agent_id
 from management.db.agent.version import search_version_by_version_no
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.services.agent.icon import read_icon_image
-from management.services.agent.service import (
+from management.services.agent.transfer import (
     collect_skill_zip_entries,
     export_agent_dict_for_repository_impl,
 )

@@ -30,7 +30,7 @@ def test_nested_sandbox_configuration_survives_prepared_execution(mocker, depth,
     actor = ServicePrincipal("user-a", "tenant-a")
     mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
-    snapshot = evaluation_snapshot.export_snapshot(root, [model], "hello", None,
+    snapshot = evaluation_snapshot.compile_snapshot(root, [model], "hello", None,
                                                   tenant_id="tenant-a", conversation_id=0, language="zh")
     assert snapshot is not None
     payload = PreparedEvaluationRun.model_validate_json(snapshot.model_dump_json())

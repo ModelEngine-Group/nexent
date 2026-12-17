@@ -38,7 +38,7 @@ def _ensure_agent_reasoning_snapshot(
     version_no: int,
 ) -> None:
     """Backfill reasoning ownership for agents created before Scheme B."""
-    from management.services.agent.reasoning import snapshot_agent_reasoning_config
+    from management.services.agent.preparation.reasoning import snapshot_agent_reasoning_config
 
     try:
         agent_info = search_agent_info_by_agent_id(
@@ -329,7 +329,7 @@ def apply_root_model_preferences(model_list, agent_config, preferences, *, outle
             return
         original = (outlet_profiles or {}).get(profile.outlet_id)
         if original is not None:
-            from management.services.agent.model_parameters import (
+            from management.services.agent.preparation.model_parameters import (
                 merge_runtime_model_parameters,
             )
 

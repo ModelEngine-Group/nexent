@@ -11,7 +11,7 @@ from starlette.responses import StreamingResponse
 from agentos.protocol import AgentResume, AgentRunReference
 from contracts.conversation import MessageSource
 from management.services.agent.prepared import projection as prepared_projection
-from management.services.agent.agentos_events import iter_sse_frames, present_public_resume
+from management.services.agent.runtime.events import iter_sse_frames, present_public_resume
 
 
 @asynccontextmanager

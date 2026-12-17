@@ -16,7 +16,7 @@ from io import BytesIO
 # Import from conftest (which sets up mocks automatically)
 # Agent management is outside the HTTP boundary exercised in this module.
 with pytest.MonkeyPatch.context() as import_mocks:
-    import_mocks.setitem(sys.modules, "management.services.agent.service", MagicMock())
+    import_mocks.setitem(sys.modules, "management.services.agent.configuration", MagicMock())
     from management.api.northbound.routes import _role_for_context, router
 from contracts.errors.exceptions import AppException, ConversationNotFoundError, ForbiddenError, LimitExceededError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError, TenantResourceLimitError, NotFoundException, UnauthorizedError, ValidationError
 from contracts.errors.codes import ErrorCode

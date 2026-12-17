@@ -1,10 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-
-
-# Monitoring utilities: bind Agent metadata once at the request boundary.
-
-# Import monitoring utilities
-
+"""Read and update agent configuration, names, relationships and icons."""
 
 from management.services.agent.icon import read_icon_image, upload_icon_image, validate_icon_image
 import logging
@@ -81,108 +76,16 @@ from management.services.agent.read import (
 )
 from management.services.skill.service import SkillService
 from nexent.core.concurrency import run_blocking
-from management.services.agent.reasoning import (
+from management.services.agent.preparation.reasoning import (
     snapshot_agent_reasoning_config as build_reasoning_snapshot,
 )
 from management.services.permission.asset_owner import resolve_agent_list_permission
-from management.services.conversation.service import (
-    generate_conversation_title_service,  # noqa: F401 - compatibility patch point
-    save_message_unit,  # noqa: F401 - retained as a compatibility re-export
-    update_unit_status,  # noqa: F401 - retained as a compatibility re-export
-)
+from management.services.agent.transfer import _get_user_group_ids
 from management.services.identity.display import enrich_cas_usernames
-from contracts.authentication import AuthenticatedIdentity
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.utils.serialization import convert_list_to_string, convert_string_to_list
 
-# Monitoring utilities: bind Agent metadata once at the request boundary.
-
-# Import monitoring utilities
-
 logger = logging.getLogger(__name__)
-
-
-from management.services.agent.management import (
-    clear_agent_new_mark_impl,
-    delete_agent_impl,
-    get_agent_by_name_impl,
-    get_agent_call_relationship_impl,
-    list_agent_page_impl,
-    list_all_agent_info_impl,
-)
-from management.services.agent.naming import (
-    check_agent_value_duplicate,
-    generate_unique_agent_value,
-    regenerate_agent_value,
-)
-from management.services.agent.policy import (
-    build_sandbox_policy,
-    get_sandbox_minio_client,
-)
-from infrastructure.agent_output.stream import (
-    finalize_buffered_unit_fragments as _finalize_buffered_unit_fragments,
-)
-from management.services.agent.transfer import (
-    _collect_skill_names_from_tree,
-    _export_agent_dict_core,
-    _get_user_group_ids,
-    _resolve_model_ids_with_fallback,
-    build_skill_import_conflicts,
-    check_skill_conflicts_impl,
-    collect_skill_zip_entries,
-    export_agent_by_agent_id,
-    export_agent_dict_for_repository_impl,
-    export_agent_dict_impl,
-    export_agent_impl,
-    export_agent_with_skills_impl,
-    import_agent_by_agent_id,
-    import_agent_impl,
-    import_agent_with_skills_impl,
-)
-from management.services.configuration.tenant.settings import tenant_config_manager
-from management.services.conversation.service import (
-    generate_conversation_title_service,  # noqa: F401 - compatibility patch point
-    save_message_unit,  # noqa: F401 - retained as a compatibility re-export
-    update_unit_status,  # noqa: F401 - retained as a compatibility re-export
-)
-from management.services.permission.asset_owner import resolve_agent_list_permission
-from management.services.identity.display import enrich_cas_usernames
-from management.services.skill.service import SkillService
-from management.utils.serialization import (
-    convert_list_to_string,
-    convert_string_to_list,
-)
-from nexent.core.concurrency import run_blocking
-
-logger = logging.getLogger(__name__)
-
-
-__all__ = (
-    "_get_user_group_ids",
-    "_resolve_model_ids_with_fallback",
-    "delete_agent_impl",
-    "_export_agent_dict_core",
-    "export_agent_dict_impl",
-    "export_agent_dict_for_repository_impl",
-    "export_agent_impl",
-    "_collect_skill_names_from_tree",
-    "collect_skill_zip_entries",
-    "export_agent_by_agent_id",
-    "import_agent_impl",
-    "import_agent_by_agent_id",
-    "clear_agent_new_mark_impl",
-    "list_all_agent_info_impl",
-    "list_agent_page_impl",
-    "get_agent_by_name_impl",
-    "get_agent_call_relationship_impl",
-    "export_agent_with_skills_impl",
-    "import_agent_with_skills_impl",
-    "build_skill_import_conflicts",
-    "check_skill_conflicts_impl",
-    "build_sandbox_policy",
-    "get_sandbox_minio_client",
-    "_finalize_buffered_unit_fragments",
-)
 
 
 def _agent_icon_object_name(agent_id: int, tenant_id: str) -> str:

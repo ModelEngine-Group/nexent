@@ -205,7 +205,7 @@ def test_resource_editor_locks_platform_mcp_and_preserves_legacy_tools(editor, m
 @pytest.mark.asyncio
 async def test_global_skill_exclusion_also_filters_uninstalled_recommendations(mocker):
     from unittest.mock import AsyncMock
-    from management.services.agent.nl2agent import service as nl2agent
+    from management.services.agent.nl2agent import drafts as nl2agent
 
     mocker.patch("management.services.skill.transfer.get_official_skills_with_status", return_value=[
         {"name": "research", "status": "installable"}, {"name": "Research", "status": "installable"},

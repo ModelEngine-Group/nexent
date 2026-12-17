@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 from contracts.conversation import MessageSource
 from contracts.errors.exceptions import RuntimeServiceUnavailableError
-from management.services.agent import background
+from management.services.agent.background import dispatch as background
 from management.services.agent.prepared import projection as prepared_projection
 from management.services.automation import runner
 from .test_agentos_conversation_projection import REFERENCE, event, response

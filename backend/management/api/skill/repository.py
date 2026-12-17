@@ -10,7 +10,7 @@ from starlette.responses import JSONResponse
 from contracts.errors.exceptions import ForbiddenError, SkillDuplicateError, SkillException, UnauthorizedError
 from contracts.skill import SkillRepositoryInstallRequest, SkillRepositoryListingCreateRequest
 from contracts.tag import TagAssignmentFilter
-from management.services.skill.skill_repository import (
+from management.services.skill.repository import (
     count_my_editable_skills_impl,
     create_skill_repository_listing_impl,
     ensure_skill_repository_access,

@@ -52,7 +52,7 @@ from management.db.agent.version import (
     update_version,
     update_version_status,
 )
-from management.db.identity.conversation_agent_history_db import list_recent_conversation_agent_ids
+from management.db.conversation.agent_history import list_recent_conversation_agent_ids
 from management.db.identity.group import query_group_ids_by_user
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from infrastructure.rdb.model_records import get_model_by_model_id, get_valid_model_ids

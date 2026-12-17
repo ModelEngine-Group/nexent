@@ -135,7 +135,7 @@ def isolated_runtime():
         from management.services.identity import authentication as auth
         from management.api.identity import api_key, user_management, user, invitation, group, tenant
         from management.api.configuration import tenant_config
-        from management.api.model import model_managment
+        from management.api.model import management as model_managment
         from management.services.identity import session as helpers
         from management.api.permission import ops_access as access
         from web.server.app_factory import create_app

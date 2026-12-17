@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
-from management.services.agent.nl2agent import service as service
+from management.services.agent.nl2agent import drafts as service
 from management.services.agent.nl2agent import tools as tools
 from management.services.agent.nl2agent.prompt_service import build_verified_bound_resources_context
 

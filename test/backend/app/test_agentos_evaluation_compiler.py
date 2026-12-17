@@ -64,7 +64,7 @@ def test_root_sandbox_policy_crosses_agentos_and_is_resolved_in_runtime(mocker, 
     stub_resolved_model_catalog(mocker, record)
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=record)
     mocker.patch("contracts.constants.environment.NEXENT_SANDBOX_DEFAULT_LEVEL", "docker")
-    exported = evaluation_snapshot.export_snapshot(
+    exported = evaluation_snapshot.compile_snapshot(
         agent, [model], "query", None, tenant_id="tenant-a", conversation_id=None, language="en",
     )
     payload = PreparedEvaluationRun.model_validate_json(exported.model_dump_json())
@@ -114,7 +114,7 @@ def test_snapshot_keeps_catalog_model_identity_across_duplicate_reordering(mocke
             agent_id=7, version_no=2, name="agent", description="agent", model_name="Evaluation", tools=[],
         )
         with pytest.raises(HTTPException) as error:
-            evaluation_snapshot.export_snapshot(
+            evaluation_snapshot.compile_snapshot(
                 agent, models, "hello", None, tenant_id="tenant-a", conversation_id=None, language="en",
                 catalog_model_versions=aliases,
             )
@@ -965,7 +965,7 @@ async def test_explicit_turn_controls_reject_missing_root_binding_without_legacy
     mocker.patch.object(run, "create_agent_config", new=AsyncMock(return_value=AgentConfig(
         name="agent", description="agent", model_name="missing-root", tools=[],
     )))
-    export = mocker.patch.object(evaluation_snapshot, "export_snapshot")
+    export = mocker.patch.object(evaluation_snapshot, "compile_snapshot")
 
     with pytest.raises(RunModelControlsError, match="model_not_available"):
         await run.create_agent_run_info(

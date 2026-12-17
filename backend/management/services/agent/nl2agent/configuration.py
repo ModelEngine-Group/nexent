@@ -24,7 +24,7 @@ from management.db.agent.version import query_current_version_no
 from management.db.identity.group import query_group_ids_by_user_in_tenant, query_groups_by_tenant
 from infrastructure.rdb.model_records import get_model_records
 from management.services.agent.authorization import require_agent_draft_edit
-from management.services.agent.service import _validate_agent_relationships
+from management.services.agent.configuration import _validate_agent_relationships
 from management.services.tag.library import TagManagementService
 from management.utils.serialization import convert_string_to_list
 

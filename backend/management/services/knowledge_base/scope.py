@@ -15,7 +15,7 @@ from nexent.core.ext_components.aidp.retrieval_config import (
 )
 
 from management.services.agent.preparation.tools import _get_agent_tool_overrides
-from management.services.agent.resource_resolver import _resolve_runtime_tool_records
+from management.services.agent.preparation.resource_resolver import _resolve_runtime_tool_records
 from contracts.errors.exceptions import ValidationError
 from contracts.knowledge import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
 from contracts.tool import ToolParamsRequest

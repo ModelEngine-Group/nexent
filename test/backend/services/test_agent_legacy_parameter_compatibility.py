@@ -6,7 +6,7 @@ from copy import deepcopy
 
 import pytest
 
-from management.services.agent.model_parameters import merge_agent_model_parameters, merge_runtime_model_parameters
+from management.services.agent.preparation.model_parameters import merge_agent_model_parameters, merge_runtime_model_parameters
 from nexent.core.model_service.compatibility.agent_parameters import read_agent_parameter_entry
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
 from test.sdk.core.model_service.conftest import protocol_profile  # noqa: F401
@@ -114,7 +114,8 @@ def saved_effort_row(effort_profile):
 
 
 def test_read_and_explicit_save_share_legacy_conversion_without_rewriting_history(monkeypatch, saved_effort_row):
-    from management.services.agent import read, reasoning
+    from management.services.agent import read
+    from management.services.agent.preparation import reasoning
 
     old = {"model_ids": [42], "model_params_override": {"42": historical_entry()}}
     before = deepcopy(old)
@@ -153,7 +154,7 @@ def budget_only_row(protocol_profile):
 
 
 def test_persisted_parameter_missing_from_the_profile_does_not_block_saving(monkeypatch, budget_only_row):
-    from management.services.agent import reasoning
+    from management.services.agent.preparation import reasoning
 
     monkeypatch.setattr(reasoning, "get_model_by_model_id", lambda *args, **kwargs: budget_only_row)
     saved = {"43": {"extra_params": {"enable_thinking": False}}}
@@ -161,7 +162,7 @@ def test_persisted_parameter_missing_from_the_profile_does_not_block_saving(monk
 
 
 def test_explicit_parameter_missing_from_the_profile_is_still_rejected(monkeypatch, budget_only_row):
-    from management.services.agent import reasoning
+    from management.services.agent.preparation import reasoning
 
     monkeypatch.setattr(reasoning, "get_model_by_model_id", lambda *args, **kwargs: budget_only_row)
     with pytest.raises(ParameterValidationError):

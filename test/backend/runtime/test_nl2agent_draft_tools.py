@@ -3,7 +3,7 @@
 
 import json
 from types import SimpleNamespace
-from management.services.agent import draft_commands as commands
+from management.services.agent.creator import draft_commands as commands
 from unittest.mock import AsyncMock
 
 import pytest

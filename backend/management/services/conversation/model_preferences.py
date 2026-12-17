@@ -56,7 +56,7 @@ def _conversation_agent_entry(conversation_id, outlet_id, user_id, tenant_id):
 
 
 def _merge_conversation_preferences(profile, entry, values):
-    from management.services.agent.model_parameters import merge_runtime_model_parameters
+    from management.services.agent.preparation.model_parameters import merge_runtime_model_parameters
 
     try:
         return (merge_runtime_model_parameters(profile, entry, values) if entry
@@ -114,7 +114,7 @@ def read_model_preference_view(conversation_id, outlet_id, user_id, tenant_id):
     defaults = profile.parameter_values
     try:
         if entry:
-            from management.services.agent.model_parameters import merge_agent_model_parameters
+            from management.services.agent.preparation.model_parameters import merge_agent_model_parameters
 
             defaults = merge_agent_model_parameters(profile, entry).parameter_values
         _merge_conversation_preferences(profile, entry, values)
@@ -153,7 +153,7 @@ def validate_model_preferences(preferences, tenant_id, *, allowed_model_ids=None
             raise ModelOutletValidationError("FIXED_PARAMETER", "/" + sorted(forbidden)[0])
         entry = (agent_overrides or {}).get(key)
         if entry:
-            from management.services.agent.model_parameters import merge_runtime_model_parameters
+            from management.services.agent.preparation.model_parameters import merge_runtime_model_parameters
 
             merge_runtime_model_parameters(profile, entry, values)
         else:

@@ -9,7 +9,7 @@ import pytest
 from contracts.agent import SystemAgentRef
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import WorkbenchAgentError
-from management.services.agent.system import service as module
+from management.services.agent.system import provider as module
 
 
 def test_workbench_uses_current_pointer_even_from_an_older_release(monkeypatch):

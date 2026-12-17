@@ -5,7 +5,7 @@
 from management.db.agent.repository import query_agent_records_for_nl2agent
 from management.db.conversation.repository import get_conversation_list_page, retain_creator_histories
 from management.db.skill.repository import get_skill_by_id
-from management.services.agent.system.service import system_agent_provider
+from management.services.agent.system.provider import system_agent_provider
 
 
 def list_creator_histories(*, kind: str, target_id: int, user_id: str, tenant_id: str,

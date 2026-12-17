@@ -22,7 +22,7 @@ with patch(
 ), patch("nexent.storage.minio_config.MinIOStorageConfig.validate", lambda self: None):
     from infrastructure.rdb.client import db_client
     from management.api.conversation import management as routes
-    from management.db.identity import conversation_agent_history_db
+    from management.db.conversation import agent_history as conversation_agent_history_db
     from management.db.models import AgentInfo, ConversationRecord
 
 

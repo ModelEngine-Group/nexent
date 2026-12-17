@@ -83,7 +83,7 @@ def seed_workbench(token):
 def seed_creators(token, kind):
     from contracts.agent import WorkbenchSessionConfig
     from management.configuration.runtime import load_system_configuration
-    from management.services.agent.system.service import system_agent_provider
+    from management.services.agent.system.provider import system_agent_provider
     from management.services.conversation.creation_history import create_creation_conversation
 
     if kind not in {"agent", "skill"}:

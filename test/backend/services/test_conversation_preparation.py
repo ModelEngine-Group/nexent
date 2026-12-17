@@ -12,7 +12,8 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ConversationNotFoundError, ForbiddenError, RuntimeMetadataVersionConflict
 from contracts.knowledge import ResolvedKnowledgeScope
 from contracts.tool import ToolParamsRequest
-from management.services.agent import conversation_preparation as preparation, workbench
+from management.services.agent.conversation import preparation as preparation
+from management.services.agent import workbench
 from management.services.knowledge_base import scope as knowledge
 from management.services.model.run import controls as run_controls
 

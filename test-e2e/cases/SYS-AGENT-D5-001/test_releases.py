@@ -39,7 +39,7 @@ with (
     )
     from management.db.tool.models import ToolInstance, ToolInfo
     from infrastructure.rdb.skill_execution_records import SkillInstance, SkillInfo, SkillToolRelation
-    from management.services.agent.system import service as provider_module
+    from management.services.agent.system import provider as provider_module
     from management.services.agent.system import release as release_module
     from management.services.agent.system import initialize as initialize_module
     from management.db.skill import repository as skill_db
@@ -502,7 +502,7 @@ def test_creator_history_migration_preserves_targets(release_database):
 def test_standalone_creator_history_does_not_persist_workbench_config(release_database, monkeypatch):
     from management.services.conversation import creation_history
     from management.db.conversation import pins
-    from management.db.identity import conversation_agent_history_db as groups
+    from management.db.conversation import agent_history as groups
 
     engine = release_database
     monkeypatch.setattr(history_db, "_enforce_user_conversation_limit", lambda *args, **kwargs: None)

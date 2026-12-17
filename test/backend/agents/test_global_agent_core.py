@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from management.services.agent import core_policy
+from management.services.agent.preparation import core_policy
 from nexent.core.agents.contracts.adapter import UnsupportedAgentCoreConfig
 from nexent.core.agents.contracts.config import AgentConfig, AgentVerificationConfig, GuardrailConfig
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter

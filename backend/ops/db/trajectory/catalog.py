@@ -225,7 +225,7 @@ class TrajectoryCatalog:
     def directory_page(
         self, tenant_id, user_id, category, group_key, after, limit, search
     ):
-        from management.db.identity.conversation_agent_history_db import (
+        from management.db.conversation.agent_history import (
             _agent_group_name,
             _escape_like,
         )
@@ -324,7 +324,7 @@ class TrajectoryCatalog:
             return [self._row(row) for row in rows]
 
     def user_page(self, tenants, search, after, limit):
-        from management.db.identity.conversation_agent_history_db import _escape_like
+        from management.db.conversation.agent_history import _escape_like
         from sqlalchemy import and_
 
         with _session() as session:

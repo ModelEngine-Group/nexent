@@ -131,7 +131,7 @@ def database_fixture(monkeypatch, provider, *, base_engine=None):
             session.add(db_models.AgentRelation(parent_agent_id=agent_id, selected_agent_id=child.agent_id,
                                                 selected_agent_version_no=0, version_no=0, tenant_id=tenant,
                                                 created_by=owner, updated_by=owner))
-            from management.services.agent.system.service import system_agent_provider
+            from management.services.agent.system.provider import system_agent_provider
             for offset, system_key in enumerate((system_agent_provider.system_key, "nl2agent_main", "nl2skill_main")):
                 for version in (0, 1):
                     session.add(db_models.AgentInfo(

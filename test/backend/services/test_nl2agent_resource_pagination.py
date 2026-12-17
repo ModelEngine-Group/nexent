@@ -4,7 +4,7 @@
 
 import pytest
 
-from management.services.agent.nl2agent import service as nl2agent_service
+from management.services.agent.nl2agent import drafts as nl2agent_service
 
 
 @pytest.fixture
@@ -14,7 +14,7 @@ def repository_pages(mocker):
     mocker.patch("management.services.configuration.resource_denylist.load_tool_denylist",
                  return_value=ToolDenylist(frozenset(), frozenset()))
     mocker.patch("management.services.skill.transfer.get_official_skills_with_status", return_value=[])
-    skill_pages = mocker.patch("management.services.skill.skill_repository.list_skill_repository_listings_impl")
+    skill_pages = mocker.patch("management.services.skill.repository.list_skill_repository_listings_impl")
     mcp_pages = mocker.patch("management.services.repository.mcp.service.list_community_mcp_services")
     return skill_pages, mcp_pages
 

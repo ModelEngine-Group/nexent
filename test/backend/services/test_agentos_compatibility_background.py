@@ -11,7 +11,7 @@ from agentos.protocol import AgentRunReference, BackgroundRun
 from contracts.errors.exceptions import AgentBackgroundError, RuntimeServiceUnavailableError
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionClaim
-from management.services.agent import background_compatibility as service
+from management.services.agent.background import standard as service
 from management.services.agent.prepared import turn as prepared_turn
 
 ACTOR = ServicePrincipal("actor", "tenant")

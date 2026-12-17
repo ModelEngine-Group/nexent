@@ -1,9 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Export authorized AgentOS snapshots from the Management compiler."""
 
-import logging
 from dataclasses import asdict, dataclass
-from functools import wraps
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -24,7 +22,7 @@ from infrastructure.agent_snapshot_input import build_evaluation_input as build_
 from infrastructure.agent_snapshot_input import export_conversation_history
 from infrastructure.agent_snapshot_models import export_model_binding as _export_model
 from management.db.conversation.repository import get_conversation, get_historical_context
-from management.services.agent.context import prepend_current_time
+from management.services.agent.preparation.context import prepend_current_time
 from management.services.configuration.user.memory import get_memory_switch
 from nexent.core.concurrency import run_blocking
 
@@ -442,7 +440,7 @@ async def prepare_conversation_snapshot(
     if snapshot is not None:
         from contracts.constants.environment import LOCAL_MCP_SERVER, OPS_MONITORING_ENABLED
         from infrastructure.mcp_execution import get_tenant_local_mcp_server
-        from management.services.agent.monitoring_catalog import prepare_tenant_monitoring_catalog
+        from management.services.agent.preparation.monitoring_catalog import prepare_tenant_monitoring_catalog
 
         if OPS_MONITORING_ENABLED:
             local_server_url = get_tenant_local_mcp_server(tenant_id) if LOCAL_MCP_SERVER else None
@@ -453,16 +451,3 @@ async def prepare_conversation_snapshot(
             if catalog is not None:
                 snapshot = snapshot.model_copy(update={"monitoring_mcp_servers": catalog})
     return snapshot
-
-
-@wraps(compile_snapshot)
-def export_snapshot(*args, **kwargs):
-    """Retain compatibility until all callers use the strict compiler result."""
-    try:
-        return compile_snapshot(*args, **kwargs)
-    except SnapshotCompilationError as exc:
-        logging.getLogger(__name__).warning(
-            "agentos_snapshot_not_exported stage=%s category=%s error_type=%s",
-            exc.stage, exc.category, exc.error_type,
-        )
-        return None

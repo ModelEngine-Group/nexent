@@ -11,7 +11,7 @@ import pytest
 from starlette.responses import StreamingResponse
 
 from contracts.conversation import MessageSource
-from management.services.agent import agentos_events
+from management.services.agent.runtime import events as agentos_events
 from management.services.agent.prepared import projection as prepared_projection
 from management.services.agent.prepared import turn as prepared_turn
 from .test_agentos_conversation_projection import REFERENCE, event, response

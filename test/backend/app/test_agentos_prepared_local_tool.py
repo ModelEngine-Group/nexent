@@ -264,7 +264,7 @@ def test_nested_agent_snapshot_retains_request_parameter_owner(mocker, stored_to
     mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
     mocker.patch.object(local_tool, "_rerank_bindings", return_value=(None, None))
-    snapshot = evaluation_snapshot.export_snapshot(
+    snapshot = evaluation_snapshot.compile_snapshot(
         root, [model], "hello", None, user_id="user-a", tenant_id="tenant-a", conversation_id=None, language="zh",
     )
     assert snapshot is not None

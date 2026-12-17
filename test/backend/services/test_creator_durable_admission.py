@@ -17,7 +17,8 @@ from contracts.errors.exceptions import (
 )
 from infrastructure import agent_stream_channels
 from infrastructure.rdb.agent_execution import ActiveExecutionError, RunIdentity
-from management.services.agent import admission, control
+from management.services.agent.creator import admission
+from management.services.agent.runtime import ownership as control
 from management.services.conversation.creator import execution as execution
 from management.services.conversation.creator import runtime as runtime
 from nexent.core.concurrency.errors import ThreadManagerDraining, ThreadQueueTimedOut

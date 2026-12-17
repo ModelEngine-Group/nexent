@@ -31,8 +31,6 @@ def test_strict_export_preserves_cause_and_safe_stage(mocker, caplog, error, cat
     assert result.value.error_type == type(error).__name__
     assert result.value.__cause__ is error
     assert "private" not in str(result.value)
-    assert subject.export_snapshot(**compile_args()) is None
-    assert "agentos_snapshot_not_exported" in caplog.text
     assert "private" not in caplog.text
 
 
@@ -52,5 +50,5 @@ def test_http_permission_and_version_errors_are_not_compatibility_failures(mocke
     error = HTTPException(status_code=403, detail={"code": "DENIED"})
     mocker.patch("infrastructure.agent_snapshot._export_resource", side_effect=error)
     with pytest.raises(HTTPException) as result:
-        subject.export_snapshot(**compile_args())
+        subject.compile_snapshot(**compile_args())
     assert result.value is error

@@ -805,7 +805,7 @@ def test_capture_creator_entrypoints_bind_saved_identity_and_cold_read(runtime, 
     from contracts.constants import environment
     from management.api.agent.creator import routes as agent_api
     from management.api.skill import creation as skill_api
-    from management.services.agent import creator_run
+    from management.services.agent.creator import run as creator_run
     from management.services.agent.runtime import client as runtime_client
     from management.services.conversation import creation_history
     from management.services.conversation.creator import checkpoints as creator_checkpoints

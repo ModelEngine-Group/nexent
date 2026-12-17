@@ -70,7 +70,7 @@ def skill_snapshot(mocker, tmp_path):
 ])
 def test_evaluation_skill_snapshot_authorizes_and_pins_local_files(skill_snapshot, change, status):
     agent, binding, directory, row, runtime_read = skill_snapshot
-    snapshot = evaluation_snapshot.export_snapshot(
+    snapshot = evaluation_snapshot.compile_snapshot(
         agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
     )
     assert snapshot is not None
@@ -126,7 +126,7 @@ def test_evaluation_skill_snapshot_uses_bound_skill_id_for_regular_agent(skill_s
         if tool.name in {"run_skill_script", "read_skill_md"}:
             tool.params["skill_name_to_id"] = {"summarize": 53}
 
-    snapshot = evaluation_snapshot.export_snapshot(
+    snapshot = evaluation_snapshot.compile_snapshot(
         agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
     )
     assert snapshot is not None
@@ -140,9 +140,10 @@ def test_evaluation_skill_snapshot_uses_bound_skill_id_for_regular_agent(skill_s
 def test_export_refuses_unrecognized_skill_tool_parameters(skill_snapshot, tool_index, key, value):
     agent, binding, *_ = skill_snapshot
     agent.tools[tool_index].params[key] = value
-    assert evaluation_snapshot.export_snapshot(
-        agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
-    ) is None
+    with pytest.raises(SnapshotCompilationError):
+        evaluation_snapshot.compile_snapshot(
+            agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
+        )
 
 
 @pytest.mark.parametrize("tool_name", ["run_skill_script", "read_skill_md", "read_skill_config"])
@@ -212,7 +213,7 @@ def test_skill_capture_rejects_over_budget_bundle(skill_snapshot, mocker):
 @pytest.mark.asyncio
 async def test_cancellation_during_preparation_removes_staged_skill_files(skill_snapshot, mocker):
     agent, binding, *_ = skill_snapshot
-    payload = evaluation_snapshot.export_snapshot(
+    payload = evaluation_snapshot.compile_snapshot(
         agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
     )
     staged = asyncio.Event()
@@ -275,7 +276,7 @@ def test_skill_derived_mcp_binding(skill_snapshot, mocker, change, status):
     derived = mocker.patch.object(prepared_mcp, "read_skill_derived_mcp_tools", return_value=[row])
     mocker.patch.object(prepared_mcp, "read_mcp_execution_servers", return_value=[server])
 
-    snapshot = evaluation_snapshot.export_snapshot(
+    snapshot = evaluation_snapshot.compile_snapshot(
         agent, [model], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
     )
     assert snapshot is not None
@@ -434,7 +435,7 @@ def test_runtime_materialization_rebuilds_skill_id_mapping_and_emits_usage(skill
         if tool.name in {"run_skill_script", "read_skill_md"}:
             tool.params["skill_name_to_id"] = {"summarize": 53}
     mocker.patch("infrastructure.agent_snapshot.read_bound_skills", return_value=[bound])
-    snapshot = evaluation_snapshot.export_snapshot(
+    snapshot = evaluation_snapshot.compile_snapshot(
         agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
     )
     mocker.patch.object(prepared_skills, "read_bound_skills", return_value=[bound])

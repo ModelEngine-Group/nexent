@@ -4,7 +4,7 @@
 
 import pytest
 from management.services.identity import display
-from management.services.skill import skill_repository as service
+from management.services.skill import repository as service
 
 
 @pytest.fixture

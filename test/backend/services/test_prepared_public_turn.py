@@ -494,7 +494,7 @@ async def test_unexportable_first_turn_never_creates_a_conversation(flow, mocker
 @pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["prepared", "unsupported", "ambiguous", "metadata", "active"])
 async def test_northbound_dispatch_never_falls_back_to_legacy_execution(mocker, outcome):
-    from management.services.agent import conversation_submission
+    from management.services.agent.conversation import submission as conversation_submission
 
     fallback = AsyncMock(return_value=StreamingResponse(iter(())))
     prepared = StreamingResponse(iter(()))
@@ -722,7 +722,7 @@ async def test_workbench_stale_revision_rejects_before_runtime(mocker, stale):
 
 @pytest.mark.asyncio
 async def test_workbench_compiler_failure_never_dispatches_legacy_request(mocker):
-    from management.services.agent import conversation_submission
+    from management.services.agent.conversation import submission as conversation_submission
 
     payload = CompatibilityConversationRun(request={
         "query": "question", "entrypoint": "workbench", "workbench": {"mode": "generic_chat"},

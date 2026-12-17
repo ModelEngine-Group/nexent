@@ -23,8 +23,8 @@ from infrastructure.system_configuration import runtime as configuration
 from management.api.agent.creator import routes as creator
 from management.api.mcp import remote_mcp
 from management.api.skill import skill as skill_api
-from management.api.tool import tool_config
-from management.services.agent.nl2agent import service as nl2agent
+from management.api.tool import configuration as tool_config
+from management.services.agent.nl2agent import drafts as nl2agent
 from management.services.configuration import resource_denylist
 from management.services.skill import service as skills
 from management.services.tool import configuration as tools, discovery as tool_discovery

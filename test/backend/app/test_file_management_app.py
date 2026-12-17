@@ -4,7 +4,7 @@ import asyncio
 from test.common.file_streams import consume_response, object_stream
 
 """
-Unit tests for management.api.file.file_management
+Unit tests for management.api.file.management
 
 We stub external dependencies before importing the app module to avoid
 side effects and real network/storage calls.
@@ -237,7 +237,7 @@ setattr(consts_pkg, "exceptions", exceptions_stub)
 
 # Import the module under test after stubbing deps
 file_management_app = __import__(
-    "management.api.file.file_management", fromlist=["*"]
+    "management.api.file.management", fromlist=["*"]
 )
 file_management_app.resolve_preview_file = _stub_resolve_preview_file
 file_management_app.open_preview = _stub_open_preview

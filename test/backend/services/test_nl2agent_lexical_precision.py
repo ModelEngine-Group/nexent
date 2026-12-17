@@ -6,7 +6,7 @@ from infrastructure import nl2agent_resource_ranking as ranking
 
 from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
 from infrastructure import nl2agent_resource_flow as shared_flow
-from management.services.agent.nl2agent import service as service
+from management.services.agent.nl2agent import drafts as service
 from management.services.agent.nl2agent.tools import ResourceRequirement
 
 

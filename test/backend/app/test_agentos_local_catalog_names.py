@@ -35,7 +35,7 @@ def test_local_catalog_name_crosses_export_and_keeps_actual_sdk_behavior(mocker,
     stub_resolved_model_catalog(mocker, record)
     lookup = mocker.patch("infrastructure.agent_snapshot.read_bound_local_tools", return_value=[stored_tool])
     mocker.patch.object(local_tool, "_rerank_bindings", return_value=(None, None))
-    snapshot = evaluation_snapshot.export_snapshot(root, [model], "hello", None,
+    snapshot = evaluation_snapshot.compile_snapshot(root, [model], "hello", None,
                                                   tenant_id="tenant-a", conversation_id=0, language="zh")
     assert snapshot is not None
     lookup.assert_called_once_with(7, 3, "tenant-a", [name])

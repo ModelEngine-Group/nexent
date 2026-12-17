@@ -29,7 +29,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware
-from management.api.agent import evaluation_trial_ingress
+from management.api.agent.ingress import evaluation_trial as evaluation_trial_ingress
 from management.services.evaluation import runs
 from nexent.core.concurrency import LanePolicy, ThreadManager, run_blocking
 from runtime.agentos import evaluation_trial_preparation as preparation

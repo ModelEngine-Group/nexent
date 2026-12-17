@@ -26,7 +26,7 @@ from agentos.northbound_chat import (
     NorthboundPreparedChat,
 )
 from infrastructure.redis.run_state import runtime_state_service
-from management.api.agent.conversation_ingress import stage_authorized_conversation
+from management.api.agent.ingress.conversation import stage_authorized_conversation
 from management.api.system.agentos_request import read_agentos_callback
 from management.db.identity.token import log_token_usage
 from management.services.northbound import service as northbound

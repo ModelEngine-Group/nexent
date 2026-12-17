@@ -18,9 +18,9 @@ from infrastructure.agent_output.creator_stream import CreatorStream as _Creatio
 from infrastructure.rdb.agent_execution import ACTIVE
 from infrastructure.redis.run_state import creator_runtime_state_service as runtime_state_service
 from management.db.conversation.repository import get_conversation_history
-from management.services.agent.admission import reserve_agent_scope, uses_durable_agent_admission
-from management.services.agent.control import get_owned_execution, read_owned_stream
-from management.services.agent.system.service import system_agent_provider
+from management.services.agent.creator.admission import reserve_agent_scope, uses_durable_agent_admission
+from management.services.agent.runtime.ownership import get_owned_execution, read_owned_stream
+from management.services.agent.system.provider import system_agent_provider
 from management.services.conversation.creation_history import (
     create_creation_conversation,
     prepare_creation_history,

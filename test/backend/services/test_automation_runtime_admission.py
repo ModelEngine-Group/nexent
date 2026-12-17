@@ -10,7 +10,7 @@ from fastapi import HTTPException
 
 from contracts.errors.exceptions import RuntimeServiceUnavailableError
 from infrastructure.local_execution_registry import LocalExecutionRegistry
-from management.services.agent import background
+from management.services.agent.background import dispatch as background
 from .test_agentos_background_dispatch import ACTOR, PAYLOAD, REFERENCE, dispatch
 
 

@@ -4,6 +4,7 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
+from contracts.errors.exceptions import SnapshotCompilationError
 from fastapi import HTTPException
 from pydantic import ValidationError
 
@@ -176,7 +177,7 @@ def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_cl
     from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
     from nexent.core.agents.context import ContextManagerConfig
     from infrastructure.agent_model_config import create_model_config_from_record
-    from management.services.agent.preparation.evaluation_snapshot import export_snapshot
+    from management.services.agent.preparation.evaluation_snapshot import compile_snapshot
 
     record = model_record(model_id=11)
     model = create_model_config_from_record(record)
@@ -194,7 +195,7 @@ def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_cl
     stub_resolved_model_catalog(mocker, record)
     mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id", return_value=record)
 
-    payload = export_snapshot(agent, [model], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
+    payload = compile_snapshot(agent, [model], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
 
     assert payload is not None
     assert "runtime-only" not in payload.model_dump_json()
@@ -210,15 +211,16 @@ def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_cl
     with pytest.raises(PermissionError):
         tool.metadata["validate_url_access"](["s3://bucket/attachments/user-b/denied.txt"])
 
-    assert export_snapshot(
-        agent, [model.model_copy(update={"api_key": "management-only"})], "hello", None,
-        tenant_id="tenant-a", conversation_id=-42, language="en",
-    ) is None
+    with pytest.raises(SnapshotCompilationError):
+        compile_snapshot(
+                agent, [model.model_copy(update={"api_key": "management-only"})], "hello", None,
+                tenant_id="tenant-a", conversation_id=-42, language="en",
+            )
 
 
 def test_exported_child_with_separate_model_and_explicit_overrides_round_trips(mocker):
     from infrastructure.agent_model_config import create_model_config_from_record
-    from management.services.agent.preparation.evaluation_snapshot import export_snapshot
+    from management.services.agent.preparation.evaluation_snapshot import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
 
     records = {
@@ -238,7 +240,7 @@ def test_exported_child_with_separate_model_and_explicit_overrides_round_trips(m
     stub_resolved_model_catalog(mocker, *records.values())
     lookup = mocker.patch("runtime.agentos.prepared_evaluation.get_model_by_model_id",
                           side_effect=lambda model_id, tenant: records[model_id])
-    snapshot = export_snapshot(root, models, "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
+    snapshot = compile_snapshot(root, models, "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
     assert snapshot is not None
     encoded = snapshot.model_dump_json()
     assert "child-secret" not in encoded and "runtime-only" not in encoded and "base_url" not in encoded
@@ -326,7 +328,7 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
 
     from infrastructure.a2a_execution import build_external_agent_config
     from infrastructure.agent_model_config import create_model_config_from_record
-    from management.services.agent.preparation.evaluation_snapshot import export_snapshot
+    from management.services.agent.preparation.evaluation_snapshot import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
 
     mocker.patch("contracts.constants.environment.JWT_SECRET", "synthetic-agentos-a2a-key")
@@ -351,7 +353,7 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
     )
     mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[model_row])
     stub_resolved_model_catalog(mocker, model_row)
-    snapshot = export_snapshot(root, [model], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
+    snapshot = compile_snapshot(root, [model], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
     assert snapshot is not None
     encoded = snapshot.model_dump_json()
     for sensitive in (row["agent_url"], "credential-stays-in-runtime", "raw_card", "security_credentials", "custom_headers"):
@@ -399,7 +401,7 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
     from infrastructure.agent_model_config import create_model_config_from_record
     from infrastructure.mcp_execution import build_mcp_tool
     from management.services.agent.preparation import tools
-    from management.services.agent.preparation.evaluation_snapshot import export_snapshot
+    from management.services.agent.preparation.evaluation_snapshot import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
 
     mocker.patch("contracts.constants.environment.JWT_SECRET", "synthetic-agentos-mcp-key")
@@ -450,11 +452,16 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
     mocker.patch("infrastructure.tool_caller_identity._read_tenant_name", return_value="Tenant A")
     mocker.patch("infrastructure.tool_caller_identity._read_user_email", return_value="user@example.invalid")
     mocker.patch("infrastructure.tool_caller_identity._read_group_names", return_value=["Support"])
-    snapshot = export_snapshot(config, [model], "hello", None, tenant_id="tenant-a",
-                               user_id="user-a", conversation_id=-42, language="en")
+    def compile_input():
+        return compile_snapshot(config, [model], "hello", None, tenant_id="tenant-a",
+                                   user_id="user-a", conversation_id=-42, language="en")
+
     if change.startswith("unknown_override"):
-        assert snapshot is None
+        with pytest.raises(SnapshotCompilationError) as error:
+            compile_input()
+        assert error.value.stage == "resource"
         return
+    snapshot = compile_input()
     assert snapshot is not None
     encoded = snapshot.model_dump_json()
     for value in (server["mcp_server"], "remote-token", "remote-key", "stored-tool-param", "runtime-internal-token"):
@@ -535,7 +542,7 @@ def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(
 ):
     from contracts.constants import environment
     from infrastructure.agent_model_config import create_model_config_from_record
-    from management.services.agent.preparation.evaluation_snapshot import export_snapshot
+    from management.services.agent.preparation.evaluation_snapshot import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
     from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
 
@@ -562,7 +569,7 @@ def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(
     mocker.patch.object(environment, "NEXENT_SANDBOX_AUTO_SYNC_OUTPUTS", True)
     client = mocker.patch("runtime.adapters.nexent.factory.get_sandbox_minio_client")
 
-    prepared = export_snapshot(agent, [selected], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
+    prepared = compile_snapshot(agent, [selected], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en")
     assert prepared is not None
     assert prepared.resource.evaluation_options.render_executor_context
     assert "management-only" not in prepared.model_dump_json()

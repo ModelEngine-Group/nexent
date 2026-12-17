@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 from contracts.agent import AgentRequest
-from management.services.agent import context
+from management.services.agent.preparation import context
 
 
 @pytest.fixture

@@ -11,7 +11,7 @@ from starlette.responses import StreamingResponse
 
 from agentos.protocol import AgentResume, CompatibilityConversationRun
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
-from management.services.agent import agentos_events as public_events
+from management.services.agent.runtime import events as public_events
 from management.services.agent.prepared import turn as prepared_turn
 from management.services.agent.runtime import client as runtime_client
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
@@ -526,7 +526,7 @@ async def test_background_recovers_only_matching_completed_run_after_lost_respon
     from agentos.protocol import AgentRunLookup
     from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
     from management.db.automation import repository as runs
-    from management.services.agent import background
+    from management.services.agent.background import dispatch as background
 
     original_error = RuntimeServiceTimeoutError("lost response")
     client = mocker.patch.object(runtime_client, "_agentos_client").return_value

@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError as PydanticValidationError
 
-from management.api.tag import tag_management as tag_app
+from management.api.tag import management as tag_app
 from contracts.errors.exceptions import TagManagementConflictError, TagManagementNotFoundError, ValidationError
 from contracts.tag import AgentTagAssignmentBatchRequest, KnowledgeTagAssignmentBatchRequest, SkillTagAssignmentBatchRequest, TagDefinitionCreateRequest, TagDefinitionUpdateRequest, TagHTTPConflictResponse, TagOrderUpdateRequest, TagStatusUpdateRequest, TagValueCreateRequest, TagValueUpdateRequest, ToolTagAssignmentBatchRequest
 

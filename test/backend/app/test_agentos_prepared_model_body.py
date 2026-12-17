@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import pytest
+from contracts.errors.exceptions import SnapshotCompilationError
 from fastapi import HTTPException
 
 from infrastructure.agent_model_config import create_model_config_from_record
@@ -28,13 +29,18 @@ def test_evaluation_rebuilds_only_pinned_persisted_model_parameters(mocker, chan
                         model_name=base.cite_name, tools=[])
     stub_resolved_model_catalog(mocker, row)
     model_bindings.read_agent_model_overrides.return_value = {} if change == "unpersisted" else override
-    snapshot = evaluation_snapshot.export_snapshot(
-        agent, [selected], "query", [], tenant_id="tenant-a", conversation_id=-91,
-        language="en",
-    )
+    def compile_input():
+        return evaluation_snapshot.compile_snapshot(
+            agent, [selected], "query", [], tenant_id="tenant-a", conversation_id=-91,
+            language="en",
+        )
+
     if change == "unpersisted":
-        assert snapshot is None
+        with pytest.raises(SnapshotCompilationError) as error:
+            compile_input()
+        assert error.value.stage == "model"
         return
+    snapshot = compile_input()
 
     assert snapshot.models.llm.agent_parameters == entry
     assert row["api_key"] not in snapshot.model_dump_json()

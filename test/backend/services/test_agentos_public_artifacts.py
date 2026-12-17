@@ -11,7 +11,7 @@ from starlette.responses import StreamingResponse
 
 from agentos.protocol import AgentResume
 from infrastructure.agent_output.agentos_events import _present_observer
-from management.services.agent import agentos_events as events
+from management.services.agent.runtime import events as events
 
 RUN_ID = "a" * 32
 OWN = f"workspace/actor/{RUN_ID}/outputs/report.txt"

@@ -15,7 +15,7 @@ from nexent.storage.models import ObjectMetadata, ObjectRef, Revision
 from test.common.file_streams import object_stream
 
 with pytest.MonkeyPatch.context() as import_mocks:
-    import_mocks.setitem(sys.modules, "management.services.agent.service", MagicMock())
+    import_mocks.setitem(sys.modules, "management.services.agent.configuration", MagicMock())
     from management.api.northbound import routes as northbound
 
 

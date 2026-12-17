@@ -9,7 +9,7 @@ import pytest
 from starlette.responses import StreamingResponse
 
 from agentos.protocol import AgentResume
-from management.services.agent import agentos_events as public
+from management.services.agent.runtime import events as public
 
 RUN = "a" * 32
 REQUEST = AgentResume(conversation_id=42, run_id=RUN)

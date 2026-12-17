@@ -7,7 +7,7 @@ import pytest
 
 from contracts.errors.exceptions import AgentNotFoundError, ForbiddenError
 from contracts.agent import AgentInfoRequest
-from management.services.agent import service
+from management.services.agent import configuration as service
 
 
 @pytest.fixture

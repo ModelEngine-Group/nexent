@@ -34,7 +34,7 @@ from infrastructure.redis.workbench_debug_grant import (
 )
 from management.api.system.agentos_request import read_agentos_callback
 from management.services.agent.prepared import turn as prepared_turn
-from management.services.agent.conversation_submission import submit_conversation
+from management.services.agent.conversation.submission import submit_conversation
 from management.services.agent.preparation.evaluation_snapshot import (
     prepare_debug_snapshot,
 )

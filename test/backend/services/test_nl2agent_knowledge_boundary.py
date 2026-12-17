@@ -9,7 +9,7 @@ import pytest
 from contracts.nl2agent_resources import VerificationCheck
 from infrastructure import nl2agent_resource_flow as shared_flow
 from management.services.agent.nl2agent import resource_flow as flow
-from management.services.agent.nl2agent import service as legacy
+from management.services.agent.nl2agent import drafts as legacy
 from infrastructure.redis.nl2agent_state import ResourceScope
 
 

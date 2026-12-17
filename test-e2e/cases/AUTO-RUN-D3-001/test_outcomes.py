@@ -25,7 +25,7 @@ from management.api.automation import agent_automation as api
 from management.db.automation import repository as runs
 from management.db.conversation import prepared_turn
 from management.db.models import ConversationMessage, ConversationMessageUnit, ConversationRecord
-from management.services.agent import background
+from management.services.agent.background import dispatch as background
 from management.services.agent.prepared import projection as prepared_projection
 from management.services.agent.runtime import client as runtime_client
 from management.services.automation import runner, scheduler

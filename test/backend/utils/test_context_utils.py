@@ -19,10 +19,10 @@ from nexent.core.agents.prompt import AgentPromptComposer
 from infrastructure.agent_prompt_catalog import (
     load_agent_prompt_bundle,
 )
-from management.services.agent.context import (
+from management.services.agent.preparation.context import (
     build_authorized_context_input,
 )
-from management.services.agent.context import (
+from management.services.agent.preparation.context import (
     build_context_inputs as _runtime_build_context_inputs,
 )
 

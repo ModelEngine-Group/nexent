@@ -11,10 +11,7 @@ from contracts.knowledge import KnowledgeBaseResolution
 from contracts.skill import SkillResolution
 from management.db.agent.repository import delete_agent_by_id
 from management.db.agent.catalog import get_agent_repository_by_id, increment_agent_repository_downloads, list_agent_repository_summaries, soft_delete_agent_repository_record
-from management.services.agent.service import (
-    import_agent_impl,
-    import_agent_with_skills_impl,
-)
+from management.services.agent.transfer import import_agent_impl, import_agent_with_skills_impl
 from management.services.repository.agent.common import (
     logger,
 )

@@ -245,7 +245,7 @@ async def test_native_scope_exports_only_authorized_child_aidp_and_runtime_reche
     root = AgentConfig(
         agent_id=8, version_no=3, name="root", description="", model_name=selected.cite_name, tools=[], worker_agents=[child],
     )
-    snapshot = evaluation_snapshot.export_snapshot(
+    snapshot = evaluation_snapshot.compile_snapshot(
         root, [selected], "query", None, tenant_id="tenant-a", conversation_id=None if debug else 42, language="zh",
         prepared_conversation=None if debug else PreparedConversationScope(
             conversation_id=42, run_id="a" * 32, native_knowledge=True,

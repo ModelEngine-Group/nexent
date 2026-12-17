@@ -43,7 +43,7 @@ async def test_new_dispatch_uses_claimed_agentos_turn_or_rejects_unprepared_reso
     from starlette.responses import StreamingResponse
     from agentos.protocol import CompatibilityConversationRun
     from contracts.errors.exceptions import ValidationError
-    from management.services.agent import conversation_submission
+    from management.services.agent.conversation import submission as conversation_submission
 
     payload = CompatibilityConversationRun(request={"query": "hello", "agent_id": 7})
     response = StreamingResponse(iter([]))

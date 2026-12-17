@@ -20,7 +20,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from management.api.agent.creator import routes as agent_creator_api
-from management.api.agent import nl2agent_callback as callback_api
+from management.api.agent.creator import tools_callback as callback_api
 from management.services.agent.nl2agent import callback as nl2agent_callback
 from runtime.agentos import nl2agent_draft_tools
 from contracts.constants import environment

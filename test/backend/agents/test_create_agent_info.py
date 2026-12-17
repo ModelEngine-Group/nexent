@@ -191,7 +191,7 @@ utils_mock.context_utils.build_context_inputs = MagicMock(return_value=[])
 # Add the mocked utils module to sys.modules
 sys.modules['utils'] = utils_mock
 sys.modules['management.services.identity.session'] = utils_mock.auth_utils
-sys.modules['management.services.agent.context'] = utils_mock.context_utils
+sys.modules['management.services.agent.preparation.context'] = utils_mock.context_utils
 
 # Provide a stub for the `boto3` module so that it can be imported safely even
 # if the testing environment does not have it available.
@@ -368,8 +368,8 @@ sys.modules['management.services.tool.configuration'] = _create_stub_module(
     "management.services.tool.configuration",
     initialize_tools_on_startup=AsyncMock(),
 )
-sys.modules['management.services.agent.service'] = _create_stub_module(
-    "management.services.agent.service",
+sys.modules['management.services.agent.configuration'] = _create_stub_module(
+    "management.services.agent.configuration",
     build_sandbox_policy=MagicMock(return_value=None),
     get_sandbox_minio_client=MagicMock(return_value=None),
 )
@@ -608,9 +608,9 @@ _model_name_utils_mod.get_model_name_from_config = MagicMock(return_value="defau
 sys.modules["management.services.configuration.tenant.settings"] = _config_utils_mod
 setattr(_utils_pkg, "config_utils", _config_utils_mod)
 
-_context_utils_mod = _create_stub_module("management.services.agent.context")
+_context_utils_mod = _create_stub_module("management.services.agent.preparation.context")
 _context_utils_mod.build_context_inputs = MagicMock(return_value=[])
-sys.modules["management.services.agent.context"] = _context_utils_mod
+sys.modules["management.services.agent.preparation.context"] = _context_utils_mod
 setattr(_utils_pkg, "context_utils", _context_utils_mod)
 
 _langchain_utils_mod = _create_stub_module("management.services.tool.langchain")
@@ -638,7 +638,7 @@ from management.services.model.run.bindings import create_model_config_list
 from management.services.agent.preparation.tools import filter_mcp_servers_and_tools
 from management.services.agent.preparation.inputs import join_minio_file_description_to_query
 from management.services.agent.preparation.inputs import prepare_prompt_templates
-from management.services.agent.resource_resolver import _get_skills_for_template
+from management.services.agent.preparation.resource_resolver import _get_skills_for_template
 from management.services.agent.preparation.tools import _get_skill_script_tools
 from management.services.agent.preparation.resources import _extract_url_from_card
 from management.services.agent.preparation.resources import _build_external_agent_config
@@ -653,7 +653,7 @@ from management.services.agent.preparation.inputs import _convert_history_with_m
 from management.services.agent.preparation.tools import _normalize_tool_params_request
 from management.services.agent.preparation.tools import _get_agent_tool_overrides
 from management.services.agent.preparation.tools import _merge_tool_params
-from management.services.agent.resource_resolver import _resolve_runtime_tool_records
+from management.services.agent.preparation.resource_resolver import _resolve_runtime_tool_records
 from infrastructure.agent_run_budget import _resolve_input_budget
 from infrastructure.agent_run_budget import _resolve_context_budget
 from management.services.agent.preparation.compiler import _get_external_provider_service_for_search
@@ -825,7 +825,7 @@ class TestGetSkillsForTemplate:
             mock_skill_service = sys.modules['management.services.skill.service'].SkillService
             mock_skill_service.side_effect = Exception("Service unavailable")
 
-            with patch('management.services.agent.resource_resolver.logger') as mock_logger:
+            with patch('management.services.agent.preparation.resource_resolver.logger') as mock_logger:
                 result = _get_skills_for_template(
                     agent_id=1,
                     tenant_id="tenant_1",
@@ -1212,13 +1212,13 @@ class TestCreateToolConfigList:
     def test_resolve_runtime_tools_adds_skill_dependencies_with_saved_config(self):
         """An enabled skill makes its declared tool available without explicit selection."""
         with patch(
-            'management.services.agent.resource_resolver.search_tools_for_sub_agent',
+            'management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent',
             return_value=[],
         ), patch(
-            'management.services.agent.resource_resolver.skill_db.search_skills_for_agent',
+            'management.services.agent.preparation.resource_resolver.skill_db.search_skills_for_agent',
             return_value=[{"skill_id": 10, "config_values": {"api_key": "saved-key"}}],
         ), patch(
-            'management.services.agent.resource_resolver.skill_db.get_skill_by_id',
+            'management.services.agent.preparation.resource_resolver.skill_db.get_skill_by_id',
             return_value={
                 "skill_id": 10,
                 "name": "search-web-linkup",
@@ -1226,7 +1226,7 @@ class TestCreateToolConfigList:
                 "config_values": {"depth": "standard"},
             },
         ), patch(
-            'management.services.agent.resource_resolver.query_tools_by_ids',
+            'management.services.agent.preparation.resource_resolver.query_tools_by_ids',
             return_value=[{
                 "tool_id": 20,
                 "name": "linkup_search",
@@ -1249,15 +1249,15 @@ class TestCreateToolConfigList:
         """Explicit tool configuration remains authoritative for a skill dependency."""
         explicit_tool = {"tool_id": 20, "name": "linkup_search", "params": []}
         with patch(
-            'management.services.agent.resource_resolver.search_tools_for_sub_agent',
+            'management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent',
             return_value=[explicit_tool],
         ), patch(
-            'management.services.agent.resource_resolver.skill_db.search_skills_for_agent',
+            'management.services.agent.preparation.resource_resolver.skill_db.search_skills_for_agent',
             return_value=[{"skill_id": 10, "config_values": {"api_key": "skill-key"}}],
         ), patch(
-            'management.services.agent.resource_resolver.skill_db.get_skill_by_id',
+            'management.services.agent.preparation.resource_resolver.skill_db.get_skill_by_id',
             return_value={"skill_id": 10, "name": "search-web-linkup", "tool_ids": [20]},
-        ), patch('management.services.agent.resource_resolver.query_tools_by_ids') as mock_query:
+        ), patch('management.services.agent.preparation.resource_resolver.query_tools_by_ids') as mock_query:
             result = _resolve_runtime_tool_records(1, "tenant-1")
 
         assert result == [explicit_tool]
@@ -1274,13 +1274,13 @@ class TestCreateToolConfigList:
             11: {"skill_id": 11, "name": "second-skill", "tool_ids": [20]},
         }
         with patch(
-            'management.services.agent.resource_resolver.search_tools_for_sub_agent',
+            'management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent',
             return_value=[],
         ), patch(
-            'management.services.agent.resource_resolver.skill_db.search_skills_for_agent',
+            'management.services.agent.preparation.resource_resolver.skill_db.search_skills_for_agent',
             return_value=skill_instances,
         ), patch(
-            'management.services.agent.resource_resolver.skill_db.get_skill_by_id',
+            'management.services.agent.preparation.resource_resolver.skill_db.get_skill_by_id',
             side_effect=lambda skill_id, tenant_id: skills[skill_id],
         ):
             with pytest.raises(SkillValidationError, match="different values"):
@@ -1290,7 +1290,7 @@ class TestCreateToolConfigList:
     async def test_create_tool_config_list_basic(self):
         """Test case for basic tool configuration list creation"""
         with patch('management.services.agent.preparation.tools.discover_langchain_tools') as mock_discover, \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config:
 
             # Set mock return values
@@ -1333,13 +1333,13 @@ class TestCreateToolConfigList:
             'management.services.agent.preparation.tools.discover_langchain_tools',
             return_value=[],
         ), patch(
-            'management.services.agent.resource_resolver.search_tools_for_sub_agent',
+            'management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent',
             return_value=[
                 {"tool_id": 1, "class_name": "DownloadFromS3Tool", "name": "download_from_s3"},
                 {"tool_id": 2, "class_name": "UploadToS3Tool", "name": "upload_to_s3"},
             ],
         ), patch(
-            'management.services.agent.resource_resolver.skill_db.search_skills_for_agent',
+            'management.services.agent.preparation.resource_resolver.skill_db.search_skills_for_agent',
             return_value=[],
         ), patch(
             'management.services.agent.preparation.tools.search_agent_info_by_agent_id',
@@ -1354,7 +1354,7 @@ class TestCreateToolConfigList:
     async def test_create_tool_config_list_with_knowledge_base_tool(self):
         """Test case including the knowledge base search tool"""
         with patch('management.services.agent.preparation.tools.discover_langchain_tools') as mock_discover, \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
                 patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
@@ -1402,7 +1402,7 @@ class TestCreateToolConfigList:
         }
 
         with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
                 patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding_by_index, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
@@ -1446,7 +1446,7 @@ class TestCreateToolConfigList:
         mock_tool_config.return_value = mock_tool_instance
 
         with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vlm_adapter') as mock_get_vlm_model, \
                 patch('management.services.agent.preparation.tools.minio_client', new_callable=MagicMock) as mock_minio_client:
 
@@ -1490,7 +1490,7 @@ class TestCreateToolConfigList:
         mock_tool_config.return_value = mock_tool_instance
 
         with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vlm_adapter') as mock_get_video_model, \
                 patch('management.services.agent.preparation.tools.minio_client', new_callable=MagicMock):
 
@@ -1523,7 +1523,7 @@ class TestCreateToolConfigList:
         """Pass the selected analysis model to Management preparation."""
         tool = MagicMock(class_name="AnalyzeTextFileTool")
         with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as find_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as find_tools, \
                 patch('infrastructure.agent_preparation_analysis.prepare_analysis_tool', return_value=True) as prepare:
             mock_tool_config.return_value = tool
             find_tools.return_value = [{
@@ -1550,7 +1550,7 @@ class TestCreateToolConfigList:
         }
 
         with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
                 patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
@@ -1624,7 +1624,7 @@ class TestCreateToolConfigList:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
                 patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
@@ -1687,7 +1687,7 @@ class TestCreateToolConfigList:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
                 patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
@@ -1733,7 +1733,7 @@ class TestCreateToolConfigList:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools:
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -1764,7 +1764,7 @@ class TestCreateToolConfigList:
         Test that an empty tools list returns an empty result.
         """
         with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools:
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools:
 
             mock_search_tools.return_value = []
 
@@ -1786,7 +1786,7 @@ class TestCreateToolConfigList:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools') as mock_discover, \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools:
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools:
 
             mock_tool_config.return_value = mock_tool_instance
             mock_discover.return_value = [mock_langchain_tool]
@@ -1824,7 +1824,7 @@ class TestCreateToolConfigList:
         mock_tool_config.side_effect = [mock_tool_1, mock_tool_2]
 
         with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
                 patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
@@ -1894,7 +1894,7 @@ class TestCreateToolConfigList:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
                 patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
@@ -1977,7 +1977,7 @@ class TestCreateToolConfigList:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('infrastructure.agent_preparation_analysis.prepare_analysis_tool', return_value=True):
             mock_tool_config.return_value = mock_tool_instance
 
@@ -2028,7 +2028,7 @@ class TestCreateToolConfigList:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
 
             mock_tool_config.return_value = mock_tool_instance
@@ -2073,7 +2073,7 @@ class TestCreateToolConfigList:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
 
             mock_tool_config.return_value = mock_tool_instance
@@ -2115,7 +2115,7 @@ class TestCreateToolConfigList:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
 
             mock_tool_config.return_value = mock_tool_instance
@@ -2156,7 +2156,7 @@ class TestCreateToolConfigList:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vlm_adapter') as mock_get_vlm_model, \
                 patch('management.services.agent.preparation.tools.minio_client', new_callable=MagicMock), \
                 patch('management.services.agent.preparation.tools.validate_urls_access') as mock_validate:
@@ -2195,7 +2195,7 @@ class TestCreateToolConfigList:
         tool = MagicMock(class_name="AnalyzeTextFileTool")
         with patch('management.services.agent.preparation.tools.ToolConfig', return_value=tool), \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as find_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as find_tools, \
                 patch('infrastructure.agent_preparation_analysis.prepare_analysis_tool', return_value=False):
             find_tools.return_value = [{
                 "class_name": "AnalyzeTextFileTool", "name": "analyze_text_file", "description": "Analyze text",
@@ -5027,26 +5027,26 @@ class TestAdditionalAgentInfoCoverage:
     def test_resolve_runtime_tool_records_rejects_missing_or_unavailable_dependency(self):
         common_patches = (
             patch(
-                'management.services.agent.resource_resolver.search_tools_for_sub_agent',
+                'management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent',
                 return_value=[],
             ),
             patch(
-                'management.services.agent.resource_resolver.skill_db.search_skills_for_agent',
+                'management.services.agent.preparation.resource_resolver.skill_db.search_skills_for_agent',
                 return_value=[{"skill_id": 1, "config_values": {}}],
             ),
             patch(
-                'management.services.agent.resource_resolver.skill_db.get_skill_by_id',
+                'management.services.agent.preparation.resource_resolver.skill_db.get_skill_by_id',
                 return_value={"name": "skill", "tool_ids": [5]},
             ),
         )
         with common_patches[0], common_patches[1], common_patches[2], patch(
-            'management.services.agent.resource_resolver.query_tools_by_ids', return_value=[]
+            'management.services.agent.preparation.resource_resolver.query_tools_by_ids', return_value=[]
         ):
             with pytest.raises(ValidationError, match="missing tools"):
                 _resolve_runtime_tool_records(1, "tenant-1")
 
         with common_patches[0], common_patches[1], common_patches[2], patch(
-            'management.services.agent.resource_resolver.query_tools_by_ids',
+            'management.services.agent.preparation.resource_resolver.query_tools_by_ids',
             return_value=[{"tool_id": 5, "name": "required", "is_available": False}],
         ):
             with pytest.raises(ValidationError, match="unavailable tool"):
@@ -5400,7 +5400,7 @@ class TestCreateToolConfigListWithDisplayNameMap:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
                 patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
@@ -5454,7 +5454,7 @@ class TestCreateToolConfigListWithDisplayNameMap:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
                 patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
@@ -5504,7 +5504,7 @@ class TestCreateToolConfigListWithDisplayNameMap:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
                 patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
@@ -5565,7 +5565,7 @@ class TestCreateToolConfigListWithDisplayNameMap:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
                 patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
@@ -5629,7 +5629,7 @@ class TestCreateToolConfigListWithDisplayNameMap:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
                 patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_get_emb, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
@@ -5677,7 +5677,7 @@ class TestCreateToolConfigListWithDisplayNameMap:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
                 patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
@@ -5727,7 +5727,7 @@ class TestCreateToolConfigListWithDisplayNameMap:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
                 patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
@@ -5802,7 +5802,7 @@ class TestCreateToolConfigListWithDisplayNameMap:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
                 patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
@@ -5862,7 +5862,7 @@ class TestCreateToolConfigListWithDisplayNameMap:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
                 patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
                 patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
@@ -6591,7 +6591,7 @@ class TestKBPermissionFilteringInCreateToolConfigList:
         When user lacks read permission on some knowledge bases, those indices are filtered out
         from the KnowledgeBaseSearchTool's index_names.
         """
-        with patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+        with patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
              patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id', return_value={"name": "test_agent"}), \
              patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_kb_map, \
              patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_vdb, \
@@ -6667,7 +6667,7 @@ class TestKBPermissionFilteringInCreateToolConfigList:
         clear "no accessible knowledge base" message, allowing the LLM to explain the
         situation to the user instead of entering a retry loop against a non-existent tool.
         """
-        with patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+        with patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
              patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id', return_value={"name": "test_agent"}), \
              patch('management.services.agent.preparation.tools.ElasticSearchService') as mock_es_service, \
              patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config:
@@ -6722,7 +6722,7 @@ class TestKBPermissionFilteringInCreateToolConfigList:
         """A persisted null index_names value behaves like an empty KB selection."""
         with (
             patch(
-                'management.services.agent.resource_resolver.search_tools_for_sub_agent'
+                'management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent'
             ) as mock_tools,
             patch(
                 'management.services.agent.preparation.tools.search_agent_info_by_agent_id',
@@ -6781,7 +6781,7 @@ class TestKBPermissionFilteringInCreateToolConfigList:
         """
         After filtering, the order of accessible knowledge bases is preserved.
         """
-        with patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+        with patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
              patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id', return_value={"name": "test_agent"}), \
              patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_kb_map, \
              patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_vdb, \
@@ -7131,7 +7131,7 @@ class TestCreateToolConfigListAidpSearch:
         """AidpSearchTool must pop stale creds and inject AIDP_SERVER_URL, AIDP_API_KEY, AIDP_TENANT_ID."""
         with patch('management.services.agent.preparation.tools.discover_langchain_tools',
                    new_callable=AsyncMock, return_value=[]), \
-             patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+             patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
              patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id',
                    return_value={"name": "test_agent"}), \
              patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
@@ -7202,7 +7202,7 @@ class TestCreateToolConfigListAidpSearch:
         )
         with patch('management.services.agent.preparation.tools.discover_langchain_tools',
                    new_callable=AsyncMock, return_value=[]), \
-             patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+             patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
              patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id',
                    return_value={"name": "test_agent"}), \
              patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
@@ -7262,7 +7262,7 @@ class TestCreateToolConfigListAidpSearch:
         access_module.resolve_current_aidp_access.side_effect = Exception("AIDP down")
         with patch('management.services.agent.preparation.tools.discover_langchain_tools',
                    new_callable=AsyncMock, return_value=[]), \
-             patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+             patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
              patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id',
                    return_value={"name": "test_agent"}), \
              patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
@@ -7314,7 +7314,7 @@ class TestCreateToolConfigListAidpSearch:
 
         with patch('management.services.agent.preparation.tools.discover_langchain_tools',
                    new_callable=AsyncMock, return_value=[matching_langchain_tool]), \
-             patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+             patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
              patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id',
                    return_value={"name": "test_agent"}), \
              patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \

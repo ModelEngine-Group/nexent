@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from management.services.agent.system import service as module
+from management.services.agent.system import provider as module
 
 
 def test_only_official_tenant_skills_are_selected(monkeypatch):

@@ -5,7 +5,7 @@
 import pytest
 from fastapi import HTTPException
 
-from management.api.agent import agent as agent_api
+from management.api.agent import configuration as agent_api
 from management.services.agent import versions
 
 

@@ -873,10 +873,7 @@ async def _install_bundle(
 
     await _run_step("mcp", _install_mcp_and_tools())
 
-    from management.services.agent.service import (
-        import_agent_impl,
-        import_agent_with_skills_impl,
-    )
+    from management.services.agent.transfer import import_agent_impl, import_agent_with_skills_impl
     identity = AuthenticatedIdentity(user_id, tenant_id)
 
     if bundle.knowledge_bases:

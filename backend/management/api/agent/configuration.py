@@ -27,20 +27,24 @@ from contracts.errors.exceptions import ManagementReadBusyError
 from management.services.permission.asset_owner import apply_agent_detail_prompt_visibility
 from web.server.security_audit import AUDIT_DETAIL_LIST_LIMIT, record_security_event
 
-from management.services.agent.service import (
+from management.services.agent.configuration import (
     get_agent_info_impl,
     get_agent_icon_impl,
     update_agent_info_impl,
     upload_agent_icon_impl,
-    delete_agent_impl,
-    import_agent_impl,
     check_agent_name_conflict_batch_impl,
     regenerate_agent_name_batch_impl,
+)
+from management.services.agent.catalog import (
+    delete_agent_impl,
     list_all_agent_info_impl,
     list_agent_page_impl,
     get_agent_call_relationship_impl,
     clear_agent_new_mark_impl,
     get_agent_by_name_impl,
+)
+from management.services.agent.transfer import (
+    import_agent_impl,
     export_agent_with_skills_impl,
     import_agent_with_skills_impl,
     check_skill_conflicts_impl,
@@ -167,7 +171,7 @@ async def get_agent_knowledge_capabilities_api(
                 version_no=version_no,
                 user_id=user_id,
                 lane="control-io",
-                owner="management.api.agent.agent",
+                owner="management.api.agent.configuration",
             ),
         }
     except ValueError as exc:

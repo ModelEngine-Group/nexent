@@ -52,7 +52,7 @@ from infrastructure.redis.workbench_debug_grant import (
     open_workbench_debug_grant,
 )
 from infrastructure.agentos_client import AgentOSClient
-from management.services.agent.agentos_events import (
+from management.services.agent.runtime.events import (
     active_run_error_response,
     debug_preparation_events,
     present_ephemeral_stream,
@@ -210,14 +210,14 @@ async def forward_conversation_run(
         raise HTTPException(status_code=404, detail={"code": "WORKBENCH_DISABLED"})
 
     from management.services.agent.prepared import turn as prepared_turn
-    from management.services.agent.conversation_submission import submit_conversation
+    from management.services.agent.conversation.submission import submit_conversation
 
     client = _agentos_client()
     saved_user = None
     if payload.user_message == "saved":
         if request.is_debug or payload.resume or (request.conversation_id or 0) <= 0:
             raise HTTPException(status_code=422, detail={"code": "AGENTOS_INVALID_SAVED_USER_REQUEST"})
-        from management.services.agent.context import strip_current_time_prefix
+        from management.services.agent.preparation.context import strip_current_time_prefix
 
         message_index = 2 * sum(item.role == "user" for item in request.history or [])
         try:
@@ -437,7 +437,7 @@ async def forward_tracked_background(
     payload = BackgroundRun(run_id=run_id, request=agent_request.model_dump(mode="json"))
     client = _agentos_client()
     try:
-        from management.services.agent.background import dispatch_background
+        from management.services.agent.background.dispatch import dispatch_background
         return await dispatch_background(payload, ServicePrincipal(user_id, tenant_id))
     except (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError) as failure:
         if isinstance(failure, RuntimeUpstreamError) and failure.status_code not in {503, 504}:

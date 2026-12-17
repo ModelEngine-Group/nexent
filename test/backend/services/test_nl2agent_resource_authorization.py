@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from management.services.agent.nl2agent import service as service
+from management.services.agent.nl2agent import drafts as service
 from infrastructure import nl2agent_resource_flow as shared_flow
 from management.services.agent.nl2agent import resource_flow as management_flow
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError

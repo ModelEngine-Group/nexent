@@ -9,7 +9,7 @@ from fastmcp import FastMCP
 from mcp.types import Tool
 from pydantic import ValidationError
 
-from management.services.agent.nl2agent import service as nl2agent_service
+from management.services.agent.nl2agent import drafts as nl2agent_service
 from management.services.tool import configuration as tool_configuration_service
 import management.services.agent.nl2agent.tools as nl2agent_mcp_tools_module
 from contracts.errors.exceptions import AgentDraftEditError

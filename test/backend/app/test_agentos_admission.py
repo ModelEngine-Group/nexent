@@ -13,7 +13,7 @@ from web.server import conversation_submission as submission
 from agentos.protocol import CompatibilityConversationRun
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionRequestConflict
-from management.services.agent.conversation_submission import submit_conversation
+from management.services.agent.conversation.submission import submit_conversation
 
 RUN_ID = "a" * 32
 ACTOR = ServicePrincipal("actor", "tenant")

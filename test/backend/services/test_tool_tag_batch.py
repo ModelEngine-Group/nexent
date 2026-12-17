@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from management.api.tag import tag_management as tag_management_app
+from management.api.tag import management as tag_management_app
 from contracts.errors.exceptions import ValidationError as DomainValidationError
 from contracts.tag import ToolTagAssignmentBatchRequest
 from management.db.tag.repository import TagManagementDB

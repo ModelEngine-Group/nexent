@@ -12,7 +12,7 @@ from management.db.agent.system import (
     create_workbench_draft, has_legacy_workbench_agents,
     load_system_agent, lock_system_agent_release, replace_workbench_draft_bindings,
 )
-from management.services.agent.system.service import SystemAgentProvider
+from management.services.agent.system.provider import SystemAgentProvider
 
 
 def prepare_shared_resources(provider):

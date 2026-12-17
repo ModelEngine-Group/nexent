@@ -15,7 +15,7 @@ from nexent.core.agents.cores.nl2agent_prompt import nl2agent_protocol
 from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt, create_nl2agent_agent_config
 from contracts.errors.exceptions import AgentDraftEditError
 from contracts.agent import AgentInfoRequest
-from management.services.agent.nl2agent import service as service
+from management.services.agent.nl2agent import drafts as service
 from management.services.agent.nl2agent import tools as tools
 
 

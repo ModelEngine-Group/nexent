@@ -21,7 +21,7 @@ from management.db.tool.models import ToolInfo, ToolInstance
 from management.services.mcp import service as mcp_service
 from model_controls.nl2agent_services import nl2agent_test_redis
 from model_controls.runtime import runtime_fixture
-from management.services.agent.nl2agent import service as nl2agent_service
+from management.services.agent.nl2agent import drafts as nl2agent_service
 from infrastructure.redis import nl2agent_state as nl2agent_state_service
 from management.services.agent.nl2agent.prompt_service import PromptScope
 from infrastructure.redis.nl2agent_state import ResourceScope

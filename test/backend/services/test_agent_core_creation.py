@@ -8,7 +8,7 @@ import pytest
 
 from contracts.agent import AgentInfoRequest
 from contracts.authentication import AuthenticatedIdentity
-from management.services.agent import service
+from management.services.agent import configuration as service
 
 
 @pytest.fixture

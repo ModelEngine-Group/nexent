@@ -16,8 +16,8 @@ from infrastructure.agent_output.creator_stream import with_creator_progress
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.nl2agent_creator_card import apply_creator_card
 from infrastructure.redis.nl2agent_state import ResourceScope
-from management.services.agent.agentos_events import iter_sse_frames
-from management.services.agent.nl2agent.service import (
+from management.services.agent.runtime.events import iter_sse_frames
+from management.services.agent.nl2agent.drafts import (
     Nl2AgentDraftSaveError, _parse_nl2agent_card_action_agent_id,
     _requires_policy_clarification,
 )

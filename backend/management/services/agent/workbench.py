@@ -46,7 +46,7 @@ from management.db.agent.repository import search_agent_info_by_agent_id
 from management.db.identity.group import query_group_ids_by_user
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import query_tools_by_ids
-from management.services.agent.system.service import (
+from management.services.agent.system.provider import (
     system_agent_provider,
 )
 from management.services.knowledge_base.scope import (

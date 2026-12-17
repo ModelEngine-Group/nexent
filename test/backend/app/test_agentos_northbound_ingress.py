@@ -16,7 +16,7 @@ from contracts.constants import environment
 from contracts.errors.exceptions import LimitExceededError
 from agentos.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundChatRequest, NorthboundPreparedChat
 from infrastructure.agentos_identity import ServicePrincipal, sign_call
-from management.api.agent import northbound_ingress
+from management.api.agent.ingress import northbound as northbound_ingress
 
 ACTOR = ServicePrincipal("user", "tenant")
 OPERATION = ManagementOperation.PREPARE_NORTHBOUND_CHAT

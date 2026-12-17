@@ -10,7 +10,7 @@ from agentos.protocol import AgentRunLookup, TrackedBackgroundResult
 from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from infrastructure.agentos_identity import ServicePrincipal
 from management.db.automation import repository
-from management.services.agent import background
+from management.services.agent.background import dispatch as background
 from management.services.agent.runtime import client as runtime_client
 
 

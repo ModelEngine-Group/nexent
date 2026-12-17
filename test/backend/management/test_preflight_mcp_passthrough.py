@@ -125,7 +125,7 @@ async def test_prepared_snapshot_attaches_tenant_monitoring_catalog(preparation,
     mocker.patch("contracts.constants.environment.LOCAL_MCP_SERVER", "http://local.invalid/mcp")
     mocker.patch("infrastructure.mcp_execution.get_tenant_local_mcp_server",
                  side_effect=lambda tenant_id: f"http://local.invalid/mcp/{tenant_id}/sse")
-    attach = mocker.patch("management.services.agent.monitoring_catalog.prepare_tenant_monitoring_catalog",
+    attach = mocker.patch("management.services.agent.preparation.monitoring_catalog.prepare_tenant_monitoring_catalog",
                           return_value=catalog)
 
     _, snapshot = await prepare(None)
@@ -138,7 +138,7 @@ async def test_prepared_snapshot_attaches_tenant_monitoring_catalog(preparation,
 async def test_prepared_snapshot_keeps_running_when_monitoring_catalog_is_absent(preparation, mocker):
     mocker.patch("contracts.constants.environment.OPS_MONITORING_ENABLED", True)
     mocker.patch("contracts.constants.environment.LOCAL_MCP_SERVER", None)
-    attach = mocker.patch("management.services.agent.monitoring_catalog.prepare_tenant_monitoring_catalog",
+    attach = mocker.patch("management.services.agent.preparation.monitoring_catalog.prepare_tenant_monitoring_catalog",
                           return_value=None)
 
     _, snapshot = await prepare(None)
@@ -151,7 +151,7 @@ async def test_prepared_snapshot_keeps_running_when_monitoring_catalog_is_absent
 @pytest.mark.asyncio
 async def test_prepared_snapshot_skips_monitoring_catalog_when_disabled(preparation, mocker):
     mocker.patch("contracts.constants.environment.OPS_MONITORING_ENABLED", False)
-    attach = mocker.patch("management.services.agent.monitoring_catalog.prepare_tenant_monitoring_catalog")
+    attach = mocker.patch("management.services.agent.preparation.monitoring_catalog.prepare_tenant_monitoring_catalog")
 
     _, snapshot = await prepare(None)
 

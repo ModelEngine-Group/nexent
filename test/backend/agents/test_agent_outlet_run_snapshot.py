@@ -77,7 +77,7 @@ def test_catalog_rejects_missing_tenant_before_reading_any_rows(monkeypatch):
 
 def test_root_preferences_use_original_outlet_then_agent_values_without_mutating_children(monkeypatch):
     merge = Mock(return_value=SimpleNamespace(parameter_values={'temperature': 0}))
-    parameters = ModuleType('management.services.agent.model_parameters')
+    parameters = ModuleType('management.services.agent.preparation.model_parameters')
     parameters.merge_runtime_model_parameters = merge
     monkeypatch.setitem(sys.modules, parameters.__name__, parameters)
     preferences = ModuleType('management.services.conversation.model_preferences')

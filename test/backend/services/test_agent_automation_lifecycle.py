@@ -14,7 +14,7 @@ from management.services.automation import conversation as adapter_module
 from management.services.automation import service as facade_module
 # Exercise the real automation runner with Agent execution isolated.
 with pytest.MonkeyPatch.context() as import_mocks:
-    import_mocks.setitem(sys.modules, "management.services.agent.service", MagicMock())
+    import_mocks.setitem(sys.modules, "management.services.agent.configuration", MagicMock())
     from management.services.automation import runner as runner_module
 from management.services.automation.service import AgentAutomationFacade
 from contracts.automation import AutomationProposalConfirmRequest, AutomationProposalCreateRequest, CapabilityResolution, CapabilityBinding, CapabilityType

@@ -13,21 +13,21 @@ from management.api.northbound.application import northbound_lifespan
 from management.api.identity.gateway_identity import router as gateway_identity_router
 from web.server.app_factory import create_app
 from web.server.thread_capacity import operator_thread_capacity
-from management.api.agent.agent import agent_config_router as agent_router
+from management.api.agent.configuration import agent_config_router as agent_router
 from management.api.agent.conversation_run import router as conversation_run_router
-from management.api.agent.conversation_ingress import router as conversation_ingress_router
-from management.api.agent.northbound_ingress import router as northbound_ingress_router
-from management.api.agent.a2a_ingress import router as a2a_ingress_router
-from management.api.agent.automation_ingress import router as automation_ingress_router
+from management.api.agent.ingress.conversation import router as conversation_ingress_router
+from management.api.agent.ingress.northbound import router as northbound_ingress_router
+from management.api.agent.ingress.a2a import router as a2a_ingress_router
+from management.api.agent.ingress.automation import router as automation_ingress_router
 from management.api.agent.creator.ingress import router as creator_ingress_router
-from management.api.agent.evaluation_trial_ingress import router as evaluation_trial_ingress_router
+from management.api.agent.ingress.evaluation_trial import router as evaluation_trial_ingress_router
 from management.api.a2a.client import router as a2a_client_router
 from management.api.a2a.server import router as a2a_server_router
-from management.api.agent.agent_repository import agent_repository_router
+from management.api.agent.repository import agent_repository_router
 from management.api.agent.creator.routes import router as agent_creator_router
 from management.api.agent.creator.stop_callback import router as creator_stop_callback_router
 from management.api.dev.clock import router as clock_router
-from management.api.agent.nl2agent_callback import router as nl2agent_callback_router
+from management.api.agent.creator.tools_callback import router as nl2agent_callback_router
 from management.api.agent.workbench_callback import router as workbench_callback_router
 from management.api.automation.agent_automation import (
     conversation_automation_router,
@@ -54,7 +54,7 @@ from management.api.evaluation.annotation import (
 from management.api.evaluation.set import router as evaluation_set_router
 from management.api.evaluation.evaluator import router as evaluator_router
 from management.api.file.agentos_cleanse import create_file_cleanse_router
-from management.api.file.file_management import (
+from management.api.file.management import (
     file_management_config_router as file_manager_router,
 )
 from management.api.repository.reviews import router as repository_reviews_router
@@ -86,7 +86,7 @@ from management.api.knowledge_base.quota import (
 )
 from management.api.knowledge_base.ragflow import router as ragflow_router
 from management.api.knowledge_base.vectordatabase import router as vectordatabase_router
-from management.api.mcp.mcp_management import router as mcp_management_router
+from management.api.mcp.management import router as mcp_management_router
 from management.api.mcp.remote_mcp import router as remote_mcp_router
 from management.api.memory.agentos_callback import router as memory_callback_router
 from management.api.memory.config import router as memory_config_router
@@ -94,16 +94,16 @@ from management.api.memory.dreaming import router as memory_dreaming_router
 from management.api.memory.long_term import router as memory_long_term_router
 from management.api.memory.provider import router as memory_provider_router
 from management.api.memory.record import router as memory_record_router
-from management.api.model.model_managment import router as model_manager_router
+from management.api.model.management import router as model_manager_router
 from management.api.monitoring.monitoring import router as monitoring_router
 from management.api.northbound.routes import a2a_router
 from management.api.northbound.routes import router as northbound_router
 from management.api.notification.notification import router as notification_router
 from management.api.skill.creation import skill_creator_router
 from management.api.skill.skill import router as skill_router
-from management.api.skill.skill_repository import skill_repository_router
-from management.api.tag.tag_management import router as tag_management_router
-from management.api.tool.tool_config import router as tool_config_router
+from management.api.skill.repository import skill_repository_router
+from management.api.tag.management import router as tag_management_router
+from management.api.tool.configuration import router as tool_config_router
 from infrastructure.rdb.agent_execution import recover_management_creators, renew_execution_leases
 from management.thread_management import config_thread_manager
 from management.services.system.recovery import (

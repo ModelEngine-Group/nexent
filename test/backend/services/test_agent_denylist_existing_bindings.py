@@ -6,7 +6,7 @@ import pytest
 
 from contracts.authentication import AuthenticatedIdentity
 from contracts.errors.exceptions import ResourceBindingError
-from management.services.agent import service
+from management.services.agent import configuration as service
 from management.services.configuration import resource_denylist as denylist
 
 
