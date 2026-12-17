@@ -47,6 +47,28 @@ function center() {
 }
 
 describe("trajectory time filter", () => {
+  it("toggles the default last execution order on every header click", async () => {
+    center();
+    const header = () =>
+      screen.getByRole("columnheader", { name: /trajectory.lastExecution/ });
+    await waitFor(() => expect(api.records).toHaveBeenCalled());
+    expect(header()).toHaveAttribute("aria-sort", "descending");
+    for (const order of ["asc", "desc", "asc"]) {
+      await userEvent.click(header());
+      await waitFor(() =>
+        expect(api.records.mock.lastCall?.[0]).toMatchObject({
+          sort_by: "started_at",
+          sort_order: order,
+          page: 1,
+        })
+      );
+      expect(header()).toHaveAttribute(
+        "aria-sort",
+        order === "asc" ? "ascending" : "descending"
+      );
+    }
+  });
+
   it("confirms a calendar range without changing table sorting", async () => {
     const view = center();
     await waitFor(() =>
@@ -142,7 +164,9 @@ describe("trajectory time filter", () => {
       await userEvent.click(date.querySelector(".ant-picker-cell-inner")!);
       await userEvent.click(screen.getByRole("button", { name: /确\s*定/ }));
       fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
-      await userEvent.click(screen.getByRole("heading"));
+      await userEvent.click(
+        screen.getByRole("heading", { name: "trajectory.title" })
+      );
       const field = placeholder === "开始日期" ? "started_from" : "started_to";
       const empty = placeholder === "开始日期" ? "started_to" : "started_from";
       await waitFor(() =>

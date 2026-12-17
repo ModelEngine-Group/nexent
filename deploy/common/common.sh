@@ -2648,6 +2648,7 @@ deployment_render_helm_monitoring_global_values() {
   printf '  monitoring:\n'
   printf '    enabled: %s\n' "$(deployment_monitoring_enabled)"
   printf '    localFileEnabled: %s\n' "$local_capture_enabled"
+  printf '    exportTrajectoryContent: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value OTEL_EXPORT_TRAJECTORY_CONTENT "false")")"
   printf '    provider: %s\n' "$(deployment_yaml_quote "$provider")"
   printf '    dashboardUrl: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value MONITORING_DASHBOARD_URL "$(deployment_monitoring_dashboard_url k8s)")")"
   printf '    dashboardAllowedRoles: %s\n' "$(deployment_yaml_quote "$(deployment_monitoring_env_value MONITORING_DASHBOARD_ALLOWED_ROLES "SU,SPEED")")"

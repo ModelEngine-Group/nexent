@@ -73,7 +73,11 @@ export const hasAuthCookies = (): boolean => {
  */
 export const saveUserToStorage = (user: User): void => {
   if (typeof window !== "undefined") {
-    localStorage.setItem(STORAGE_KEYS.USER_INFO, JSON.stringify(user));
+    const { id, email, username, role, avatarUrl } = user;
+    localStorage.setItem(
+      STORAGE_KEYS.USER_INFO,
+      JSON.stringify({ id, email, username, role, avatarUrl })
+    );
   }
 };
 

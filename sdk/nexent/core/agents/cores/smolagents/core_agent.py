@@ -85,6 +85,7 @@ from nexent.core.utils.model_output_diagnostics import bounded_rejected_output_p
 from nexent.core.utils.observer import MessageObserver, ProcessType
 from nexent.core.utils.token_estimation import msg_token_count
 from nexent.monitor import get_monitoring_manager
+from nexent.monitor.phase_capture import runtime_detail
 
 
 if TYPE_CHECKING:
@@ -1404,82 +1405,82 @@ Additional Args:
             tools=self._context_tools(),
             **request_kwargs,
         )
-        get_monitoring_manager().record_final_context_evidence(final_context.evidence, step_number=self.step_number)
-        self._emit_history_summary_event()
-        input_messages = native_context_messages(final_context.messages)
-        chars_per_token = self.context_runtime.chars_per_token
-        # Baseline for the per-step compression ratio. ``final_context.messages``
-        # is already the compressed payload, so use the ContextManager's raw
-        # memory token count when compression produced one. When compression is
-        # disabled, the final input size is the correct zero-savings baseline.
-        uncompressed_tokens = self.context_runtime.token_counts().get("uncompressed")
-        if uncompressed_tokens:
-            self._last_uncompressed_est = uncompressed_tokens
-        else:
-            self._last_uncompressed_est = msg_token_count(input_messages, chars_per_token)
-        # Add new step in logs
-        memory_step.model_input_messages = (
-            final_context.memory_messages
-            if final_context.memory_messages is not None else input_messages
-        )
-        uses_code_protocol = getattr(self, "output_protocol", "code_action") == "code_action"
-        strict_code_action = uses_code_protocol and getattr(self, "enable_protocol_repair_retry", False)
-        legacy_code_action = uses_code_protocol and not strict_code_action
-        delegation = getattr(self, "_delegation", None)
-        # Pending delegation must see the complete response before admitting any action.
-        use_result_stops = (
-            strict_code_action and not self._use_structured_outputs_internally
-            and getattr(self.model, "supports_stop_parameter", True) is not False
-            and not (delegation is not None and delegation.pending)
-        )
-        stop_sequences = None
-        if legacy_code_action:
-            stop_sequences = ["Observation:", "Calling tools:"]
-        elif use_result_stops:
-            stop_sequences = ["<RESULT>"]
-
-        # Prepare additional arguments
-        additional_args: dict[str, Any] = {}
-        if self._use_structured_outputs_internally:
-            additional_args["response_format"] = CODEAGENT_RESPONSE_FORMAT
-        if getattr(self.model, "supports_deferred_attempt_commit", False) is True:
-            additional_args["_defer_attempt_commit"] = True
-            # Empty-stop recovery has its own one-retry bound; protocol repair stays unchanged.
-
-        repair_messages = getattr(self, "_protocol_repair_messages", [])
-        # Code actions retain their accepted raw stream; final envelopes keep
-        # the existing presentation policy that hides the protocol wrapper.
-        if repair_messages and getattr(self, "output_protocol", "code_action") == "final_envelope":
-            if getattr(self.model, "supports_suppressed_attempt_stream", False) is True:
-                additional_args["_suppress_attempt_stream"] = True
-        input_messages = self._ensure_open_model_turn(input_messages)
-        if not request_kwargs:
-            memory_step.model_input_messages = input_messages
-
-        # Log model call parameters before execution
-        self._log_model_call_parameters(input_messages, stop_sequences, additional_args)
-
-        # Guardrail checkpoint ①: screen LLM input per-message; terminate -> end run, mask -> redact, pass -> continue.
-        guardrail_engine = getattr(getattr(self, "verification_controller", None), "guardrail_engine", None)
-        if guardrail_engine:
-            decision = guardrail_engine.check_input(
-                input_messages=input_messages,
-                trusted_tail_count=len(tail_overlay),
+        with runtime_detail("model.request.prepare"):
+            get_monitoring_manager().record_final_context_evidence(final_context.evidence, step_number=self.step_number)
+            self._emit_history_summary_event()
+            input_messages = native_context_messages(final_context.messages)
+            chars_per_token = self.context_runtime.chars_per_token
+            # Baseline for the per-step compression ratio. ``final_context.messages``
+            # is already the compressed payload, so use the ContextManager's raw
+            # memory token count when compression produced one. When compression is
+            # disabled, the final input size is the correct zero-savings baseline.
+            uncompressed_tokens = self.context_runtime.token_counts().get("uncompressed")
+            if uncompressed_tokens:
+                self._last_uncompressed_est = uncompressed_tokens
+            else:
+                self._last_uncompressed_est = msg_token_count(input_messages, chars_per_token)
+            # Add new step in logs
+            memory_step.model_input_messages = (
+                final_context.memory_messages
+                if final_context.memory_messages is not None else input_messages
             )
-            self.verification_controller.emit(
-                decision.verification_result, message=decision.message
+            uses_code_protocol = getattr(self, "output_protocol", "code_action") == "code_action"
+            strict_code_action = uses_code_protocol and getattr(self, "enable_protocol_repair_retry", False)
+            legacy_code_action = uses_code_protocol and not strict_code_action
+            delegation = getattr(self, "_delegation", None)
+            # Pending delegation must see the complete response before admitting any action.
+            use_result_stops = (
+                strict_code_action and not self._use_structured_outputs_internally
+                and getattr(self.model, "supports_stop_parameter", True) is not False
+                and not (delegation is not None and delegation.pending)
             )
-            if decision.effective_action == "terminate":
-                self._append_verification_feedback(memory_step, decision.verification_result)
-                refusal = render_guardrail_refusal(decision, input_messages)
-                memory_step.model_output = refusal
-                raise RuntimeFinalAnswer(refusal, "guardrail_input")
-            if decision.effective_action == "mask" and decision.masked_messages is not None:
-                input_messages = decision.masked_messages
-                if hasattr(self.model, "_agent_context"):
-                    self.model._agent_context = None
-                self._append_verification_feedback(memory_step, decision.verification_result)
+            stop_sequences = None
+            if legacy_code_action:
+                stop_sequences = ["Observation:", "Calling tools:"]
+            elif use_result_stops:
+                stop_sequences = ["<RESULT>"]
 
+            # Prepare additional arguments
+            additional_args: dict[str, Any] = {}
+            if self._use_structured_outputs_internally:
+                additional_args["response_format"] = CODEAGENT_RESPONSE_FORMAT
+            if getattr(self.model, "supports_deferred_attempt_commit", False) is True:
+                additional_args["_defer_attempt_commit"] = True
+                # Empty-stop recovery has its own one-retry bound; protocol repair stays unchanged.
+
+            repair_messages = getattr(self, "_protocol_repair_messages", [])
+            # Code actions retain their accepted raw stream; final envelopes keep
+            # the existing presentation policy that hides the protocol wrapper.
+            if repair_messages and getattr(self, "output_protocol", "code_action") == "final_envelope":
+                if getattr(self.model, "supports_suppressed_attempt_stream", False) is True:
+                    additional_args["_suppress_attempt_stream"] = True
+            input_messages = self._ensure_open_model_turn(input_messages)
+            if not request_kwargs:
+                memory_step.model_input_messages = input_messages
+
+            # Log model call parameters before execution
+            self._log_model_call_parameters(input_messages, stop_sequences, additional_args)
+
+            # Guardrail checkpoint ①: screen LLM input per-message; terminate -> end run, mask -> redact, pass -> continue.
+            guardrail_engine = getattr(getattr(self, "verification_controller", None), "guardrail_engine", None)
+            if guardrail_engine:
+                decision = guardrail_engine.check_input(
+                    input_messages=input_messages,
+                    trusted_tail_count=len(tail_overlay),
+                )
+                self.verification_controller.emit(
+                    decision.verification_result, message=decision.message
+                )
+                if decision.effective_action == "terminate":
+                    self._append_verification_feedback(memory_step, decision.verification_result)
+                    refusal = render_guardrail_refusal(decision, input_messages)
+                    memory_step.model_output = refusal
+                    raise RuntimeFinalAnswer(refusal, "guardrail_input")
+                if decision.effective_action == "mask" and decision.masked_messages is not None:
+                    input_messages = decision.masked_messages
+                    if hasattr(self.model, "_agent_context"):
+                        self.model._agent_context = None
+                    self._append_verification_feedback(memory_step, decision.verification_result)
 
         try:
             self._emit_step_count_before_model()
@@ -1852,12 +1853,18 @@ Additional Args:
                              content=code_action, level=LogLevel.INFO)
         exec_start = time.time()
         try:
+            from nexent.core.agents.resources.tool_tracing import record_returned_tool, tool_execution_trace
+
             monitoring_manager = get_monitoring_manager()
-            with monitoring_manager.trace_tool_call(
-                "python_interpreter",
-                self.name,
-                {"code": code_action, "step_number": memory_step.step_number},
-                safe_diagnostics=guardrail_engine is not None,
+            request_id = getattr(getattr(memory_step, "model_output_message", None), "model_request_id", None)
+            with tool_execution_trace(
+                lambda: monitoring_manager, "python_interpreter", self.name,
+                {
+                    "nexent.model.request_id": request_id if isinstance(request_id, str) else None,
+                    "nexent.runtime.step_number": memory_step.step_number,
+                    "nexent.tool.source": "sandbox",
+                },
+                tool_input={"code": code_action, "step_number": memory_step.step_number}, observer=self.observer,
             ):
                 from nexent.core.agents.sandbox.execution import _execute_with_tool_context
 
@@ -1884,7 +1891,8 @@ Additional Args:
                 trace_output = {"observation": screened} if masking_result is not None else {
                     "output": value, "logs": logs,
                 }
-                monitoring_manager.set_tool_output(trace_output)
+                if not record_returned_tool(trace_output):
+                    monitoring_manager.set_tool_output(trace_output)
         except Exception as e:
             memory_step.execution_failed = True
             # Guardrail ③ block: end the run with the stashed refusal (no retry loop).
@@ -2444,6 +2452,10 @@ Additional Args:
                 )
                 self._log_protocol_rejection(protocol_error, action_step)
                 action_has_executed = bool(getattr(action_step, "tool_calls", None))
+                if not action_has_executed:
+                    from nexent.monitor.tool_arguments import record_action_rejection
+
+                    record_action_rejection(getattr(action_step, "model_output_message", None), protocol_error)
                 repair_enabled = getattr(self, "enable_protocol_repair_retry", False)
                 internal_markup = (
                     protocol_error.protocol == "code_action"

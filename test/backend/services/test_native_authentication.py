@@ -30,8 +30,11 @@ def account():
 
 
 @pytest.mark.asyncio
-async def test_native_signin_checks_password_and_local_membership(monkeypatch, account):
+@pytest.mark.parametrize("by_username", [False, True])
+async def test_native_signin_checks_password_and_local_membership(monkeypatch, account, by_username):
     monkeypatch.setattr(auth, "get_account_by_email", lambda email: account)
+    username_lookup = MagicMock(return_value=account)
+    monkeypatch.setattr(auth, "get_account_by_username", username_lookup)
     monkeypatch.setattr(auth, "require_active_account", lambda uid: account)
     monkeypatch.setattr(
         auth, "get_user_tenant_by_user_id", lambda uid: {"user_role": "DEV"}
@@ -41,19 +44,26 @@ async def test_native_signin_checks_password_and_local_membership(monkeypatch, a
         "build_token_response",
         lambda uid, version: {"access_token": "signed", "refresh_token": "new-refresh"},
     )
-    data = await auth.signin_user("USER@example.com", "Password123")
+    email = None if by_username else "USER@example.com"
+    identifier = {"username": "  Example User "} if by_username else {}
+    data = await auth.signin_user(email, "Password123", **identifier)
+    if by_username:
+        username_lookup.assert_called_once_with("Example User")
+    else:
+        username_lookup.assert_not_called()
     assert data["data"]["user"] == {
         "id": "user-native",
         "email": "user@example.com",
         "role": "DEV",
         "roles": ["DEV"],
+        "must_change_password": False,
     }
     assert data["data"]["session"]["refresh_token"] == "new-refresh"
     with pytest.raises(UnauthorizedError):
-        await auth.signin_user("user@example.com", "wrong")
+        await auth.signin_user(email, "wrong", **identifier)
     monkeypatch.setattr(auth, "get_user_tenant_by_user_id", lambda uid: None)
     with pytest.raises(UnauthorizedError):
-        await auth.signin_user("user@example.com", "Password123")
+        await auth.signin_user(email, "Password123", **identifier)
 
 
 @pytest.mark.asyncio

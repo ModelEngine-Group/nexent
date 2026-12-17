@@ -5,7 +5,7 @@ import json
 import os
 import sys
 import types
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -145,6 +145,7 @@ class _MockProcessType:
 
 @dataclass
 class _MockAgentRunMetadata:
+    extra_metadata: dict = field(default_factory=dict)
     agent_name: str | None = None
     query: str | None = None
     agent_display_name: str | None = None

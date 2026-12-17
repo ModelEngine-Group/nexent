@@ -1,6 +1,4 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.errors.exceptions import UnauthorizedError
-from contracts.identity import UserSignInRequest, UserSignUpRequest
 import logging
 from datetime import datetime, timedelta
 
@@ -64,6 +62,8 @@ async def signin(request: UserSignInRequest):
     """
     Mock user login endpoint
     """
+    if error := request.login_identifier_error():
+        raise HTTPException(status_code=HTTPStatus.UNPROCESSABLE_ENTITY, detail=error)
     try:
         logger.info(f"Mock signin request: email={request.email}")
 
@@ -71,7 +71,7 @@ async def signin(request: UserSignInRequest):
         signin_content = {
             "message": "Login successful, session validity is 10 years",
             "data": {
-                "user": {"id": MOCK_USER["id"], "email": request.email, "role": MOCK_USER["role"]},
+                "user": {"id": MOCK_USER["id"], "email": request.email or MOCK_USER["email"], "role": MOCK_USER["role"]},
                 "session": {
                     "access_token": MOCK_SESSION["access_token"],
                     "refresh_token": MOCK_SESSION["refresh_token"],

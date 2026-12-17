@@ -22,6 +22,27 @@ DEFAULT_OPERATIONS = [
 DEFAULT_NAMES = ["knowledge.process.submit", "knowledge.upload.batch"]
 
 
+@pytest.mark.parametrize("mirrored", [False, True])
+def test_only_spans_owned_by_the_local_trajectory_skip_ordinary_export(mirrored):
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider(shutdown_on_exit=False)
+    processor = MonitoringSpanProcessor(SimpleSpanProcessor(exporter))
+    processor.exclude_trajectory_spans = mirrored
+    provider.add_span_processor(processor)
+    tracer = provider.get_tracer("trajectory-export-test")
+    try:
+        with tracer.start_as_current_span("http.request"):
+            with tracer.start_as_current_span("agent.run") as root:
+                root.set_attribute("nexent.local.nexent.trajectory_id", "owned-run")
+            with tracer.start_as_current_span("outside.trajectory", attributes={"nexent.trajectory_id": "caller-id"}):
+                pass
+        names = {span.name for span in exporter.get_finished_spans()}
+        assert names == ({"http.request", "outside.trajectory"} if mirrored else
+                         {"http.request", "outside.trajectory", "agent.run"})
+    finally:
+        provider.shutdown()
+
+
 @pytest.mark.parametrize("field", ["excluded_elasticsearch_operations", "excluded_span_names"])
 @pytest.mark.parametrize("value", [None, 42, ["search", None], ["search", 42]])
 def test_invalid_sdk_list_types_fail_configuration(field, value):
