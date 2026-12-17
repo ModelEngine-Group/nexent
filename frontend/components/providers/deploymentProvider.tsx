@@ -22,6 +22,7 @@ interface DeploymentContextType {
   appVersion: string;
   deploymentVersion: string;
   enableAidpKnowledge: boolean;
+  aidpPocMode: boolean;
   enableAgentWorkbench: boolean;
   enableInvitation: boolean;
   invitationState: InvitationState;
@@ -36,6 +37,7 @@ const DeploymentContext = createContext<DeploymentContextType>({
   appVersion: APP_VERSION,
   deploymentVersion: "",
   enableAidpKnowledge: false,
+  aidpPocMode: false,
   enableAgentWorkbench: false,
   enableInvitation: false,
   invitationState: "unknown",
@@ -119,6 +121,8 @@ export function DeploymentProvider({ children }: { children: ReactNode }) {
         appVersion: deployment?.app_version || APP_VERSION,
         deploymentVersion: authenticatedDeployment?.deployment_version ?? "",
         enableAidpKnowledge,
+        // Keep POC features hidden until AIDP exposes its version API.
+        aidpPocMode: false,
         enableAgentWorkbench:
           authenticatedDeployment?.enable_agent_workbench ?? false,
         enableInvitation: invitationState === "enabled",

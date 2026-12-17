@@ -14,7 +14,11 @@ export interface AidpKbDetail {
   ingroup_permission?: "EDIT" | "READ_ONLY" | "PRIVATE";
   group_ids?: number[];
   resource_status?:
-    "ACTIVE" | "CREATING" | "DELETE_PENDING" | "ORPHANED" | "UNAVAILABLE";
+    | "ACTIVE"
+    | "CREATING"
+    | "DELETE_PENDING"
+    | "ORPHANED"
+    | "UNAVAILABLE";
   chunk_mode?: number | null;
   chunk_token_num?: number | null;
   chunk_overlap_num?: number | null;
@@ -41,6 +45,24 @@ export interface AidpKbDetail {
   bind_lib_name?: string | null;
 }
 
+export interface AidpUploadTaskStage {
+  /** Stage name reported by AIDP (for example ocr, chunker, embedding, vdb, graph). */
+  stage_name?: string | null;
+  progress_current?: number | string | null;
+  progress_total?: number | string | null;
+  /** AIDP-reported percentage. History can also supply a summary or stage counters. */
+  stage_progress_percent?: number | string | null;
+  /** AIDP stage state (for example COMPLETED, RUNNING, PENDING). */
+  stage_status?: string | null;
+  /** Epoch seconds; 0 means the stage has not started. */
+  start_time?: number | string | null;
+  /** Epoch seconds; 0 means the stage has not ended. */
+  end_time?: number | string | null;
+  first_start_time?: number | string | null;
+}
+
+type StageMetrics = string | Record<string, number | string | null> | null;
+
 export interface AidpDocumentItem {
   file_uuid: string;
   file_ino_no: string;
@@ -60,6 +82,12 @@ export interface AidpDocumentItem {
   /** Failure explanation fields reported by the history endpoint. */
   extraction_failure_reason?: string | null;
   reason?: string | null;
+  stages?: AidpUploadTaskStage[] | null;
+  stage_progresses?: StageMetrics;
+  stage_durations?: StageMetrics;
+  total_duration?: number | string | null;
+  start_time?: number | string | null;
+  finished_at?: number | string | null;
   first_upload_time?: number | null;
   [key: string]: unknown;
 }
