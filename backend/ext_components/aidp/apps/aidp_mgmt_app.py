@@ -426,7 +426,7 @@ class GraphTripleQueryRequest(BaseModel):
     """Select a single edge page. Omitted group keeps legacy mixed-page reads."""
 
     group: Optional[Literal["ordinary", "terminology", "mappings"]] = None
-    relation: str | Annotated[List[str], Field(min_length=1, max_length=100)] | None = None
+    relation: str | Annotated[List[str], Field(min_length=1, max_length=50)] | None = None
 
     page: int = Field(1, ge=1)
     page_size: int = Field(20, ge=1, le=200)

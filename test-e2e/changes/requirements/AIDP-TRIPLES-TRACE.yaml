@@ -4,7 +4,7 @@ change:
   change_type: requirement
   requirement_id: AIDP-TRIPLES-TRACE
   title: AIDP 三元组管理和检索溯源子图
-  description: 三类管理列表直接使用 Edges 分页，普通列表不依赖关系频次统计。检索溯源仍由 FusionSearch 提供，本次分页调整不改变检索行为。
+  description: 三类管理列表直接使用 Edges 分页，保留上游的顺序、双向映射和切片关联。按术语、对象和别名角色展示，编码与确认信息按实际属性显示。普通列表不依赖关系频次统计。检索溯源仍由 FusionSearch 提供，本次分页调整不改变检索行为。
   affected_features:
     existing: [AIDP-RETRIEVAL]
     added: []
@@ -17,12 +17,13 @@ change:
     retired: []
   traditional_ut:
     decision: strengthen
-    reason: 原有测试只覆盖指定关系及旧版混合读取，需要验证默认非术语窗口、系统边混入和过滤失效。
+    reason: 原有断言排除系统边并合并双向别名，需要验证完整分页、空关系、可选属性、方向不明的映射及删除边界。
     behaviors:
-    - 普通页可省略关系或按明确的业务关系筛选，保留分页偏移与边数，不额外查询。
-    - 阻止系统关系作为业务筛选，不将别名作为普通记录，也不在过滤失效后扩大查询。
+    - 普通页可省略关系或按完整关系名筛选，保留分页偏移与边数，不额外查询。
+    - 保留系统关联与双向边。仅在确知映射角色时提供操作，防止通过术语删除接口误删映射。
     test_selectors:
     - test/ext_components/aidp/test_aidp_graph_service.py::TestTripleQueryAdapter
+    - test/ext_components/aidp/test_aidp_graph_service_columns.py::TestEdgeColumns
     - test/ext_components/aidp/test_aidp_graph_service.py::TestGraphPaths
     - test/ext_components/aidp/test_aidp_mgmt_mock_server.py::test_graph_triple_groups_use_edge_properties
     - test/backend/gateway/test_exposure.py::test_triples_do_not_expose_graph_statistics

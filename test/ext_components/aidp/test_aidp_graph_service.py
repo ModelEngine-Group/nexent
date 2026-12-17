@@ -181,7 +181,7 @@ class TestGraphNormalization:
 
 
 class TestFixedGraphContract:
-    def test_nested_rows_and_flat_edges_share_ids_and_deduplicate(self, graph_module):
+    def test_nested_rows_and_flat_edges_keep_provider_order(self, graph_module):
         head = {"id": "entity:a", "name": "Database", "node_type": "entity"}
         tail = {"id": "entity:b", "name": "Host", "node_type": "entity"}
         attrs = {"source": head["id"], "target": tail["id"], "relation": "deployed_on",
@@ -192,7 +192,7 @@ class TestFixedGraphContract:
         assert result["edges"] == [{
             "id": "entity:a__deployed_on__entity:b", "source": head["id"], "target": tail["id"],
             "relation": "deployed_on", "properties": {"text": attrs["text"], "is_terminology": True},
-        }]
+        }] * 3
 
     def _capture(self, module, monkeypatch, response):
         captured = {}
@@ -430,8 +430,8 @@ class TestTripleQueryAdapter:
             "edge_limit_begin": 3, "edge_limit_count": 3, "contains_count": True,
             "relation_filter": {"is_terminology": False},
         })
-        assert data["counts"] == {"ordinary": 1, "terminology": 0, "mappings": 0}
-        assert data["ordinary"][0]["relation"] == "rare"
+        assert data["counts"] == {"ordinary": 3, "terminology": 0, "mappings": 0}
+        assert [row["relation"] for row in data["ordinary"]] == ["alias_of", "CHUNK_HOP", "rare"]
         assert data["total_edge_count"] == 23 and data["has_more"]
 
     def test_ordinary_system_only_page_keeps_next_page_without_count(self, graph_module, monkeypatch):
@@ -439,7 +439,7 @@ class TestTripleQueryAdapter:
         del link["total_count"]
         self._capture_query(graph_module, monkeypatch, {"edges": [link, link]})
         data = graph_module.query_graph_triples_impl("url", "key", "9", 1, 2, "ordinary")
-        assert data["ordinary"] == data["mappings"] == []
+        assert len(data["ordinary"]) == 2 and not data["mappings"]
         assert data["total_edge_count"] is None and data["has_more"]
 
     def test_ordinary_filters_before_paging(self, graph_module, monkeypatch):
@@ -450,17 +450,18 @@ class TestTripleQueryAdapter:
         assert result["has_more"] is False
         graph_module.query_graph_triples_impl("url", "key", "9", group="ordinary", relation=["业务", "uses"])
         assert captured["payload"]["relation_filter"] == {"relation": ["业务", "uses"], "is_terminology": False}
-        for relation in ("", "alias_of", "text_conclude", "CHUNK_HOP", [], ["uses", "alias_of"]):
+        for relation in ("", [], ["uses", ""], ["uses"] * 51):
             with pytest.raises(AppException):
                 graph_module.query_graph_triples_impl("url", "key", "9", group="ordinary", relation=relation)
 
     def test_alias_pair_keeps_edge_total_and_unknown_confirmation(self, graph_module, monkeypatch):
         link = self.row("alias_of", confirm_source="auto", weight=0.9)
+        link["tail"]["attrs"] = {"is_standard": False}
         reverse = dict(link, head=link["tail"], tail=link["head"])
         captured = self._capture_query(graph_module, monkeypatch, {"edges": [link, reverse]})
         data = graph_module.query_graph_triples_impl("url", "key", "9", group="mappings")
         assert captured["payload"]["relation_filter"] == {"relation": "alias_of"}
-        assert len(data["mappings"]) == 1 and data["total_edge_count"] == 23
+        assert len(data["mappings"]) == 2 and data["total_edge_count"] == 23
         row = data["mappings"][0]
         assert row["entity"] == "B" and row["standard"] == "A" and row["direction_known"]
         assert row["score"] is None and row["is_confirmed"] is None

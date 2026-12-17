@@ -4444,7 +4444,7 @@ def _ensure_graph(kds_id: str) -> Optional[Dict[str, Any]]:
             "nodes": [
                 _node("市政务服务中心", is_standard=True),
                 _node("居民身份证", is_standard=True),
-                _node("服务中心"), _node("身份证"), _node("办证窗口"),
+                _node("服务中心", is_standard=False), _node("身份证", is_standard=False), _node("办证窗口"),
             ],
             "edges": [
                 _edge("市政务服务中心", "办理", "居民身份证", kind="terminology"),
@@ -4472,6 +4472,12 @@ _GRAPH_EDGE_META_KEYS = {
 }
 
 
+def _graph_public_id(node: Dict[str, Any]) -> str:
+    # Keep name-based storage keys internal. The wire ID must not look like a fallback display name.
+    digest = uuid.uuid5(uuid.NAMESPACE_URL, str(node["node_id"])).hex
+    return f"{node['node_type']}:{digest}"
+
+
 def _graph_node_payload(node: Dict[str, Any]) -> Dict[str, Any]:
     attrs = {
         key: value
@@ -4480,7 +4486,7 @@ def _graph_node_payload(node: Dict[str, Any]) -> Dict[str, Any]:
     }
     attrs.setdefault("type", node.get("node_type"))
     return {
-        "id": node.get("node_id"),
+        "id": _graph_public_id(node),
         "node_type": node.get("node_type"),
         "name": node.get("name"),
         "attrs": attrs,
@@ -4593,10 +4599,11 @@ def graph_query_edges(
             for key, value in (body.relation_filter or {}).items()
         )
 
+    nodes = _graph_nodes_by_id(graph)
     edges = [
         edge for edge in graph.get("edges", [])
-        if (not body.head_node_id or edge["head_node_id"] == body.head_node_id)
-        and (not body.tail_node_id or edge["tail_node_id"] == body.tail_node_id)
+        if (not body.head_node_id or _graph_public_id(nodes[edge["head_node_id"]]) == body.head_node_id)
+        and (not body.tail_node_id or _graph_public_id(nodes[edge["tail_node_id"]]) == body.tail_node_id)
         and matches(edge)
     ]
     total = len(edges) if body.contains_count else None
@@ -4683,6 +4690,8 @@ def graph_add_triples(
                 head["term_code"] = item["source_code"]
             if item["target_code"]:
                 tail["term_code"] = item["target_code"]
+        else:
+            tail.setdefault("is_standard", False)
         duplicate = any(
             edge.get("head_node_id") == head["node_id"]
             and edge.get("tail_node_id") == tail["node_id"]

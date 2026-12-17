@@ -1470,6 +1470,12 @@ def test_graph_triple_groups_use_edge_properties(mock_aidp_server):
     assert len(terms) == 1 and terms[0]["edge"]["attrs"]["is_terminology"] is True
     aliases = read({"relation": "alias_of"})
     assert aliases[0]["total_count"] >= 2
+    head = aliases[0]["head"]
+    assert head["id"].startswith("entity:") and head["id"] != head["name"]
+    selected = client.post(_kg_url("Edges"), headers=_GRAPH_HEADERS, json={
+        "head_node_id": head["id"], "tail_node_id": aliases[0]["tail"]["id"],
+    }).json()["edges"]
+    assert len(selected) == 1 and selected[0]["edge"]["id"] == aliases[0]["edge"]["id"]
     assert aliases[0]["edge"]["relation"] == "alias_of"
     assert read({"relation": "alias_of", "is_terminology": True}) == []
     assert read({"relation": ["alias_of"], "confirm_source": "manual"})

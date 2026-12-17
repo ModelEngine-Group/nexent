@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Dict, List
 from urllib.parse import urljoin
 
@@ -244,7 +245,10 @@ def _normalize_edge(raw: Any) -> Dict[str, Any] | None:
     target = _edge_endpoint_id(_first_non_blank(fields, _EDGE_TARGET_KEYS))
     if source is None or target is None:
         return None
-    relation = _first_non_blank(fields, _EDGE_RELATION_KEYS) or "related_to"
+    # A nullable predicate is authoritative. Dynamic type/label properties are not predicates.
+    relation = raw["relation"] if "relation" in raw else (
+        attrs.get("relation") or _first_non_blank(raw, _EDGE_RELATION_KEYS)
+    )
     edge_id = _first_non_blank(fields, _EDGE_ID_KEYS)
     used = set(
         _EDGE_ID_KEYS
@@ -257,7 +261,7 @@ def _normalize_edge(raw: Any) -> Dict[str, Any] | None:
         "id": str(edge_id) if edge_id is not None else f"{source}__{relation}__{target}",
         "source": str(source),
         "target": str(target),
-        "relation": str(relation),
+        "relation": _optional_text(relation),
         "properties": properties,
     }
 
@@ -265,7 +269,7 @@ def _normalize_edge(raw: Any) -> Dict[str, Any] | None:
 def _merge_node(nodes: Dict[str, Dict[str, Any]], node: Dict[str, Any]) -> None:
     current = nodes.get(node["id"])
     if current is None:
-        nodes[node["id"]] = node
+        nodes[node["id"]] = {**node, "properties": node["properties"].copy()}
         return
     # A flat edge may have introduced a stub before the full node arrived.
     if current["name"] == current["id"]:
@@ -285,7 +289,7 @@ def _normalize_graph_payload(payload: Any) -> Dict[str, Any]:
     resolve a dangling id.
     """
     nodes: Dict[str, Dict[str, Any]] = {}
-    edges: Dict[str, Dict[str, Any]] = {}
+    edges: List[Dict[str, Any]] = []
 
     if isinstance(payload, dict) and isinstance(payload.get("nodes"), list):
         for raw in payload["nodes"]:
@@ -296,6 +300,7 @@ def _normalize_graph_payload(payload: Any) -> Dict[str, Any]:
     else:
         rows = _iterate_records(payload)
 
+    endpoints = []
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -322,11 +327,14 @@ def _normalize_graph_payload(payload: Any) -> Dict[str, Any]:
             stub = _normalize_node({"id": edge["target"]})
             if stub is not None:
                 _merge_node(nodes, stub)
-        edges.setdefault(edge["id"], edge)
+        edges.append(edge)
+        endpoints.append((head, tail))
 
     result: Dict[str, Any] = {
         "nodes": list(nodes.values()),
-        "edges": list(edges.values()),
+        "edges": edges,
+        # Endpoint attributes belong to the returned row. The node index is only a fallback for flat edges.
+        "endpoints": endpoints,
     }
     total_edge_count = None
     if isinstance(payload, dict):
@@ -434,9 +442,12 @@ def _normalize_delete_item(raw: Any) -> Dict[str, Any]:
             ErrorCode.COMMON_PARAMETER_INVALID,
             "Graph triple deletion requires source and target objects",
         )
+    relation = _require_text(raw, "relation", "relation")
+    if relation == "alias_of":
+        raise AppException(ErrorCode.COMMON_PARAMETER_INVALID, "Use alias mapping actions for alias_of")
     return {
         "source": {"term": _require_text(source_raw, "term", "source.term")},
-        "relation": _require_text(raw, "relation", "relation"),
+        "relation": relation,
         "target": {"term": _require_text(target_raw, "term", "target.term")},
     }
 
@@ -648,66 +659,52 @@ def _optional_text(value: Any) -> str | None:
     return None
 
 
-def _term_reference(raw: Any) -> Dict[str, Any]:
-    source = raw if isinstance(raw, dict) else {}
-    return {
-        "term": _optional_text(source.get("term")) or "",
-        "term_code": _optional_text(source.get("term_code")),
-    }
-
-
-def _normalize_terminology_record(raw: Any) -> Dict[str, Any] | None:
-    if not isinstance(raw, dict):
+def _optional_number(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
         return None
-    is_terminology = raw.get("is_terminoligy")
-    if is_terminology is None:
-        is_terminology = raw.get("is_terminology")
-    if isinstance(is_terminology, str):
-        is_terminology = is_terminology.strip().lower() in ("true", "1", "yes")
-    elif not isinstance(is_terminology, bool):
-        is_terminology = None
-    return {
-        "source": _term_reference(raw.get("source")),
-        "relation": _optional_text(raw.get("relation")),
-        "target": _term_reference(raw.get("target")),
-        "group_id": _optional_text(raw.get("group_id")),
-        # Keep the upstream spelling used by the 2026-11-18 sample.
-        "is_terminoligy": is_terminology,
-        "status": _optional_text(raw.get("status")),
-    }
-
-
-def _normalize_ordinary_record(raw: Any) -> Dict[str, Any] | None:
-    if not isinstance(raw, dict):
+    try:
+        number = float(value)
+    except (ValueError, TypeError, OverflowError):
         return None
-    chunk_ids = raw.get("chunk_ids")
-    normalized_chunks: List[str] = []
-    if isinstance(chunk_ids, list):
-        normalized_chunks = [
-            str(chunk_id).strip()
-            for chunk_id in chunk_ids
-            if chunk_id is not None and str(chunk_id).strip()
-        ]
-    return {
-        "source": _optional_text(raw.get("source")),
-        "relation": _optional_text(raw.get("relation")),
-        "target": _optional_text(raw.get("target")),
-        "chunk_ids": normalized_chunks,
-        "status": _optional_text(raw.get("status")),
-    }
+    return number if math.isfinite(number) else None
+
+
+def _term_reference(node: dict) -> dict:
+    return {"term": node["name"], "term_code": _optional_text(node["properties"].get("term_code"))}
+
+
+def _has_names(head: dict, tail: dict) -> bool:
+    return all(node["name"] != node["id"] for node in (head, tail)) and head["name"] != tail["name"]
+
+
+def _standard_side(head: dict, tail: dict) -> str | None:
+    left = head["properties"].get("is_standard")
+    right = tail["properties"].get("is_standard")
+    if left is True and right is False:
+        return "source"
+    if left is False and right is True:
+        return "target"
+    return None
+
+
+def _chunk_ids(head: dict, tail: dict, attrs: dict) -> list[str]:
+    values = attrs.get("chunk_ids")
+    chunks = list(values) if isinstance(values, list) else []
+    for node in (head, tail):
+        if node["type"] == "original_text":
+            chunks.append(node["properties"].get("chunk_id"))
+    return list(dict.fromkeys(text for value in chunks if (text := _optional_text(value))))
 
 
 def _normalize_mapping_record(raw: Any) -> Dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    score = raw.get("score")
-    try:
-        score = float(score) if score is not None and score != "" else None
-    except (TypeError, ValueError):
-        score = None
+    score = _optional_number(raw.get("score"))
     confirmed = raw.get("is_confirmed", raw.get("confirmed"))
     if isinstance(confirmed, str):
-        confirmed = confirmed.strip().lower() in ("true", "1", "yes")
+        confirmed = {"true": True, "1": True, "yes": True, "false": False, "0": False, "no": False}.get(
+            confirmed.strip().lower()
+        )
     elif not isinstance(confirmed, bool):
         confirmed = None
     confirm_source = _optional_text(raw.get("confirm_source"))
@@ -756,7 +753,8 @@ def query_graph_alias_mappings_impl(
     return result
 
 
-_STRUCTURAL_RELATIONS = {
+# Only for the legacy mixed list. Explicit ordinary queries return every non-terminology edge.
+_LEGACY_STRUCTURAL_RELATIONS = {
     "text_conclude", "node_2_event", "event_2_chunk", "CHUNK_HOP",
     "synonym", "alias_of", "cite", "implicit_cite", "has_version",
 }
@@ -772,23 +770,25 @@ def _triple_filter(group: str | None, relation: str | List[str] | None) -> dict:
     if group == "ordinary" and relation is None:
         return {"is_terminology": False}
     candidates = relation if isinstance(relation, list) else [relation or ""]
+    if group != "ordinary" or not 1 <= len(candidates) <= 50 or any(not name.strip() for name in candidates):
+        raise AppException(ErrorCode.COMMON_PARAMETER_INVALID, "Provide 1 to 50 non-empty relation names")
     names = list(dict.fromkeys(name.strip() for name in candidates))
-    if group != "ordinary" or not names or any(not name or name in _STRUCTURAL_RELATIONS for name in names):
-        raise AppException(ErrorCode.COMMON_PARAMETER_INVALID, "Select a business relation")
     return {"relation": names[0] if len(names) == 1 else names, "is_terminology": False}
 
 
 def _mapping_from_edge(head: dict, tail: dict, attrs: dict) -> dict:
-    # Paired edges can have either direction. Never infer confirmation from weight or origin.
-    head_standard = head["properties"].get("is_standard") is True
-    tail_standard = tail["properties"].get("is_standard") is True
-    if head_standard and not tail_standard:
-        head, tail = tail, head
-    record = _normalize_mapping_record({
-        **attrs, "entity": head["name"], "standard": tail["name"], "relation": "alias_of",
-    })
-    record["direction_known"] = head_standard != tail_standard
-    return record
+    side = _standard_side(head, tail) if _has_names(head, tail) else None
+    standard, alias = (head, tail) if side == "source" else (tail, head)
+    # The raw direction is independent of the roles used by AliasMappings writes.
+    return {
+        **_normalize_mapping_record({
+            **attrs, "relation": "alias_of", "entity": alias["name"] if side else None,
+            "standard": standard["name"] if side else None, "term": None,
+        }),
+        "source": head["name"], "target": tail["name"],
+        "standard_side": side, "direction_known": side is not None,
+        "standard_code": _term_reference(standard)["term_code"] if side else None,
+    }
 
 
 def query_graph_triples_impl(
@@ -808,25 +808,27 @@ def query_graph_triples_impl(
     )
     nodes = {node["id"]: node for node in graph["nodes"]}
     groups: Dict[str, list] = {"terminology": [], "ordinary": [], "mappings": []}
-    seen_pairs = set()
-    for edge in graph["edges"]:
-        head, tail = nodes[edge["source"]], nodes[edge["target"]]
+    for edge, (head, tail) in zip(graph["edges"], graph["endpoints"]):
+        head = head or nodes[edge["source"]]
+        tail = tail or nodes[edge["target"]]
         attrs, name = edge["properties"], edge["relation"]
-        if name == "alias_of" and group in (None, "mappings"):
-            pair = tuple(sorted((head["id"], tail["id"])))
-            if pair not in seen_pairs:
-                groups["mappings"].append(_mapping_from_edge(head, tail, attrs))
-                seen_pairs.add(pair)
-        elif attrs.get("is_terminology") is True:
-            groups["terminology"].append(_normalize_terminology_record({
-                **attrs, "relation": name,
-                "source": {"term": head["name"], "term_code": head["properties"].get("term_code")},
-                "target": {"term": tail["name"], "term_code": tail["properties"].get("term_code")},
-            }))
-        elif name not in _STRUCTURAL_RELATIONS:
-            groups["ordinary"].append(_normalize_ordinary_record({
-                **attrs, "source": head["name"], "relation": name, "target": tail["name"],
-            }))
+        common = {"edge_id": edge["id"], "relation": name, "status": _optional_text(attrs.get("status"))}
+        if group == "mappings" or (group is None and name == "alias_of"):
+            groups["mappings"].append({**common, **_mapping_from_edge(head, tail, attrs)})
+        elif group == "terminology" or (group is None and attrs.get("is_terminology") is True):
+            named = _has_names(head, tail)
+            groups["terminology"].append({
+                **common, "source": _term_reference(head), "target": _term_reference(tail),
+                "group_id": _optional_text(attrs.get("group_id")), "is_terminoligy": True,
+                "standard_side": _standard_side(head, tail) if name == "alias_of" and named else None,
+                "can_delete": bool(name) and name != "alias_of" and named,
+            })
+        elif group == "ordinary" or name not in _LEGACY_STRUCTURAL_RELATIONS:
+            groups["ordinary"].append({
+                **common, "source": head["name"], "target": tail["name"],
+                "source_type": head["type"], "target_type": tail["type"],
+                "weight": _optional_number(attrs.get("weight")), "chunk_ids": _chunk_ids(head, tail, attrs),
+            })
     total = graph.get("total_edge_count")
     if total is None and offset == 0 and not graph["page_edge_count"]:
         total = 0

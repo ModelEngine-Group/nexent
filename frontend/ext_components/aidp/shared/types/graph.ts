@@ -60,39 +60,44 @@ export interface AidpGraphTripleMutationResult {
   action?: string;
 }
 
-/** Normalized terminology record from the 2026-11-18 AIDP sample. */
-export interface AidpGraphTerminologyRecord {
-  source: { term: string; term_code?: string | null };
+interface DirectedEdge {
+  edge_id?: string;
   relation: string | null;
+  standard_side?: "source" | "target" | null;
+}
+
+export interface AidpGraphTerminologyRecord extends DirectedEdge {
+  can_delete?: boolean;
+  source: { term: string; term_code?: string | null };
   target: { term: string; term_code?: string | null };
   group_id?: string | null;
   /** Upstream sample spelling; do not rename without contract confirmation. */
   is_terminoligy?: boolean | null;
-  /** Temporary import status used by the 2026-12-01 UCD; not a confirmed AIDP field. */
-  status?: "importing" | "imported" | "not_imported" | null;
 }
 
 /** Ordinary graph fact; read-only in the current product scope. */
-export interface AidpGraphOrdinaryTripleRecord {
+export interface AidpGraphOrdinaryTripleRecord extends DirectedEdge {
+  source_type?: string;
+  target_type?: string;
+  weight?: number | null;
   source: string | null;
-  relation: string | null;
   target: string | null;
   chunk_ids: string[];
-  status?: "importing" | "imported" | "not_imported" | null;
 }
 
 /** Alias mapping record; new confirm_source wins over legacy confrim_source. */
-export interface AidpGraphMappingRecord {
+export interface AidpGraphMappingRecord extends DirectedEdge {
+  source?: string;
+  target?: string;
+  standard_code?: string | null;
   /** Paired edges without a unique standard endpoint are read-only. */
   direction_known?: boolean;
   entity: string | null;
-  relation: string | null;
   standard: string | null;
   score: number | null;
   is_confirmed: boolean | null;
   confirm_source?: string | null;
   confrim_source?: string | null;
-  status?: "importing" | "imported" | "not_imported" | null;
 }
 
 export interface AidpGraphTriplePage {
