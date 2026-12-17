@@ -2,14 +2,6 @@
 
 import type { ChatMessageType } from "@/types/chat";
 import type { AgentAutomationProposalData } from "@/types/agentAutomation";
-import { agentAutomationService } from "@/services/agentAutomationService";
-
-interface AutomationAnalysisRequest {
-  conversationId?: number;
-  agentId: number;
-  message: string;
-  modelId?: number | null;
-}
 
 export function canAnalyzeAutomationMessage(
   attachmentCount: number,

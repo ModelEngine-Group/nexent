@@ -4,7 +4,6 @@
 
 import {
   BranchPickerPrimitive,
-  useAuiState,
 } from "@assistant-ui/react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { type FC, type HTMLAttributes } from "react";
@@ -53,7 +52,3 @@ export const BranchPicker: FC<BranchPickerProps> = ({
 
 BranchPicker.displayName = "BranchPicker";
 
-  useAuiState((s) => ({
-    number: s.message.branchNumber,
-    count: s.message.branchCount,
-  }));
