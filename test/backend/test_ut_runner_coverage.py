@@ -2,6 +2,7 @@
 
 import json
 import runpy
+import shutil
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -198,7 +199,7 @@ def test_module_merge_preserves_branch_data_and_rejects_incomplete_results(minia
     assert config is not None and not unexecuted
     paths = sorted((test_dir / "backend").glob("test_*.py"))
     modules = {path.stem.removeprefix("test_"): [path.relative_to(project).as_posix()] for path in paths}
-    (test_dir / "ut_modules.json").write_text(json.dumps(modules), encoding="utf-8")
+    (test_dir / "ut_modules.json").write_text(json.dumps({"modules": modules, "source_paths": {}}), encoding="utf-8")
     for index, (module, targets) in enumerate(modules.items()):
         path = project / targets[0]
         result = run_all_test._run_test_batch(
@@ -214,7 +215,17 @@ def test_module_merge_preserves_branch_data_and_rejects_incomplete_results(minia
         portable.read()
         assert "backend/decision.py" in portable.measured_files()
 
-    receipts = run_all_test._module_receipts(artifacts, run_all_test._module_test_files(project))
+    planned_modules = run_all_test._module_test_files(project)
+    selected = {"enabled": planned_modules["enabled"]}
+    selected_artifacts = project / "selected-artifacts"
+    copied = shutil.copytree(artifacts / "ut-module-enabled", selected_artifacts / "ut-module-enabled")
+    assert run_all_test._validate_module_results(selected_artifacts, project, selected) == (
+        [copied / "coverage.data"], coverage.__version__,
+    )
+    with pytest.raises(ValueError, match="extra.*ut-module-disabled"):
+        run_all_test._validate_module_results(artifacts, project, selected)
+
+    receipts = run_all_test._module_receipts(artifacts, planned_modules)
     assert run_all_test._common_coverage_version(receipts) == coverage.__version__
     assert run_all_test._merge_modules(artifacts, test_dir, project)
     merged = coverage.CoverageData(basename=str(test_dir / ".coverage"))
@@ -236,4 +247,5 @@ def test_module_merge_preserves_branch_data_and_rejects_incomplete_results(minia
     recorded = json.loads(receipt.read_text(encoding="utf-8"))
     recorded["files"] = [paths[0].relative_to(project).as_posix()]
     receipt.write_text(json.dumps(recorded), encoding="utf-8")
-    assert not run_all_test._merge_modules(artifacts, test_dir, project)
+    with pytest.raises(ValueError, match="did not report its complete.*file inventory"):
+        run_all_test._merge_modules(artifacts, test_dir, project)

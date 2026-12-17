@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -87,6 +88,7 @@ def test_checked_in_batches_have_unique_files_in_one_module():
                 assigned.add(path)
             assert len({owners[root / directory / name] for name in names}) == 1, (directory, names)
 
+
 def test_new_ut_follows_the_registered_module_and_unowned_file_fails(tmp_path, monkeypatch):
     backend = tmp_path / "test" / "backend"
     gateway = backend / "gateway" / "identity"
@@ -94,7 +96,9 @@ def test_new_ut_follows_the_registered_module_and_unowned_file_fails(tmp_path, m
     existing = gateway / "test_identity.py"
     existing.touch()
     registry = backend.parent / "ut_modules.json"
-    registry.write_text('{"gateway": ["test/backend/gateway"]}', encoding="utf-8")
+    registry.write_text(json.dumps({
+        "modules": {"gateway": ["test/backend/gateway"]}, "source_paths": {},
+    }), encoding="utf-8")
     monkeypatch.setenv("NEXENT_PYTEST_TARGETS", str(existing))
 
     new = gateway / "test_session.py"
@@ -106,9 +110,56 @@ def test_new_ut_follows_the_registered_module_and_unowned_file_fails(tmp_path, m
     with pytest.raises(ValueError, match="unassigned test files.*test_unowned.py"):
         run_all_test._module_test_files(tmp_path)
 
-    registry.write_text(
-        '{"gateway": ["test/backend/gateway"], "shared": ["test/backend/test_unowned.py", '
-        '"test/backend/gateway/identity"]}', encoding="utf-8",
-    )
+    registry.write_text(json.dumps({
+        "modules": {
+            "gateway": ["test/backend/gateway"],
+            "shared": ["test/backend/test_unowned.py", "test/backend/gateway/identity"],
+        },
+        "source_paths": {},
+    }), encoding="utf-8")
     with pytest.raises(ValueError, match="assigned more than once.*test_identity.py"):
         run_all_test._module_test_files(tmp_path)
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        (["test/backend/gateway/test_new.py"], {"gateway"}),
+        (["test/backend/runtime/test_removed.py", "test/backend/ops/test_added.py"], {"runtime", "ops"}),
+        (["backend/data_process/parse_tasks.py"], {"data-process", "shared-backend", "legacy-api", "legacy-services", "sdk"}),
+        ([".github/workflows/codeql.yml"], set()),
+        (["backend/gateway/security.py", "test/backend/data_process/test_worker.py"], "gateway-and-data-process"),
+        (["backend/contracts/identity.py"], "full"),
+        (["test/backend/gateway/test_identity.py", "unknown.py"], "full"),
+        (["test/backend/gateway/conftest.py"], "full"),
+        (["backend/management/services/agent/example.py"], "full"),
+        ([".github/workflows/auto-unit-test.yml"], "full"),
+    ],
+)
+def test_impact_rules_cover_narrow_changes_and_fall_back_for_uncertainty(changes, expected):
+    root = Path(run_all_test.__file__).resolve().parents[1]
+    registry = run_all_test._module_registry(root)
+    if expected == "full":
+        expected = set(registry["modules"])
+    elif expected == "gateway-and-data-process":
+        expected = set(registry["source_paths"]["backend/gateway"]) | {"data-process"}
+    assert run_all_test._impacted_modules(changes, registry) == expected
+
+
+def test_ci_plan_distinguishes_pr_selection_push_and_missing_diff(mocker):
+    root = Path(run_all_test.__file__).resolve().parents[1]
+    git_diff = mocker.patch.object(run_all_test.subprocess, "check_output")
+    git_diff.return_value = b"test/backend/gateway/test_new.py\0"
+
+    assert run_all_test._ci_plan(root, pr_diff=True, single_job=False) == {
+        "mode": "selected", "modules": ["gateway"], "artifact_name": "ut-module-gateway",
+    }
+    git_diff.assert_called_once_with(
+        ["git", "diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD", "--"],
+        cwd=root,
+    )
+    with mocker.patch.object(run_all_test.subprocess, "check_output", side_effect=subprocess.CalledProcessError(1, "git")):
+        fallback = run_all_test._ci_plan(root, pr_diff=True, single_job=False)
+    push = run_all_test._ci_plan(root, pr_diff=False, single_job=False)
+    assert set(push["modules"]) == set(run_all_test._module_registry(root)["modules"])
+    assert push["mode"] == "full"
+    assert fallback == push

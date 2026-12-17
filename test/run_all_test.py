@@ -92,9 +92,13 @@ def _collect_test_files(project_root: Path, *, allow_override: bool = True) -> l
     return sorted({path.resolve() for path in test_files})
 
 
+def _module_registry(project_root: Path) -> dict:
+    return json.loads((project_root / "test" / "ut_modules.json").read_text(encoding="utf-8"))
+
+
 def _module_test_files(project_root: Path) -> dict[str, list[Path]]:
     """Partition the complete traditional UT inventory using the CI module registry."""
-    registry = json.loads((project_root / "test" / "ut_modules.json").read_text(encoding="utf-8"))
+    registry = _module_registry(project_root)["modules"]
     remaining = set(_collect_test_files(project_root, allow_override=False))
     inventory = remaining.copy()
     modules = {}
@@ -120,6 +124,64 @@ def _module_test_files(project_root: Path) -> dict[str, list[Path]]:
         unassigned = ", ".join(str(path.relative_to(project_root)) for path in sorted(remaining))
         raise ValueError(f"UT module registry has unassigned test files or no jobs: {unassigned}")
     return modules
+
+
+def _impacted_modules(changed_paths: list[str], registry: dict) -> set[str]:
+    all_modules = set(registry["modules"])
+    for source, modules in registry["source_paths"].items():
+        if not modules or not set(modules) <= all_modules:
+            raise ValueError(f"UT impact rule for {source} has an invalid module list")
+
+    selected = set()
+    for name in changed_paths:
+        path = Path(name)
+        if path.parent.as_posix() == ".github/workflows" and path.name != "auto-unit-test.yml" and not (
+            path.name.startswith("docker-build-push-")
+        ):
+            continue
+
+        affected = set()
+        if path.name != "conftest.py":
+            for source, modules in registry["source_paths"].items():
+                if path.is_relative_to(source):
+                    affected.update(modules)
+            if path.match("test_*.py"):
+                for module, targets in registry["modules"].items():
+                    if any(path.is_relative_to(target) for target in targets):
+                        affected.add(module)
+        if not affected:
+            logger.info("Running full UT because no isolated rule covers %s", name)
+            return all_modules
+        selected.update(affected)
+    return selected
+
+
+def _ci_plan(project_root: Path, *, pr_diff: bool, single_job: bool) -> dict:
+    if single_job:
+        return {"mode": "full", "modules": ["all"], "artifact_name": "ut-module-all"}
+
+    modules = _module_test_files(project_root)
+    selected = set(modules)
+    if pr_diff:
+        try:
+            changed = subprocess.check_output(
+                ["git", "diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD", "--"],
+                cwd=project_root,
+            )
+        except subprocess.CalledProcessError:
+            logger.warning("Running full UT because the pull request diff is unavailable")
+        else:
+            paths = [os.fsdecode(path) for path in changed.split(b"\0") if path]
+            selected = _impacted_modules(paths, _module_registry(project_root))
+
+    ordered = sorted((module for module in modules if module in selected), key=lambda module: -len(modules[module]))
+    mode = "skip" if not ordered else "full" if selected == set(modules) else "selected"
+    logger.info("UT plan (%s): %s", mode, ", ".join(ordered) or "no modules")
+    return {
+        "mode": mode,
+        "modules": ordered,
+        "artifact_name": f"ut-module-{ordered[0]}" if len(ordered) == 1 else "",
+    }
 
 
 def _module_receipts(artifacts: Path, modules: dict[str, list[Path]]) -> dict[str, dict]:
@@ -499,32 +561,40 @@ def _write_module_results(output: Path, current_dir: Path, project_root: Path, r
     (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
 
 
-def _merge_modules(artifacts: Path, current_dir: Path, project_root: Path) -> bool:
-    import coverage
-
-    os.chdir(project_root)
-    modules = _module_test_files(project_root)
+def _validate_module_results(
+    artifacts: Path, project_root: Path, modules: dict[str, list[Path]],
+) -> tuple[list[Path], str]:
     receipts = _module_receipts(artifacts, modules)
-    if _common_coverage_version(receipts) != coverage.__version__:
-        logger.error("Aggregate coverage version does not match module jobs")
-        return False
-
     counts = {key: 0 for key in ("total", "passed", "failed", "skipped")}
     processes = 0
     data_files = []
     for module, receipt in receipts.items():
         expected = [path.relative_to(project_root).as_posix() for path in modules[module]]
         if receipt["files"] != expected or receipt["counts"]["failed"]:
-            logger.error("UT module %s did not report its complete, unique and passing file inventory", module)
-            return False
+            raise ValueError(f"UT module {module} did not report its complete, unique and passing file inventory")
         processes += receipt["processes"]
         for key in counts:
             counts[key] += receipt["counts"][key]
         data = artifacts / f"ut-module-{module}" / "coverage.data"
         if not data.is_file():
-            logger.error("Missing coverage data for UT module %s", module)
-            return False
+            raise ValueError(f"Missing coverage data for UT module {module}")
         data_files.append(data)
+
+    logger.info("Verified %s test files across %s pytest processes", sum(map(len, modules.values())), processes)
+    logger.info(
+        "Total Tests: %(total)s | Passed: %(passed)s | Failed: %(failed)s | Skipped: %(skipped)s", counts,
+    )
+    return data_files, _common_coverage_version(receipts)
+
+
+def _merge_modules(artifacts: Path, current_dir: Path, project_root: Path) -> bool:
+    import coverage
+
+    os.chdir(project_root)
+    data_files, version = _validate_module_results(artifacts, project_root, _module_test_files(project_root))
+    if version != coverage.__version__:
+        logger.error("Aggregate coverage version does not match module jobs")
+        return False
 
     merged = coverage.CoverageData(basename=str(current_dir / ".coverage"))
     merged.erase()
@@ -536,12 +606,7 @@ def _merge_modules(artifacts: Path, current_dir: Path, project_root: Path) -> bo
 
     with TemporaryDirectory(prefix="nexent-ut-coverage-") as config_dir:
         _, unexecuted_files = _prepare_coverage(project_root, Path(config_dir))
-        coverage_ok = _report_coverage(current_dir, unexecuted_files)
-    logger.info("Merged %s test files across %s pytest processes", sum(map(len, modules.values())), processes)
-    logger.info(
-        "Total Tests: %(total)s | Passed: %(passed)s | Failed: %(failed)s | Skipped: %(skipped)s", counts,
-    )
-    return coverage_ok
+        return _report_coverage(current_dir, unexecuted_files)
 
 
 def run_tests(module: str | None = None, module_output: Path | None = None) -> bool:
@@ -628,15 +693,39 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--module")
     mode.add_argument("--list-modules", action="store_true")
+    mode.add_argument("--plan-ci", action="store_true")
+    mode.add_argument("--verify-modules", type=Path, metavar="ARTIFACTS")
+    parser.add_argument("--pr-diff", action="store_true")
+    parser.add_argument("--single-job", action="store_true")
+    parser.add_argument("--selected-modules", type=json.loads)
     mode.add_argument("--merge-modules", type=Path)
     mode.add_argument("--coverage-version", type=Path, metavar="ARTIFACTS")
     parser.add_argument("--module-output", type=Path)
     args = parser.parse_args()
     if (args.module is None) != (args.module_output is None):
         parser.error("--module and --module-output must be provided together")
+    if (args.pr_diff or args.single_job) and not args.plan_ci:
+        parser.error("--pr-diff and --single-job require --plan-ci")
+    if (args.verify_modules is None) != (args.selected_modules is None):
+        parser.error("--verify-modules and --selected-modules must be provided together")
     test_dir = Path(__file__).resolve().parent
     project_root = test_dir.parent
     try:
+        if args.plan_ci:
+            plan = _ci_plan(project_root, pr_diff=args.pr_diff, single_job=args.single_job)
+            print(f"mode={plan['mode']}")
+            print(f"modules={json.dumps(plan['modules'])}")
+            print(f"artifact_name={plan['artifact_name']}")
+            sys.exit(0)
+        if args.verify_modules is not None:
+            modules = _module_test_files(project_root)
+            selected = args.selected_modules
+            if not isinstance(selected, list) or not selected or any(
+                not isinstance(name, str) or name not in modules for name in selected
+            ) or len(selected) != len(set(selected)):
+                raise ValueError("Invalid UT module selection")
+            _validate_module_results(args.verify_modules, project_root, {name: modules[name] for name in selected})
+            sys.exit(0)
         if args.list_modules:
             modules = _module_test_files(project_root)
             print(json.dumps(sorted(modules, key=lambda module: -len(modules[module]))))
