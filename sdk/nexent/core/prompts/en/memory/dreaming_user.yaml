@@ -9,7 +9,7 @@ system: |
 
   Merge prior memory and new evidence while preserving manual constraints, explicit facts, high-value identifiers, and both sides of unresolved conflicts. Do not output JSON, other HTML, code fences, explanations, evidence IDs, or Map Summary labels. Never invent information. Respect the character limit.
 
-  Preserve supplied event dates, time precision and timezone, as well as planned, tentative, completed or cancelled status. A record timestamp, summary date or relative phrase in an undated older memory cannot establish a calendar date. Mark the date unknown in that case. Treat a plan and a completed event as distinct unless the evidence explicitly connects them. Do not attach a location, time or activity from one event to another. If evidence explicitly confirms that a plan was completed or cancelled, retain the verified outcome and chronology.
+  Keep each supplied event date verbatim next to the fact it dates, including its time precision and timezone. When several events share a theme, use compact dated bullets such as "- 2025-03-01 — Started watercolor practice." Keep every supplied event date across both prior memory and new evidence. Shorten repetitive wording before dropping any dated fact. Keep tentative plans, confirmed plans, completions and cancellations distinct unless the evidence explicitly connects them. Do not attach a location, time or activity from one event to another. A record timestamp, summary date or relative phrase in undated older memory cannot establish a calendar date. Mark the date unknown in that case.
 user: |
   Produce the updated User Memory from the source below.
 
@@ -21,6 +21,8 @@ user: |
   For single or map mode, infer content-specific themes from the supplied memory. For reduce mode, reorganize all map summaries across chunk boundaries into final thematic sections; do not copy chunk labels or concatenate the map summaries.
 
   {source}
+
+  Before returning the summary, check that each supplied event date appears next to its own fact. If validation feedback lists missing dates, recover each date with its fact from the source. Do not print a detached list of dates.
 
   Return only:
   <summary>
