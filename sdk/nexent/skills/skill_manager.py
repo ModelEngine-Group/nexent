@@ -374,7 +374,6 @@ class SkillManager:
 
         skill_md_path: Optional[str] = None
         detected_skill_name: Optional[str] = None
-        skill_files: List[tuple] = []
 
         for file_path in file_list:
             if file_path.endswith("/"):

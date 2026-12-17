@@ -33,10 +33,6 @@ class DocumentTagProjectionError(Exception):
     pass
 
 
-class DocumentTagProjectionRejected(DocumentTagProjectionError):
-    pass
-
-
 class DocumentTagProjectionUnsupported(DocumentTagProjectionError):
     pass
 

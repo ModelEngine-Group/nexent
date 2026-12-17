@@ -670,7 +670,7 @@ async def download_knowledge_base_file(
             status_code=exc.http_status,
             detail="Failed to fetch the original file from AIDP",
         ) from exc
-    except Exception:
+    except Exception as exc:
         logger.exception(
             "Northbound AIDP file download failed: kds_id=%s file_uuid=%s "
             "user_id=%s",

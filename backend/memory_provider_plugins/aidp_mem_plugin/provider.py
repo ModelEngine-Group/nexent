@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """AIDP_Memorybank external memory provider plugin.
 
 Implements SearchableMemoryProvider and IngestibleMemoryProvider protocols
@@ -38,7 +40,6 @@ class UnifiedMemoryProvider:
         self.base_url = (config.get("base_url") or "").rstrip("/")
         self.api_key = config.get("api_key")
         self.tenant_id = config.get("tenant_id")
-        # self.default_agent_id = config.get("default_agent_id") or "default"
         self.instance_name = config.get("instance_name")
         if self.instance_name is None:
             self.instance_name = "nexent_instance"
@@ -48,11 +49,6 @@ class UnifiedMemoryProvider:
     @property
     def provider_name(self) -> str:
         return "unifiedmemory"
-
-    # def _resolve_instance_name(self, agent_id: Optional[str]) -> str:
-    #     if agent_id:
-    #         return f"{self.instance_name}"
-    #     return self.default_agent_id
 
     def _build_headers(self) -> Dict[str, str]:
         headers: Dict[str, str] = {"Content-Type": "application/json"}
@@ -67,7 +63,6 @@ class UnifiedMemoryProvider:
         filters: Optional[Dict[str, Any]] = None,
     ) -> List[MemorySearchResult]:
         instance_name = self.instance_name
-        # user_id = request.user_id or ""
         top_k = int(limit or request.top_k or request.limit or 5)
 
         url = (
@@ -133,7 +128,6 @@ class UnifiedMemoryProvider:
         request: MemoryIngestRequest,
     ) -> MemoryIngestResult:
         instance_name = self.instance_name
-        # user_id = request.user_id or ""
         timestamp = datetime.now(timezone.utc).isoformat()
 
         messages = [

@@ -37,21 +37,6 @@ def create_cas_session(
         return as_dict(record)
 
 
-def get_cas_session_by_session_id(session_id: str) -> Optional[Dict[str, Any]]:
-    if not session_id:
-        return None
-    with get_db_session() as session:
-        result = (
-            session.query(UserCasSession)
-            .filter(
-                UserCasSession.session_id == session_id,
-                UserCasSession.delete_flag == "N",
-            )
-            .first()
-        )
-        return as_dict(result) if result else None
-
-
 def is_cas_session_active(session_id: str) -> bool:
     if not session_id:
         return False

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-757-rows",
+  "revision": "generated-755-rows",
   "routes": [
     {
       "method": "GET",
@@ -3435,34 +3435,12 @@
       ]
     },
     {
-      "method": "POST",
-      "path": "/api/mcp-tools/community/review/approve",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/mcp/mcp_management.py",
-      "route_id": "route-2f2f503d27101a4c",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
       "method": "GET",
       "path": "/api/mcp-tools/community/review/list",
       "transport": "http",
       "target": "management",
       "source": "backend/management/api/mcp/mcp_management.py",
       "route_id": "route-86e61a26d8b5e517",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
-      "method": "POST",
-      "path": "/api/mcp-tools/community/review/reject",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/mcp/mcp_management.py",
-      "route_id": "route-f8fad53abae4298e",
       "credential_kinds": [
         "session"
       ]

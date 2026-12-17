@@ -685,7 +685,6 @@ async def get_remote_mcp_server_list(
                     if ingroup_perm == "EDIT":
                         permission = PERMISSION_EDIT
 
-        config_json = record.get("config_json")
         container_id = record.get("container_id")
 
         # Reuse _is_container_record so an empty config_json (e.g. `{}`) is not

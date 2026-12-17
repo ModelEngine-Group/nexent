@@ -4363,7 +4363,6 @@ class TestSandboxWarmUp:
         mock_build.assert_called_once_with(
             config=mock_sandbox_config,
             logger_=ANY,
-            worker_agents_exist=False,
             host_tools_exist=False,
             cancellation_scope=None,
         )
@@ -6992,11 +6991,9 @@ class TestCreateSingleAgentSandboxAndPlanning:
 
         assert result is parent_agent
         assert mock_build.call_count == 2
-        assert mock_build.call_args_list[0].kwargs["worker_agents_exist"] is True
         assert mock_build.call_args_list[0].kwargs["host_tools_exist"] is True
         shared_session = mock_build.call_args_list[0].kwargs["session"]
         assert shared_session is not None
-        assert mock_build.call_args_list[1].kwargs["worker_agents_exist"] is False
         assert mock_build.call_args_list[1].kwargs["host_tools_exist"] is False
         assert mock_build.call_args_list[1].kwargs["session"] is shared_session
         shared_group.acquire.assert_called_once()

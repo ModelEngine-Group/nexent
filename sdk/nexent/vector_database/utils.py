@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 from datetime import datetime
 
 def format_size(size_in_bytes):
@@ -7,11 +9,6 @@ def format_size(size_in_bytes):
             return f"{size_in_bytes:.2f} {unit}"
         size_in_bytes /= 1024.0
     return f"{size_in_bytes:.2f} PB"
-
-def format_timestamp(timestamp_ms):
-    """Convert millisecond timestamp to formatted date string"""
-    dt = datetime.fromtimestamp(timestamp_ms / 1000.0)
-    return dt.strftime('%Y-%m-%d %H:%M:%S')
 
 def build_weighted_query(text, term_weights, field_weights=None, boost_factor=2.0):
     """

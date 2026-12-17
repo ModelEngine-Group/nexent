@@ -150,15 +150,6 @@ class ContextSummaryResponse(Protocol):
     content: str | list[dict[str, JsonValue]]
 
 
-class ContextSummaryModel(Protocol):
-    """Core supplies native conversion and the configured model invocation."""
-
-    def __call__(
-        self, messages: list[ModelMessage], *, stop_sequences: list[str], **parameters: object
-    ) -> ContextSummaryResponse:
-        """Invoke the already selected model without selecting a Core or outlet."""
-
-
 @dataclass(frozen=True)
 class ContextEvidence:
     purpose: str = "step"

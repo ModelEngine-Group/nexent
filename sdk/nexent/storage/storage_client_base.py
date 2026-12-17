@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
 Abstract base classes for storage clients and configurations
 
@@ -12,10 +14,6 @@ from typing import Any, BinaryIO, Dict, List, Optional, Tuple
 class StorageType(Enum):
     """Storage type enumeration, Defines all supported storage types."""
     MINIO = "minio"
-    # Future storage types can be added here
-    # S3 = "s3"
-    # AZURE = "azure"
-    # GCS = "gcs"
 
 
 class StorageConfig(ABC):

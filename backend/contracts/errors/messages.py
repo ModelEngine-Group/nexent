@@ -96,7 +96,6 @@ class ErrorMessage:
             "lt": "{tool_name} {param_name} must be < {value}",
             "min_length": "{tool_name} {param_name} length must be >= {value}",
             "max_length": "{tool_name} {param_name} length must be <= {value}",
-            # "multiple_of": "{tool_name} {param_name} must be a multiple of {value}",
         },
         # ==================== 08 MonitorOps / 监控与运维 ====================
         ErrorCode.MONITOROPS_METRIC_QUERY_FAILED: "Metric query failed.",

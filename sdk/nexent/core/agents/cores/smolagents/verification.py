@@ -1166,7 +1166,6 @@ class VerificationController:
         data = self._extract_json(content)
         passed = bool(data.get("passed"))
         score = float(data.get("score", 0.0))
-        status = str(data.get("status") or ("pass" if passed else "revise"))
         failed_criteria = data.get("failed_criteria") or []
         if not isinstance(failed_criteria, list):
             failed_criteria = [str(failed_criteria)]
@@ -1199,7 +1198,6 @@ class VerificationController:
             passed = True
             score = max(score, self.config.pass_score)
             threshold_passed = True
-            status = "pass"
         effective_passed = passed and threshold_passed
         severity = "info" if effective_passed else "blocking"
         return VerificationResult(

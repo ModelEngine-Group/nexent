@@ -62,26 +62,6 @@ class KeyValueStore(StoragePort, Protocol):
     def scan(self, prefix: str, page: PageRequest, *, context: OperationContext) -> Page[str]: ...
 
 
-class AsyncKeyValueStore(Protocol):
-    @property
-    def scope(self) -> StorageScope: ...
-
-    @property
-    def capabilities(self) -> CapabilitySet: ...
-
-    async def get(self, key: str, *, context: OperationContext) -> KVEntry | None: ...
-
-    async def put(self, key: str, value: bytes, *, ttl: TTL, context: OperationContext) -> WriteReceipt: ...
-
-    async def compare_exchange(
-        self, key: str, expected: Revision | Missing, value: bytes, *, ttl: TTL, context: OperationContext
-    ) -> WriteReceipt: ...
-
-    async def delete(
-        self, key: str, *, expected: Revision | None = None, context: OperationContext
-    ) -> WriteReceipt: ...
-
-
 class RecordStore(StoragePort, Protocol):
     def get(
         self,

@@ -94,7 +94,6 @@ def skill_knowledge_params(skill_name, params, declared_fields):
     name = knowledge_skill_tool_name(skill_name)
     if name is None:
         return params
-    native = KNOWLEDGE_TOOL_SCOPE_FIELDS[name]
     physical = storage_knowledge_params(name, params)
     return project_knowledge_params(name, physical) if "index_names" in declared_fields else physical
 

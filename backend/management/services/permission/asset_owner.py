@@ -27,11 +27,6 @@ _ASSET_OWNER_FEATURE_NAV_ROUTES = frozenset({
 })
 
 
-def is_asset_owner_enabled() -> bool:
-    """Return whether the ASSET_OWNER feature flag is enabled."""
-    return ENABLE_ASSET_OWNER_ROLE
-
-
 def require_asset_owner_enabled() -> None:
     """Raise ValidationError when the ASSET_OWNER feature is disabled."""
     if not ENABLE_ASSET_OWNER_ROLE:

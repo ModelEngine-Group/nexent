@@ -222,26 +222,6 @@ def add_invitation_record(invitation_id: int, user_id: str, created_by: Optional
         return record.invitation_record_id
 
 
-def query_invitation_records_by_user(user_id: str) -> List[Dict[str, Any]]:
-    """
-    Query invitation records by user ID
-
-    Args:
-        user_id (str): User ID
-
-    Returns:
-        List[Dict[str, Any]]: List of invitation records
-    """
-    with get_db_session() as session:
-        result = (
-            session.query(TenantInvitationRecord)
-            .filter(TenantInvitationRecord.user_id == user_id, TenantInvitationRecord.delete_flag == "N")
-            .all()
-        )
-
-        return [as_dict(record) for record in result]
-
-
 def count_invitation_usage(invitation_id: int) -> int:
     """
     Count usage for an invitation code

@@ -46,9 +46,3 @@ class OutcomeUnknown(StorageError):
     message = "Storage write outcome is unknown; reconcile before retrying"
 
 
-class PartialFailure(StorageError):
-    message = "Some storage operations were not confirmed"
-
-    def __init__(self, *, results: tuple, operation_id: str | None = None):
-        super().__init__(operation_id=operation_id)
-        self.results = tuple(results)

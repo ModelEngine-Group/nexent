@@ -76,8 +76,6 @@ from management.services.repository.mcp.service import (
     list_community_mcp_review_services,
     publish_community_mcp_service,
     update_community_mcp_service,
-    approve_community_mcp_service,
-    reject_community_mcp_service,
     change_mcp_market_status,
     delete_community_mcp_service,
     list_my_community_mcp_services,
@@ -631,62 +629,6 @@ class TestChangeMcpMarketStatus(unittest.IsolatedAsyncioTestCase):
             await change_mcp_market_status(
                 tenant_id="tid", user_id="uid",
                 market_id=1, new_status="shared",
-            )
-
-
-# ============================================================================
-# approve_community_mcp_service (legacy wrapper)
-# ============================================================================
-
-class TestApproveCommunityMcpService(unittest.IsolatedAsyncioTestCase):
-
-    @patch('management.services.repository.mcp.service.change_mcp_market_status')
-    @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
-    async def test_approve_legacy(self, mock_tenant, mock_change):
-        mock_tenant.return_value = {"user_role": "ADMIN"}
-        await approve_community_mcp_service(
-            tenant_id="tid", user_id="admin_uid", market_id=10,
-        )
-        mock_change.assert_called_once_with(
-            tenant_id="tid", user_id="admin_uid",
-            market_id=10, new_status="shared",
-            content=None,
-        )
-
-    @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
-    async def test_approve_unauthorized(self, mock_tenant):
-        mock_tenant.return_value = {"user_role": "DEV"}
-        with self.assertRaises(UnauthorizedError):
-            await approve_community_mcp_service(
-                tenant_id="tid", user_id="uid", market_id=10,
-            )
-
-
-# ============================================================================
-# reject_community_mcp_service (legacy wrapper)
-# ============================================================================
-
-class TestRejectCommunityMcpService(unittest.IsolatedAsyncioTestCase):
-
-    @patch('management.services.repository.mcp.service.change_mcp_market_status')
-    @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
-    async def test_reject_legacy(self, mock_tenant, mock_change):
-        mock_tenant.return_value = {"user_role": "ADMIN"}
-        await reject_community_mcp_service(
-            tenant_id="tid", user_id="admin_uid", market_id=10,
-        )
-        mock_change.assert_called_once_with(
-            tenant_id="tid", user_id="admin_uid",
-            market_id=10, new_status="rejected",
-            content=None,
-        )
-
-    @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
-    async def test_reject_unauthorized(self, mock_tenant):
-        mock_tenant.return_value = {"user_role": "DEV"}
-        with self.assertRaises(UnauthorizedError):
-            await reject_community_mcp_service(
-                tenant_id="tid", user_id="uid", market_id=10,
             )
 
 

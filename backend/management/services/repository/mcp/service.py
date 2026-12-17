@@ -537,13 +537,6 @@ async def update_community_mcp_service(
             or (not has_any_role(user_role, {"ADMIN"}) and current.get("user_id") != user_id)):
         raise UnauthorizedError("Not authorized to update this marketplace listing")
 
-    existing_config_json = (
-        current.get("config_json") if isinstance(current.get("config_json"), dict) else None
-    )
-    next_registry_json = (
-        registry_json if isinstance(registry_json, dict) else (current.get("registry_json") or {})
-    )
-    next_config_json = config_json if isinstance(config_json, dict) else existing_config_json
     next_transport_type = transport_type
     if next_transport_type is None and isinstance(config_json, dict):
         next_transport_type = "container"
@@ -554,9 +547,6 @@ async def update_community_mcp_service(
     if name is not None and name != current.get("mcp_name") and check_mcp_market_name_exists(name, tenant_id):
         raise McpNameConflictError(f"MCP name '{name}' already exists in the community market")
 
-    final_name = name if name is not None else current.get("mcp_name")
-    final_content = content if content is not None else current.get("content")
-    submission_description = content if content is not None else current.get("submit_description")
     supplied = {"mcp_name": name, "description": description, "tags": tags,
                 "registry_json": registry_json, "config_json": config_json, "mcp_server": mcp_server,
                 "transport_type": next_transport_type, "ingroup_permission": ingroup_permission,
@@ -748,47 +738,3 @@ async def list_my_community_mcp_services(
         "count": len(items),
         "items": items,
     }
-
-
-# ---------------------------------------------------------------------------
-# Legacy convenience wrappers (for backward compat / internal use)
-# ---------------------------------------------------------------------------
-
-async def approve_community_mcp_service(
-    *,
-    tenant_id: str,
-    user_id: str,
-    market_id: int,
-    content: str | None = None,
-) -> None:
-    """Approve: pending_review -> shared."""
-    user_role = _get_user_role(user_id)
-    if not has_any_role(user_role, ADMIN_ROLES):
-        raise UnauthorizedError("Only administrators can approve MCP submissions")
-    await change_mcp_market_status(
-        tenant_id=tenant_id,
-        user_id=user_id,
-        market_id=market_id,
-        new_status=STATUS_SHARED,
-        content=content,
-    )
-
-
-async def reject_community_mcp_service(
-    *,
-    tenant_id: str,
-    user_id: str,
-    market_id: int,
-    content: str | None = None,
-) -> None:
-    """Reject: pending_review -> rejected."""
-    user_role = _get_user_role(user_id)
-    if not has_any_role(user_role, ADMIN_ROLES):
-        raise UnauthorizedError("Only administrators can reject MCP submissions")
-    await change_mcp_market_status(
-        tenant_id=tenant_id,
-        user_id=user_id,
-        market_id=market_id,
-        new_status=STATUS_REJECTED,
-        content=content,
-    )

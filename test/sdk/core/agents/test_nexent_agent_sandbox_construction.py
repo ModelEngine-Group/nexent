@@ -249,7 +249,6 @@ def test_deferred_activation_preserves_workspace_and_factory_contract(constructi
     c.build.assert_not_called()
     runner.assert_not_called()
     wrapper('import math')
-    assert c.build.call_args.kwargs['worker_agents_exist'] is False
     assert 'managed_agents_exist' not in c.build.call_args.kwargs
     runner.assert_not_called()
     push.assert_called_once_with(containers=[c.executor.container])

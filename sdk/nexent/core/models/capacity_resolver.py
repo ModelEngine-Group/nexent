@@ -105,7 +105,6 @@ class ResolverError(Exception):
       - ProviderCapabilityUnknown
       - UncertaintyReserveBasisUnknown
       - RequestedOutputExceedsCap
-      - ProviderMetadataInvalid
     """
 
 
@@ -122,10 +121,6 @@ class UncertaintyReserveBasisUnknown(ResolverError):
 
 
 class RequestedOutputExceedsCap(ResolverError):
-    pass
-
-
-class ProviderMetadataInvalid(ResolverError):
     pass
 
 

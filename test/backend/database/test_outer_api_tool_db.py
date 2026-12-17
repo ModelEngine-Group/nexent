@@ -49,7 +49,7 @@ db_models_mock.OuterApiService = MagicMock()
 sys.modules['management.db.models'] = db_models_mock
 sys.modules['management.db.models'] = db_models_mock
 
-from management.db.tool.outer_api import create_openapi_service, upsert_openapi_service, query_services_by_tenant, query_available_services, query_service_by_name, query_service_by_id, update_service, delete_service, delete_service_by_id, delete_all_services, query_available_openapi_services, query_openapi_services_by_tenant, delete_openapi_service, create_openapi_service_with_tools, sync_openapi_service, create_outer_api_tool, batch_create_outer_api_tools, query_outer_api_tools_by_tenant, query_available_outer_api_tools, query_outer_api_tool_by_id, query_outer_api_tool_by_name, update_outer_api_tool, delete_outer_api_tool, delete_all_outer_api_tools, sync_outer_api_tools
+from management.db.tool.outer_api import create_openapi_service, upsert_openapi_service, query_services_by_tenant, query_available_services, query_service_by_name, query_service_by_id, update_service, delete_service, delete_service_by_id, delete_all_services, query_available_openapi_services, query_openapi_services_by_tenant, delete_openapi_service, create_openapi_service_with_tools, sync_openapi_service
 
 
 class MockOuterApiService:
@@ -540,70 +540,6 @@ class TestBackwardCompatibilityAliases:
 
         session.add.assert_called_once()
         assert result["mcp_service_name"] == "sync_alias_service"
-
-
-class TestDeprecatedFunctions:
-    """Tests for deprecated functions that raise NotImplementedError."""
-
-    def test_create_outer_api_tool_deprecated(self):
-        """Test create_outer_api_tool raises NotImplementedError."""
-        with pytest.raises(NotImplementedError) as exc_info:
-            create_outer_api_tool({}, "tenant1", "user1")
-        assert "deprecated" in str(exc_info.value).lower()
-
-    def test_batch_create_outer_api_tools_deprecated(self):
-        """Test batch_create_outer_api_tools raises NotImplementedError."""
-        with pytest.raises(NotImplementedError) as exc_info:
-            batch_create_outer_api_tools([], "tenant1", "user1")
-        assert "deprecated" in str(exc_info.value).lower()
-
-    def test_query_outer_api_tools_by_tenant_deprecated(self):
-        """Test query_outer_api_tools_by_tenant raises NotImplementedError."""
-        with pytest.raises(NotImplementedError) as exc_info:
-            query_outer_api_tools_by_tenant("tenant1")
-        assert "deprecated" in str(exc_info.value).lower()
-
-    def test_query_available_outer_api_tools_deprecated(self):
-        """Test query_available_outer_api_tools raises NotImplementedError."""
-        with pytest.raises(NotImplementedError) as exc_info:
-            query_available_outer_api_tools("tenant1")
-        assert "deprecated" in str(exc_info.value).lower()
-
-    def test_query_outer_api_tool_by_id_deprecated(self):
-        """Test query_outer_api_tool_by_id raises NotImplementedError."""
-        with pytest.raises(NotImplementedError) as exc_info:
-            query_outer_api_tool_by_id(1, "tenant1")
-        assert "deprecated" in str(exc_info.value).lower()
-
-    def test_query_outer_api_tool_by_name_deprecated(self):
-        """Test query_outer_api_tool_by_name raises NotImplementedError."""
-        with pytest.raises(NotImplementedError) as exc_info:
-            query_outer_api_tool_by_name("name", "tenant1")
-        assert "deprecated" in str(exc_info.value).lower()
-
-    def test_update_outer_api_tool_deprecated(self):
-        """Test update_outer_api_tool raises NotImplementedError."""
-        with pytest.raises(NotImplementedError) as exc_info:
-            update_outer_api_tool(1, {}, "tenant1", "user1")
-        assert "deprecated" in str(exc_info.value).lower()
-
-    def test_delete_outer_api_tool_deprecated(self):
-        """Test delete_outer_api_tool raises NotImplementedError."""
-        with pytest.raises(NotImplementedError) as exc_info:
-            delete_outer_api_tool(1, "tenant1", "user1")
-        assert "deprecated" in str(exc_info.value).lower()
-
-    def test_delete_all_outer_api_tools_deprecated(self):
-        """Test delete_all_outer_api_tools raises NotImplementedError."""
-        with pytest.raises(NotImplementedError) as exc_info:
-            delete_all_outer_api_tools("tenant1", "user1")
-        assert "deprecated" in str(exc_info.value).lower()
-
-    def test_sync_outer_api_tools_deprecated(self):
-        """Test sync_outer_api_tools raises NotImplementedError."""
-        with pytest.raises(NotImplementedError) as exc_info:
-            sync_outer_api_tools([], "tenant1", "user1")
-        assert "deprecated" in str(exc_info.value).lower()
 
 
 if __name__ == "__main__":

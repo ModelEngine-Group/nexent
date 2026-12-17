@@ -277,16 +277,3 @@ class SearchHit:
     generation: Revision | None = None
 
 
-@dataclass(frozen=True)
-class LogEvent:
-    event_id: str
-    cursor: str
-    value: bytes
-
-
-@dataclass(frozen=True)
-class TaskEnvelope:
-    task_id: str
-    handler: str
-    arguments: Record
-    revision: Revision | None = None

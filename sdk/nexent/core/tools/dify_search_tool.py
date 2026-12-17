@@ -2,7 +2,7 @@
 
 import json
 import logging
-from typing import Dict, List, Any, Tuple
+from typing import Dict, List, Optional, Any, Tuple
 import httpx
 
 from pydantic import Field

@@ -368,17 +368,6 @@ def find_account_user_id_by_email(email: Optional[str]) -> Optional[str]:
     return account["user_id"] if account else None
 
 
-def _role_from_invitation_type(code_type: str) -> str:
-    if code_type == "ADMIN_INVITE":
-        return "ADMIN"
-    if code_type == "DEV_INVITE":
-        return "DEV"
-    if code_type == ASSET_OWNER_INVITE_CODE_TYPE:
-        require_asset_owner_enabled()
-        return ASSET_OWNER_ROLE
-    return "USER"
-
-
 async def complete_pending_oauth_account(
     pending_identity: PendingOAuthIdentity,
     password: str,

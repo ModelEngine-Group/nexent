@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import requests
 from urllib.parse import urlparse
 
@@ -34,7 +36,6 @@ def check_favicon_exists(url: str) -> bool:
 
 if __name__ == "__main__":
     url = "https://www.travelking.com.tw/zh-cn/tourguide/scenery100577.html"
-    # url = "https://apps.apple.com/cn/app/wemeeting/id1480497919"
 
     # Manual smoke check for favicon existence.
     _ = check_favicon_exists(get_favicon_url(url))

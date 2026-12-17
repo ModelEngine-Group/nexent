@@ -633,13 +633,3 @@ def resolve_runtime_workbench_knowledge(
 
 
 
-def resolve_persisted_knowledge_scope(
-    scope: ConversationKnowledgeScopeRequest, agent_id: int, tenant_id: str, user_id: str, *,
-    version_no: int | None = None, is_debug: bool = False, request_tool_params: ToolParamsRequest | None = None,
-) -> ResolvedKnowledgeScope:
-    """Freeze a native run's effective knowledge range for its exact Agent tree."""
-    version = resolve_root_version(agent_id, tenant_id, version_no, is_debug)
-    return resolve_tree_knowledge_scope(
-        scope, tenant_id=tenant_id, user_id=user_id, request_tool_params=request_tool_params,
-        agent_tree=snapshot_runtime_knowledge_tree(agent_id, tenant_id, version),
-    )
