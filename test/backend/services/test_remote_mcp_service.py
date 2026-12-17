@@ -759,6 +759,23 @@ class TestGetRemoteMcpServerListGrants(unittest.IsolatedAsyncioTestCase):
         permissions = {item['mcp_id']: item['permission'] for item in result}
         self.assertEqual(permissions, {1: PERMISSION_EDIT, 3: PERMISSION_READ})
 
+    async def test_author_names_are_resolved_only_for_visible_services(self):
+        self.records[0].update(created_by="current-owner", user_id="old-owner")
+        self.records[1].update(created_by=None, user_id="legacy-owner")
+        self.records[2].update(created_by="unknown-owner")
+        self.records[3].update(created_by="hidden-owner")
+        self.resolve.return_value = {1: GrantAction.EDIT, 2: GrantAction.VIEW, 3: GrantAction.VIEW}
+        with patch_import_context(
+            "management.services.mcp.service.get_user_email_map",
+            return_value={"current-owner": "current@example.com", "legacy-owner": "legacy@example.com"},
+        ) as lookup:
+            result = await get_remote_mcp_server_list(tenant_id="tid", user_id="uid", include_author=True)
+
+        self.assertCountEqual(lookup.call_args.args[0], ["current-owner", "legacy-owner", "unknown-owner"])
+        self.assertEqual([entry["author_display_name"] for entry in result], [
+            "current@example.com", "legacy@example.com", None,
+        ])
+
     async def test_legacy_group_columns_do_not_make_a_service_visible(self):
         """A service shared through the two old columns, or with no groups at all, needs a grant row."""
         self.records[1].update(group_ids="2", ingroup_permission=PERMISSION_EDIT)

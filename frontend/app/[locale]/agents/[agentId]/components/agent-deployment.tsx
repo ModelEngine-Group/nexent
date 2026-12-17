@@ -90,7 +90,9 @@ export default function AgentDeployment({
   );
 
   if (highFidelity) {
-    return <div className="w-[406px] max-w-full">{grant}</div>;
+    return (
+      <div className="w-fit max-w-full [overflow-wrap:anywhere]">{grant}</div>
+    );
   }
 
   return (

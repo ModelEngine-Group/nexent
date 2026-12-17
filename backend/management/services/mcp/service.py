@@ -665,10 +665,7 @@ async def get_remote_mcp_server_list(
 
     author_emails = {}
     if include_author:
-        creator_ids = {
-            record.get("created_by") or record.get("user_id")
-            for record in mcp_records
-        }
+        creator_ids = {mcp_created_by(record) for record in mcp_records}
         author_emails = get_user_email_map([creator_id for creator_id in creator_ids if creator_id])
 
     market_ids = list({record["market_id"] for record in mcp_records if record.get("market_id") is not None})
@@ -741,7 +738,7 @@ async def get_remote_mcp_server_list(
             record_dict["authorization_token"] = record.get("authorization_token")
             record_dict["custom_headers"] = record.get("custom_headers")
         if include_author:
-            record_dict["author_display_name"] = author_emails.get(created_by)
+            record_dict["author_display_name"] = author_emails.get(mcp_created_by(record))
         mcp_records_list.append(record_dict)
     return mcp_records_list
 

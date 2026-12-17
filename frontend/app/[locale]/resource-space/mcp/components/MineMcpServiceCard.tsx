@@ -117,8 +117,24 @@ export default function MineMcpServiceCard({
   const isOwned =
     item.kind === "community" || localService?.permission === "EDIT";
 
+  const handleEdit = () => {
+    if (item.kind === "local") onEditLocal(item.service);
+    else onEditCommunity(item.service);
+  };
+
   const actionItems: MenuProps["items"] = (() => {
     const items: MenuProps["items"] = [];
+    if (localService?.permission === "EDIT") {
+      items.push({
+        key: "edit",
+        label: t("common.edit"),
+        onClick: ({ domEvent }) => {
+          domEvent.stopPropagation();
+          handleEdit();
+        },
+      });
+    }
+
     if (!presentation && onHealthCheck && localService && isOwned) {
       items.push({
         key: "health-check",
@@ -205,11 +221,6 @@ export default function MineMcpServiceCard({
 
     return items;
   })();
-
-  const handleEdit = () => {
-    if (item.kind === "local") onEditLocal(item.service);
-    else onEditCommunity(item.service);
-  };
 
   return (
     <ResourceCard

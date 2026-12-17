@@ -4,13 +4,11 @@
 
 from sqlalchemy import and_, or_, select
 
-from infrastructure.rdb.client import get_db_session
-from management.db.identity.group import query_group_ids_by_user
-from management.db.skill.models import SkillInfo, SkillInstance
 from contracts.errors.exceptions import ForbiddenError
+from infrastructure.rdb.client import get_db_session
+from infrastructure.skill_access import resolve_skill_grants, skill_permission_from_grant
+from management.db.skill.models import SkillInfo, SkillInstance
 from management.services.skill.permission import _can_edit_skill
-from management.services.skill.permission import can_view_skill, resolve_skill_permission
-from management.utils.serialization import convert_string_to_list
 
 
 def installation_states(
@@ -39,21 +37,18 @@ def get_installation_states(
 ) -> dict:
     if not repository_ids:
         return {}
-    groups = set(query_group_ids_by_user(user_id) or [])
     with get_db_session() as session:
         rows = session.execute(select(SkillInfo.skill_id, SkillInfo.skill_name, SkillInfo.source,
-            SkillInfo.source_repository_id, SkillInfo.created_by, SkillInfo.group_ids,
-            SkillInfo.ingroup_permission).where(
+            SkillInfo.source_repository_id, SkillInfo.created_by, SkillInfo.tenant_id).where(
                 SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag != "Y",
                 or_(SkillInfo.source_repository_id.in_(repository_ids),
                     SkillInfo.skill_id.in_(list((source_skill_ids or {}).values())),
                     and_(SkillInfo.source == "repository", SkillInfo.source_repository_id.is_(None))))).mappings().all()
-    visible = []
-    for row in rows:
-        skill = {**dict(row), "name": row["skill_name"], "group_ids": convert_string_to_list(row["group_ids"])}
-        if can_view_skill(skill=skill, user_id=user_id, user_role=role, user_group_ids=groups):
-            skill["permission"] = resolve_skill_permission(skill=skill, user_id=user_id, user_role=role, user_group_ids=groups)
-            visible.append(skill)
+        grants = resolve_skill_grants(rows, user_id=user_id, user_role=role, session=session)
+    visible = [
+        {**row, "name": row["skill_name"], "permission": skill_permission_from_grant(grants[row["skill_id"]])}
+        for row in rows if row["skill_id"] in grants
+    ]
     return installation_states(repository_ids, visible, source_skill_ids)
 
 
@@ -68,9 +63,9 @@ def uninstall_repository_copy(repository_id: int | None, skill_id: int, tenant_i
         ).with_for_update())
         if skill is None:
             raise LookupError("Installed copy not found")
-        policy = {"created_by": skill.created_by, "group_ids": convert_string_to_list(skill.group_ids),
-                  "ingroup_permission": skill.ingroup_permission}
-        if not _can_edit_skill(policy, user_id):
+        policy = {"skill_id": skill_id, "tenant_id": tenant_id,
+                  "created_by": skill.created_by, "source": skill.source}
+        if not _can_edit_skill(policy, user_id, tenant_id):
             raise ForbiddenError("Installed copy is read-only")
         if session.scalar(select(SkillInstance.skill_instance_id).where(
             SkillInstance.skill_id == skill_id, SkillInstance.tenant_id == tenant_id,

@@ -238,7 +238,11 @@ export function ResourceGrantDialog({
           {
             title: t("common.actions"),
             render: (_: unknown, item: GrantRow) => (
-              <Button type="link" onClick={() => remove(item.group_id)}>
+              <Button
+                type="link"
+                style={{ paddingInline: 0, borderInlineWidth: 0 }}
+                onClick={() => remove(item.group_id)}
+              >
                 {t("resourceGrant.remove")}
               </Button>
             ),
@@ -293,7 +297,7 @@ export function ResourceGrantDialog({
         </p>
       ) : (
         <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <div className="min-w-0">
+          <div className="flex min-w-0 flex-col gap-4">
             <Input.Search
               aria-label={t("resourceGrant.search")}
               placeholder={t("resourceGrant.search")}
@@ -302,8 +306,13 @@ export function ResourceGrantDialog({
               allowClear
             />
             {tree.length ? (
-              <div className="mt-3 max-h-72 overflow-auto">
+              <div className="max-h-72 overflow-auto">
                 <Tree
+                  className={
+                    tree.some((node) => node.children?.length)
+                      ? undefined
+                      : "[&_.ant-tree-switcher-noop]:hidden"
+                  }
                   checkable
                   checkStrictly
                   selectable={false}
@@ -330,8 +339,8 @@ export function ResourceGrantDialog({
               />
             )}
           </div>
-          <div className="min-w-0">
-            <Flex wrap align="center" gap="small" className="mb-2">
+          <div className="flex min-w-0 flex-col gap-4">
+            <Flex wrap align="center" gap="small">
               <strong>
                 {t("resourceGrant.grantedGroups", { count: items.length })}
               </strong>

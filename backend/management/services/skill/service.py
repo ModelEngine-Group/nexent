@@ -178,6 +178,7 @@ from management.services.skill.permission import (
     _can_manage_skill_access,
     _require_editable_skill,
     _resolve_skill_access_update,
+    skill_access,
 )
 
 __all__ = (
@@ -1377,12 +1378,7 @@ class SkillService(SkillArchiveOperations):
         skill = skill_db.get_skill_by_id(skill_id, tenant_id)
         if not skill:
             raise FileNotFoundError("Skill not found")
-        if not can_view_skill(
-            skill=skill,
-            user_id=user_id,
-            user_role=_get_user_role(user_id),
-            user_group_ids=set(query_group_ids_by_user(user_id) or []),
-        ):
+        if skill_access(skill, user_id, tenant_id) is None:
             raise ForbiddenError("You are not authorized to view this skill")
 
         name = skill["name"]

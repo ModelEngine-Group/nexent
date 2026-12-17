@@ -1,9 +1,11 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
 import { expect, test, vi } from "vitest";
 import SkillBuildModal from "@/components/skill/SkillBuildModal";
+import type { GrantDraft } from "@/types/resourceGrant";
 import type { MyEditableSkillItem } from "@/types/skillRepository";
 
 const api = vi.hoisted(() => ({ save: vi.fn() }));
@@ -31,14 +33,21 @@ vi.mock("@/components/providers/AuthorizationProvider", () => ({
 vi.mock("@/hooks/permission/usePermission", () => ({
   usePermission: () => ({ isReady: true, can: () => true }),
 }));
-vi.mock("@/hooks/group/useGroupList", () => ({
-  useGroupList: () => ({ data: { groups: [] } }),
-  useGroupDetails: () => ({
-    groups: [
-      { group_id: 1, group_name: "Current group" },
-      { group_id: 2, group_name: "Another group" },
-    ],
-  }),
+vi.mock("@/components/common/resource-grant/ResourceGrantField", () => ({
+  ResourceGrantField: ({ value, onChange }: {
+    value?: GrantDraft;
+    onChange: (value: GrantDraft) => void;
+  }) => (
+    <button
+      type="button"
+      onClick={() => onChange({
+        scope: "groups",
+        items: [{ group_id: 2, action: "view", group_name: "Another group", group_path: "Another group" }],
+      })}
+    >
+      {value?.items[0]?.group_name ?? "Set grants"}
+    </button>
+  ),
 }));
 vi.mock("@/hooks/useTagManagement", () => ({
   useTagLibraries: () => ({}),
@@ -73,15 +82,17 @@ vi.mock("@/services/agentConfigService", () => ({
 
 test("edits a repository skill in the same two steps as creation", async () => {
   render(
-    <App>
-      <SkillBuildModal
-        isOpen
-        repositoryLayout
-        editingSkill={skill}
-        onCancel={vi.fn()}
-        onSuccess={vi.fn()}
-      />
-    </App>
+    <QueryClientProvider client={new QueryClient()}>
+      <App>
+        <SkillBuildModal
+          isOpen
+          repositoryLayout
+          editingSkill={skill}
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+        />
+      </App>
+    </QueryClientProvider>
   );
 
   const description = await screen.findByLabelText(
@@ -95,16 +106,13 @@ test("edits a repository skill in the same two steps as creation", async () => {
   ).not.toBeNull();
   expect(screen.getByText("skillCreation.parameters")).toBeInTheDocument();
   expect(screen.getByLabelText("resourceCenter.search")).toBeVisible();
-  expect(screen.queryByRole("checkbox", { name: "Current group" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Set grants" })).toBeNull();
   fireEvent.change(description, { target: { value: "Updated description" } });
 
   fireEvent.click(screen.getByRole("button", { name: "skillCreation.next" }));
-  const anotherGroup = await screen.findByRole("checkbox", {
-    name: "Another group",
-  });
+  const grantButton = await screen.findByRole("button", { name: "Set grants" });
   expect(description).not.toBeVisible();
-  expect(screen.getByRole("checkbox", { name: "Current group" })).toBeChecked();
-  fireEvent.click(anotherGroup);
+  fireEvent.click(grantButton);
   fireEvent.click(
     screen.getByRole("button", { name: "skillCreation.previous" })
   );
@@ -112,6 +120,7 @@ test("edits a repository skill in the same two steps as creation", async () => {
   expect(description).toHaveValue("Updated description");
 
   fireEvent.click(screen.getByRole("button", { name: "skillCreation.next" }));
+  expect(await screen.findByRole("button", { name: "Another group" })).toBeVisible();
   fireEvent.click(
     await screen.findByRole("button", {
       name: "skillManagement.mode.saveChanges",
@@ -123,8 +132,7 @@ test("edits a repository skill in the same two steps as creation", async () => {
     name: skill.name,
     description: "Updated description",
     content: "# Skill instructions",
-    ingroup_permission: "READ_ONLY",
+    grant: { scope: "groups", items: [{ group_id: 2, action: "view" }] },
   });
-  expect(values.group_ids).toEqual(expect.arrayContaining([1, 2, 3]));
   expect(options).toMatchObject({ mode: "edit", skillId: skill.skill_id });
 });

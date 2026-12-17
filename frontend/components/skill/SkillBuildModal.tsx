@@ -882,6 +882,16 @@ export default function SkillBuildModal({
     />
   );
 
+  const grantField = (
+    <ResourceGrantField
+      resourceType="skill"
+      resourceId={editingSkill ? String(editingSkill.skill_id) : undefined}
+      tenantId={user?.tenantId}
+      value={grant}
+      onChange={setGrant}
+    />
+  );
+
   const renderDraftPanel = () => (
     <SkillDraftPanel
       form={form}
@@ -891,20 +901,15 @@ export default function SkillBuildModal({
       setActiveSkillTab={setActiveSkillTab}
       repositoryEditor={repositoryLayout}
       showRepositoryGroups={showGroupStep}
+      repositoryGroupSettings={
+        showGroupStep ? <div className="rounded-lg bg-background p-4">{grantField}</div> : undefined
+      }
       isStreaming={isStreaming}
       onNameChange={handleNameChange}
       textareaRefs={textareaRefs}
       shouldAutoScrollRef={shouldAutoScrollRef}
       onTextareaScroll={handleTextareaScroll}
-      grantField={
-        <ResourceGrantField
-          resourceType="skill"
-          resourceId={editingSkill ? String(editingSkill.skill_id) : undefined}
-          tenantId={user?.tenantId}
-          value={grant}
-          onChange={setGrant}
-        />
-      }
+      grantField={showGroupSteps ? undefined : grantField}
       tagResourceId={
         isEditMode && editingSkill?.skill_id
           ? String(editingSkill.skill_id)

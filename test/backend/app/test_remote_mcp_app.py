@@ -1499,7 +1499,7 @@ class TestListInventoryRead:
             resp = contract_client.get("/mcp/list", headers=AUTH_HEADER)
 
         assert resp.status_code == HTTPStatus.OK
-        mock_list.assert_awaited_once_with(tenant_id="tid", is_need_auth=False)
+        mock_list.assert_awaited_once_with(tenant_id="tid", is_need_auth=False, include_author=True)
         item = resp.json()["remote_mcp_server_list"][0]
         assert (item["permission"], item["registry_json"], item["config_json"], item["shared_fields"]) == (
             "READ_ONLY", None, None, None,
@@ -1513,7 +1513,7 @@ class TestListInventoryRead:
             resp = contract_client.get("/mcp/list", headers=AUTH_HEADER)
 
         assert resp.status_code == HTTPStatus.OK
-        mock_list.assert_awaited_once_with(tenant_id="tid", user_id="uid", is_need_auth=True)
+        mock_list.assert_awaited_once_with(tenant_id="tid", user_id="uid", is_need_auth=True, include_author=True)
         assert resp.json()["remote_mcp_server_list"] == [{"mcp_id": 1, "authorization_token": "tok", "permission": "EDIT"}]
 
 
