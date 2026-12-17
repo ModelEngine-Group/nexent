@@ -67,3 +67,14 @@ def test_noncallable_optional_reporting_hook_preserves_failure_and_owned_cleanup
         execute_adapter(SimpleNamespace())
     assert found.value is original
     adapter.close.assert_called_once_with()
+
+
+def test_factory_failure_keeps_the_original_error_and_closes_initialization(mocker):
+    error = ValueError("invalid configuration")
+    mocker.patch("nexent.core.agents.factory.AgentCoreFactory.create", side_effect=error)
+    detail = mocker.patch("nexent.core.agents.orchestration.execution.runtime_detail")
+    with pytest.raises(ValueError) as found:
+        execute_adapter(SimpleNamespace())
+    assert found.value is error
+    detail.assert_called_once_with("agent.execution.initialize")
+    assert detail.return_value.__exit__.call_args.args[1] is error

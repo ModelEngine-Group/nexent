@@ -312,6 +312,8 @@ def _load_core_agent_module():
     sys.modules["sdk.nexent.core.agents.cores.smolagents.context_contracts"] = context_runtime_contracts_mod
 
     monitor_mod = ModuleType("sdk.nexent.monitor")
+    monitor_mod.__path__ = [os.path.join(project_root, "sdk", "nexent", "monitor")]
+    monitor_mod.get_agent_monitoring_context = MagicMock(return_value=None)
     monitor_mod.get_monitoring_manager = MagicMock()
     sys.modules["sdk.nexent.monitor"] = monitor_mod
 

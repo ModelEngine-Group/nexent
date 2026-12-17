@@ -7,7 +7,7 @@ import logging
 import re
 from contextlib import suppress
 
-from contracts.constants.environment import APP_VERSION, RUNTIME_RUN_TTL_SECONDS
+from contracts.constants.environment import APP_VERSION, NEXENT_AGENT_CORE, RUNTIME_RUN_TTL_SECONDS
 from contracts.conversation import ConversationTarget, MessageRequest
 from contracts.errors.exceptions import AgentRunAlreadyActiveError, ForbiddenError, RuntimeCoordinationUnavailableError
 from infrastructure.agent_output.creator_history import (
@@ -332,7 +332,7 @@ async def start_creation_turn(
             runtime_state_service.bind_execution_message_async, user_id, conversation_id, durable.run_id, message_id,
         )):
             raise RuntimeCoordinationUnavailableError("Creator no longer owns its replay")
-        extra_metadata = {"app_version": APP_VERSION, "core_type": "smolagents", "creator_mode": f"nl2{kind}"}
+        extra_metadata = {"app_version": APP_VERSION, "core_type": NEXENT_AGENT_CORE, "creator_mode": f"nl2{kind}"}
         source_id = message_receipt.get("message_id")
         if type(source_id) is int and 0 < source_id <= 2147483647:
             extra_metadata["trajectory_source_message_id"] = str(source_id)

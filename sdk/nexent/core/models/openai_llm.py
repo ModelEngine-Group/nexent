@@ -893,6 +893,7 @@ class OpenAIModel(OpenAIServerModel):
                     )
                     message.raw = current_request
                     message.role = MessageRole.ASSISTANT
+                    message.model_request_id = getattr(_trajectory_capture, "request_id", None)
                     message.model_attempt_id = attempt_id
                     message.model_attempt_number = attempt
                     message.model_attempt_commit_deferred = (

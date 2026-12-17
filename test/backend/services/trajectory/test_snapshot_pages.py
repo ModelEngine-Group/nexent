@@ -37,7 +37,7 @@ def captured(tmp_path):
     )
 
 
-def capture(tmp_path, records, *, core_type="smolagents"):
+def capture(tmp_path, records, *, core_type="smolagents", root_end_ns=None):
     store = TrajectoryFileStore(tmp_path / "traces", authorize=lambda _: None)
     owner = CaptureIdentity("t", "u", "1", "7")
     run_id = str(uuid4())
@@ -68,6 +68,8 @@ def capture(tmp_path, records, *, core_type="smolagents"):
                 ],
             }
         )
+    if root_end_ns is not None:
+        spans[0]["endTimeUnixNano"] = str(root_end_ns)
     with store.start(owner, run_id, str(uuid4()), core_type=core_type) as writer:
         writer.append(
             [{"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]} for span in spans],
@@ -284,3 +286,28 @@ def test_unsupported_body_encoding_is_explicit(captured):
         "complete": False,
         "content_id": None,
     }
+
+
+@pytest.mark.parametrize("root_end_ns", [None, 1_109_000_000])
+def test_preparation_uses_the_full_execution_before_pagination(tmp_path, root_end_ns):
+    service, run_id = capture(tmp_path, [
+        ("root", "AGENT", {"nexent.trajectory.root": "true"}),
+        ("model", "LLM", {"input.value": "question"}),
+    ], root_end_ns=root_end_ns)
+    page = service.snapshot(ACTOR, "1", run_id, limit=1)
+    root, = page["nodes"]
+    assert root["id"] == "root" and root["model_call_count"] == 1
+    page = service.snapshot(ACTOR, "1", run_id, limit=1, cursor=page["next_cursor"])
+    step, = page["nodes"]
+    assert step["name"] == "agent.before_first_call" and step["duration_ms"] == 1
+    assert page["context_nodes"] == [root]
+    page = service.snapshot(ACTOR, "1", run_id, limit=1, cursor=page["next_cursor"])
+    model, = page["nodes"]
+    assert model["parent_id"] == root["id"] and step["finished_at"] == model["started_at"]
+    if root_end_ns is not None:
+        page = service.snapshot(ACTOR, "1", run_id, limit=1, cursor=page["next_cursor"])
+        after, = page["nodes"]
+        assert after["name"] == "agent.after_last_call" and after["duration_ms"] == 7
+        assert after["started_at"] == model["finished_at"] and after["finished_at"] == root["finished_at"]
+        assert page["context_nodes"] == [root] and root["direct_child_count"] == 3
+    assert page["next_cursor"] is None
