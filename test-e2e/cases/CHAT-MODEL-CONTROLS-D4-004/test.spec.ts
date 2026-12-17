@@ -12,6 +12,7 @@ async function prepareQueuedFirstTurn(
   await prepareWorkbench(page, 1, { reasoning: true });
   const preferenceWrites: string[] = [];
   const conversationId = entry === "newchat" ? 1306 : 1307;
+  let activeId = conversationId;
   const title = "Title before admission";
   const runs: Array<{
     model_id: number;
@@ -40,7 +41,7 @@ async function prepareQueuedFirstTurn(
         json: {
           data: path.endsWith("model_preferences")
             ? {
-                selected_model_id: queued ? null : runs[0].model_id,
+                selected_model_id: queued ? null : runs.at(-1)?.model_id,
                 model_parameter_preferences: {},
               }
             : {
@@ -57,11 +58,12 @@ async function prepareQueuedFirstTurn(
   await page.route("**/api/agent/run", async (route) => {
     runs.push(route.request().postDataJSON());
     const first = runs.length === 1;
+    if (!first && !runs.at(-1)?.conversation_id) activeId = 1308;
     if (first) submissionKey = route.request().headers()["idempotency-key"];
     await route.fulfill({
       contentType: "text/event-stream",
       headers: {
-        conversation_id: String(conversationId),
+        conversation_id: String(activeId),
         ...(first
           ? { "X-Conversation-Title-Managed": "true", run_id: "a".repeat(32) }
           : {}),
@@ -73,20 +75,20 @@ async function prepareQueuedFirstTurn(
     receipts.push(route.request().headers()["idempotency-key"]);
     return route.fulfill({
       json: {
-        conversation_id: conversationId,
+        conversation_id: activeId,
         run_id: "a".repeat(32),
         title,
         status: queued ? "queued" : "admitted",
       },
     });
   });
-  await page.route(/\/api\/conversation\/130[67](?:\?|$)/, (route) =>
+  await page.route(/\/api\/conversation\/130[678](?:\?|$)/, (route) =>
     route.fulfill({
       json: {
         code: 0,
         data: [
           {
-            conversation_id: conversationId,
+            conversation_id: Number(new URL(route.request().url()).pathname.split("/").pop()),
             conversation_title: title,
             agent_id: 7,
             first_turn_pending: queued,
@@ -244,6 +246,20 @@ journey("CHAT-MODEL-CONTROLS-D4-004", async ({ page, contract, expect }) => {
           expect(new URL(tab.url()).pathname).toMatch(new RegExp("/" + entry + "$"));
           expect(pending.runs).toHaveLength(2);
           expect(pending.preferenceWrites).toEqual([]);
+
+          if (entry === "newchat") {
+            await tab.getByRole("button", { name: "新对话", exact: true }).click();
+            await expect(selector).toContainText("Fixture Model");
+            await selector.click();
+            await tab.getByRole("option", { name: "Automatic Model", exact: true }).click();
+            await editor.fill("First turn after leaving history");
+            await editor.press("Enter");
+            await expect(tab.getByText("Queued answer 3", { exact: true })).toBeVisible();
+            expect(pending.runs).toHaveLength(3);
+            expect(pending.runs[2].model_id).toBe(3);
+            expect(pending.runs[2]).not.toHaveProperty("conversation_id");
+            await expect(selector).toContainText("Automatic Model");
+          }
         },
       );
     });

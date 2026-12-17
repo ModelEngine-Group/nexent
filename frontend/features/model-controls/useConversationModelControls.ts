@@ -13,6 +13,10 @@ import {
 import type { ModelOption } from "@/app/newchat/ui/model-selector";
 import { useConversationScopedState } from "@/hooks/chat/useConversationScopedState";
 import { automaticModelId } from "@/lib/modelSelection";
+import {
+  preferenceChannel,
+  preferenceScope,
+} from "@/lib/conversationPreferenceSync";
 import { subscribeRejectedSelection } from "./rejectedSelection";
 import {
   acknowledgeModelDrafts,
@@ -36,6 +40,7 @@ export function useConversationModelControls(
   const { message } = App.useApp();
   const { t } = useTranslation();
   const persisted = Boolean(conversationId && controlledModelId === undefined);
+  const syncScope = persisted ? preferenceScope(conversationId) : undefined;
   const queryKey = [
     "conversation-model-preferences",
     conversationId,
@@ -73,15 +78,24 @@ export function useConversationModelControls(
   const [menuOpen, setMenuOpen] = useConversationScopedState(owner, false);
   const [refreshRequested, requestRefresh] = useConversationScopedState(
     owner,
-    false
+    0
   );
   const canRefresh = persisted && !firstTurnPending && !save.isPending;
-  const { refetch } = selection;
+  useEffect(() => {
+    if (!syncScope || firstTurnPending) return;
+    const channel = preferenceChannel();
+    const onSave = (event: MessageEvent) => {
+      if (event.data === syncScope) requestRefresh((n) => n + 1);
+    };
+    channel?.addEventListener("message", onSave);
+    return () => channel?.removeEventListener("message", onSave);
+  }, [syncScope, firstTurnPending, requestRefresh]);
+
   useEffect(() => {
     if (!canRefresh) return;
     const foreground = () => {
       if (document.visibilityState === "visible" && navigator.onLine)
-        requestRefresh(true);
+        requestRefresh((n) => n + 1);
     };
     window.addEventListener("focus", foreground);
     document.addEventListener("visibilitychange", foreground);
@@ -94,13 +108,23 @@ export function useConversationModelControls(
   // Keep the current model while editing its parameters or streaming a reply.
   useEffect(() => {
     if (!refreshRequested || !canRefresh || menuOpen || isRunning) return;
-    void refetch({ cancelRefetch: false }).then(() => requestRefresh(false));
+    const queryKey = ["conversation-model-preferences", conversationId];
+    // Invalidation alone reuses an in-flight initial read with no cached data.
+    void client.cancelQueries({ queryKey, type: "active" });
+    let active = true;
+    void client.invalidateQueries({ queryKey }).then(() => {
+      if (active) requestRefresh((n) => (n === refreshRequested ? 0 : n));
+    });
+    return () => {
+      active = false;
+    };
   }, [
     refreshRequested,
     canRefresh,
     menuOpen,
     isRunning,
-    refetch,
+    client,
+    conversationId,
     requestRefresh,
   ]);
 
@@ -205,7 +229,7 @@ export function useConversationModelControls(
       }));
       if (persisted) {
         if (selection.data && !save.isPending) {
-          requestRefresh(false);
+          requestRefresh(0);
           save.mutate(modelId);
         }
       } else {

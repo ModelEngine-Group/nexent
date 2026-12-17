@@ -507,6 +507,7 @@ it("uses text-only knowledge rows in the Workbench drawer and preserves cancella
         knowledge_id: 1,
         name: "Alpha",
         description: "Knowledge details",
+        source: "nexent",
         tags: ["Finance"],
         embeddingModel: "model-a",
         permission: "READ_ONLY",

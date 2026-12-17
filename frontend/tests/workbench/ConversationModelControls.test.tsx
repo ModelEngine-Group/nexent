@@ -5,6 +5,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { App } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
+import { queryClient } from "@/lib/queryClient";
 import {
   bindModelDrafts,
   patchModelDraft,
@@ -54,6 +55,65 @@ const models: ModelOption[] = [
   { id: "1", name: "A", profileSchemaVersion: 1 },
   { id: "2", name: "B", profileSchemaVersion: 1 },
 ];
+
+it("refreshes only matching tab preferences after a save, without waiting for focus", async () => {
+  const channel = Object.assign(new EventTarget(), { postMessage: vi.fn() });
+  vi.stubGlobal("BroadcastChannel", class { constructor() { return channel; } });
+  const client = queryClient;
+  client.setQueryData(["currentUserInfo"], { user: { tenantId: "t", id: "u" } });
+  const parameters = ["conversation-model-preferences", 321, 2];
+  let finishInitial!: (result: { selected_model_id: number }) => void;
+  api.getConversationModelSelection.mockReturnValueOnce(
+    new Promise((resolve) => { finishInitial = resolve; })
+  );
+  const receive = (data: string) =>
+    act(() => { channel.dispatchEvent(new MessageEvent("message", { data })); });
+  const tab = renderHook(
+    () => useConversationModelControls(models, "tab", "1", undefined, 321),
+    { wrapper: ({ children }) => (
+      <App><QueryClientProvider client={client}>{children}</QueryClientProvider></App>
+    ) }
+  );
+  try {
+    const scope = JSON.stringify(["t", "u", 321]);
+    // Another tab saves while this tab is still opening the conversation.
+    receive(scope);
+    await act(async () => finishInitial({ selected_model_id: 1 }));
+    await waitFor(() => expect(tab.result.current.canSend).toBe(true));
+    expect(tab.result.current.snapshot).toEqual({ model_id: 2 });
+    client.setQueryData(parameters, {});
+    api.getConversationModelSelection.mockClear();
+    selected = 1;
+    receive(JSON.stringify(["t", "other", 321]));
+    receive(JSON.stringify(["other", "u", 321]));
+    receive(JSON.stringify(["t", "u", 322]));
+    expect(api.getConversationModelSelection).not.toHaveBeenCalled();
+    act(() => tab.result.current.onMenuOpenChange(true));
+    receive(scope);
+    expect(api.getConversationModelSelection).not.toHaveBeenCalled();
+    expect(tab.result.current.canSend).toBe(false);
+    let finish!: (result: { selected_model_id: number }) => void;
+    api.getConversationModelSelection.mockReturnValueOnce(
+      new Promise((resolve) => { finish = resolve; })
+    );
+    act(() => tab.result.current.onMenuOpenChange(false));
+    expect(api.getConversationModelSelection).toHaveBeenCalledTimes(1);
+    // A newer save wins even when the first read finishes last.
+    receive(scope);
+    await waitFor(() => expect(tab.result.current.snapshot).toEqual({ model_id: 1 }));
+    await act(async () => finish({ selected_model_id: 2 }));
+    expect(tab.result.current.snapshot).toEqual({ model_id: 1 });
+    expect(tab.result.current.canSend).toBe(true);
+    expect(client.getQueryState(parameters)?.isInvalidated).toBe(true);
+    expect(channel.postMessage).not.toHaveBeenCalled();
+    tab.unmount();
+    receive(scope);
+    expect(api.getConversationModelSelection).toHaveBeenCalledTimes(2);
+  } finally {
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});
 
 it("refreshes the saved selection on foreground before the next turn", async () => {
   const tab = () =>

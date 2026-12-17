@@ -20,7 +20,10 @@ import {
 import { searchAgentInfo } from "@/services/agentConfigService";
 import { useAgentStore } from "@/stores/agentStore";
 import WorkbenchPage from "@/features/workbench/WorkbenchPage";
-import { conversationService } from "@/services/conversationService";
+import {
+  CONVERSATION_HISTORY_TURN_LIMIT,
+  conversationService,
+} from "@/services/conversationService";
 import { QueryClient } from "@tanstack/react-query";
 import { createConversationDetailLoader } from "@/lib/conversationDetails";
 
@@ -258,7 +261,9 @@ vi.mock("@/features/workbench", async () => {
   };
 });
 vi.mock("@/services/conversationService", () => ({
+  CONVERSATION_HISTORY_TURN_LIMIT: 20,
   conversationService: {
+    getFirstSubmission: vi.fn(),
     getById: vi.fn(),
     getKnowledgeCapabilities: vi.fn(),
     updateWorkbenchConfig: vi.fn(),
@@ -502,7 +507,13 @@ it.each(["pending", "unavailable"])(
         new Error("History unavailable")
       );
     }
-    act(() => before.onServerConversationId("303"));
+    const receipt = deferred<Awaited<ReturnType<typeof conversationService.getFirstSubmission>>>();
+    vi.mocked(conversationService.getFirstSubmission).mockReturnValueOnce(receipt.promise);
+    act(() => {
+      const first = before.firstSubmission;
+      first.acknowledged(first.begin("{}", "Hello", "local-new"), "303", true, vi.fn());
+      before.onServerConversationId("303", "Hello", true);
+    });
     expect(screen.getByRole("textbox", { name: "workbench draft" })).toBe(
       draft
     );
@@ -515,6 +526,16 @@ it.each(["pending", "unavailable"])(
       workbenchConfig: before.workbenchConfig,
       workbenchConfigVersion: 1,
     });
+    // Admission triggers a readiness read, without replacing the live thread.
+    view.items = [{ id: "local-new", remoteId: "303" }];
+    await act(async () => receipt.resolve({
+      conversation_id: 303, run_id: "run", status: "admitted", title: "Hello",
+    }));
+    expect(conversationService.getById).toHaveBeenCalledWith("303", {
+      turnLimit: CONVERSATION_HISTORY_TURN_LIMIT,
+    });
+    expect(view.props?.runtimeMetadata).toEqual({ owner: "live run" });
+    expect(view.props?.knowledgeScope).toEqual(scope(77));
     view.running = false;
     view.listLoading = true;
     page.rerender(<WorkbenchPage />);
@@ -523,7 +544,7 @@ it.each(["pending", "unavailable"])(
     expect(screen.getByRole("textbox", { name: "workbench draft" })).toBe(
       draft
     );
-    expect(conversationService.getById).not.toHaveBeenCalled();
+    expect(conversationService.getById).toHaveBeenCalledTimes(1);
 
     vi.mocked(conversationService.getById).mockImplementation(async (id) =>
       detail(Number(id))
@@ -539,7 +560,9 @@ it.each(["pending", "unavailable"])(
     await waitFor(() =>
       expect(view.props?.runtimeMetadata).toEqual({ owner: "303" })
     );
-    expect(conversationService.getById).toHaveBeenCalledWith("303");
+    expect(conversationService.getById).toHaveBeenLastCalledWith("303", {
+      turnLimit: CONVERSATION_HISTORY_TURN_LIMIT,
+    });
     expect(view.props?.knowledgeScope).toEqual(scope(303));
   }
 );

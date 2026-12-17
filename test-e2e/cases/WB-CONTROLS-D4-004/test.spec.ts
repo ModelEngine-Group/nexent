@@ -25,7 +25,7 @@ journey("WB-CONTROLS-D4-004", async ({ page, contract }) => {
     is_available: true,
     description: "AIDP search",
     params: [
-      { name: "kds_list", type: "string", optional: true, default: "[]" },
+      { name: "index_names", type: "array", optional: true, default: [] },
     ],
   };
   page.on("request", (request) => {
@@ -147,7 +147,7 @@ journey("WB-CONTROLS-D4-004", async ({ page, contract }) => {
     expect(editor.updates[0]).toMatchObject({
       agent_id: 42,
       enabled_tool_ids: [9001],
-      tool_params: { 9001: { kds_list: '["kds:beta"]' } },
+      tool_params: { 9001: { index_names: ["kds:beta"] } },
     });
     await page
       .getByRole("button", { name: "点击添加知识库", exact: true })

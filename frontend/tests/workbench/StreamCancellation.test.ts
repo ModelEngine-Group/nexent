@@ -591,6 +591,39 @@ it.each([true, false])(
   }
 );
 
+it.each([
+  ["stopped", "cancelled", "", ""],
+  ["failed", "error", "", ""],
+  ["stopped", "cancelled", "final_answer", "Partial answer"],
+  ["stopped", "cancelled", "text", "Legacy answer"],
+])("restores %s history as %s with only visible content (%s)", async (status, reason, type, text) => {
+  const detail = {
+    conversation_id: "42",
+    create_time: 0,
+    message: [{
+      role: "assistant",
+      message_id: 5,
+      status,
+      message: [
+        { type: "agent_new_run", content: "Run workspace: private path" },
+        { type: "step_count", content: "1" },
+        ...(type ? [{ type, content: text }] : []),
+      ],
+    }],
+  } as ApiConversationDetail;
+  const adapter = new RemoteConversationHistoryAdapter(
+    () => "42",
+    async () => ({ remoteId: "42", externalId: "42" }),
+    async () => detail
+  );
+  const { messages } = await adapter.load();
+  expect(messages).toHaveLength(1);
+  expect(messages[0].message).toMatchObject({
+    status: { type: "incomplete", reason },
+    content: text ? [{ type: "text", text }] : [],
+  });
+});
+
 it("restores per-hit snapshots into historical tool content and final source parts", async () => {
   const detail = {
     conversation_id: "42",

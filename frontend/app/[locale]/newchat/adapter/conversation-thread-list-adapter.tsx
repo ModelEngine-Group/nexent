@@ -1340,16 +1340,11 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         }
 
         if (content.length === 0) {
+          // Only legacy text is displayable here. Run events can contain the
+          // augmented prompt even when the assistant never produced an answer.
           const fallbackText = messageParts
             .filter(
-              (part) =>
-                ![
-                  "skill_file_uploads",
-                  "nl2a_state",
-                  "nl2a",
-                  "history_summary",
-                  "history_summary_display",
-                ].includes(part.type)
+              (part) => part.type === "text" && typeof part.content === "string"
             )
             .map((part) => part.content)
             .join("\n");
@@ -1447,7 +1442,10 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       // Keep the message so its restored metadata can render the card.
       if (
         (historicalCardAction || historicalNl2a || historicalWorkflowStates.length > 0 ||
-          (msg.role === "assistant" && msg.status === "streaming")) &&
+          (msg.role === "assistant" &&
+            (msg.status === "streaming" ||
+              msg.status === "stopped" ||
+              msg.status === "failed"))) &&
         content.length === 0
       ) {
         content.push({ type: "text", text: "" });

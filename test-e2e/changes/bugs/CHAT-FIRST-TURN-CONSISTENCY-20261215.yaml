@@ -20,11 +20,14 @@ change:
   affected_cases:
     existing: [WB-EXECUTION-RECOVERY-D4-001, CHAT-RUN-STATUS-D4-001, CHAT-MODEL-CONTROLS-D3-001]
     added: [CHAT-MODEL-CONTROLS-D4-004]
-    modified: [WB-CONTROLS-D4-003, CHAT-MODEL-CONTROLS-D3-002]
+    modified: [WB-CONTROLS-D4-003, WB-CONTROLS-D4-004, CHAT-MODEL-CONTROLS-D3-002]
     retired: []
   traditional_ut:
     decision: strengthen
     behaviors:
+    - Keep the local model choice during temporary thread initialization after leaving history.
+    - Restore stopped answers without displaying internal run events and preserve partial answers.
+    - Reload saved preferences in other tabs for the same user and conversation after editing or streaming ends.
     - Restore the active server ID on refresh after receipt cleanup without reissuing the first request.
     - Isolate two local submissions with identical text and retain the original key for recovery.
     - After a queued stop, save the explicit selection on the next send and preserve unsaved knowledge choices on tab activation.
@@ -40,9 +43,17 @@ change:
     - frontend/tests/workbench/ConversationResume.test.tsx
     - frontend/tests/workbench/CreatorConversationRuntime.test.tsx
     - frontend/tests/workbench/ConversationModelControls.test.tsx
+    - frontend/tests/workbench/ConversationModelThreadIdentity.test.tsx
+    - frontend/tests/workbench/WorkbenchPageLifecycle.test.tsx
+    - frontend/tests/workbench/AgentHistoryList.test.tsx
+    - frontend/tests/workbench/KnowledgePicker.test.tsx
+    - frontend/tests/workbench/SharedResourceComponents.test.tsx
     - frontend/tests/workbench/StreamCancellation.test.ts
     - frontend/tests/workbench/ConversationModelDrafts.test.ts
     - frontend/tests/component/savedModelPreferences.test.tsx
+    - frontend/tests/component/modelProfileServiceContract.test.tsx
+    - frontend/tests/component/historyThreadTrigger.test.tsx
+    - frontend/tests/component/workbenchConversationLayout.test.tsx
     - frontend/tests/workbench/ModelParameterField.test.tsx
     - test/backend/database/test_first_turn_configuration.py
     - test/backend/runtime/test_first_turn_cancellation.py
