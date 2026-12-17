@@ -38,6 +38,7 @@ const EDGE_COLOR = "#94A3B8";
 const EDGE_SELECTED_COLOR = "#0067D1";
 
 export interface AidpGraphSelection {
+  reveal?: boolean;
   kind: "node" | "edge";
   id: string;
 }
@@ -150,6 +151,44 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     fittedRef.current = true;
   }, [hideTip]);
   const lastFitSignalRef = useRef(fitSignal);
+  const revealed = useRef<AidpGraphSelection | null>(null);
+  // Preserve zoom and the user's camera while following links in the detail
+  // panel. Pan only if the new selection would be outside the visible area.
+  useEffect(() => {
+    if (
+      !selection?.reveal ||
+      selection.kind !== "node" ||
+      revealed.current === selection
+    )
+      return;
+    const point = layout.positions[selection.id];
+    if (!point || !viewport.width || !viewport.height) return;
+    const frame = requestAnimationFrame(() => {
+      revealed.current = selection;
+      const left = insets.left,
+        right = viewport.width - insets.right;
+      const top = insets.top,
+        bottom = viewport.height - insets.bottom;
+      setView((current) => {
+        const x = point.x * current.scale + current.tx;
+        const y = point.y * current.scale + current.ty;
+        const pad = (layout.radius[selection.id] || 14) * current.scale + 8;
+        if (
+          x >= left + pad &&
+          x <= right - pad &&
+          y >= top + pad &&
+          y <= bottom - pad
+        )
+          return current;
+        return {
+          ...current,
+          tx: current.tx + (left + right) / 2 - x,
+          ty: current.ty + (top + bottom) / 2 - y,
+        };
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selection, layout.positions, layout.radius, insets, viewport]);
 
   useEffect(() => {
     const element = containerRef.current;
@@ -625,11 +664,11 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
         style={{ overflowWrap: "anywhere" }}
       />
 
-      <div className="absolute bottom-3 right-3 z-20 flex flex-col items-center gap-1 rounded-lg border border-gray-200 bg-white/95 p-1 shadow-lg backdrop-blur">
+      <div className="absolute bottom-3 right-3 z-20 flex items-center gap-1 rounded-lg border border-gray-200 bg-white/95 p-1 shadow-lg backdrop-blur">
         <span className="px-1 text-[10px] tabular-nums text-gray-500">
           {Math.round(view.scale * 100)}%
         </span>
-        <Tooltip title={labels.fit} placement="left">
+        <Tooltip title={labels.fit} placement="top">
           <Button
             type="text"
             size="small"
@@ -640,7 +679,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
         </Tooltip>
         <Tooltip
           title={isFullscreen ? labels.exitFullscreen : labels.fullscreen}
-          placement="left"
+          placement="top"
         >
           <Button
             type="text"
@@ -654,8 +693,8 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
             onClick={onToggleFullscreen}
           />
         </Tooltip>
-        <span className="h-px w-5 bg-gray-200" />
-        <Tooltip title={labels.zoomIn} placement="left">
+        <span className="h-5 w-px bg-gray-200" />
+        <Tooltip title={labels.zoomIn} placement="top">
           <Button
             type="text"
             size="small"
@@ -664,7 +703,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
             onClick={() => zoomAt(viewport.width / 2, viewport.height / 2, 1.2)}
           />
         </Tooltip>
-        <Tooltip title={labels.zoomOut} placement="left">
+        <Tooltip title={labels.zoomOut} placement="top">
           <Button
             type="text"
             size="small"

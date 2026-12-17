@@ -11,7 +11,13 @@ import React, {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useGraphRelationNames } from "./hooks/useGraphRelationNames";
-import { useParams, useRouter } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
+import AidpGraphNodeDetail from "./AidpGraphNodeDetail";
+import {
+  indexVisibleGraph,
+  loadedSources,
+  searchScore,
+} from "./utils/graphNodeDetail";
 
 import {
   Alert,
@@ -82,7 +88,11 @@ const NODE_DETAIL_REQUIRED_KEYS: Record<string, string[]> = {
  * contract field is genuinely missing; otherwise the loaded node is enough.
  */
 const needsNodeDetail = (node: AidpGraphNode): boolean => {
-  if (node.type === "entity" && node.properties.is_standard !== undefined)
+  if (
+    node.type === "entity" &&
+    (node.properties.is_standard !== undefined ||
+      node.properties.term_code != null)
+  )
     return false;
   const required = NODE_DETAIL_REQUIRED_KEYS[node.type];
   if (!required) {
@@ -90,34 +100,6 @@ const needsNodeDetail = (node: AidpGraphNode): boolean => {
   }
   return required.some((key) => node.properties[key] === undefined);
 };
-
-const NODE_INFO_PROPERTY_KEYS = new Set([
-  "id",
-  "name",
-  "type",
-  "node_type",
-  "text",
-  "score",
-  "labels",
-  "tags",
-  "label",
-  "category",
-  "description",
-  "entity_id",
-  "entityId",
-  "entity_type",
-  "entityType",
-  "file_path",
-  "filePath",
-  "node_status",
-  "nodeStatus",
-  "status",
-  "chunk_ids",
-  "doc_id",
-  "chunk_id",
-  "is_standard",
-  "term_code",
-]);
 
 const displayValue = (value: unknown): string => {
   if (value === undefined || value === null || value === "") return UNKNOWN;
@@ -151,9 +133,6 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
 }) => {
   const { t } = useTranslation();
   const relations = useGraphRelationNames();
-  const router = useRouter();
-  const params = useParams();
-  const locale = (params?.locale as string) || "zh";
   const [hopOverride, setHopOverride] = useState<number | null>(null);
   const expansionHop = hopOverride ?? defaultHop;
   const canvas = useAidpGraphCanvas(
@@ -165,10 +144,27 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
   const statsQuery = useAidpGraphStatistics(knowledgeBaseId, graphEnabled);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
-  const [statsOpen, setStatsOpen] = useState(true);
+  const [compact, setCompact] = useState(false);
+  const [stacked, setStacked] = useState(false);
+  const [statsRequested, setStatsOpen] = useState(true);
   const [detailOpen, setDetailOpen] = useState(true);
+  const statsOpen = statsRequested && !(compact && detailOpen);
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width;
+      if (!width) return;
+      setCompact(width < 980);
+      setStacked(width < 670);
+    });
+    observer.observe(shell);
+    return () => observer.disconnect();
+  }, []);
+
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [selection, setSelection] = useState<AidpGraphSelection | null>(null);
+  const [history, setHistory] = useState<string[]>([]);
   const [searchKeyword, setSearchKeyword] = useState("");
   const [searchTopk, setSearchTopk] = useState(10);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -184,12 +180,12 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
   const [fitSignal, setFitSignal] = useState(0);
   const canvasInsets = useMemo(
     () => ({
-      left: statsOpen ? 330 : 98,
-      right: detailOpen ? 312 : 106,
+      left: statsOpen ? 330 : stacked ? 38 : 98,
+      right: detailOpen && !stacked ? 360 : stacked ? 38 : 106,
       top: 16,
-      bottom: 56,
+      bottom: stacked && detailOpen ? 310 : 56,
     }),
-    [detailOpen, statsOpen]
+    [detailOpen, statsOpen, stacked]
   );
 
   useEffect(() => {
@@ -254,13 +250,30 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
       ),
     [canvas.nodes, canvas.edges, canvas.layout, mode, t]
   );
+  const loaded = useMemo(
+    () => indexVisibleGraph(canvas.nodes, canvas.edges),
+    [canvas.nodes, canvas.edges]
+  );
+  const visible = useMemo(
+    () =>
+      mode.kind === "all"
+        ? loaded
+        : indexVisibleGraph(
+            projected.nodes,
+            mode.kind === "groups" ? [] : projected.edges
+          ),
+    [loaded, mode.kind, projected.nodes, projected.edges]
+  );
   const matchIds = useMemo(
     () => new Set(searchResults?.map((node) => node.id)),
     [searchResults]
   );
   const changeView = useCallback((next: GraphView) => {
+    if (next.kind === "members" || next.kind === "groups") {
+      setHistory([]);
+      setSelection(null);
+    }
     setMode(next);
-    if (next.kind !== "near") setSelection(null);
     setFitSignal((value) => value + 1);
   }, []);
   const openGroup = (ids: string[]) =>
@@ -293,9 +306,7 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
   }, [canvas.nodes]);
 
   const currentNode =
-    selection?.kind === "node"
-      ? canvas.nodes.find((node) => node.id === selection.id)
-      : null;
+    selection?.kind === "node" ? visible.byId.get(selection.id) : null;
   const currentEdge =
     selection?.kind === "edge"
       ? canvas.edges.find((edge) => edge.id === selection.id)
@@ -313,27 +324,47 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
       : null
   );
   const selectedEdge = edgeDetail.data ?? currentEdge;
+  const searchMatch = currentNode
+    ? searchResults?.find((node) => node.id === currentNode.id)
+    : undefined;
   const selectedNode = useMemo(() => {
-    if (selection?.kind !== "node") return null;
-    const match = searchResults?.find((node) => node.id === selection.id);
-    const node = nodeDetail.data || currentNode || match;
-    if (!node) return null;
+    if (!currentNode) return null;
+    const node = nodeDetail.data || currentNode;
     return {
       ...node,
       properties: {
         ...currentNode?.properties,
-        ...match?.properties,
+        ...searchMatch?.properties,
         ...nodeDetail.data?.properties,
       },
     };
-  }, [currentNode, nodeDetail.data, searchResults, selection]);
+  }, [currentNode, nodeDetail.data, searchMatch]);
+
+  const sources = useMemo(
+    () => (selectedNode ? loadedSources(selectedNode, loaded) : []),
+    [selectedNode, loaded]
+  );
+  const previousIndex = history.findLastIndex(
+    (id) => id !== currentNode?.id && loaded.byId.has(id)
+  );
+  const navigateToNode = (id: string, back = false) => {
+    if (!currentNode || currentNode.id === id) return;
+    setHistory((previous) =>
+      back
+        ? previous.slice(0, previousIndex)
+        : [...previous.slice(-49), currentNode.id]
+    );
+    if (mode.kind === "near") changeView({ kind: "near", id });
+    else if (!visible.byId.has(id)) changeView({ kind: "all" });
+    setSelection({ kind: "node", id, reveal: true });
+  };
 
   const nodeName = useCallback(
     (nodeId: string): string =>
-      canvas.nodes.find((node) => node.id === nodeId)?.name ||
+      visible.byId.get(nodeId)?.name ||
       searchResults?.find((node) => node.id === nodeId)?.name ||
       nodeId,
-    [canvas.nodes, searchResults]
+    [visible.byId, searchResults]
   );
 
   const selectedSearchNodes = useMemo(
@@ -383,37 +414,46 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
   }, []);
 
   const handleSelectNode = useCallback((node: AidpGraphNode) => {
+    setHistory([]);
+    setDetailOpen(true);
     setSelection({ kind: "node", id: node.id });
+    setMode((current) =>
+      current.kind === "near" ? { kind: "near", id: node.id } : current
+    );
   }, []);
 
   const handleSelectEdge = useCallback((edge: AidpGraphEdge) => {
+    setHistory([]);
+    setDetailOpen(true);
     setSelection({ kind: "edge", id: edge.id });
   }, []);
 
   const handleExpandNextLevel = useCallback(
     (node: AidpGraphNode) => {
-      handleSelectNode(node);
+      if (node.id !== focusId) handleSelectNode(node);
       if (mode.kind === "members") setMode({ kind: "all" });
       if (mode.kind === "near") changeView({ kind: "near", id: node.id });
       void canvas.expandNextLevel(node.id);
     },
-    [canvas, handleSelectNode, mode.kind, changeView]
+    [canvas, focusId, handleSelectNode, mode.kind, changeView]
   );
 
   const handleViewSearchSubgraph = useCallback(async () => {
     if (selectedSearchNodes.length === 0) return;
+    if (!(await canvas.replaceWithMains(selectedSearchNodes, expansionHop)))
+      return;
     setMode({ kind: "all" });
-    await canvas.replaceWithMains(selectedSearchNodes, expansionHop);
-    setSelection({ kind: "node", id: selectedSearchNodes[0].id });
+    handleSelectNode(selectedSearchNodes[0]);
     setFitSignal((current) => current + 1);
-  }, [canvas, expansionHop, selectedSearchNodes]);
+  }, [canvas, expansionHop, selectedSearchNodes, handleSelectNode]);
 
   const handleMergeSearchResults = useCallback(async () => {
     if (selectedSearchNodes.length === 0) return;
+    if (!(await canvas.mergeWithMains(selectedSearchNodes, expansionHop)))
+      return;
     setMode({ kind: "all" });
-    await canvas.mergeWithMains(selectedSearchNodes, expansionHop);
-    setSelection({ kind: "node", id: selectedSearchNodes[0].id });
-  }, [canvas, expansionHop, selectedSearchNodes]);
+    handleSelectNode(selectedSearchNodes[0]);
+  }, [canvas, expansionHop, selectedSearchNodes, handleSelectNode]);
 
   const handleToggleSearchResult = useCallback(
     (nodeId: string, checked: boolean) => {
@@ -438,6 +478,7 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
   const handleRefresh = useCallback(() => {
     setMode({ kind: "all" });
     setSelection(null);
+    setHistory([]);
     clearSearch();
     void invalidateGraph("none");
     void canvas.reload();
@@ -495,61 +536,6 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     );
   };
 
-  const firstPropertyText = useCallback(
-    (properties: Record<string, unknown>, keys: string[]): string | null => {
-      for (const key of keys) {
-        const value = properties[key];
-        if (value === undefined || value === null || value === "") continue;
-        if (Array.isArray(value) && value.length === 0) continue;
-        if (typeof value === "boolean")
-          return t(value ? "common.yes" : "common.no");
-        return Array.isArray(value)
-          ? value.map((item) => displayValue(item)).join(", ")
-          : displayValue(value);
-      }
-      return null;
-    },
-    [t]
-  );
-
-  const sourceFileId = selectedNode
-    ? firstPropertyText(selectedNode.properties, [
-        "doc_id",
-        "file_uuid",
-        "fileUuid",
-      ])
-    : null;
-  const sourceChunkId = selectedNode
-    ? firstPropertyText(selectedNode.properties, ["chunk_id", "chunkId"])
-    : null;
-  const sourceFileName = selectedNode
-    ? firstPropertyText(selectedNode.properties, [
-        "file_name",
-        "fileName",
-        "original_file_name",
-        "originalFileName",
-      ])
-    : null;
-  const canOpenSource = Boolean(sourceFileId && sourceChunkId);
-
-  const handleOpenSource = useCallback(() => {
-    if (!sourceFileId || !sourceChunkId) return;
-    const search = new URLSearchParams({
-      kb: knowledgeBaseId,
-      file: sourceFileId,
-      chunk: sourceChunkId,
-    });
-    if (sourceFileName) search.set("name", sourceFileName);
-    router.push(`/${locale}/knowledges/detail/file?${search.toString()}`);
-  }, [
-    knowledgeBaseId,
-    locale,
-    router,
-    sourceChunkId,
-    sourceFileId,
-    sourceFileName,
-  ]);
-
   const nodeTypeName = useCallback(
     (type: string) => {
       switch (type) {
@@ -565,61 +551,6 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     },
     [t]
   );
-
-  const nodeInfoRows = useMemo(() => {
-    if (!selectedNode) return [];
-    const properties = selectedNode.properties;
-    const rows: Array<{ label: string; value: string }> = [
-      { label: t("aidpKnowledge.graphNodeId"), value: selectedNode.id },
-      {
-        label: t("aidpKnowledge.graphColorByType"),
-        value: nodeTypeName(selectedNode.type),
-      },
-    ];
-    const addRow = (labelKey: string, keys: string[]) => {
-      const value = firstPropertyText(properties, keys);
-      if (value) rows.push({ label: t(labelKey), value });
-    };
-    addRow("aidpKnowledge.graphNodeLabel", ["labels", "tags", "label"]);
-    addRow("aidpKnowledge.graphNodeCategory", ["category"]);
-    return rows;
-  }, [firstPropertyText, nodeTypeName, selectedNode, t]);
-
-  const nodeAttributeRows = useMemo(() => {
-    if (!selectedNode) return [];
-    const properties = selectedNode.properties;
-    const rows: Array<{ label: string; value: string }> = [];
-    const addRow = (labelKey: string, keys: string[]) => {
-      const value = firstPropertyText(properties, keys);
-      if (value) rows.push({ label: t(labelKey), value });
-    };
-    if (properties.text !== selectedNode.name) {
-      addRow("aidpKnowledge.graphNodeText", ["text"]);
-    }
-    addRow("aidpKnowledge.graphNodeScore", ["score"]);
-    addRow("aidpKnowledge.graphNodeDescription", ["description"]);
-    addRow("aidpKnowledge.graphEntityId", ["entity_id", "entityId"]);
-    addRow("aidpKnowledge.graphEntityType", ["entity_type", "entityType"]);
-    addRow("aidpKnowledge.graphFilePath", ["file_path", "filePath"]);
-    addRow("aidpKnowledge.graphNodeStatus", [
-      "node_status",
-      "nodeStatus",
-      "status",
-    ]);
-    addRow("aidpKnowledge.graphNodeDocId", ["doc_id"]);
-    addRow("aidpKnowledge.graphNodeChunkId", ["chunk_id"]);
-    addRow("aidpKnowledge.graphNodeChunkIds", ["chunk_ids"]);
-    addRow("aidpKnowledge.graphNodeIsStandard", ["is_standard"]);
-    addRow("aidpKnowledge.graphNodeTermCode", ["term_code"]);
-    return rows;
-  }, [firstPropertyText, selectedNode, t]);
-
-  const remainingNodeProperties = useMemo(() => {
-    if (!selectedNode) return [];
-    return Object.entries(selectedNode.properties).filter(
-      ([key]) => !NODE_INFO_PROPERTY_KEYS.has(key)
-    );
-  }, [selectedNode]);
 
   return (
     <div className="flex min-h-0 flex-col gap-2">
@@ -863,14 +794,10 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
                               {node.name}
                             </span>
                           </Tooltip>
-                          {(node.properties.score ??
-                            node.properties.similarity) !== undefined && (
+                          {searchScore(node) !== undefined && (
                             <span className="shrink-0 text-[11px] text-gray-500">
                               {t("aidpKnowledge.graphSimilarity", {
-                                score: displayValue(
-                                  node.properties.score ??
-                                    node.properties.similarity
-                                ),
+                                score: searchScore(node),
                               })}
                             </span>
                           )}
@@ -914,7 +841,7 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
           )}
 
           {statsOpen ? (
-            <aside className="absolute left-3 top-3 z-20 flex max-h-[calc(100%-1.5rem)] w-[300px] flex-col overflow-hidden rounded-lg border border-gray-200 bg-white/95 shadow-xl backdrop-blur">
+            <aside className="absolute left-3 top-3 z-20 flex max-h-[calc(100%-1.5rem)] w-[300px] max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-lg border border-gray-200 bg-white/95 shadow-xl backdrop-blur">
               <div className="flex items-center justify-between border-b border-gray-100 px-3 py-2">
                 <h3 className="text-xs font-semibold text-gray-800">
                   {t("aidpKnowledge.graphStatsTitle")}
@@ -1036,7 +963,10 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
               className="absolute left-0 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-1 rounded-r-lg border border-l-0 border-gray-200 bg-white px-1.5 py-3 text-xs text-gray-700 shadow-lg hover:bg-gray-50"
               title={t("aidpKnowledge.graphExpandStats")}
               aria-label={t("aidpKnowledge.graphExpandStats")}
-              onClick={() => setStatsOpen(true)}
+              onClick={() => {
+                if (compact) setDetailOpen(false);
+                setStatsOpen(true);
+              }}
             >
               <RightOutlined />
               <span className="[writing-mode:vertical-rl]">
@@ -1046,17 +976,27 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
           )}
 
           {detailOpen ? (
-            <aside className="absolute right-3 top-3 z-20 flex max-h-[calc(100%-8rem)] w-[282px] flex-col overflow-hidden rounded-lg border border-gray-200 bg-white/95 shadow-xl backdrop-blur">
+            <aside
+              className={`absolute right-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-lg border border-gray-200 bg-white shadow-lg ${stacked ? "bottom-14 max-h-[min(240px,50%)] w-full" : "top-3 max-h-[calc(100%-4.5rem)] w-[330px]"}`}
+            >
               <div className="flex items-center justify-between gap-2 border-b border-gray-100 px-3 py-2">
-                <Tooltip title={selectedNode?.name}>
-                  <h3 className="truncate text-xs font-semibold text-gray-800">
-                    {selectedNode
-                      ? selectedNode.name
-                      : selectedEdge
-                        ? t("aidpKnowledge.graphEdgeDetailTitle")
-                        : t("aidpKnowledge.graphPanelDetail")}
-                  </h3>
-                </Tooltip>
+                {selectedNode && previousIndex >= 0 && (
+                  <Button
+                    type="text"
+                    size="small"
+                    aria-label={t("aidpKnowledge.graphBackToNode")}
+                    title={t("aidpKnowledge.graphBackToNode")}
+                    icon={<ArrowLeft size={16} />}
+                    onClick={() => navigateToNode(history[previousIndex], true)}
+                  />
+                )}
+                <h3 className="min-w-0 flex-1 text-sm font-semibold text-gray-800">
+                  {selectedNode
+                    ? t("aidpKnowledge.graphNodeDetailTitle")
+                    : selectedEdge
+                      ? t("aidpKnowledge.graphEdgeDetailTitle")
+                      : t("aidpKnowledge.graphPanelDetail")}
+                </h3>
                 {(nodeDetail.isFetching || edgeDetail.isFetching) && (
                   <Spin size="small" />
                 )}
@@ -1068,81 +1008,34 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
                   onClick={() => setDetailOpen(false)}
                 />
               </div>
-              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+              <div
+                key={selection?.id}
+                className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
+              >
                 {selectedNode ? (
-                  <>
-                    <section>
-                      <h4 className="mb-2 text-[11px] font-medium text-gray-600">
-                        {t("aidpKnowledge.graphNodeInfo")}
-                      </h4>
-                      <dl className="space-y-1">
-                        {nodeInfoRows.map((row) => (
-                          <div
-                            key={row.label}
-                            className="flex items-start justify-between gap-2"
-                          >
-                            <dt className="shrink-0 text-[11px] text-gray-500">
-                              {row.label}
-                            </dt>
-                            <dd className="break-all text-right text-xs text-gray-900">
-                              {row.value}
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
-                    </section>
-                    {(nodeAttributeRows.length > 0 ||
-                      remainingNodeProperties.length > 0) && (
-                      <section className="border-t border-gray-100 pt-2">
-                        <h4 className="mb-1 text-[11px] font-medium text-gray-600">
-                          {t("aidpKnowledge.graphAttributes")}
-                        </h4>
-                        {nodeAttributeRows.length > 0 && (
-                          <dl className="space-y-1">
-                            {nodeAttributeRows.map((row) => (
-                              <div
-                                key={row.label}
-                                className="flex items-start justify-between gap-2"
-                              >
-                                <dt className="shrink-0 text-[11px] text-gray-500">
-                                  {row.label}
-                                </dt>
-                                <dd className="break-all text-right text-xs text-gray-900">
-                                  {row.value}
-                                </dd>
-                              </div>
-                            ))}
-                          </dl>
-                        )}
-                        {remainingNodeProperties.length > 0 && (
-                          <div
-                            className={
-                              nodeAttributeRows.length > 0 ? "mt-1" : ""
-                            }
-                          >
-                            {renderPropertyEntries(remainingNodeProperties)}
-                          </div>
-                        )}
-                      </section>
-                    )}
-                    {selectedNode.type !== "original_text" &&
-                      !canOpenSource &&
-                      Array.isArray(selectedNode.properties.chunk_ids) &&
-                      selectedNode.properties.chunk_ids.length > 0 && (
-                        <p className="rounded border border-red-200 bg-red-50 px-2 py-1 text-[10px] leading-4 text-red-600">
-                          {t("aidpKnowledge.graphEntityViewGap")}
-                        </p>
-                      )}
-                    {selectedNode.type === "original_text" && canOpenSource && (
-                      <Button
-                        size="small"
-                        className="w-full"
-                        onClick={handleOpenSource}
-                      >
-                        {t("aidpKnowledge.graphOpenChunk")}
-                      </Button>
-                    )}
-                  </>
+                  <AidpGraphNodeDetail
+                    node={selectedNode}
+                    typeName={nodeTypeName(selectedNode.type)}
+                    knowledgeBaseId={knowledgeBaseId}
+                    score={searchScore(searchMatch)}
+                    links={visible.links.get(selectedNode.id) ?? []}
+                    onNavigate={navigateToNode}
+                    sources={sources}
+                    highlightedText={
+                      previousIndex >= 0
+                        ? loaded.byId.get(history[previousIndex])?.name
+                        : undefined
+                    }
+                    nearby={mode.kind === "near"}
+                    onToggleNearby={() =>
+                      changeView(
+                        mode.kind === "near"
+                          ? { kind: "all" }
+                          : { kind: "near", id: selectedNode.id }
+                      )
+                    }
+                    detailError={nodeDetail.isError}
+                  />
                 ) : selectedEdge ? (
                   <>
                     <section>

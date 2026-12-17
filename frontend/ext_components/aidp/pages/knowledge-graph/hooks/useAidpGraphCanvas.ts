@@ -320,6 +320,7 @@ export const useAidpGraphCanvas = (
         mergeResult(result);
         applyMainNodeIds(seeds);
         setLoaded(true);
+        return true;
       } catch (caught) {
         if (requestId !== requestIdRef.current) return;
         setError(
@@ -357,6 +358,7 @@ export const useAidpGraphCanvas = (
         mergeResult(result);
         applyMainNodeIds([...mainRef.current, ...seeds]);
         setLoaded(true);
+        return true;
       } catch (caught) {
         if (requestId !== requestIdRef.current) return;
         setError(

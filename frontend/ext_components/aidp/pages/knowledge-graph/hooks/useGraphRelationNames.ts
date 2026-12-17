@@ -19,11 +19,14 @@ export function useGraphRelationNames() {
       ["implicit_cite", t("aidpKnowledge.graphRelationImplicitCite")],
       ["has_version", t("aidpKnowledge.graphRelationHasVersion")],
     ]);
+    // is_a is a display convention, not a reserved triple filter.
+    const displayName = (raw: string) =>
+      raw === "is_a" ? t("aidpKnowledge.graphRelationIsA") : names.get(raw);
     return {
       isBuiltin: (raw: string) => names.has(raw),
-      label: (raw: string) => names.get(raw) ?? raw,
+      label: (raw: string) => displayName(raw) ?? raw,
       full: (raw: string) => {
-        const label = names.get(raw);
+        const label = displayName(raw);
         return label ? `${label} (${raw})` : raw;
       },
     };
