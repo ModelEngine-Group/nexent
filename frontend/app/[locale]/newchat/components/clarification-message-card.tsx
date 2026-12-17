@@ -3,7 +3,7 @@
 "use client";
 
 import { PlanReview } from "@/components/interaction/plan-review";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
   formatPlanFollowup,
   matchReviewPlan,
@@ -27,6 +27,15 @@ import { getConversationResourceLimitMessage } from "@/const/errorMessageI18n";
 import { useCreationModeConfirmationContext } from "@/components/interaction/creation-mode-context";
 import { parseCreationModeForm, selectCreationMode } from "@/lib/creationMode";
 
+function subscribeToPlanCancellation(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  window.addEventListener("plan-review-cancelled", onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener("plan-review-cancelled", onChange);
+  };
+}
+
 export function ClarificationMessageCard({
   data,
   readOnly = false,
@@ -34,7 +43,7 @@ export function ClarificationMessageCard({
   data: unknown;
   readOnly?: boolean;
 }) {
-  const [cancelled, setCancelled] = useState(false);
+  const [cancelledKey, setCancelledKey] = useState<string | null>(null);
   const aui = useAui();
   const runtime = aui.threads().__internal_getAssistantRuntime?.();
   const { t, i18n } = useTranslation();
@@ -51,8 +60,26 @@ export function ClarificationMessageCard({
   );
   const payload = data as ClarificationMessageData | undefined;
   const form = parseClarification(payload?.form);
+  const review = form ? matchReviewPlan(form, payload?.plan) : null;
+  const draftKey = review
+    ? `plan:${threadId}:${messageId}:${payload?.unitIndex}`
+    : undefined;
+  // Plan identity survives a runtime's local thread ID changing after reload.
+  const cancelKey = review
+    ? `plan:cancelled:${review.planId}:${payload?.unitIndex}`
+    : null;
+  const storedCancellation = useSyncExternalStore(
+    subscribeToPlanCancellation,
+    () => {
+      try {
+        return !!cancelKey && sessionStorage.getItem(cancelKey) === "1";
+      } catch {
+        return false;
+      }
+    },
+    () => false
+  );
   if (!form || !runtime) return null;
-  const review = matchReviewPlan(form, payload?.plan);
   const creation = creationController && parseCreationModeForm(form);
   const submit = async (answers: ClarificationAnswer[]) => {
     const thread = runtime.threads.getById(threadId);
@@ -157,7 +184,12 @@ export function ClarificationMessageCard({
       });
     });
   };
-  if (cancelled) return <p role="status">{t("chat.planReview.cancelled")}</p>;
+  if (
+    cancelKey &&
+    (cancelledKey === cancelKey || storedCancellation) &&
+    !payload?.submitted
+  )
+    return <p role="status">{t("chat.planReview.cancelled")}</p>;
   return (
     <div className="space-y-3">
       {review && <PlanReview plan={review} />}
@@ -194,14 +226,19 @@ export function ClarificationMessageCard({
         initialAnswers={
           payload?.answers ?? (review ? reviewAnswers(review) : undefined)
         }
-        draftKey={
-          review
-            ? `plan:${threadId}:${messageId}:${payload?.unitIndex}`
-            : undefined
-        }
+        draftKey={draftKey}
         onCancel={
           review && !readOnly && isLast && complete && !disabled
-            ? () => setCancelled(true)
+            ? () => {
+                try {
+                  if (draftKey) sessionStorage.removeItem(draftKey);
+                  if (cancelKey) sessionStorage.setItem(cancelKey, "1");
+                  window.dispatchEvent(new Event("plan-review-cancelled"));
+                } catch {
+                  // Cancellation must remain available without browser storage.
+                }
+                setCancelledKey(cancelKey);
+              }
             : undefined
         }
         cancelLabel={t("common.cancel")}

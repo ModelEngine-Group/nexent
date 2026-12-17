@@ -6,7 +6,7 @@ import { ClarificationMessageCard } from "@/app/newchat/components/clarification
 import { parseReviewPlan } from "@/lib/planning";
 import type { ClarificationForm } from "@/types/clarification";
 
-const harness = vi.hoisted(() => ({ append: vi.fn() }));
+const harness = vi.hoisted(() => ({ append: vi.fn(), messageId: "source" }));
 vi.mock("@assistant-ui/react", () => ({
   useAui: () => ({
     threads: () => ({
@@ -17,7 +17,7 @@ vi.mock("@assistant-ui/react", () => ({
             getState: () => ({
               isDisabled: false,
               isRunning: false,
-              messages: [{ id: "source" }],
+              messages: [{ id: harness.messageId }],
             }),
             composer: { getState: () => ({ runConfig: {} }) },
             append: harness.append,
@@ -28,10 +28,10 @@ vi.mock("@assistant-ui/react", () => ({
   }),
   useAuiState: (select: (state: unknown) => unknown) =>
     select({
-      message: { id: "source", status: { type: "complete" } },
+      message: { id: harness.messageId, status: { type: "complete" } },
       threads: { mainThreadId: "thread" },
       thread: {
-        messages: [{ id: "source" }],
+        messages: [{ id: harness.messageId }],
         isRunning: false,
         isDisabled: false,
       },
@@ -54,7 +54,11 @@ vi.mock("@/app/newchat/utils/ordinary-send", () => ({
   ordinarySendError: () => "rejected",
 }));
 
-beforeEach(() => harness.append.mockClear());
+beforeEach(() => {
+  harness.append.mockClear();
+  harness.messageId = "source";
+  sessionStorage.clear();
+});
 
 it("submits an exact-budget plan with its complete content and formatted instructions", async () => {
   const id = "00000000-0000-4000-8000-000000000001";
@@ -177,4 +181,98 @@ it("still rejects an oversized individual answer before appending a run", async 
     "Check the answer"
   );
   expect(harness.append).not.toHaveBeenCalled();
+});
+
+function cancelledReviewData(planId = "00000000-0000-4000-8000-000000000008") {
+  return {
+    form: {
+      schema_version: 1,
+      questions: [
+        {
+          id: `plan_action_${planId}`,
+          type: "single_choice",
+          title: "Action",
+          required: true,
+          options: [
+            { id: "execute_plan", label: "Execute" },
+            { id: "execute_direct", label: "Without plan" },
+            { id: "revise_plan", label: "Revise" },
+          ],
+        },
+        {
+          id: `plan_content_${planId}`,
+          type: "text",
+          title: "Feedback",
+          required: false,
+        },
+      ],
+    },
+    plan: parseReviewPlan(
+      JSON.stringify({
+        plan_id: planId,
+        title: "Review",
+        steps: [
+          {
+            id: "a",
+            title: "Output",
+            description: "Write inline",
+            status: "pending",
+          },
+        ],
+      })
+    ),
+    completed: true,
+    unitIndex: 1,
+  };
+}
+
+it("clears cancelled feedback and retains cancellation after remount without a run", async () => {
+  const data = cancelledReviewData();
+  const page = render(<ClarificationMessageCard data={data} />);
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "Abandoned feedback" },
+  });
+  await waitFor(() =>
+    expect(sessionStorage.getItem("plan:thread:source:1")).toContain(
+      "Abandoned feedback"
+    )
+  );
+  fireEvent.click(screen.getByRole("button", { name: "common.cancel" }));
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "chat.planReview.cancelled"
+  );
+  expect(sessionStorage.getItem("plan:thread:source:1")).toBeNull();
+  page.unmount();
+  harness.messageId = "persisted-source";
+  const reloaded = render(<ClarificationMessageCard data={data} />);
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "chat.planReview.cancelled"
+  );
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(harness.append).not.toHaveBeenCalled();
+  reloaded.rerender(
+    <ClarificationMessageCard
+      data={cancelledReviewData("00000000-0000-4000-8000-000000000009")}
+    />
+  );
+  await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue(""));
+  expect(screen.getByRole("button", { name: "common.cancel" })).toBeEnabled();
+});
+
+it("still cancels locally when browser storage is unavailable", () => {
+  const denied = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw new Error("Denied");
+    });
+  try {
+    render(<ClarificationMessageCard data={cancelledReviewData()} />);
+    fireEvent.click(screen.getByRole("button", { name: "common.cancel" }));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "chat.planReview.cancelled"
+    );
+    expect(harness.append).not.toHaveBeenCalled();
+  } finally {
+    denied.mockRestore();
+  }
 });
