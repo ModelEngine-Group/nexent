@@ -73,12 +73,6 @@ export interface AgentVersion {
   update_time: string;
 }
 
-export interface AgentVersionResponse {
-  code: number;
-  message: string;
-  data: AgentVersion;
-}
-
 export interface FetchAgentVersionResult {
   success: boolean;
   data: AgentVersion;
@@ -90,12 +84,6 @@ export interface FetchAgentVersionResult {
  */
 export interface AgentVersionDetail extends Agent {
   version: AgentVersion;
-}
-
-export interface AgentVersionDetailResponse {
-  code: number;
-  message: string;
-  data: AgentVersionDetail;
 }
 
 export interface FetchAgentVersionDetailResult {
@@ -110,12 +98,6 @@ export interface FetchAgentVersionDetailResult {
 export interface AgentVersionListData {
   items: AgentVersion[];
   total: number;
-}
-
-export interface AgentVersionListResponse {
-  success: boolean;
-  data: AgentVersionListData;
-  message: string;
 }
 
 export interface FetchAgentVersionListResult {
@@ -248,44 +230,6 @@ export interface VersionDifference {
   label: string;
   value_a: any;
   value_b: any;
-}
-
-/**
- * Fetch agent version from backend
- * @param agentId The agent ID
- * @param versionNo The version number to fetch
- * @returns Promise containing the version response
- */
-export async function fetchAgentVersion(
-  agentId: number,
-  versionNo: number
-): Promise<FetchAgentVersionResult> {
-  try {
-    const response = await fetch(
-      API_ENDPOINTS.agent.versions.version(agentId, versionNo),
-      {
-        method: "GET",
-        headers: getAuthHeaders(),
-      }
-    );
-    if (!response.ok) {
-      throw new Error(`Request failed: ${response.status}`);
-    }
-
-    const data: AgentVersion = await response.json();
-    return {
-      success: true,
-      data: data || {},
-      message: "",
-    };
-  } catch (error) {
-    log.error("Failed to fetch agent version:", error);
-    return {
-      success: false,
-      data: {} as AgentVersion,
-      message: "Failed to fetch agent version",
-    };
-  }
 }
 
 /**

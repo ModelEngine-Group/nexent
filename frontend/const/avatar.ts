@@ -1,15 +1,5 @@
-// 预设的颜色选项
-export const colorOptions = [
-    "#2689cb", // Primary Blue
-    "#1d56d0", // Secondary Blue
-    "#1f9351", // Green
-    "#a62719", // Red
-    "#c3c01a", // Yellow
-    "#7672ce", // Purple
-    "#aeb6bf", // Gray
-    "#273746", // Black
-  ] as const;
-  
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
   // 
   export const presetIcons = [
     { icon: "search", key: "search" as const },

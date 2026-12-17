@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 /**
  * Unified Setup page layout constants
  * Based on the design of the first page (config.tsx)
@@ -34,21 +36,6 @@ export const SIDER_CONFIG = {
 
   // Fixed bottom action area height
   BOTTOM_HEIGHT: 96,
-} as const;
-
-// Footer configuration
-export const FOOTER_CONFIG = {
-  // Actual displayed height (including padding)
-  DISPLAY_HEIGHT: "40px",
-
-  // Space reserved for layout calculation (smaller than header, no extra space)
-  RESERVED_HEIGHT: "40px",
-
-  // Vertical padding
-  VERTICAL_PADDING: "12px", // py-3
-
-  // Horizontal padding
-  HORIZONTAL_PADDING: "16px", // px-4
 } as const;
 
 // Page level container configuration

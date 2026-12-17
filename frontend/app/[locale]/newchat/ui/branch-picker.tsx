@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import {
@@ -51,8 +53,6 @@ export const BranchPicker: FC<BranchPickerProps> = ({
 
 BranchPicker.displayName = "BranchPicker";
 
-// Re-export the AUI state hook for consumers that want a lightweight count display.
-export const useBranchCount = () =>
   useAuiState((s) => ({
     number: s.message.branchNumber,
     count: s.message.branchCount,

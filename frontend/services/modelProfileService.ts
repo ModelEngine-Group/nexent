@@ -65,12 +65,6 @@ export async function listProviderProfiles(
   );
 }
 
-export async function listProfileProtocols(
-  signal?: AbortSignal
-): Promise<ProfileProtocolsResponse> {
-  return profileData(API_ENDPOINTS.model.profileProtocols, undefined, signal);
-}
-
 export async function previewModelProfile(
   request: ModelProfileDraftRequest,
   signal?: AbortSignal

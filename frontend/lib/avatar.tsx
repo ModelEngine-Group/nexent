@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { createAvatar } from '@dicebear/core';
 import * as iconStyle from '@dicebear/icons';
 
@@ -27,25 +29,6 @@ class SeededRandom {
     return Math.floor(this.random() * (max - min + 1)) + min;
   }
 }
-
-// Directly generate avatar URI and return
-export const generateAvatarUri = (icon: string, color: string, size: number = 30, scale: number = 80): string => {
-  const selectedIcon = presetIcons.find(preset => preset.key === icon) || presetIcons[0];
-  const mainColor = color.replace("#", "");
-  const secondaryColor = generateComplementaryColor(mainColor);
-  
-  const avatar = createAvatar(iconStyle, {
-    seed: selectedIcon.icon,
-    backgroundColor: [mainColor, secondaryColor],
-    backgroundType: ["gradientLinear"], 
-    icon: [selectedIcon.key],
-    scale: scale,
-    size: size,
-    radius: 50
-  });
-  
-  return avatar.toDataUri();
-};
 
 // Helper function to get avatar URL based on configuration
 export const getAvatarUrl = (config: AppConfig, size: number = 30, scale: number = 80): string => {

@@ -40,8 +40,6 @@ export interface SkillCodePreviewProps {
   sizing?: PreviewSizingResult;
 }
 
-export type SkillCodePreviewSizing = PreviewSizingResult;
-
 const baseContainerClassName =
   "aui-shiki-base [&_pre]:border-border/50 [&_pre]:bg-muted/30 [&_.line]:px-0 [&_pre]:overflow-x-auto [&_pre]:rounded-t-none [&_pre]:rounded-b-xl [&_pre]:border [&_pre]:border-t-0 [&_pre]:p-3.5 [&_pre]:text-[13px] [&_pre]:leading-relaxed";
 
@@ -73,17 +71,6 @@ const themePair: NonNullable<ShikiHighlighterProps["theme"]> = {
   dark: "github-dark-default",
   light: "github-light-default",
 };
-
-/**
- * Decide whether to fall back to plain text for a given preview state.
- * Exported so callers can render an inline message when desired.
- */
-export function evaluatePreviewSizing(
-  content: string,
-  lines?: number
-): PreviewSizingResult {
-  return shouldRenderHighlight({ content, lines });
-}
 
 /**
  * Resolve the final language ID to pass to Shiki, mapping unknown inputs to

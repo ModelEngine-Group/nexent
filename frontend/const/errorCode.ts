@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 /**
  * Error code definitions for the frontend.
  *
@@ -216,21 +218,11 @@ export const ErrorCode = {
   SUCCESS: "0",
 } as const;
 
-export type ErrorCodeType = (typeof ErrorCode)[keyof typeof ErrorCode];
-
 /**
  * Check if an error code represents a success.
  */
 export const isSuccess = (code: string | number): boolean => {
   return code === ErrorCode.SUCCESS || code === 0;
-};
-
-/**
- * Check if an error code represents an authentication error.
- */
-export const isAuthError = (code: string | number): boolean => {
-  const codeStr = String(code);
-  return codeStr >= "000201" && codeStr < "000300";
 };
 
 /**

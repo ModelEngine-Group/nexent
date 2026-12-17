@@ -82,23 +82,6 @@ export const saveUserToStorage = (user: User): void => {
 };
 
 /**
- * Get user info from localStorage
- */
-export const getUserFromStorage = (): User | null => {
-  try {
-    const stored =
-      typeof window !== "undefined"
-        ? localStorage.getItem(STORAGE_KEYS.USER_INFO)
-        : null;
-    if (!stored) return null;
-    return JSON.parse(stored);
-  } catch (error) {
-    log.error("Failed to parse user info:", error);
-    return null;
-  }
-};
-
-/**
  * Remove user info from localStorage
  */
 export const removeUserFromStorage = (): void => {
@@ -147,13 +130,6 @@ export const checkSessionValid = (): boolean => {
 
   const now = Date.now();
   return expiresAt * 1000 > now;
-};
-
-/**
- * Check if session has expired
- */
-export const checkSessionExpired = (): boolean => {
-  return !checkSessionValid();
 };
 
 /**

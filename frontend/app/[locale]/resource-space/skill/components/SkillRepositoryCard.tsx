@@ -25,19 +25,6 @@ import {
   STATUS_COLORS,
 } from "./skillRepositoryShared";
 
-export function StatusTag({
-  status,
-}: {
-  status: SkillRepositoryListingStatus;
-}) {
-  const { t } = useTranslation("common");
-  return (
-    <Tag color={STATUS_COLORS[status]}>
-      {getSkillRepositoryStatusLabel(t, status)}
-    </Tag>
-  );
-}
-
 export function SkillRepositoryCard({
   listing,
   onDetailClick,

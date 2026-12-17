@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import type {
@@ -212,12 +214,6 @@ export const skillDirectiveIconMap = {
   [SKILL_SCRIPT_DIRECTIVE_TYPE]: SquareCode,
   [SKILL_REFERENCE_DIRECTIVE_TYPE]: FolderSymlink,
 } satisfies Record<string, LucideIcon>;
-
-export function isSkillDirectiveHtml(value: string): boolean {
-  return skillDirectiveFormatter
-    .parse(value)
-    .some((segment) => segment.kind === "mention");
-}
 
 /**
  * Escape valid skill directive tags before Markdown parsing so they become

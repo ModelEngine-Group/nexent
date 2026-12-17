@@ -25,13 +25,6 @@ import {
 // Label resolvers (used by cards / detail modals)
 // ---------------------------------------------------------------------------
 
-/** i18n key for the label shown next to a service's `source` enum. */
-export const getSourceLabelKey = (source: McpServiceItem["source"]): string => {
-  if (source === McpSource.LOCAL) return "mcpTools.source.local";
-  if (source === McpSource.COMMUNITY) return "mcpTools.source.community";
-  return "mcpTools.source.registry";
-};
-
 /** i18n key for the label shown next to a service's `transportType` enum. */
 export const getTransportLabelKey = (
   transportType: McpTransportType | string
@@ -109,25 +102,6 @@ export const isCommunityMcpInstalled = (
     }
     return localPublicationId == null && localService.name === service.name;
   });
-};
-
-/** i18n key for a service's `healthStatus`. */
-export const getHealthStatusKey = (status: McpHealthStatus): string => {
-  if (status === McpHealthStatus.HEALTHY) return "mcpTools.health.healthy";
-  if (status === McpHealthStatus.UNHEALTHY)
-    return "mcpTools.health.unhealthy";
-  return "mcpTools.health.unchecked";
-};
-
-/** i18n key for a service's container `containerStatus`. */
-export const getContainerStatusKey = (
-  status: McpContainerStatus | undefined
-): string => {
-  if (status === McpContainerStatus.RUNNING)
-    return "mcpTools.containerStatus.running";
-  if (status === McpContainerStatus.STOPPED)
-    return "mcpTools.containerStatus.stopped";
-  return "mcpTools.containerStatus.unknown";
 };
 
 const stringifyErrorValue = (value: unknown): string => {
@@ -336,12 +310,6 @@ export const formatRegistryDate = (value: string): string => {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
-};
-
-export const formatRegistryVersion = (value: string): string => {
-  const version = (value || "").trim();
-  if (!version) return "-";
-  return /^v/i.test(version) ? version : `v${version}`;
 };
 
 export const extractRegistryLinks = (
@@ -624,15 +592,6 @@ const collectUnsupportedRequiredHeaderNames = (
     .filter((name, index, arr) => Boolean(name) && arr.indexOf(name) === index);
 };
 
-export const inferContainerRuntimeCommand = (
-  registryType?: string
-): string | null => {
-  const normalized = (registryType || "").trim().toLowerCase();
-  if (normalized === "npm") return "npx";
-  if (normalized === "pypi") return "uvx";
-  return null;
-};
-
 const inferContainerRuntimeArgs = (
   registryType?: string,
   identifier?: string
@@ -642,181 +601,6 @@ const inferContainerRuntimeArgs = (
   if (!packageId) return [];
   if (normalized === "npm") return ["-y", packageId];
   return [packageId];
-};
-
-export const normalizeServerKey = (raw: string): string => {
-  const normalized = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
-  return normalized;
-};
-
-/**
- * Build the list of quick-add targets (remote URLs + packages) that a registry
- * service exposes. The caller only needs to pick one option.
- */
-export const resolveQuickAddOptions = (
-  service: RegistryMcpCard
-): RegistryQuickAddOption[] => {
-  const options: RegistryQuickAddOption[] = [];
-  const packageCandidates = Array.isArray(service.server?.packages)
-    ? service.server.packages.filter(
-        (pkg): pkg is Record<string, unknown> =>
-          Boolean(pkg) && typeof pkg === "object"
-      )
-    : [];
-
-  (service.server?.remotes || []).forEach((remote, index) => {
-    const remoteTarget = resolveQuickAddTarget(remote.type, remote.url);
-    if (!remoteTarget) return;
-
-    const matchedRemote = findMatchedRemote(
-      service,
-      remote.type,
-      remote.url
-    ) as { variables?: Record<string, unknown>; headers?: unknown } | null;
-    const remoteVariables = matchedRemote?.variables
-      ? extractVariableMapInputs(matchedRemote.variables, "remote-var")
-      : [];
-    const allRemoteHeaders = matchedRemote
-      ? extractKeyValueInputs(matchedRemote.headers, "remote-header", "header")
-      : [];
-
-    options.push({
-      key: `remote-${index}`,
-      sourceType: "remote",
-      sourceLabel: `${remote.type || "remote"} - ${remote.url}`,
-      transportType: remoteTarget.transportType as McpTransportType,
-      serverUrl: remoteTarget.serverUrl,
-      remoteVariables,
-      remoteHeaders: pickSupportedAuthorizationHeaders(allRemoteHeaders),
-      unsupportedRequiredHeaders:
-        collectUnsupportedRequiredHeaderNames(allRemoteHeaders),
-    });
-  });
-
-  packageCandidates.forEach((rawPackage, index) => {
-    const packageIdentifier =
-      toStringOrUndefined(rawPackage.identifier)?.trim() || "package";
-    const packageRegistryType =
-      toStringOrUndefined(rawPackage.registryType)?.trim() || "";
-    const packageTransport =
-      rawPackage.transport && typeof rawPackage.transport === "object"
-        ? (rawPackage.transport as Record<string, unknown>)
-        : undefined;
-    const transportType = toStringOrUndefined(packageTransport?.type) || "";
-    const transportUrl = toStringOrUndefined(packageTransport?.url) || "";
-
-    const packageTarget = resolveQuickAddTarget(transportType, transportUrl);
-    const allPackageTransportHeaders = extractKeyValueInputs(
-      packageTransport?.headers,
-      `pkg-transport-header:${index}`,
-      "header"
-    );
-    const packageTransportVariables = extractVariableMapInputs(
-      packageTransport?.variables,
-      `pkg-transport-var:${index}`
-    );
-    const packageEnvironmentVariables = extractKeyValueInputs(
-      rawPackage?.environmentVariables,
-      `pkg-env:${index}`,
-      "env"
-    );
-    const packageRuntimeArguments = extractRuntimeArguments(
-      rawPackage?.runtimeArguments,
-      `pkg-runtime-arg:${index}`
-    );
-    const packageArguments = extractRuntimeArguments(
-      rawPackage?.packageArguments,
-      `pkg-arg:${index}`
-    );
-    const packageRuntimeHint =
-      toStringOrUndefined(rawPackage?.runtimeHint) || undefined;
-
-    const basePackageOption = {
-      sourceType: "package" as const,
-      packageRuntimeHint,
-      packageEnvironmentVariables,
-      packageTransportHeaders: pickSupportedAuthorizationHeaders(
-        allPackageTransportHeaders
-      ),
-      unsupportedRequiredHeaders: collectUnsupportedRequiredHeaderNames(
-        allPackageTransportHeaders
-      ),
-      packageTransportVariables,
-      packageRuntimeArguments,
-      packageArguments,
-      packageIdentifier,
-      packageRegistryType,
-    };
-
-    if (packageTarget) {
-      options.push({
-        ...basePackageOption,
-        key: `package-${index}`,
-        sourceLabel: `${packageIdentifier} - ${transportType} - ${transportUrl}`,
-        transportType: packageTarget.transportType as McpTransportType,
-        serverUrl: packageTarget.serverUrl,
-      });
-      return;
-    }
-
-    if (transportType.trim().toLowerCase() === "stdio") {
-      options.push({
-        ...basePackageOption,
-        key: `package-${index}`,
-        sourceLabel: `${packageIdentifier} - stdio`,
-        transportType: McpTransportType.CONTAINER,
-        packageEnvTemplate: extractPackageEnvTemplate(
-          service,
-          packageIdentifier
-        ),
-      });
-    }
-  });
-
-  return options;
-};
-
-export const buildInitialQuickAddValues = (
-  option: RegistryQuickAddOption | null
-): Record<string, string> => {
-  if (!option) return {};
-
-  const fields: RegistryRemoteVariable[] = [
-    ...(option.remoteVariables || []),
-    ...(option.remoteHeaders || []),
-    ...(option.packageEnvironmentVariables || []),
-    ...(option.packageTransportHeaders || []),
-    ...(option.packageTransportVariables || []),
-  ];
-
-  const values = fields.reduce<Record<string, string>>((acc, field) => {
-    if (!field.formKey) return acc;
-    const initial =
-      typeof field.value === "string"
-        ? field.value
-        : typeof field.default === "string"
-          ? field.default
-          : "";
-    acc[field.formKey] = initial;
-    return acc;
-  }, {});
-
-  (option.packageRuntimeArguments || []).forEach((arg) => {
-    const initial =
-      typeof arg.value === "string"
-        ? arg.value
-        : typeof arg.default === "string"
-          ? arg.default
-          : "";
-    values[arg.formKey] = initial;
-  });
-
-  return values;
 };
 
 const applyUrlTemplateVariables = (
@@ -837,74 +621,6 @@ const getValueByFormKey = (
 ): string => {
   if (!formKey) return "";
   return String(values[formKey] || "").trim();
-};
-
-export const resolveRuntimeArgs = (
-  option: RegistryQuickAddOption,
-  values: Record<string, string>
-): string[] => {
-  const runtimeArgs = option.packageRuntimeArguments || [];
-  if (runtimeArgs.length === 0) {
-    return inferContainerRuntimeArgs(
-      option.packageRegistryType,
-      option.packageIdentifier
-    );
-  }
-
-  const args: string[] = [];
-  runtimeArgs.forEach((arg) => {
-    const finalValue = getValueByFormKey(values, arg.formKey);
-    if (!finalValue) return;
-
-    if (arg.type === "named") {
-      const flag = (arg.name || "").trim();
-      if (!flag) return;
-      args.push(`${flag}=${finalValue}`);
-      return;
-    }
-    args.push(finalValue);
-  });
-  return args;
-};
-
-export const resolveAuthorizationFromHeaders = (
-  headers: RegistryRemoteVariable[] | undefined,
-  values: Record<string, string>
-): string | undefined => {
-  const authorizationHeader = (headers || []).find(
-    (header) => header.key.toLowerCase() === "authorization"
-  );
-  if (!authorizationHeader?.formKey) return undefined;
-  const value = getValueByFormKey(values, authorizationHeader.formKey);
-  return value || undefined;
-};
-
-export const resolveHttpServerUrl = (
-  option: RegistryQuickAddOption,
-  values: Record<string, string>
-): string => {
-  const mergedValues = {
-    ...(option.remoteVariables || []).reduce<Record<string, string>>(
-      (acc, variable) => {
-        if (!variable.formKey) return acc;
-        const value = getValueByFormKey(values, variable.formKey);
-        if (value) acc[variable.key] = value;
-        return acc;
-      },
-      {}
-    ),
-    ...(option.packageTransportVariables || []).reduce<Record<string, string>>(
-      (acc, variable) => {
-        if (!variable.formKey) return acc;
-        const value = getValueByFormKey(values, variable.formKey);
-        if (value) acc[variable.key] = value;
-        return acc;
-      },
-      {}
-    ),
-  };
-
-  return applyUrlTemplateVariables(option.serverUrl || "", mergedValues);
 };
 
 export const hasUnresolvedUrlTemplate = (url: string): boolean =>
@@ -932,20 +648,6 @@ export const findMissingRequiredField = (
     }
   }
   return null;
-};
-
-export const collectPackageEnvValues = (
-  option: RegistryQuickAddOption,
-  values: Record<string, string>
-): Record<string, string> => {
-  return (option.packageEnvironmentVariables || []).reduce<
-    Record<string, string>
-  >((acc, envVar) => {
-    const value = getValueByFormKey(values, envVar.formKey);
-    if (!value) return acc;
-    acc[envVar.key] = value;
-    return acc;
-  }, {});
 };
 
 export const isValidPort = (port: number | undefined): port is number => {

@@ -92,19 +92,6 @@ export interface AgentStep {
 
 // Agent related types - imported from agentConfig
 
-export interface ChatAgentSelectorProps {
-  selectedAgentId: string | null;
-  onAgentSelect: (
-    agentId: string | null,
-    greetingMessage?: string,
-    exampleQuestions?: string[],
-    modelIds?: number[],
-    modelNames?: string[]
-  ) => void;
-  disabled?: boolean;
-  isInitialMode?: boolean;
-}
-
 // Search result type
 export interface SearchResult {
   title: string;
@@ -150,13 +137,6 @@ export interface AttachmentItem {
   preview_url?: string;
   download_url?: string;
   asset_id?: string;
-}
-
-// Chat attachment component props
-export interface ChatAttachmentProps {
-  attachments: AttachmentItem[];
-  onImageClick?: (url: string) => void;
-  className?: string;
 }
 
 type RemoteFilePreviewSource = {
@@ -238,88 +218,9 @@ export interface ChatMessageType {
   automationProposal?: AgentAutomationProposalData;
 }
 
-// Message processing structure
-export interface ProcessedMessages {
-  finalMessages: ChatMessageType[]; // User messages and final answers
-  taskMessages: any[]; // Task messages, used for task windows
-  // Add conversation group mapping
-  conversationGroups: Map<string, any[]>; // User message ID -> related task messages
-}
-
-// Chat stream main component props
-export interface ChatStreamMainProps {
-  messages: ChatMessageType[];
-  input: string;
-  isLoading: boolean;
-  isStreaming?: boolean;
-  isLoadingHistoricalConversation?: boolean;
-  conversationLoadError?: string;
-  onInputChange: (value: string) => void;
-  onSend: () => void;
-  onStop: () => void;
-  onKeyDown: (e: React.KeyboardEvent) => void;
-  onSelectMessage?: (messageId: string) => void;
-  selectedMessageId?: string;
-  onImageClick?: (image: string) => void;
-  attachments?: FilePreview[];
-  onAttachmentsChange?: (attachments: FilePreview[]) => void;
-  onFileUpload?: (file: File) => void;
-  onImageUpload?: (file: File) => void;
-  onOpinionChange?: (messageId: number, opinion: "Y" | "N" | null) => void;
-  currentConversationId?: number;
-  shouldScrollToBottom?: boolean;
-  selectedAgentId?: string | null;
-  onAgentSelect?: (
-    agentId: string | null,
-    greetingMessage?: string,
-    exampleQuestions?: string[],
-    modelIds?: number[],
-    modelNames?: string[]
-  ) => void;
-  onCitationHover?: () => void;
-  onCitationClick?: (
-    messageId: string,
-    citationKey: string,
-    answerText: string
-  ) => void;
-  onScroll?: () => void;
-  agentGreeting?: string | null;
-  agentExampleQuestions?: string[];
-  shareMode?: boolean;
-  selectedShareMessageIds?: Set<number>;
-  onToggleShareMessage?: (messageId: number) => void;
-  readOnly?: boolean;
-  agentModelIds?: number[];
-  agentModelNames?: string[];
-  availableModels?: {
-    id: number;
-    displayName: string;
-    connect_status?: string;
-  }[];
-  selectedModelId?: number | null;
-  onModelSelect?: (modelId: number | null) => void;
-}
-
-// Card item type for task window
-export interface CardItem {
-  icon?: string;
-  text: string;
-  [key: string]: any; // Allow other properties
-}
-
 // Context passed from the component to module-level message handlers
 export interface MessageHandlerContext {
   appConfig?: import("@/types/modelConfig").AppConfig;
-}
-
-// Message handler interface for task window extensibility
-export interface MessageHandler {
-  canHandle: (message: any) => boolean;
-  render: (
-    message: any,
-    t: (key: string, options?: any) => string,
-    context?: MessageHandlerContext
-  ) => React.ReactNode;
 }
 
 export interface ApiMessageItem {
@@ -416,34 +317,6 @@ export interface FilePreview {
   previewUrl?: string;
 }
 
-// Settings menu item type for admin users
-export interface SettingsMenuItem {
-  key: string;
-  label: string;
-  onClick: () => void;
-}
-
-// Image item type for chat right panel
-export interface ImageItem {
-  base64Data: string;
-  contentType: string;
-  isLoading: boolean;
-  error?: string;
-  loadAttempts?: number; // Load attempts
-}
-
-// Chat right panel props type
-export interface ChatRightPanelProps {
-  messages: ChatMessageType[];
-  onImageError: (imageUrl: string) => void;
-  maxInitialImages?: number;
-  isVisible?: boolean;
-  toggleRightPanel?: () => void;
-  selectedMessageId?: string;
-  selectedCitationKey?: string;
-  selectedCitationContext?: string;
-}
-
 // Task message type
 export interface TaskMessageType extends ChatMessageType {
   type?: string;
@@ -453,14 +326,6 @@ export interface TaskMessageType extends ChatMessageType {
 export interface MessageGroup {
   message: TaskMessageType;
   cards: TaskMessageType[];
-}
-
-// Chat task message result type
-export interface ChatTaskMessageResult {
-  visibleMessages: TaskMessageType[];
-  groupedMessages: MessageGroup[];
-  hasMessages: boolean;
-  hasVisibleMessages: boolean;
 }
 
 // Storage upload result type

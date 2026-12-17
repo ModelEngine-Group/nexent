@@ -39,8 +39,6 @@ export const AGENT_CALL_RELATIONSHIP_ORIENTATION = {
 export type AgentCallRelationshipOrientation =
   (typeof AGENT_CALL_RELATIONSHIP_ORIENTATION)[keyof typeof AGENT_CALL_RELATIONSHIP_ORIENTATION];
 
-export const ROLE_ASSISTANT = "assistant" as const;
-
 export const TOOL_SOURCE_TYPES = {
   MCP: "mcp",
   LOCAL: "local",
@@ -64,25 +62,6 @@ export const NAME_CHECK_STATUS = {
   CHECK_FAILED: "check_failed",
 } as const;
 
-export type NameCheckStatus =
-  (typeof NAME_CHECK_STATUS)[keyof typeof NAME_CHECK_STATUS];
-
-export type ToolSourceType =
-  (typeof TOOL_SOURCE_TYPES)[keyof typeof TOOL_SOURCE_TYPES];
-
-
-// Agent call relationship node default size
-export const AGENT_CALL_RELATIONSHIP_NODE_SIZE = {
-  width: 140,
-  height: 60,
-} as const;
-
-// Default layout configuration for Agent Setup pages
-export const AGENT_SETUP_LAYOUT_DEFAULT: LayoutConfig = {
-  CARD_HEADER_PADDING: "10px 24px",
-  CARD_BODY_PADDING: "12px 20px",
-  DRAWER_WIDTH: "40%",
-};
 
 // Tool parameter enum configurations (defined frontend-side for consistent rendering)
 export const TOOL_PARAM_OPTIONS = {

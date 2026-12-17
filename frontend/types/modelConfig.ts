@@ -327,13 +327,6 @@ export interface ModelCatalogFullPayload {
   providers: ModelCatalogFullProvider[];
 }
 
-/** Generic wrapper around catalog endpoint responses all share this envelope. */
-export interface ModelCatalogEnvelope<T> {
-  message: string;
-  catalog_available: boolean;
-  data: T;
-}
-
 // =============================================================================
 // v2.6.0: Fixed inference field specs (advanced settings)
 // =============================================================================
@@ -356,15 +349,3 @@ export interface InferenceFieldSpec {
 /** Field specs grouped by model type, returned by GET /model/catalog/inference_field_specs */
 export type InferenceFieldSpecsByType = Record<string, InferenceFieldSpec[]>;
 
-/**
- * Per-agent model params override.
- * Shape: { "<model_id>": { temperature?: number, topP?: number, extraParams?: Record<string, unknown> } }
- */
-export type ModelParamsOverride = Record<
-  string,
-  {
-    temperature?: number | null;
-    top_p?: number | null;
-    extra_params?: Record<string, unknown> | null;
-  }
->;

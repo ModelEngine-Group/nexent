@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { useSyncExternalStore } from "react";
 
 // Module-level store for the blue category tag shown as a composer text
@@ -15,10 +17,4 @@ const subscribe = (onChange: () => void) => {
 
 const getSnapshot = () => composerTag;
 
-export const setWorkbenchComposerTag = (next: string | null) => {
-  composerTag = next;
-  listeners.forEach((onChange) => onChange());
-};
-
-export const useWorkbenchComposerTag = () =>
   useSyncExternalStore(subscribe, getSnapshot, () => null);

@@ -59,11 +59,6 @@ export interface CreateInvitationResponse {
   message: string;
 }
 
-export interface InvitationDetailResponse {
-  data: Invitation;
-  message: string;
-}
-
 /**
  * List invitations with pagination
  */

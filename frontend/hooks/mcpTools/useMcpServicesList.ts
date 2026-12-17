@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { useMemo, useState } from "react";
@@ -12,9 +14,6 @@ import type {
 } from "@/types/mcpTools";
 import { FILTER_ALL } from "@/const/mcpTools";
 import { MCP_TOOLS_QUERY_KEYS } from "@/const/mcpTools";
-
-export type McpServiceSourceFilter = McpSourceFilter;
-export type McpServiceTransportFilter = McpTransportFilter;
 
 export interface McpServicesFilters {
   search: string;

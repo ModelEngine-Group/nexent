@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { API_ENDPOINTS, ApiError } from "./api";
 import { fetchWithAuth } from "@/lib/auth";
 import { ASSET_OWNER_TENANT_ID } from "@/const/auth";
@@ -23,11 +25,6 @@ export interface CreateTenantRequest {
 
 export interface UpdateTenantRequest {
   tenant_name: string;
-}
-
-export interface TenantListResponse {
-  data: Tenant[];
-  message: string;
 }
 
 export interface TenantListPaginatedResponse {

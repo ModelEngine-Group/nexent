@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { memo, useState, type ComponentProps } from "react";
@@ -171,5 +173,4 @@ export {
   Source,
   SourceIcon,
   SourceTitle,
-  badgeVariants as sourceVariants,
 };

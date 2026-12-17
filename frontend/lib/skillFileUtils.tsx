@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import JSZip from "jszip";
 import yaml from "js-yaml";
 import type { SkillFileNode, ExtendedSkillFileNode } from "@/types/skill";
@@ -339,69 +341,8 @@ export const extractSkillInfoFromContent = (content: string): { name: string; de
 
 // ========== Skill Build Modal Methods ==========
 
-/**
- * Parse <skill>...</skill> block from assistant message content.
- * @param content The content containing SKILL block
- * @returns Parsed skill draft or null if not found
- */
-export const parseSkillDraft = (content: string): {
-  name: string;
-  description: string;
-  tags: string[];
-  content: string;
-} | null => {
-  // Use indexOf-based approach instead of regex to avoid catastrophic backtracking.
-  // The [\s\S]*? pattern can cause exponential time complexity on crafted input.
-  const openTag = "<skill>";
-  const closeTag = "</skill>";
-  const openIdx = content.indexOf(openTag);
-  if (openIdx === -1) return null;
-
-  const closeIdx = content.indexOf(closeTag, openIdx + openTag.length);
-  if (closeIdx === -1) return null;
-
-  const skillBlock = content.substring(openIdx + openTag.length, closeIdx).trim();
-
-  let tags: string[] = [];
-  let description = "";
-  let name = "";
-  let contentWithoutFrontmatter = skillBlock;
-
-  // Use indexOf-based approach for frontmatter extraction to avoid regex backtracking.
-  const firstDash = skillBlock.indexOf("---");
-  if (firstDash !== -1 && (firstDash === 0 || skillBlock[firstDash - 1] === "\n")) {
-    const secondDash = skillBlock.indexOf("\n---", firstDash + 3);
-    if (secondDash !== -1) {
-      const frontmatter = skillBlock.substring(firstDash + 3, secondDash).trim();
-      try {
-        const parsed = yaml.load(frontmatter) as Record<string, unknown>;
-        if (parsed && typeof parsed === "object") {
-          name = typeof parsed.name === "string" ? parsed.name.trim() : "";
-          description = typeof parsed.description === "string" ? parsed.description.trim() : "";
-          tags = Array.isArray(parsed.tags) ? parsed.tags.filter((t): t is string => typeof t === "string") : [];
-        }
-      } catch {
-        // YAML parse failed, keep empty values
-      }
-      contentWithoutFrontmatter = skillBlock.substring(secondDash + 4).trim();
-    }
-  }
-
-  if (!name && !description && !contentWithoutFrontmatter) return null;
-  return { name, description, tags, content: contentWithoutFrontmatter };
-};
-
 
 // ========== Skill Detail Modal Methods ==========
-
-/**
- * Check if a filename is a markdown file.
- * @param filename The filename to check
- * @returns True if it's a markdown file
- */
-export const isMarkdownFile = (filename: string): boolean => {
-  return filename.endsWith(".md") || filename.endsWith(".mdx") || filename.endsWith(".markdown");
-};
 
 /**
  * Strip YAML frontmatter from SKILL.md content before rendering.
@@ -555,9 +496,3 @@ export const collectDirKeys = (nodes: ExtendedSkillFileNode[]): React.Key[] => {
   return keys;
 };
 
-/**
- * Reset the node ID counter (call before rebuilding tree).
- */
-export const resetNodeIdCounter = (): void => {
-  nodeIdCounter = 0;
-};

@@ -50,33 +50,6 @@ export interface RegisterModalOptions {
   emailReadOnly?: boolean;
 }
 
-// Authorization context type
-export interface AuthContextType {
-  user: User | null;
-  permissions: string[];
-  accessibleRoutes: string[];
-  isLoading: boolean;
-  isLoginModalOpen: boolean;
-  isRegisterModalOpen: boolean;
-  registerModalOptions?: RegisterModalOptions | null;
-  authServiceUnavailable: boolean;
-  isAuthReady: boolean;
-  openLoginModal: () => void;
-  closeLoginModal: () => void;
-  openRegisterModal: (options?: RegisterModalOptions) => void;
-  closeRegisterModal: () => void;
-  login: (email: string, password: string) => Promise<void>;
-  register: (
-    email: string,
-    password: string,
-    inviteCode: string,
-    username?: string
-  ) => Promise<void>;
-  logout: (options?: { silent?: boolean }) => Promise<void>;
-  clearLocalSession: () => void;
-  revoke: () => Promise<void>;
-}
-
 // Session response type
 export interface SessionResponse {
   data?: {
@@ -97,9 +70,6 @@ export interface AuthInfoResponse {
 }
 
 import type { AUTH_EVENTS, AUTHZ_EVENTS } from "@/const/auth";
-
-export type AuthEventKey = (typeof AUTH_EVENTS)[keyof typeof AUTH_EVENTS];
-export type AuthzEventKey = (typeof AUTHZ_EVENTS)[keyof typeof AUTHZ_EVENTS];
 
 // Authentication Events
 export interface AuthEvents {

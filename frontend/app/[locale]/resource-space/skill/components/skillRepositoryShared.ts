@@ -40,19 +40,6 @@ export function formatRepositoryDate(value?: string | null): string | null {
   return new Date(timestamp).toISOString().slice(0, 10);
 }
 
-export function getSkillSourceLabel(
-  source: string | null | undefined,
-  t: Translate
-): string {
-  if (source === "custom") {
-    return t("skillRepository.source.custom");
-  }
-  if (source === "repository") {
-    return t("skillRepository.source.repository");
-  }
-  return source || "-";
-}
-
 export function pickLatestRepositoryInfo(
   items: MySkillRepositoryInfoItem[]
 ): MySkillRepositoryInfoItem | null {

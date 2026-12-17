@@ -69,16 +69,6 @@ const SKILL_TO_TOOL_MAP: Record<string, ToolKbType> = {
 };
 
 /**
- * Get the knowledge base source list for a given skill name.
- * This determines which knowledge bases (by source) are shown in the
- * knowledge base selector modal for each skill type.
- */
-export function getKnowledgeBaseSourcesForSkill(skillName: string): string[] {
-  const toolType = SKILL_TO_TOOL_MAP[skillName];
-  return getKnowledgeBaseSourcesForTool(toolType);
-}
-
-/**
  * Get the tool type for a given skill name.
  * Returns the corresponding ToolKbType, or "knowledge_base_search" as default.
  */

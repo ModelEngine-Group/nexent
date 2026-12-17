@@ -375,36 +375,3 @@ function EmptyState({ activeTab }: EmptyStateProps) {
   );
 }
 
-export function AgentLandingEmptyState() {
-  const { t } = useTranslation();
-  const router = useRouter();
-
-  const handleCreateAgent = () => {
-    router.push("/agents");
-  };
-
-  return (
-    <div className="flex h-full items-center justify-center overflow-y-auto px-4 py-8">
-      <div className="flex w-full max-w-md flex-col items-center gap-6 text-center">
-        <div className="flex size-16 items-center justify-center rounded-full bg-primary/10">
-          <SparklesIcon className="size-8 text-primary" aria-hidden />
-        </div>
-        <div className="space-y-2">
-          <h1 className="text-2xl font-bold text-foreground">
-            {t("chat.agentLanding.noAgents")}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {t("chat.agentLanding.noAgentsDescription")}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={handleCreateAgent}
-          className="h-8 w-full cursor-pointer rounded-[4px] bg-[#0067d1] text-[14px] text-white"
-        >
-          {t("chat.agentLanding.createAgent")}
-        </button>
-      </div>
-    </div>
-  );
-}

@@ -16,13 +16,6 @@
 export const MAX_HIGHLIGHT_BYTES = 256 * 1024;
 export const MAX_HIGHLIGHT_LINE_BREAKS = 4000;
 
-/**
- * Plain-text fallback delay after the last content change. We skip the
- * highlighter during streaming and switch to plain text immediately, then
- * promote to highlighted output once the stream settles.
- */
-export const STREAMING_PLAIN_TEXT_DELAY_MS = 0;
-
 export interface PreviewSizingInput {
   content: string;
   lines?: number;

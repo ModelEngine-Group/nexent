@@ -37,29 +37,6 @@ export interface UseMcpConfigOptions {
   onToolsRefreshed?: () => void;
 }
 
-// Message keys for i18n
-export interface McpMessageKeys {
-  addSuccess: string;
-  addError: string;
-  deleteSuccess: string;
-  deleteError: string;
-  updateSuccess: string;
-  updateError: string;
-  healthChecking: string;
-  healthCheckSuccess: string;
-  healthCheckError: string;
-  getToolsError: string;
-  containerAddSuccess: string;
-  containerAddError: string;
-  containerDeleteSuccess: string;
-  containerDeleteError: string;
-  uploadImageSuccess: string;
-  uploadImageError: string;
-  getLogsError: string;
-  loadServerError: string;
-  loadContainerError: string;
-}
-
 export function useMcpConfig(options: UseMcpConfigOptions = {}) {
   const queryClient = useQueryClient();
 

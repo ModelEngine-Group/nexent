@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { useMemo, useSyncExternalStore } from "react";
@@ -54,60 +56,6 @@ export async function startAgentConversation(
   setThreadAgentOverride(threadId, agentId);
 }
 
-export async function resumeLatestAgentConversation(
-  runtime: AssistantRuntime,
-  agentId: number,
-  generatedTitles?: ReadonlyMap<string, string>
-): Promise<void> {
-  if (!Number.isInteger(agentId) || agentId <= 0) {
-    throw new Error("Cannot select a conversation without a valid agent ID.");
-  }
-
-  // Load older pages when this agent has no conversation in the visible page.
-  while (true) {
-    const state = runtime.threads.getState();
-    const candidates = state.threadIds
-      .map((id) => runtime.threads.getItemById(id).getState())
-      .filter((item) => {
-        const custom = item.custom as
-          { agentId?: number | string; lastMessageAt?: string } | undefined;
-        return (
-          resolveThreadAgentId(custom?.agentId, overrides.get(item.id)) ===
-            agentId &&
-          (custom?.lastMessageAt ||
-            item.isRunning ||
-            generatedTitles?.has(item.id))
-        );
-      });
-    candidates.sort((a, b) => {
-      const activity = (item: (typeof candidates)[number]) => {
-        const custom = item.custom as { lastMessageAt?: string } | undefined;
-        if (item.isRunning) return Infinity;
-        const timestamp = Date.parse(custom?.lastMessageAt ?? "");
-        const recorded = activityTimes.get(item.id);
-        if (recorded !== undefined) {
-          return Math.max(recorded, Number.isFinite(timestamp) ? timestamp : 0);
-        }
-        return Number.isFinite(timestamp)
-          ? timestamp
-          : generatedTitles?.has(item.id)
-            ? Infinity
-            : 0;
-      };
-      return activity(b) - activity(a);
-    });
-    if (candidates[0]) {
-      await runtime.threads.switchToThread(candidates[0].id);
-      return;
-    }
-    if (!state.hasMore) break;
-    const count = state.threadIds.length;
-    await runtime.threads.loadMore();
-    if (runtime.threads.getState().threadIds.length === count) break;
-  }
-  await startAgentConversation(runtime, agentId);
-}
-
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -134,7 +82,3 @@ export function useThreadAgentOverrides(): Record<string, number> {
   );
 }
 
-/** Bumps whenever an agent selection is registered — cheap change signal. */
-export function useThreadAgentRegistryVersion(): number {
-  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-}

@@ -7,11 +7,6 @@
 // ========== Constants ==========
 
 /**
- * Maximum number of recent skills to display in dropdown
- */
-export const MAX_RECENT_SKILLS = 5;
-
-/**
  * Interactive skill creation steps (Chinese)
  */
 export const THINKING_STEPS_ZH = [
@@ -26,11 +21,6 @@ export const THINKING_STEPS_EN = [
   { step: 1, description: "Generating skill content..." },
   { step: 2, description: "Summarizing..." },
 ];
-
-/**
- * Content height for skill detail preview
- */
-export const SKILL_DETAIL_CONTENT_HEIGHT = 300;
 
 // ========== Interfaces ==========
 
@@ -68,26 +58,6 @@ export interface ExistingSkill {
 }
 
 /**
- * Result of parsing a skill draft from AI response
- */
-export interface CreateSkillStreamRequest {
-  user_request: string;
-  existing_skill?: ExistingSkill;
-  language?: string;
-  files?: SkillFileContent[];
-}
-
-/**
- * Result of parsing a skill draft from AI response
- */
-export interface SkillDraftResult {
-  name: string;
-  description: string;
-  tags: string[];
-  content: string;
-}
-
-/**
  * Skill file tree node type
  */
 export interface SkillFileNode {
@@ -111,16 +81,6 @@ export interface ExtendedSkillFileNode {
 }
 
 /**
- * Skill creation mode (create new or update existing)
- */
-export type SkillCreationMode = "create" | "update";
-
-/**
- * Skill build tab type
- */
-export type SkillBuildTab = "interactive" | "upload";
-
-/**
  * Skill file content for tabbed editing
  */
 export interface SkillFileContent {
@@ -128,19 +88,6 @@ export interface SkillFileContent {
   content: string;
   status?: "readable" | "unsupported" | "read_error";
   encoding?: string;
-}
-
-/**
- * Result of parsing streaming skill content
- */
-export interface SkillContentParseResult {
-  skillTabs: SkillFileContent[];
-  newTabContent: string;
-  newTabPath: string;
-  summaryContent: string;
-  activeTab: string;
-  summaryStarted: boolean;
-  done: boolean;
 }
 
 export type SkillListView = "full" | "mount";

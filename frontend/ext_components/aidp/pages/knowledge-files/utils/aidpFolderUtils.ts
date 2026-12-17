@@ -30,12 +30,6 @@ export const parentFolderPath = (path: string): string => {
   return parent || "/";
 };
 
-export const folderNameFromPath = (path: string): string => {
-  const normalized = normalizeFolderPath(path);
-  if (normalized === "/") return "/";
-  return normalized.slice(normalized.lastIndexOf("/") + 1);
-};
-
 /** Ancestor folders of `path`, root first and excluding `path` itself. */
 export const folderAncestorPaths = (path: string): string[] => {
   const normalized = normalizeFolderPath(path);
