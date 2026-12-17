@@ -157,10 +157,9 @@ def put_dreaming_schedule(
         min_score=payload.min_score,
         min_recall_count=payload.min_recall_count,
         min_unique_queries=payload.min_unique_queries,
-        source_limit=payload.source_limit,
         long_term_max_chars=payload.long_term_max_chars,
         summarization_max_attempts=payload.summarization_max_attempts,
-        **payload.model_dump(include={"long_term_length_tolerance_percent"}, exclude_unset=True),
+        **payload.model_dump(include={"source_limit", "long_term_length_tolerance_percent"}, exclude_unset=True),
     )
 
 

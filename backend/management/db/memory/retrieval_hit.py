@@ -182,6 +182,7 @@ def aggregate_dreaming_stats(
     agent_id: Optional[str],
     *,
     since: datetime,
+    through: datetime | None = None,
 ) -> List[Dict[str, Any]]:
     """Return complete Light/Deep evidence for one isolation scope."""
     hit = MemoryRetrievalHit
@@ -204,6 +205,8 @@ def aggregate_dreaming_stats(
             hit.occurred_at >= since,
             hit.memory_id.isnot(None),
         )
+        if through is not None:
+            query = query.filter(hit.occurred_at < through)
         if agent_id is not None:
             query = query.filter(hit.agent_id == agent_id)
         rows = query.group_by(hit.memory_id).all()

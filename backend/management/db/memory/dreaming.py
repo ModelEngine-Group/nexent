@@ -161,7 +161,7 @@ def upsert_schedule(
     min_score: Optional[float] = None,
     min_recall_count: Optional[int] = None,
     min_unique_queries: Optional[int] = None,
-    source_limit: Optional[int] = None,
+    source_limit: Optional[int] | object = _UNSET,
     long_term_max_chars: Optional[int] = None,
     long_term_length_tolerance_percent: Optional[int] | object = _UNSET,
     summarization_max_attempts: Optional[int] = None,
@@ -277,11 +277,35 @@ def materialize_due_schedules(limit: int = 10) -> int:
     return created
 
 
+def read_evidence_checkpoint(
+    tenant_id: str, user_id: str, agent_id: str,
+) -> tuple[datetime | None, set[int]]:
+    """Load the latest successful boundary and candidates awaiting processing."""
+    with get_db_session() as session:
+        audit = session.query(MemoryDreamingAudit).filter(
+            MemoryDreamingAudit.tenant_id == tenant_id,
+            MemoryDreamingAudit.user_id == user_id,
+            MemoryDreamingAudit.agent_id == agent_id,
+            MemoryDreamingAudit.delete_flag == "N",
+            MemoryDreamingAudit.status == "completed",
+            MemoryDreamingAudit.evidence_through.isnot(None),
+        ).order_by(MemoryDreamingAudit.evidence_through.desc(), MemoryDreamingAudit.run_id.desc()).first()
+        if audit is None:
+            return None, set()
+        pending = session.query(MemoryDreamingDecision.memory_id).filter(
+            MemoryDreamingDecision.run_id == audit.run_id,
+            MemoryDreamingDecision.reason == "processing_deferred",
+            MemoryDreamingDecision.delete_flag == "N",
+        ).all()
+        return audit.evidence_through, {memory_id for (memory_id,) in pending}
+
+
 def update_audit(run_id: int, values: Dict[str, Any]) -> bool:
     allowed = {
         "status",
         "current_phase",
         "finished_at",
+        "evidence_through",
         "light_count",
         "rem_count",
         "promoted_count",

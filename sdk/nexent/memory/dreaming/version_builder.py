@@ -73,11 +73,11 @@ DreamingSummarizer = Callable[[DreamingSummarizationRequest], DreamingSummarizat
 def units_from_decisions(
     decisions: Iterable[DreamingDecision],
     *,
-    source_limit: int,
+    source_limit: int | None = None,
     excluded_evidence_ids: Optional[set[str]] = None,
 ) -> List[DreamingMemoryUnit]:
-    """Return eligible units after deterministic ranking and then apply Top-N."""
-    if source_limit < 0:
+    """Return ranked eligible units, optionally limited for existing SDK callers."""
+    if source_limit is not None and source_limit < 0:
         raise ValueError("source_limit must be non-negative")
     excluded = excluded_evidence_ids or set()
     selected = [
@@ -90,8 +90,6 @@ def units_from_decisions(
             item.candidate.memory_id,
         )
     )
-    if source_limit == 0:
-        return []
     return [
         DreamingMemoryUnit(
             unit_id=f"short-term:{decision.candidate.memory_id}",
@@ -122,6 +120,7 @@ def build_user_memory_summary(
     agent_id: Optional[str] = None,
     backoff_base_seconds: float = 1.0,
     length_tolerance_percent: int = 0,
+    deadline: float | None = None,
 ) -> DreamingVersionBuildResult:
     """Build RAW and bounded published content without mutating parent data."""
     if not 0 <= length_tolerance_percent <= 100:
@@ -156,8 +155,13 @@ def build_user_memory_summary(
             if unit.strong_constraint:
                 required_literals.update(_constraint_literals(unit.content))
         for attempt in range(1, max_attempts + 1):
-            if attempt > 1:
-                time.sleep(backoff_base_seconds * (attempt - 1))
+            backoff = backoff_base_seconds * (attempt - 1)
+            if deadline is not None and time.monotonic() + backoff >= deadline:
+                raise TimeoutError("Dreaming summary budget expired")
+            if backoff > 0:
+                time.sleep(backoff)
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("Dreaming summary budget expired")
             try:
                 output = summarizer(
                     DreamingSummarizationRequest(
@@ -223,6 +227,8 @@ def build_user_memory_summary(
             }
         )
 
+    if deadline is not None and time.monotonic() >= deadline:
+        raise TimeoutError("Dreaming summary budget expired")
     fallback_content, _, omitted, truncated = _mechanical_fallback(
         units,
         max_chars=max_chars,

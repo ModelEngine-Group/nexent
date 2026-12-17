@@ -73,6 +73,10 @@ class MemoryDreamingAudit(TableBase):
     current_phase = Column(String(30))
     started_at = Column(TIMESTAMP(timezone=False), nullable=False, server_default=func.now())
     finished_at = Column(TIMESTAMP(timezone=False))
+    evidence_through = Column(
+        TIMESTAMP(timezone=False),
+        comment="Exclusive input boundary of a completed Dreaming run.",
+    )
     light_count = Column(Integer, nullable=False, default=0)
     rem_count = Column(Integer, nullable=False, default=0)
     promoted_count = Column(Integer, nullable=False, default=0)

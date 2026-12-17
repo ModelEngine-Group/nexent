@@ -131,3 +131,22 @@ def test_ac006_only_length_validation_uses_tolerance(tolerance, length, heading,
         assert feedback in requests[1].validation_feedback
         assert result.summarization_status == "mechanical_fallback"
         assert len(result.markdown) <= 10000
+
+
+def test_summary_budget_prevents_retry_after_model_failure(monkeypatch):
+    from nexent.memory.dreaming import version_builder
+
+    calls = []
+
+    def summarize(request):
+        calls.append(request.attempt)
+        monkeypatch.setattr(version_builder.time, "monotonic", lambda: 2.0)
+        raise RuntimeError("Model unavailable")
+
+    monkeypatch.setattr(version_builder.time, "monotonic", lambda: 0.0)
+    unit = version_builder.DreamingMemoryUnit(unit_id="1", content="A durable fact", evidence_ids=["1"], is_new=True)
+    with pytest.raises(TimeoutError, match="budget expired"):
+        version_builder.build_user_memory_summary(
+            parent_units=[], new_units=[unit], summarizer=summarize, deadline=1.0,
+        )
+    assert calls == [1]

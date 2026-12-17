@@ -18,7 +18,8 @@ All write operations are soft-delete aware (``delete_flag='N'``).
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from datetime import datetime
+from typing import Any, Collection, Dict, Iterable, List, Optional, Sequence
 
 from sqlalchemy import String, and_, cast
 
@@ -248,6 +249,8 @@ def list_memory_records(
     limit: int = 100,
     offset: int = 0,
     include_deleted: bool = False,
+    evidence_window: tuple[datetime, datetime] | None = None,
+    pending_memory_ids: Collection[int] = (),
 ) -> List[Dict[str, Any]]:
     """List memory records with the standard isolation filters.
 
@@ -326,6 +329,26 @@ def list_memory_records(
             query = query.filter(MemoryRecord.status == "active")
         if not include_deleted:
             query = query.filter(MemoryRecord.delete_flag == "N")
+
+        if evidence_window is not None:
+            from sqlalchemy import or_, select
+
+            from infrastructure.rdb.memory_retrieval_models import MemoryRetrievalHit
+
+            since, through = evidence_window
+            hit = MemoryRetrievalHit
+            recalled = select(hit.hit_id).where(
+                hit.tenant_id == tenant_id, hit.user_id == MemoryRecord.user_id,
+                hit.memory_id == MemoryRecord.memory_id,
+                hit.occurred_at >= since, hit.occurred_at < through,
+            )
+            if agent_id is not None:
+                recalled = recalled.where(hit.agent_id == agent_id)
+            query = query.filter(or_(
+                and_(MemoryRecord.create_time >= since, MemoryRecord.create_time < through),
+                recalled.exists(),
+                MemoryRecord.memory_id.in_(pending_memory_ids),
+            ))
 
         query = query.order_by(MemoryRecord.update_time.desc())
         if limit is not None:
