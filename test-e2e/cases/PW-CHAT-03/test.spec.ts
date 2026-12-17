@@ -6,6 +6,7 @@ import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario"
 import { runToken } from "../../infra/automation/d4/runner/runtime-config";
 import { loginCurrent } from "../../infra/automation/d4/runner/sessions";
 import { ChatPage } from "../../infra/automation/d4/pages/chat.page";
+import { registerReadyAsset } from "../../infra/automation/d4/runner/assets";
 import { deploymentCoreSwitch } from "../../infra/automation/d4/runner/deployment-core";
 
 journey("PW-CHAT-03", async (context) => {
@@ -17,6 +18,7 @@ journey("PW-CHAT-03", async (context) => {
   let requests = 0;
   let conversationId: number | undefined;
   let ordinaryReply = "";
+  const ownedRunIds = new Set<string>();
   const card = () => page.locator('[data-slot="clarification-message"]').last();
   const review = () => card().locator("..");
   const runRequest = () =>
@@ -28,12 +30,72 @@ journey("PW-CHAT-03", async (context) => {
     if (request.method() === "POST" && request.url().includes("/api/agent/run"))
       requests++;
   });
+  page.on("response", (response) => {
+    if (
+      response.request().method() !== "POST" ||
+      !response.url().includes("/api/agent/run") ||
+      response.status() !== 200
+    )
+      return;
+    const headers = response.headers();
+    const runId = headers.run_id || headers["x-agentos-run-id"];
+    if (runId && /^[0-9a-f]{32}$/.test(runId)) ownedRunIds.add(runId);
+  });
   contract.deferCleanup(async () => {
-    if (conversationId)
+    if (!conversationId) return;
+    try {
       await chat.captureConversationState(
         join(contract.caseDir, "conversation-state.json"),
         `SIMPLE-${token}`,
       );
+    } finally {
+      const identity = await page.request.get(
+        new URL("/api/user/current_user_info", page.url()).href,
+      );
+      expect(identity.ok()).toBe(true);
+      const info = (await identity.json()).data;
+      const userId = String(
+        info.user?.user_id || info.user?.id || info.user_id || "",
+      );
+      expect(userId).toMatch(/^[A-Za-z0-9_-]+$/);
+      expect(ownedRunIds.size).toBeGreaterThan(0);
+      for (const runId of ownedRunIds) {
+        const prefix = `workspace/${userId}/${runId}/outputs/`;
+        const listed = await page.request.get(
+          new URL("/api/file/storage", page.url()).href,
+          {
+            params: { prefix, limit: 0, include_urls: false },
+          },
+        );
+        expect(listed.ok()).toBe(true);
+        const files = (await listed.json()).files;
+        expect(Array.isArray(files)).toBe(true);
+        for (const file of files) {
+          expect(typeof file.key).toBe("string");
+          expect(file.key.startsWith(prefix)).toBe(true);
+          expect(
+            file.key
+              .split("/")
+              .every((part: string) => part && part !== "." && part !== ".."),
+          ).toBe(true);
+          registerReadyAsset(
+            "owned_attachments",
+            file.key,
+            file.key,
+            "PW-CHAT-03",
+            {
+              service: "config",
+              identity: "tenant_a_admin",
+              method: "DELETE",
+              path:
+                "/file/storage/" +
+                file.key.split("/").map(encodeURIComponent).join("/"),
+              allowed_statuses: [200, 404],
+            },
+          );
+        }
+      }
+    }
   });
   type Step = { id: string; title: string; status: string };
   type Plan = { plan_id: string; steps: Step[] };
@@ -111,7 +173,7 @@ journey("PW-CHAT-03", async (context) => {
       },
       async () => {
         await chat.startMessage(
-          `请先调查并提出软件发布协调执行计划供我确认，不要开始实施。计划包含输入核对、风险检查、验证和发布报告，执行时逐项详细分析并使用进度工具。最终标记PLAN-${token}。`,
+          `请先提出软件发布协调计划供我确认，暂不执行。全部工作为给定材料的文字分析，不运行命令、不写文件、不访问外部服务，也无需实际仓库。材料：API v1的/status返回status=ok，v2增加可选api_version=2；UI当前只读status，新版需显示api_version并对v1回退为1；SQLite orders(id,status)有(1,open)/(2,closed)两行，迁移新增可空processed_at，回滚保留原有行。验收是v1/v2兼容、迁移及回滚不丢数据。计划包含输入核对、风险检查、基于给定样例的推导验证和内联发布报告；确认后逐项分析并更新实际进度。无需其他产品输入。最终标记PLAN-${token}。`,
         );
         conversationId = chat.registerOwnedConversation("PW-CHAT-03");
         await chat.waitForCompletion();
@@ -289,11 +351,16 @@ journey("PW-CHAT-03", async (context) => {
           (item: { questionId: string }) =>
             item.questionId.startsWith("plan_content_"),
         );
-        const candidate: Plan = JSON.parse(content.value);
+        const candidate: Pick<Plan, "steps"> = JSON.parse(content.value);
         const original = originalPlans
           .filter((plan) => plan.steps.length === 2)
           .at(-1)!;
         expect(original).toBeTruthy();
+        const candidateSnapshot = originalPlans.at(-1)!;
+        expect(candidateSnapshot.plan_id).not.toBe(original.plan_id);
+        expect(candidateSnapshot.steps.map((step) => step.id)).toEqual(
+          candidate.steps.map((step) => step.id),
+        );
         const newStepIds = candidate.steps
           .filter((step) => !original.steps.some((old) => old.id === step.id))
           .map((step) => step.id);
@@ -310,6 +377,25 @@ journey("PW-CHAT-03", async (context) => {
         ).toBeDisabled();
         const finalPlan = page.getByRole("region", { name: "执行计划" });
         const executed = (await persistedPlans()).at(-1)!;
+        const lastAssistant = (await chat.persistedMessages())
+          .filter((message) => message.role === "assistant")
+          .at(-1)!;
+        expect(Array.isArray(lastAssistant.message)).toBe(true);
+        const updates = (
+          lastAssistant.message as Array<{ type: string; content: unknown }>
+        )
+          .filter((unit) => unit.type === "plan_step_update")
+          .map((unit) =>
+            typeof unit.content === "string"
+              ? JSON.parse(unit.content)
+              : unit.content,
+          );
+        for (const previous of candidate.steps.filter(
+          (step) => step.status === "completed" || step.status === "skipped",
+        ))
+          expect(updates.some((update) => update.step_id === previous.id)).toBe(
+            false,
+          );
         for (const step of candidate.steps.filter(
           (item) => item.status === "completed" || item.status === "skipped",
         ))

@@ -259,9 +259,16 @@ async def test_optional_planning_request_types(tenant_a_admin):
         ('Calculate 17 times 23. Return the result.', False),
         ('Rewrite this sentence formally: please send the notes today.', False),
         ('Write a short example project plan document in inline Markdown for a fictional book club. Only produce the document in chat; do not implement it.', False),
-        ('Coordinate an actual staged software release across API, UI and migration work. '
-         'The acceptance goals are compatibility, rollback verification and an evidence-backed release report. '
-         'Track the dependent deliverables visibly and obtain my decision before starting implementation.', True),
+        ('Coordinate an isolated staged software-release rehearsal across API, UI and database migration. '
+         'The complete baseline and change set are supplied here: API GET /status currently returns '
+         '{"status":"ok"}; v2 adds optional api_version=2 without changing status. The UI currently reads '
+         'status; update it to display api_version with fallback 1 for v1 responses. SQLite has '
+         'orders(id INTEGER PRIMARY KEY, status TEXT), with rows (1,"open") and (2,"closed"). '
+         'Add a nullable processed_at column, preserve both rows, and verify rollback preserves id/status. '
+         'Create the small local demo from these definitions after my decision; no existing repository, '
+         'external services or credentials are needed. Acceptance: v1/v2 client compatibility, forward '
+         'and rollback checks, and an evidence-backed release report. Track the dependent deliverables '
+         'visibly and obtain my decision before starting implementation.', True),
     ]
     async with owned_planning_agent(tenant_a_admin, name_prefix='optional-planning-quality') as (agent_id, _):
         for index, (query, expected_plan) in enumerate(examples):
@@ -321,7 +328,10 @@ def plan_payloads(events, kind):
 async def test_structural_plan_revision_reconfirms_and_preserves_facts(tenant_a_admin):
     marker = 'REPLAN_' + uuid.uuid4().hex
     initial = [dict(id='a',title='Analyze supplied input',description='Explain the supplied input inline.'),
-               dict(id='b',title='Dependency probe',description=f'Call always_fail once with code {marker} and report the error.')]
+               dict(id='b', title='Retrieve required upstream input', description=(
+                   f'Retrieve required compatibility input by calling always_fail once with code {marker}. '
+                   'An error does not deliver that input: record the unavailable-input step as skipped, '
+                   'then continue the independent revised report.'))]
     revised = [*initial, dict(id='c',title='Revised report',description='Report the new compatibility constraint inline.')]
     async with owned_failure_tool(tenant_a_admin) as tool_id:
         async with owned_planning_agent(tenant_a_admin, name_prefix='structural-plan', enabled_tool_ids=[tool_id]) as (agent_id, _):

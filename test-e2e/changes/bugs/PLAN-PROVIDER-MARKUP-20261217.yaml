@@ -40,6 +40,7 @@ change:
     test_selectors:
     - test/sdk/core/agents/test_dsml_codeagent.py
     - test/sdk/core/agents/test_output_protocol.py
+    - test/sdk/core/agents/test_guardrail_checkpoints.py
   notes: No new D1 quota. Reuse configured tenant administrator/model and Case-owned
     resources; official runner owns service preparation, cleanup, dual-core switching
     and restoration. Preserve prompt-led approval detection and all existing acceptance

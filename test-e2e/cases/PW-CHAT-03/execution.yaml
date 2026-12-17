@@ -10,7 +10,10 @@ notes: Owned planning_chat preparation signs in as the configured tenant adminis
   persisted capacity read-back and registered cleanup. No super-admin, tenant/group
   reconciliation or shared model updates. Browser preconditions verify the managed
   Core; the complete 3/9/4 journey uses ordinary HITL and agent/run. Bounded aggregate
-  Case budget is 1800 seconds; provider and SSE request timeouts are unchanged.
+  Case budget is 1800 seconds; provider and SSE request timeouts are unchanged. Admitted
+  run IDs identify exact authenticated user/run output prefixes. Generated files are
+  listed without presigned URLs and registered with the existing owned storage cleanup
+  ledger before conversation/Agent cleanup; no new product route is added.
 preparation:
   families: []
   anchors: false
