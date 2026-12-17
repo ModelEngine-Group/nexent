@@ -1254,3 +1254,24 @@ def test_empty_domain_list_and_missing_metadata_id(monkeypatch):
         headers=_bearer(),
         json={"new_field_name": "g"},
     ).status_code == 400
+
+
+def test_metadata_picker_returns_all_fields_in_one_request(monkeypatch):
+    from ext_components.aidp.apps import aidp_ontology_metadata_routes as routes
+
+    _allow_manager(monkeypatch)
+    rows = [{"field_name": f"field{i}", "field_type": "string"} for i in range(17)]
+    rows.extend([
+        {"field_name": "全文可检索状态", "field_type": "string"},
+        {"field_name": "检索数量", "field_type": "number"},
+        {"field_name": "检索日期", "field_type": "date"},
+    ])
+    list_fields = MagicMock(return_value={"value": rows})
+    monkeypatch.setattr(routes, "list_ontology_metadata_fields_impl", list_fields)
+    result = _client().get("/aidp-mgmt/ontology/domains/1/metadata-fields", headers=_bearer()).json()
+    list_fields.assert_called_once()
+    assert list_fields.call_args.kwargs["page"] == 1
+    assert list_fields.call_args.kwargs["page_size"] >= len(rows)
+    assert result["value"] == rows
+    assert result["total_count"] == result["all_count"] == 20
+    assert result["has_more"] is False

@@ -30,6 +30,7 @@ const context = vi.hoisted(() => ({
     role: string;
   } | null,
   enabled: true,
+  aidpPocMode: true,
   push: vi.fn(),
   replace: vi.fn(),
   groups: {
@@ -47,6 +48,7 @@ vi.mock("@/components/providers/AuthorizationProvider", () => ({
 vi.mock("@/components/providers/deploymentProvider", () => ({
   useDeployment: () => ({
     enableAidpKnowledge: context.enabled,
+    aidpPocMode: context.aidpPocMode,
     isDeploymentReady: true,
   }),
 }));
@@ -347,6 +349,7 @@ export class UploadTransport {
 beforeEach(() => {
   identity.user = { id: "owner-a", tenantId: "tenant-a", role: "USER" };
   identity.enabled = true;
+  identity.aidpPocMode = true;
   identity.push.mockClear();
   requests.length = 0;
   UploadTransport.sent = [];
@@ -357,7 +360,7 @@ beforeEach(() => {
     "fetch",
     vi.fn(async (input: string, options: RequestInit = {}) => {
       const request = {
-        url: new URL(input),
+        url: new URL(input, window.location.origin),
         method: options.method || "GET",
         body: options.body ? JSON.parse(String(options.body)) : {},
       };

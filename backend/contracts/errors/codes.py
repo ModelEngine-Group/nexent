@@ -174,6 +174,7 @@ class ErrorCode(Enum):
     PROFILE_UPDATE_FAILED = "110102"  # Profile update failed
     PROFILE_USER_ALREADY_EXISTS = "110103"  # User already exists
     PROFILE_INVALID_CREDENTIALS = "110104"  # Invalid credentials
+    PROFILE_RESET_PASSWORD_UNAVAILABLE = "110105"  # Passwordless account
     # 02 - Password
     PROFILE_PASSWORD_WEAK = "110201"  # Password does not meet strength requirements
     PROFILE_PASSWORD_SAME_AS_OLD = (
@@ -394,6 +395,7 @@ ERROR_CODE_HTTP_STATUS = {
     ErrorCode.OAUTH_ACCOUNT_ALREADY_LINKED: 409,
     # Profile - Password (module 11)
     ErrorCode.PROFILE_INVALID_CREDENTIALS: 400,
+    ErrorCode.PROFILE_RESET_PASSWORD_UNAVAILABLE: 400,
     ErrorCode.PROFILE_PASSWORD_WEAK: 400,
     ErrorCode.PROFILE_PASSWORD_SAME_AS_OLD: 400,
     # Agent Evaluation (module 16)

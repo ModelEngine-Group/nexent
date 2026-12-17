@@ -3,12 +3,13 @@
 import json
 import logging
 import os
-from typing import List, Dict, Any
+from typing import Any, Dict, List
 from pydantic import Field
 from smolagents.tools import Tool
 
 from ..utils.observer import MessageObserver, ProcessType
-from ..utils.tools_common_message import ToolSign, ToolCategory
+from ..utils.tools_common_message import ToolCategory, ToolSign
+
 
 logger = logging.getLogger("list_directory_tool")
 
@@ -108,9 +109,11 @@ class ListDirectoryTool(Tool):
 
         # Check if the path is within the allowed workspace
         if not abs_path.startswith(self.init_path):
-            raise Exception(f"Permission denied: Directory operations are restricted to the workspace directory '{self.init_path}'. "
-                          f"Attempted path '{abs_path}' is outside the allowed area. "
-                          f"Please use relative paths within the workspace.")
+            raise PermissionError(
+                f"Permission denied: Directory operations are restricted to the workspace directory '{self.init_path}'. "
+                f"Attempted path '{abs_path}' is outside the allowed area. "
+                "Please use relative paths within the workspace."
+            )
 
         return abs_path
 
@@ -294,17 +297,19 @@ class ListDirectoryTool(Tool):
 
             # Check if directory exists
             if not os.path.exists(abs_path):
-                raise Exception(f"Directory does not exist: {directory_path}")
+                raise FileNotFoundError(f"Directory does not exist: {directory_path}")
 
             # Check if it's a directory
             if not os.path.isdir(abs_path):
-                raise Exception(f"Path is not a directory: {directory_path}")
+                raise NotADirectoryError(f"Path is not a directory: {directory_path}")
 
             logger.info(f"Listing directory: {abs_path} with max_depth={max_depth}")
 
             # Build tree structure
             tree_data = self._build_tree_structure(abs_path, max_depth, show_hidden, show_size)
 
+            if tree_data.get("error") == "Permission denied":
+                raise PermissionError("Permission denied")
             if "error" in tree_data:
                 raise Exception(f"Failed to read directory: {tree_data['error']}")
 
@@ -362,10 +367,13 @@ class ListDirectoryTool(Tool):
 
             return json.dumps(success_msg, ensure_ascii=False)
 
+        except (FileNotFoundError, NotADirectoryError) as e:
+            logger.error("Failed to list directory: %s", e)
+            raise
         except PermissionError as e:
             logger.error(f"Permission denied when listing directory: {directory_path}, error: {e}")
             error_msg = f"Permission denied: Cannot access directory at {directory_path}. Check directory permissions."
-            raise Exception(error_msg)
+            raise PermissionError(error_msg) from e
 
         except OSError as e:
             logger.error(f"OS error when listing directory: {directory_path}, error: {e}")

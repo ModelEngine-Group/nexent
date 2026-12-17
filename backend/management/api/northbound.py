@@ -563,11 +563,15 @@ async def get_agent_by_name(
 async def get_agent_knowledge_bases(
     request: Request,
     agent_name: str,
+    schema_version: Optional[int] = None,
 ):
     """List knowledge bases the current northbound caller may use with an agent."""
     try:
         ctx: NorthboundContext = await _get_northbound_context(request)
-        return await get_agent_knowledge_bases_for_northbound(ctx, agent_name)
+        result = await get_agent_knowledge_bases_for_northbound(ctx, agent_name)
+        if schema_version == 2 and result["data"].get("range_parameter"):
+            return {**result, "data": {**result["data"], "range_parameter": "index_names"}}
+        return result
     except ValueError as exc:
         status = HTTPStatus.CONFLICT if "both local and AIDP" in str(exc) else HTTPStatus.BAD_REQUEST
         raise HTTPException(status_code=status, detail=str(exc)) from exc

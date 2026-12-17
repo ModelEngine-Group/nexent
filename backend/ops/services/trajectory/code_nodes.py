@@ -2,6 +2,10 @@
 """Simplify successful execution wrappers after original subtree metrics are computed."""
 
 
+def _is_executor(node):
+    return node["kind"] == "tool" and node["attributes"].get("nexent.tool.is_executor") is True
+
+
 def simplify_code_nodes(nodes, *, check=lambda: None):
     children = {identity: [] for identity in nodes}
     protected = set()
@@ -20,8 +24,7 @@ def simplify_code_nodes(nodes, *, check=lambda: None):
     for identity, node in nodes.items():
         check()
         if (
-            node["kind"] != "tool"
-            or node["name"] != "python_interpreter"
+            not _is_executor(node)
             or identity in protected
             or node["_bodies"].get("output") is None
         ):
@@ -53,8 +56,7 @@ def simplify_code_nodes(nodes, *, check=lambda: None):
         and children[identity]
         and identity not in protected
         and node["parent_id"] in nodes
-        and nodes[node["parent_id"]]["kind"] == "tool"
-        and nodes[node["parent_id"]]["name"] == "python_interpreter"
+        and _is_executor(nodes[node["parent_id"]])
     }
 
     def retained_parent(parent):
@@ -72,7 +74,7 @@ def simplify_code_nodes(nodes, *, check=lambda: None):
 
     for identity, node in nodes.items():
         check()
-        if node["kind"] != "tool" or node["name"] != "python_interpreter":
+        if not _is_executor(node):
             continue
         direct = effective_children[identity]
         if identity in protected or node["parent_id"] not in nodes or not direct:

@@ -133,3 +133,13 @@ def revoke_cas_session_by_index(cas_session_index: str, actor: str = "cas") -> i
             )
         )
         return result
+
+
+def revoke_cas_sessions_by_account_id(user_id: str, actor: str, *, db_session=None) -> None:
+    """Revoke CAS sessions using the local user ID regardless of provider identity."""
+    with get_db_session(db_session) as session:
+        session.query(UserCasSession).filter(
+            UserCasSession.user_id == user_id,
+            UserCasSession.status == CAS_SESSION_ACTIVE,
+            UserCasSession.delete_flag == "N",
+        ).update({"status": CAS_SESSION_REVOKED, "revoked_at": datetime.now(), "updated_by": actor})

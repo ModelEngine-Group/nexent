@@ -1,24 +1,25 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import logging
-from contracts.errors.exceptions import NoInviteCodeException, IncorrectInviteCodeException, UserRegistrationException, AppException, UnauthorizedError, TenantResourceLimitError, ValidationError, tenant_resource_limit_error_payload
 from contracts.errors.codes import ErrorCode
-from management.services.permission.identity.session import extract_bearer_token
-
 from http import HTTPStatus
 from typing import Optional
 
-from contracts.errors.exceptions import AccountConflictError
 from dotenv import load_dotenv
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
 from contracts.constants.constants import ASSET_OWNER_SIGNUP_USE_OAUTH_DETAIL, INVITATION_REGISTRATION_DISABLED_DETAIL
 from management.services.permission.identity.cas import build_logout_url, CasAuthenticationError
-from management.services.permission.identity.session import validate_token, get_session_by_authorization, extract_session_id_from_authorization, get_current_user_context, get_current_user_id
-from management.services.permission.identity.authentication import check_auth_service_health, signup_user_with_invitation, signin_user, refresh_user_token, get_user_info, create_token, list_tokens_by_user, delete_token, update_password, get_provider_username
+from management.services.permission.identity.session import validate_token, get_session_by_authorization, extract_session_id_from_authorization, get_current_user_context, get_current_user_id, extract_bearer_token
+from management.services.permission.identity.authentication import check_auth_service_health, signup_user_with_invitation, signin_user, refresh_user_token, get_user_info, create_token, list_tokens_by_user, delete_token, update_password, get_provider_username, update_own_username
 from management.services.permission.identity.users import delete_user_and_cleanup
 from management.services.monitor.audit import record_security_event
-from contracts.identity import UpdatePasswordRequest, UserSignInRequest, UserSignUpRequest
+from contracts.errors.exceptions import (
+    AccountConflictError, AppException, IncorrectInviteCodeException, InvalidUsernameError, NoInviteCodeException,
+    TenantResourceLimitError, UnauthorizedError, UserRegistrationException, UsernameConflictError, ValidationError,
+    tenant_resource_limit_error_payload,
+)
+from contracts.identity import UpdateOwnUsernameRequest, UpdatePasswordRequest, UserSignInRequest, UserSignUpRequest
 from contracts.roles import has_any_role
 from management.db.identity.cas_session import revoke_cas_session_by_session_id
 from management.db.identity.local_session import revoke_local_session
@@ -55,6 +56,7 @@ async def signup(request: UserSignUpRequest, http_request: Request):
             password=request.password,
             invite_code=request.invite_code,
             auto_login=request.auto_login,
+            **({"username": request.username} if request.username is not None else {}),
         )
         success_message = (
             "🎉 User account registered successfully! Please start experiencing the AI assistant service."
@@ -95,6 +97,8 @@ async def signup(request: UserSignUpRequest, http_request: Request):
             f"User registration failed by registration service: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
                             detail="REGISTRATION_SERVICE_ERROR")
+    except UsernameConflictError as e:
+        raise HTTPException(status_code=HTTPStatus.CONFLICT, detail=str(e))
     except AccountConflictError:
         raise HTTPException(status_code=HTTPStatus.CONFLICT, detail="EMAIL_ALREADY_EXISTS")
     except AppException:
@@ -107,8 +111,13 @@ async def signup(request: UserSignUpRequest, http_request: Request):
 @router.post("/signin")
 async def signin(request: UserSignInRequest, http_request: Request):
     """User login"""
+    if error := request.login_identifier_error():
+        raise HTTPException(status_code=HTTPStatus.UNPROCESSABLE_ENTITY, detail=error)
     try:
-        signin_content = await signin_user(email=request.email, password=request.password)
+        signin_content = await signin_user(
+            email=request.email, password=request.password,
+            **({"username": request.username} if request.username is not None else {}),
+        )
         signin_data = (signin_content or {}).get("data") or {}
         signin_user_info = signin_data.get("user") or {}
         record_security_event("user_signin", request=http_request,
@@ -241,7 +250,7 @@ async def get_user_information(request: Request):
         session_id = extract_session_id_from_authorization(authorization)
         is_cas_user = bool(session_id) and not is_local_session_id(session_id)
         user_info["user"]["auth_provider"] = "cas" if is_cas_user else "local"
-        if is_cas_user:
+        if is_cas_user and not user_info["user"].get("username"):
             user_info["user"]["username"] = get_provider_username(user_id, "cas")
 
         return JSONResponse(status_code=HTTPStatus.OK, content={"message": "Success", "data": user_info})
@@ -252,6 +261,23 @@ async def get_user_information(request: Request):
     except Exception as e:
         logging.error(f"Get user information failed: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Get user information failed")
+
+
+@router.put("/username")
+async def update_username_endpoint(
+    request: UpdateOwnUsernameRequest, authorization: Optional[str] = Header(None)
+):
+    """Allow authenticated users to change only their own Nexent username."""
+    try:
+        user_id, _ = get_current_user_id(authorization)
+        username = await update_own_username(user_id, request.username)
+        return {"data": {"username": username}}
+    except UnauthorizedError as e:
+        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
+    except InvalidUsernameError as e:
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
+    except UsernameConflictError as e:
+        raise HTTPException(status_code=HTTPStatus.CONFLICT, detail=str(e))
 
 
 @router.get("/current_user_id")

@@ -115,6 +115,7 @@ export interface UploadFileRecord {
 export type UploadBatchStatus =
   | "pending"
   | "uploading"
+  | "processing"
   | "success"
   | "failed"
   | "cancelled";
@@ -126,6 +127,8 @@ export interface UploadBatchRecord {
   status: UploadBatchStatus;
   totalBytes: number;
   loadedBytes: number;
+  /** Average throughput while sending this request body, excluding response time. */
+  bytesPerSecond?: number;
   /** Relative directory for adapters that create folders from upload paths. */
   directory?: string;
 }

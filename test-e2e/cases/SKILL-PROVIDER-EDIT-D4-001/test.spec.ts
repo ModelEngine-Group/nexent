@@ -15,7 +15,7 @@ journey("SKILL-PROVIDER-EDIT-D4-001", async ({ page, contract, expect }) => {
   const writes: Fields[] = [];
   const selections: Fields[] = [];
   let provider = "dify";
-  let values: Fields = { server_url: endpoint, dataset_ids: ["old"] };
+  let values: Fields = { server_url: endpoint, index_names: ["old"] };
   const mail = () => provider === "email";
   const toolName = () => provider + "_search";
   const skillName = () => mail() ? "email-utils" : "search-" + provider;
@@ -28,7 +28,7 @@ journey("SKILL-PROVIDER-EDIT-D4-001", async ({ page, contract, expect }) => {
       { name: prefix + "__password", type: "string", sensitive: true, configured: true, depends_on: flag },
     ];
   }) : [
-    ...Object.entries(values).map(([name, value]) => ({ name, value, type: "string" })),
+    ...Object.entries(values).map(([name, value]) => ({ name, value, type: name === "index_names" ? "array" : "string" })),
     { name: "api_key", type: "string", sensitive: true, required: true, configured: true },
   ];
   const skill = () => ({
@@ -40,10 +40,9 @@ journey("SKILL-PROVIDER-EDIT-D4-001", async ({ page, contract, expect }) => {
     name: toolName(), tool_id: toolId, description: toolName(), source: "local", is_available: true,
     config_source: "tool", is_skill_dependency_only: false, configured_fields: ["api_key"], inputs: {},
     params: Object.entries({ ...values, api_key: "" }).map(([name, value]) => ({
-      name, type: "string", optional: false, description: name, default: Array.isArray(value) ? JSON.stringify(value) : value,
+      name, type: name === "index_names" ? "array" : "string", optional: false, description: name, default: value,
     })),
   });
-  const toolValues = () => ({ ...values, dataset_ids: JSON.stringify(values.dataset_ids) });
 
   await page.route("**/api/**", async (route) => {
     const request = route.request();
@@ -56,7 +55,7 @@ journey("SKILL-PROVIDER-EDIT-D4-001", async ({ page, contract, expect }) => {
     if (path === "/skills/instance") return json(skill());
     if (path === "/tool/list") return json(mail() ? [] : [tool()]);
     if (path === "/tool/search") {
-      return json({ enabled: true, params: toolValues(), config_source: "tool", configured_fields: ["api_key"] });
+      return json({ enabled: true, params: values, config_source: "tool", configured_fields: ["api_key"] });
     }
     if (path === "/tool/knowledge-options") {
       const body = request.postDataJSON();
@@ -78,10 +77,10 @@ journey("SKILL-PROVIDER-EDIT-D4-001", async ({ page, contract, expect }) => {
       const body = request.postDataJSON();
       const fields = body.config_values ?? body.params;
       writes.push(body);
-      const ids = fields.dataset_ids;
-      values = { ...values, ...fields, dataset_ids: typeof ids === "string" ? JSON.parse(ids) : ids };
+      expect(Array.isArray(fields.index_names)).toBe(true);
+      values = { ...values, ...fields };
       return path === "/tool/update" ? json({
-        tool_instance: { tool_id: toolId, agent_id: 42, enabled: true, params: toolValues() },
+        tool_instance: { tool_id: toolId, agent_id: 42, enabled: true, params: values },
         configured_fields: ["api_key"], config_source: "tool",
       }) : json({ instance: skill() });
     }
@@ -120,52 +119,55 @@ journey("SKILL-PROVIDER-EDIT-D4-001", async ({ page, contract, expect }) => {
       name: `${label("toolPool.configure")} ${toolName()}`,
     }).click();
     await expect(toolForm.locator('input[type="password"]')).toHaveValue("");
-    await toolForm.getByText(current, { exact: true }).click();
+    await toolForm.locator('[data-config-part="tool-fields"]').getByText(current, { exact: true }).click();
     await choose(toggle);
     await toolForm.getByRole("button", { name: label("workbench.controls.saveConfig"), exact: true }).click();
     await expect(toolForm).toHaveCount(0);
   };
-  const selectDataset = skillForm.getByText(
-    label("toolConfig.input.knowledgeBaseSelector.placeholder").replace("{{name}}", "dataset_ids"),
-  );
+  const selectDataset = (selected?: string) => {
+    const empty = skillForm.getByText(
+      label("toolConfig.input.knowledgeBaseSelector.placeholder").replace("{{name}}", "index_names"),
+    );
+    return selected ? empty.or(skillForm.getByText(selected, { exact: true })) : empty;
+  };
   await contract.precondition(contract.expectedIds("preconditions")[0], async () => {
     await page.goto(`${baseUrl}/zh/agents/42`);
     await expect(page.getByTestId("agent-config-header")).toBeVisible();
   });
   await contract.step(steps[0], async () => {
     await openSkill();
-    await selectDataset.click();
+    await selectDataset("Original documents").click();
     await expect(page.getByRole("option", { name: "Empty dataset" })).toBeDisabled();
     await expect(page.getByRole("option", { name: "Original documents" })).toBeEnabled();
     await expect(page.getByRole("option", { name: "Original documents" })).toHaveAttribute("aria-selected", "true");
     await choose("Updated documents");
     await saveSkill();
-    expect(writes[0]).toMatchObject({ agent_id: 42, skill_id: skillId, config_values: { dataset_ids: ["old", "new"] } });
+    expect(writes[0]).toMatchObject({ agent_id: 42, skill_id: skillId, config_values: { index_names: ["old", "new"] } });
     await editTool("Updated documents", "Original documents");
     expect(writes[1]).toMatchObject({ agent_id: 42, tool_id: toolId });
-    expect(values.dataset_ids).toEqual(["new"]);
+    expect(values.index_names).toEqual(["new"]);
     await openSkill();
-    await selectDataset.click();
+    await selectDataset("Updated documents").click();
     await expect(page.getByRole("option", { name: "Updated documents" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("option", { name: "Original documents" })).toHaveAttribute("aria-selected", "false");
   });
   await contract.step(steps[1], async () => {
     provider = "idata";
-    values = { server_url: endpoint, user_id: "editor", knowledge_space_id: "a", dataset_ids: ["old"] };
+    values = { server_url: endpoint, user_id: "editor", knowledge_space_id: "a", index_names: ["old"] };
     await page.reload();
     await openSkill();
     await skillForm.getByRole("combobox").click();
     await page.locator(".ant-select-item-option-content").filter({ hasText: "Team B" }).click();
-    await selectDataset.click();
+    await selectDataset().click();
     await choose("Team B documents");
     await saveSkill();
     expect(writes[2]).toMatchObject({ agent_id: 42, skill_id: skillId,
-      config_values: { knowledge_space_id: "b", dataset_ids: ["private"] } });
+      config_values: { knowledge_space_id: "b", index_names: ["private"] } });
     await editTool("Team B documents", "Team B reports");
     expect(writes[3]).toMatchObject({ agent_id: 42, tool_id: toolId });
-    expect(values.dataset_ids).toEqual(["private", "shared"]);
+    expect(values.index_names).toEqual(["private", "shared"]);
     await openSkill();
-    await selectDataset.click();
+    await selectDataset("Team B reports").click();
     await expect(page.getByRole("option", { name: "Team B reports" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("option", { name: "Team B documents" })).toHaveAttribute("aria-selected", "true");
   });

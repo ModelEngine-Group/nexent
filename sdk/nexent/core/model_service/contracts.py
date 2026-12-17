@@ -2,6 +2,7 @@
 
 """Provider-independent model messages, requests and complete responses."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Literal, Self
 from uuid import UUID, uuid4
@@ -46,6 +47,9 @@ class ModelMessage(ProfileContract):
 
 
 class ModelRequest(ProfileContract):
+    # Decoder-only signal for provider output without a corresponding public ModelEvent.
+    _on_stream_output: Callable[[str], None] | None = PrivateAttr(default=None)
+
     request_id: NonBlankString
     outlet_id: Annotated[int, Field(gt=0)] | None
     config_revision: Annotated[int, Field(gt=0)]

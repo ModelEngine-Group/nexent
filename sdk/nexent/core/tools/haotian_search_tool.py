@@ -11,7 +11,16 @@ from smolagents.tools import Tool
 from ..gateway.modality import RerankAdapter
 from ..utils.observer import MessageObserver, ProcessType
 from ..utils.pydantic_utils import unwrap_field_info
-from ..utils.tools_common_message import SearchResultTextMessage, ToolCategory, ToolSign
+from ..utils.tools_common_message import (
+    SearchResultTextMessage,
+    ToolCategory,
+    ToolSign,
+    accept_legacy_knowledge_arguments,
+    empty_knowledge_scope_notice,
+    knowledge_search_inputs,
+    resolve_external_knowledge_ids,
+    validate_knowledge_query,
+)
 from ...utils.http_client_manager import http_client_manager
 
 
@@ -28,13 +37,7 @@ class HaotianSearchTool(Tool):
     )
     description_zh = "基于你的查询词在 Haotian 外部知识库中进行检索，返回最相关的搜索结果。"
 
-    inputs = {
-        "query": {
-            "type": "string",
-            "description": "The search query to perform.",
-            "description_zh": "要执行的搜索查询词",
-        }
-    }
+    inputs = knowledge_search_inputs()
 
     init_param_descriptions = {
         "list_url": {
@@ -179,18 +182,18 @@ class HaotianSearchTool(Tool):
 
         self.dataset_ids = self._parse_dataset_ids(dataset_ids)
         self.top_k = max(1, min(int(top_k or 3), 100))
-        self.search_method = search_method
-        self.reranking_enable = reranking_enable
-        self.reranking_provider_name = reranking_provider_name
-        self.reranking_model_name = reranking_model_name
+        self.search_method = unwrap_field_info(search_method)
+        self.reranking_enable = unwrap_field_info(reranking_enable)
+        self.reranking_provider_name = unwrap_field_info(reranking_provider_name)
+        self.reranking_model_name = unwrap_field_info(reranking_model_name)
         self.keyword_weight = max(0.0, min(float(keyword_weight if keyword_weight is not None else 0.1), 1.0))
         self.vector_weight = max(0.0, min(float(vector_weight if vector_weight is not None else 0.3), 1.0))
-        self.embedding_provider_name = embedding_provider_name
-        self.embedding_model_name = embedding_model_name
-        self.score_threshold_enabled = score_threshold_enabled
+        self.embedding_provider_name = unwrap_field_info(embedding_provider_name)
+        self.embedding_model_name = unwrap_field_info(embedding_model_name)
+        self.score_threshold_enabled = unwrap_field_info(score_threshold_enabled)
         self.score_threshold = (None if score_threshold is None else max(0.0, min(float(score_threshold), 1.0)))
-        self.observer = observer
-        self.rerank_model = rerank_model
+        self.observer = unwrap_field_info(observer)
+        self.rerank_model = unwrap_field_info(rerank_model)
 
         self._http_client = http_client_manager.get_sync_client(
             base_url="",
@@ -218,17 +221,17 @@ class HaotianSearchTool(Tool):
                 return [x.strip() for x in s.split(",") if x.strip()]
         return [str(dataset_ids)]
 
-    def forward(self, query: str) -> str:
+    @accept_legacy_knowledge_arguments(scope_alias="dataset_ids", positional_scope=1)
+    def forward(self, query: str, index_names: Optional[List[str]] = None) -> str:
+        validate_knowledge_query(query)
+        knowledge_base_ids = resolve_external_knowledge_ids(self.dataset_ids, index_names)
+        if not knowledge_base_ids:
+            return empty_knowledge_scope_notice(index_names)
+
         if self.observer:
             card_content = [{"icon": "search", "text": query}]
             self.observer.add_message(
                 "", ProcessType.CARD, json.dumps(card_content, ensure_ascii=False)
-            )
-
-        if not self.dataset_ids:
-            return json.dumps(
-                "No knowledge base selected. No relevant information found.",
-                ensure_ascii=False,
             )
 
         payload = {
@@ -252,7 +255,7 @@ class HaotianSearchTool(Tool):
                 "score_threshold_enabled": self.score_threshold_enabled,
                 "score_threshold": self.score_threshold,
             },
-            "dataset_ids": self.dataset_ids,
+            "dataset_ids": knowledge_base_ids,
         }
 
         headers = {

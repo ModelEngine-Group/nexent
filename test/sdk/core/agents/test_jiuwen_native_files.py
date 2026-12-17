@@ -61,7 +61,7 @@ def test_executor_registration_owns_sandbox_and_keeps_self_out_of_bindings(mocke
         assert build.call_args.kwargs == {"host_tools_exist": True, "cancellation_scope": adapter.scope}
         assert adapter.resources._sandbox_executors == [executor]
         assert adapter.resources._sandbox_scope == config.scope.value
-    execute.assert_called_once_with(executor, "print('created.docx')")
+    execute.assert_called_once_with(executor, "print('created.docx')", trace_execution=True)
     executor.send_tools.assert_called_once_with(adapter.resource_bridge.bindings())
     assert result == {"output": "created.docx", "logs": "written", "is_final_answer": False}
     assert NATIVE_EXECUTION_TOOL not in adapter.visible_tool_names

@@ -15,6 +15,7 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
 from infrastructure.shared_tool_configuration import (
     _public_values, _sensitive, _specs, choose_tool_values, merge_shared_values as merge_shared_values,
+    shared_tool_storage_params,
 )
 from management.db.agent.version import lock_agent_versions
 from management.db.models import SkillInfo, SkillInstance, SkillToolRelation, ToolInfo, ToolInstance
@@ -163,7 +164,8 @@ def _legacy_binding(session, tenant_id, agent_id, tool_id):
 
 def _legacy_values(tool, binding, explicit=None, changes=None):
     skill, instance = binding
-    legacy = {**(skill.config_values or {}), **(instance.config_values or {})}
+    legacy = {**shared_tool_storage_params(tool, skill.config_values),
+              **shared_tool_storage_params(tool, instance.config_values)}
     values, _, missing = choose_tool_values(tool, explicit, legacy)
     if changes is not None and set(missing) - changes.keys():
         raise ValidationError("Review missing or invalid fields: " + ", ".join(sorted(set(missing) - changes.keys())))
@@ -246,6 +248,7 @@ def saved_test_config(request, tenant_id, user_id):
 
 
 def _save_tool(session, tool, incoming, tenant_id, user_id, *, from_skill=False, from_email_skill=False, legacy=None):
+    incoming = incoming.model_copy(update={"params": shared_tool_storage_params(tool, incoming.params)})
     agent_id, tool_id = incoming.agent_id, incoming.tool_id
     current = _tool_instance(session, tenant_id, agent_id, tool_id)
     params = (current.params or {}) if current else {}

@@ -1,8 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from typing import Any, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints, field_validator, model_validator
 
 from contracts.roles import normalize_roles
 
@@ -12,6 +12,7 @@ class UserSignUpRequest(BaseModel):
     """User registration request model"""
 
     email: EmailStr
+    username: Optional[str] = None
     password: str = Field(..., min_length=8)
     invite_code: str = Field(..., min_length=1)
     auto_login: Optional[bool] = True  # Whether to return session after signup
@@ -29,14 +30,29 @@ class UserSignUpRequest(BaseModel):
 class UserSignInRequest(BaseModel):
     """User login request model"""
 
-    email: EmailStr
+    email: Optional[EmailStr] = None
+    username: Optional[str] = None
     password: str
+
+    def login_identifier_error(self) -> str | None:
+        if (self.email is None) == (self.username is None):
+            return "Provide exactly one login identifier"
+        return None
+
+
+class UpdateOwnUsernameRequest(BaseModel):
+    """Change the authenticated account's login name."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str
 
 
 class OAuthCompleteRequest(BaseModel):
     """Complete a pending OAuth signup."""
 
     email: Optional[EmailStr] = None
+    username: Optional[str] = None
     password: str = Field(..., min_length=6)
     invite_code: str = Field(..., min_length=1)
 
@@ -481,3 +497,24 @@ class InvitationUseResponse(BaseModel):
     invitation_id: int = Field(..., description="Invitation ID")
     code_type: str = Field(..., description="Code type")
     group_ids: Optional[List[int]] = Field(None, description="Associated group IDs")
+
+
+MAX_BULK_USERS = 500
+
+
+class ManagedUserSelection(BaseModel):
+    tenant_id: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    user_ids: Annotated[list[Annotated[str, StringConstraints(min_length=1, max_length=100)]],
+                        Field(min_length=1, max_length=MAX_BULK_USERS)]
+
+
+class PasswordResetVerification(BaseModel):
+    password: SecretStr
+
+
+class PasswordResetProof(BaseModel):
+    proof: SecretStr
+
+
+class PasswordResetRequest(PasswordResetProof):
+    password: SecretStr

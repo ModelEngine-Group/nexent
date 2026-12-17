@@ -12,6 +12,7 @@ from nexent.core.agents.mcp_citation import wrap_mcp_tool_with_citation
 from nexent.core.agents.resources.compatibility.smolagents_tools import from_langchain
 from nexent.core.agents.resources.tool_parameters import apply_mcp_tool_parameters
 from nexent.core.agents.resources.tool_user_context import apply_user_context_to_mcp_tool
+from nexent.core.utils.tools_common_message import KNOWLEDGE_TOOL_SCOPE_FIELDS
 
 
 logger = logging.getLogger(__name__)
@@ -209,7 +210,8 @@ class ToolResources:
                 tools_obj = tool_class(**params)
                 if hasattr(tools_obj, 'observer'):
                     tools_obj.observer = self.observer
-            if tool_config.inputs and hasattr(tools_obj, "inputs"):
+            if (tool_config.inputs and hasattr(tools_obj, "inputs")
+                    and tool_class.name not in KNOWLEDGE_TOOL_SCOPE_FIELDS):
                 parsed_inputs = tool_config.inputs
                 if isinstance(parsed_inputs, str):
                     try:

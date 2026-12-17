@@ -260,6 +260,31 @@ class TestListKnowledgeBases:
             "kb-2",
         )
 
+    def test_picker_filters_accessible_kbs_before_paging(self):
+        from ext_components.aidp.apps import aidp_mgmt_app
+
+        rows = [
+            {"kb_id": str(i), "bind_lib_type": "ontology", "permission": "EDIT"}
+            for i in range(1, 101)
+        ]
+        rows.extend([
+            {"kb_id": "101", "bind_lib_type": "none", "permission": "EDIT"},
+            {"kb_id": "102", "bind_lib_type": "jargon", "bind_lib_id": 3, "permission": "EDIT"},
+        ])
+        with patch.object(aidp_mgmt_app, "_current_accessible_rows", return_value=rows), patch.object(
+            aidp_mgmt_app, "_load_cached_kb_detail"
+        ) as load:
+            client = _client()
+            url = "/aidp-mgmt/knowledge-bases?unbound_only=true&page_size=1"
+            first = client.get(url, headers=_bearer()).json()
+            second = client.get(url + "&page=2", headers=_bearer()).json()
+            assert first["total_count"] == second["total_count"] == 2
+            assert first["value"][0]["kds_id"] == "101"
+            assert first["has_more"] is True
+            assert second["value"][0]["kds_id"] == "102"
+            assert second["has_more"] is False
+            load.assert_not_called()
+
     def test_list_forwards_trimmed_keyword_to_aidp(self):
         """A keyword is trimmed before it reaches AIDP."""
         client = _client()

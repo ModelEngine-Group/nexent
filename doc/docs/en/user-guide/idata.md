@@ -20,7 +20,7 @@ Nexent supports retrieving iData knowledge bases through the `idata_search` tool
 | **api_key** | iData API key (shown as a password field) |
 | **user_id** | iData user ID |
 | **knowledge_space_id** | iData knowledge space ID: once the first three fields are filled, the space list is fetched automatically; choose from a searchable dropdown |
-| **dataset_ids** | Select knowledge bases synced from the current space (multiple allowed) |
+| **index_names** | Select knowledge bases synced from the current space (multiple allowed) |
 | **rerank_model_id** | Rerank model ID (required) |
 | **top_k** | Maximum number of results, 10 by default (1–100) |
 | **similarity_threshold** | Rerank similarity threshold, -10.0 by default (≤1.0) |
@@ -28,13 +28,14 @@ Nexent supports retrieving iData knowledge bases through the `idata_search` tool
 
 4. Select **Save Configuration**. Saving is blocked until at least one knowledge base is selected
 
-iData uses a two-level "knowledge space → knowledge base" selection: choose the knowledge space in the configuration parameters first — switching spaces clears selected knowledge bases and refetches — then open the **dataset_ids** selector to pick knowledge bases from that space. Opening the selector syncs the list automatically.
+iData uses a two-level "knowledge space → knowledge base" selection: choose the knowledge space in the configuration parameters first — switching spaces clears selected knowledge bases and refetches — then open the **index_names** selector to pick knowledge bases from that space. Opening the selector syncs the list automatically.
 
 ## Runtime parameters
 
 At runtime, the LLM only needs to provide:
 
-- **question**: the search query
+- **query**: the search query
+- **index_names** (optional): select a subset of the available knowledge base IDs. Omit it or pass an empty array to use the effective default scope.
 
 ## Notes
 

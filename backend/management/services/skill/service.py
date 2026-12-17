@@ -12,7 +12,10 @@ import zipfile
 from collections.abc import Callable
 from typing import Any, Dict, List, Optional, Union
 
+import yaml
+
 from contracts.constants.environment import ROOT_DIR
+from infrastructure.knowledge_tool_parameters import knowledge_skill_tool_name, skill_knowledge_params
 from infrastructure.rdb.client import get_db_session
 from infrastructure.skill_execution import read_skill_directory
 from infrastructure.skill_local_config import overlay_skill_config_files
@@ -32,102 +35,6 @@ from nexent.skills.upload import normalize_skill_upload
 logger = logging.getLogger(__name__)
 _SKILL_UPDATE_FORBIDDEN_MESSAGE = "Not authorized to update this skill"
 _SKILL_ACCESS_UPDATE_FORBIDDEN_MESSAGE = "Not authorized to update skill access"
-
-
-_UNSUPPORTED_PREVIEW_DIRECTORIES = frozenset(
-    {
-        "__macosx",
-        "__pycache__",
-        ".git",
-        ".svn",
-        ".hg",
-    }
-)
-_UNSUPPORTED_PREVIEW_EXTENSIONS = frozenset(
-    {
-        ".7z",
-        ".a",
-        ".avi",
-        ".bin",
-        ".bmp",
-        ".class",
-        ".dll",
-        ".dylib",
-        ".eot",
-        ".exe",
-        ".gif",
-        ".gz",
-        ".ico",
-        ".jar",
-        ".jpeg",
-        ".jpg",
-        ".mov",
-        ".mp3",
-        ".mp4",
-        ".o",
-        ".obj",
-        ".otf",
-        ".pdf",
-        ".png",
-        ".pyc",
-        ".pyo",
-        ".so",
-        ".tar",
-        ".ttf",
-        ".wav",
-        ".webm",
-        ".webp",
-        ".woff",
-        ".woff2",
-        ".xls",
-        ".xlsx",
-        ".zip",
-    }
-)
-_TEXT_PREVIEW_EXTENSIONS = frozenset(
-    {
-        "",
-        ".bash",
-        ".c",
-        ".cc",
-        ".cfg",
-        ".conf",
-        ".cpp",
-        ".css",
-        ".csv",
-        ".dockerfile",
-        ".env",
-        ".go",
-        ".h",
-        ".hpp",
-        ".html",
-        ".ini",
-        ".java",
-        ".js",
-        ".json",
-        ".jsx",
-        ".log",
-        ".md",
-        ".mdx",
-        ".php",
-        ".properties",
-        ".py",
-        ".rb",
-        ".rs",
-        ".rst",
-        ".sh",
-        ".sql",
-        ".svg",
-        ".toml",
-        ".ts",
-        ".tsx",
-        ".txt",
-        ".xml",
-        ".yaml",
-        ".yml",
-        ".zsh",
-    }
-)
 
 
 from management.services.skill.files import (
@@ -575,6 +482,7 @@ class SkillService(SkillArchiveOperations):
         ingroup_permission: Optional[str] = None,
         rewrite_name: bool = False,
         source_repository_id: Optional[int] = None,
+        existing_official_config: Optional[Dict[str, Any]] = None,
         bundle_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Share parsing and persistence while keeping operation-specific policies."""
@@ -593,7 +501,7 @@ class SkillService(SkillArchiveOperations):
             )
 
         is_zip = kind == "zip"
-        manifest_path = original_root = None
+        manifest_path = original_root = config_member = None
         text = None
         name = skill_name
         if is_zip:
@@ -627,6 +535,8 @@ class SkillService(SkillArchiveOperations):
                         parts = manifest_path.replace("\\", "/").split("/")
                         original_root = parts[0] if len(parts) >= 2 else None
                         raw = _read_zip_member(archive, manifest_path)
+                        if existing_official_config is not None:
+                            config_member = _find_zip_member_config_yaml(files, preferred_skill_root=original_root)
                         text = (
                             raw.decode("utf-8")
                             if rewrite_name
@@ -709,7 +619,7 @@ class SkillService(SkillArchiveOperations):
             }
         if is_zip:
             root = original_root or name
-            if not update:
+            if not update or existing_official_config is not None:
                 schema = _read_schema_yaml_from_zip(content, root)
                 inputs = _get_skill_inputs_from_zip(content, preferred_skill_root=root)
                 if schema or inputs:
@@ -719,6 +629,12 @@ class SkillService(SkillArchiveOperations):
             )
             if params is not None:
                 data["config_values"] = params
+            if existing_official_config is not None:
+                fields = {item["name"] for item in data.get("config_schemas", [])}
+                saved = skill_knowledge_params(name, existing_official_config, fields)
+                data["config_values"] = {
+                    **(params or {}), **{key: value for key, value in saved.items() if key in fields},
+                }
 
         if bundle_name is not None:
             data.update({"name": name, "source": "official"})
@@ -753,20 +669,18 @@ class SkillService(SkillArchiveOperations):
         try:
             self.skill_manager.save_skill(data, tenant_id=tenant_id)
             if is_zip:
-                overrides = None
+                overrides = {}
                 if rewrite_name and str(parsed.get("name") or "") != name:
-                    overrides = {
-                        manifest_path: _replace_skill_frontmatter_name(text, name).encode(
-                            "utf-8"
-                        )
-                    }
-                if rewrite_name:
+                    overrides[manifest_path] = _replace_skill_frontmatter_name(text, name).encode("utf-8")
+                if config_member and existing_official_config:
+                    overrides[config_member] = yaml.safe_dump(data["config_values"], allow_unicode=True).encode("utf-8")
+                if rewrite_name or overrides:
                     self._upload_zip_files(
                         content,
                         name,
                         original_root,
                         tenant_id=tenant_id,
-                        file_overrides=overrides,
+                        file_overrides=overrides or None,
                     )
                 else:
                     self._upload_zip_files(
@@ -804,6 +718,7 @@ class SkillService(SkillArchiveOperations):
         name = data["name"]
         tenant_dir = Path(self._local_skills_dir(tenant_id))
         destination = Path(_resolve_local_skill_path(str(tenant_dir), name))
+        tenant_dir = destination.parent
         tenant_dir.mkdir(parents=True, exist_ok=True)
 
         with TemporaryDirectory(prefix=".official-skill-", dir=tenant_dir.parent) as temporary:
@@ -852,6 +767,10 @@ class SkillService(SkillArchiveOperations):
         if user_id is not None and not _can_edit_skill(existing, user_id):
             raise ForbiddenError(_SKILL_UPDATE_FORBIDDEN_MESSAGE)
         content, kind = normalize_skill_upload(file_content, file_type)
+        saved_config = None
+        if (kind == "zip" and existing.get("source") == "official"
+                and knowledge_skill_tool_name(skill_name)):
+            saved_config = existing.get("config_values") or {}
         return self._save_skill_upload(
             content,
             skill_name,
@@ -860,6 +779,7 @@ class SkillService(SkillArchiveOperations):
             user_id=user_id,
             update=True,
             rewrite_name=rewrite_name,
+            existing_official_config=saved_config,
             bundle_name=bundle_name,
         )
 
@@ -1070,8 +990,13 @@ class SkillService(SkillArchiveOperations):
                 if skill:
                     effective_config_values = {}
                     if not skill_instance.get("uses_shared_tool_config"):
-                        effective_config_values = {**(skill.get("config_values") or {}),
-                                                   **(skill_instance.get("config_values") or {})}
+                        schemas = skill.get("config_schemas") or []
+                        field_names = {field["name"] for field in schemas if isinstance(field, dict) and "name" in field}
+                        name = skill.get("name") if skill.get("source") == "official" else None
+                        effective_config_values = {
+                            **skill_knowledge_params(name, skill.get("config_values") or {}, field_names),
+                            **skill_knowledge_params(name, skill_instance.get("config_values") or {}, field_names),
+                        }
                     # Get skill info from ag_skill_info_t (repository returns keys: name, description, content)
                     merged = {
                         "skill_id": skill_id,
