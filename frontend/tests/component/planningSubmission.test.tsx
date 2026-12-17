@@ -244,7 +244,9 @@ it("clears cancelled feedback and retains cancellation after remount without a r
   expect(sessionStorage.getItem("plan:thread:source:1")).toBeNull();
   page.unmount();
   harness.messageId = "persisted-source";
-  const reloaded = render(<ClarificationMessageCard data={data} />);
+  const reloaded = render(
+    <ClarificationMessageCard data={{ ...data, unitIndex: 42 }} />
+  );
   expect(await screen.findByRole("status")).toHaveTextContent(
     "chat.planReview.cancelled"
   );

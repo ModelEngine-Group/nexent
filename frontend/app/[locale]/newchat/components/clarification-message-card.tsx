@@ -64,10 +64,8 @@ export function ClarificationMessageCard({
   const draftKey = review
     ? `plan:${threadId}:${messageId}:${payload?.unitIndex}`
     : undefined;
-  // Plan identity survives a runtime's local thread ID changing after reload.
-  const cancelKey = review
-    ? `plan:cancelled:${review.planId}:${payload?.unitIndex}`
-    : null;
+  // Plan identity survives local thread/message IDs and stored unit indexes changing on reload.
+  const cancelKey = review ? `plan:cancelled:${review.planId}` : null;
   const storedCancellation = useSyncExternalStore(
     subscribeToPlanCancellation,
     () => {
