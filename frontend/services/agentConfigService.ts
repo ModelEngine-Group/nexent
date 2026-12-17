@@ -7,7 +7,6 @@ import {
   toApiError,
 } from "./api";
 
-import { NAME_CHECK_STATUS } from "@/const/agentConfig";
 import { normalizeAidpCapParams } from "@/lib/aidpRetrievalConfig";
 import { canonicalKnowledgeToolParams } from "@/lib/managedKnowledgeTools";
 import { fetchWithAuth, getAuthHeaders } from "@/lib/auth";
@@ -22,7 +21,6 @@ import type {
   PublishedAgent,
   Skill,
 } from "@/types/agentConfig";
-import yaml from "js-yaml";
 import type { SkillFileNode } from "@/types/skill";
 import type { TagResourcePredicate } from "@/types/tagManagement";
 
@@ -1387,44 +1385,6 @@ export const fetchAgentCallRelationship = async (agentId: number) => {
       data: null,
       message: "agentConfig.agents.callRelationshipFetchFailed",
     };
-  }
-};
-
-/**
- * Check if agent field value exists in the current tenant
- * @param fieldValue value to check
- * @param fieldName field name to check
- * @param excludeAgentId optional agent id to exclude from the check
- * @returns check result with status
- */
-const checkAgentField = async (
-  fieldValue: string,
-  fieldName: string,
-  excludeAgentId?: number
-): Promise<{ status: string; action?: string }> => {
-  try {
-    // Get all agents in current tenant
-    const response = await fetch(API_ENDPOINTS.agent.list, {
-      headers: getAuthHeaders(),
-    });
-    if (!response.ok) {
-      throw new Error(`request failed: ${response.status}`);
-    }
-    const data = await response.json();
-
-    // Check if agent field value already exists, excluding the specified agent if provided
-    const existingAgent = data.find(
-      (agent: any) =>
-        agent[fieldName] === fieldValue &&
-        (!excludeAgentId || agent.agent_id !== excludeAgentId)
-    );
-
-    if (existingAgent) {
-      return { status: NAME_CHECK_STATUS.EXISTS_IN_TENANT };
-    }
-    return { status: NAME_CHECK_STATUS.AVAILABLE };
-  } catch (error) {
-    return { status: NAME_CHECK_STATUS.CHECK_FAILED };
   }
 };
 

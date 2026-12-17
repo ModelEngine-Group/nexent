@@ -2,8 +2,6 @@
 
 // ========== Agent Configuration Constants ==========
 
-import type { LayoutConfig } from "../types/agentConfig";
-
 // Agent call relationship graph theme/colors
 export const AGENT_CALL_RELATIONSHIP_THEME_CONFIG = {
   colors: {

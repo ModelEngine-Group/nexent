@@ -1,7 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import type { TFunction } from "i18next";
-
 /** Agent-like object that may include prompts_hidden from /agent/search_info. */
 export type AgentPromptVisibilitySource = {
   prompts_hidden?: boolean;

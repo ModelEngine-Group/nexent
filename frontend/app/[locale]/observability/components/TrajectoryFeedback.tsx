@@ -2,8 +2,6 @@
 
 import { Alert, Button } from "antd";
 import { useTranslation } from "react-i18next";
-import type { Coverage } from "@/types/trajectory";
-
 export function TrajectoryError({
   error,
   retry,

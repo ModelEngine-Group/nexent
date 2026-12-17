@@ -6,7 +6,7 @@ import { memo, useState, type ComponentProps } from "react";
 import { FileTextIcon } from "lucide-react";
 import type { SourceMessagePartComponent } from "@assistant-ui/react";
 import { cn } from "@/lib/utils";
-import { Badge, badgeVariants, type BadgeProps } from "@/components/ui/badge";
+import { Badge, type BadgeProps } from "@/components/ui/badge";
 
 const extractDomain = (url: string): string => {
   try {

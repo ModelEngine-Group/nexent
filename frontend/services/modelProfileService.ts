@@ -8,7 +8,6 @@ import type {
   ConversationModelPreferenceView,
   ProfileListRequest,
   ProfileListResponse,
-  ProfileProtocolsResponse,
   ModelProfileDraftRequest,
   ModelProfileDraftResponse,
   ModelOutletCreateRequest,

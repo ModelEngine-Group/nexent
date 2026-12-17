@@ -16,14 +16,11 @@ import {
 import antdZhCn from "antd/locale/zh_CN";
 import antdEnUs from "antd/locale/en_US";
 import {
-  SparklesIcon,
   SearchIcon,
   MoreHorizontal,
-  Star,
-  MessageSquarePlus,
+  Star
 } from "lucide-react";
 import { useAgentDiscovery } from "@/hooks/agent/useAgentDiscovery";
-import { useRouter } from "next/navigation";
 import type { AgentDiscoveryTab, PublishedAgent } from "@/types/agentConfig";
 import { getAgentIcon } from "@/lib/chat/agentIconUtils";
 import { useTranslation } from "react-i18next";

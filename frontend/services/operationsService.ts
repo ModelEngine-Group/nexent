@@ -2,7 +2,6 @@
 import { API_ENDPOINTS } from "@/services/api";
 import { fetchWithAuth } from "@/lib/auth";
 import type {
-  OperationsAuthorization,
   OperationsResource,
   OperationsResourcePage,
 } from "@/types/operations";

@@ -1,10 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 // Agent Configuration Types
-import type { Dispatch, SetStateAction } from "react";
 import type { MyAgentRepositoryInfoItem } from "@/types/agentRepository";
-
-import { ChatMessageType } from "./chat";
 
 export type AgentConfigUpdate = Partial<
   Pick<

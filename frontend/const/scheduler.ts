@@ -11,5 +11,3 @@ export interface FrequencyOption {
 }
 
 // API endpoint to fetch frequency options
-import { withBasePath } from "@/lib/basePath";
-

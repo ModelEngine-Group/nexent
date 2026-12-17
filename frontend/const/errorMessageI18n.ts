@@ -7,7 +7,6 @@
  */
 
 import { message } from "antd";
-import { useTranslation } from "react-i18next";
 import { ErrorCode } from "./errorCode";
 import { DEFAULT_ERROR_MESSAGES } from "./errorMessage";
 import { handleSessionExpired } from "@/lib/session";

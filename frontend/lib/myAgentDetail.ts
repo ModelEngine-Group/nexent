@@ -5,7 +5,7 @@ import type {
   AgentRepositoryListingDetail,
   MyEditableAgentItem,
 } from "@/types/agentRepository";
-import type { Agent, Skill, Tool } from "@/types/agentConfig";
+import type { Skill, Tool } from "@/types/agentConfig";
 import type { ModelOption } from "@/types/modelConfig";
 import type { KnowledgeBase } from "@/types/knowledgeBase";
 
