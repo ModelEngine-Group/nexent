@@ -57,3 +57,5 @@ jobs:
         fail_ci_if_error: true
         os: linux
         verbose: false
+        override_pr: ${{ github.event.pull_request.number }}
+        codecov_yml_path: codecov.yml
