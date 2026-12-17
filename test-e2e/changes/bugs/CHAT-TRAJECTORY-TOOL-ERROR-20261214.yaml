@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-TOOL-ERROR-20261214
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-TOOL-ERROR-20261214
+  title: 九问工具抛错后在轨迹保留安全原因
+  description: 目录不存在时保留可识别的异常，工具调用的失败状态和消息使用受控诊断。
+  observed_behavior: 查询不存在的目录时，第一次工具调用仅显示 Exception，第二次成功。
+  expected_behavior: 失败节点展示具体原因且无虚构输出，后续成功调用和本轮最终状态保持正确，旧记录只有通用类型时提示查日志。
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: 原测试验证异常传递和隐私隔离，缺少异常类型被包装后再从轨迹冷读的检查。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-JIUWEN-IO-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 展示目录及工具错误的受控原因，隔离原始异常、路径与凭据。
+    - 检查历史通用错误提示、运行 ID 校验及后续调用不受影响。
+    reason: 单元测试覆盖异常映射与界面，原有 D3 增加真实工具失败后恢复及归档冷读，不另建 D1。
+    test_selectors:
+    - test/sdk/core/agents/test_jiuwen_tool_spans.py
+    - test/sdk/core/tools/test_list_directory_tool.py
+    - test/backend/services/trajectory/test_tool_failure.py
+    - frontend/tests/component/trajectoryDisplay.test.tsx
+  notes: 可观测性负责，复用 D3 自有的 HTTP 模型、临时工作目录和受管线程，沿用其关闭与清理检查。

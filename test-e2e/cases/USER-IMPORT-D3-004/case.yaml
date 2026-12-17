@@ -1,0 +1,43 @@
+schema_version: '1.0'
+stage: D3
+module: AUTH-IDENTITY
+case:
+  case_id: USER-IMPORT-D3-004
+  feature_id: USER-IMPORT
+  business_rule_ids:
+  - USER-IMPORT-RULE-015
+  title: Imported credentials require password change through Gateway
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Imported credentials require password change through Gateway.
+  preconditions:
+  - Synthetic tenant and administrator in a disposable PostgreSQL database.
+  test_data:
+    profile: Owned workbook fixtures and tenant-local accounts.
+  steps:
+  - order: 1
+    action: "Import new users using explicit and generated passwords, then sign in via Gateway."
+    expected: "Both new accounts authenticate with the issued passwords and are restricted by Gateway until the user changes the password."
+  expected_results: &results
+  - "Both new accounts authenticate with the issued passwords and are restricted by Gateway until the user changes the password."
+  forbidden_side_effects:
+  - Existing accounts and data outside the synthetic fixture, and existing password values, stay unchanged.
+  acceptance:
+  - id: AC-01
+    description: "Both new accounts authenticate with the issued passwords and are restricted by Gateway until the user changes the password."
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  contract:
+    protocol: HTTP API
+    request_expectations:
+    - "Import new users using explicit and generated passwords, then sign in via Gateway."
+    response_expectations: *results
+  integration_boundary:
+  - Gateway session identity, Management import and PostgreSQL account state.
+  observations:
+  - Gateway responses for issued credentials and protected routes.
+  cleanup:
+  - Drop the isolated PostgreSQL database and release temporary results.

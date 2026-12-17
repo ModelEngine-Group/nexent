@@ -61,8 +61,8 @@ describe("trajectoryNodeName", () => {
 
   it("uses the resolver for registry tool nodes", () => {
     expect(
-      trajectoryNodeName(toolNode("parallel_executor"), t, () => "并行执行")
-    ).toBe("并行执行");
+      trajectoryNodeName(toolNode("knowledge_base_search"), t, () => "知识库检索")
+    ).toBe("知识库检索");
   });
 
   it("keeps execution-node translation keys for code/python_interpreter", () => {
@@ -75,8 +75,8 @@ describe("trajectoryNodeName", () => {
   });
 
   it("falls back to the raw name without a resolver", () => {
-    expect(trajectoryNodeName(toolNode("parallel_executor"), t)).toBe(
-      "parallel_executor"
+    expect(trajectoryNodeName(toolNode("knowledge_base_search"), t)).toBe(
+      "knowledge_base_search"
     );
   });
 });

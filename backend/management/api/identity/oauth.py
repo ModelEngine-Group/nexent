@@ -12,6 +12,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from contracts.constants.environment import JWT_EXPIRY_SECONDS
 from contracts.identity import OAuthCompleteRequest
+from contracts.errors.exceptions import InvalidUsernameError, UsernameConflictError
 from contracts.errors.exceptions import OAuthLinkError, OAuthProviderError, TenantResourceLimitError, UnauthorizedError, tenant_resource_limit_error_payload
 from management.utils.oauth_providers import get_all_provider_definitions
 from management.db.identity.oauth_account import get_oauth_account_by_provider
@@ -297,6 +298,7 @@ async def complete(
             email=str(request_data.email) if request_data.email else None,
             password=request_data.password,
             invite_code=request_data.invite_code,
+            **({"username": request_data.username} if request_data.username is not None else {}),
         )
         completed_user = (result or {}).get("user") or {}
         record_security_event(
@@ -306,8 +308,9 @@ async def complete(
             status_code=HTTPStatus.OK,
             content={"message": "OAuth account completed", "data": result},
         )
-    except OAuthLinkError as e:
-        status_code = HTTPStatus.CONFLICT if "Email already exists" in str(e) else HTTPStatus.BAD_REQUEST
+    except (OAuthLinkError, InvalidUsernameError, UsernameConflictError) as e:
+        conflict = isinstance(e, UsernameConflictError) or "Email already exists" in str(e)
+        status_code = HTTPStatus.CONFLICT if conflict else HTTPStatus.BAD_REQUEST
         raise HTTPException(status_code=status_code, detail=str(e))
     except TenantResourceLimitError as e:
         return JSONResponse(

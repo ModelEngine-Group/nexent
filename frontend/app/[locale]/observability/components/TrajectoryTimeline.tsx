@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Empty, Select, Button, Input } from "antd";
 import {
   ChevronDown,
@@ -9,6 +9,7 @@ import {
   ChevronsUpDown,
   CircleX,
   Search,
+  TriangleAlert,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useToolDisplayNames } from "@/hooks/agent/useToolDisplayNames";
@@ -23,12 +24,26 @@ import { AgentVersion } from "./AgentVersion";
 import {
   NodeIcon,
   TrajectoryStatus,
+  agentCoreLabel,
   nodeDuration,
   trajectoryNodeName,
   userInputPreview,
 } from "./TrajectoryPresentation";
 
 const noExecutions: TrajectoryExecution[] = [];
+const ROW_HEIGHT = 44;
+type TimelineRow =
+  | { node: TrajectoryNode; depth: number }
+  | { execution: TrajectoryExecution; depth: number }
+  | { heading: TrajectoryNode; depth: number }
+  | { axis: TrajectoryNode; depth: number };
+
+function rowKey(row: TimelineRow) {
+  if ("node" in row) return row.node.id;
+  if ("heading" in row) return `heading:${row.heading.id}`;
+  if ("axis" in row) return `axis:${row.axis.id}`;
+  return `execution:${row.execution.trajectory_id}`;
+}
 
 export function TrajectoryTimeline({
   nodes: sourceNodes,
@@ -38,6 +53,8 @@ export function TrajectoryTimeline({
   cache,
   bodyRevision = 0,
   onSelect,
+  fillViewport = false,
+  onStartReached,
   onEndReached,
   unavailable = noExecutions,
 }: {
@@ -48,6 +65,8 @@ export function TrajectoryTimeline({
   cache: BodyCache;
   bodyRevision?: number;
   onSelect: (node: TrajectoryNode) => void;
+  fillViewport?: boolean;
+  onStartReached?: () => void;
   onEndReached?: () => void;
   unavailable?: TrajectoryExecution[];
 }) {
@@ -69,9 +88,21 @@ export function TrajectoryTimeline({
   }, [sourceNodes, t, resolveToolName]);
   const container = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
+  const lastTop = useRef(0);
+  const touchStart = useRef<{ y: number; top: number } | null>(null);
+  const scrollAnchor = useRef<{
+    rows: TimelineRow[];
+    panelTop: number;
+  } | null>(null);
   const [viewport, setViewport] = useState({ top: 0, height: 800 });
+  const [search, setSearch] = useState("");
+  const [kind, setKind] = useState("");
+  const [collapsed, setCollapsed] = useState(new Set<string>());
+  const filtering = !!search.trim() || !!kind;
   useEffect(() => {
     if (
+      !fillViewport ||
+      filtering ||
       !onEndReached ||
       !end.current ||
       typeof IntersectionObserver === "undefined"
@@ -85,11 +116,7 @@ export function TrajectoryTimeline({
     );
     observer.observe(end.current);
     return () => observer.disconnect();
-  }, [onEndReached]);
-  const [search, setSearch] = useState("");
-  const [kind, setKind] = useState("");
-  const [collapsed, setCollapsed] = useState(new Set<string>());
-  const filtering = !!search.trim() || !!kind;
+  }, [fillViewport, filtering, onEndReached]);
   const searchRevision = search.trim() ? bodyRevision : 0;
   const { rows, byId, children } = useMemo(() => {
     const visible = filterTree(nodes, search, kind, undefined, (id, query) =>
@@ -131,12 +158,7 @@ export function TrajectoryTimeline({
       }
       if (!hidden) walk(node, 0);
     }
-    const rows: (
-      | { node: TrajectoryNode; depth: number }
-      | { execution: TrajectoryExecution; depth: number }
-      | { heading: TrajectoryNode; depth: number }
-      | { axis: TrajectoryNode; depth: number }
-    )[] = treeRows.flatMap((entry) =>
+    const rows: TimelineRow[] = treeRows.flatMap((entry) =>
       entry.node.parent_id === null
         ? [
             ...(entry.node.round_no != null
@@ -178,6 +200,66 @@ export function TrajectoryTimeline({
     searchRevision,
     filtering,
   ]);
+  function pageAtEdge(element: HTMLElement, delta: number, margin: number) {
+    if (!delta) return;
+    const load = delta > 0 ? onEndReached : onStartReached;
+    const distance =
+      delta > 0
+        ? element.scrollHeight - element.clientHeight - element.scrollTop
+        : element.scrollTop;
+    if (load && distance <= margin) {
+      scrollAnchor.current = {
+        rows,
+        panelTop: element.getBoundingClientRect().top,
+      };
+      load();
+    }
+  }
+
+  useLayoutEffect(() => {
+    const element = container.current;
+    if (!element) return;
+    const anchor = scrollAnchor.current;
+    const height = element.clientHeight || 800;
+    // Virtual rows may be unmounted when a segment is prepended or evicted.
+    // Keep a surviving visible row at the same offset across the window change.
+    if (anchor && anchor.rows !== rows) {
+      scrollAnchor.current = null;
+      const top = lastTop.current;
+      const first = Math.max(0, Math.floor(top / ROW_HEIGHT));
+      const last = Math.min(
+        anchor.rows.length - 1,
+        first + Math.floor(height / ROW_HEIGHT)
+      );
+      const positions = new Map(rows.map((row, index) => [rowKey(row), index]));
+      for (let i = last; i >= first; i--) {
+        const next = positions.get(rowKey(anchor.rows[i]));
+        if (next === undefined) continue;
+        const panelShift =
+          element.getBoundingClientRect().top - anchor.panelTop;
+        element.scrollTop = Math.max(
+          0,
+          top + (next - i) * ROW_HEIGHT + panelShift
+        );
+        break;
+      }
+    }
+    // A layout change can also clamp scrollTop without a user scroll.
+    const top = element.scrollTop;
+    lastTop.current = top;
+    setViewport((current) =>
+      current.top === top && current.height === height
+        ? current
+        : { top, height }
+    );
+  }, [rows]);
+
+  function resetScroll() {
+    scrollAnchor.current = null;
+    lastTop.current = 0;
+    if (container.current) container.current.scrollTop = 0;
+    setViewport((previous) => ({ ...previous, top: 0 }));
+  }
   const originNode = (node: TrajectoryNode) =>
     byId.get(node.execution_root_id ?? "") ??
     root ??
@@ -189,11 +271,11 @@ export function TrajectoryTimeline({
       : null;
   const start = Math.min(
     Math.max(0, rows.length - 1),
-    Math.max(0, Math.floor((viewport.top - 150) / 44) - 10)
+    Math.max(0, Math.floor((viewport.top - 150) / ROW_HEIGHT) - 10)
   );
   const finish = Math.min(
     rows.length,
-    Math.ceil((viewport.top + viewport.height) / 44) + 10
+    Math.ceil((viewport.top + viewport.height) / ROW_HEIGHT) + 10
   );
   const geometry = (node: TrajectoryNode) => {
     const base = originNode(node);
@@ -223,12 +305,40 @@ export function TrajectoryTimeline({
     <div
       className="trajectory-timeline"
       ref={container}
+      tabIndex={0}
       onScroll={(event) => {
         const target = event.currentTarget;
+        const delta = target.scrollTop - lastTop.current;
+        lastTop.current = target.scrollTop;
         setViewport({
           top: target.scrollTop,
           height: target.clientHeight || 800,
         });
+        pageAtEdge(target, delta, 80);
+      }}
+      onWheel={(event) => {
+        if (!event.ctrlKey) pageAtEdge(event.currentTarget, event.deltaY, 1);
+      }}
+      onTouchStart={(event) => {
+        touchStart.current = {
+          y: event.touches[0].clientY,
+          top: event.currentTarget.scrollTop,
+        };
+      }}
+      onTouchEnd={(event) => {
+        const start = touchStart.current;
+        touchStart.current = null;
+        if (start && start.top === event.currentTarget.scrollTop) {
+          const delta = start.y - event.changedTouches[0].clientY;
+          if (Math.abs(delta) > 12) pageAtEdge(event.currentTarget, delta, 1);
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === "ArrowDown" || event.key === "PageDown")
+          pageAtEdge(event.currentTarget, 1, 1);
+        if (event.key === "ArrowUp" || event.key === "PageUp")
+          pageAtEdge(event.currentTarget, -1, 1);
       }}
     >
       <div className="trajectory-timeline-controls">
@@ -239,8 +349,7 @@ export function TrajectoryTimeline({
           value={search}
           onChange={(event) => {
             setSearch(event.target.value);
-            container.current?.scrollTo?.(0, 0);
-            setViewport((previous) => ({ ...previous, top: 0 }));
+            resetScroll();
           }}
         />
         <div className="trajectory-tree-toolbar">
@@ -285,8 +394,7 @@ export function TrajectoryTimeline({
             value={kind}
             onChange={(value) => {
               setKind(value);
-              container.current?.scrollTo?.(0, 0);
-              setViewport((previous) => ({ ...previous, top: 0 }));
+              resetScroll();
             }}
             options={[
               { value: "", label: t("trajectory.allTypes") },
@@ -313,27 +421,42 @@ export function TrajectoryTimeline({
           <Empty description={t("trajectory.noNodes")} />
         )}
         <div
-          style={{ height: Math.min(start, rows.length) * 44 }}
+          style={{ height: Math.min(start, rows.length) * ROW_HEIGHT }}
           aria-hidden
         />
         {rows.slice(start, finish).map((entry, localIndex) => {
-          if ("execution" in entry)
+          if ("execution" in entry) {
+            const { execution } = entry;
+            const readable = ["available", "partial"].includes(
+              execution.availability
+            );
             return (
               <div
                 className="trajectory-timeline-row items-center px-3 text-xs text-gray-500"
-                key={entry.execution.trajectory_id}
+                key={execution.trajectory_id}
+                data-round={execution.round_no}
               >
                 <span>
-                  {t("trajectory.round", { number: entry.execution.round_no })}
+                  {t("trajectory.round", { number: execution.round_no })}
                 </span>
-                <span>
-                  {t(`trajectory.availability.${entry.execution.availability}`)}
+                <span className="flex flex-wrap gap-x-1">
+                  {readable && <span>{t("trajectory.noCapturedNodes")}</span>}
+                  {execution.availability !== "available" && (
+                    <span>
+                      {t(`trajectory.availability.${execution.availability}`)}
+                    </span>
+                  )}
                 </span>
+                {readable && (
+                  <TrajectoryStatus status={execution.business_status} />
+                )}
               </div>
             );
+          }
           if ("heading" in entry) {
             const node = entry.heading;
             const userInput = userInputPreview(node.input?.text);
+            const core = agentCoreLabel(node);
             return (
               <div
                 key={`heading:${node.id}`}
@@ -347,6 +470,14 @@ export function TrajectoryTimeline({
                   {formatTraceTime(node.started_at).split(" ")[1] || "—"}
                 </time>
                 <TrajectoryStatus status={node.status} />
+                {core && (
+                  <span
+                    className="shrink-0 text-xs text-gray-600"
+                    title={t("trajectory.agentCore")}
+                  >
+                    {core}
+                  </span>
+                )}
                 <span title={userInput}>{userInput || "—"}</span>
               </div>
             );
@@ -371,6 +502,8 @@ export function TrajectoryTimeline({
           const open = filtering || !collapsed.has(node.id);
           const bar = geometry(node);
           const failed = node.status === "failed" || node.status === "error";
+          const rejectedCall =
+            node.kind === "model" && !!node.tool_argument_rejection;
           let descendants = 0;
           for (
             let next = index + 1;
@@ -434,6 +567,7 @@ export function TrajectoryTimeline({
                   className="trajectory-node-name flex min-w-0 items-center"
                   title={[
                     node.name,
+                    rejectedCall && t("trajectory.argumentRejection.title"),
                     node.parent_id === null ? node.input?.text : null,
                   ]
                     .filter(Boolean)
@@ -444,6 +578,20 @@ export function TrajectoryTimeline({
                     name={sourceById.get(node.id)?.name ?? node.name}
                   />
                   <span className="truncate">{node.name}</span>
+                  {rejectedCall && (
+                    <TriangleAlert
+                      size={14}
+                      className="shrink-0 text-[var(--color-warning-bold)]"
+                      role="img"
+                      aria-label={t(
+                        node.tool_argument_rejection?.reason.startsWith(
+                          "action_"
+                        )
+                          ? "trajectory.actionRejected"
+                          : "trajectory.argumentRejection.title"
+                      )}
+                    />
+                  )}
                   {failed && (
                     <>
                       <CircleX
@@ -513,7 +661,7 @@ export function TrajectoryTimeline({
           );
         })}
         <div
-          style={{ height: Math.max(0, rows.length - finish) * 44 }}
+          style={{ height: Math.max(0, rows.length - finish) * ROW_HEIGHT }}
           aria-hidden
         />
         <div ref={end} />
