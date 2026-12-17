@@ -13,7 +13,6 @@ coverage:
         only_pulls: true
 
 comment:
-  layout: "header, diff, flags, files, footer"
+  layout: "diff, flags, files"
   behavior: default
-  require_changes: false
-  hide_project_coverage: false
+  require_changes: true
