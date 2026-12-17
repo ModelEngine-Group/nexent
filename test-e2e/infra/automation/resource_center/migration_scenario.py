@@ -101,33 +101,6 @@ VALUES ('legacy-mcp','https://example.invalid','url','rsc-upgrade','{outsider}',
         sql(f"""INSERT INTO nexent.notification_t(event_type,resource_type,unique_id,scope,tenant_id,created_by)
         SELECT 'repository_review_pending','mcp_repository',market_id,'TENANT_ADMIN',tenant_id,'{actor}'
         FROM nexent.mcp_market_record_t WHERE mcp_name='legacy-mcp'""")
-        sql(f"""
-INSERT INTO nexent.ag_skill_info_t(skill_id,skill_name,tenant_id,source,created_by,delete_flag)
-VALUES (99,'deleted-skill','rsc-upgrade','repository','{actor}','Y');
-INSERT INTO nexent.ag_skill_repository_t(skill_id,name,skill_info_json,skill_zip_base64,publisher_tenant_id,publisher_user_id,content,status,update_time,delete_flag)
-VALUES (99,'obsolete-pending-skill','{{}}','UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==','rsc-upgrade','{actor}','legacy note','pending_review','2026-01-02 03:04:05','N');
-""")
-        baseline_execution = sql("SELECT max(executed_at) FROM nexent.schema_migrations WHERE migration_id LIKE 'v2.9.0_014%'")
-
-        def expect_failed_upgrade():
-            assert sql("SELECT to_regclass('nexent.ag_resource_review_t') IS NULL") == "t"
-            failed = migrate("target", success=False)
-            assert failed.returncode != 0
-            assert "listing=" in failed.stderr and "Review upgrade" in failed.stderr
-            assert sql("SELECT max(executed_at) FROM nexent.schema_migrations WHERE migration_id LIKE 'v2.9.0_014%'") == baseline_execution
-            assert sql("SELECT to_regclass('nexent.ag_resource_review_t') IS NULL") == "t"
-
-        sql("UPDATE nexent.ag_agent_repository_t SET publisher_user_id='' WHERE agent_id=1")
-        expect_failed_upgrade()
-        sql(f"UPDATE nexent.ag_agent_repository_t SET publisher_user_id='{actor}' WHERE agent_id=1")
-        sql("ALTER TABLE nexent.ag_agent_repository_t DISABLE TRIGGER USER; UPDATE nexent.ag_agent_repository_t SET agent_info_json='{}' WHERE agent_id=1; ALTER TABLE nexent.ag_agent_repository_t ENABLE TRIGGER USER")
-        expect_failed_upgrade()
-        sql("ALTER TABLE nexent.ag_agent_repository_t DISABLE TRIGGER USER; UPDATE nexent.ag_agent_repository_t SET agent_info_json='{\"agent_id\":1,\"agent_info\":{},\"mcp_info\":[]}',update_time=NULL WHERE agent_id=1; ALTER TABLE nexent.ag_agent_repository_t ENABLE TRIGGER USER")
-        expect_failed_upgrade()
-        sql("ALTER TABLE nexent.ag_agent_repository_t DISABLE TRIGGER USER; UPDATE nexent.ag_agent_repository_t SET update_time='2026-01-02 03:04:05' WHERE agent_id=1; ALTER TABLE nexent.ag_agent_repository_t ENABLE TRIGGER USER")
-        sql("INSERT INTO nexent.mcp_market_record_t(mcp_name,mcp_server,transport_type,tenant_id,user_id,source_mcp_id,content,review_status,delete_flag) VALUES ('duplicate-pending','https://example.invalid','url','rsc-upgrade','{actor}',1,'duplicate','pending_review','N')")
-        expect_failed_upgrade()
-        sql("DELETE FROM nexent.mcp_market_record_t WHERE mcp_name='duplicate-pending'")
         sql(f"""INSERT INTO nexent.notification_t(event_type,resource_type,unique_id,scope,tenant_id,created_by)
             SELECT 'repository_review_pending','agent_repository',agent_repository_id,'TENANT_ADMIN',publisher_tenant_id,'{actor}'
             FROM nexent.ag_agent_repository_t WHERE agent_id=1""")
@@ -135,6 +108,13 @@ VALUES (99,'obsolete-pending-skill','{{}}','UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==','r
             migrate("previous")
             assert sql(f"SELECT count(*) FROM nexent.ag_resource_review_t WHERE submitted_user_id='{outsider}'") == "3"
             old_ids = sql("SELECT array_agg(review_id ORDER BY review_id) FROM nexent.ag_resource_review_t")
+        # Seed obsolete rows after the historical importer, before the target cleanup.
+        sql(f"""
+INSERT INTO nexent.ag_skill_info_t(skill_id,skill_name,tenant_id,source,created_by,delete_flag)
+VALUES (99,'deleted-skill','rsc-upgrade','repository','{actor}','Y');
+INSERT INTO nexent.ag_skill_repository_t(skill_id,name,skill_info_json,skill_zip_base64,publisher_tenant_id,publisher_user_id,content,status,update_time,delete_flag)
+VALUES (99,'obsolete-pending-skill','{{}}','UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==','rsc-upgrade','{actor}','legacy note','pending_review','2026-01-02 03:04:05','N');
+""")
         sql(f"""
 INSERT INTO nexent.ag_tenant_agent_t(agent_id,version_no,tenant_id,name,created_by,delete_flag)
 VALUES (1,2,'rsc-upgrade','deleted-agent-version','{actor}','Y');
@@ -145,17 +125,42 @@ SELECT 'repository_review_pending','agent_repository',agent_repository_id,'TENAN
 FROM nexent.ag_agent_repository_t WHERE agent_id=1 AND version_no=2;
 """)
         if not previous_pr:
-            # A source with no deletion record still fails and rolls back the retirement.
-            sql("""
+            # 10: partial snapshot, 11: no submitter, 12: no time, 13: two versions, 14: missing source.
+            sql(f"""
+INSERT INTO nexent.ag_tenant_agent_t(agent_id,version_no,tenant_id,name,created_by,delete_flag)
+SELECT id,1,'rsc-upgrade','agent-'||id,'{actor}','N' FROM generate_series(10,13) id;
+INSERT INTO nexent.ag_tenant_agent_t(agent_id,version_no,tenant_id,name,created_by,delete_flag)
+VALUES (13,2,'rsc-upgrade','agent-13','{actor}','N');
 INSERT INTO nexent.ag_agent_repository_t(agent_id,version_no,name,agent_info_json,publisher_tenant_id,publisher_user_id,content,status,update_time,delete_flag)
-SELECT agent_id,3,name,agent_info_json,publisher_tenant_id,publisher_user_id,content,status,update_time,delete_flag
-FROM nexent.ag_agent_repository_t WHERE agent_id=1 AND version_no=2;
+SELECT id,seq,'listing-'||id||'-'||seq,
+       CASE WHEN id=10 THEN '{{}}'::jsonb ELSE jsonb_build_object('agent_id',id,'agent_info','{{}}'::jsonb,'mcp_info','[]'::jsonb) END,
+       'rsc-upgrade',CASE WHEN id=11 THEN '' ELSE '{actor}' END,'preserve me','pending_review',
+       CASE WHEN id=12 THEN NULL ELSE CURRENT_TIMESTAMP END,'N'
+FROM (VALUES (10,1),(11,1),(12,1),(13,1),(13,2),(14,1)) AS bad(id,seq);
+INSERT INTO nexent.mcp_market_record_t(mcp_name,mcp_server,transport_type,tenant_id,user_id,updated_by,
+                                       source_mcp_id,review_status,update_time,delete_flag)
+VALUES ('missing-id','https://example.invalid','url','rsc-upgrade','{actor}','{actor}',NULL,'pending_review',CURRENT_TIMESTAMP,'N');
 """)
-            expect_failed_upgrade()
+            # A database constraint failure must roll back the entire review import.
+            sql("ALTER TABLE nexent.notification_t ADD CONSTRAINT reject_review_link CHECK (resource_type <> 'resource_review') NOT VALID")
+            failed = migrate("target", success=False)
+            assert failed.returncode != 0 and "reject_review_link" in failed.stderr, failed.stderr
+            assert sql("SELECT to_regclass('nexent.ag_resource_review_t') IS NULL") == "t"
             assert sql("SELECT delete_flag FROM nexent.ag_agent_repository_t WHERE agent_id=1 AND version_no=2") == "N"
-            sql("DELETE FROM nexent.ag_agent_repository_t WHERE agent_id=1 AND version_no=3")
+            assert sql("SELECT count(*) FROM nexent.schema_migrations WHERE migration_id='v2.9.1_005_resource_review_submissions.sql'") == "0"
+            sql("ALTER TABLE nexent.notification_t DROP CONSTRAINT reject_review_link")
         ledger = sql("SELECT max(executed_at) FROM nexent.schema_migrations WHERE migration_id LIKE 'v2.9.0_014%'")
         upgraded = migrate("target")
+        if not previous_pr:
+            assert upgraded.stderr.count("missing required review data") == 3, upgraded.stderr
+            assert sql("""
+SELECT source_resource_id, version_no FROM nexent.ag_resource_review_t
+WHERE resource_type='agent' AND source_resource_id >= 10 AND review_status='pending_review'
+ORDER BY source_resource_id, version_no
+""").splitlines() == ["10|1", "13|1", "13|2", "14|1"]
+            assert sql("SELECT resource_snapshot->'payload'->'agent_info_json' FROM nexent.ag_resource_review_t WHERE source_resource_id=10") == "{}"
+            assert sql("SELECT count(*) FROM nexent.mcp_market_record_t WHERE mcp_name='missing-id' AND source_mcp_id IS NULL") == "1"
+            assert sql("SELECT count(*) FROM nexent.ag_agent_repository_t WHERE agent_id BETWEEN 10 AND 14 AND content='preserve me' AND delete_flag='N'") == "6"
         assert "retired pending listing for deleted source" in upgraded.stderr
         assert sql("SELECT delete_flag, content FROM nexent.ag_agent_repository_t WHERE agent_id=1 AND version_no=2") == "Y|original submission"
         assert sql("""SELECT n.is_active FROM nexent.notification_t n
@@ -167,7 +172,8 @@ WHERE n.resource_type='agent_repository' AND n.event_type='repository_review_pen
         assert sql("SELECT max(executed_at) FROM nexent.schema_migrations WHERE migration_id LIKE 'v2.9.0_014%'") == ledger
         if previous_pr:
             assert sql("SELECT array_agg(review_id ORDER BY review_id) FROM nexent.ag_resource_review_t") == old_ids
-        assert sql("SELECT count(*) FROM nexent.ag_resource_review_t") == "3"
+        expected_total = 3 if previous_pr else 7
+        assert sql("SELECT count(*) FROM nexent.ag_resource_review_t") == str(expected_total)
         assert sql(f"SELECT count(*) FROM nexent.ag_resource_review_t WHERE submitted_user_id='{actor}' AND submit_description='legacy note' AND submitted_at='2026-01-02 03:04:05+00' AND review_status='pending_review'") == "3"
         assert sql("SELECT count(*) FROM information_schema.columns WHERE table_schema='nexent' AND table_name IN ('ag_agent_repository_t','ag_skill_repository_t','mcp_market_record_t') AND column_name IN ('submitted_user_id','submitted_at','submit_description','review_comment','submission_revision','published_at')") == "0"
         assert sql("SELECT count(*) FROM information_schema.columns WHERE table_schema='nexent' AND table_name='ag_skill_info_t' AND column_name='source_repository_id'") == "1"
@@ -208,7 +214,7 @@ with TestClient(app) as client:
     other = {{'Authorization': 'Bearer ' + generate_session_jwt('{outsider}')}}
     listed=client.get('/reviews',headers=mine)
     assert listed.status_code==200,listed.text
-    assert listed.json()['pagination']['total']==3
+    assert listed.json()['pagination']['total']=={expected_total}
     assert client.get('/reviews',headers=other).json()['pagination']['total']==0
     detail=client.get('/reviews/agent/1',headers=admin)
     assert detail.status_code==200,detail.text
