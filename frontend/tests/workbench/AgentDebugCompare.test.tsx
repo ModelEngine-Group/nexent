@@ -106,14 +106,12 @@ vi.mock("@/app/newchat/assistant-ui/composer", () => ({
         <button
           onClick={() =>
             fixture.direct
-              ? aui
-                  .thread()
-                  .append({
-                    role: "user",
-                    content: [{ type: "text", text }],
-                    metadata: { custom: { clarificationResponse: {} } },
-                    runConfig: { custom: { enablePlan: false } },
-                  })
+              ? aui.thread().append({
+                  role: "user",
+                  content: [{ type: "text", text }],
+                  metadata: { custom: { clarificationResponse: {} } },
+                  runConfig: { custom: { enablePlan: false } },
+                })
               : aui.composer().send()
           }
         >
