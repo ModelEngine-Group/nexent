@@ -4,7 +4,7 @@ change:
   change_type: requirement
   requirement_id: AIDP-TRIPLES-TRACE
   title: AIDP 三元组管理和检索溯源子图
-  description: 三个列表及别名查询统一使用 Edges 分页。术语排除别名并保留自定义关系，普通列表保留切片和事件，映射每行展示标准名称、别名和匹配分数。确认状态只用于操作判断，隐藏状态列和筛选。移除导入到知识图谱按钮。检索溯源仍由 FusionSearch 提供。
+  description: 三个列表及别名查询统一使用 Edges 分页。术语排除别名并保留自定义关系，普通列表保留切片和事件，映射每行展示标准名称、别名和匹配分数。默认打开普通三元组，区分本页查找和全库查询。映射行仅显示修改和删除图标，暂时隐藏确认状态、状态筛选、确认和拒绝操作。移除导入到知识图谱按钮。检索溯源仍由 FusionSearch 提供。
   affected_features:
     existing: [AIDP-RETRIEVAL]
     added: []

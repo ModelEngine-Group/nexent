@@ -26,6 +26,9 @@ import {
 import type { ColumnsType } from "antd/es/table";
 import {
   DeleteOutlined,
+  EditOutlined,
+  FilterOutlined,
+  SearchOutlined,
   PlusOutlined,
   ReloadOutlined,
   UploadOutlined,
@@ -124,7 +127,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
   const [importFileName, setImportFileName] = useState("");
   const [importSubmitting, setImportSubmitting] = useState(false);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<TripleTab>("terminology");
+  const [activeTab, setActiveTab] = useState<TripleTab>("ordinary");
   const [keyword, setKeyword] = useState("");
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const [page, setPage] = useState(1);
@@ -174,6 +177,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     total == null ? triplesQuery.data?.has_more : offset + pageSize < total;
   const changePage = (next: number, size: number) => {
     setSelectedKeys([]);
+    setKeyword("");
     setPage(next);
     setPageSize(size);
   };
@@ -249,14 +253,13 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
             <p className="text-xs text-gray-500">
               {t("aidpKnowledge.graphDeleteTerminologyHint")}
             </p>
-            <p className="text-xs text-red-600">
+            <p className="text-xs text-gray-500">
               {t("aidpKnowledge.graphTripleDeleteHint")}
             </p>
           </div>
         ),
         okText: t("common.delete"),
         cancelText: t("common.cancel"),
-        okButtonProps: { danger: true },
         centered: true,
       });
       if (!confirmed) return;
@@ -313,7 +316,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     ]
   );
 
-  const handleRejectMapping = useCallback(
+  const handleDeleteMapping = useCallback(
     async (record: AidpGraphMappingRecord, key: string) => {
       if (!canEdit || record.direction_known === false) return;
       const entity = record.entity || "";
@@ -322,26 +325,20 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         message.warning(t("aidpKnowledge.graphMappingMissingTerms"));
         return;
       }
-      const pending = record.is_confirmed === false;
       const confirmed = await modal.confirm({
-        title: t(
-          pending
-            ? "aidpKnowledge.graphRejectMappingTitle"
-            : "aidpKnowledge.graphDeleteMappingTitle"
-        ),
+        title: t("aidpKnowledge.graphDeleteMappingTitle"),
         content: (
           <div className="space-y-1 text-sm">
             <p className="break-words">
               {entity} <span className="text-gray-500">&rarr;</span> {standard}
             </p>
             <p className="text-xs text-gray-500">
-              {t("aidpKnowledge.graphRejectMappingHint")}
+              {t("aidpKnowledge.graphDeleteMappingHint")}
             </p>
           </div>
         ),
-        okText: t(pending ? "aidpKnowledge.graphReject" : "common.delete"),
+        okText: t("common.delete"),
         cancelText: t("common.cancel"),
-        okButtonProps: { danger: true },
         centered: true,
       });
       if (!confirmed) return;
@@ -352,16 +349,10 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
           items: [{ entity, standard }],
         });
         setSelectedKeys([]);
-        message.success(
-          t(
-            pending
-              ? "aidpKnowledge.graphRejectSuccess"
-              : "aidpKnowledge.graphDeleteAliasSuccess"
-          )
-        );
+        message.success(t("aidpKnowledge.graphDeleteAliasSuccess"));
         await refresh();
       } catch (error) {
-        log.error("Failed to reject AIDP alias mapping:", {
+        log.error("Failed to delete AIDP alias mapping:", {
           id: knowledgeBaseId,
           entity,
           standard,
@@ -379,40 +370,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
       }
     },
     [canEdit, knowledgeBaseId, message, modal, refresh, aliasMutation, t]
-  );
-
-  const handleConfirmMapping = useCallback(
-    async (record: AidpGraphMappingRecord) => {
-      if (
-        !canEdit ||
-        record.direction_known === false ||
-        record.is_confirmed !== false
-      )
-        return;
-      const entity = record.entity || "";
-      const standard = record.standard || "";
-      if (!entity || !standard) {
-        message.warning(t("aidpKnowledge.graphMappingMissingTerms"));
-        return;
-      }
-      try {
-        await aliasMutation.mutateAsync({
-          action: "confirm",
-          items: [{ entity, standard }],
-        });
-        message.success(t("aidpKnowledge.graphConfirmMappingSuccess"));
-        await refresh();
-      } catch (error) {
-        message.error(
-          getAidpErrorMessage(
-            error,
-            t,
-            t("aidpKnowledge.graphConfirmMappingFailed")
-          )
-        );
-      }
-    },
-    [canEdit, aliasMutation, message, refresh, t]
   );
 
   const saveMapping = async () => {
@@ -492,30 +449,31 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
       ),
     [matchesKeyword, ordinaryRows, relations]
   );
+  const deleteButton = (key: string, onDelete: () => void) => (
+    <Tooltip title={t("common.delete")}>
+      <Button
+        type="text"
+        size="small"
+        aria-label={t("common.delete")}
+        icon={<DeleteOutlined />}
+        loading={deletingKey === key}
+        disabled={!canEdit || writePending}
+        onClick={onDelete}
+      />
+    </Tooltip>
+  );
+
   const terminologyColumns: ColumnsType<AidpGraphTerminologyRecord> = [
     ...terminology,
     {
       title: t("aidpKnowledge.detailOperation"),
       key: "actions",
-      width: 128,
+      width: 90,
       fixed: "right",
       render: (_, row, index) => {
         if (!deletableTerm(row)) return t("aidpKnowledge.graphReadonlyTag");
         const key = filteredTerminologyRows[index].key;
-        return (
-          <Button
-            type="link"
-            size="small"
-            danger
-            className="px-0"
-            icon={<DeleteOutlined />}
-            loading={deletingKey === key}
-            disabled={!canEdit || writePending}
-            onClick={() => void handleDeleteTerminology(row, key)}
-          >
-            {t("common.delete")}
-          </Button>
-        );
+        return deleteButton(key, () => void handleDeleteTerminology(row, key));
       },
     },
   ];
@@ -525,53 +483,27 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     {
       title: t("aidpKnowledge.detailOperation"),
       key: "actions",
-      width: 175,
+      width: 110,
       fixed: "right",
       render: (_, row, index) => {
         if (!actionableMapping(row)) return t("aidpKnowledge.graphReadonlyTag");
         const key = mappingRows[index].key;
-        const disabled = !canEdit || writePending;
         return (
-          <div className="flex items-center gap-2">
-            {row.is_confirmed === false && (
+          <div className="flex items-center gap-2 whitespace-nowrap">
+            <Tooltip title={t("aidpKnowledge.graphModify")}>
               <Button
-                type="link"
+                type="text"
                 size="small"
-                className="px-0"
-                disabled={disabled}
-                onClick={() => void handleConfirmMapping(row)}
-              >
-                {t("aidpKnowledge.graphConfirm")}
-              </Button>
-            )}
-            <Button
-              type="link"
-              size="small"
-              className="px-0"
-              disabled={disabled}
-              onClick={() => {
-                setNewStandard("");
-                setEditing(row);
-              }}
-            >
-              {t("aidpKnowledge.graphModify")}
-            </Button>
-            <Button
-              type="link"
-              size="small"
-              className="px-0"
-              danger
-              icon={<DeleteOutlined />}
-              disabled={disabled}
-              loading={deletingKey === key}
-              onClick={() => void handleRejectMapping(row, key)}
-            >
-              {t(
-                row.is_confirmed === false
-                  ? "aidpKnowledge.graphReject"
-                  : "common.delete"
-              )}
-            </Button>
+                aria-label={t("aidpKnowledge.graphModify")}
+                icon={<EditOutlined />}
+                disabled={!canEdit || writePending}
+                onClick={() => {
+                  setNewStandard("");
+                  setEditing(row);
+                }}
+              />
+            </Tooltip>
+            {deleteButton(key, () => void handleDeleteMapping(row, key))}
           </div>
         );
       },
@@ -815,7 +747,6 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         : t("aidpKnowledge.graphBulkDeleteConfirm", { count }),
       okText: t("common.delete"),
       cancelText: t("common.cancel"),
-      okButtonProps: { danger: true },
       centered: true,
     });
     if (!confirmed) return;
@@ -855,26 +786,42 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     }
   };
 
-  return (
-    <div className="flex min-h-[400px] flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+  const PageSearchIcon =
+    activeTab === "ordinary" ? FilterOutlined : SearchOutlined;
+  const pageSearchLabel = t(
+    activeTab === "ordinary"
+      ? "aidpKnowledge.graphOrdinaryPageSearch"
+      : "aidpKnowledge.graphTermPageSearch"
+  );
+  const lookupLabel = t(
+    lookupBy === "term"
+      ? "aidpKnowledge.graphStandardLookup"
+      : "aidpKnowledge.graphEntityLookup"
+  );
+  const toolbar = (
+    <>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {activeTab === "ordinary" && (
             <Input.Search
-              aria-label={t("aidpKnowledge.graphTripleRelation")}
+              aria-label={t("aidpKnowledge.graphRelationQuery")}
               placeholder={t("aidpKnowledge.graphRelationQuery")}
-              style={{ width: 260 }}
+              style={{ width: 260, maxWidth: "100%" }}
               value={relationInput}
               allowClear
-              onChange={(event) => setRelationInput(event.target.value)}
+              onChange={(event) => {
+                setRelationInput(event.target.value);
+                if (!event.target.value && relation) applyRelation("");
+              }}
               onSearch={applyRelation}
             />
           )}
-          {activeTab === "mappings" && (
-            <Space.Compact>
+          {activeTab === "mappings" ? (
+            <Space.Compact style={{ width: 430, maxWidth: "100%" }}>
               <Select
+                aria-label={t("aidpKnowledge.graphLookupField")}
                 value={lookupBy}
-                style={{ width: 175 }}
+                style={{ width: "42%" }}
                 onChange={(value) => {
                   setLookupBy(value);
                   setLookup("");
@@ -893,59 +840,64 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
                 ]}
               />
               <Input.Search
+                aria-label={lookupLabel}
                 allowClear
-                style={{ width: 220 }}
+                style={{ width: "58%" }}
                 value={lookupText}
-                placeholder={t("aidpKnowledge.graphAliasLookup")}
-                onChange={(event) => setLookupText(event.target.value)}
+                placeholder={lookupLabel}
+                onChange={(event) => {
+                  setLookupText(event.target.value);
+                  if (!event.target.value && lookup) {
+                    setLookup("");
+                    resetFilter();
+                  }
+                }}
                 onSearch={(value) => {
                   setLookup(value.trim());
+                  setLookupText(value.trim());
                   resetFilter();
                 }}
               />
             </Space.Compact>
-          )}
-          {activeTab !== "mappings" && (
+          ) : (
             <Input
               allowClear
-              prefix={<span className="text-gray-400">⌕</span>}
+              prefix={<PageSearchIcon className="text-gray-400" />}
+              aria-label={pageSearchLabel}
               value={keyword}
               onChange={(event) => {
                 setKeyword(event.target.value);
                 setSelectedKeys([]);
               }}
-              placeholder={t("aidpKnowledge.graphTripleSearchPlaceholder")}
-              style={{ width: 220 }}
+              placeholder={pageSearchLabel}
+              style={{ width: 300, maxWidth: "100%" }}
             />
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {activeTab !== "ordinary" && (
+          <Tooltip title={t("aidpKnowledge.refresh")}>
+            <Button
+              aria-label={t("aidpKnowledge.refresh")}
+              icon={<ReloadOutlined spin={triplesQuery.isFetching} />}
+              onClick={() => {
+                setSelectedKeys([]);
+                void refresh();
+              }}
+            />
+          </Tooltip>
+          {canEdit && activeTab !== "ordinary" && (
             <>
               <Button
-                size="small"
-                disabled={!canEdit || writePending || selectedKeys.length === 0}
+                aria-label={t("aidpKnowledge.graphBulkDelete")}
+                disabled={writePending || selectedKeys.length === 0}
                 loading={bulkSubmitting}
                 onClick={() => void handleBulkDelete()}
               >
-                {t("aidpKnowledge.graphBulkDelete")}
+                {t("common.delete")}
               </Button>
               <Button
-                size="small"
-                icon={<UploadOutlined />}
-                disabled={!canEdit || writePending}
-                onClick={() => {
-                  setImportParsed(null);
-                  setImportFileName("");
-                  setImportOpen(true);
-                }}
-              >
-                {t("aidpKnowledge.graphUploadJson")}
-              </Button>
-              <Button
-                size="small"
                 icon={<PlusOutlined />}
-                disabled={!canEdit || writePending}
+                disabled={writePending}
                 onClick={() => {
                   setAddType(
                     activeTab === "terminology" ? "terminology" : "alias"
@@ -956,24 +908,25 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
               >
                 {t("aidpKnowledge.graphManualAdd")}
               </Button>
+              <Button
+                type="primary"
+                icon={<UploadOutlined />}
+                disabled={writePending}
+                onClick={() => {
+                  setImportParsed(null);
+                  setImportFileName("");
+                  setImportOpen(true);
+                }}
+              >
+                {t("aidpKnowledge.graphUploadJson")}
+              </Button>
             </>
           )}
-          <Tooltip title={t("aidpKnowledge.refresh")}>
-            <Button
-              aria-label={t("aidpKnowledge.refresh")}
-              size="small"
-              icon={<ReloadOutlined spin={triplesQuery.isFetching} />}
-              onClick={() => {
-                setSelectedKeys([]);
-                void refresh();
-              }}
-            />
-          </Tooltip>
         </div>
       </div>
-
       {activeTab === "ordinary" && relation && (
         <Alert
+          className="mb-3"
           showIcon
           type="info"
           title={t("aidpKnowledge.graphRelationScope", { relation })}
@@ -981,25 +934,65 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
       )}
       {!canEdit && (
         <Alert
+          className="mb-3"
           type="warning"
           showIcon
           title={t("aidpKnowledge.graphReadonly")}
         />
       )}
-      {loadError && <Alert type="error" showIcon title={loadError} />}
+      {loadError && (
+        <Alert className="mb-3" type="error" showIcon title={loadError} />
+      )}
+    </>
+  );
 
+  const emptyText = loadError ? null : (
+    <Empty
+      description={t(
+        keyword.trim()
+          ? "aidpKnowledge.graphPageNoMatch"
+          : "aidpKnowledge.graphTriplesEmpty"
+      )}
+    />
+  );
+
+  return (
+    <div className="flex min-h-[400px] flex-col gap-3">
       <Tabs
+        destroyOnHidden
         activeKey={activeTab}
         onChange={(key) => {
           setActiveTab(key as TripleTab);
+          setRelationInput(relation ?? "");
+          setLookupText(lookup);
           resetFilter();
         }}
         items={[
+          {
+            key: "ordinary",
+            label: t("aidpKnowledge.graphSubTabOrdinary"),
+            children: (
+              <>
+                {toolbar}
+                <Table<AidpGraphOrdinaryTripleRecord>
+                  rowKey="key"
+                  columns={ordinaryColumns}
+                  dataSource={filteredOrdinaryRows}
+                  loading={triplesQuery.isFetching}
+                  pagination={false}
+                  size="middle"
+                  scroll={{ x: 800 }}
+                  locale={{ emptyText }}
+                />
+              </>
+            ),
+          },
           {
             key: "terminology",
             label: t("aidpKnowledge.graphSubTabTerminology"),
             children: (
               <>
+                {toolbar}
                 <Table<AidpGraphTerminologyRecord>
                   rowKey="key"
                   columns={terminologyColumns}
@@ -1016,37 +1009,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
                   pagination={false}
                   size="middle"
                   scroll={{ x: 750 }}
-                  locale={{
-                    emptyText: loadError ? null : (
-                      <Empty
-                        description={t("aidpKnowledge.graphTriplesEmpty")}
-                      />
-                    ),
-                  }}
-                />
-              </>
-            ),
-          },
-          {
-            key: "ordinary",
-            label: t("aidpKnowledge.graphSubTabOrdinary"),
-            children: (
-              <>
-                <Table<AidpGraphOrdinaryTripleRecord>
-                  rowKey="key"
-                  columns={ordinaryColumns}
-                  dataSource={filteredOrdinaryRows}
-                  loading={triplesQuery.isFetching}
-                  pagination={false}
-                  size="middle"
-                  scroll={{ x: 800 }}
-                  locale={{
-                    emptyText: loadError ? null : (
-                      <Empty
-                        description={t("aidpKnowledge.graphOrdinaryPageEmpty")}
-                      />
-                    ),
-                  }}
+                  locale={{ emptyText }}
                 />
               </>
             ),
@@ -1056,6 +1019,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
             label: t("aidpKnowledge.graphSubTabMappings"),
             children: (
               <>
+                {toolbar}
                 <Table<AidpGraphMappingRecord>
                   rowKey="key"
                   columns={mappingColumns}
@@ -1072,13 +1036,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
                   pagination={false}
                   size="middle"
                   scroll={{ x: 820 }}
-                  locale={{
-                    emptyText: loadError ? null : (
-                      <Empty
-                        description={t("aidpKnowledge.graphTriplesEmpty")}
-                      />
-                    ),
-                  }}
+                  locale={{ emptyText }}
                 />
               </>
             ),
@@ -1087,6 +1045,16 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
       />
 
       <div className="flex flex-wrap items-center justify-end gap-3">
+        {keyword.trim() && (
+          <span>
+            {t("aidpKnowledge.graphPageMatches", {
+              count:
+                activeTab === "ordinary"
+                  ? filteredOrdinaryRows.length
+                  : filteredTerminologyRows.length,
+            })}
+          </span>
+        )}
         {total != null && (
           <span>
             {t(
@@ -1134,7 +1102,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         title={t("aidpKnowledge.graphEditMapping")}
         onCancel={() => setEditing(null)}
         onOk={() => void saveMapping()}
-        okText={t("aidpKnowledge.graphConfirm")}
+        okText={t("common.save")}
         cancelText={t("common.cancel")}
         confirmLoading={aliasMutation.isPending}
         okButtonProps={{

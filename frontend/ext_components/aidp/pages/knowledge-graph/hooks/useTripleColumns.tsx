@@ -21,20 +21,34 @@ function NameCell({
 }: {
   name: string | null;
   code?: string | null;
-  badge?: string;
+  badge?: { label: string; color: string };
 }) {
+  const { t } = useTranslation();
+  const label = (
+    <span className="truncate" title={code ? undefined : name || undefined}>
+      {name || DASH}
+    </span>
+  );
   return (
-    <div className="min-w-0">
-      <div className="flex min-w-0 items-center gap-1.5">
-        {badge && <Tag className="m-0 shrink-0">{badge}</Tag>}
-        <span className="truncate" title={name || undefined}>
-          {name || DASH}
-        </span>
-      </div>
-      {code && (
-        <div className="mt-0.5 truncate text-xs text-gray-500" title={code}>
-          {code}
-        </div>
+    <div className="flex min-w-0 items-center gap-1.5">
+      {badge && (
+        <Tag color={badge.color} className="m-0 shrink-0">
+          {badge.label}
+        </Tag>
+      )}
+      {code ? (
+        <Tooltip
+          title={
+            <>
+              {name && <div>{name}</div>}
+              {t("aidpKnowledge.graphTermCode", { code })}
+            </>
+          }
+        >
+          {label}
+        </Tooltip>
+      ) : (
+        label
       )}
     </div>
   );
@@ -90,10 +104,13 @@ export function useTripleColumns(
       render: (group: string | null) => group || DASH,
     });
   }
+  const chunk = { label: t("aidpKnowledge.graphNodeChunk"), color: "purple" };
   const nodeTypes = new Map([
-    ["entity", t("aidpKnowledge.graphNodeEntity")],
-    ["original_text", t("aidpKnowledge.graphNodeChunk")],
-    ["event", t("aidpKnowledge.graphNodeEvent")],
+    ["entity", { label: t("aidpKnowledge.graphNodeEntity"), color: "blue" }],
+    ["event", { label: t("aidpKnowledge.graphNodeEvent"), color: "gold" }],
+    ["original_text", chunk],
+    ["chunk", chunk],
+    ["text", chunk],
   ]);
   const nodeColumn = (side: "source" | "target", title: string) => ({
     title,
