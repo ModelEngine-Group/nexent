@@ -336,10 +336,11 @@ Readiness describes local resource startup; it does not poll PostgreSQL on each
 health request. Shutdown stops owned services and releases process-local query
 references.
 
-Historical summary backfill is now:
+After schema migration, stop old writers and run this in the Ops image with the
+trajectory archive mounted. It writes and verifies PostgreSQL summaries.
 
 ```shell
-python -m ops.scripts.backfill_trajectory_summaries
+python -m deploy.sql.tools.ops.backfill_trajectory_summaries
 ```
 
 ### Agent directory, trends and rankings

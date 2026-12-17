@@ -217,6 +217,7 @@ ENV NEXENT_SQL_STARTUP_MODE=off
 
 COPY backend/__init__.py /opt/backend/
 COPY backend/runtime /opt/backend/runtime
+COPY deploy/sql/tools/runtime/backfill_knowledge_vector_media_kind.py /opt/deploy/sql/tools/runtime/backfill_knowledge_vector_media_kind.py
 # Runtime consumes catalog data without importing Management source.
 COPY backend/management/services/model/configs/model_catalog.json /opt/nexent/model_catalog.json
 COPY --from=litellm-models /models_dev_catalog.json /opt/nexent/models_dev_catalog.json

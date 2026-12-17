@@ -73,6 +73,8 @@ def test_independent_target_installs_deployment_plugins_without_peer_sources(ser
     assert any(parts[1:] == bootstrap for parts in copies) == (service == "management")
     tools = ["deploy/sql/tools/*.py", "/opt/deploy/sql/tools/"]
     assert any(parts[1:] == tools for parts in copies) == (service == "management")
+    media_tool = "deploy/sql/tools/runtime/backfill_knowledge_vector_media_kind.py"
+    assert any(parts[1:] == [media_tool, "/opt/" + media_tool] for parts in copies) == (service == "runtime")
     assert all(parts[1] not in {"backend", "backend/" + peer} for parts in copies)
     assert (ROOT / "backend/tools/langchain").is_dir()
 
@@ -90,7 +92,7 @@ def test_independent_images_do_not_package_other_service_implementations():
     common = dockerfile.split("FROM scratch AS backend-common-files\n", 1)[1].split("\nFROM ", 1)[0]
     sql_sources = [source for line in (runtime + common).splitlines() if line.startswith("COPY deploy/sql/")
                    for source in line.split()[1:-1]]
-    assert not sql_sources
+    assert sql_sources == ["deploy/sql/tools/runtime/backfill_knowledge_vector_media_kind.py"]
 
 
 @pytest.mark.parametrize("role", ["management", "runtime"])
@@ -368,7 +370,9 @@ def test_ops_dockerfile_includes_dependencies_without_other_launchers():
     assert "backend/runtime/launcher.py" not in files
     assert not any(path.startswith("backend/data_process/") for path in files)
     assert "backend/ops/launcher.py" in files
-    assert "backend/ops/scripts/backfill_trajectory_summaries.py" in files
+    assert {path for path in files if path.startswith("deploy/sql/tools/")} == {
+        "deploy/sql/tools/ops/backfill_trajectory_summaries.py",
+    }
     assert "backend/ops/services/trajectory/lifecycle.py" in files
     assert "backend/mcp/launcher.py" not in files
     assert "backend/management/db/models/__init__.py" not in files

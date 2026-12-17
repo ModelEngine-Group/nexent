@@ -293,7 +293,7 @@ assert saved[key] is value
 assert isinstance(request("/trajectory/records"), dict)
 print("Ops signed configuration read/write and trajectory query passed")
 PY
-  docker exec "$prefix-ops" python -m ops.scripts.backfill_trajectory_summaries
+  docker exec "$prefix-ops" python -m deploy.sql.tools.ops.backfill_trajectory_summaries
 fi
 
 docker exec "$prefix-mcp" sh -ec '
@@ -357,7 +357,7 @@ if [ "$#" -eq 3 ]; then
     test ! -e /opt/backend/runtime/launcher.py
     test ! -e /opt/backend/management/api/system/application.py
     test ! -d /opt/backend/data_process
-    test ! -d /opt/deploy/sql
+    test "$(find /opt/deploy/sql -type f ! -path "*/__pycache__/*")" = /opt/deploy/sql/tools/ops/backfill_trajectory_summaries.py
     test ! -d /opt/sdk
   '
   docker exec "$prefix-ops" test ! -e /opt/backend/mcp/launcher.py

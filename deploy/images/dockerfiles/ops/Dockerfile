@@ -30,6 +30,7 @@ RUN --mount=type=cache,id=nexent-ops-apt-cache-${TARGETARCH},target=/var/cache/a
 COPY backend/contracts /opt/backend/contracts
 COPY backend/agentos /opt/backend/agentos
 COPY backend/ops /opt/backend/ops
+COPY deploy/sql/tools/ops/backfill_trajectory_summaries.py /opt/deploy/sql/tools/ops/backfill_trajectory_summaries.py
 COPY backend/permission /opt/backend/permission
 COPY infrastructure/monitoring /opt/infrastructure/monitoring
 COPY infrastructure/system_configuration /opt/infrastructure/system_configuration

@@ -1,4 +1,13 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+# Inspect missing or unrecognized media_kind values on knowledge base vectors.
+# Use an editor account in the Runtime image with access to Management.
+# Write the read-only inspection to a new private JSONL file:
+#   python -m deploy.sql.tools.runtime.backfill_knowledge_vector_media_kind \
+#     --tenant-id "$TENANT" --user-id "$USER_ID" --knowledge-id "$KB_ID" --output "$REPORT"
+# To patch recognized text/image vectors, pause writes and repeat with a new
+# output path and --apply --writers-paused --expected-data-revision "$REVISION".
+# Use data_revision from the completed inspection's final record.
 """Inspect or explicitly backfill editor-scoped vectors without a recognized media kind."""
 
 import argparse

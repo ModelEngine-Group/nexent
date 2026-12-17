@@ -11,7 +11,7 @@ import pytest
 @pytest.mark.parametrize("fault", [None, "missing", "owner", "turn", "expiry"])
 def test_backfill_verifies_identity_turn_and_expired_status(mocker, fault):
     from infrastructure.trace.trajectory_store import CaptureIdentity
-    from ops.scripts import backfill_trajectory_summaries as script
+    from deploy.sql.tools.ops import backfill_trajectory_summaries as script
 
     identity = CaptureIdentity("t", "u", "123", "7")
     store, repository, session = Mock(), Mock(), Mock()
@@ -46,7 +46,7 @@ def test_backfill_verifies_identity_turn_and_expired_status(mocker, fault):
 
 
 def test_backfill_does_not_republish_a_former_tenant_archive(mocker):
-    from ops.scripts import backfill_trajectory_summaries as script
+    from deploy.sql.tools.ops import backfill_trajectory_summaries as script
 
     store, repository = Mock(), Mock()
     repository.placeholders.return_value = 0
@@ -56,3 +56,15 @@ def test_backfill_does_not_republish_a_former_tenant_archive(mocker):
     assert script.backfill(store, repository) == 0
     projector.sync.assert_not_called()
     store.manifest.assert_not_called()
+
+
+@pytest.mark.parametrize("option,code", [("--help", 0), ("--unknown", 2)])
+def test_backfill_exits_before_opening_repository(mocker, option, code):
+    from deploy.sql.tools.ops import backfill_trajectory_summaries as script
+
+    mocker.patch("sys.argv", [script.__name__, option])
+    repository = mocker.patch.object(script, "ExecutionRepository")
+    with pytest.raises(SystemExit) as exit_info:
+        script.main()
+    assert exit_info.value.code == code
+    repository.assert_not_called()

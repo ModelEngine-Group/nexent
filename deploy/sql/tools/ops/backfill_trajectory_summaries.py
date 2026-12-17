@@ -1,10 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Backfill and verify PG projections before enabling the new list implementation.
 
-Run ``python -m ops.scripts.backfill_trajectory_summaries`` from backend with its
-configured environment after applying the migration and stopping old processes.
-"""
+# Rebuild and verify PostgreSQL trajectory summaries from archived manifests.
+# After schema migration, stop old writers and use the configured Ops image
+# with the trajectory archive mounted. This command writes immediately:
+#   python -m deploy.sql.tools.ops.backfill_trajectory_summaries
+"""Backfill and verify PostgreSQL trajectory summaries."""
 
+import argparse
 import logging
 
 from contracts.constants import environment as config
@@ -51,6 +53,7 @@ def backfill(store, repository):
 
 
 def main():
+    argparse.ArgumentParser(description=__doc__).parse_args()
     repository = ExecutionRepository()
     store = TrajectoryFileStore(
         config.TRAJECTORY_ROOT_DIR,
