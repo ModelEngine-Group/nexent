@@ -14,6 +14,8 @@ import {
   Modal,
   Radio,
   Space,
+  Tag,
+  Typography,
 } from "antd";
 import {
   useEvolutionText,
@@ -22,13 +24,22 @@ import {
   useEvolutionMutation,
 } from "@/hooks/evolution/useEvolution";
 import { evolutionService } from "@/services/evolutionService";
-import { canPublish, validGroups, unboundSkill } from "@/lib/evolution";
+import {
+  canPublish,
+  validGroups,
+  unboundSkill,
+  sourceKey,
+  orderedTaskCases,
+  taskInputKey,
+  mergeTaskMaterial,
+} from "@/lib/evolution";
 import { VALIDATION_GROUPS } from "@/const/evolution";
 
 import { skillDraftValue } from "@/lib/skillCreationDraft";
 import type { SkillFormData, SkillFileContent } from "@/types/skill";
 import type {
   PrivateCase,
+  TraceSource,
   CaseGroups,
   CandidateInput,
   EvolutionCandidate,
@@ -45,6 +56,8 @@ import {
   useSetCases,
 } from "./Inputs";
 import { Trial } from "./Trial";
+import { TraceTaskEditor } from "./TraceImport";
+import { TracePicker, sourceName } from "./TracePicker";
 import { Diff, Verification } from "./Evidence";
 
 const SkillDraftPanel = lazy(
@@ -172,6 +185,17 @@ function ValidationForm({
   });
   const [rows, setRows] = useState(saved?.cases ?? [blank(true), blank(false)]);
   const [confirmed, confirm] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [sources, setSources] = useState<TraceSource[]>(
+    task.trace_sources ?? []
+  );
+  const inputKey = (r: PrivateCase) => taskInputKey(r.inputs);
+  const targetInputs = new Set(
+    rows.filter((row) => row.is_target).map(inputKey)
+  );
+  const independent = rows.some(
+    (row) => !row.is_target && !targetInputs.has(inputKey(row))
+  );
   const patchRow = (index: number, patch: Partial<PrivateCase>) => {
     confirm(false);
     setRows(rows.map((r, i) => (index === i ? { ...r, ...patch } : r)));
@@ -202,7 +226,7 @@ function ValidationForm({
         (own
           ? confirmed &&
             rows.some((r) => r.is_target) &&
-            rows.some((r) => !r.is_target) &&
+            independent &&
             rows.every(
               (r) =>
                 r.inputs.query.trim() &&
@@ -241,6 +265,53 @@ function ValidationForm({
           <EvaluationInputs hideSet={own} value={values} change={change} />
           {own ? (
             <>
+              {access.observe && (
+                <>
+                  <TracePicker
+                    sources={sources}
+                    select={setSources}
+                    loading={pending}
+                  />
+                  <Flex gap="small" wrap align="center">
+                    {sources.map((source) => (
+                      <Tag
+                        key={sourceKey(source)}
+                        closable
+                        onClose={() =>
+                          setSources(sources.filter((s) => s !== source))
+                        }
+                      >
+                        {sourceName(source)}
+                      </Tag>
+                    ))}
+                    <Button
+                      disabled={!sources.length || pending}
+                      onClick={() => setReviewing(true)}
+                    >
+                      {e("reviewTaskTraces")}
+                    </Button>
+                  </Flex>
+                  {reviewing && (
+                    <TraceTaskEditor
+                      sources={sources}
+                      onClose={() => setReviewing(false)}
+                      onReview={(review) => {
+                        const next = mergeTaskMaterial(
+                          rows,
+                          review.cases,
+                          task.trace_sources ?? []
+                        );
+                        if (!next.some((r) => r.is_target))
+                          next.push(blank(true));
+                        if (!next.some((r) => !r.is_target))
+                          next.push(blank(false));
+                        confirm(false);
+                        setRows(next);
+                      }}
+                    />
+                  )}
+                </>
+              )}
               {rows.map((row, i) => (
                 <Flex key={i} vertical gap={6}>
                   <Flex justify="space-between">
@@ -264,6 +335,20 @@ function ValidationForm({
                       </Button>
                     )}
                   </Flex>
+                  {row.source && (
+                    <Typography.Text type="secondary">
+                      {sourceName(row.source)}{" "}
+                      {row.session_id &&
+                        " · " + row.session_id + " · " + row.turn_order}
+                    </Typography.Text>
+                  )}
+                  {row.inputs.context && (
+                    <Typography.Paragraph
+                      ellipsis={{ rows: 2, expandable: true }}
+                    >
+                      {row.inputs.context}
+                    </Typography.Paragraph>
+                  )}
                   <Input.TextArea
                     placeholder={e("trialQuery")}
                     value={row.inputs.query}
@@ -319,6 +404,9 @@ function ValidationForm({
               >
                 {e("addCase")}
               </Button>
+              {!independent && rows.every((r) => r.inputs.query.trim()) && (
+                <Alert type="warning" title={e("duplicateMaterial")} />
+              )}
               <Checkbox
                 checked={confirmed}
                 onChange={(ev) => confirm(ev.target.checked)}
@@ -419,7 +507,7 @@ function ValidationForm({
             unfrozen && own
               ? {
                   target,
-                  cases: rows.map((row) => ({
+                  cases: orderedTaskCases(rows).map((row) => ({
                     ...row,
                     inputs: {
                       ...row.inputs,

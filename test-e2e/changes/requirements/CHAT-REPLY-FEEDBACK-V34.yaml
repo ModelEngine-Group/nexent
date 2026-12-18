@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-REPLY-FEEDBACK-V34
+  requirement_id: CHAT-REPLY-FEEDBACK-V34
+  change_type: requirement
+  title: 已加载历史回复的评价、撤回通知和共享入集
+  description: TASK-027 和 TASK-028 按持久化消息和回复版本操作，校验反馈修订，复用现有共享集事务和授权摘要。
+  feature_contract_changed: true
+  affected_features:
+    existing: [CHAT-TRAJECTORY]
+    modified: [MGMT-AGENT-EVOLUTION]
+    added: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-DIAGNOSIS-D4-001, AGENT-EVOLUTION-D4-003]
+    modified: [AGENT-EVOLUTION-D2-002, AGENT-EVOLUTION-D4-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 既有测试仅检查首屏回复与撤回后的数据库值，未检查翻页操作、撤回通知及过期反馈覆盖。
+    behaviors:
+    - 上滑加载的历史行按真实身份和修订定位，反馈更新不重载整页，过期建议不再展示。
+    - 相同提交不重复通知，撤回通知使用新修订，旧版本失败不改数据。
+    test_selectors:
+    - test/backend/services/test_reply_trace.py
+    - test/backend/services/test_online_evolution.py
+    - frontend/tests/workbench/EvolutionReply.test.ts
+    - frontend/tests/component/evolutionInteractions.test.tsx
+    - frontend/tests/component/trajectoryComponents.test.tsx
+    - frontend/tests/component/trajectoryExport.test.tsx
+  notes: 沿用评估模块自有隔离数据库和浏览器路由。真实内核采集与发布恢复另行核验。

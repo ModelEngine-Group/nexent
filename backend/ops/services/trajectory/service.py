@@ -156,8 +156,11 @@ class TrajectoryService:
         with self.archive.opened(row, run_id, budget, expected) as (fd, meta, run):
             return self._load_opened(actor, row, fd, meta, run, budget)
 
-    def _load_opened(self, actor, row, fd, meta, run, budget):
-        cache_key = fingerprint(self.binding(actor, row, meta, run))
+    def _load_opened(self, actor, row, fd, meta, run, budget, *, original=False):
+        binding = self.binding(actor, row, meta, run)
+        if original:
+            binding["original"] = True
+        cache_key = fingerprint(binding)
         cached = self.summaries.get(cache_key)
         if cached is not None:
             return cached
@@ -172,6 +175,7 @@ class TrajectoryService:
                 defer_previews=True,
                 archived_bodies="body_blocks" in run,
                 run_core_type=run.get("core_type"),
+                original=original,
             )
         except TrajectoryReadBudgetExceeded as error:
             raise QueryError("query_budget_exceeded", 503, retry_after=2) from error
@@ -247,6 +251,10 @@ class TrajectoryService:
     def _dto(self, actor, row, meta, run, node, fd, budget, directory):
         dto = {key: value for key, value in node.items() if not key.startswith("_")}
         dto.update(user=row["user_name"], user_id=row["user_id"])
+        facts = node.get("_facts", {})
+        for key in ("parameters_changed", "result_changed", "recovered_by", "business_status"):
+            if facts.get(key) is not None:
+                dto[key] = facts[key]
         for slot in ("input", "output", "reasoning", "raw"):
             dto[slot] = self._body(
                 actor, row, meta, run, node, slot, node["_bodies"].get(slot), fd, budget, directory
@@ -283,11 +291,19 @@ class TrajectoryService:
         )
         if state and state.get("trajectory") != trajectory_id:
             raise QueryError("invalid_reference")
+        if node_id and meta is None and not state:
+            raise QueryError("trajectory_not_captured", 404)
         run = self.archive.run(meta, trajectory_id, state)
         state = state or self.binding(actor, row, meta, run)
         budget = self.budget()
         with self.archive.opened(row, trajectory_id, budget, state) as (fd, meta, run):
-            nodes, root, coverage = self._load_opened(actor, row, fd, meta, run, budget)
+            original = state.get("original", False)
+            nodes, root, coverage = self._load_opened(actor, row, fd, meta, run, budget, original=original)
+            if node_id and not original and not any(node["id"] == node_id for node in nodes):
+                # A report may refer to an executor removed from the display tree.
+                # Keep the original projection for this snapshot's subsequent cursors.
+                nodes, root, coverage = self._load_opened(actor, row, fd, meta, run, budget, original=True)
+                state = {**state, "original": True}
             ordered = sorted(nodes, key=lambda n: (
                 (n["started_at"] or "").removesuffix("Z"),
                 n["id"] != root,

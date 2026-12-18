@@ -130,6 +130,7 @@ export function useEvolutionError() {
           "403": "forbidden",
           "404": "missing",
           "409": "conflict",
+          "010108": "conflict",
           "422": "invalid",
           "160601": "invalid",
           "160602": "conflict",

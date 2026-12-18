@@ -11,6 +11,7 @@ import {
   groupComponents,
   sourceKey,
   mergeSelection,
+  orderedTaskCases,
   reportSeed,
   compareReportCase,
   reviewedCases,
@@ -264,4 +265,47 @@ it("compares only cases with matching evidence in the selected stage", () => {
   expect(compareReportCase({}, 11, { case_id: 11, status: "VALID" })).toBe(
     "notComparable"
   );
+});
+
+it("deduplicates by execution without merging an explicitly chosen parent reply", () => {
+  const segment = {
+    conversation_id: source.conversation_id,
+    trajectory_id: "segment",
+  };
+  const other = { ...segment, trajectory_id: "other" };
+  const all = mergeSelection<{ source: typeof source | typeof segment }>(
+    [{ source }],
+    [{ source: segment }, { source: other }, { source: segment }],
+    true
+  );
+  expect(all.map((r) => r.source)).toEqual([source, segment, other]);
+  expect(
+    mergeSelection(all, [{ source: segment }], false).map((r) => r.source)
+  ).toEqual([source, other]);
+});
+
+it("renumbers reviewed turns after omissions and keeps the original source and input intact", () => {
+  const cases = [4, 2].map((turn_order) => ({
+    session_id: "trace-31",
+    turn_order,
+    source: { ...source, assistant_message_id: turn_order },
+    inputs: { query: "q" + turn_order, context: "earlier " + turn_order },
+    label: { answer: "ok" },
+    review: "human_verified" as const,
+    is_target: turn_order === 4,
+  }));
+  const result = orderedTaskCases(cases);
+  expect(
+    result.map((c) => [c.turn_order, c.source?.assistant_message_id])
+  ).toEqual([
+    [2, 4],
+    [1, 2],
+  ]);
+  expect(result[1].inputs.context).toBe("earlier 2");
+  expect(result[0].inputs.context).toBeUndefined();
+  expect(cases[0].inputs.context).toBe("earlier 4");
+  expect(orderedTaskCases([cases[0]])[0]).toMatchObject({
+    turn_order: 1,
+    inputs: { context: "earlier 4" },
+  });
 });

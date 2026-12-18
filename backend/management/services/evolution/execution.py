@@ -262,6 +262,9 @@ async def execute_phase(*, task_id: int, attempt_id: int, phase: str, snapshot: 
     try:
         for session in plan:
             history = []
+            # Only the first input needs the reviewed prefix. Later turns use this run's actual answers.
+            if session and (prefix := session[0]["inputs"].get("context")):
+                history.append(SimpleNamespace(role="user", content=prefix, minio_files=[]))
             for case in session:
                 if is_cancelled and is_cancelled():
                     raise ValueError("cancelled")

@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import {
   App,
@@ -18,6 +19,7 @@ import {
 } from "antd";
 import {
   useEvolutionMutation,
+  useEvolutionAccess,
   useEvolutionQuery,
   useEvolutionText,
   useEvolutionError,
@@ -25,8 +27,20 @@ import {
 } from "@/hooks/evolution/useEvolution";
 import { evaluationService } from "@/services/evaluationService";
 import { evolutionService } from "@/services/evolutionService";
-import { reviewedCases, sourceKey } from "@/lib/evolution";
-import type { Source, StartValues, TraceDraft } from "@/types/evolution";
+import {
+  reviewedCases,
+  sourceKey,
+  orderedTaskCases,
+  taskInputKey,
+} from "@/lib/evolution";
+import type {
+  Source,
+  StartValues,
+  TraceDraft,
+  TaskTraceDraft,
+  TraceSource,
+  TaskTraceReview,
+} from "@/types/evolution";
 import { SetInput } from "./Inputs";
 
 export function downloadJson(name: string, content: unknown) {
@@ -274,53 +288,294 @@ export function TraceImport({
                 {d.inputs.attachment_refs?.length ? (
                   <span>{d.inputs.attachment_refs.join(" · ")}</span>
                 ) : null}
-                <Typography.Paragraph
-                  type="secondary"
-                  ellipsis={{ rows: 2, expandable: true }}
-                >
-                  {e("answer")} · {d.answer || "—"}
-                </Typography.Paragraph>
-                {(d.opinion_flag || d.comment) && (
-                  <span>
-                    {d.opinion_flag && e(d.opinion_flag)} {d.comment}
-                  </span>
-                )}
-                {!d.duplicate && (
-                  <>
-                    <label>
-                      {e("expected")}
-                      <Input.TextArea
-                        value={d.label.answer}
-                        rows={2}
-                        onChange={(ev) =>
-                          update({
-                            label: { ...d.label, answer: ev.target.value },
-                          })
-                        }
-                      />
-                    </label>
-                    <label>
-                      {e("requirements")}
-                      <Input.TextArea
-                        rows={2}
-                        value={d.label.requirements?.join("\n") || ""}
-                        onChange={(ev) =>
-                          update({
-                            label: {
-                              ...d.label,
-                              requirements: ev.target.value.split("\n"),
-                            },
-                          })
-                        }
-                      />
-                    </label>
-                  </>
-                )}
+                <ReviewFields draft={d} update={update} />
               </Flex>
             </Card>
           );
         })}
       </Flex>
     </Modal>
+  );
+}
+
+function ReviewFields({
+  draft: d,
+  update,
+}: {
+  draft: TaskTraceDraft;
+  update: (patch: Pick<TraceDraft, "label">) => void;
+}) {
+  const e = useEvolutionText();
+  return (
+    <>
+      <Typography.Paragraph
+        type="secondary"
+        ellipsis={{ rows: 2, expandable: true }}
+      >
+        {e("answer")} · {d.answer || "—"}
+      </Typography.Paragraph>
+      {(d.opinion_flag || d.comment) && (
+        <span>
+          {d.opinion_flag && e(d.opinion_flag)} {d.comment}
+        </span>
+      )}
+      {!d.duplicate && (
+        <>
+          <label>
+            {e("expected")}
+            <Input.TextArea
+              value={d.label.answer}
+              rows={2}
+              onChange={(ev) =>
+                update({
+                  label: { ...d.label, answer: ev.target.value },
+                })
+              }
+            />
+          </label>
+          <label>
+            {e("requirements")}
+            <Input.TextArea
+              rows={2}
+              value={d.label.requirements?.join("\n") || ""}
+              onChange={(ev) =>
+                update({
+                  label: {
+                    ...d.label,
+                    requirements: ev.target.value.split("\n"),
+                  },
+                })
+              }
+            />
+          </label>
+        </>
+      )}
+    </>
+  );
+}
+
+// The calling task owns target/control assignment and persistence.
+export function TraceTaskEditor({
+  sources,
+  onClose,
+  onReview,
+}: {
+  sources: TraceSource[];
+  onClose: () => void;
+  onReview: (review: TaskTraceReview) => void;
+}) {
+  const e = useEvolutionText();
+  const { scope, observe } = useEvolutionAccess();
+  const fail = useEvolutionError();
+  const preview = useQuery({
+    queryKey: ["traceTaskPreview", ...scope, sources],
+    enabled: observe && sources.length > 0,
+    queryFn: ({ signal }) =>
+      evaluationService.tracePreview(sources, undefined, "task", signal),
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  return (
+    <Modal
+      open
+      centered
+      width={780}
+      title={e("taskMaterial")}
+      footer={null}
+      onCancel={onClose}
+      styles={{ body: { maxHeight: "65vh", overflowY: "auto" } }}
+    >
+      {!observe && <Alert type="error" title={e("forbidden")} />}
+      {!sources.length && <Alert type="info" title={e("missingData")} />}
+      {preview.isLoading && <Spin />}
+      {preview.error && (
+        <Alert
+          type="error"
+          title={fail(preview.error)}
+          action={
+            <Button onClick={() => preview.refetch()}>{e("load")}</Button>
+          }
+        />
+      )}
+      {observe && preview.data && (
+        <TaskReviewForm
+          key={JSON.stringify([scope, sources, preview.dataUpdatedAt])}
+          drafts={preview.data.drafts}
+          missing={preview.data.missing}
+          onReview={onReview}
+          onClose={onClose}
+        />
+      )}
+    </Modal>
+  );
+}
+
+function TaskReviewForm({
+  drafts,
+  missing,
+  onReview,
+  onClose,
+}: {
+  drafts: TaskTraceDraft[];
+  missing: TaskTraceReview["missing"];
+  onReview: (review: TaskTraceReview) => void;
+  onClose: () => void;
+}) {
+  const e = useEvolutionText();
+  const [rows, setRows] = useState(drafts);
+  const cases: TaskTraceReview["cases"] = [];
+  const fingerprints = new Set<string>();
+  for (const [index, draft] of rows.entries()) {
+    if (!draft.verified) continue;
+    const original = drafts[index];
+    const { source, session_id, turn_order } = original;
+    const inputs = {
+      ...draft.inputs,
+      query: draft.inputs.query.trim(),
+      context: draft.inputs.context?.trim() || undefined,
+    };
+    const label = {
+      answer: draft.label.answer.trim(),
+      requirements: draft.label.requirements
+        ?.map((r) => r.trim())
+        .filter(Boolean),
+    };
+    fingerprints.add(taskInputKey(inputs));
+    cases.push({
+      source,
+      inputs,
+      label,
+      session_id,
+      turn_order,
+      review: "human_verified",
+      reference: {
+        inputs: original.inputs,
+        answer: original.answer,
+        opinion_flag: original.opinion_flag,
+        comment: original.comment,
+      },
+    });
+  }
+  const duplicate = cases.length > fingerprints.size;
+  return (
+    <Flex vertical gap="middle">
+      <Alert type="info" title={e("taskMaterialHint")} />
+      {missing.map((m) => (
+        <Alert
+          key={sourceKey(m.source)}
+          type="warning"
+          title={sourceKey(m.source) + " · " + e(m.reason)}
+        />
+      ))}
+      {rows.map((d, i) => {
+        const update = (patch: Partial<TaskTraceDraft>) =>
+          setRows((prev) =>
+            prev.map((row, index) =>
+              index === i ? { ...row, verified: false, ...patch } : row
+            )
+          );
+        const valid =
+          !!d.inputs.query.trim() &&
+          d.inputs.query.trim().length <= 2000 &&
+          (d.inputs.context?.length ?? 0) <= 12000 &&
+          (!!d.label.answer.trim() ||
+            d.label.requirements?.some((r) => r.trim()));
+        return (
+          <Card
+            key={sourceKey(d.source)}
+            size="small"
+            title={sourceKey(d.source)}
+            extra={
+              <Checkbox
+                checked={!!d.verified}
+                disabled={!valid}
+                onChange={(ev) => update({ verified: ev.target.checked })}
+              >
+                {e("confirmMaterial")}
+              </Checkbox>
+            }
+          >
+            <Flex vertical gap="small">
+              {d.session_id && (
+                <Typography.Text type="secondary">
+                  {d.session_id} · {d.turn_order}
+                </Typography.Text>
+              )}
+              {d.missing?.map((reason) => (
+                <Alert
+                  key={reason}
+                  type="warning"
+                  title={e(
+                    reason === "query" ? "missingQuery" : "contextTruncated"
+                  )}
+                />
+              ))}
+              <label>
+                {e("taskQuery")}
+                <Input.TextArea
+                  maxLength={2000}
+                  value={d.inputs.query}
+                  onChange={(ev) =>
+                    update({ inputs: { ...d.inputs, query: ev.target.value } })
+                  }
+                />
+              </label>
+              <label>
+                {e("taskContext")}
+                <Input.TextArea
+                  maxLength={12000}
+                  value={d.inputs.context ?? ""}
+                  onChange={(ev) =>
+                    update({
+                      inputs: { ...d.inputs, context: ev.target.value },
+                    })
+                  }
+                />
+              </label>
+              {drafts[i].inputs.attachment_refs?.map((ref) => (
+                <Checkbox
+                  key={ref}
+                  checked={d.inputs.attachment_refs?.includes(ref)}
+                  onChange={(ev) => {
+                    const selected = new Set(d.inputs.attachment_refs);
+                    if (ev.target.checked) selected.add(ref);
+                    else selected.delete(ref);
+                    update({
+                      inputs: {
+                        ...d.inputs,
+                        attachment_refs: drafts[
+                          i
+                        ].inputs.attachment_refs?.filter((r) =>
+                          selected.has(r)
+                        ),
+                      },
+                    });
+                  }}
+                >
+                  {ref}
+                </Checkbox>
+              ))}
+              <ReviewFields draft={d} update={update} />
+            </Flex>
+          </Card>
+        );
+      })}
+      {duplicate && <Alert type="warning" title={e("duplicateMaterial")} />}
+      <Flex gap="small" justify="end">
+        <Button onClick={onClose}>{e("cancel")}</Button>
+        <Button
+          type="primary"
+          disabled={!cases.length || duplicate}
+          onClick={() => {
+            onReview({ cases: orderedTaskCases(cases), missing });
+            onClose();
+          }}
+        >
+          {e("useMaterial")}
+        </Button>
+      </Flex>
+    </Flex>
   );
 }

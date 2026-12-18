@@ -1,8 +1,9 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useOptionalDiagnosis } from "@/hooks/evolution/diagnosis";
 import { ReplyFilters, useReplySelection } from "./ReplySelection";
-import type { Source } from "@/types/evolution";
+import type { TraceSource } from "@/types/evolution";
 import Link from "next/link";
 import {
   DatePicker,
@@ -38,6 +39,7 @@ import type {
   TrajectoryFilters,
   TrajectoryFilterStatus,
   TrajectoryRecord,
+  TrajectoryListState,
 } from "@/types/trajectory";
 import { useTrajectoryRecords } from "@/hooks/trajectory/useTrajectoryRecords";
 import {
@@ -50,7 +52,7 @@ import { AgentVersion } from "./AgentVersion";
 import { DirectoryFilter } from "./DirectoryFilter";
 import { TrajectorySummary } from "./TrajectorySummary";
 import { TrajectoryError } from "./TrajectoryFeedback";
-import { TrajectoryDrawer } from "./TrajectoryDrawer";
+import { TrajectoryDrawer, ExecutionDrawer } from "./TrajectoryDrawer";
 import { CleanupDialog } from "./CleanupDialog";
 import { CleanupScheduleDialog } from "./CleanupScheduleDialog";
 import { TrajectoryStatus } from "./TrajectoryPresentation";
@@ -61,10 +63,33 @@ dayjs.extend(timezone);
 export function ObservabilityCenter({ user }: { user: User }) {
   const { t, i18n } = useTranslation();
   const isSuperAdmin = hasRole(user, "SU");
+  const scope = JSON.stringify([user.id, user.tenantId, effectiveRoles(user)]);
+  const diagnosis = useOptionalDiagnosis();
+  const panel = useRef<HTMLElement>(null);
+  const params = new URLSearchParams(window.location.search);
+  const [linkedReply] = useState(() => {
+    const id = params.get("conversation_id");
+    const message = Number(params.get("assistant_message_id"));
+    const revision = Number(params.get("reply_revision"));
+    if (
+      id &&
+      Number.isSafeInteger(message) &&
+      message > 0 &&
+      Number.isSafeInteger(revision) &&
+      revision > 0
+    )
+      return { id, message, revision };
+  });
+  const [saved] = useState(() =>
+    !linkedReply && diagnosis?.origin?.scope === scope
+      ? diagnosis.origin
+      : undefined
+  );
+  const restored = useRef(false);
   const initial = (): TrajectoryFilters =>
     isSuperAdmin ? {} : { tenant_id: user.tenantId };
-  const params = new URLSearchParams(window.location.search);
   const [filters, setFilters] = useState<TrajectoryFilters>(() => {
+    if (saved) return saved.filters;
     const agent_id = params.get("agent_id");
     const version = params.get("agent_version_no");
     const conversation_id = params.get("conversation_id");
@@ -75,20 +100,24 @@ export function ObservabilityCenter({ user }: { user: User }) {
       conversation_id: conversation_id ?? undefined,
     };
   });
-  const [reply, setReply] = useState<Source>();
-  const [expanded, setExpanded] = useState<string[] | undefined>();
+  const [chosenReply, setReply] = useState<TraceSource>();
+  const [expanded, setExpanded] = useState<string[] | undefined>(
+    saved?.expanded
+  );
   const [directoryLabels, setDirectoryLabels] = useState<
     Partial<Record<DirectoryField, string>>
-  >({});
-  const [search, setSearch] = useState("");
-  const [paging, setPaging] = useState({ page: 1, page_size: 10 });
+  >(saved?.directoryLabels ?? {});
+  const [search, setSearch] = useState(saved?.search ?? "");
+  const [paging, setPaging] = useState(
+    saved?.paging ?? { page: 1, page_size: 10 }
+  );
   const [sorting, setSorting] = useState<
     Pick<RecordsRequest, "sort_by" | "sort_order">
-  >({ sort_by: "started_at", sort_order: "desc" });
-  const [selected, setSelected] = useState<TrajectoryRecord | null>(null);
+  >(saved?.sorting ?? { sort_by: "started_at", sort_order: "desc" });
+  const [chosenRow, setSelected] = useState<TrajectoryRecord | null>();
   const [cleaning, setCleaning] = useState(false);
   const [scheduling, setScheduling] = useState(false);
-  const scope = JSON.stringify([user.id, user.tenantId, effectiveRoles(user)]);
+
   const select = (row: TrajectoryRecord | null) => {
     setReply(undefined);
     setSelected(row);
@@ -101,15 +130,58 @@ export function ObservabilityCenter({ user }: { user: User }) {
     ...sorting,
   };
   const records = useTrajectoryRecords(scope, request);
-  const selection = useReplySelection(request, records.data);
+  // An explicit selection or dismissal takes precedence over the original chat link.
+  const linkedRow =
+    linkedReply && chosenRow === undefined
+      ? records.data?.items.find(
+          (row) => row.conversation_id === linkedReply.id
+        )
+      : undefined;
+  const linkedSource = linkedRow?.matched_replies?.find(
+    ({ source }) =>
+      String(source.conversation_id) === linkedReply?.id &&
+      source.assistant_message_id === linkedReply.message &&
+      source.reply_revision === linkedReply.revision
+  )?.source;
+  const selected = linkedSource ? linkedRow : chosenRow;
+  const reply = linkedSource ?? chosenReply;
+  useLayoutEffect(() => {
+    if (!saved || restored.current || !records.data || !panel.current) return;
+    const main = panel.current;
+    const id = requestAnimationFrame(() => {
+      main.scrollTop = saved.scrollTop;
+      const content = main.querySelector(".ant-table-content");
+      if (content) content.scrollLeft = saved.scrollLeft;
+      restored.current = true;
+    });
+    return () => cancelAnimationFrame(id);
+  }, [saved, records.data]);
   const expandedKeys =
     expanded ??
     (params.get("replies") === "1"
       ? (records.data?.items || [])
-          .filter((r) => r.matched_replies?.length)
+          .filter(
+            (r) => r.matched_replies?.length || r.independent_executions?.length
+          )
           .slice(0, 2)
           .map(recordKey)
       : []);
+  const remember = (
+    chosen: TrajectoryListState["chosen"]
+  ): TrajectoryListState => ({
+    scope,
+    filters,
+    paging,
+    sorting,
+    expanded: expandedKeys,
+    chosen,
+    search,
+    directoryLabels,
+    scrollTop: panel.current?.scrollTop ?? 0,
+    scrollLeft:
+      panel.current?.querySelector(".ant-table-content")?.scrollLeft ?? 0,
+  });
+  const selection = useReplySelection(request, records.data, saved, remember);
   const toggleExpand = (row: TrajectoryRecord) => {
     const id = recordKey(row);
     setExpanded(
@@ -119,6 +191,7 @@ export function ObservabilityCenter({ user }: { user: User }) {
     );
   };
   const change = (next: TrajectoryFilters) => {
+    if (diagnosis?.origin) diagnosis.edit({ origin: undefined });
     setExpanded([]);
     selection.clear();
     setFilters(next);
@@ -258,7 +331,8 @@ export function ObservabilityCenter({ user }: { user: User }) {
           <span>
             {formatMetric(row.round_count, 0)} {t("trajectory.roundUnit")}
           </span>
-          {!!row.matched_replies?.length && (
+          {(!!row.matched_replies?.length ||
+            !!row.independent_executions?.length) && (
             <button
               className="trajectory-link"
               aria-expanded={expandedKeys.includes(recordKey(row))}
@@ -267,7 +341,13 @@ export function ObservabilityCenter({ user }: { user: User }) {
                 toggleExpand(row);
               }}
             >
-              {t("evolution.matches", { count: row.matched_replies.length })}
+              {selection.filtered && row.matched_replies?.length
+                ? t("evolution.matches", { count: row.matched_replies.length })
+                : t(
+                    expandedKeys.includes(recordKey(row))
+                      ? "evolution.collapseSources"
+                      : "evolution.expandSources"
+                  )}
             </button>
           )}
         </div>
@@ -423,7 +503,7 @@ export function ObservabilityCenter({ user }: { user: User }) {
           : "—",
     });
   return (
-    <main className="trajectory-center">
+    <main className="trajectory-center" ref={panel}>
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">{t("trajectory.title")}</h1>
@@ -571,6 +651,7 @@ export function ObservabilityCenter({ user }: { user: User }) {
               !!value &&
               ![
                 "agent_version_no",
+                "reply_status",
                 "opinion",
                 "has_comment",
                 "reply_started_from",
@@ -669,7 +750,8 @@ export function ObservabilityCenter({ user }: { user: User }) {
           expandable={{
             expandedRowKeys: expandedKeys,
             showExpandColumn: false,
-            rowExpandable: (r) => !!r.matched_replies?.length,
+            rowExpandable: (r) =>
+              !!r.matched_replies?.length || !!r.independent_executions?.length,
             expandedRowRender: (row) =>
               selection.renderRows(row, (source) => {
                 setReply(source);
@@ -731,14 +813,24 @@ export function ObservabilityCenter({ user }: { user: User }) {
           />
         </div>
       </section>
-      {selected && (
-        <TrajectoryDrawer
-          focusSource={reply}
-          key={recordKey(selected)}
+      {selected && reply && "trajectory_id" in reply ? (
+        <ExecutionDrawer
+          reference={reply}
           row={selected}
-          onReset={refresh}
-          onClose={() => setSelected(null)}
+          onClose={() => select(null)}
         />
+      ) : (
+        selected && (
+          <TrajectoryDrawer
+            focusSource={
+              reply && "assistant_message_id" in reply ? reply : undefined
+            }
+            key={recordKey(selected)}
+            row={selected}
+            onReset={refresh}
+            onClose={() => setSelected(null)}
+          />
+        )
       )}
       {cleaning && canCleanup && (
         <CleanupDialog

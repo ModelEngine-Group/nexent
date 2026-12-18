@@ -9,12 +9,12 @@ from contracts.constants import environment
 from contracts.constants.constants import MAX_CASES_PER_SET, MAX_EVALUATION_SETS
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from contracts.reply_trace import TraceImport, TracePreview
+from contracts.reply_trace import TraceExecutionSource, TraceImport, TracePreview
 from contracts.roles import has_any_role
 from infrastructure.agent_attachments import _build_internal_s3_url, validate_attachment_references
 from infrastructure.rdb.client import bound_ambient_session, get_db_session
-from management.db.conversation.trace_source import actor_roles, resolve_source
-from management.db.evaluation.trace_cases import insert_reviewed, target_cases
+from management.db.conversation.trace_source import actor_roles, resolve_execution, resolve_source
+from management.db.evaluation.trace_cases import insert_reviewed, previous_turns, target_cases
 from management.services.conversation.reply_trace import read_segments
 from management.services.evaluation.sets import (
     MAX_TURNS_PER_SESSION, _check_set_not_in_use, count_evaluation_sets_impl, create_empty_evaluation_set,
@@ -60,6 +60,31 @@ def _input(reply, user_id, tenant_id, requested=None):
     return {"query": query, "attachment_refs": selected}
 
 
+def _task_context(session, reply, inputs):
+    turns = previous_turns(session, reply)
+    if not turns:
+        return []
+    lines = [f"User: {q or ''}\nAssistant: {a or ''}" for q, a in reversed(turns[:10])]
+    context = "\n\n".join(lines)
+    inputs["context"] = context[-12000:]
+    return ["context_truncated"] if len(turns) > 10 or len(context) > 12000 else []
+
+
+def _execution_draft(session, source, tenant_id):
+    execution = resolve_execution(session, source, tenant_id)
+    nodes = read_segments(execution, include_nodes=True)
+    root = next((node for node in nodes if node.get("root")), {})
+    query = root.get("input")
+    query = query.strip() if isinstance(query, str) else ""
+    return {
+        "source": source, "inputs": {"query": query, "attachment_refs": []},
+        "label": {"answer": ""}, "missing": [] if query else ["query"],
+        "answer": root.get("output") if isinstance(root.get("output"), str) else None,
+        "agent_id": execution["agent_id"], "agent_version_no": execution["agent_version_no"],
+        "execution_ids": execution["executions"], "execution_count": 1,
+    }
+
+
 def preview_cases(request: TracePreview, user_id: str, tenant_id: str) -> dict:
     drafts, missing, seen = [], [], set()
     with get_db_session() as session:
@@ -67,11 +92,16 @@ def preview_cases(request: TracePreview, user_id: str, tenant_id: str) -> dict:
         rows = target_cases(session, tenant_id, request.evaluation_set_id)[1] if request.evaluation_set_id else []
         existing, turns = _index(rows)
         for item in request.sources:
-            source = item.model_dump()
-            key = _key(source)
+            source = item.model_dump(mode="json")
+            single = isinstance(item, TraceExecutionSource)
+            key = (source["conversation_id"], source["trajectory_id"]) if single else _key(source)
             if key in seen:
                 continue
             try:
+                if single:
+                    drafts.append(_execution_draft(session, source, tenant_id))
+                    seen.add(key)
+                    continue
                 reply = resolve_source(session, source, user_id, tenant_id, roles)
                 read_segments(reply, include_nodes=False)
                 inputs = _input(reply, user_id, tenant_id)
@@ -85,9 +115,11 @@ def preview_cases(request: TracePreview, user_id: str, tenant_id: str) -> dict:
                 "agent_id": reply["agent_id"], "agent_version_no": reply["agent_version_no"],
                 "execution_ids": reply["executions"], "execution_count": len(reply["executions"]),
                 "message_index": reply["message_index"],
+                **({"missing": _task_context(session, reply, inputs)} if request.purpose == "task" else {}),
             })
-    counts = Counter(d["source"]["conversation_id"] for d in drafts)
-    for draft in sorted(drafts, key=lambda d: d["message_index"]):
+    replies = [draft for draft in drafts if "message_index" in draft]
+    counts = Counter(d["source"]["conversation_id"] for d in replies)
+    for draft in sorted(replies, key=lambda d: d["message_index"]):
         cid = draft["source"]["conversation_id"]
         sid = f"trace-{cid}"
         if not draft["duplicate"] and (counts[cid] > 1 or sid in turns):

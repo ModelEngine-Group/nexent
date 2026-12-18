@@ -2,6 +2,7 @@
 """Reviewable business reply references, independent of deployment/tenant credentials."""
 
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, StrictBool, StringConstraints, model_validator
 
@@ -26,9 +27,23 @@ class ReplySource(StrictBody):
     feedback_revision: int = Field(ge=0)
 
 
+class TraceExecutionSource(StrictBody):
+    conversation_id: PositiveInt
+    trajectory_id: UUID
+
+
 class TracePreview(StrictBody):
-    sources: list[ReplySource] = Field(min_length=1, max_length=MAX_CASES_PER_SET)
+    purpose: Literal["shared", "task"] = "shared"
+    sources: list[ReplySource | TraceExecutionSource] = Field(min_length=1, max_length=MAX_CASES_PER_SET)
     evaluation_set_id: PositiveInt | None = None
+
+    @model_validator(mode="after")
+    def check_destination(self):
+        if self.purpose == "task" and self.evaluation_set_id is not None:
+            raise ValueError("Task material cannot target a shared set")
+        if self.purpose == "shared" and any(isinstance(item, TraceExecutionSource) for item in self.sources):
+            raise ValueError("Shared sets require a verified reply")
+        return self
 
 
 class TraceInputs(StrictBody):

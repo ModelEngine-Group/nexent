@@ -162,6 +162,7 @@ def task_view(session, task, user, *, detail=False):
             objective=task.objective,
         )
         if snapshot.get("origin") == "trace" and not snapshot.get("case_ids") and can_edit:
+            result["trace_sources"] = snapshot.get("trace_sources", [])
             result["validation_input"] = material.read(task.tenant_id, snapshot["asset_ref"])["validation_input"]
         if snapshot.get("private_set"):
             result["attempts"] = [public_summary(row) for row in result["attempts"]]

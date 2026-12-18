@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { TraceTaskEditor } from "@/components/evolution/TraceImport";
 import { useState, type ReactNode } from "react";
 import {
   fireEvent,
@@ -558,7 +559,9 @@ it("keeps a single Trace offline, uses only reviewed answers and waits for expli
 
 it("leaves mixed Trace versions unselected and cancels without starting a task", async () => {
   await openTraceReview([7, 8]);
-  expect(screen.getByText("chooseTraceTarget")).toBeVisible();
+  await waitFor(() =>
+    expect(screen.getByText("chooseTraceTarget")).toBeVisible()
+  );
   fireEvent.click(button("importAndConfigure"));
   await screen.findByText("Reporting");
   expect(api.traceImport.mock.calls[0][0].cases).toHaveLength(2);
@@ -1109,7 +1112,7 @@ it("opens only the current result from a version without altering the active too
   await screen.findByText("approve C4");
   expect(api.candidate).toHaveBeenCalledWith(14);
   fireEvent.click(button("close"));
-  expect(screen.getByText(/query unit/)).toBeVisible();
+  await waitFor(() => expect(screen.getByText(/query unit/)).toBeVisible());
   expect(screen.getByRole("tab", { name: /group.tool/ })).toHaveAttribute(
     "aria-selected",
     "true"
@@ -1309,6 +1312,76 @@ it("hides suggestions when the active analysis has no improvement", () => {
   expect(screen.queryByText("unrelated")).toBeNull();
   expect(screen.queryByText("history")).toBeNull();
 });
+it("hides a stale automatic suggestion after feedback changes", () => {
+  mount(
+    <Feedback
+      source={source}
+      reply={reply}
+      tasks={[
+        {
+          ...noChange,
+          trigger: "auto",
+          status: "WAITING_CONFIRMATION",
+          title: "old suggestion",
+          source_summary: { ...source, feedback_revision: 1 },
+        },
+      ]}
+    />
+  );
+  expect(screen.queryByText("old suggestion")).toBeNull();
+});
+
+it("saves feedback on one reply without reloading chat and uses the new revision for withdrawal", async () => {
+  api.updateOpinion.mockResolvedValue(true);
+  api.getById.mockResolvedValue({
+    message: [{ ...reply, status: "completed", source_run_id: "run-8" }],
+  });
+  api.tasks.mockResolvedValue({ items: [] });
+  mount(
+    <EvolutionConversation id={3} enabled running={false}>
+      <ReplyActions renderBar={(controls) => controls} />
+    </EvolutionConversation>
+  );
+  await waitFor(() => expect(button("like")).toBeEnabled());
+  fireEvent.click(button("like"));
+  await waitFor(() =>
+    expect(button("like")).toHaveAttribute("aria-pressed", "true")
+  );
+  fireEvent.click(button("like"));
+  await waitFor(() =>
+    expect(button("like")).toHaveAttribute("aria-pressed", "false")
+  );
+  expect(api.updateOpinion.mock.calls.map(([payload]) => payload)).toEqual([
+    { message_id: 8, reply_revision: 2, feedback_revision: 2, opinion: "Y" },
+    { message_id: 8, reply_revision: 2, feedback_revision: 3, opinion: null },
+  ]);
+  expect(api.getById).toHaveBeenCalledTimes(1);
+});
+
+it("retains an existing draft as a previous result without repeating its old suggestion", () => {
+  mount(
+    <Feedback
+      source={source}
+      reply={reply}
+      tasks={[
+        {
+          ...noChange,
+          status: "COMPLETED",
+          trigger: "auto",
+          candidate_status: "DRAFT",
+          display_candidate_id: 14,
+          title: "retained",
+          suggestion: { summary: "old recommendation" },
+          source_summary: { ...source, feedback_revision: 1 },
+        },
+      ]}
+    />
+  );
+  expect(screen.getByText("previousCandidate")).toBeVisible();
+  expect(screen.queryByText("old recommendation")).toBeNull();
+  expect(button("suggestionReady")).toBeEnabled();
+});
+
 it("keeps a validated candidate accessible after a later no-op analysis", () => {
   mount(
     <Feedback
@@ -1330,7 +1403,7 @@ it("keeps a validated candidate accessible after a later no-op analysis", () => 
       ]}
     />
   );
-  expect(screen.getAllByText("suggestion")).toHaveLength(1);
+  expect(screen.getAllByText("previousCandidate")).toHaveLength(1);
   expect(screen.getByText("approved draft")).toBeVisible();
   expect(button("suggestionReady")).toBeEnabled();
 });
@@ -1626,4 +1699,191 @@ it("keeps diagnosis separate from task creation and clears private results on id
   fireEvent.click(screen.getByText("switch tenant"));
   expect(screen.queryByText("diagnosis.evaluation_material")).toBeNull();
   expect(button("diagnosis.start")).toBeDisabled();
+});
+
+it("opens a read-only diagnosis with mixed sources without starting analysis or importing", async () => {
+  api.canAccessRoute.mockImplementation((path) => path !== "/evolution");
+  const sources = [
+    traceSources[0],
+    { conversation_id: 3, trajectory_id: "segment" },
+  ];
+  function State() {
+    return <output>{JSON.stringify(useDiagnosis().sources)}</output>;
+  }
+  mount(
+    <DiagnosisProvider scope="tenant/owner">
+      <TraceActions sources={sources} />
+      <State />
+    </DiagnosisProvider>
+  );
+  fireEvent.click(button("diagnosis.title"));
+  expect(api.push).toHaveBeenCalledWith("/evaluation?tab=diagnosis");
+  expect(screen.getByRole("status")).toHaveTextContent(JSON.stringify(sources));
+  expect(api.analyze).not.toHaveBeenCalled();
+  expect(api.traceImport).not.toHaveBeenCalled();
+  expect(api.tracePreview).not.toHaveBeenCalled();
+  expect(api.start).not.toHaveBeenCalled();
+});
+
+it("returns edited inputs and independent controls without writing shared cases", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  const save = vi.fn(),
+    close = vi.fn();
+  const sources = [
+    traceSources[0],
+    { conversation_id: 3, trajectory_id: "other" },
+  ];
+  api.tracePreview.mockResolvedValueOnce({
+    drafts: sources.map((source, i) => ({
+      source,
+      inputs: {
+        query: "same",
+        context: "prior",
+        attachment_refs: ["s3://allowed/a"],
+      },
+      answer: "old answer",
+      label: { answer: "" },
+      missing: [],
+      ...(i ? {} : { session_id: "s", turn_order: 1 }),
+    })),
+    missing: [],
+  });
+  mount(<TraceTaskEditor sources={sources} onClose={close} onReview={save} />);
+  await screen.findAllByText("old answer", { exact: false });
+  expect(screen.getAllByRole("textbox", { name: "expected" })[0]).toHaveValue(
+    ""
+  );
+  const submit = button("useMaterial");
+  expect(submit).toBeDisabled();
+  for (const input of screen.getAllByRole("textbox", { name: "requirements" }))
+    fireEvent.change(input, { target: { value: "check call order" } });
+  for (const check of screen.getAllByRole("checkbox", {
+    name: "confirmMaterial",
+  }))
+    fireEvent.click(check);
+  expect(submit).toBeDisabled();
+  fireEvent.change(screen.getAllByRole("textbox", { name: "taskQuery" })[1], {
+    target: { value: "alternate" },
+  });
+  expect(
+    screen.getAllByRole("checkbox", { name: "confirmMaterial" })[1]
+  ).not.toBeChecked();
+  fireEvent.click(
+    screen.getAllByRole("checkbox", { name: "confirmMaterial" })[1]
+  );
+  fireEvent.click(submit);
+  expect(save).toHaveBeenCalledOnce();
+  expect(save.mock.calls[0][0].cases).toMatchObject([
+    {
+      source: sources[0],
+      inputs: {
+        query: "same",
+        context: "prior",
+        attachment_refs: ["s3://allowed/a"],
+      },
+      session_id: "s",
+      turn_order: 1,
+      review: "human_verified",
+      label: { answer: "", requirements: ["check call order"] },
+    },
+    {
+      source: sources[1],
+      inputs: { query: "alternate" },
+      review: "human_verified",
+    },
+  ]);
+  expect(save.mock.calls[0][0].cases[1]).not.toHaveProperty("is_target");
+  expect(save.mock.calls[0][0].cases[1].source).not.toHaveProperty(
+    "assistant_message_id"
+  );
+  expect(api.traceImport).not.toHaveBeenCalled();
+  expect(api.start).not.toHaveBeenCalled();
+});
+
+it("passes reviewed trace material and a distinct control to the current candidate only", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  const source = traceSources[0];
+  api.task.mockResolvedValue({
+    ...task,
+    source_summary: { origin: "trace" },
+    trace_sources: [source],
+    validation_input: { primary_evaluator_id: 7 },
+  });
+  api.sets.mockResolvedValue([]);
+  api.evaluators.mockResolvedValue([
+    { evaluator_id: 7, name: "quality", status: "PUBLISHED" },
+  ]);
+  api.candidate.mockResolvedValue({
+    task_id: 5,
+    candidate_id: 14,
+    status: "DRAFT",
+    content_digest: "sha",
+    delta: changes[0],
+    cumulative_diff: [changes[0]],
+    actions: ["validate"],
+  });
+  api.tracePreview.mockResolvedValueOnce({
+    drafts: [
+      {
+        source,
+        inputs: {
+          query: "repeat",
+          context: "prefix",
+          attachment_refs: ["s3://allowed/a"],
+        },
+        label: { answer: "" },
+        answer: "prior answer",
+      },
+    ],
+    missing: [],
+  });
+  mount(<Artifacts id={5} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByText("validate", {}, { timeout: 5000 }));
+  const dialog = within(
+    (await screen.findByText("validateHint")).closest<HTMLElement>(
+      '[role="dialog"]'
+    )!
+  );
+  fireEvent.click(dialog.getByRole("radio", { name: "privateCases" }));
+  fireEvent.click(dialog.getByRole("button", { name: "reviewTaskTraces" }));
+  const field = await screen.findByRole("textbox", { name: "expected" });
+  fireEvent.change(field, { target: { value: "approved answer" } });
+  fireEvent.click(checkbox("confirmMaterial"));
+  fireEvent.click(button("useMaterial"));
+  expect(api.traceImport).not.toHaveBeenCalled();
+  expect(api.candidateAction).not.toHaveBeenCalled();
+  const submit = dialog.getByRole("button", { name: "validate" });
+  const control = dialog.getAllByPlaceholderText("trialQuery")[1];
+  fireEvent.change(control, { target: { value: " REPEAT " } });
+  fireEvent.change(dialog.getAllByPlaceholderText("attachmentRefs")[1], {
+    target: { value: "s3://allowed/a" },
+  });
+  fireEvent.change(dialog.getAllByPlaceholderText("expected")[1], {
+    target: { value: "other answer" },
+  });
+  fireEvent.click(dialog.getByRole("checkbox", { name: "confirmPrivate" }));
+  expect(submit).toBeDisabled();
+  fireEvent.change(control, { target: { value: "distinct" } });
+  fireEvent.click(dialog.getByRole("checkbox", { name: "confirmPrivate" }));
+  await waitFor(() => expect(submit).toBeEnabled());
+  fireEvent.click(submit);
+  await waitFor(() => expect(api.candidateAction).toHaveBeenCalledOnce());
+  const [candidate, operation, payload] = api.candidateAction.mock.calls[0];
+  expect(candidate.candidate_id).toBe(14);
+  expect(operation).toBe("validate");
+  expect(payload.cases).toMatchObject([
+    {
+      source,
+      is_target: true,
+      inputs: {
+        query: "repeat",
+        context: "prefix",
+        attachment_refs: ["s3://allowed/a"],
+      },
+      label: { answer: "approved answer" },
+    },
+    { is_target: false, inputs: { query: "distinct" } },
+  ]);
+  expect(JSON.stringify(payload)).not.toContain("prior answer");
+  expect(payload).not.toHaveProperty("evaluation_set_id");
 });

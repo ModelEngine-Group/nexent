@@ -9,9 +9,10 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionBarMorePrimitive, useAuiState } from "@assistant-ui/react";
 import {
+  App,
   Button,
   Card,
   Flex,
@@ -28,19 +29,28 @@ import {
   RefreshCw,
   MessageSquareText,
   FilePlus2,
+  Activity,
+  ScanSearch,
 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useOptionalDiagnosis } from "@/hooks/evolution/diagnosis";
 import { Button as IconButton } from "@/components/ui/button";
 import { conversationService } from "@/services/conversationService";
 import { evolutionService } from "@/services/evolutionService";
 import type { ApiMessage, ApiConversationDetail } from "@/types/conversation";
 import type { TaskRow, Source } from "@/types/evolution";
 import { ConversationDetailContext } from "@/lib/conversationDetails";
-import { feedbackPayload, verifiedReply } from "@/lib/evolution";
+import {
+  feedbackPayload,
+  verifiedReply,
+  type ReplySnapshot,
+} from "@/lib/evolution";
 import {
   useEvolutionText,
   useEvolutionAccess,
   useEvolutionMutation,
+  useEvolutionError,
   inProgress,
 } from "@/hooks/evolution/useEvolution";
 import { TraceImport } from "./TraceImport";
@@ -50,6 +60,7 @@ import { Artifacts } from "./Artifacts";
 
 interface CurrentConversation {
   id?: number;
+  scopeKey: string;
   detail?: ApiConversationDetail;
   tasks: TaskRow[];
   busy: boolean;
@@ -131,7 +142,8 @@ export function EvolutionConversation({
   const value = enabled
     ? {
         id,
-        detail: detail.data,
+        scopeKey: JSON.stringify(scope),
+        detail: detail.isError ? undefined : detail.data,
         tasks: suggestions.data?.items ?? [],
         error: detail.isError || suggestions.isError,
         busy: detail.isFetching,
@@ -199,6 +211,7 @@ interface Identity {
   messageId?: number;
   runId?: string;
   conversationId?: number;
+  saved?: ReplySnapshot;
 }
 type RenderReplyBar = (feedback: ReactNode, more?: ReactNode) => ReactNode;
 
@@ -218,7 +231,11 @@ export function ReplyActions({ renderBar }: { renderBar: RenderReplyBar }) {
   )
     return renderBar(null);
 
-  const reply = verifiedReply(current.detail?.message ?? [], identity);
+  const reply =
+    current.detail &&
+    (!identity.saved || identity.conversationId === current.id)
+      ? verifiedReply(current.detail.message ?? [], identity)
+      : undefined;
   const source =
     current.id && reply
       ? {
@@ -232,9 +249,13 @@ export function ReplyActions({ renderBar }: { renderBar: RenderReplyBar }) {
   // Keep the action bar mounted while the persisted reply is being resolved.
   return (
     <Feedback
-      key={[identity.conversationId, identity.messageId, identity.runId].join(
-        ":"
-      )}
+      key={JSON.stringify([
+        current.scopeKey,
+        current.id,
+        identity.messageId,
+        identity.runId,
+        identity.saved?.reply_revision,
+      ])}
       reply={reply}
       source={source}
       tasks={current.tasks}
@@ -243,8 +264,7 @@ export function ReplyActions({ renderBar }: { renderBar: RenderReplyBar }) {
   );
 }
 
-// The server returns newest tasks first. Keep an actionable result when a later
-// feedback-only analysis yields no new suggestion for the same reply.
+// Completed candidates remain accessible. Pending suggestions belong to one feedback revision.
 function replySuggestion(tasks: TaskRow[], source: Source) {
   const related = tasks.filter(
     ({ source_summary: s }) =>
@@ -269,38 +289,80 @@ function replySuggestion(tasks: TaskRow[], source: Source) {
       )
     ) ??
     related.find(
-      (task) =>
-        task.status === "WAITING_CONFIRMATION" ||
-        task.candidate_status === "DRAFT" ||
-        inProgress(task)
+      (task) => task.candidate_status === "DRAFT" && task.display_candidate_id
     )
   );
 }
 
 export function Feedback({
-  reply,
-  source,
+  reply: original,
+  source: reference,
   tasks,
   renderBar = (actions) => actions,
 }: {
   renderBar?: RenderReplyBar;
-  reply?: ApiMessage;
+  reply?: ReplySnapshot | ApiMessage;
   source?: Source;
   tasks: TaskRow[];
 }) {
   const e = useEvolutionText();
   const access = useEvolutionAccess();
+  const router = useRouter();
+  const diagnosis = useOptionalDiagnosis();
+  const cache = useQueryClient();
+  const { message } = App.useApp();
+  const failure = useEvolutionError();
+  const [saved, setSaved] = useState<ReplySnapshot>();
+  const reply =
+    original &&
+    saved &&
+    saved.message_id === original.message_id &&
+    saved.reply_revision === original.reply_revision &&
+    saved.source_run_id === original.source_run_id &&
+    (saved.feedback_revision ?? 0) > (original.feedback_revision ?? 0)
+      ? saved
+      : original;
+  const source =
+    reference && reply
+      ? {
+          ...reference,
+          feedback_revision:
+            reply.feedback_revision ?? reference.feedback_revision,
+        }
+      : undefined;
   const [editing, edit] = useState(false);
   const [comment, setComment] = useState(reply?.comment || "");
   const [review, showReview] = useState(false);
   const [artifact, showArtifact] = useState<number>();
   const current = useContext(Current);
   const t = source && replySuggestion(tasks, source);
-  const save = useEvolutionMutation(
-    conversationService.updateOpinion,
-    current?.refreshAfterSave,
-    ["trajectory-records", "trajectory-conversation"]
-  );
+  const previousCandidate =
+    t && t.source_summary?.feedback_revision !== source?.feedback_revision;
+  const save = useMutation({
+    mutationFn: conversationService.updateOpinion,
+    retry: false,
+    onError: (error) => message.error(failure(error)),
+    onSuccess: (_, payload) => {
+      if (!reply || !source) return;
+      const nextComment = payload.opinion ? (payload.comment ?? null) : null;
+      if (
+        (reply.opinion_flag ?? null) === payload.opinion &&
+        (reply.comment ?? null) === nextComment
+      )
+        return;
+      // The server compares both revisions under the message lock and keeps the legacy boolean response.
+      setSaved({
+        ...reply,
+        opinion_flag: payload.opinion,
+        comment: nextComment,
+        feedback_revision: source.feedback_revision + 1,
+      });
+      current?.refreshAfterSave();
+      for (const key of ["trajectory-records", "trajectory-conversation"]) {
+        void cache.invalidateQueries({ queryKey: [key], refetchType: "none" });
+      }
+    },
+  });
   const opinion = reply?.opinion_flag;
   const toggle = (value: "Y" | "N") => {
     if (!reply || !source) return;
@@ -349,16 +411,52 @@ export function Feedback({
       </Tooltip>
     </>
   );
-  const conversion = access.evaluation && access.observe && reply && source && (
-    <ActionBarMorePrimitive.Item
-      className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none hover:bg-accent focus:bg-accent data-[disabled]:opacity-50"
-      disabled={!reply.source_run_id}
-      onSelect={() => showReview(true)}
-    >
-      <FilePlus2 className="size-4" />
-      {e("convert")}
-      {!reply.source_run_id && <span>{e("noTrace")}</span>}
-    </ActionBarMorePrimitive.Item>
+  const itemClass =
+    "flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none hover:bg-accent focus:bg-accent data-[disabled]:opacity-50";
+  const conversion = access.observe && reply && source && (
+    <>
+      <ActionBarMorePrimitive.Item
+        className={itemClass}
+        disabled={!reply.source_run_id}
+        onSelect={() =>
+          router.push(
+            "/observability?conversation_id=" +
+              source.conversation_id +
+              "&assistant_message_id=" +
+              source.assistant_message_id +
+              "&reply_revision=" +
+              source.reply_revision
+          )
+        }
+      >
+        <Activity className="size-4" />
+        {e("viewReplyTrace")}
+        {!reply.source_run_id && <span>{e("noTrace")}</span>}
+      </ActionBarMorePrimitive.Item>
+      {access.evaluation && diagnosis && (
+        <ActionBarMorePrimitive.Item
+          className={itemClass}
+          disabled={!reply.source_run_id}
+          onSelect={() => {
+            diagnosis.select([source]);
+            router.push("/evaluation?tab=diagnosis");
+          }}
+        >
+          <ScanSearch className="size-4" />
+          {e("diagnosis.title")}
+        </ActionBarMorePrimitive.Item>
+      )}
+      {access.evaluation && (
+        <ActionBarMorePrimitive.Item
+          className={itemClass}
+          disabled={!reply.source_run_id}
+          onSelect={() => showReview(true)}
+        >
+          <FilePlus2 className="size-4" />
+          {e("convert")}
+        </ActionBarMorePrimitive.Item>
+      )}
+    </>
   );
 
   return (
@@ -398,19 +496,25 @@ export function Feedback({
             <Card
               key={t.task_id}
               size="small"
-              title={e("suggestion")}
+              title={e(previousCandidate ? "previousCandidate" : "suggestion")}
               extra={<TaskBadge task={t} />}
             >
               <Flex vertical gap={8}>
-                <strong>{t.suggestion?.title || t.title}</strong>
-                {t.suggestion?.summary && <span>{t.suggestion.summary}</span>}
-                {t.stop_reason && <span>{e(t.stop_reason)}</span>}
-                {!!t.suggestion?.requirements && (
+                <strong>
+                  {previousCandidate ? t.title : t.suggestion?.title || t.title}
+                </strong>
+                {!previousCandidate && t.suggestion?.summary && (
+                  <span>{t.suggestion.summary}</span>
+                )}
+                {!previousCandidate && t.stop_reason && (
+                  <span>{e(t.stop_reason)}</span>
+                )}
+                {!previousCandidate && !!t.suggestion?.requirements && (
                   <span>{String(t.suggestion.requirements)}</span>
                 )}
                 <ReleaseInfo release={t.release} source={t.source_summary} />
                 <Space wrap>
-                  <TaskButtons task={t} />
+                  {!previousCandidate && <TaskButtons task={t} />}
                   {!!t.display_candidate_id && (
                     <Button onClick={() => showArtifact(t.task_id)}>
                       {e("suggestionReady")}

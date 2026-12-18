@@ -40,6 +40,7 @@ class RecordsQuery(BaseModel):
     id_query: str = Field("", max_length=200)
     include_replies: bool = False
     agent_version_no: int | None = Field(None, ge=0)
+    reply_status: Literal["success", "error", "cancelled", "partial"] | None = None
     opinion: Literal["Y", "N", "none"] | None = None
     has_comment: bool | None = None
     reply_started_from: str | None = None
@@ -86,7 +87,7 @@ class RecordsQuery(BaseModel):
 
     @model_validator(mode="after")
     def validate_range(self):
-        reply_fields = (self.agent_version_no, self.opinion, self.has_comment,
+        reply_fields = (self.agent_version_no, self.reply_status, self.opinion, self.has_comment,
                         self.reply_started_from, self.reply_started_to)
         if self.include_replies and (self.view != "conversation" or self.facet):
             raise ValueError("Reply details require the conversation list")
@@ -120,7 +121,7 @@ class RecordsQuery(BaseModel):
                 "started_from",
                 "started_to",
                 "id_query",
-                *(("include_replies", "agent_version_no", "opinion", "has_comment",
+                *(("include_replies", "agent_version_no", "reply_status", "opinion", "has_comment",
                    "reply_started_from", "reply_started_to") if self.include_replies else ()),
             },
             exclude_none=True,

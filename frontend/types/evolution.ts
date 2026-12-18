@@ -13,7 +13,24 @@ export interface Source {
   reply_revision: number;
   feedback_revision: number;
 }
+export interface ExecutionSource {
+  conversation_id: number;
+  trajectory_id: string;
+}
+export type TraceSource = Source | ExecutionSource;
+export interface TraceSegment {
+  trajectory_id: string;
+  turn_no: number;
+  agent_id: string | null;
+  agent_version_no: number | null;
+  status: string;
+  started_at: string | null;
+}
+export type TraceSelection =
+  | MatchedReply
+  | (TraceSegment & { source: ExecutionSource });
 export interface MatchedReply {
+  segments?: TraceSegment[];
   source: Source;
   root_agent_id: string;
   agent_version_no?: number | null;
@@ -44,6 +61,25 @@ export interface TraceDraft extends TraceCase {
 export interface TraceReview {
   drafts: TraceDraft[];
   missing: { source: Source; reason: string }[];
+}
+export interface TaskTraceDraft extends Omit<TraceDraft, "source"> {
+  source: TraceSource;
+  missing?: string[];
+}
+export interface TaskTracePreview {
+  drafts: TaskTraceDraft[];
+  missing: { source: TraceSource; reason: string }[];
+}
+export interface TaskTraceReview {
+  cases: (Omit<TraceCase, "source"> & {
+    source: TraceSource;
+    review: "human_verified";
+    reference: Pick<
+      TaskTraceDraft,
+      "answer" | "opinion_flag" | "comment" | "inputs"
+    >;
+  })[];
+  missing: TaskTracePreview["missing"];
 }
 export type EvolutionScope =
   | { scope_mode: "auto"; allow_tool_config: boolean }
@@ -298,6 +334,7 @@ export interface TaskRow {
   release?: Release;
 }
 export interface EvolutionTask extends TaskRow {
+  trace_sources?: TraceSource[];
   validation_input?: CandidateInput;
   review_reason?: string;
   validation_missing?: string[];
@@ -349,11 +386,11 @@ export interface TrialResult {
   execution_id: string;
 }
 export interface PrivateCase {
-  inputs: TrialInput["inputs"];
+  inputs: TraceCase["inputs"];
   label: { answer?: string; requirements?: string[] };
   review: "human_verified";
   is_target: boolean;
-  source?: Source;
+  source?: TraceSource;
   session_id?: string;
   turn_order?: number;
 }
@@ -380,8 +417,7 @@ export interface EvolutionSource {
 }
 
 export type DiagnosisSource =
-  | Source
-  | { conversation_id: number; trajectory_id: string }
+  | TraceSource
   | { agent_evaluation_id: number; agent_evaluation_case_id: number };
 export interface DiagnosisRequest {
   sources: DiagnosisSource[];

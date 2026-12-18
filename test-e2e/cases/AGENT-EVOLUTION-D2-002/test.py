@@ -214,6 +214,14 @@ def test_evolution_reply_feedback(http):
     assert value() == ("Y", None, 5)
     _rate(http, 833, None)
     assert value() == (None, None, 6)
+    _rate(http, 833, None, feedback_revision=6)
+    _rate(http, 833, "Y", reply_revision=1, feedback_revision=5, status=409)
+    assert value() == (None, None, 6)
+    assert http.wakeups == [
+        ({"conversation_id": 61, "assistant_message_id": 833, "reply_revision": 1,
+          "feedback_revision": revision}, "owner", TENANT)
+        for revision in range(1, 7)
+    ]
     _rate(http, 851, "N")
     assert _history(http)[851]["opinion_flag"] == "N"
     source = {"conversation_id": 61, "assistant_message_id": 851, "reply_revision": 1, "feedback_revision": 1}
@@ -305,5 +313,79 @@ def test_evolution_reply_review_and_import(http):
             assert "answer" not in saved.source_ref and "comment" not in saved.source_ref
             assert saved.source_ref["execution_ids"] == draft["execution_ids"]
     assert len(http.wakeups) == events
+    _rate(http, 833, "Y")
+    changed = {**refreshed, "feedback_revision": refreshed["feedback_revision"] + 1}
+    assert _preview(http, changed, evaluation_set_id=existing)["drafts"][0]["duplicate"]
+    other = second["source"]
+    other_draft, = _preview(http, other)["drafts"]
+    batch = [{**case, "source": changed}, {**case, "source": other, "inputs": other_draft["inputs"]}]
+    body = {"evaluation_set_id": existing, "cases": batch}
+    path = "/api/evaluation-sets/trace-import"
+    with get_db_session() as session:
+        session.scalar(select(UserAccount).where(UserAccount.user_id == "auditor")).user_roles = ["OPS"]
+    _request(http, "POST", path, json=body, status=403)
+    with get_db_session() as session:
+        assert session.get(EvaluationSet, existing).case_count == 1
+        session.scalar(select(UserAccount).where(UserAccount.user_id == "auditor")).user_roles = ROLES["auditor"]
+    mixed = _request(http, "POST", path, json=body)
+    assert mixed["skipped_sources"] == [changed] and len(mixed["added_case_ids"]) == 1
+    again = _request(http, "POST", path, json=body)
+    assert again["added_case_ids"] == [] and again["skipped_sources"] == [changed, other]
+    with get_db_session() as session:
+        saved = session.get(EvaluationSetCase, mixed["added_case_ids"][0])
+        assert saved.source_ref["assistant_message_id"] == other["assistant_message_id"]
+        session.get(ConversationMessage, 833).reply_revision += 1
+    revised = {**changed, "reply_revision": 2}
+    fresh, = _preview(http, revised, evaluation_set_id=existing)["drafts"]
+    assert not fresh["duplicate"]
+    added = _submit(http, {**case, "source": revised, "inputs": fresh["inputs"]}, evaluation_set_id=existing)
+    assert not added["skipped_sources"] and len(added["added_case_ids"]) == 1
+    with get_db_session() as session:
+        assert session.get(EvaluationSet, existing).case_count == 3
     for mid in (833, 835, 837, 839, 841, 843, 845):
         _rate(http, mid, None)
+
+
+def test_evolution_reply_segment_filters_and_task_preview(http):
+    _rate(http, 833, "Y")
+    _rate(http, 835, "N")
+    before_preview = list(http.wakeups)
+    with get_db_session() as session:
+        runs = session.scalars(select(TrajectoryExecution).where(
+            TrajectoryExecution.conversation_id == 61
+        ).order_by(TrajectoryExecution.turn_no)).all()
+        runs[0].status = "error"
+        runs[1].agent_version_no = 8
+        runs[2].agent_id = 43
+        runs[2].agent_version_no = 8
+        runs[2].status = "error"
+        tid = str(uuid.uuid4())
+        session.add(TrajectoryExecution(trajectory_id=tid, source_run_id=uuid.uuid4().hex, conversation_id=61,
+                                        turn_no=5, agent_id=42, agent_version_no=0, status="success",
+                                        started_at=http.start + timedelta(minutes=5), created_by="owner"))
+    scoped = dict(conversation_id="61", agent_id="42")
+    assert _records(http, **scoped, agent_version_no=8, reply_status="error")["total"] == 0
+    assert _records(http, **scoped, agent_version_no=7, opinion="N")["total"] == 0
+    result = _records(http, **scoped, agent_version_no=8, reply_status="success", opinion="Y", has_comment=False)
+    assert (result["total"], result["matched_reply_count"]) == (1, 1)
+    assert result["agent_version_options"] == [8, 7, 0]
+    row, = result["items"]
+    assert row["status"] == "success" and row["root_agent_version_no"] == 0
+    reply, = row["matched_replies"]
+    assert reply["source"]["assistant_message_id"] == 833
+    assert [(s["agent_version_no"], s["status"]) for s in reply["segments"]] == [(7, "error"), (8, "success")]
+    assert _records(http, **scoped, agent_version_no=7, reply_status="error", opinion="Y")["matched_reply_count"] == 1
+    independent = _records(http, **scoped, agent_version_no=0)
+    assert independent["matched_reply_count"] == 0 and independent["total"] == 1
+    execution, = independent["items"][0]["independent_executions"]
+    assert execution["trajectory_id"] == tid and "assistant_message_id" not in execution
+    assert _records(http, **scoped, agent_version_no=0, opinion="none")["total"] == 0
+    assert _records(http, **scoped, opinion="none", has_comment=False)["matched_reply_count"] == 1
+    later = dict(reply["source"], assistant_message_id=835)
+    preview = _preview(http, later, purpose="task")
+    draft, = preview["drafts"]
+    assert ASK in draft["inputs"]["context"] and WRONG in draft["inputs"]["context"]
+    assert draft["label"]["answer"] == "" and draft["answer"] == WRONG
+    assert http.wakeups == before_preview
+    with get_db_session() as session:
+        assert session.scalar(select(EvaluationSetCase)) is None and session.scalar(select(EvaluationSet)) is None

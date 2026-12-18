@@ -55,7 +55,7 @@ def capture(tmp_path, records, *, core_type="smolagents", root_end_ns=None):
             **bodies,
         }
         if index:
-            attrs["nexent.parent_record_id"] = "root"
+            attrs.setdefault("nexent.parent_record_id", "root")
         spans.append(
             {
                 "traceId": "a" * 32,
@@ -311,3 +311,23 @@ def test_preparation_uses_the_full_execution_before_pagination(tmp_path, root_en
         assert after["started_at"] == model["finished_at"] and after["finished_at"] == root["finished_at"]
         assert page["context_nodes"] == [root] and root["direct_child_count"] == 3
     assert page["next_cursor"] is None
+
+
+def test_exact_lookup_recovers_folded_executor_without_changing_display(tmp_path):
+    service, run_id = capture(tmp_path, [
+        ("root", "AGENT", {}),
+        ("python_interpreter", "TOOL", {"output.value": "ok"}),
+        ("code.execute", "CHAIN", {"input.value": "print(1)", "nexent.node.kind": "phase", "nexent.parent_record_id": "python_interpreter"}),
+    ])
+    # A single completed wrapper is folded only if it owns the code phase.
+    regular = service.snapshot(ACTOR, "1", run_id)
+    assert "python_interpreter" not in [n["id"] for n in regular["nodes"]]
+    original = service.snapshot(ACTOR, "1", run_id, node_id="python_interpreter", limit=1)
+    assert original["nodes"][0]["source"]["span_id"] == "0000000000000002"
+    assert original["nodes"][0]["output"]["text"] == "ok"
+    assert [n["id"] for n in original["context_nodes"]] == ["root"]
+    following = service.snapshot(ACTOR, "1", run_id, cursor=original["next_cursor"])
+    assert following["nodes"][0]["parent_id"] == "python_interpreter"
+    assert [
+        n["id"] for n in service.snapshot(ACTOR, "1", run_id)["nodes"]
+    ] == [n["id"] for n in regular["nodes"]]

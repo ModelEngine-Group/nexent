@@ -24,7 +24,10 @@ import { TrajectorySummary } from "@/app/observability/components/TrajectorySumm
 import { AgentVersion } from "@/app/observability/components/AgentVersion";
 import { TrajectoryBody } from "@/app/observability/components/TrajectoryBody";
 import { DirectoryFilter } from "@/app/observability/components/DirectoryFilter";
-import { TrajectoryDrawer } from "@/app/observability/components/TrajectoryDrawer";
+import {
+  ExecutionDrawer,
+  TrajectoryDrawer,
+} from "@/app/observability/components/TrajectoryDrawer";
 import { ObservabilityCenter } from "@/app/observability/components/ObservabilityCenter";
 import { CleanupDialog } from "@/app/observability/components/CleanupDialog";
 import { body, record, recordsPage, traceNode } from "./trajectoryFixtures";
@@ -863,6 +866,52 @@ describe("administrator page and cleanup confirmation", () => {
     role: USER_ROLES.OPS,
     tenantId: "tenant",
   };
+  it.each([1, 2])(
+    "opens the chat link only for the authorized reply revision %s",
+    async (revision) => {
+      const result = recordsPage();
+      result.items[0] = {
+        ...record,
+        conversation_id: "42",
+        matched_replies: [
+          {
+            source: {
+              conversation_id: 42,
+              assistant_message_id: 101,
+              reply_revision: 1,
+              feedback_revision: 5,
+            },
+            question_preview: "old question",
+            answer_preview: "old answer",
+            has_comment: false,
+            opinion_flag: null,
+            root_agent_id: "12",
+            started_at: "2026-11-10T01:00:00Z",
+            execution_count: 1,
+          },
+        ],
+      };
+      api.records.mockResolvedValue(result);
+      api.conversation.mockReturnValueOnce(new Promise(() => {}));
+      const initial = window.location.href;
+      try {
+        window.history.replaceState(
+          {},
+          "",
+          "?conversation_id=42&assistant_message_id=101&reply_revision=" +
+            revision
+        );
+        render(<ObservabilityCenter user={admin} />, { wrapper });
+        await screen.findByText("Conversation");
+        if (revision === 1)
+          await waitFor(() => expect(api.conversation).toHaveBeenCalledOnce());
+        else expect(api.conversation).not.toHaveBeenCalled();
+      } finally {
+        window.history.replaceState({}, "", initial);
+        api.conversation.mockReset();
+      }
+    }
+  );
   it("shows the historical root version in the execution list", async () => {
     const result = recordsPage();
     result.items[0] = { ...record, root_agent_version_no: 3 };
@@ -1134,4 +1183,79 @@ describe("administrator page and cleanup confirmation", () => {
     );
     expect(onClose).toHaveBeenCalledOnce();
   });
+});
+
+describe("original execution evidence", () => {
+  const reference = {
+    conversation_id: 61,
+    trajectory_id: "segment",
+    node_id: "node",
+    trace_id: "trace",
+    span_id: "span",
+  };
+  it.each([
+    "content_expired",
+    "trajectory_not_captured",
+    "administrator_required",
+  ])("reports %s without falling back to another execution", async (code) => {
+    api.snapshot.mockRejectedValueOnce({ code });
+    render(<ExecutionDrawer reference={reference} onClose={vi.fn()} />, {
+      wrapper,
+    });
+    expect(await screen.findByText("trajectory.errors." + code)).toBeVisible();
+    expect(api.conversation).not.toHaveBeenCalled();
+  });
+  it.each(["span", "other"])(
+    "checks a reported span before rendering the original node (%s)",
+    async (span_id) => {
+      api.snapshot.mockResolvedValueOnce({
+        snapshot_id: "snap",
+        conversation_id: "61",
+        trajectory_id: "segment",
+        root_node_id: "node",
+        context_nodes: [],
+        next_cursor: null,
+        coverage: { complete: true },
+        scope: {
+          kind: "execution",
+          complete: true,
+          aggregates: "execution_subtree",
+        },
+        nodes: [
+          traceNode({
+            id: "node",
+            name: "Original",
+            source: { trace_id: "trace", span_id, export_seq: "1" },
+            truncated: ["output"],
+          }),
+        ],
+      });
+      render(<ExecutionDrawer reference={reference} onClose={vi.fn()} />, {
+        wrapper,
+      });
+      if (span_id === "span") {
+        expect(
+          await screen.findByText("evolution.truncatedEvidence")
+        ).toBeVisible();
+        expect(screen.getByRole("treeitem")).toHaveAttribute(
+          "aria-selected",
+          "true"
+        );
+      } else {
+        expect(
+          await screen.findByText("trajectory.errors.step_mismatch")
+        ).toBeVisible();
+        expect(screen.queryByText("Original")).toBeNull();
+      }
+      expect(api.snapshot).toHaveBeenCalledWith(
+        expect.objectContaining({
+          conversation_id: "61",
+          trajectory_id: "segment",
+        }),
+        { node_id: "node" },
+        expect.any(AbortSignal)
+      );
+      expect(api.conversation).not.toHaveBeenCalled();
+    }
+  );
 });

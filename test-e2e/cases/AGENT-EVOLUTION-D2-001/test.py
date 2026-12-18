@@ -361,6 +361,7 @@ def test_evolution_contract_trace(runtime, monkeypatch):
     tid = r.request(ROOT, body=dict(request, config_digest=preview["config_digest"]), expected=202)["task_id"]
     draft = r.drain()
     assert not r.reports and draft["status"] == "COMPLETED" and draft["candidate_status"] == "DRAFT"
+    assert draft["trace_sources"] == [source]
     assert draft["attempts"][0]["target_ids"] == [] and "trial" in draft["candidate_actions"]
     cid = draft["display_candidate_id"]
     url = f"/api/evolution/candidates/{cid}"
@@ -389,6 +390,7 @@ def test_evolution_contract_trace(runtime, monkeypatch):
         dict(inputs=dict(query=q), label=dict(answer="expected"), is_target=i == 1, review="human_verified")
         for i, q in enumerate(("unrelated control", "primary target"))
     ])
+    private["cases"][1].update(source=source, inputs={"query": "primary target", "context": "reviewed prefix"})
     prepared = r.request(ROOT + "/preview", body=private)
     r.request(ROOT, body=dict(private, config_digest=prepared["config_digest"]), expected=202)
     validated = r.drain()
@@ -397,6 +399,9 @@ def test_evolution_contract_trace(runtime, monkeypatch):
     frozen = r.reports[-1][1]
     sid = frozen["evaluation_set_id"]
     assert frozen["focus_case_ids"] == frozen["case_ids"][1:]
+    assert frozen["cases"][1]["inputs"]["context"] == "reviewed prefix"
+    assert frozen["cases"][1]["source_ref"]["source"] == source
+    assert "trace_sources" not in validated
     from contracts.errors.exceptions import AppException
     with pytest.raises(AppException, match="Evaluation set not found"):
         sets.get_evaluation_set(sid, TENANT)

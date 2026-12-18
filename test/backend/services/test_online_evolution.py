@@ -210,6 +210,40 @@ def test_wakeups_require_business_source_and_consent(monkeypatch):
     assert triggered == [(_reply()["source"], "owner", "team")] * 3 and not reply_wakeup._pending
 
 
+@pytest.mark.parametrize("first", ["run_id", "trajectory_id"])
+def test_wakeup_joins_either_order_and_rechecks_the_current_revision(monkeypatch, first):
+    from management.services.conversation import reply_wakeup
+    from management.services.evolution import online
+
+    source = _reply()["source"]
+    seen, deliveries = set(), []
+
+    def resolve(user, tenant, **ref):
+        assert (user, tenant) == ("owner", "team")
+        seen.update(ref)
+        return dict(source) if "run_id" in seen else None
+
+    async def analyze(item, user, tenant):
+        if "trajectory_id" in seen:
+            deliveries.append((item, user, tenant))
+
+    monkeypatch.setattr(reply_wakeup, "eligible_source", resolve)
+    monkeypatch.setattr(online, "analyze_automatic", analyze)
+
+    async def events():
+        second = "trajectory_id" if first == "run_id" else "run_id"
+        await reply_wakeup._analyze("owner", "team", **{first: "first"})
+        assert not deliveries
+        source["feedback_revision"] = 2
+        await reply_wakeup._analyze("owner", "team", **{second: "second"})
+        source["feedback_revision"] = 3
+        await reply_wakeup._analyze("owner", "team", source=dict(source))
+        await reply_wakeup._analyze("owner", "team", trajectory_id="second")
+
+    asyncio.run(events())
+    assert deliveries == [({**source, "feedback_revision": rev}, "owner", "team") for rev in (2, 3, 3)]
+
+
 def test_retired_manual_route_requires_offline_evolution_without_reading_trace(monkeypatch):
     from pydantic import ValidationError
 

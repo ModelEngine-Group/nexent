@@ -1,0 +1,51 @@
+schema_version: '1.0'
+stage: D4
+module: CHAT-TRAJECTORY
+case:
+  case_id: CHAT-TRAJECTORY-DIAGNOSIS-D4-001
+  feature_id: CHAT-TRAJECTORY
+  requirement_ids: [CHAT-TRAJECTORY-DIAGNOSIS-V34]
+  business_rule_ids: [TRJ-RULE-003, TRJ-RULE-005]
+  title: 跨页选择回复和独立执行后从诊断返回准确的原步骤
+  type: E2E
+  priority: P0
+  status: active
+  automation: automated
+  source:
+    spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
+    acceptance_criteria: [AC-040, AC-041, AC-054]
+  execution:
+    profiles:
+    - name: mock
+      required_services: [model-provider]
+  objective: 筛选后跨页选择两个来源，手动分析一次，查看原始步骤并返回。
+  preconditions:
+  - 具备可观测和评估页面权限，两页授权记录和一个含原始步骤引用的受控报告。
+  test_data:
+    profile: mock
+    fixtures: [隔离的浏览器上下文和受控轨迹接口]
+  steps:
+  - order: 1
+    action: 在会话列表确认未筛选时的操作状态，切换执行状态，跨页选择回复和独立执行。
+    expected: 回复命中数仅在限定回复条件后出现，勾选在翻页后保留。
+  - order: 2
+    action: 进入诊断，手动开始分析并勾选问题，查看证据再回到报告和原列表，清除条件。
+    expected: 只传来源编号，按原始执行和节点取快照，返回时保留问题与列表选择，改筛选后清空。
+  expected_results:
+  - 按条件展示数量，跨页选择可恢复，修改筛选回到第一页。
+  - 两项来源仅在点击开始时分析一次，定位到指定步骤后可返回。
+  forbidden_side_effects:
+  - 不得预览或写入共享集、创建任务、自动分析、在地址携带来源或正文。
+  cleanup:
+  - 取消接口拦截并关闭独立上下文。
+  actor: 可读当前租户轨迹和访问评估页的运维人员
+  final_business_result:
+  - 核对指定步骤后，用户能继续原来的报告或列表操作。
+  journey:
+  - 可观测中心选择来源，诊断，核对原始执行，返回报告和列表。
+  failure_evidence:
+  - 保留失败步骤、截图和请求计数。
+  acceptance:
+  - {id: AC-040, description: 区分会话与回复条件并恢复页码。, steps: [1, 2], expected_results: [1], forbidden_side_effects: [1]}
+  - {id: AC-041, description: 混合选择并定位原始执行步骤。, steps: [1, 2], expected_results: [1, 2], forbidden_side_effects: [1]}
+  - {id: AC-054, description: 诊断与审核导入独立。, steps: [2], expected_results: [2], forbidden_side_effects: [1]}

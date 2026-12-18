@@ -21,10 +21,14 @@ REPLY_MESSAGES = """
 SEGMENTS = """
     b.conversation_id=m.conversation_id AND b.source_run_id=m.source_run_id
     AND b.created_by=m.created_by AND b.delete_flag='N'
-    AND b.status IN ('success','error','cancelled','partial')
+    AND b.turn_no > 0
+"""
+SEGMENT_JSON = """
+    jsonb_build_object('trajectory_id', b.trajectory_id, 'turn_no', b.turn_no,
+                       'agent_id', CAST(b.agent_id AS text), 'agent_version_no', b.agent_version_no,
+                       'status', b.status, 'started_at', b.started_at)
 """
 REPLY_FILTERS = {
-    "agent_version_no": "e.version_no = :agent_version_no",
     "opinion": "coalesce(m.opinion_flag,'none') = :opinion",
     "has_comment": "(nullif(btrim(m.opinion_comment), '') IS NOT NULL) = :has_comment",
     "reply_started_from": "e.started_at >= CAST(:reply_started_from AS timestamptz)",
@@ -33,55 +37,79 @@ REPLY_FILTERS = {
 
 
 def reply_projection(filters, params, conversation_scope):
-    predicates = []
+    """Match one physical execution, count logical replies and hydrate only the requested page."""
+    message_filters = []
     for key, expression in REPLY_FILTERS.items():
         if filters.get(key) is not None:
-            predicates.append(expression)
+            message_filters.append(expression)
             params[key] = filters[key]
-    limit_conversations = bool(predicates)
+    segment_filters = []
+    for key, column in (("agent_id", "agent_id"), ("agent_version_no", "agent_version_no"), ("reply_status", "status")):
+        if filters.get(key) is not None:
+            segment_filters.append(f"b.{column} = :{key}")
+            params[key] = int(filters[key]) if key == "agent_id" else filters[key]
+    match = " AND ".join(segment_filters) or "TRUE"
+    conditions = " AND ".join(message_filters) or "TRUE"
     versions = "ARRAY[]::integer[]"
     if filters.get("agent_id"):
-        predicates.append("e.agent_id = :agent_id")
         owner = "AND s.user_id=:target_user_id" if filters.get("target_user_id") else ""
-        # Options reflect the actor and agent only, regardless of search and page.
         versions = f"""ARRAY(
             SELECT DISTINCT b.agent_version_no
-            FROM ({conversation_scope}) s {REPLY_MESSAGES}
-            JOIN nexent.trajectory_execution_t b ON {SEGMENTS}
-            WHERE b.agent_id=:agent_id AND b.agent_version_no >= 0 {owner}
-            ORDER BY b.agent_version_no DESC
+            FROM ({conversation_scope}) s JOIN nexent.trajectory_execution_t b
+              ON b.conversation_id=s.conversation_id AND b.created_by=s.user_id
+            WHERE b.delete_flag='N' AND b.turn_no>0 AND b.agent_id=:agent_id
+              AND b.agent_version_no >= 0 {owner} ORDER BY b.agent_version_no DESC
         )"""
-    conditions = " AND ".join(predicates) or "TRUE"
-    # One row per logical reply. Filter before grouping conversations and paging.
+    # A message predicate cannot be satisfied by an execution without a reply.
+    independent = "FALSE" if message_filters else match
     cte = f"""
         replies AS MATERIALIZED (
-            SELECT s.conversation_id, s.tenant_id, m.message_id, e.started_at,
-                   jsonb_build_object(
-                       'source', jsonb_build_object(
-                           'conversation_id', s.conversation_id, 'assistant_message_id', m.message_id,
-                           'reply_revision', m.reply_revision, 'feedback_revision', m.feedback_revision),
-                       'root_agent_id', CAST(e.agent_id AS text), 'agent_version_no', e.version_no,
-                       'started_at', e.started_at, 'execution_count', e.execution_count,
-                       'question_preview', left(q.message_content, 240), 'answer_preview', left(m.message_content, 240),
-                       'opinion_flag', m.opinion_flag, 'comment_preview', left(m.opinion_comment, 240),
-                       'has_comment', nullif(btrim(m.opinion_comment), '') IS NOT NULL
-                   ) AS reply
+            SELECT s.conversation_id, m.message_id, e.started_at
             FROM scope s {REPLY_MESSAGES}
             CROSS JOIN LATERAL (
-                SELECT (array_agg(b.agent_id ORDER BY b.turn_no))[1] AS agent_id,
-                       (array_agg(b.agent_version_no ORDER BY b.turn_no))[1] AS version_no,
-                       min(b.started_at) AS started_at, count(*) AS execution_count
+                SELECT min(b.started_at) AS started_at, bool_or({match}) AS matched
                 FROM nexent.trajectory_execution_t b WHERE {SEGMENTS}
             ) e
-            WHERE e.execution_count > 0 AND {conditions}
+            WHERE e.matched AND {conditions}
+        ),
+        independent AS MATERIALIZED (
+            SELECT s.conversation_id, b.trajectory_id, b.turn_no
+            FROM scope s JOIN nexent.trajectory_execution_t b
+              ON b.conversation_id=s.conversation_id AND b.created_by=s.user_id
+            WHERE b.delete_flag='N' AND b.turn_no>0 AND ({independent})
+              AND NOT EXISTS (
+                SELECT 1 FROM nexent.conversation_message_t m
+                WHERE m.conversation_id=s.conversation_id AND m.created_by=s.user_id
+                  AND m.message_role='assistant' AND m.source_run_id=b.source_run_id
+              )
         ),
     """
-    restriction = (" WHERE EXISTS (SELECT 1 FROM replies r WHERE r.conversation_id=v.conversation_id)"
-                   if limit_conversations else "")
+    restriction = ""
+    if message_filters or filters.get("agent_version_no") is not None or filters.get("reply_status"):
+        restriction = """WHERE v.conversation_id IN (
+            SELECT conversation_id FROM replies UNION ALL SELECT conversation_id FROM independent
+        )"""
     fields = f""",
-        (SELECT jsonb_agg(r.reply ORDER BY r.started_at, r.message_id)
-           FROM replies r WHERE r.conversation_id=p.conversation_id) AS matched_replies,
+        (SELECT jsonb_agg(jsonb_build_object(
+             'source', jsonb_build_object('conversation_id', r.conversation_id, 'assistant_message_id', m.message_id,
+                 'reply_revision', m.reply_revision, 'feedback_revision', m.feedback_revision),
+             'root_agent_id', e.segments->0->>'agent_id', 'agent_version_no', e.segments->0->'agent_version_no',
+             'started_at', r.started_at, 'execution_count', jsonb_array_length(e.segments), 'segments', e.segments,
+             'question_preview', left(q.message_content, 240), 'answer_preview', left(m.message_content, 240),
+             'opinion_flag', m.opinion_flag, 'comment_preview', left(m.opinion_comment, 240),
+             'has_comment', nullif(btrim(m.opinion_comment), '') IS NOT NULL
+         ) ORDER BY r.started_at, r.message_id)
+         FROM replies r JOIN nexent.conversation_message_t m ON m.message_id=r.message_id
+         JOIN nexent.conversation_message_t q ON q.message_id=m.source_user_message_id
+         CROSS JOIN LATERAL (
+             SELECT jsonb_agg({SEGMENT_JSON} ORDER BY b.turn_no, b.trajectory_id) AS segments
+             FROM nexent.trajectory_execution_t b WHERE {SEGMENTS}
+         ) e WHERE r.conversation_id=p.conversation_id) AS matched_replies,
+        (SELECT jsonb_agg({SEGMENT_JSON} ORDER BY b.turn_no, b.trajectory_id)
+         FROM independent i JOIN nexent.trajectory_execution_t b USING (trajectory_id)
+         WHERE i.conversation_id=p.conversation_id) AS independent_executions,
         (SELECT count(*) FROM replies r JOIN candidates v USING (conversation_id)) AS total_replies,
+        (SELECT count(*) FROM independent i JOIN candidates v USING (conversation_id)) AS total_independent,
         {versions} AS agent_version_options
     """
     return cte, restriction, fields

@@ -143,3 +143,13 @@ def test_detail_omits_scope_without_offline_selection(running_task, kind, snapsh
     running_task.kind = kind
     running_task.snapshot = snapshot
     assert "evaluation_scope" not in views.task_view(None, running_task, "owner", detail=True)
+
+
+def test_only_editable_unfrozen_trace_detail_exposes_source_references(running_task, monkeypatch):
+    ref = {"conversation_id": 41, "trajectory_id": "run"}
+    running_task.snapshot = {"origin": "trace", "trace_sources": [ref], "asset_ref": "asset"}
+    monkeypatch.setattr(views.material, "read", lambda *_: {"validation_input": {}})
+    assert views.task_view(None, running_task, "owner", detail=True)["trace_sources"] == [ref]
+    assert "trace_sources" not in views.task_view(None, running_task, "owner")
+    monkeypatch.setattr(views, "authorized", lambda *_: False)
+    assert "trace_sources" not in views.task_view(None, running_task, "viewer", detail=True)

@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-DIAGNOSIS-V34
+  requirement_id: CHAT-TRAJECTORY-DIAGNOSIS-V34
+  change_type: requirement
+  title: 从可观测中心选择执行或回复进行诊断并定位原步骤
+  description: TASK-023 和 TASK-024 的 A 侧交付，同段筛选、来源选择、原步骤和任务内题目编辑。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    modified: [CHAT-TRAJECTORY, MGMT-AGENT-EVOLUTION]
+    added: []
+    retired: []
+  affected_cases:
+    existing: [AGENT-EVOLUTION-D3-007, AGENT-EVOLUTION-D4-003, AGENT-EVOLUTION-D4-001]
+    modified: [AGENT-EVOLUTION-D2-001, AGENT-EVOLUTION-D2-002, CHAT-TRAJECTORY-QUERY-D2-001]
+    added: [CHAT-TRAJECTORY-DIAGNOSIS-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 既有测试未覆盖多版本同段约束、折叠节点定位、跨页混选和任务编辑回调。
+    behaviors:
+    - 筛选入参保留草稿和布尔值，折叠节点按原编号取回且不得更改普通快照。
+    - 独立执行和回复分别去重，编辑时只返回审核后的输入，不导入共享集。
+    test_selectors:
+    - test/backend/services/test_reply_trace.py
+    - test/backend/services/test_evolution_execution.py
+    - test/backend/services/test_evolution_views.py
+    - test/backend/services/test_trace_task_preview.py
+    - test/backend/services/trajectory/test_snapshot_pages.py
+    - frontend/tests/component/evolution.test.tsx
+    - frontend/tests/component/evolutionInteractions.test.tsx
+    - frontend/tests/component/trajectoryService.test.tsx
+    - frontend/tests/component/trajectoryComponents.test.tsx
+  notes: 可观测页面由 observability 负责，复用 evaluation 的隔离数据库场景。D4 使用受控路由，关闭独立浏览器上下文。

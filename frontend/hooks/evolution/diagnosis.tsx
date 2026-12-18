@@ -8,6 +8,7 @@ import {
   useEffect,
   type ReactNode,
 } from "react";
+import type { TrajectoryListState } from "@/types/trajectory";
 import type { DiagnosisSource, DiagnosisReport } from "@/types/evolution";
 import { evolutionService } from "@/services/evolutionService";
 
@@ -18,6 +19,7 @@ function initial(scope: string) {
     objective: "",
     deep: false,
     selected: [] as string[],
+    origin: undefined as TrajectoryListState | undefined,
     report: null as DiagnosisReport | null,
     loading: false,
     error: false,
@@ -29,9 +31,9 @@ function useInvestigation(scope: string) {
   const pending = useRef<AbortController | null>(null);
   if (state.scope !== scope) set(initial(scope));
   useEffect(() => () => pending.current?.abort(), [scope]);
-  function select(sources: DiagnosisSource[]) {
+  function select(sources: DiagnosisSource[], origin?: TrajectoryListState) {
     pending.current?.abort();
-    set({ ...initial(scope), sources });
+    set({ ...initial(scope), sources, origin });
   }
   function edit(patch: Partial<typeof state>) {
     set((previous) =>
@@ -42,7 +44,12 @@ function useInvestigation(scope: string) {
     pending.current?.abort();
     const request = new AbortController();
     pending.current = request;
-    edit({ loading: true, error: false, report: null, selected: [] });
+    edit({
+      loading: true,
+      error: false,
+      report: null,
+      selected: [],
+    });
     try {
       const report = await evolutionService.analyze(
         {
@@ -75,6 +82,10 @@ export function DiagnosisProvider({
   return (
     <Investigation.Provider value={value}>{children}</Investigation.Provider>
   );
+}
+
+export function useOptionalDiagnosis() {
+  return useContext(Investigation);
 }
 
 export function useDiagnosis() {

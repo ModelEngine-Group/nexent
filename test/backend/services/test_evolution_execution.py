@@ -199,6 +199,7 @@ async def test_execution_reuses_prefix_and_never_sends_private_labels(monkeypatc
     client.run_prepared_evaluation = run
     monkeypatch.setattr(execution, "_agentos_client", lambda: client)
     turns = [case(i, "chat", i) for i in range(1, 4)]
+    turns[0]["inputs"]["context"] = "earlier conversation"
     turns[0]["inputs"]["attachment_refs"] = ["s3://tenant/first.txt"]
     turns[1]["inputs"]["attachment_refs"] = ["s3://tenant/second.txt"]
     assets = await execution.freeze_execution(
@@ -221,7 +222,9 @@ async def test_execution_reuses_prefix_and_never_sends_private_labels(monkeypatc
     assert [r["answer"] for r in result["cases"]] == ["root2", "root3"]
     assert all(row["passed"] for row in result["cases"])
     assert report.update_agent_evaluation_case_result.call_count == 2
-    assert received[1].input.history[0].attachment_refs[0].name == "first.txt"
+    assert received[0].input.history[0].content == "earlier conversation"
+    assert received[1].input.history[0].content == "earlier conversation"
+    assert received[1].input.history[1].attachment_refs[0].name == "first.txt"
     assert received[1].input.attachment_refs[0].name == "second.txt"
     assert received[2].input.history[-1].content == "root2"
     assert len({r.conversation_id for r in received}) == 3

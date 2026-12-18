@@ -6,6 +6,8 @@ case:
   feature_id: MGMT-AGENT-EVOLUTION
   requirement_ids:
   - MGMT-AGENT-EVOLUTION-V29
+  - CHAT-REPLY-FEEDBACK-V34
+  - CHAT-TRAJECTORY-DIAGNOSIS-V34
   business_rule_ids:
   - EV-R02
   - EV-R08
@@ -30,20 +32,24 @@ case:
     expected: 写入 200，跳过评论仍为 N，同极性请求未传评论不清空已保存内容。
   - order: 2
     action: 显式清空评论后再补写，切换为 Y，再撤回。查询重生成和分支回复。对无归档回复单独点踩。
-    expected: 显式空白清除评论，切换不继承旧评论，撤回后无活跃评价。其他回复没有继承该评价，无归档回复能保存反馈并标明缺轨迹。
+    expected: 显式空白清除评论，切换不继承旧评论，撤回后无活跃评价，变更和撤回分别通知对应修订，重复请求和过期反馈不产生通知。其他回复没有继承该评价，无归档回复能保存反馈并标明缺轨迹。
   - order: 3
     action: 先请求原会话列表，再请求 GET /trajectory/records?view=conversation&include_replies=true，先单传版本，再选择单个智能体，以 agent_id 和 agent_version_no=7、opinion=N、has_comment=true，reply_started_from 和 reply_started_to 取 A 两条 v7 回复首次根执行开始时间，含时区。单独切换至 v8 并放宽时间，或收窄时间仅含恢复回复首次根执行。以该回复调用 POST /api/evaluation-sets/trace-preview，分别不选目标、选择已有来源的集和空集。
     expected: 单传版本返回 422。未筛选版本时允许查全部智能体且版本选项为空。指定智能体查询 200，data.agent_version_options 为该智能体可见的 [8,7]，不受分页影响，不含另一个助手的 v6 或其同号回复，原列表与统计不变。首组条件只命中 A，data.total=1、data.matched_reply_count=2，data.items[0].root_agent_version_no=8，行内 matched_reply_count=2，matched_replies 含两条 v7 回复，恢复回复 execution_count=2。B 不跨回复拼接条件。v8 点踩为空，时间收窄后只留一条。预览 200 返回一份保留两段证据及版本的临时草稿，仅已有来源的集标重复，不写集、不启动分析。
   - order: 4
-    action: 先提交未审样本，再修改评论后提交旧预览。重新预览，填写经人工核准的小计，用 POST /api/evaluation-sets/trace-import 分别新建和追加。两次提交相同来源到同一集合。
-    expected: 未审样本 422，旧预览 409，集合不变。有效写入 200。每个目标集新增一条，再次提交返回 skipped_sources。标准答案与人工输入一致，原答和评论独立保留。
+    action: 先提交未审样本，再修改评论后提交旧预览。重新预览，填写经人工核准的小计，用 POST /api/evaluation-sets/trace-import 分别新建和追加。重复提交，再更改反馈，混合新旧来源导入，最后以新回复版本导入。
+    expected: 未审样本 422，旧预览 409，集合不变。有效写入 200。每个目标集新增一条，再次提交返回 skipped_sources。只改反馈仍跳过，混合请求只返回新增题号，新回复版本可独立入集。标准答案与人工输入一致，原答和评论独立保留。
   - order: 5
     action: 检查旧 POST /api/evolution/tasks/from-trace 的 OpenAPI 声明，以已登录运营身份分别提交一条可读回复、不可用来源及多条合法来源。
     expected: 旧路径和 sources 结构保留，操作标记为 deprecated。均返回 HTTP 422、code 160601 和 details.reason=manual_online_retired，提示改走离线流程。
+  - order: 6
+    action: 让同一回复先失败再换版本成功。组合查询版本、执行状态和评价，并预览同会话后续问题的任务输入。
+    expected: 条件只匹配同一次执行与对应的回复，返回全部段，独立执行不伪造回复。任务预览含授权上文，原回答不作为预期。
   expected_results:
   - 评价作用于指定回复版本，编辑和撤回不污染其他回复。
   - 执行版本依赖单个智能体，所有回复条件须命中同一条逻辑回复，保留会话最近版本并区分会话数与匹配回复数。预览和导入按目标集和回复修订去重，参考答案由用户核准。
   - 旧请求契约仍可解析，旧入口统一拒绝手动在线创建。
+  - 多段命中只计一次，未关联执行单列，任务预览不写共享题。
   forbidden_side_effects:
   - 不得把评价复制给重生成或分支消息，不得更改原轨迹。
   - 不得混用同号版本的不同智能体或拼接不同回复的属性或按恢复片段重复计数。不得把评论、错答或未核准的草稿用于判分，导入不得隐式触发在线分析。
@@ -52,8 +58,11 @@ case:
     spec_path: nexent-doc/docs/Developing/management-agent-evolution-loop/proposal.md
     acceptance_criteria:
     - AC-011
+    - AC-048
     - AC-019
     - AC-012
+    - AC-040
+    - AC-043
   execution:
     profiles:
     - name: mock
@@ -99,3 +108,6 @@ case:
     - 3
     forbidden_side_effects:
     - 3
+  - {id: AC-040, description: 同一段筛选并区分独立执行。, steps: [6], expected_results: [4], forbidden_side_effects: [2]}
+  - {id: AC-043, description: 预览可重复执行的问题及前文，保护原始记录。, steps: [6], expected_results: [4], forbidden_side_effects: [1, 2]}
+  - {id: AC-048, description: 撤回产生一条新修订通知，过期反馈拒绝写入且不重复通知。, steps: [1, 2], expected_results: [1], forbidden_side_effects: [1]}

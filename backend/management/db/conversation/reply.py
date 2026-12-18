@@ -44,6 +44,9 @@ def change_opinion(reply, request: OpinionRequest, user_id: str) -> bool:
     if request.reply_revision is not None and request.reply_revision != reply.reply_revision:
         raise AppException(ErrorCode.CHAT_METADATA_VERSION_CONFLICT, "Reply changed",
                            details={"reason": "reply_changed"})
+    if request.feedback_revision is not None and request.feedback_revision != reply.feedback_revision:
+        raise AppException(ErrorCode.CHAT_METADATA_VERSION_CONFLICT, "Feedback changed",
+                           details={"reason": "feedback_changed"})
     comment = None
     if request.opinion:
         if "comment" in request.model_fields_set:
@@ -82,6 +85,6 @@ def save_opinion(request: OpinionRequest, user_id: str, tenant_id: str) -> dict 
             raise AppException(ErrorCode.CHAT_METADATA_VERSION_CONFLICT, "Reply has not completed",
                                details={"reason": "reply_not_completed"})
         changed = change_opinion(reply, request, user_id)
-        if changed and reply.source_run_id and reply.opinion_flag:
+        if changed and reply.source_run_id:
             return source_for(reply)
         return None

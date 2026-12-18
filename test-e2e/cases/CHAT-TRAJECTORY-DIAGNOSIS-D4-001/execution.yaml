@@ -1,0 +1,16 @@
+schema_version: '1.0'
+case_id: CHAT-TRAJECTORY-DIAGNOSIS-D4-001
+implementations:
+- framework: playwright
+  file: test.spec.ts
+  selector: CHAT-TRAJECTORY-DIAGNOSIS-D4-001
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: A private Playwright context owns the session and HTTP routes. No product writes or external services. Unroute, clear cookies and close the context.
+acceptance_bindings:
+  AC-040: [CHAT-TRAJECTORY-DIAGNOSIS-D4-001]
+  AC-041: [CHAT-TRAJECTORY-DIAGNOSIS-D4-001]
+  AC-054: [CHAT-TRAJECTORY-DIAGNOSIS-D4-001]

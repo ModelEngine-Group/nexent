@@ -281,6 +281,20 @@ export function TrajectoryNodeDetail({
           </span>
         </div>
       </header>
+      {node.business_status === "failed" && !failed && (
+        <Alert type="error" title={t("evolution.businessFailure")} />
+      )}
+      {node.recovered_by && (
+        <Tag color="success">
+          {t("evolution.diagnosis.recovered")} {node.recovered_by}
+        </Tag>
+      )}
+      {node.parameters_changed && <Tag>{t("evolution.parametersChanged")}</Tag>}
+      {node.result_changed && <Tag>{t("evolution.resultChanged")}</Tag>}
+      {[node.input, node.output].some((b) => b.availability === "truncated") ||
+      node.truncated?.length ? (
+        <Alert type="warning" title={t("evolution.truncatedEvidence")} />
+      ) : null}
       <section className="trajectory-node-summary">
         <div className="trajectory-node-metrics" data-kind={node.kind}>
           {metrics.map(([label, value]) => (

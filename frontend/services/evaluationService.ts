@@ -14,19 +14,28 @@ import type {
   EvaluationSetCase,
 } from "@/types/agentEvaluation";
 
-import type { Source, TraceCase, TraceReview } from "@/types/evolution";
+import type {
+  Source,
+  TraceCase,
+  TraceReview,
+  TraceSource,
+  TaskTracePreview,
+} from "@/types/evolution";
 
 export const evaluationService = {
-  async tracePreview(
-    sources: Source[],
-    evaluation_set_id?: number
-  ): Promise<TraceReview> {
+  async tracePreview<T extends "shared" | "task" = "shared">(
+    sources: T extends "task" ? TraceSource[] : Source[],
+    evaluation_set_id?: number,
+    purpose?: T,
+    signal?: AbortSignal
+  ): Promise<T extends "task" ? TaskTracePreview : TraceReview> {
     const response = await fetchWithErrorHandling(
       API_ENDPOINTS.evaluationSets.tracePreview,
       {
         method: "POST",
         headers: getAuthHeaders(),
-        body: JSON.stringify({ sources, evaluation_set_id }),
+        signal,
+        body: JSON.stringify({ sources, evaluation_set_id, purpose }),
       }
     );
     return response.json();

@@ -1820,6 +1820,13 @@ def test_trj_query_code_tree_keeps_sources_bodies_and_paged_ancestry(
     assert root["tool_call_count"] == (1 if generated else 2)
     assert (ids["python"] in indexed_nodes) == (sandbox or failed)
     assert (ids["code"] in indexed_nodes) == (generated or failed)
+    if not failed and not sandbox:
+        located = data(get(harness, "/trajectory/conversations/123/snapshot",
+                           trajectory_id=run, node_id=ids["python"], limit=1))
+        wrapper, = located["nodes"]
+        assert wrapper["id"] == ids["python"] and wrapper["source"]["span_id"] == "0000000000000002"
+        assert ids["root"] in {n["id"] for n in located["context_nodes"]}
+        assert wrapper["input"]["text"] == "python input"
     selected = indexed_nodes[ids["code" if generated or failed else "read"]]
     assert selected["parent_id"] == ids["python" if sandbox or failed else "root"]
     assert selected["duration_ms"] == (125 if generated or failed else 1000)

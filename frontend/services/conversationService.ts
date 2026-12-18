@@ -1757,6 +1757,7 @@ export const conversationService = {
     message_id: number;
     opinion: "Y" | "N" | null;
     reply_revision?: number;
+    feedback_revision?: number;
     comment?: string | null;
   }) {
     const response = await fetchWithErrorHandling(

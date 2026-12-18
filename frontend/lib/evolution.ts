@@ -8,7 +8,9 @@ import type {
   EvolutionScope,
   ReportInput,
   TaskRow,
-  Source,
+  TraceSource,
+  TaskTraceReview,
+  PrivateCase,
   StartValues,
   TraceDraft,
   CaseGroups,
@@ -112,9 +114,11 @@ export function formRequest(values: StartValues) {
     ...scope,
   };
 }
-export const sourceKey = (s: Source) =>
-  [s.conversation_id, s.assistant_message_id, s.reply_revision].join(":");
-export function mergeSelection<T extends { source: Source }>(
+export const sourceKey = (s: TraceSource) =>
+  "trajectory_id" in s
+    ? [s.conversation_id, "execution", s.trajectory_id].join(":")
+    : [s.conversation_id, s.assistant_message_id, s.reply_revision].join(":");
+export function mergeSelection<T extends { source: TraceSource }>(
   current: T[],
   rows: T[],
   add: boolean
@@ -127,6 +131,76 @@ export function mergeSelection<T extends { source: Source }>(
   });
   return [...next.values()];
 }
+// A selected subset is a new session. Later turns replay the candidate's own preceding answers.
+export function orderedTaskCases<
+  T extends {
+    session_id?: string;
+    turn_order?: number;
+    inputs: PrivateCase["inputs"];
+  },
+>(rows: T[]): T[] {
+  const sessions = new Map<string, number[]>();
+  rows.forEach((row, index) => {
+    if (!row.session_id) return;
+    const group = sessions.get(row.session_id) ?? [];
+    group.push(index);
+    sessions.set(row.session_id, group);
+  });
+  const ordered = [...rows];
+  for (const group of sessions.values()) {
+    group.sort((a, b) => (rows[a].turn_order ?? 0) - (rows[b].turn_order ?? 0));
+    group.forEach((index, i) => {
+      const row = rows[index];
+      ordered[index] = {
+        ...row,
+        turn_order: i + 1,
+        inputs: i ? { ...row.inputs, context: undefined } : row.inputs,
+      };
+    });
+  }
+  return ordered;
+}
+
+export function taskInputKey(inputs: PrivateCase["inputs"]) {
+  return JSON.stringify([
+    inputs.query.trim().replace(/\s+/g, " ").toLowerCase(),
+    (inputs.attachment_refs ?? [])
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .sort(),
+  ]);
+}
+
+export function mergeTaskMaterial(
+  rows: PrivateCase[],
+  reviewed: TaskTraceReview["cases"],
+  targets: TraceSource[]
+) {
+  const ids = new Set(reviewed.map((r) => sourceKey(r.source)));
+  const keep = rows.filter((r) =>
+    r.source
+      ? !ids.has(sourceKey(r.source))
+      : r.inputs.query.trim() ||
+        r.label.answer?.trim() ||
+        r.label.requirements?.length ||
+        r.inputs.attachment_refs?.length ||
+        r.inputs.context?.trim()
+  );
+  const original = new Set(targets.map(sourceKey));
+  const added = reviewed.map(
+    ({ source, inputs, label, session_id, turn_order, review }) => ({
+      source,
+      inputs,
+      label,
+      session_id,
+      turn_order,
+      review,
+      is_target: original.has(sourceKey(source)),
+    })
+  );
+  return [...keep, ...added];
+}
+
 export function reviewedCases(drafts: TraceDraft[]) {
   // Preview assigns turns after the last case already in the destination.
   // Keep that starting point when earlier turns were not reviewed.
@@ -153,29 +227,56 @@ export function reviewedCases(drafts: TraceDraft[]) {
       };
     });
 }
+export type ReplySnapshot = Pick<
+  ApiMessage,
+  | "role"
+  | "status"
+  | "message_id"
+  | "source_run_id"
+  | "reply_revision"
+  | "feedback_revision"
+  | "opinion_flag"
+  | "comment"
+>;
+
 export function verifiedReply(
   messages: ApiMessage[],
-  { messageId, runId }: { messageId?: number; runId?: string }
+  {
+    messageId,
+    runId,
+    saved,
+  }: { messageId?: number; runId?: string; saved?: ReplySnapshot }
 ) {
   if (!messageId && !runId) return;
-  return messages.find(
-    (m) =>
-      m.role === "assistant" &&
-      m.status === "completed" &&
-      m.message_id &&
-      m.reply_revision &&
-      (!messageId || m.message_id === messageId) &&
-      (!runId || m.source_run_id === runId)
+  // A newer copy of the same message takes precedence, including failed or regenerated replies.
+  const current = messages.find((m) =>
+    messageId
+      ? m.message_id === messageId
+      : m.source_run_id === runId && m.role === "assistant"
   );
+  const m = current ?? (messageId ? saved : undefined);
+  if (
+    m?.role === "assistant" &&
+    m.status === "completed" &&
+    m.message_id &&
+    m.reply_revision &&
+    (!messageId || m.message_id === messageId) &&
+    (!runId || m.source_run_id === runId) &&
+    (!saved || saved.reply_revision === m.reply_revision)
+  )
+    return m;
 }
 export function feedbackPayload(
-  message: ApiMessage,
+  message: ReplySnapshot,
   opinion: "Y" | "N" | null,
   comment?: string
 ) {
   return {
     message_id: message.message_id!,
     reply_revision: message.reply_revision,
+    ...(message.feedback_revision != null
+      ? { feedback_revision: message.feedback_revision }
+      : {}),
     opinion,
     ...(comment === undefined ? {} : { comment: comment.trim() || null }),
   };

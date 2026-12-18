@@ -203,6 +203,7 @@ class ExecutionCatalog:
         if filters.get("include_replies"):
             return items, total, {
                 "matched_reply_count": rows[0]["total_replies"],
+                "independent_execution_count": rows[0]["total_independent"],
                 "agent_version_options": rows[0]["agent_version_options"],
             }
         return items, total
@@ -247,7 +248,8 @@ class ExecutionCatalog:
         }
         if "matched_replies" in row:
             replies = row["matched_replies"] or []
-            result.update(matched_replies=replies, matched_reply_count=len(replies))
+            result.update(matched_replies=replies, matched_reply_count=len(replies),
+                          independent_executions=row["independent_executions"] or [])
         if view == "conversation":
             result.update(
                 round_count=row["execution_count"],

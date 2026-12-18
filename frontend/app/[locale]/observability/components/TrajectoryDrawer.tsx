@@ -22,7 +22,11 @@ import { TrajectoryTimeline } from "./TrajectoryTimeline";
 import { TrajectoryNodeDetail } from "./TrajectoryNodeDetail";
 import { CopyTraceId, nodeDuration } from "./TrajectoryPresentation";
 
-import type { Source } from "@/types/evolution";
+import type { Source, ExecutionSource, StepReference } from "@/types/evolution";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { useEvolutionAccess } from "@/hooks/evolution/useEvolution";
+import { trajectoryService } from "@/services/trajectoryService";
+import { ApiError } from "@/services/api";
 import { sourceKey } from "@/lib/evolution";
 export function TrajectoryDrawer({
   focusSource,
@@ -287,6 +291,172 @@ export function TrajectoryDrawer({
             </>
           )}
         </div>
+      </div>
+    </Drawer>
+  );
+}
+
+/** Resolve report references without scanning or guessing from the loaded conversation page. */
+export function ExecutionDrawer({
+  reference,
+  row,
+  onClose,
+}: {
+  reference: ExecutionSource & StepReference;
+  row?: TrajectoryRecord;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const { scope } = useEvolutionAccess();
+  const [selectedId, select] = useState<string>();
+  const [invalid, setInvalid] = useState<unknown>();
+  const [revision, setRevision] = useState(0);
+  const cache = useMemo(() => new BodyCache(), []);
+  useEffect(() => () => cache.clear(), [cache]);
+  const { conversation_id, trajectory_id, node_id, trace_id, span_id } =
+    reference;
+  const conversationId = String(conversation_id);
+  const query = useInfiniteQuery({
+    queryKey: [
+      "trajectory-evidence",
+      ...scope,
+      row?.tenant_id,
+      row?.user_id,
+      reference,
+    ],
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
+      const page = await trajectoryService.snapshot(
+        {
+          conversation_id: conversationId,
+          trajectory_id,
+          tenant_id: row?.tenant_id,
+          user_id: row?.user_id,
+        },
+        pageParam ? { cursor: pageParam } : { node_id },
+        signal
+      );
+      const node = page.nodes.find((n) => n.id === node_id);
+      if (
+        page.trajectory_id !== trajectory_id ||
+        String(page.conversation_id) !== conversationId ||
+        (!pageParam &&
+          node_id &&
+          (!node ||
+            !trace_id ||
+            !span_id ||
+            node.source.trace_id !== trace_id ||
+            node.source.span_id !== span_id))
+      ) {
+        throw new ApiError("step_mismatch", "Original step unavailable");
+      }
+      return page;
+    },
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+  });
+  const pages = query.data?.pages;
+  const nodes = useMemo(
+    () => [
+      ...new Map(
+        (pages ?? []).flatMap((p) =>
+          [...p.context_nodes, ...p.nodes].map(
+            (n) =>
+              [
+                n.id,
+                {
+                  ...n,
+                  trajectory_id,
+                  execution_root_id: p.root_node_id ?? undefined,
+                },
+              ] as const
+          )
+        )
+      ).values(),
+    ],
+    [pages, trajectory_id]
+  );
+  const target =
+    selectedId ?? node_id ?? pages?.[0].root_node_id ?? nodes[0]?.id;
+  const selected = nodes.find((n) => n.id === target);
+  const error = invalid ?? query.error;
+  return (
+    <Drawer
+      open
+      title={t("evolution.originalExecution")}
+      size="min(1800px, 98vw)"
+      onClose={onClose}
+      extra={
+        <Button onClick={onClose}>
+          {t(row ? "trajectory.close" : "evolution.returnReport")}
+        </Button>
+      }
+    >
+      <div className="trajectory-drawer-content">
+        <div className="flex flex-wrap items-center gap-2">
+          <code>
+            #{conversationId} · {trajectory_id}
+          </code>
+          {selected && (
+            <>
+              <code>{selected.id}</code>
+              <code>Span ID · {selected.source.span_id}</code>
+            </>
+          )}
+        </div>
+        {query.isPending && <Spin />}
+        {error != null ? (
+          <TrajectoryError
+            error={error}
+            retry={() => {
+              cache.clear();
+              setInvalid(undefined);
+              void query.refetch();
+            }}
+          />
+        ) : (
+          selected && (
+            <div className="trajectory-viewer">
+              <div className="trajectory-detail-grid">
+                <TrajectoryTimeline
+                  nodes={nodes}
+                  selected={target}
+                  initialFocus={node_id}
+                  cache={cache}
+                  bodyRevision={revision}
+                  complete={!query.hasNextPage}
+                  onSelect={(n) => select(n.id)}
+                />
+                <TrajectoryNodeDetail
+                  key={selected.id}
+                  node={selected}
+                  conversationId={conversationId}
+                  cache={cache}
+                  onParent={select}
+                  onLoaded={() => setRevision((r) => r + 1)}
+                  onInvalidated={(e) => {
+                    cache.clear();
+                    setInvalid(e);
+                  }}
+                />
+              </div>
+              {query.hasNextPage && (
+                <Button
+                  loading={query.isFetching}
+                  onClick={() => query.fetchNextPage()}
+                >
+                  {t("trajectory.loadMore")}
+                </Button>
+              )}
+            </div>
+          )
+        )}
+        {!error && pages && !selected && (
+          <Alert type="warning" title={t("evolution.replyMissing")} />
+        )}
       </div>
     </Drawer>
   );

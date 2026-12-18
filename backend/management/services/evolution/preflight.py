@@ -109,8 +109,12 @@ class TrialInput(StrictBody):
     history: list[PriorTurn] = Field(default_factory=list, max_length=50)
 
 
+class TaskInputs(TraceInputs):
+    context: str | None = Field(default=None, max_length=12000)
+
+
 class TaskCase(StrictBody):
-    inputs: TraceInputs
+    inputs: TaskInputs
     label: PrivateLabel
     source: ReplySource | Execution | None = None
     is_target: bool

@@ -242,6 +242,7 @@ class OpinionRequest(BaseModel):
     opinion: Literal["Y", "N"] | None = None
     comment: str | None = None
     reply_revision: int | None = Field(None, gt=0)
+    feedback_revision: int | None = Field(None, ge=0)
 
 
 class GenerateTitleRequest(BaseModel):

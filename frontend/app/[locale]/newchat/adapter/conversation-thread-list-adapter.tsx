@@ -1547,6 +1547,17 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
                   messageId: msg.message_id,
                   conversationId: Number(detail.conversation_id),
                   runId: msg.source_run_id,
+                  // Keep the persisted feedback when older pages are prepended to the live thread.
+                  saved: {
+                    role: msg.role,
+                    status: msg.status,
+                    message_id: msg.message_id,
+                    source_run_id: msg.source_run_id,
+                    reply_revision: msg.reply_revision,
+                    feedback_revision: msg.feedback_revision,
+                    opinion_flag: msg.opinion_flag,
+                    comment: msg.comment,
+                  },
                 },
               }
             : {}),

@@ -122,6 +122,12 @@ function records(url: URL) {
         opinion_flag: n === 2 ? "Y" : "N",
         has_comment: true,
         execution_count: n ? 1 : 2,
+        segments: n === 0 ? [1, 2].map((turn_no) => ({
+          trajectory_id: "segment-" + turn_no, turn_no,
+          agent_id: "12", agent_version_no: 7,
+          status: turn_no === 1 ? "error" : "success",
+          started_at: "2026-11-10T01:00:00Z",
+        })) : undefined,
         question_preview: "月报问题 " + n,
         answer_preview: "120 CNY",
         comment_preview: "按币种分别汇总",
@@ -239,7 +245,11 @@ sys.stdout.buffer.write(output.getvalue())`,
     const wait = page.waitForEvent("download", { timeout: 20000 });
     await trigger();
     const file = await wait;
-    return JSON.parse((await buffer(await file.createReadStream())).toString("utf8"));
+    try {
+      return JSON.parse((await buffer(await file.createReadStream())).toString("utf8"));
+    } finally {
+      await file.delete();
+    }
   };
   const requests: Array<{ path: string; body: any }> = [];
   const called = (path: string) => requests.filter((c) => c.path === path);
@@ -429,7 +439,10 @@ sys.stdout.buffer.write(output.getvalue())`,
           runtime_metadata: {},
           runtime_metadata_version: 1,
           workbench_config_version: 3,
-          message: [101, 103].flatMap((key, i) => [
+          next_cursor: url.searchParams.has("cursor") ? null : "older",
+          message: (url.searchParams.get("cursor") === "older" ? [101] : [103]).flatMap((key) => {
+            const i = key === 101 ? 0 : 1;
+            return [
             {
               role: "user",
               message_id: key - 1,
@@ -447,14 +460,15 @@ sys.stdout.buffer.write(output.getvalue())`,
               ...(key === 101 ? feedback : {}),
               message: [{ type: "final_answer", content: "月报答案 " + i }],
             },
-          ]),
+            ];
+          }),
         },
       ]);
     if (path === "/conversation/message/update_opinion") {
       feedback = {
         opinion_flag: body.opinion,
         comment: body.comment ?? null,
-        feedback_revision: body.comment ? 2 : 1,
+        feedback_revision: (feedback.feedback_revision ?? 0) + 1,
       };
       return ok({});
     }
@@ -763,6 +777,8 @@ sys.stdout.buffer.write(output.getvalue())`,
   };
   const assertions: string[] = [];
   contract.deferCleanup(async () => {
+    // Stop polling before removing the request handlers.
+    if (!page.isClosed()) await page.goto("about:blank");
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await page.context().clearCookies();
     approved.clear();
@@ -777,6 +793,8 @@ sys.stdout.buffer.write(output.getvalue())`,
         await prepareWorkbench(page, 1, { histories: [history] });
         await setup();
         await navigate(`/workbench?conversation_id=${history.conversation_id}`);
+        await expect(page.getByText("月报答案 1").first()).toBeVisible();
+        await press("加载更早的消息");
         await expect(page.getByText("月报答案 0").first()).toBeVisible();
       },
       async () => {
@@ -789,6 +807,7 @@ sys.stdout.buffer.write(output.getvalue())`,
         await btn("点踩").first().click();
         await press("跳过");
         await page.reload();
+        await press("加载更早的消息");
         await expect(btn("点踩").first()).toHaveAttribute(
           "aria-pressed",
           "true",
@@ -805,6 +824,18 @@ sys.stdout.buffer.write(output.getvalue())`,
           "aria-pressed",
           "false",
         );
+        await btn("点踩").first().click();
+        await expect(btn("点踩").first()).toHaveAttribute("aria-pressed", "false");
+        await expect(page.getByText("按币种分别汇总", { exact: true })).toHaveCount(0);
+        const more = page.locator(".aui-assistant-action-bar-root").first().getByRole("button", { name: "更多" });
+        await more.click();
+        await expect(page.getByRole("menuitem", { name: "诊断归因" })).toBeVisible();
+        await expect(page.getByRole("menuitem", { name: "查看回复轨迹" })).toBeVisible();
+        await page.getByRole("menuitem", { name: "转为评测用例" }).click();
+        await expect.poll(() => called("/evaluation-sets/trace-preview").at(-1)?.body.sources)
+          .toEqual([{ ...source(0), feedback_revision: 3 }]);
+        expect(called("/evaluation-sets/trace-import")).toHaveLength(0);
+        await page.keyboard.press("Escape");
         assertions.push("feedback");
       },
       async () => {
@@ -865,6 +896,17 @@ sys.stdout.buffer.write(output.getvalue())`,
         await expect(btn("匹配 1 条")).toHaveCount(1);
         await press("匹配 1 条");
         await expect(box("月报问题 1")).toHaveCount(0);
+        await box("第 2 次执行").check();
+        const segment = await download(async () => {
+          await press("导出 Trace");
+          await confirm();
+        });
+        expect(segment).toEqual([{
+          source: { conversation_id: history.conversation_id, trajectory_id: "segment-2" },
+          trajectory_id: "segment-2", turn_no: 2, agent_id: "12", agent_version_no: 7,
+          status: "success", started_at: "2026-11-10T01:00:00Z",
+        }]);
+        await box("第 2 次执行").uncheck();
         await page.getByRole("button", { name: /月报问题 0/ }).click();
         const header = page.locator(".ant-drawer-header:visible");
         const ready = page.waitForEvent("download");
@@ -1208,8 +1250,11 @@ sys.stdout.buffer.write(output.getvalue())`,
           called("/conversation/message/update_opinion").map(
             (x) => x.body.message_id,
           ),
-        ).toEqual([101, 101]);
-        expect(feedback.comment).toBe("按币种分别汇总");
+        ).toEqual([101, 101, 101]);
+        expect(called("/conversation/message/update_opinion").map(
+          ({body}) => [body.reply_revision, body.feedback_revision, body.opinion, body.comment],
+        )).toEqual([[1, 0, "N", undefined], [1, 1, "N", "按币种分别汇总"], [1, 2, null, undefined]]);
+        expect(feedback.comment).toBeNull();
       },
       async () => {
         expect(

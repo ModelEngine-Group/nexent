@@ -222,3 +222,25 @@ it("uploads saved ZIPs and uses private, cancellable list and detail requests", 
     sort_order: "asc",
   });
 });
+
+it("keeps reply filters distinct from latest status and preserves false and zero", async () => {
+  await trajectoryService.records({
+    view: "conversation",
+    include_replies: true,
+    agent_id: "42",
+    agent_version_no: 0,
+    opinion: "none",
+    has_comment: false,
+    reply_status: "error",
+    status: ["success", "cancelled"],
+  });
+  const params = new URL(String(request.mock.calls[0][0]), "http://localhost")
+    .searchParams;
+  expect(params.getAll("status")).toEqual(["success", "cancelled"]);
+  expect(Object.fromEntries(params)).toMatchObject({
+    reply_status: "error",
+    agent_version_no: "0",
+    has_comment: "false",
+    opinion: "none",
+  });
+});

@@ -29,6 +29,16 @@ def test_old_opinion_keeps_comments_and_explicit_null_clears():
     assert error.value.http_status == 409 and reply.feedback_revision == 5
 
 
+def test_stale_feedback_cannot_overwrite_a_newer_comment():
+    from management.db.conversation.reply import change_opinion
+
+    reply = SimpleNamespace(opinion_flag="N", opinion_comment="new", reply_revision=2, feedback_revision=4)
+    with pytest.raises(AppException) as error:
+        change_opinion(reply, OpinionRequest(message_id=2, reply_revision=2, feedback_revision=3), "me")
+    assert error.value.http_status == 409
+    assert (reply.opinion_flag, reply.opinion_comment, reply.feedback_revision) == ("N", "new", 4)
+
+
 def test_epoch_compare_and_set():
     from management.db.conversation.reply import apply_switch
 
@@ -130,6 +140,18 @@ def test_different_target_or_page_does_not_recover_failure(next_input):
     nodes, *_ = parse_nodes(data, conversation_id="1")
     assert "recovered_by" not in nodes["a"]["_facts"]
     assert nodes["b"]["_facts"]["result_changed"] is None
+
+
+def test_reply_status_is_independent_of_conversation_status():
+    filters = RecordsQuery(view="conversation", include_replies=True, status=["success", "cancelled"],
+                           reply_status="error", model=["a", "b"]).filters
+    assert filters["reply_status"] == "error"
+    assert filters["status"] == ["success", "cancelled"] and filters["model"] == ["a", "b"]
+    for invalid in ({"view": "conversation", "reply_status": "error"},
+                    {"view": "conversation", "include_replies": True, "reply_status": "unknown"},
+                    {"view": "execution", "include_replies": True, "reply_status": "success"}):
+        with pytest.raises(ValidationError):
+            RecordsQuery(**invalid)
 
 
 @pytest.mark.parametrize("incomplete", [None, "preview", "truncated", "unavailable"])

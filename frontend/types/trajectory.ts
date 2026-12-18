@@ -1,6 +1,11 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import type { MatchedReply, Source } from "@/types/evolution";
+import type {
+  MatchedReply,
+  Source,
+  TraceSegment,
+  TraceSource,
+} from "@/types/evolution";
 
 export type TrajectoryFilterStatus =
   | "success"
@@ -11,6 +16,7 @@ export type TrajectoryFilterStatus =
   | "unarchived";
 
 export interface TrajectoryFilters {
+  reply_status?: "success" | "error" | "cancelled" | "partial";
   agent_version_no?: number;
   opinion?: "Y" | "N" | "none";
   has_comment?: boolean;
@@ -78,6 +84,7 @@ export interface TrajectoryRecord {
   /** True when the root Agent was soft-deleted; the name is preserved. */
   root_agent_deleted?: boolean;
   matched_replies?: MatchedReply[];
+  independent_executions?: TraceSegment[];
   matched_reply_count?: number;
   root_agent_version_no: number | null;
   root_agent_version_name: string | null;
@@ -112,6 +119,7 @@ export interface TrajectorySummary {
   coverage: Coverage;
 }
 export interface RecordsPage {
+  independent_execution_count?: number;
   matched_reply_count?: number;
   agent_version_options?: number[];
   as_of: string;
@@ -150,7 +158,24 @@ export interface ToolArgumentRejection {
   tool_name?: string;
   missing_fields?: string[];
 }
+export interface TrajectoryListState {
+  scope: string;
+  filters: TrajectoryFilters;
+  expanded: string[];
+  paging: { page: number; page_size: number };
+  sorting: Pick<RecordsRequest, "sort_by" | "sort_order">;
+  directoryLabels: Partial<Record<DirectoryField, string>>;
+  search: string;
+  chosen: { source: TraceSource }[];
+  scrollTop: number;
+  scrollLeft: number;
+}
 export interface TrajectoryNode {
+  business_status?: string;
+  recovered_by?: string;
+  truncated?: string[];
+  parameters_changed?: boolean;
+  result_changed?: boolean;
   trajectory_id?: string;
   round_no?: number;
   execution_root_id?: string;

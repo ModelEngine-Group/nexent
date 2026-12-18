@@ -25,6 +25,20 @@ it("binds only completed assistant replies by server run, not by temporary ID or
   expect(
     verifiedReply(messages, { messageId: 8, runId: "r2" })
   ).toBeUndefined();
+  const historical = { ...saved, feedback_revision: 0 };
+  const identity = { messageId: 8, runId: "r1", saved: historical };
+  expect(verifiedReply([messages[1]], identity)).toEqual(historical);
+  expect(
+    verifiedReply([{ ...saved, reply_revision: 3 }], identity)
+  ).toBeUndefined();
+  expect(
+    verifiedReply([{ ...saved, status: "failed" }], identity)
+  ).toBeUndefined();
+  expect(verifiedReply([], { ...identity, runId: "other" })).toBeUndefined();
+  expect(feedbackPayload(historical, null)).toMatchObject({
+    feedback_revision: 0,
+    opinion: null,
+  });
   expect(feedbackPayload(saved, "N")).not.toHaveProperty("comment");
   expect(feedbackPayload(saved, "N", "")).toEqual({
     message_id: 8,

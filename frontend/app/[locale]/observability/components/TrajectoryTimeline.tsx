@@ -48,6 +48,7 @@ export function TrajectoryTimeline({
   nodes: sourceNodes,
   root,
   selected,
+  initialFocus,
   complete,
   cache,
   bodyRevision = 0,
@@ -60,6 +61,7 @@ export function TrajectoryTimeline({
   nodes: TrajectoryNode[];
   root?: TrajectoryNode;
   selected?: string;
+  initialFocus?: string;
   complete: boolean;
   cache: BodyCache;
   bodyRevision?: number;
@@ -214,9 +216,19 @@ export function TrajectoryTimeline({
     }
   }
 
+  const focused = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const element = container.current;
     if (!element) return;
+    if (initialFocus && focused.current !== initialFocus) {
+      const index = rows.findIndex(
+        (row) => "node" in row && row.node.id === initialFocus
+      );
+      if (index >= 0) {
+        element.scrollTop = Math.max(0, (index - 2) * ROW_HEIGHT);
+        focused.current = initialFocus;
+      }
+    }
     const anchor = scrollAnchor.current;
     const height = element.clientHeight || 800;
     // Virtual rows may be unmounted when a segment is prepended or evicted.
@@ -250,7 +262,7 @@ export function TrajectoryTimeline({
         ? current
         : { top, height }
     );
-  }, [rows]);
+  }, [rows, initialFocus]);
 
   function resetScroll() {
     scrollAnchor.current = null;
