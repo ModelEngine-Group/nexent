@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 
 from contracts.constants import environment
-from infrastructure.sandbox_deployment import get_sandbox_minio_client
+from runtime.sandbox.deployment import get_sandbox_minio_client
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.utils.observer import MessageObserver
 

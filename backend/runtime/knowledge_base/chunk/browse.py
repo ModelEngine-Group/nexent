@@ -25,7 +25,7 @@ from runtime.knowledge_base.data_revision import knowledge_data_revision
 from runtime.knowledge_base.files.publication import published_files, published_job
 from runtime.knowledge_base.sample import PublishedKnowledgeReader
 
-from infrastructure.knowledge_runtime import knowledge_chunks_ports
+from runtime.knowledge_base.ports.resources import knowledge_chunks_ports
 from infrastructure.vdb.native_knowledge import native_chunk_window
 
 logger = logging.getLogger(__name__)

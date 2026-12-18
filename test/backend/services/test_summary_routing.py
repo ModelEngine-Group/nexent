@@ -19,7 +19,7 @@ from nexent.core.concurrency import (
 from nexent.storage.errors import DeadlineExceeded, OperationCancelled
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 def tool(names, display=None, kind="KnowledgeBaseSearchTool"):

@@ -7,12 +7,12 @@ from uuid import uuid4
 
 import pytest
 
-from infrastructure.trace.trajectory_reader import (
+from telemetry.trajectory.reader import (
     PREVIEW_BYTES,
     TrajectoryReadBudgetExceeded,
     read_text,
 )
-from infrastructure.trace.trajectory_store import (
+from telemetry.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
 )

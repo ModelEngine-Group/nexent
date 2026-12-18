@@ -10,7 +10,7 @@ from agentos.ingress.automation import CapabilityResolution
 from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, AgentOperation
 from contracts.constants import environment
 from contracts.errors.exceptions import AutomationCapabilityNotReadyError
-from infrastructure.agentos_identity import verify_call
+from permission.identity.agentos import verify_call
 from management.services.automation import capabilities as management
 from runtime.agentos.routers import automation
 

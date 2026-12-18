@@ -29,7 +29,7 @@ from nexent.storage.models import (
 )
 from pydantic import Field, ValidationError
 
-from infrastructure.knowledge_runtime import knowledge_manifest_ports
+from runtime.knowledge_base.ports.resources import knowledge_manifest_ports
 from infrastructure.rdb.knowledge_jobs import FILES
 
 logger = logging.getLogger(__name__)

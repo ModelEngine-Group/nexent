@@ -6,9 +6,9 @@ from __future__ import annotations
 import json
 from contextlib import closing
 
-from infrastructure.trace.trajectory_bodies import body_source, body_strings
-from infrastructure.trace.trajectory_io import TrajectoryCorrupt
-from infrastructure.trace.trajectory_reader import (
+from telemetry.trajectory.bodies import body_source, body_strings
+from telemetry.trajectory.io import TrajectoryCorrupt
+from telemetry.trajectory.reader import (
     PREVIEW_BYTES,
     TEXT_REFERENCE_BYTES,
     JSONReader,
@@ -17,7 +17,7 @@ from infrastructure.trace.trajectory_reader import (
     read_text,
     select_text,
 )
-from infrastructure.trace.trajectory_store import business_id
+from telemetry.trajectory.store import business_id
 
 from .access import authorize
 from .archive import Archive

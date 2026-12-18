@@ -13,8 +13,8 @@ from agentos.protocol import RUN_ID_PATTERN, AgentStop, CompatibilityStop, Creat
 from contracts.constants import environment
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from permission.identity.context import trusted_identity
-from infrastructure.agentos_client import management_client
-from infrastructure.agentos_identity import ServicePrincipal
+from web.agentos_client import management_client
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import RunIdentity, active_creator_owner, request_runtime_creator_stop
 from infrastructure.rdb.conversation_state import conversation_belongs_to
 from infrastructure.rdb.first_conversation_submission import stop_queued_turn

@@ -10,7 +10,7 @@ import pytest
 
 from agentos.protocol import AgentOperation, NAMESPACE
 from contracts.constants import environment
-from infrastructure.agentos_identity import sign_call
+from permission.identity.agentos import sign_call
 from runtime.agentos.prepared import run as prepared_run
 from test.backend.app.test_agentos_prepared_run import ACTOR, payload, runtime
 

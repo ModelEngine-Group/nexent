@@ -13,7 +13,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from agentos.protocol import ManagementOperation, WorkbenchDebugSkillLookup, WorkbenchSkillLookup, WorkbenchSkillMounts
 from contracts.constants import environment
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from infrastructure.rdb import workbench_mounts
 from infrastructure.redis import workbench_debug_grant
 from management.api.agent import workbench_callback

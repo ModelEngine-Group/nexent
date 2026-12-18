@@ -68,6 +68,8 @@ sys.modules["management.db.tag.repository"] = _tag_management_db_mock
 sys.modules.setdefault("management.db.skill.repository", MagicMock())
 sys.modules.setdefault("management.db.identity.group", MagicMock())
 sys.modules.setdefault("infrastructure.rdb.client", MagicMock())
+sys.modules.setdefault("infrastructure.rdb.membership", MagicMock())
+sys.modules.setdefault("infrastructure.rdb.agent_snapshot_records", MagicMock())
 sys.modules.setdefault("management.db.knowledge_base.repository", MagicMock())
 sys.modules.setdefault("infrastructure.rdb.model_records", MagicMock())
 sys.modules.setdefault("management.db.mcp.remote", MagicMock())
@@ -178,8 +180,8 @@ sys.modules["management.services.agent.transfer"] = _agent_service_mock
 
 _notification_service_mock = MagicMock()
 sys.modules["management.services.notification.service"] = _notification_service_mock
-sys.modules["infrastructure.file_reads"] = MagicMock()
-sys.modules["infrastructure.icon_objects"] = MagicMock()
+sys.modules["infrastructure.object_storage.file_reads"] = MagicMock()
+sys.modules["infrastructure.object_storage.icons"] = MagicMock()
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import UnauthorizedError

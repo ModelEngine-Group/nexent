@@ -188,7 +188,7 @@ def test_fail_interrupted_uploads_claims_before_deleting_partial_object(monkeypa
         return DeleteReceipt(context.operation_id, True)
     store.delete.side_effect = delete
     ports = MagicMock(return_value=nullcontext(store))
-    _install_module(monkeypatch, "infrastructure.file_objects", file_object_ports=ports)
+    _install_module(monkeypatch, "infrastructure.object_storage.deletion_grants", file_object_ports=ports)
 
     assert startup_recovery_service.fail_interrupted_uploads(cutoff, "nexent-config") == 1
     assert records_ports.call_args_list[0].args == ("nexent-config",)
@@ -242,8 +242,8 @@ def test_failed_legacy_delete_only_accepts_confirmed_absence(monkeypatch, physic
         inspection.stat.side_effect = Unavailable()
     ports = MagicMock(return_value=nullcontext(store))
     reads = MagicMock(return_value=nullcontext(inspection))
-    _install_module(monkeypatch, "infrastructure.file_objects", file_object_ports=ports)
-    _install_module(monkeypatch, "infrastructure.file_reads", file_read_ports=reads)
+    _install_module(monkeypatch, "infrastructure.object_storage.deletion_grants", file_object_ports=ports)
+    _install_module(monkeypatch, "infrastructure.object_storage.file_reads", file_read_ports=reads)
     assert startup_recovery_service.fail_interrupted_uploads(datetime(2026, 9, 1), "nexent-northbound") == 1
     context = ports.call_args.kwargs["context"]
     ref = ObjectRef("files", "knowledge/a:legacy.pdf")

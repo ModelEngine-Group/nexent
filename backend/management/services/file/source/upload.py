@@ -17,7 +17,7 @@ from nexent.core.concurrency import (
 from nexent.storage.errors import InvalidInput, OutcomeUnknown
 from nexent.storage.models import OperationContext
 
-from infrastructure.source_upload import source_upload_ports
+from infrastructure.storage.files.source_upload import source_upload_ports
 
 logger = logging.getLogger(__name__)
 

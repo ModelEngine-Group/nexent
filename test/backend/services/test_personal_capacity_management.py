@@ -8,8 +8,8 @@ import pytest
 from agentos.knowledge.collections import KnowledgeCollectionsUsageResult
 from nexent.storage.errors import ScopeDenied
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_search import knowledge_search_revision
+from agentos.identity import ServicePrincipal
+from tools.knowledge.search import knowledge_search_revision
 from test.backend.services.test_cleanse_jobs import context
 
 

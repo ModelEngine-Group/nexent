@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
 from agentos.protocol import AgentRunReference, AgentStop
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from runtime.agentos.conversation import confirmation
 

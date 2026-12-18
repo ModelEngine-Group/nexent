@@ -32,12 +32,12 @@ from runtime.knowledge_base.chunk.executor import (
 from runtime.knowledge_base.chunk.view import ChunkReadView
 from runtime.knowledge_base.jobs import KnowledgeJobs
 
-from infrastructure.knowledge_chunk_mutations import (
+from runtime.knowledge_base.ports.chunk_mutations import (
     knowledge_chunk_mutation_ports,
     knowledge_chunk_vector_ports,
     knowledge_creation_vector_ports,
 )
-from infrastructure.knowledge_runtime import knowledge_chunks_ports
+from runtime.knowledge_base.ports.resources import knowledge_chunks_ports
 from infrastructure.vdb.native_chunk_mutation import native_mutation_port
 
 logger = logging.getLogger(__name__)

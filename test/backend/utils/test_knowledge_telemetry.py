@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from infrastructure.trace import knowledge as knowledge_telemetry
+from management.services.knowledge_base import ingestion_metrics as knowledge_telemetry
 
 
 def test_span_kind_distinguishes_storage_tools_from_chains():

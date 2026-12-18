@@ -14,8 +14,8 @@ from agentos.protocol import (
 )
 from contracts.constants import environment
 from agentos.errors import RuntimeServiceUnavailableError
-from infrastructure.agentos_client import AgentOSClient
-from infrastructure.model_text import remove_think_blocks
+from web.agentos_client import AgentOSClient
+from plugins.model.text import remove_think_blocks
 from nexent.core.concurrency.cancellation import RunTerminated
 
 from web.client import create_httpx_client

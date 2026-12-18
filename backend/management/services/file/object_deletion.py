@@ -37,10 +37,10 @@ from nexent.storage.models import (
     WriteOutcome,
 )
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.file_objects import file_object_ports
+from agentos.identity import ServicePrincipal
+from infrastructure.object_storage.deletion_grants import file_object_ports
 from infrastructure.rdb.storage_ledger import HISTORY, LEDGER
-from infrastructure.storage_ledger import ledger_record_ports
+from infrastructure.storage.files.ledger import ledger_record_ports
 
 logger = logging.getLogger(__name__)
 DENIED = "You don't have permission to delete this file"

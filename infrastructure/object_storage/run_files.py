@@ -10,7 +10,7 @@ from uuid import uuid4
 from nexent.storage.errors import InvalidInput, ScopeDenied, StorageError
 from nexent.storage.models import ObjectRef, OperationContext, StorageScope
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.object_storage.composition import (
     _configured_client,
     _configured_environment,

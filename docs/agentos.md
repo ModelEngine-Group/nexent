@@ -13,7 +13,7 @@
 |`callbacks.py`|在 Management 回调中校验路径、请求方法、大小、签名和对应 DTO|
 |`errors.py`、`runtime_metadata.py`、`settings.py`|共享异常、元数据校验和可序列化配置|
 
-包内禁止导入 Management、Runtime、Gateway、存储、平台配置和 SDK。宿主通过 `infrastructure/agentos_client.py` 注入密钥、追踪头和开流超时，通过 `runtime/agentos/middleware.py` 注入请求身份上下文，通过 `management/api/system/agentos_request.py` 接入回调。业务权限、资源检查和执行处理器归各自宿主。各服务直接从 `agentos` 包导入协议类型和操作枚举。
+包内禁止导入 Management、Runtime、Gateway、存储、平台配置和 SDK。宿主通过 `web/agentos_client.py` 注入密钥、追踪头和开流超时，通过 `runtime/agentos/middleware.py` 注入请求身份上下文，通过 `management/api/system/agentos_request.py` 接入回调。业务权限、资源检查和执行处理器归各自宿主。各服务直接从 `agentos` 包导入协议类型和操作枚举。
 
 ### 构建与独立调用
 
@@ -109,7 +109,7 @@ Runtime 为待保存的 AgentOS 会话保留从起始标记开始的完整日志
 from web.client import create_httpx_client
 from agentos.protocol import AgentResume, AgentStop
 from contracts.constants.environment import RUNTIME_SERVICE_URL
-from infrastructure.agentos_client import AgentOSClient
+from web.agentos_client import AgentOSClient
 
 client = AgentOSClient(RUNTIME_SERVICE_URL, create_httpx_client)
 # prepared is a Management-authorized PreparedAgentRun.

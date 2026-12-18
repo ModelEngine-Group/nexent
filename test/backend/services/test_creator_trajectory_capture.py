@@ -239,10 +239,10 @@ async def test_managed_worker_receives_creation_context_for_file_capture(creator
     import json
 
     pytest.importorskip("fcntl")
-    from infrastructure.trace.trajectory_processor import (
+    from telemetry.trajectory.processor import (
         LocalTrajectoryProcessor,
     )
-    from infrastructure.trace.trajectory_store import TrajectoryFileStore
+    from telemetry.trajectory.store import TrajectoryFileStore
     from nexent.core.concurrency import (
         LanePolicy,
         ManagedTaskSpec,

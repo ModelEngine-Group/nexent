@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from infrastructure.file_processing import parser
+from management.services.file.processing import parser
 
 
 def test_lazy_initialization_sets_limits_before_core_import(mocker, monkeypatch):

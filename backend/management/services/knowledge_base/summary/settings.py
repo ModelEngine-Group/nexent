@@ -15,8 +15,8 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded
 from nexent.storage.models import OperationContext
 
-from infrastructure.knowledge_search import knowledge_search_revision
-from infrastructure.knowledge_summary import summary_ports
+from tools.knowledge.search import knowledge_search_revision
+from infrastructure.storage.knowledge.summary import summary_ports
 
 logger = logging.getLogger(__name__)
 

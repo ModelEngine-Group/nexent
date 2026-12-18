@@ -8,7 +8,7 @@ import pytest
 from botocore.exceptions import ReadTimeoutError
 from nexent.storage.errors import ScopeDenied
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.object_storage import run_files
 
 

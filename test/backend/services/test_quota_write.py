@@ -6,7 +6,7 @@ from contextlib import contextmanager
 import pytest
 from contracts.errors.exceptions import PlatformQuotaConflictError
 
-from infrastructure import tenant_quota_read as records_module
+from infrastructure.storage.quota import tenant as records_module
 from test.backend.services.test_cleanse_authorization import resources  # noqa: F401
 from test.backend.services.test_cleanse_jobs import context
 from test.backend.services.test_platform_quota_read import platform  # noqa: F401
@@ -21,7 +21,7 @@ MB = 1024 * 1024
 def writing(allocation):  # noqa: F811
     from management.services.knowledge_base.quota.write import QuotaWriter
 
-    from infrastructure.quota_write import bind_quota_write_records
+    from infrastructure.storage.quota.write import bind_quota_write_records
 
     s = allocation
     table = records_module.config_table

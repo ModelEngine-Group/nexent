@@ -104,7 +104,7 @@ def test_trusted_outlet_postgres_lifecycle(monkeypatch):
             with engine.connect() as connection:
                 model_id = connection.execute(select(ModelRecord.model_id).where(ModelRecord.display_name == label)).scalar_one()
             old = get_model_by_model_id(model_id, "tenant")
-            from infrastructure.model_catalog_loader import resolve_reasoning_capability
+            from plugins.model.catalog import resolve_reasoning_capability
             profile = build_legacy_outlet_snapshot(old, legacy_capability=resolve_reasoning_capability(
                 old["model_name"], old["base_url"], old["model_factory"]), migrated_at="2026-11-16T00:00:00Z")
             if label == "frozen":

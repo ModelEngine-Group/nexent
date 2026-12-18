@@ -13,8 +13,9 @@ from agentos.errors import (
     RuntimeServiceUnavailableError,
 )
 
-from infrastructure.agentos_client import AgentOSClient
-from infrastructure.agentos_identity import ServicePrincipal, verify_call
+from web.agentos_client import AgentOSClient
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import verify_call
 
 
 def request():

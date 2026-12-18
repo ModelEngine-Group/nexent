@@ -7,7 +7,7 @@ from agentos.knowledge.protocol import KnowledgeFileDelete, KnowledgeFileUpload
 from nexent.storage.errors import ScopeDenied
 from runtime.knowledge_base.jobs import KnowledgeJobs
 
-from infrastructure.knowledge_runtime import knowledge_runtime_ports
+from runtime.knowledge_base.ports.resources import knowledge_runtime_ports
 
 
 def require_knowledge_grant(reference, grant, *, action):
@@ -43,7 +43,7 @@ def knowledge_jobs(actor, grant, *, context):
 
 def management_knowledge_client():
     """Use the signed AgentOS transport for Management-owned resources."""
-    from infrastructure.agentos_client import management_client
+    from web.agentos_client import management_client
 
     return management_client()
 
@@ -52,7 +52,7 @@ def default_service():
     from runtime.knowledge_base.admission import KnowledgeService
     from runtime.model.inference import ModelService
 
-    from infrastructure.model_adapter import get_adapter_from_config
+    from plugins.model.adapter import get_adapter_from_config
     from infrastructure.rdb.model_invocation import read_invocation_model
 
     return KnowledgeService(

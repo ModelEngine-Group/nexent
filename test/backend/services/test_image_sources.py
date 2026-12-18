@@ -11,7 +11,7 @@ import pytest
 from nexent.storage.errors import InvalidInput
 from nexent.storage.models import ObjectRef, OperationContext, Revision
 
-from infrastructure.file_processing import image_sources as module
+from web.server import image_sources as module
 
 
 def context():

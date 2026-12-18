@@ -2,8 +2,8 @@
 """Own and enforce the scope of NL2Agent tool calls from Runtime."""
 
 from agentos.protocol import NL2AgentToolCall
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.nl2agent_tool_scope import (
+from agentos.identity import ServicePrincipal
+from permission.authorization.nl2agent_tool_scope import (
     NL2AgentToolScopeUnavailable,
     close_nl2agent_tool_grant as close_tool_grant,
     open_nl2agent_tool_grant as open_tool_grant,

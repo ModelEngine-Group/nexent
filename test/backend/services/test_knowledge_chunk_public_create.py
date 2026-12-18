@@ -20,7 +20,7 @@ from nexent.storage.errors import (
     ScopeDenied,
 )
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.fixture

@@ -30,7 +30,7 @@ from runtime.knowledge_base.ingestion.worker import (
     read_knowledge_job,
 )
 
-from infrastructure.knowledge_runtime import knowledge_deletion_ports
+from runtime.knowledge_base.ports.resources import knowledge_deletion_ports
 from infrastructure.vdb.native_file_cleanup import delete_native_file_generations
 
 logger = logging.getLogger(__name__)

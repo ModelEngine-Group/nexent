@@ -6,7 +6,7 @@ import logging
 
 import redis
 from contracts.constants.environment import REDIS_URL
-from infrastructure.system_configuration.catalog import (
+from contracts.system.settings_catalog import (
     DEFAULT_CATALOG,
     ConfigValue,
     SystemConfigurationSnapshot,

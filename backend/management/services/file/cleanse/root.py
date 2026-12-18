@@ -27,12 +27,10 @@ from nexent.storage.models import (
     TaskEnvelope,
 )
 
-from infrastructure.file_processing.isolated import ensure_isolation_available
-from infrastructure.file_processing.root_process import READY
-from infrastructure.knowledge_cleanse import (
-    cleanse_dispatch_ports,
-    knowledge_cleanse_queue,
-)
+from management.services.file.processing.isolated import ensure_isolation_available
+from management.services.file.processing.root_process import READY
+from infrastructure.storage.knowledge.cleanse import cleanse_dispatch_ports
+from management.services.file.cleanse.queue import knowledge_cleanse_queue
 
 logger = logging.getLogger(__name__)
 

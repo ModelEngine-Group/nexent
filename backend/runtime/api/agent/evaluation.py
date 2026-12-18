@@ -18,7 +18,7 @@ from runtime.agentos.prepared.evaluation import execute_prepared_evaluation
 from starlette.responses import JSONResponse
 
 from web.server.agentos_lifecycle import run_until_disconnect
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 router = APIRouter(prefix="/agent-evaluations")
 

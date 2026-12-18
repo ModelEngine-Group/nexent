@@ -407,7 +407,7 @@
       }
     },
     "model_catalog": {
-      "infrastructure.model_capacity_catalog": {
+      "plugins.model.capacity_catalog": {
         "CATALOG": "CATALOG"
       }
     },

@@ -4,7 +4,7 @@
 from nexent.storage.errors import Conflict
 from nexent.storage.models import Comparison, FieldPatch, PageRequest, RecordQuery
 
-from infrastructure.quota_write import CONFIGS
+from infrastructure.storage.quota.write import CONFIGS
 
 
 class QuotaConfigurationRecords:

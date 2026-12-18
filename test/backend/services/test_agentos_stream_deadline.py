@@ -11,7 +11,7 @@ import pytest
 from agentos.protocol import AgentResume
 from contracts.constants import environment
 from agentos.errors import RuntimeServiceTimeoutError
-from infrastructure.agentos_client import AgentOSClient
+from web.agentos_client import AgentOSClient
 
 
 @pytest.fixture

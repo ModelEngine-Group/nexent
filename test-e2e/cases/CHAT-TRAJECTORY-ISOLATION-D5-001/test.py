@@ -36,7 +36,7 @@ from infrastructure.rdb.conversation_record import (
     ConversationRecord,
 )
 from infrastructure.rdb.trajectory.capture import CaptureCatalog
-from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
+from telemetry.trajectory.store import CaptureIdentity, TrajectoryFileStore
 
 pytestmark = [
     pytest.mark.case_id("CHAT-TRAJECTORY-ISOLATION-D5-001"),
@@ -309,7 +309,7 @@ def test_pg_cleanup_continuation_rechecks_actor_tenant_and_fixed_cutoff(pg_scope
     _, foreign = add_run(scope, scope.identity_b, age_days=8)
     preserved = {path: path.read_bytes() for path in (newer, foreign)}
     expected_bytes = sum(path.stat().st_size for path in old_paths)
-    caplog.set_level("INFO", logger="infrastructure.trace.trajectory_audit")
+    caplog.set_level("INFO", logger="telemetry.trajectory.audit")
 
     actor = scope.superuser
     cleanup = {"before_days": 7, "tenant_id": scope.identity_a.tenant_id}

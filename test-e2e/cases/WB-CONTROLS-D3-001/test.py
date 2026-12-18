@@ -12,12 +12,12 @@ from sqlalchemy.orm import Session
 from agentos.protocol import AgentRunReference, EvaluationSkillTool
 from contracts.constants import environment
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import workbench_skill_records
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
-from infrastructure.skill_execution import capture_skill_files
+from tools.skill.execution import capture_skill_files
 from management.services.agent import workbench
-from infrastructure.rdb.agent_snapshot.compiler import _export_resource
+from tools.snapshot.compiler import _export_resource
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
 from runtime.agentos.prepared import evaluation as prepared_evaluation, skills as prepared_skills

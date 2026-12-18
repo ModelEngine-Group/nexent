@@ -13,7 +13,7 @@ from contracts.constants.environment import RUNTIME_SERVICE_URL
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
-from infrastructure.agentos_client import AgentOSClient
+from web.agentos_client import AgentOSClient
 
 logger = logging.getLogger("prompt_service")
 

@@ -50,7 +50,7 @@ def install_business_constant_stubs(source):
 # Preserve the unaffected exports of other merged business modules as well.
 for _module in [
     "contracts.constants.constants",
-    "infrastructure.model_capacity_catalog",
+    "plugins.model.capacity_catalog",
     "contracts.evaluation.requests",
     "contracts.errors.codes",
     "contracts.errors.exceptions",

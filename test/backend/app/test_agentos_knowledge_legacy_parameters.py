@@ -8,7 +8,7 @@ from nexent.core.agents.contracts.config import ToolConfig
 from runtime.agentos.prepared import knowledge as prepared_knowledge
 from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.mark.parametrize("raw,expected", [

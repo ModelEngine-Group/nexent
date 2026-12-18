@@ -27,7 +27,7 @@ sys.modules["infrastructure.rdb.memory_provider_config_param"] = param_db_mod
 services_pkg = types.ModuleType("services")
 sys.modules["services"] = services_pkg
 
-plugin_loader_mod = types.ModuleType("infrastructure.memory.plugins")
+plugin_loader_mod = types.ModuleType("plugins.memory.loader")
 
 
 class FakePluginInfo:
@@ -60,7 +60,7 @@ class FakePluginLoader:
 
 
 plugin_loader_mod.PluginLoader = FakePluginLoader
-sys.modules["infrastructure.memory.plugins"] = plugin_loader_mod
+sys.modules["plugins.memory.loader"] = plugin_loader_mod
 
 from management.services.memory.providers.configuration import (
     MemoryProviderConfigService,

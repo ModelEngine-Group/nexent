@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from agentos.protocol import PreparedSkillCreatorRun
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from nexent.core.agents.contracts.config import ModelConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter

@@ -10,14 +10,14 @@ from collections.abc import Callable
 from typing import Any, Dict, List, Optional, Union
 
 from contracts.constants.environment import ROOT_DIR
-from infrastructure.skill_local_config import overlay_skill_config_files
+from tools.skill.local_config import overlay_skill_config_files
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ForbiddenError, SkillException
 from management.db.identity.group import query_group_ids_by_user
 from management.db.skill import repository as skill_db
 from management.services.skill.local_config import SkillConfigPaths
-from infrastructure.skill_yaml_cache import skill_yaml_cache
+from tools.skill.cache import skill_yaml_cache
 from nexent.skills import SkillManager
 from nexent.skills.skill_loader import SkillLoader
 from nexent.skills.text_codec import DecodedSkillFile, decode_skill_text
@@ -144,7 +144,7 @@ from management.services.skill.files import (
     _zip_members,
     get_skill_manager,
 )
-from infrastructure.skill_yaml import (
+from tools.skill.configuration import (
     _apply_inline_comment_to_scalar,
     _comment_from_map_block_header,
     _comment_text_from_token,
@@ -183,7 +183,7 @@ from management.services.skill.permission import (
     _has_skill_access_changes,
     _validate_skill_access_update,
 )
-from infrastructure.workbench_skill_execution import _to_group_id_set, can_view_skill, resolve_skill_permission
+from permission.authorization.workbench_skills import _to_group_id_set, can_view_skill, resolve_skill_permission
 
 __all__ = (
     "UnsupportedSkillFilePreview",

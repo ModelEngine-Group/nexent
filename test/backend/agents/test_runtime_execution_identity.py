@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from runtime.execution.identity import ensure_request_run_id, resolve_execution_run_id
-from infrastructure.workspace_paths import create_run_workspace
+from runtime.execution.workspace_paths import create_run_workspace
 
 
 def test_request_identity_is_stable_and_separate_from_public_identifiers():

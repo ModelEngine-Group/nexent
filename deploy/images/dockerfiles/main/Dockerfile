@@ -155,8 +155,16 @@ COPY --from=litellm-models /litellm_models.json /opt/nexent/litellm_models.json
 COPY infrastructure /opt/infrastructure
 COPY web /opt/web
 COPY backend/agentos /opt/backend/agentos
+COPY backend/plugins/model /opt/backend/plugins/model
+COPY backend/plugins/evaluation /opt/backend/plugins/evaluation
+COPY backend/telemetry /opt/backend/telemetry
+COPY backend/tools/automation /opt/backend/tools/automation
+COPY backend/tools/local /opt/backend/tools/local
+COPY backend/tools/skill /opt/backend/tools/skill
+COPY backend/tools/snapshot /opt/backend/tools/snapshot
+COPY backend/tools/knowledge /opt/backend/tools/knowledge
 COPY backend/tools/nl2agent /opt/backend/tools/nl2agent
-COPY backend/tools/__init__.py backend/tools/bindings.py backend/tools/portable.py /opt/backend/tools/
+COPY backend/tools/langchain_plugins.py backend/tools/mcp_execution.py backend/tools/__init__.py backend/tools/bindings.py backend/tools/portable.py /opt/backend/tools/
 COPY VERSION /opt/nexent/VERSION
 COPY --chmod=0755 deploy/common/run-sql-migrations.sh deploy/common/start-backend.sh /opt/nexent/scripts/
 
@@ -229,8 +237,7 @@ COPY backend/plugins/memory /opt/backend/plugins/memory
 COPY backend/tools/langchain /opt/backend/tools/langchain
 COPY backend/contracts /opt/backend/contracts
 COPY backend/permission/__init__.py /opt/backend/permission/
-COPY backend/permission/authorization/agent_debug.py backend/permission/authorization/knowledge_scope.py backend/permission/authorization/knowledge_search.py /opt/backend/permission/authorization/
-COPY backend/permission/authorization/dac.py backend/permission/authorization/models.py /opt/backend/permission/authorization/
+COPY backend/permission/authorization /opt/backend/permission/authorization
 COPY backend/ext_components/__init__.py /opt/backend/ext_components/
 COPY backend/ext_components/aidp/__init__.py /opt/backend/ext_components/aidp/
 COPY backend/ext_components/aidp/consts /opt/backend/ext_components/aidp/consts

@@ -13,7 +13,7 @@ from nexent.storage.errors import (
     Unavailable,
 )
 
-from infrastructure.knowledge_vectors import _configured_client
+from infrastructure.vdb.knowledge_layout import _configured_client
 from infrastructure.rdb.composition import close_owned, record_engine
 from infrastructure.vdb.native_knowledge import (
     INGEST_GENERATION,

@@ -12,7 +12,7 @@ from management.services.agent.preparation.knowledge_search import (
 from nexent.core.agents.contracts.config import ToolConfig
 
 from web.client import create_httpx_client
-from infrastructure.agentos_client import AgentOSClient
+from web.agentos_client import AgentOSClient
 
 
 async def validate_knowledge_tool(request, tenant_id, user_id):

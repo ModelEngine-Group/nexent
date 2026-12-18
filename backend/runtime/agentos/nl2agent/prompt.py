@@ -3,14 +3,14 @@
 
 import json
 import logging
-from infrastructure.agentos_client import management_client
+from web.agentos_client import management_client
 
 from nexent.core.concurrency import run_blocking
 from runtime.agentos.nl2agent.catalog import project_creator_catalog
 
-from infrastructure.nl2agent_binding_facts import verified_binding_facts
-from infrastructure.nl2agent_draft_validation import AGENT_DRAFT_FIELD_ORDER
-from infrastructure.redis.nl2agent_prompt_workflow import (
+from tools.nl2agent.binding_facts import verified_binding_facts
+from tools.nl2agent.draft_validation import AGENT_DRAFT_FIELD_ORDER
+from tools.nl2agent.prompt_workflow import (
     binding_revision,
     read_pending_prompt,
     refresh_prompt_basis,

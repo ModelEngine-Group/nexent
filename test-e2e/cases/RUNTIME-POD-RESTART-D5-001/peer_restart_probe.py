@@ -24,7 +24,7 @@ from management.db.evaluation.runs import (
 )
 from management.db.evaluation.sets import create_evaluation_set, get_evaluation_set_cases_all, insert_evaluation_set_cases
 from management.services.evaluation.dispatch import dispatch_agent_evaluation_run
-from infrastructure.evaluation_scoring import validate_code_evaluator
+from plugins.evaluation.scoring import validate_code_evaluator
 from management.thread_management import config_thread_manager
 
 

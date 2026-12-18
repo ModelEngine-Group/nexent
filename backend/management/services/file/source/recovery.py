@@ -22,7 +22,7 @@ from nexent.storage.models import (
     Sort,
 )
 
-from infrastructure.source_upload import source_candidate_ports, source_recovery_ports
+from infrastructure.storage.files.source_upload import source_candidate_ports, source_recovery_ports
 
 DATASET = "source_reconciliation_candidates"
 

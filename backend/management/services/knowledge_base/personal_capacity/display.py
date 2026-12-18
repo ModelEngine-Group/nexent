@@ -12,7 +12,7 @@ from nexent.storage.errors import (
 )
 from nexent.storage.models import Comparison, PageRequest, RecordQuery
 
-from infrastructure.personal_capacity_display import (
+from infrastructure.storage.quota.personal_capacity_display import (
     CAS,
     EMAILS,
     personal_capacity_display_ports,

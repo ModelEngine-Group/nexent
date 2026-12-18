@@ -12,7 +12,7 @@ from nexent.storage.models import ObjectRef, OperationContext
 
 
 def test_exact_read_port_and_body_timeout_close_once(mocker):
-    from infrastructure import file_reads
+    from infrastructure.object_storage import file_reads
 
     raw = Mock()
     body = Mock()
@@ -39,7 +39,7 @@ def test_exact_read_port_and_body_timeout_close_once(mocker):
     ('/legacy/attachments/a:colon', 'legacy', 'attachments/a:colon'),
 ])
 def test_attachment_size_requests_one_head_and_closes(mocker, name, bucket, key):
-    from infrastructure import file_reads
+    from infrastructure.object_storage import file_reads
 
     raw = Mock()
     raw.head_object.return_value = {'ContentLength': 123, 'ETag': 'revision'}
@@ -58,7 +58,7 @@ def test_attachment_size_requests_one_head_and_closes(mocker, name, bucket, key)
     ReadTimeoutError(endpoint_url='https://private.invalid'),
 ])
 def test_attachment_size_preserves_zero_without_another_request(mocker, error):
-    from infrastructure import file_reads
+    from infrastructure.object_storage import file_reads
 
     raw = Mock()
     raw.head_object.side_effect = error

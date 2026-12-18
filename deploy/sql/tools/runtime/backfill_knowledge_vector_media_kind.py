@@ -52,9 +52,9 @@ from runtime.knowledge_base.data_revision import knowledge_data_revision
 from runtime.knowledge_base.jobs import KnowledgeJobs
 from runtime.knowledge_base.files.publication import published_files, published_job
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_runtime import knowledge_chunks_ports
-from infrastructure.knowledge_vectors import bind_knowledge_media_vectors
+from agentos.identity import ServicePrincipal
+from runtime.knowledge_base.ports.resources import knowledge_chunks_ports
+from infrastructure.vdb.knowledge_layout import bind_knowledge_media_vectors
 
 
 def _evidence(record, resource, manifests, jobs, view, *, context):

@@ -64,8 +64,8 @@ def test_relocated_service_implementations_stay_below_1500_lines():
     # These shared contracts belonged to the service migration. Later API/DB
     # relocations have separate ownership checks in test_api_db_directory_architecture.
     paths.extend(BACKEND / "contracts" / name for name in (
-        "__init__.py", "a2a.py", "agent.py", "automation.py", "file.py",
-        "knowledge.py", "model.py", "constants/constants.py", "tag.py",
+        "__init__.py", "integration/a2a.py", "agent/requests.py", "agent/automation.py", "file/upload.py",
+        "knowledge/scope.py", "model/requests.py", "constants/constants.py", "system/tag.py",
     ))
     oversized = {}
     for path in paths:
@@ -76,8 +76,8 @@ def test_relocated_service_implementations_stay_below_1500_lines():
 
 
 def test_plugin_root_still_resolves_to_backend_resources():
-    from infrastructure.memory import plugins
-    from infrastructure.memory import plugins as management_plugins
+    from plugins.memory import loader as plugins
+    from plugins.memory import loader as management_plugins
 
     assert management_plugins.BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR == plugins.BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR
     assert plugins.BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR == BACKEND / "plugins/memory"

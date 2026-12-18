@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
 from agentos.protocol import AgentMemoryStored
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from runtime.agentos.memory import delivery as memory_delivery
 
 _ACTOR = ServicePrincipal("actor", "tenant")

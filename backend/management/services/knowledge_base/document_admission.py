@@ -25,8 +25,8 @@ from nexent.storage.errors import (
 )
 from nexent.storage.models import Comparison, Junction, PageRequest, RecordQuery, Sort
 
-from infrastructure.knowledge_catalog import CATALOG
-from infrastructure.knowledge_document_quota import CONFIGS, document_quota_ports
+from infrastructure.storage.knowledge.catalog import CATALOG
+from infrastructure.storage.knowledge.document_quota import CONFIGS, document_quota_ports
 
 logger = logging.getLogger(__name__)
 

@@ -8,7 +8,7 @@ from agentos.knowledge.protocol import (
 from management.services.knowledge_base.file.reader import KnowledgeFileReader
 from nexent.storage.errors import ScopeDenied
 
-from infrastructure.knowledge_search import knowledge_search_revision
+from tools.knowledge.search import knowledge_search_revision
 
 
 def authorize_chunks_resource(request, actor, *, context, reader=None):

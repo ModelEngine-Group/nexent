@@ -12,7 +12,7 @@ from contracts.errors.exceptions import (
     WorkbenchConfigVersionConflict,
     WorkbenchError,
 )
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.rdb.conversation_admission_state import (
     PreparedTurn,

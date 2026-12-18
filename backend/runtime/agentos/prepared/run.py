@@ -20,7 +20,7 @@ from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, AgentOperation, AgentRunRe
 from contracts.constants.environment import (
     NEXENT_RECOVERY_MODE, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS, RUNTIME_CANCEL_POLL_INTERVAL_SECONDS,
 )
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import (
     ActiveExecutionError, RunIdentity, begin_execution, finish_execution, mark_running, stop_requested, track_execution,
     untrack_execution,

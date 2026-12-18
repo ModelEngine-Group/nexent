@@ -2,7 +2,7 @@
 
 """Canonical prompt naming and compatibility at Agent boundaries."""
 
-from infrastructure.nl2agent_draft_fields import AgentDraftFields
+from tools.nl2agent.draft_fields import AgentDraftFields
 import json
 from types import SimpleNamespace
 

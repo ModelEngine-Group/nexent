@@ -35,7 +35,8 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from infrastructure.rdb import automation_execution as store
 from infrastructure.rdb.automation_ownership import (
     AgentAutomationRun,

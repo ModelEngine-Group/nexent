@@ -13,7 +13,7 @@ SPLIT_MODULES = (
         "management.services.file.service", "management.services.file.access",
         "management.services.file.preview", "management.services.file.image_proxy",
         "management.services.file.upload.utils", "management.services.model.media",
-        "infrastructure.file_processing.conversion",
+        "management.services.file.processing.conversion",
     ),
     (
         "permission.authentication.session", "permission.authentication.northbound",
@@ -24,7 +24,7 @@ SPLIT_MODULES = (
     ("web.server.security_audit", "web.server.request_context"),
     ("management.services.notification.service", "management.services.repository.review_notifications"),
     tuple("management.services.evaluation." + name for name in (
-        "runs", "execution", "scoring", "case_generation", "analysis", "queries", "common")) + ("infrastructure.evaluation_scoring",),
+        "runs", "execution", "scoring", "case_generation", "analysis", "queries", "common")) + ("plugins.evaluation.scoring",),
     tuple("management.services.repository.agent." + name for name in (
         "listing", "icons", "publishing", "installation", "common")),
     tuple("management.services.mcp." + name for name in (

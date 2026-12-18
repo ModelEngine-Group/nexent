@@ -17,7 +17,7 @@ from management.services.knowledge_base.legacy.vector_file_links import (
 )
 from nexent.storage.errors import NotFound, ScopeDenied
 
-from infrastructure.knowledge_deletion import knowledge_deletion_ports
+from infrastructure.storage.knowledge.deletion import knowledge_deletion_ports
 
 
 def authorize_collection(request, actor, *, context, reader=None):

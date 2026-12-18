@@ -10,7 +10,8 @@ from starlette.responses import StreamingResponse
 
 from agentos.protocol import AgentOperation, AgentRunReference
 from contracts.constants import environment
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from infrastructure.rdb.agent_admission import AdmissionClaim
 from web.server import conversation_submission
 from management.services.agent.prepared import turn as prepared_turn

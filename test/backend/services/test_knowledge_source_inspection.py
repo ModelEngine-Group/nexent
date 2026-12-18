@@ -16,7 +16,7 @@ from management.services.knowledge_base.source.inspection import (
 from nexent.storage.errors import Conflict, NotFound, ScopeDenied, Unavailable
 from nexent.storage.models import ObjectMetadata, ObjectRef, Revision, StorageScope
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import cleanse_resources
 from infrastructure.rdb import source_inspection as mapping
 from test.backend.services.test_cleanse_authorization import (

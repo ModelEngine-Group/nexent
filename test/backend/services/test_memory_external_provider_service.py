@@ -153,12 +153,12 @@ sys.modules["nexent.memory"] = memory_pkg
 
 services_pkg = types.ModuleType("services")
 config_service_mod = types.ModuleType("management.services.memory.providers.configuration")
-plugin_loader_mod = types.ModuleType("infrastructure.memory.plugins")
+plugin_loader_mod = types.ModuleType("plugins.memory.loader")
 config_service_mod.MemoryProviderConfigService = MagicMock
 plugin_loader_mod.PluginLoader = MagicMock
 sys.modules["services"] = services_pkg
 sys.modules["management.services.memory.providers.configuration"] = config_service_mod
-sys.modules["infrastructure.memory.plugins"] = plugin_loader_mod
+sys.modules["plugins.memory.loader"] = plugin_loader_mod
 
 from management.services.memory.providers import service as service_module  # noqa: E402
 from management.services.memory.providers.service import MemoryExternalProviderService  # noqa: E402
@@ -289,7 +289,7 @@ def _mock_telemetry(monkeypatch):
         "accepted": MagicMock(),
         "rejected": MagicMock(),
     }
-    from infrastructure.memory import provider as provider_adapter
+    from plugins.memory import provider as provider_adapter
 
     monkeypatch.setattr(provider_adapter, "_tracer", tracer)
     monkeypatch.setattr(provider_adapter, "_provider_requests_total", instruments["requests"])

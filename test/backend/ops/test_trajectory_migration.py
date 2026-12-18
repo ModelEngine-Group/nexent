@@ -26,7 +26,7 @@ def test_query_implementations_belong_to_operations():
     assert not (ROOT / "backend/management/services/trajectory").exists()
     assert not (ROOT / "backend/management/api/observability/trajectory.py").exists()
     source = (
-        ROOT / "infrastructure/trace/trajectory_runtime.py"
+        ROOT / "backend/telemetry/trajectory/runtime.py"
     ).read_text()
     assert "ops." not in source
     assert "maintenance_store=maintenance" not in source
@@ -144,7 +144,7 @@ def test_enabled_ops_serves_private_queries_on_existing_api_prefix(
 
 def test_runtime_capture_has_no_periodic_maintenance(tmp_path, mocker):
     from contracts.constants import environment as config
-    from infrastructure.trace.trajectory_runtime import create_local_processor
+    from telemetry.trajectory.runtime import create_local_processor
 
     mocker.patch("infrastructure.rdb.trajectory.repository.ExecutionRepository")
     settings = SimpleNamespace(

@@ -19,7 +19,7 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded, NotFound, StorageError
 from nexent.storage.models import ObjectRef, OperationContext
 
-from infrastructure.file_reads import file_read_ports
+from infrastructure.object_storage.file_reads import file_read_ports
 
 
 def _stat_download(key):

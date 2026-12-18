@@ -10,7 +10,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import agent_execution
 from runtime.agentos.prepared import run as prepared_run
 from test.backend.app.test_agentos_prepared_run import payload

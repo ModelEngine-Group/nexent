@@ -4,7 +4,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from infrastructure.monitoring import catalog as pure_catalog
+from telemetry.monitoring import catalog as pure_catalog
 from management.services.agent.preparation import monitoring_catalog as catalog_mod
 from management.services.agent.preparation.monitoring_catalog import (
     build_mcp_server_catalog,
@@ -108,7 +108,7 @@ def test_filter_prepared_catalog_projects_used_urls_and_stays_silent_on_full_hit
     payload = [{"url": "https://a.example/mcp", "mcp_server_id": 1},
                {"url": "https://b.example/mcp", "mcp_server_id": 2}]
 
-    with caplog.at_level("WARNING", logger="infrastructure.monitoring.catalog"):
+    with caplog.at_level("WARNING", logger="telemetry.monitoring.catalog"):
         selected = pure_catalog.filter_prepared_catalog(
             payload, ["https://b.example/mcp"], enabled=True, is_debug=False)
 
@@ -121,7 +121,7 @@ def test_filter_prepared_catalog_warns_on_unresolved_used_urls(caplog):
     """A used URL missing from the payload signals configuration drift and is logged."""
     payload = [{"url": "https://a.example/mcp", "mcp_server_id": 1}]
 
-    with caplog.at_level("WARNING", logger="infrastructure.monitoring.catalog"):
+    with caplog.at_level("WARNING", logger="telemetry.monitoring.catalog"):
         # One resolved URL plus one drifted URL: the resolved subset survives.
         selected = pure_catalog.filter_prepared_catalog(
             payload, ["https://a.example/mcp", "https://drifted.example/mcp"],
@@ -133,7 +133,7 @@ def test_filter_prepared_catalog_warns_on_unresolved_used_urls(caplog):
     assert unresolved == ["event=monitoring_catalog_url_unresolved urls=['https://drifted.example/mcp']"]
 
     # A payload with no intersection at all keeps degrading to None.
-    with caplog.at_level("WARNING", logger="infrastructure.monitoring.catalog"):
+    with caplog.at_level("WARNING", logger="telemetry.monitoring.catalog"):
         assert pure_catalog.filter_prepared_catalog(
             payload, ["https://other.example/mcp"], enabled=True, is_debug=False) is None
 

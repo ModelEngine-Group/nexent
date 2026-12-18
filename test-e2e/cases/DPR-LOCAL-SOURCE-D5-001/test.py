@@ -31,8 +31,8 @@ def test_local_source_alias_deployment(monkeypatch, tmp_path, record_property):
     )
     from nexent.storage.models import OperationContext, StorageScope
 
-    from infrastructure.agentos_identity import ServicePrincipal
-    from infrastructure.knowledge_ingestion import knowledge_ingestion_ports
+    from agentos.identity import ServicePrincipal
+    from infrastructure.storage.knowledge.ingestion import knowledge_ingestion_ports
     from infrastructure.rdb.account_record import (
         TenantGroupInfo,
         TenantGroupUser,

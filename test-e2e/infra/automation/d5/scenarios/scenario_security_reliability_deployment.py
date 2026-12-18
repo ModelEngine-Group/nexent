@@ -157,7 +157,7 @@ async def _config_sync_isolated() -> None:
 
 
 def verify_workspace_cleanup() -> None:
-    from infrastructure.workspace_cleanup import cleanup_orphaned_agent_workspaces
+    from runtime.execution.workspace_cleanup import cleanup_orphaned_agent_workspaces
 
     with tempfile.TemporaryDirectory(prefix="nexent-rel-003-") as scratch:
         root = Path(scratch) / "workspaces"

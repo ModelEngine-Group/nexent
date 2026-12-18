@@ -13,7 +13,7 @@ from contracts.file.tickets import (
 from fastapi import HTTPException
 from nexent.multi_modal.utils import parse_s3_url
 
-from infrastructure.agent_attachments import (
+from web.server.agent_attachments import (
     _collect_run_minio_files,
     _convert_history_with_minio_files,
     render_query_with_attachments,

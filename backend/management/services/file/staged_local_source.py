@@ -13,12 +13,12 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded, OutcomeUnknown
 from nexent.storage.models import OperationContext
 
-from infrastructure.file_processing.local_source import (
+from management.services.file.processing.local_source import (
     copy_local_source,
     describe_local_upload,
     local_source_location,
 )
-from infrastructure.local_source_staging import local_source_staging_port
+from infrastructure.storage.files.local_source_staging import local_source_staging_port
 
 logger = logging.getLogger(__name__)
 

@@ -74,10 +74,10 @@ from search_probe import prove_deleted_search, prove_search
 from stores import Stores
 
 from web.server.health import install_health_contract
-from infrastructure.agentos_client import AgentOSClient
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.file_processing.objects import bind_cleanse_objects
-from infrastructure.knowledge_vectors import bind_knowledge_vectors
+from web.agentos_client import AgentOSClient
+from agentos.identity import ServicePrincipal
+from infrastructure.object_storage.cleanse_objects import bind_cleanse_objects
+from infrastructure.vdb.knowledge_layout import bind_knowledge_vectors
 from infrastructure.object_storage.composition import bind_source_objects
 from infrastructure.rdb.account_record import (
     TenantGroupInfo,
@@ -651,22 +651,22 @@ def main(run_id, *, dispatch_only=False):
                     "backend/runtime/knowledge_base/search.py",
                     "backend/runtime/knowledge_base/content.py",
                     "backend/management/services/knowledge_base/content_authorization.py",
-                    "infrastructure/knowledge_content.py",
+                    "infrastructure/storage/knowledge/content.py",
                     "backend/management/services/knowledge_base/search_authorization.py",
                     "backend/management/services/knowledge_base/file/authorization.py",
                     "backend/agentos/knowledge/protocol.py",
                     "backend/runtime/agentos/routers/knowledge.py",
                     "backend/management/api/knowledge_base/agentos_authorization.py",
-                    "infrastructure/agentos_client.py",
+                    "web/agentos_client.py",
                     "backend/runtime/knowledge_base/ingestion/dispatch.py",
                     "backend/runtime/knowledge_base/files/deletion.py",
                     "backend/runtime/knowledge_base/jobs.py",
                     "backend/runtime/knowledge_base/ingestion/text.py",
                     "backend/runtime/api/application.py",
-                    "infrastructure/knowledge_cleanse.py",
-                    "infrastructure/knowledge_objects.py",
-                    "infrastructure/knowledge_vectors.py",
-                    "infrastructure/knowledge_runtime.py",
+                    "infrastructure/storage/knowledge/cleanse.py",
+                    "infrastructure/object_storage/knowledge.py",
+                    "infrastructure/vdb/knowledge_layout.py",
+                    "backend/runtime/knowledge_base/ports/resources.py",
                     "infrastructure/rdb/knowledge_dispatch.py",
                     "infrastructure/rdb/cleanse_resources.py",
                     "infrastructure/vdb/vector_schema.py",

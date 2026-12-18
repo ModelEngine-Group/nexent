@@ -210,7 +210,7 @@ At the request boundary, business code only binds the resolved user and Agent me
 ```python
 from nexent.monitor.agent_observability import AgentRunMetadata
 # Backend services obtain the configured monitoring_manager from the infrastructure bootstrap layer
-from infrastructure.trace.bootstrap import monitoring_manager
+from telemetry.bootstrap import monitoring_manager
 
 monitoring_manager.bind_agent_context(AgentRunMetadata(
     tenant_id=tenant_id,

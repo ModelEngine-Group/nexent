@@ -18,7 +18,7 @@ from runtime.agentos.a2a import ingress as a2a_ingress, preparation as a2a_prepa
 from runtime.api.northbound import a2a as northbound_a2a
 from starlette.responses import JSONResponse, StreamingResponse
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.a2a_task_records import (
     A2ATaskTerminalError,
     A2ATaskUnavailableError,

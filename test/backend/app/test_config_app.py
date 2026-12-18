@@ -593,7 +593,7 @@ class TestConfigAppMonitoring:
         from unittest.mock import patch
 
         # Test with monitoring enabled but module not available
-        with patch.dict('sys.modules', {'infrastructure.trace.bootstrap': None}):
+        with patch.dict('sys.modules', {'telemetry.bootstrap': None}):
             with patch('web.server.app_factory.logger') as mock_logger:
                 app = create_app(enable_monitoring=True)
                 assert app is not None

@@ -12,7 +12,7 @@ from management.services.knowledge_base import inventory
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from test.backend.app.test_quota_app import client  # noqa: F401
 
 

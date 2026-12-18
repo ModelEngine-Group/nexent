@@ -6,8 +6,8 @@ import logging
 
 from agentos.protocol import AgentMemoryStore, AgentMemoryStored, memory_context_requires_search
 from nexent.core.agents.orchestration.builtin_tools import STORE_MEMORY_TOOL, build_store_memory_tool
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.memory_io import memory_write_deadline, remaining_time
+from agentos.identity import ServicePrincipal
+from plugins.memory.io import memory_write_deadline, remaining_time
 from nexent.memory.service import MemoryService
 from runtime.agentos.memory.router import get_memory_store_service
 from runtime.agentos.memory.delivery import notify_memory_stored

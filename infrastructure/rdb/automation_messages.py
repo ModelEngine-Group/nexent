@@ -14,7 +14,7 @@ from contracts.errors.exceptions import (
 )
 from sqlalchemy import insert, select, update
 
-from infrastructure.automation_execution import automation_task_revision
+from tools.automation.execution import automation_task_revision
 from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking
 from infrastructure.rdb.automation_execution import (
     lease_is_unexpired,

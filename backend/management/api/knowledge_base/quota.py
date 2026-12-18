@@ -51,7 +51,7 @@ from permission.authentication.session import (
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 from permission.authorization.models import CurrentUser
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 logger = logging.getLogger(__name__)
 

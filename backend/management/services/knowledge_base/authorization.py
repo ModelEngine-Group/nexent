@@ -22,8 +22,8 @@ from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import Comparison, Junction, PageRequest, RecordQuery
 from pydantic import ValidationError
 
-from infrastructure.knowledge_cleanse import knowledge_cleanse_ports
-from infrastructure.knowledge_deletion import knowledge_deletion_ports
+from infrastructure.storage.knowledge.cleanse import knowledge_cleanse_ports
+from infrastructure.storage.knowledge.deletion import knowledge_deletion_ports
 
 
 class KnowledgeAuthorization:

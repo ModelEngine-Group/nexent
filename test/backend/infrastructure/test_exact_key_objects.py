@@ -35,7 +35,7 @@ def test_exact_metadata_uses_original_key_without_path_rewriting(key):
 def test_preview_composition_never_grants_source_write_or_another_key(mocker):
     from types import SimpleNamespace
 
-    from infrastructure import preview_objects
+    from infrastructure.object_storage import preview as preview_objects
 
     mocker.patch.object(preview_objects, '_configured_environment', return_value=SimpleNamespace(MINIO_DEFAULT_BUCKET='owned'))
     client = mocker.patch.object(preview_objects, '_configured_client')

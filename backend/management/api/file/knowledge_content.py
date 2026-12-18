@@ -16,7 +16,7 @@ from permission.authentication.session import get_current_user_id
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 
 from web.server.knowledge_errors import knowledge_error
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 router = APIRouter(prefix="/file/knowledge")
 

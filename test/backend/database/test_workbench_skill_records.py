@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import workbench_skill_records as records
 
 

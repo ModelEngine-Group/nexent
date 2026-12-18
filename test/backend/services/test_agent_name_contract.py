@@ -2,7 +2,7 @@
 
 """Internal write boundaries share identifier validation before side effects."""
 
-from infrastructure.nl2agent_draft_validation import Nl2AgentCompletionError
+from tools.nl2agent.draft_validation import Nl2AgentCompletionError
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from contracts.agent.requests import AgentInfoRequest, ExportAndImportAgentInfo, ExportAndImportDataFormat
 from contracts.access.authentication import AuthenticatedIdentity
-from infrastructure.nl2agent_draft_fields import AgentDraftFields
+from tools.nl2agent.draft_fields import AgentDraftFields
 
 
 @pytest.mark.parametrize("name", ["agent_one", "中文助手", "a" * 100])

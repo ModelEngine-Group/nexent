@@ -8,7 +8,7 @@ from management.services.file import object_deletion as module
 from nexent.storage.errors import DeadlineExceeded
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 async def test_delete_uses_actual_actor_managed_lane_and_finally_cancel(mocker):

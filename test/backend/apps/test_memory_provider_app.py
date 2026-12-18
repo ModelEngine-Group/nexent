@@ -120,12 +120,12 @@ sys.modules["nexent.memory.providers.retry"] = retry_mod
 
 services_pkg = types.ModuleType("services")
 ext_provider_svc_mod = types.ModuleType("management.services.memory.providers.service")
-plugin_loader_mod = types.ModuleType("infrastructure.memory.plugins")
+plugin_loader_mod = types.ModuleType("plugins.memory.loader")
 ext_provider_svc_mod.MemoryExternalProviderService = MagicMock
 plugin_loader_mod.PluginLoader = MagicMock
 sys.modules["services"] = services_pkg
 sys.modules["management.services.memory.providers.service"] = ext_provider_svc_mod
-sys.modules["infrastructure.memory.plugins"] = plugin_loader_mod
+sys.modules["plugins.memory.loader"] = plugin_loader_mod
 
 auth_utils_mod = types.ModuleType("permission.authentication.session")
 auth_utils_mod.get_current_user_id = MagicMock(return_value=("u1", "t1"))

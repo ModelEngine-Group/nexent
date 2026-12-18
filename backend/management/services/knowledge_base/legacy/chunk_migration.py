@@ -16,10 +16,10 @@ from nexent.storage.errors import Conflict, InvalidInput, NotFound, OutcomeUnkno
 from pydantic import ValidationError
 
 from web.client import create_httpx_client
-from infrastructure.agentos_client import AgentOSClient
-from infrastructure.knowledge_cleanse import knowledge_resource_ports
-from infrastructure.knowledge_search import knowledge_search_revision
-from infrastructure.legacy_vectors import legacy_vector_records
+from web.agentos_client import AgentOSClient
+from infrastructure.storage.knowledge.cleanse import knowledge_resource_ports
+from tools.knowledge.search import knowledge_search_revision
+from infrastructure.storage.knowledge.legacy_vectors import legacy_vector_records
 
 
 class LegacyChunkMigration:

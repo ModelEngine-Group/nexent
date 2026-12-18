@@ -33,7 +33,7 @@ from nexent.storage.models import (
     Sort,
 )
 
-from infrastructure.document_tags import document_tag_ports
+from infrastructure.storage.knowledge.document_tags import document_tag_ports
 from infrastructure.rdb.document_tag_records import ASSIGNMENTS, BINDINGS, KNOWLEDGE
 
 logger = logging.getLogger(__name__)

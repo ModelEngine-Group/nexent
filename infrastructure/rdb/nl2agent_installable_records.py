@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
 from contracts.access.roles import has_any_role
 
-from infrastructure.mcp_visibility import filter_visible_mcp_records
+from permission.authorization.mcp_visibility import filter_visible_mcp_records
 from sqlalchemy import and_, func, or_, select
 
 from infrastructure.rdb.account_access import (
@@ -17,7 +17,7 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.mcp_execution_records import McpMarketRecord, McpRecord
 from infrastructure.rdb.nl2agent_drafts import _owned_editable_draft
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillRepository
-from infrastructure.resource_denylist import load_tool_denylist
+from permission.authorization.tool_access import load_tool_denylist
 
 
 def mcp_market_visibility(user_id: str, group_ids: list[int]):

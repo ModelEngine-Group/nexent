@@ -92,7 +92,7 @@ from nexent.storage.models import OperationContext
 from nexent.vector_database.base import VectorDatabaseCore
 
 from web.server.knowledge_errors import knowledge_error
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 router = APIRouter(prefix="/indices")
 service = ElasticSearchService()

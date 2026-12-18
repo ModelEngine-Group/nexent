@@ -21,8 +21,8 @@ from nexent.storage.errors import NotFound, Conflict, DeadlineExceeded, InvalidI
 from nexent.storage.models import PageRequest
 
 from web.client import create_httpx_client
-from infrastructure.agentos_client import AgentOSClient
-from infrastructure.knowledge_cleanse import knowledge_resource_ports
+from web.agentos_client import AgentOSClient
+from infrastructure.storage.knowledge.cleanse import knowledge_resource_ports
 
 
 class RuntimeKnowledgeInspector:

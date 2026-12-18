@@ -41,14 +41,14 @@ from contracts.errors.exceptions import (
     WorkbenchError,
 )
 from agentos.errors import ConversationRunError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.redis.workbench_debug_grant import (
     WorkbenchDebugGrantUnavailable,
     close_workbench_debug_grant,
     open_workbench_debug_grant,
 )
-from infrastructure.agentos_client import AgentOSClient
+from web.agentos_client import AgentOSClient
 from web.server.agentos_events import active_run_error_response, debug_preparation_events
 from management.services.agent.runtime.events import present_ephemeral_stream, present_public_resume
 from nexent.core.concurrency import run_blocking

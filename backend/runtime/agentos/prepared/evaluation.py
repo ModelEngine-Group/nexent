@@ -25,21 +25,21 @@ from contracts.constants.environment import (
     RUNTIME_MCP_CLOSE_TIMEOUT_SECONDS, RUNTIME_MCP_TOOL_TIMEOUT_SECONDS,
 )
 from contracts.errors.exceptions import RunModelControlsError, ValidationError as AgentValidationError
-from infrastructure.a2a_execution import (
+from tools.snapshot.a2a import (
     build_external_agent_config, external_agent_execution_revision, extract_url_from_card,
 )
-from infrastructure.agent_attachments import validate_attachment_references
+from web.server.agent_attachments import validate_attachment_references
 from nexent.core.agents.orchestration.core_policy import apply_agent_core_policy
-from infrastructure.agent_model_config import (
+from plugins.model.configuration import (
     create_model_config_from_record, create_tenant_default_model_config, model_record_revision, normalize_model_revision,
 )
-from infrastructure.agent_model_overrides import (
+from plugins.model.overrides import (
     apply_run_model_generation, get_provider_body_patch, merge_provider_body, provider_body_revision,
 )
 from nexent.core.agents.orchestration.builtin_tools import (
     PLAN_TOOL_NAMES, build_parallel_executor_tool_config, build_plan_tool_configs,
 )
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.object_storage.read_access import require_s3_read_access
 from infrastructure.object_storage.run_files import RunFileStorage
 from infrastructure.rdb.a2a_execution_records import read_external_agent_bindings
@@ -47,7 +47,7 @@ from infrastructure.rdb.agent_model_overrides import read_agent_model_overrides
 from infrastructure.rdb.execution_models import get_model_by_model_id
 from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools
 from infrastructure.redis.client import get_redis_client
-from infrastructure.workspace_paths import create_run_workspace
+from runtime.execution.workspace_paths import create_run_workspace
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.context import ContextManagerConfig
@@ -68,7 +68,7 @@ from runtime.agentos.prepared.knowledge import materialize_knowledge_search
 from runtime.agentos.prepared.langchain import materialize_langchain_tools
 from runtime.agentos.prepared.local_tool import materialize_local_tools
 from runtime.agentos.prepared.mcp import PreparedMCP
-from infrastructure.mcp_header_passthrough import apply_bound_mcp_headers
+from web.server.mcp_header_passthrough import apply_bound_mcp_headers
 from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from runtime.agentos.prepared.memory import materialize_memory
 from runtime.agentos.prepared.skills import materialize_skill_tools, skill_stage_path
@@ -363,7 +363,7 @@ def _build_run_monitoring_catalog(payload, mcp: PreparedMCP, debug: bool):
     is off, for debug runs, or when no MCP tools were materialized; filtering
     failures must never interrupt the business run.
     """
-    from infrastructure.monitoring.catalog import filter_prepared_catalog
+    from telemetry.monitoring.catalog import filter_prepared_catalog
 
     return filter_prepared_catalog(
         getattr(payload, "monitoring_mcp_servers", None), mcp.used_urls,

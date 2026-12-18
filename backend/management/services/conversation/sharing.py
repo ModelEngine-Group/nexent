@@ -18,7 +18,7 @@ from management.db.conversation.share import (
 )
 from management.services.conversation.service import get_conversation_history_service
 
-from infrastructure.file_reads import read_attachment_size
+from infrastructure.object_storage.file_reads import read_attachment_size
 
 logger = logging.getLogger("conversation_share_service")
 

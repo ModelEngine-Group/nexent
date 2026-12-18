@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from infrastructure.automation_prompt_text import _extract_json, _normalize_model_output, _normalize_task_content
+from tools.automation.prompt_text import _extract_json, _normalize_model_output, _normalize_task_content
 from management.services.automation import prompt as prompt_generator
 from management.services.automation.prompt import (
     AutomationPromptStrategy,
@@ -14,7 +14,7 @@ from management.services.automation.prompt import (
     LLMAutomationPromptStrategy,
     TemplateAutomationPromptStrategy,
 )
-from infrastructure.automation_prompt_text import detect_instruction_language
+from tools.automation.prompt_text import detect_instruction_language
 
 
 def test_detect_instruction_language_keeps_english_tasks_on_english_prompt():

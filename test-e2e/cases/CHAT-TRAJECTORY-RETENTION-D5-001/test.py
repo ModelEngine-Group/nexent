@@ -51,7 +51,7 @@ from infrastructure.rdb.trajectory.models import (
     TrajectoryExecution,
     TrajectoryStatistics,
 )
-from infrastructure.trace.trajectory_store import (
+from telemetry.trajectory.store import (
     CaptureIdentity,
     TrajectoryConflict,
     TrajectoryFileStore,

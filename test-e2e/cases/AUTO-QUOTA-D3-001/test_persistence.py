@@ -30,7 +30,7 @@ from management.db.conversation import repository as db
 from management.db.conversation import pins as pins
 from infrastructure.rdb import conversation_message_write, conversation_projection
 from infrastructure.rdb.client import db_client
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+from contracts.system.settings_catalog import DEFAULT_CATALOG
 from management.db.models import (
     AgentInfo, ConversationMessage, ConversationMessageUnit, ConversationRecord, ConversationSourceImage,
     ConversationSourceSearch, TrajectoryExecution,

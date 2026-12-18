@@ -17,11 +17,11 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, OutcomeUnknown, ScopeDenied
 from nexent.storage.models import FieldPatch, OperationContext, Revision, WriteOutcome
 
-from infrastructure.file_processing.local_source import (
+from management.services.file.processing.local_source import (
     copy_local_source,
     discard_local_source,
 )
-from infrastructure.knowledge_ingestion import knowledge_ingestion_ports
+from infrastructure.storage.knowledge.ingestion import knowledge_ingestion_ports
 
 
 def publish_local_source(record, stream, actor, root, context):

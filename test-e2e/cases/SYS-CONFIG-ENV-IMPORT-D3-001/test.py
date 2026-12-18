@@ -12,8 +12,8 @@ from pathlib import Path
 import psycopg2
 import pytest
 from psycopg2.extensions import parse_dsn
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
-from infrastructure.system_configuration.env_import import (
+from contracts.system.settings_catalog import DEFAULT_CATALOG
+from deploy.common.bootstrap.environment_values import (
     ENV_IMPORT_KEYS,
     import_environment_values,
 )

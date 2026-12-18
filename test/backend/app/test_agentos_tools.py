@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from runtime.agentos.routers import tools
 from runtime.agentos.middleware import AgentOSMiddleware
 
-from infrastructure.agentos_client import AgentOSClient
+from web.agentos_client import AgentOSClient
 
 
 def payload(tool_id="analyze_text_file"):
@@ -110,7 +110,7 @@ async def test_tool_router_scope_deadline_and_allowed_binding(mocker, caplog, mo
 @pytest.mark.asyncio
 async def test_management_compiles_trial_and_uses_agentos_only(mocker):
     from contracts.agent.tool import ToolValidateRequest
-    from infrastructure.rdb import analysis_tool_binding as agent_preparation_analysis
+    from tools.snapshot import analysis as agent_preparation_analysis
     from management.services.tool import text_validation
 
     lookup = mocker.patch.object(
@@ -158,7 +158,7 @@ async def test_trial_rejects_missing_identity_before_compilation(mocker, tenant,
 def test_runtime_owns_tool_monitoring_and_cancellation_scope(mocker):
     from nexent.core.concurrency import RunCancellationScope
 
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.identity import ServicePrincipal
 
     actor, scope = ServicePrincipal("user-a", "tenant-a"), RunCancellationScope()
     config = SimpleNamespace(
@@ -181,7 +181,7 @@ def test_runtime_owns_tool_monitoring_and_cancellation_scope(mocker):
 
 
 def test_internal_capabilities_are_not_exposed_as_tool_configuration(mocker):
-    from infrastructure import local_tool_catalog as catalog
+    from tools.local import catalog
     from nexent.core.tools.analyze_text_file_tool import AnalyzeTextFileTool
 
     mocker.patch.object(

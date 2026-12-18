@@ -5,7 +5,7 @@ import asyncio
 import logging
 
 from agentos.protocol import EmbeddingInvocation
-from infrastructure.memory_io import remaining_time
+from plugins.memory.io import remaining_time
 from management.services.model.runtime_api import _model_client
 from nexent.memory.embedding_model import EmbeddingModelInfo
 

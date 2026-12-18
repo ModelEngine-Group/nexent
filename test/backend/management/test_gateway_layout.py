@@ -39,7 +39,7 @@ def test_gateway_authentication_and_management_route_ownership():
     }
     assert {p.name for p in (BACKEND / "permission/identity").glob("*.py")} == {
         "__init__.py", "protocol.py", "policy.py", "token_codec.py", "service_tokens.py", "context.py",
-        "downstream.py", "internal_tokens.py", "middleware.py",
+        "downstream.py", "internal_tokens.py", "middleware.py", "agentos.py", "tool_caller.py",
     }
     assert not list((BACKEND / "gateway/downstream").glob("*.py"))
     assert not list((BACKEND / "management/security").glob("*.py"))
@@ -54,8 +54,8 @@ def test_gateway_authentication_and_management_route_ownership():
 
 
 def test_audio_constants_point_to_voice_assets():
-    assert Path(TEST_VOICE_PATH).resolve() == BACKEND.parent / "infrastructure/voice/assets/test.wav"
-    assert Path(TEST_PCM_PATH).resolve() == BACKEND.parent / "infrastructure/voice/assets/test_voice.pcm"
+    assert Path(TEST_VOICE_PATH).resolve() == BACKEND.parent / "backend/plugins/model/assets/test.wav"
+    assert Path(TEST_PCM_PATH).resolve() == BACKEND.parent / "backend/plugins/model/assets/test_voice.pcm"
 
 
 def test_oauth_provider_enablement_still_reads_current_environment(monkeypatch):

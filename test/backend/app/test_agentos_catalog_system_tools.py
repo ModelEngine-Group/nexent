@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.rdb.agent_snapshot import local_tool
+from agentos.identity import ServicePrincipal
+from tools.snapshot import local_tool
 from management.services.agent.preparation import tools
 from test.common.local_agent_tools import create_local_tool
 from runtime.agentos.prepared import local_tool as prepared_local_tool

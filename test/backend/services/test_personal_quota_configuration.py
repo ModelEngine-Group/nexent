@@ -6,8 +6,8 @@ from contextlib import contextmanager
 import pytest
 from nexent.storage.errors import ScopeDenied
 
-from infrastructure import tenant_quota_read as records_module
-from infrastructure.knowledge_collection_metadata import (
+from infrastructure.storage.quota import tenant as records_module
+from infrastructure.storage.knowledge.collection_metadata import (
     bind_collection_permissions,
     permissions_table,
 )
@@ -24,7 +24,7 @@ def personal(quota):  # noqa: F811
         PersonalQuotaConfiguration,
     )
 
-    from infrastructure.quota_write import bind_quota_write_records
+    from infrastructure.storage.quota.write import bind_quota_write_records
 
     s = quota
     s.update('cleanse_accounts', user_roles=['SU'])
@@ -161,7 +161,7 @@ def test_permission_revocation_before_commit_rolls_back(personal, mocker):
 def test_read_only_binding_cannot_mutate_configuration(personal):
     from nexent.storage.models import FieldPatch
 
-    from infrastructure.quota_write import CONFIGS, bind_quota_write_records
+    from infrastructure.storage.quota.write import CONFIGS, bind_quota_write_records
 
     s = personal
     port = bind_quota_write_records(s.actor, 'tenant-a', s.engine, writable=False)

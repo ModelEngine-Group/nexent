@@ -13,8 +13,8 @@ from nexent.monitor.facts import emit_fact, get_fact_sink, set_fact_sink
 from ops.services.monitoring.agent import AgentFact, accumulate_agent, summarize_agent
 from ops.contracts.monitoring import MonitoringKind
 from ops.services.monitoring.model import accumulate_model
-from infrastructure.monitoring.facts import FACT_MODELS
-from infrastructure.monitoring.runtime import Producer
+from telemetry.monitoring.facts import FACT_MODELS
+from telemetry.monitoring.runtime import Producer
 from ops.services.monitoring.lifespan import MONITORING_KINDS
 from ops.services.monitoring.aggregation import Monitoring, _apply_revision
 

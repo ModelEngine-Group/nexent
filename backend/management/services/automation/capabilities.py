@@ -5,8 +5,8 @@ from agentos.errors import RuntimeUpstreamError
 from agentos.ingress.automation import AutomationCapabilityQuery, CapabilityResolution
 from contracts.constants import environment
 from contracts.errors.exceptions import AutomationCapabilityNotReadyError
-from infrastructure.agentos_client import AgentOSClient
-from infrastructure.automation_capabilities import check_capability_bindings
+from web.agentos_client import AgentOSClient
+from tools.automation.capabilities import check_capability_bindings
 from web.client import create_httpx_client
 
 

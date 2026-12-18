@@ -11,7 +11,7 @@ import pytest
 from agentos.protocol import EvaluationSkillTool
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import WorkbenchError
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from management.services.agent import workbench
 from runtime.agentos.prepared import skills as prepared_skills
 

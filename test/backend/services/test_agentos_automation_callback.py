@@ -8,7 +8,8 @@ import pytest
 
 from agentos.protocol import AgentOperation, AgentRunLookup, AgentRunReference, ManagementOperation, ToolBinding
 from nexent.core.agents.orchestration.builtin_tools import AUTOMATION_PROPOSAL_TOOL
-from infrastructure.agentos_identity import AgentOSIdentityError, ServicePrincipal, sign_call, verify_call
+from agentos.identity import AgentOSIdentityError, ServicePrincipal
+from permission.identity.agentos import sign_call, verify_call
 from management.services.automation import agentos_callback
 from runtime.agentos.prepared import automation as prepared_automation
 from runtime.agentos.prepared.automation import materialize_automation_tool

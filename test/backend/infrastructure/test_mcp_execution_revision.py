@@ -20,8 +20,8 @@ from agentos.protocol import MCPExecutionBinding, SkillDerivedMCPBinding, ToolBi
 from fastapi import HTTPException
 from nexent.core.agents.contracts.config import ToolConfig
 
-from infrastructure import mcp_execution
-from infrastructure.mcp_execution import build_mcp_tool, mcp_execution_revision
+from tools import mcp_execution
+from tools.mcp_execution import build_mcp_tool, mcp_execution_revision
 
 ROW = {
     "tool_instance_id": 11,

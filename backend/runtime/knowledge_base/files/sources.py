@@ -35,7 +35,7 @@ from nexent.storage.models import (
 )
 from runtime.knowledge_base.ingestion.worker import cancellable_context
 
-from infrastructure.knowledge_sources import knowledge_source_ports
+from runtime.knowledge_base.ports.sources import knowledge_source_ports
 from infrastructure.vdb.native_knowledge import native_source_groups
 
 logger = logging.getLogger(__name__)

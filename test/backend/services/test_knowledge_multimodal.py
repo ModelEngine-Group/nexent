@@ -22,7 +22,7 @@ from nexent.storage.models import (
 )
 from runtime.knowledge_base.search import KnowledgeSearchService
 
-from infrastructure import knowledge_objects
+from infrastructure.object_storage import knowledge as knowledge_objects
 from test.backend.services.test_knowledge_ingestion import (
     setup as setup,  # noqa: PLC0414
 )

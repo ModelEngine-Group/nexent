@@ -11,7 +11,7 @@ from management.services.file.cleanse.executor import CleanseExecutor
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import ObjectRef
 
-from infrastructure.file_processing.objects import CleanseObjects
+from infrastructure.object_storage.cleanse_objects import CleanseObjects
 from test.backend.services.test_cleanse_jobs import context
 from test.backend.services.test_file_cleanse_objects import Store, source
 from test.backend.services.test_knowledge_cleanse_jobs import knowledge_request

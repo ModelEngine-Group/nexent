@@ -26,9 +26,9 @@ from management.services.knowledge_base.legacy.vector_file_links import (
 from nexent.storage.errors import Conflict, InvalidInput, ScopeDenied
 from nexent.storage.models import PageRequest, RecordQuery
 
-from infrastructure.knowledge_cleanse import knowledge_resource_ports
-from infrastructure.knowledge_search import knowledge_search_revision
-from infrastructure.legacy_vectors import legacy_vector_records
+from infrastructure.storage.knowledge.cleanse import knowledge_resource_ports
+from tools.knowledge.search import knowledge_search_revision
+from infrastructure.storage.knowledge.legacy_vectors import legacy_vector_records
 
 
 def _scope(port, actor):

@@ -6,7 +6,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
 from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, AgentOperation
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from runtime.agentos.prepared import run as prepared_run
 
 

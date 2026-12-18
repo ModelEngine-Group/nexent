@@ -7,7 +7,7 @@ from contracts.model.administration import (
     ModelBatchUpdate, ModelHealthcheck, ModelProbe, ModelProviderDiscovery, ModelProviderImport,
     ModelProviderList, ModelRegistration, ModelSelection, ModelUpdate,
 )
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.model_records import deactivate_tenant_models as retire_models, get_model_by_model_id
 from management.services.model import health, registry
 from management.services.model.management import _backfill_default_model_slots

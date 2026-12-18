@@ -233,7 +233,7 @@ class TestParamsValueForDb:
 def isolated_denylist_policy(monkeypatch):
     """Keep the database unit's stubbed ORM independent of the policy service."""
     from management.db.skill import repository
-    from infrastructure import resource_denylist
+    from permission.authorization import tool_access as resource_denylist
 
     monkeypatch.setattr(repository, "select", lambda *args: MagicMock())
     monkeypatch.setattr(repository, "or_", lambda *args: MagicMock())

@@ -71,7 +71,7 @@ def _unwrap_nl2a(result: str) -> dict:
 
 @pytest.mark.asyncio
 async def test_mcp_search_is_tenant_scoped_sorted_and_safe(mocker):
-    from infrastructure.resource_denylist import ToolDenylist
+    from permission.authorization.tool_access import ToolDenylist
 
     mocker.patch("permission.resources.denylist.load_tool_denylist",
                  return_value=ToolDenylist(frozenset(), frozenset()))

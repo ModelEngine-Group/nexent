@@ -25,7 +25,7 @@ from runtime.agentos.conversation.projection import recover_pending_turns
 from runtime.agentos.conversation.first_turn import recover_first_turns
 from runtime.agentos.memory.completion import recover_memory_jobs
 from runtime.execution.recovery import recover_streaming_runs, watch_executions
-from infrastructure.model_adapter import get_adapter_from_config
+from plugins.model.adapter import get_adapter_from_config
 from runtime.agentos.lifecycle.ephemeral import create_ephemeral_run_router
 from runtime.agentos.evaluation.router import create_evaluation_router
 from runtime.api.voice.streaming import voice_runtime_router as voice_router
@@ -85,7 +85,7 @@ async def _warm_agent_core(core: str) -> None:
 
 
 async def recover_runtime_state():
-    from infrastructure.workspace_cleanup import cleanup_orphaned_agent_workspaces
+    from runtime.execution.workspace_cleanup import cleanup_orphaned_agent_workspaces
 
     await runtime_thread_manager.run(
         "control-io",
@@ -124,7 +124,7 @@ async def runtime_lifespan(_app):
                 runtime_thread_manager,
                 ManagedThreadSpec(
                     task_name="trajectory-file-writer",
-                    owner="infrastructure.trace.trajectory_runtime",
+                    owner="telemetry.trajectory.runtime",
                     close_hook=local_trajectory_processor.request_stop,
                 ),
             )

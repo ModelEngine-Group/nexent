@@ -5,7 +5,7 @@ import pytest
 from contracts.knowledge.maintenance import LEGACY_INDEX_OWNER
 from nexent.storage.errors import ScopeDenied
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import legacy_index_owner as mapping
 from test.backend.services.test_cleanse_authorization import (
     resources as resources,  # noqa: PLC0414

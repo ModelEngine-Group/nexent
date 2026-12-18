@@ -12,7 +12,7 @@ from agentos.protocol import (
 from nexent.memory.models import MemorySearchRequest
 from runtime.agentos.memory import preparation
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.memory_prompt import PromptMemorySettings
 
 ACTOR = ServicePrincipal("actor", "tenant")

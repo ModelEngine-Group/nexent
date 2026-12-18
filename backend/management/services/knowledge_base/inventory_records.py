@@ -24,14 +24,14 @@ from nexent.storage.models import (
     Sort,
 )
 
-from infrastructure.knowledge_collection_metadata import collection_metadata_ports
-from infrastructure.knowledge_listing import (
+from infrastructure.storage.knowledge.collection_metadata import collection_metadata_ports
+from infrastructure.storage.knowledge.listing import (
     CATALOG,
     CONFIG,
     TAGS,
     knowledge_listing_ports,
 )
-from infrastructure.knowledge_search import knowledge_search_revision
+from tools.knowledge.search import knowledge_search_revision
 
 logger = logging.getLogger(__name__)
 

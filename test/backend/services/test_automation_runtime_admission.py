@@ -9,7 +9,7 @@ import pytest
 from contracts.errors.exceptions import AgentBackgroundError
 
 from agentos.errors import RuntimeServiceUnavailableError
-from infrastructure.local_execution_registry import LocalExecutionRegistry
+from tools.local.registry import LocalExecutionRegistry
 from management.services.agent.background import dispatch as background
 from .test_agentos_background_dispatch import ACTOR, PAYLOAD, REFERENCE, dispatch
 

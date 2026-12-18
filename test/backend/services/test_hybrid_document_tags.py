@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from management.services.knowledge_base.hybrid_tags import filter_hybrid_tags
 from management.services.tag.identity import _encode_document_resource_id
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.document_tag_records import TABLES
 from infrastructure.rdb.hybrid_document_tags import (
     PROJECTIONS,

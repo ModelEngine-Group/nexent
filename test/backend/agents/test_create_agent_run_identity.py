@@ -4,7 +4,7 @@
 
 from contracts.constants import environment
 from agentos.protocol import PreparedAgentRun
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from runtime.agentos.prepared import evaluation as prepared_evaluation
 from test.backend.app.test_agentos_prepared_evaluation import evaluation_payload, model_record
 

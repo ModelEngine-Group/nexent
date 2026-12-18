@@ -2,7 +2,7 @@
 
 """Management bindings for the shared provider ingestion pipeline."""
 
-from infrastructure.memory.ingestion import MemoryIngestionEventService as SharedIngestionService
+from plugins.memory.ingestion import MemoryIngestionEventService as SharedIngestionService
 from infrastructure.rdb import memory_external_ingest_event_log as memory_external_ingest_event_log_db
 from infrastructure.rdb import memory_provider_config_param as memory_provider_config_param_db
 

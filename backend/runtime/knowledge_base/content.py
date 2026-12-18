@@ -10,7 +10,7 @@ from agentos.knowledge.protocol import KnowledgeLegacyImageRequest
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 
-from infrastructure.knowledge_content import (
+from infrastructure.storage.knowledge.content import (
     read_knowledge_content,
     read_legacy_attachment,
 )

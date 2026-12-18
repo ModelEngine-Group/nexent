@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from management.services.knowledge_base.deletion import execute as deletion
 
 

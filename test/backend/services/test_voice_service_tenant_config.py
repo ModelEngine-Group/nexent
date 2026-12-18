@@ -28,8 +28,8 @@ _shared_stt = None
 
 def _reset_singleton():
     """Reset the voice service singleton between tests."""
-    import infrastructure.model_voice
-    infrastructure.model_voice._voice_service_instance = None
+    import plugins.model.voice
+    plugins.model.voice._voice_service_instance = None
 
 
 def _mock_all_models(stt_success=True):
@@ -38,14 +38,14 @@ def _mock_all_models(stt_success=True):
     _shared_stt.check_connectivity = AsyncMock(return_value=stt_success)
 
     patches = [
-        patch("infrastructure.model_voice.VolcSTTModel", return_value=_shared_stt),
-        patch("infrastructure.model_voice.AliSTTModel", return_value=_shared_stt),
+        patch("plugins.model.voice.VolcSTTModel", return_value=_shared_stt),
+        patch("plugins.model.voice.AliSTTModel", return_value=_shared_stt),
     ]
     return patches, _shared_stt
 
 
-import infrastructure.model_voice
-from infrastructure.model_voice import VoiceService
+import plugins.model.voice
+from plugins.model.voice import VoiceService
 
 
 class TestGetSTTModelFromTenantConfig:
@@ -95,8 +95,8 @@ class TestGetSTTModelFromTenantConfig:
                 "api_key": "test_api_key",
             }
 
-            with patch('infrastructure.model_voice.get_bound_model') as mock_config_mgr, \
-                 patch('infrastructure.model_voice.get_model_records') as mock_get_records:
+            with patch('plugins.model.voice.get_bound_model') as mock_config_mgr, \
+                 patch('plugins.model.voice.get_model_records') as mock_get_records:
                 mock_config_mgr.return_value = None
                 mock_get_records.return_value = [mock_record]
 
@@ -117,8 +117,8 @@ class TestGetSTTModelFromTenantConfig:
         try:
             service = VoiceService()
 
-            with patch('infrastructure.model_voice.get_bound_model') as mock_config_mgr, \
-                 patch('infrastructure.model_voice.get_model_records') as mock_get_records:
+            with patch('plugins.model.voice.get_bound_model') as mock_config_mgr, \
+                 patch('plugins.model.voice.get_model_records') as mock_get_records:
                 mock_config_mgr.return_value = None
                 mock_get_records.return_value = []
 
@@ -139,7 +139,7 @@ class TestGetSTTModelFromTenantConfig:
         try:
             service = VoiceService()
 
-            with patch('infrastructure.model_voice.get_bound_model') as mock_config_mgr:
+            with patch('plugins.model.voice.get_bound_model') as mock_config_mgr:
                 mock_config_mgr.side_effect = Exception("Database error")
 
                 with patch.object(service, '_get_stt_model_from_config') as mock_get_model:

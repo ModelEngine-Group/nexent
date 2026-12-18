@@ -5,7 +5,7 @@ from agentos.knowledge.protocol import KnowledgeFileReference, ObjectReference
 from management.services.knowledge_base.file.authorization import (
     KnowledgeFileAuthorization,
 )
-from infrastructure.knowledge_file_selection import (
+from tools.knowledge.file_selection import (
     matches_file_selection,
     parse_file_selections,
 )

@@ -28,7 +28,7 @@ from runtime.knowledge_base.collection.deletion_journal import KnowledgeBaseDele
 from runtime.knowledge_base.chunk.admission import ChunkMutationAdmission
 from runtime.knowledge_base.jobs import KnowledgeJobs
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.knowledge_base_deletions import deletions
 from infrastructure.rdb.knowledge_chunk_mutations import changes, states
 from infrastructure.rdb.knowledge_dispatch import DATASET, bind_knowledge_dispatch

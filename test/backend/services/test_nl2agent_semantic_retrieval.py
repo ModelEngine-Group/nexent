@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from tools.nl2agent import resource_flow as shared_flow
-from infrastructure import nl2agent_semantic_retrieval as retrieval
+from tools.nl2agent import semantic_retrieval as retrieval
 from infrastructure.redis.nl2agent_state import ResourceScope
 
 

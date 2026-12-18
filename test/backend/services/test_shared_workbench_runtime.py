@@ -12,7 +12,7 @@ from management.services.agent.preparation import run as preparation
 from nexent.core.agents.contracts.config import AgentConfig
 from pydantic import ValidationError
 
-from infrastructure.workbench_plan import resolve_workbench_agent_mounts
+from permission.authorization.workbench_plan import resolve_workbench_agent_mounts
 
 
 def test_debug_workbench_resolves_default_mount_to_draft_only_after_request_validation():

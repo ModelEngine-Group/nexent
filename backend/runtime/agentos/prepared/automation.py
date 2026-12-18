@@ -13,7 +13,7 @@ from nexent.core.agents.orchestration.builtin_tools import (
     AUTOMATION_PROPOSAL_TOOL,
     build_automation_proposal_tool,
 )
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 _TIMEOUT_SECONDS = 190
 

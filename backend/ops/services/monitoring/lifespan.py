@@ -10,8 +10,8 @@ from elasticsearch import Elasticsearch
 from contracts.constants.environment import (
     ES_API_KEY, ES_HOST, OPS_MONITORING_ENABLED, OPS_MONITORING_REPLICAS, OPS_MONITORING_TIMEZONE,
 )
-from infrastructure.monitoring.runtime import start_worker
-from infrastructure.monitoring.store import monitoring_engine
+from telemetry.monitoring.runtime import start_worker
+from infrastructure.rdb.monitoring_store import monitoring_engine
 from ops.services.monitoring.agent import AGENT_MONITORING
 from ops.services.monitoring.mcp_tool import MCP_TOOL_MONITORING
 from ops.services.monitoring.model import MODEL_MONITORING, SKILL_MONITORING

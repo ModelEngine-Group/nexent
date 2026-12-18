@@ -10,7 +10,7 @@ from management.services.northbound import service as northbound
 from management.services.knowledge_base import creation, seed_documents
 from nexent.storage.errors import InvalidInput
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 async def test_northbound_creation_passes_actual_actor_without_vdb_or_credentials(mocker):

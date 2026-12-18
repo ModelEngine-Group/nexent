@@ -9,7 +9,7 @@ from typing import Any, Dict, Mapping, Optional
 
 from contracts.constants.environment import CAPACITY_SUGGESTION_ENABLED, CAPACITY_VISIBILITY_ENABLED, NEXENT_LITELLM_JSON
 from contracts.model.requests import CapabilityProfileLike, CapacitySuggestionConfidence, CapacitySuggestionFields, CapacitySuggestionMatchKind, CapacitySuggestionResult, ProfileKey
-from infrastructure.model_provider import pick_provider_from_base_url
+from management.services.model.provider_url import pick_provider_from_base_url
 from infrastructure.rdb.model_records import get_model_records
 from infrastructure.rdb.model_records import get_capacity_model_records
 from nexent.core.model_service.compatibility.model_names import add_repo_to_name
@@ -227,7 +227,7 @@ def pick_provider(
 
 
 def _get_default_catalog() -> Mapping[ProfileKey, CapabilityProfileLike]:
-    from infrastructure.model_capacity_catalog import CATALOG
+    from plugins.model.capacity_catalog import CATALOG
 
     return CATALOG
 
@@ -536,7 +536,7 @@ except Exception:  # pragma: no cover - OTel is optional at runtime
 # failure (no monitoring impact); only the log line is deduped, so a global
 # catalog bug surfaces once per (model_id, error_type) instead of flooding
 # logs on every endpoint call. Same pattern as
-# `_warn_missing_capacity_once` in `infrastructure/agent_capacity.py`.
+# `_warn_missing_capacity_once` in `backend/plugins/model/budget.py`.
 _CAPACITY_SUGGESTION_ERROR_EMITTED: set = set()
 _CAPACITY_SUGGESTION_ERROR_LOCK = threading.Lock()
 

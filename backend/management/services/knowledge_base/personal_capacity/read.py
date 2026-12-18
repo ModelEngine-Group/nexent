@@ -22,9 +22,9 @@ from nexent.storage.errors import (
 )
 from nexent.storage.models import Comparison, Junction, PageRequest, RecordQuery
 
-from infrastructure.personal_capacity import personal_capacity_ports
+from infrastructure.storage.quota.personal_capacity import personal_capacity_ports
 from infrastructure.rdb.storage_ledger import LEDGER
-from infrastructure.tenant_quota_read import CATALOG, CONFIGS
+from infrastructure.storage.quota.tenant import CATALOG, CONFIGS
 
 logger = logging.getLogger(__name__)
 _usage_ports = partial(personal_capacity_ports, usage=True)

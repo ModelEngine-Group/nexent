@@ -7,7 +7,7 @@ from datetime import date, timedelta
 
 from sqlalchemy import text
 
-from infrastructure.monitoring.store import BATCH, DAY, BatchStore
+from infrastructure.rdb.monitoring_store import BATCH, DAY, BatchStore
 from ops.contracts.monitoring import day_id
 
 

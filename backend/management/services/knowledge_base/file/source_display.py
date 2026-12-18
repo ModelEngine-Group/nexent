@@ -7,7 +7,7 @@ from contracts.constants.constants import ASSET_OWNER_ATTACHMENTS_PREFIX
 from management.services.knowledge_base.file.projection import merge_lifecycle_files
 from nexent.storage.errors import DeadlineExceeded, OperationCancelled, ScopeDenied
 
-from infrastructure.knowledge_file_display import knowledge_file_display_objects
+from infrastructure.object_storage.knowledge_display import knowledge_file_display_objects
 
 logger = logging.getLogger(__name__)
 

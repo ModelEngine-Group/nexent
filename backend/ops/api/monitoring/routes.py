@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 
 import jwt
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from infrastructure.monitoring.contracts import McpServerType
+from telemetry.monitoring.contracts import McpServerType
 from pydantic import BaseModel, Field
 
 from web.server.northbound import is_northbound_path

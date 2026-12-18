@@ -37,10 +37,10 @@ from nexent.storage.models import (
 from pydantic import ValidationError
 from runtime.knowledge_base.ingestion.worker import cancellable_context
 
-from infrastructure.knowledge_collection_metadata import (
+from infrastructure.storage.knowledge.collection_metadata import (
     collection_metadata_vector_ports,
 )
-from infrastructure.knowledge_listing_timing import listing_timing
+from telemetry.knowledge_listing_timing import listing_timing
 from infrastructure.vdb.native_analytics import (
     native_collection_analytics,
     native_collections_analytics,

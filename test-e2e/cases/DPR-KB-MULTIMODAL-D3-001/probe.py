@@ -43,11 +43,11 @@ from runtime.knowledge_base.ingestion.text import KnowledgeIngestor
 from runtime.knowledge_base.search import KnowledgeSearchService
 from runtime.model.inference import ModelService
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.file_processing.objects import bind_cleanse_objects
-from infrastructure.knowledge_objects import bind_knowledge_image_objects
-from infrastructure.knowledge_runtime import knowledge_execution_ports
-from infrastructure.model_adapter import build_adapter_fresh
+from agentos.identity import ServicePrincipal
+from infrastructure.object_storage.cleanse_objects import bind_cleanse_objects
+from infrastructure.object_storage.knowledge import bind_knowledge_image_objects
+from runtime.knowledge_base.ports.resources import knowledge_execution_ports
+from plugins.model.adapter import build_adapter_fresh
 from infrastructure.object_storage.composition import bind_source_objects
 
 

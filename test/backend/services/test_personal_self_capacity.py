@@ -9,8 +9,8 @@ from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from agentos.knowledge.collections import KnowledgeCollectionsUsageResult
 from nexent.storage.errors import Conflict, ScopeDenied
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_search import knowledge_search_revision
+from agentos.identity import ServicePrincipal
+from tools.knowledge.search import knowledge_search_revision
 from test.backend.services.test_cleanse_jobs import context
 
 

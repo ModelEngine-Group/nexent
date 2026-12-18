@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+from contracts.system.settings_catalog import DEFAULT_CATALOG
 from contracts.errors.exceptions import AppException, TenantResourceLimitError
 
 from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
@@ -137,7 +137,7 @@ def test_identity_limit_uses_snapshot_instead_of_import_time_constant(mocker):
 
 
 async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
-    from infrastructure.rdb import agent_model_catalog
+    from plugins.model import bindings as agent_model_catalog
 
     main_record = {
         "model_id": None,
@@ -171,7 +171,7 @@ async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
 
 
 async def test_resolved_model_bindings_capture_current_logprobs_flag(mocker):
-    from infrastructure.rdb import agent_model_catalog
+    from plugins.model import bindings as agent_model_catalog
     from test.sdk.core.model_service.conftest import (
         openai_profile as resolved_profile_fixture,
     )
@@ -191,9 +191,9 @@ async def test_resolved_model_bindings_capture_current_logprobs_flag(mocker):
         return_value=main_record,
     )
     mocker.patch.object(agent_model_catalog, "restore_model_snapshot", return_value=snapshot)
-    mocker.patch("infrastructure.agent_model_config.restore_model_snapshot", return_value=snapshot)
+    mocker.patch("plugins.model.configuration.restore_model_snapshot", return_value=snapshot)
     mocker.patch(
-        "infrastructure.model_adapter.project_saved_outlet",
+        "plugins.model.adapter.project_saved_outlet",
         return_value={"reasoning_capability": None},
     )
     mocker.patch.object(

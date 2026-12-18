@@ -13,8 +13,8 @@ from management.services.knowledge_base.summary import metadata as module
 from nexent.storage.errors import Conflict, NotFound, OutcomeUnknown, ScopeDenied
 from nexent.storage.models import OperationContext, StorageScope, WriteOutcome
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_collection_metadata import bind_collection_metadata
+from agentos.identity import ServicePrincipal
+from infrastructure.storage.knowledge.collection_metadata import bind_collection_metadata
 from infrastructure.rdb.knowledge_deletion_metadata import knowledge
 from infrastructure.rdb.knowledge_summary import bind_summary_records
 from infrastructure.rdb.tenant_config_record import TenantConfig

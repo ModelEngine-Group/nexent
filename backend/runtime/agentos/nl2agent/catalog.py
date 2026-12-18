@@ -7,27 +7,27 @@ import os
 from contracts.constants import environment
 from nexent.skills import SkillManager
 
-from infrastructure.local_tool_catalog import (
+from tools.local.catalog import (
     get_local_tools_description_zh,
     project_catalog_tool,
 )
 from tools.nl2agent.catalog import build_creator_catalog
-from infrastructure.nl2agent_installable_catalog import (
+from tools.nl2agent.installable_catalog import (
     filter_installable_catalog,
     project_installable_catalog,
 )
 from infrastructure.rdb.nl2agent_installable_records import (
     read_creator_installable_records,
 )
-from infrastructure.skill_local_config import (
+from tools.skill.local_config import (
     SkillConfigPaths,
     overlay_skill_config_files,
 )
-from infrastructure.skill_yaml import (
+from tools.skill.configuration import (
     _parse_skill_params_from_config_bytes,
     _parse_skill_schema_from_yaml_bytes,
 )
-from infrastructure.skill_yaml_cache import skill_yaml_cache
+from tools.skill.cache import skill_yaml_cache
 
 logger = logging.getLogger(__name__)
 

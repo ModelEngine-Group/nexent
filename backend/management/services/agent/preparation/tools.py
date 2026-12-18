@@ -40,14 +40,14 @@ from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.concurrency import run_blocking
 
 from nexent.core.agents.orchestration.builtin_tools import PLAN_TOOL_NAMES, build_plan_tool_configs
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.ind_aidp_images import create_ind_aidp_image_url_builder
-from infrastructure.local_tool_execution import (
+from agentos.identity import ServicePrincipal
+from tools.local.aidp_images import create_ind_aidp_image_url_builder
+from tools.local.execution import (
     LOCAL_RERANK_TOOL_CLASSES,
 )
 from infrastructure.object_storage.analysis_files import AnalysisFileStorage
 from infrastructure.object_storage.client import minio_client
-from infrastructure.shared_aidp_tool import (
+from tools.local.aidp import (
     restrict_aidp_access,
     shared_aidp_parameters,
 )
@@ -305,7 +305,7 @@ async def create_tool_config_list(
 
         analysis_kind = EvaluationAnalysisTool.for_class_name(tool_config.class_name)
         if analysis_kind is EvaluationAnalysisTool.TEXT:
-            from infrastructure.rdb.analysis_tool_binding import (
+            from tools.snapshot.analysis import (
                 prepare_analysis_tool,
             )
 

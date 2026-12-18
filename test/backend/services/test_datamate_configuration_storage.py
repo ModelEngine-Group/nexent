@@ -18,7 +18,7 @@ from nexent.storage.models import (
     StorageScope,
 )
 
-from infrastructure.datamate_configuration import DATASET, bind_datamate_configuration
+from infrastructure.storage.knowledge.datamate import DATASET, bind_datamate_configuration
 from infrastructure.rdb.tenant_config_record import TenantConfig
 
 

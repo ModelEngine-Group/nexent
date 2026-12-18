@@ -17,7 +17,7 @@ from nexent.multi_modal.utils import parse_s3_url
 from nexent.storage.errors import DeadlineExceeded
 from nexent.storage.models import OperationContext
 
-from infrastructure.file_processing.image_sources import (
+from web.server.image_sources import (
     read_inline_or_web_image,
     read_object_image,
 )

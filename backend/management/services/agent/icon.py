@@ -9,8 +9,8 @@ from uuid import uuid4
 from nexent.storage.errors import StorageError
 from nexent.storage.models import ObjectRef, OperationContext
 
-from infrastructure.file_reads import file_read_ports
-from infrastructure.icon_objects import icon_write_port
+from infrastructure.object_storage.file_reads import file_read_ports
+from infrastructure.object_storage.icons import icon_write_port
 
 ICON_MAX_BYTES = 2 * 1024 * 1024
 

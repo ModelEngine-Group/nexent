@@ -9,7 +9,7 @@ from management.db.identity.group import query_group_ids_by_user
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance
 from contracts.errors.exceptions import ForbiddenError
 from management.services.skill.permission import _can_edit_skill
-from infrastructure.workbench_skill_execution import can_view_skill, resolve_skill_permission
+from permission.authorization.workbench_skills import can_view_skill, resolve_skill_permission
 from infrastructure.rdb.serialization import convert_string_to_list
 
 

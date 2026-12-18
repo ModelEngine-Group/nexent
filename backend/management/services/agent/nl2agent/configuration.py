@@ -8,7 +8,7 @@ from contracts.agent.requests import AgentInfoRequest
 from contracts.errors.exceptions import AgentRelationConflict
 from contracts.nl2agent.configuration import ConfigurationSection, PATCH_MODELS
 from contracts.system.tag import AuthenticatedCaller
-from infrastructure.nl2agent_configuration_fields import (
+from tools.nl2agent.configuration_fields import (
     ConfigurationError,
     prepare_direct_patch,
     read_direct_section,

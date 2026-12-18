@@ -9,7 +9,7 @@ from management.services.tag import document_projection as module
 from nexent.storage.errors import Unavailable
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 async def test_async_success_owns_actual_identity_lane_and_context(mocker):

@@ -25,7 +25,7 @@ from infrastructure.rdb.skill_execution_records import (
     SkillToolRelation,
     bound_skill_predicates,
 )
-from infrastructure.skill_execution import merge_skill_tool_parameters
+from tools.skill.execution import merge_skill_tool_parameters
 
 _MCP_NAME_DOC = "MCP name"
 

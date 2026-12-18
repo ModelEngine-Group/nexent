@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import logging
 
-from infrastructure.local_execution_registry import LocalExecutionRegistry
+from tools.local.registry import LocalExecutionRegistry
 from infrastructure.redis.run_state import runtime_state_service
 
 

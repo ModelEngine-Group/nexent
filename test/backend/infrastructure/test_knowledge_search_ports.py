@@ -14,8 +14,9 @@ from nexent.storage.models import (
     StorageScope,
 )
 
-from infrastructure import knowledge_cleanse, knowledge_runtime
-from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.storage.knowledge import cleanse as knowledge_cleanse
+from runtime.knowledge_base.ports import resources as knowledge_runtime
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.cleanse_resources import bind_cleanse_resources
 from test.backend.services.test_cleanse_authorization import (
     resources as resources,  # noqa: PLC0414 - Actual catalog fixture.

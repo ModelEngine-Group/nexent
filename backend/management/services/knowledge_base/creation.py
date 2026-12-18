@@ -26,9 +26,9 @@ from nexent.storage.errors import NotFound, Conflict, DeadlineExceeded, InvalidI
 from nexent.storage.models import FieldPatch, OperationContext, Revision, WriteOutcome
 
 from web.client import create_httpx_client
-from infrastructure.agentos_client import AgentOSClient
+from web.agentos_client import AgentOSClient
 from management.services.model import metadata as model_catalog
-from infrastructure.knowledge_catalog import CATALOG, knowledge_catalog_ports
+from infrastructure.storage.knowledge.catalog import CATALOG, knowledge_catalog_ports
 
 logger = logging.getLogger(__name__)
 

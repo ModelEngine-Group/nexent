@@ -12,7 +12,7 @@ from management.services.tag.document_projection import DocumentTagProjection
 from management.services.tag.identity import _encode_document_resource_id
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.document_tag_records import TABLES, bind_document_tag_records
 
 

@@ -16,9 +16,9 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, OutcomeUnknown, ScopeDenied
 from nexent.storage.models import FieldPatch, Revision, WriteOutcome
 
-from infrastructure.file_processing.local_source import open_staged_local_source
-from infrastructure.knowledge_ingestion import knowledge_ingestion_ports
-from infrastructure.local_source_staging import local_source_staging_port
+from management.services.file.processing.local_source import open_staged_local_source
+from infrastructure.storage.knowledge.ingestion import knowledge_ingestion_ports
+from infrastructure.storage.files.local_source_staging import local_source_staging_port
 
 
 def prepare_staged_binding(resources, details, actor, index_name, context):

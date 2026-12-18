@@ -69,9 +69,6 @@ file_mgmt_module.get_file_stream_impl = AsyncMock()
 file_mgmt_module.check_file_access = MagicMock(return_value=True)
 sys.modules["management.services.file.service"] = file_mgmt_module
 
-redis_service_module = types.ModuleType("infrastructure.redis.legacy_task_state")
-redis_service_module.get_redis_service = MagicMock()
-sys.modules["infrastructure.redis.legacy_task_state"] = redis_service_module
 
 vectordb_service_module = types.ModuleType("management.services.knowledge_base.service")
 
@@ -423,7 +420,7 @@ class TestDeleteDocuments:
         expected = {"status": "success", "scope": "full", "deleted_es_count": 3}
         with patch("management.api.northbound.routes.delete_knowledge_document_for_northbound",
                    new_callable=AsyncMock, return_value=expected) as adapter, patch(
-                   "infrastructure.redis.legacy_task_state.get_redis_service") as redis:
+                   "infrastructure.redis.client.get_redis_client") as redis:
             response = client.delete("/nb/v1/knowledge/indices/kb1/documents",
                                      params={"path_or_url": "s3://bucket/key", "scope": "full"})
         assert response.status_code == 200 and response.json() == expected
@@ -838,7 +835,7 @@ class TestDeleteDocumentsCoverage:
         expected = {"status": "success", "scope": "full", "deleted_es_count": 3}
         with patch("management.api.northbound.routes.delete_knowledge_document_for_northbound",
                    new_callable=AsyncMock, return_value=expected) as adapter, patch(
-                   "infrastructure.redis.legacy_task_state.get_redis_service") as redis:
+                   "infrastructure.redis.client.get_redis_client") as redis:
             response = client.delete("/nb/v1/knowledge/indices/kb1/documents",
                                      params={"path_or_url": "s3://bucket/key", "scope": "full"})
         assert response.status_code == 200 and response.json() == expected
@@ -851,7 +848,7 @@ class TestDeleteDocumentsCoverage:
         expected = {"status": "success", "scope": "source_only", "deleted_es_count": 0}
         with patch("management.api.northbound.routes.delete_knowledge_document_for_northbound",
                    new_callable=AsyncMock, return_value=expected) as adapter, patch(
-                   "infrastructure.redis.legacy_task_state.get_redis_service") as redis:
+                   "infrastructure.redis.client.get_redis_client") as redis:
             response = client.delete("/nb/v1/knowledge/indices/kb1/documents",
                                      params={"path_or_url": "s3://bucket/key", "scope": "source_only"})
         assert response.status_code == 200 and response.json() == expected

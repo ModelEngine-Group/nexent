@@ -12,7 +12,7 @@ from management.services.knowledge_base.quota.write import (
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 
 from web.server.app_factory import create_app
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 CASES = [
     ('put', '/tenants/target/quota', 'update', 'target', {'hard_limit_mb': 1}, 'Quota configuration updated successfully'),

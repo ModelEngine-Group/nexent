@@ -9,7 +9,7 @@ from management.services.agent.nl2agent import drafts as nl2agent_service
 
 @pytest.fixture
 def repository_pages(mocker):
-    from infrastructure.resource_denylist import ToolDenylist
+    from permission.authorization.tool_access import ToolDenylist
 
     mocker.patch("permission.resources.denylist.load_tool_denylist",
                  return_value=ToolDenylist(frozenset(), frozenset()))

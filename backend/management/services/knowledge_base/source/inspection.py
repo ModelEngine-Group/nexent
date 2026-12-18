@@ -27,9 +27,9 @@ from nexent.storage.models import (
     Sort,
 )
 
-from infrastructure.knowledge_search import knowledge_search_revision
+from tools.knowledge.search import knowledge_search_revision
 from infrastructure.object_storage.composition import bind_source_objects
-from infrastructure.source_inspection import source_inspection_ports
+from infrastructure.storage.files.source_inspection import source_inspection_ports
 
 
 def _scope(port, actor):

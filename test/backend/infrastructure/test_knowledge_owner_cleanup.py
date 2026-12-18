@@ -9,7 +9,7 @@ from contracts.knowledge.admission import OWNER_CLEANUP_IDENTITIES as DATASET
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import Comparison, FieldPatch, PageRequest, RecordQuery
 
-from infrastructure import knowledge_owner_cleanup as module
+from infrastructure.storage.knowledge import owner_cleanup as module
 from test.backend.infrastructure.test_record_store import context
 
 

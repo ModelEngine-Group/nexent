@@ -29,8 +29,8 @@ from nexent.core.utils.observer import MessageObserver, ProcessType
 from nexent.monitor import AgentRunMetadata, MonitoringConfig, agent_monitoring_context, get_monitoring_manager
 from nexent.monitor.facts import emit_fact, get_fact_sink, set_fact_sink
 from nexent.monitor.local_content import local_capture_enabled
-from infrastructure.monitoring import runtime as collector
-from infrastructure.monitoring import store as batch_store
+from telemetry.monitoring import runtime as collector
+from infrastructure.rdb import monitoring_store as batch_store
 from ops.services.monitoring import lifespan as runtime
 from ops.contracts.monitoring import stable_key
 from ops.db.monitoring.index import DAILY, DAILY_FIELDS, FACTS, filters, install_templates, mapping
@@ -583,7 +583,7 @@ async def test_real_root_agent_capture_survives_sse_reconnect(
     isolated_monitoring, model_peer, monkeypatch, record_property, first_answer_clock,
 ):
     from agentos.protocol import AgentOperation
-    from infrastructure.agent_stream_channels import StreamingChannel, runtime_state_service
+    from web.server.stream_channels import StreamingChannel, runtime_state_service
 
     service, tenant = isolated_monitoring
     base, requests, release = model_peer
@@ -1203,8 +1203,8 @@ async def test_complete_main_timing_matches_raw_trajectory_and_published_queries
     isolated_monitoring, model_peer, monkeypatch, tmp_path, record_property, request,
 ):
     """Exercise the real worker, OTLP file writer, ES publication and authorized HTTP reads."""
-    from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-    from infrastructure.trace.trajectory_store import TrajectoryFileStore
+    from telemetry.trajectory.processor import LocalTrajectoryProcessor
+    from telemetry.trajectory.store import TrajectoryFileStore
     from permission.authentication import session as auth
     from nexent.core.concurrency import ManagedThreadSpec
     from nexent.monitor import get_agent_monitoring_context
@@ -1797,8 +1797,8 @@ async def test_actual_jiuwen_agent_monitoring_pipeline(
 
 def _child_trajectory(threads, manager, monkeypatch, directory, *, enabled):
     """Own real local OTLP capture and verify each child against its exact frozen clock."""
-    from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-    from infrastructure.trace.trajectory_store import TrajectoryFileStore
+    from telemetry.trajectory.processor import LocalTrajectoryProcessor
+    from telemetry.trajectory.store import TrajectoryFileStore
     from nexent.core.concurrency import ManagedThreadSpec
     from nexent.monitor import get_agent_monitoring_context
     from nexent.monitor.run_timing import RunTiming

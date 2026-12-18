@@ -10,8 +10,8 @@ from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import StorageScope
 
-from infrastructure import knowledge_runtime
-from infrastructure.agentos_identity import ServicePrincipal
+from runtime.knowledge_base.ports import resources as knowledge_runtime
+from agentos.identity import ServicePrincipal
 from test.backend.infrastructure.test_knowledge_search_ports import context
 
 

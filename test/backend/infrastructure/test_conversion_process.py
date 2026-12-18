@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 from nexent.storage.errors import OperationCancelled
 
-from infrastructure.file_processing import process as module
+from management.services.file.processing import process as module
 
 
 @pytest.fixture

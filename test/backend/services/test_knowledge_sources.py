@@ -22,7 +22,7 @@ from nexent.storage.models import OperationContext, StorageScope, VectorGroup
 from pydantic import ValidationError
 from runtime.knowledge_base.files.sources import KnowledgeSourcesService
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.fixture
@@ -263,7 +263,7 @@ def test_absence_cannot_carry_sources_and_duplicate_keys_are_rejected():
 
 
 def test_production_source_composition_keeps_actual_actor_and_closes(mocker):
-    from infrastructure import knowledge_sources as composition
+    from runtime.knowledge_base.ports import sources as composition
 
     actor = ServicePrincipal("reader", "tenant-a")
     grant = KnowledgeChunksGrant(
@@ -284,7 +284,7 @@ def test_production_source_composition_keeps_actual_actor_and_closes(mocker):
 
 @pytest.mark.parametrize("bad_type", [False, True])
 def test_production_source_composition_rejects_unattested_namespaces(mocker, bad_type):
-    from infrastructure import knowledge_sources as composition
+    from runtime.knowledge_base.ports import sources as composition
 
     actor = ServicePrincipal("reader", "tenant-a")
     grant = (

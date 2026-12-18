@@ -6,8 +6,8 @@ import logging
 from agentos.protocol import FileToolDescription, KnowledgeSearchBinding, KnowledgeSearchIndexBinding, RevisionedModelBinding
 from contracts.constants import environment
 from contracts.errors.exceptions import ValidationError
-from infrastructure.agent_model_config import model_record_revision
-from infrastructure.knowledge_search import knowledge_search_revision
+from plugins.model.configuration import model_record_revision
+from tools.knowledge.search import knowledge_search_revision
 from infrastructure.rdb.knowledge_search_records import read_knowledge_search_actor, read_knowledge_search_records
 from infrastructure.rdb.model_bindings import find_named_rerank_record, get_bound_model
 from infrastructure.rdb.execution_models import get_model_by_model_id
@@ -93,7 +93,7 @@ def prepare_knowledge_search(tool, user_id: str, tenant_id: str, document_paths)
         from uuid import uuid4
 
         from nexent.storage.models import OperationContext
-        from infrastructure.knowledge_tool_files import prepare_authorized_tool_files
+        from permission.authorization.knowledge_tool_files import prepare_authorized_tool_files
 
         context = OperationContext("runtime-knowledge-tool-" + uuid4().hex, monotonic() + 10)
         binding.file_refs = prepare_authorized_tool_files(

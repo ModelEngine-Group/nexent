@@ -7,7 +7,7 @@ from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from sqlalchemy import select, text, tuple_
 from sqlalchemy.orm import aliased
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.account_access import (
     get_user_role_by_tenant,
     query_group_ids_by_user_in_tenant,
@@ -22,8 +22,8 @@ from infrastructure.rdb.skill_execution_records import (
     SkillInstance,
     SkillToolRelation,
 )
-from infrastructure.skill_execution import merge_skill_tool_parameters
-from infrastructure.workbench_skill_execution import (
+from tools.skill.execution import merge_skill_tool_parameters
+from permission.authorization.workbench_skills import (
     can_view_skill,
     resolve_skill_config,
     select_workbench_skill_ids,

@@ -36,7 +36,7 @@ from nexent.storage.errors import (
 )
 from nexent.storage.models import OperationContext
 
-from infrastructure.knowledge_ingestion import knowledge_ingestion_ports
+from infrastructure.storage.knowledge.ingestion import knowledge_ingestion_ports
 
 logger = logging.getLogger(__name__)
 

@@ -9,8 +9,8 @@ from management.services.knowledge_base.file.authorization import (
 )
 from nexent.storage.errors import Conflict, NotFound
 
-from infrastructure.knowledge_ingestion import knowledge_ingestion_ports
-from infrastructure.local_source_staging import local_source_staging_port
+from infrastructure.storage.knowledge.ingestion import knowledge_ingestion_ports
+from infrastructure.storage.files.local_source_staging import local_source_staging_port
 from infrastructure.rdb.local_source_staging import KnowledgeLocalSource
 
 

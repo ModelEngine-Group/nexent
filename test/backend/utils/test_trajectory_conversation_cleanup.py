@@ -4,8 +4,8 @@
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
+from telemetry.trajectory.processor import LocalTrajectoryProcessor
+from telemetry.trajectory.store import CaptureIdentity, TrajectoryFileStore
 
 
 def test_maintenance_preserves_past_due_archives_and_pending_files_until_scheduled_cleanup(tmp_path):

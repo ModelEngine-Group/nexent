@@ -19,7 +19,7 @@ from nexent.core.concurrency import (
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.storage.errors import DeadlineExceeded
 
-from infrastructure.agentos_client import AgentOSClient
+from web.agentos_client import AgentOSClient
 
 
 @pytest.fixture

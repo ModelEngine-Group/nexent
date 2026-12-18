@@ -26,7 +26,7 @@ KB 搜索工具的图片筛选也已改为 Runtime 注入的本地 image_filtere
 | 实现 | 保留依据 | 删除条件 |
 | --- | --- | --- |
 | `runtime/agentos/conversation/legacy_replay.py` | Management 在无法找到新式 prepared turn 时仍调用，只读重放旧会话输出 | 完成旧数据和存量运行迁移，移除唯一当前调用方并验证历史会话读取 |
-| `infrastructure/legacy_stream_replay.py`、`rdb/conversation_state.py` 的历史续传读取 | 上一项仍使用，包含真实归属校验及旧单元位置 | 与历史续传同批退役，不能直接丢弃旧消息 |
+| `backend/runtime/agentos/lifecycle/legacy_stream_replay.py`、`rdb/conversation_state.py` 的历史续传读取 | 上一项仍使用，包含真实归属校验及旧单元位置 | 与历史续传同批退役，不能直接丢弃旧消息 |
 | Management `background_compatibility.py` | 当前后台派发在缺少自动化来源记录时仍使用；执行已通过标准 AgentOS | 完成后台来源记录补齐或明确不再支持该业务来源，保留 run_id 与消息幂等 |
 | Management `prepared_turn.py` 的历史 receipt、消息状态及游标适配 | 已存历史消息仍可能没有 Management streaming_owner 或新 admission 记录 | 完成数据迁移与对应历史回归 |
 | 当前 prepared model 的旧根模型别名判断 | 处理现有资源与模型引用的形状，当前模型配置回归仍覆盖 | 统一资源数据形状并验证根模型、子模型共享与版本语义 |

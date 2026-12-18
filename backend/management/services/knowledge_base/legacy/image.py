@@ -11,8 +11,8 @@ from management.services.knowledge_base.chunks_authorization import (
 from management.services.knowledge_base.file.reader import KnowledgeFileReader
 from nexent.storage.errors import ScopeDenied
 
-from infrastructure.file_processing.image_sources import pin_object_image
-from infrastructure.knowledge_content import read_legacy_attachment
+from web.server.image_sources import pin_object_image
+from infrastructure.storage.knowledge.content import read_legacy_attachment
 from infrastructure.vdb.native_knowledge import read_native_legacy_image
 
 

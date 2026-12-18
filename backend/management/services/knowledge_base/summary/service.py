@@ -35,8 +35,8 @@ from nexent.storage.errors import (
 from nexent.storage.models import Comparison, OperationContext, PageRequest, RecordQuery
 
 from web.client import create_httpx_client
-from infrastructure.agentos_client import AgentOSClient
-from infrastructure.knowledge_cleanse import knowledge_resource_ports
+from web.agentos_client import AgentOSClient
+from infrastructure.storage.knowledge.cleanse import knowledge_resource_ports
 
 logger = logging.getLogger(__name__)
 _MODEL_CLOSE_GRACE_SECONDS = 5

@@ -40,8 +40,8 @@ from nexent.storage.models import (
     Sort,
 )
 
-from infrastructure.knowledge_admission import knowledge_admission_ports
-from infrastructure.knowledge_base_metadata import knowledge_base_metadata_ports
+from infrastructure.storage.knowledge.admission import knowledge_admission_ports
+from infrastructure.storage.knowledge.base_metadata import knowledge_base_metadata_ports
 
 logger = logging.getLogger(__name__)
 

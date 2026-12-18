@@ -21,7 +21,7 @@ from management.services.file import office_preview
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import ByteRange, ObjectRef, OperationContext
 
-from infrastructure.file_processing import conversion, process
+from management.services.file.processing import conversion, process
 from infrastructure.object_storage import port
 from infrastructure.object_storage.composition import bind_preview_objects
 

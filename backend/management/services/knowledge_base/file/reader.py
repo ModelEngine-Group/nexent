@@ -26,7 +26,7 @@ from nexent.storage.models import (
 )
 from permission.authorization.dac import resolve_knowledge_permissions
 
-from infrastructure.knowledge_file_read import knowledge_file_read_ports
+from infrastructure.storage.knowledge.file_read import knowledge_file_read_ports
 
 logger = logging.getLogger(__name__)
 

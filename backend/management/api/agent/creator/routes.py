@@ -18,9 +18,9 @@ from contracts.errors.exceptions import (
 from management.services.conversation.creator.execution import start_creation_turn
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.errors.exceptions import AgentDraftEditError, RunModelControlsError, UnauthorizedError
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from management.services.agent.creator.run import _apply_card_action, create_nl2agent_stream, prepare_nl2agent_snapshot
-from infrastructure.nl2agent_draft_validation import Nl2AgentDraftSaveError
+from tools.nl2agent.draft_validation import Nl2AgentDraftSaveError
 from tools.nl2agent.resource_recommendation import Nl2AgentResourceError
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 from contracts.nl2agent.resources import ResourceInstallationRequest, ResourceInstallationAttemptRequest, ResourceLinkRequest

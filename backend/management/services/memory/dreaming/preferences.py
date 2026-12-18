@@ -18,7 +18,7 @@ from infrastructure.rdb.role_permissions import check_role_permission
 from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.services.configuration.user.memory import set_dreaming_switch
 from management.db.memory import dreaming as memory_dreaming_db
-from infrastructure.automation_schedule import compute_next_fire_at
+from tools.automation.schedule import compute_next_fire_at
 from management.services.memory.access import dreaming_allowed
 from nexent.scheduler import ScheduleMode, ScheduleRuleType
 

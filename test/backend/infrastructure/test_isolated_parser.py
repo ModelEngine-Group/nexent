@@ -9,7 +9,7 @@ import pytest
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, OutcomeUnknown, Unavailable
 from nexent.storage.models import OperationContext
 
-from infrastructure.file_processing import isolated
+from management.services.file.processing import isolated
 
 
 @pytest.fixture

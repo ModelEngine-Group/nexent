@@ -19,8 +19,9 @@ from fastapi import FastAPI
 from management.api.file import agentos_cleanse
 from nexent.storage.errors import ScopeDenied
 
-from infrastructure.agentos_client import AgentOSClient
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from web.agentos_client import AgentOSClient
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from test.backend.services.test_run_cleanse_service import request
 
 

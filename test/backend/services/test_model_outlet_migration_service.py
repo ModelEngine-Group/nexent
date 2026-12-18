@@ -153,10 +153,10 @@ def test_runner_advances_past_failures_and_does_not_repeat_a_batch(monkeypatch, 
         [{"model_id": 2, "tenant_id": "tenant", "status": "failed", "category": "LEGACY_OUTLET_INVALID"}],
         [{"model_id": 3, "tenant_id": "tenant", "status": "ready" if dry_run else "migrated", "category": None}], [],
     ])
-    catalog = ModuleType("infrastructure.model_catalog_loader")
+    catalog = ModuleType("plugins.model.catalog")
     catalog.resolve_reasoning_capability = Mock(return_value=None)
     monkeypatch.setitem(sys.modules, "infrastructure.rdb.outlets", database)
-    monkeypatch.setitem(sys.modules, "infrastructure.model_catalog_loader", catalog)
+    monkeypatch.setitem(sys.modules, "plugins.model.catalog", catalog)
     result = service.migrate_legacy_outlets(dry_run=dry_run, batch_size=1)
     assert result["failed"] == 1
     assert result["ready" if dry_run else "migrated"] == 1

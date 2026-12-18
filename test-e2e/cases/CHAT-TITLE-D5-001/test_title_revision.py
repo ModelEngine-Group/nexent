@@ -33,7 +33,7 @@ with patch(
     from management.db.conversation import repository as db
     from infrastructure.rdb.account_record import UserAccount
     from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
-    from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
     from infrastructure.rdb import membership
     from management.db.models import ConversationMessage, ConversationMessageUnit, ConversationRecord, ConversationSourceImage, ConversationSourceSearch, UserTenant
     from management.services.conversation import service

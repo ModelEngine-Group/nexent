@@ -2,7 +2,7 @@
 
 """Component proof across Skill selection, snapshots, tool records and SDK reading."""
 
-from infrastructure import workbench_plan
+from permission.authorization import workbench_plan
 from copy import deepcopy
 from pathlib import Path
 from shutil import copytree, rmtree
@@ -13,9 +13,9 @@ import pytest
 from agentos.protocol import EvaluationSkillTool, ToolBinding, WorkbenchSkillBinding
 from contracts.constants import environment
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.rdb.agent_snapshot.compiler import _workbench_skill_row
-from infrastructure.skill_execution import skill_execution_revision
+from agentos.identity import ServicePrincipal
+from tools.snapshot.compiler import _workbench_skill_row
+from tools.skill.execution import skill_execution_revision
 from management.services.agent.preparation import resource_resolver
 from management.services.agent import workbench
 from nexent.core.agents.cores.smolagents.agent import NexentAgent

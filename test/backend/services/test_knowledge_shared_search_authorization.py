@@ -9,7 +9,7 @@ from management.services.knowledge_base.search_authorization import (
 )
 from nexent.storage.errors import ScopeDenied
 
-from infrastructure.knowledge_search import knowledge_search_revision
+from tools.knowledge.search import knowledge_search_revision
 from test.backend.services.test_cleanse_authorization import (
     resources as resources,  # noqa: PLC0414
 )

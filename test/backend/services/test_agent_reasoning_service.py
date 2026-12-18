@@ -142,7 +142,7 @@ def test_snapshot_agent_reasoning_config_adds_auto_for_effort_control():
 def test_resolve_model_reasoning_capability_handles_invalid_model_and_import_error():
     assert _resolve_model_reasoning_capability(None) is None
 
-    with patch.dict("sys.modules", {"infrastructure.model_catalog_loader": None}):
+    with patch.dict("sys.modules", {"plugins.model.catalog": None}):
         assert _resolve_model_reasoning_capability({"model_name": "reasoner"}) is None
 
 

@@ -112,12 +112,8 @@ def test_operations_use_existing_direction_and_body_bound_signature(
     from agentos.knowledge.protocol import KnowledgeOperation
     from contracts.constants import environment
 
-    from infrastructure.agentos_identity import (
-        AgentOSIdentityError,
-        ServicePrincipal,
-        sign_call,
-        verify_call,
-    )
+    from agentos.identity import AgentOSIdentityError, ServicePrincipal
+    from permission.identity.agentos import sign_call, verify_call
 
     monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-dpr-contract-key")
     operation = (

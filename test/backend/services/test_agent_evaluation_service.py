@@ -593,7 +593,7 @@ def service_module(monkeypatch):
     previous_module_state = _capture_module_state()
     _apply_module_state(_STUB_MODULE_STATE)
     try:
-        sys.modules.pop("infrastructure.evaluation_scoring", None)
+        sys.modules.pop("plugins.evaluation.scoring", None)
         infrastructure = sys.modules.get("infrastructure")
         if infrastructure is not None and "evaluation_scoring" in vars(infrastructure):
             delattr(infrastructure, "evaluation_scoring")

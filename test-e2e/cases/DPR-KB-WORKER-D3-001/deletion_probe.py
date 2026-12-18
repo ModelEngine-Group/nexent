@@ -14,8 +14,8 @@ from nexent.storage.models import (
     VectorRecord,
 )
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_vectors import bind_knowledge_vectors
+from agentos.identity import ServicePrincipal
+from infrastructure.vdb.knowledge_layout import bind_knowledge_vectors
 
 
 def context():

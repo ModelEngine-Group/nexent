@@ -15,8 +15,8 @@ from management.services.knowledge_base.file.authorization import (
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import StorageScope
 
-from infrastructure import knowledge_collection_metadata as metadata
-from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.storage.knowledge import collection_metadata as metadata
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.cleanse_resources import bind_cleanse_resources
 from test.backend.services.test_cleanse_authorization import resources  # noqa: F401
 from test.backend.services.test_cleanse_jobs import context

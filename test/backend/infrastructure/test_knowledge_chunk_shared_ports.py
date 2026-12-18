@@ -9,9 +9,9 @@ from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import OperationContext
 
-from infrastructure import knowledge_chunk_mutations as ports
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_vectors import (
+from runtime.knowledge_base.ports import chunk_mutations as ports
+from agentos.identity import ServicePrincipal
+from infrastructure.vdb.knowledge_layout import (
     bind_knowledge_chunk_vectors,
     bind_knowledge_creation_vectors,
 )

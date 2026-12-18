@@ -36,10 +36,10 @@ from runtime.agentos.lifecycle.commands import find_active
 from sqlalchemy.exc import SQLAlchemyError
 
 from web.server.automation import public_automation_run
-from infrastructure.agent_model_config import validate_selected_record
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.automation_capabilities import check_capability_bindings
-from infrastructure.automation_execution import (
+from plugins.model.configuration import validate_selected_record
+from agentos.identity import ServicePrincipal
+from tools.automation.capabilities import check_capability_bindings
+from tools.automation.execution import (
     automation_task_revision,
     finish_legacy_run,
 )

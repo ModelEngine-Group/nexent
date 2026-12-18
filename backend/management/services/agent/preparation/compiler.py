@@ -21,12 +21,10 @@ from management.db.agent.repository import query_sub_agent_relations, resolve_su
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from infrastructure.rdb.model_records import get_model_by_model_id
 from management.services.knowledge_base.summary.metadata import run_summary_metadata
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from nexent.core.agents.prompt.context_inputs import build_context_inputs
-from infrastructure.rdb.agent_context_policy import (
-    build_agent_context_policy,
-    read_tenant_context_policy,
-)
+from infrastructure.rdb.agent_context_policy import read_tenant_context_policy
+from nexent.core.agents.context.policy import build_agent_context_policy
 from management.services.agent.preparation.core_policy import apply_agent_core_policy
 from management.services.agent.preparation.resources import (
     _build_effective_knowledge_base_summary,
@@ -49,12 +47,12 @@ from management.services.agent.preparation.resource_resolver import _get_skills_
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.memory.access import tenant_memory_enabled
 from management.services.configuration.user.memory import build_memory_context
-from infrastructure.memory_io import memory_deadline, optional_memory_io
+from plugins.memory.io import memory_deadline, optional_memory_io
 from management.services.memory.providers.service import (
     get_memory_external_provider_service,
 )
 from management.services.model.resolver import is_model_available
-from infrastructure.agent_capacity import (
+from plugins.model.budget import (
     _resolve_context_budget,
     _resolve_input_budget,
     build_context_manager_config,

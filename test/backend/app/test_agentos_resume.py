@@ -13,7 +13,7 @@ from redis.exceptions import ConnectionError, ResponseError, TimeoutError as Red
 from sqlalchemy.exc import SQLAlchemyError
 
 from agentos.protocol import AgentResume, AgentRunLookup, AgentRunReference, AgentStop, CompatibilityStop
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.redis import agent_events
 from infrastructure.redis.agent_events import RunJournal
 from runtime.agentos.lifecycle import commands as resume
@@ -59,7 +59,7 @@ async def test_legacy_resume_has_a_signed_lifecycle_route_without_startup(mocker
     from agentos.protocol import AgentLegacyResume, AgentOperation
     from contracts.constants import environment
     from contracts.errors.exceptions import ForbiddenError
-    from infrastructure.agentos_client import AgentOSClient
+    from web.agentos_client import AgentOSClient
     from runtime.agentos.conversation import legacy_replay as legacy_resume
     from runtime.agentos.middleware import AgentOSMiddleware
 
@@ -98,7 +98,7 @@ async def test_signed_inspect_supports_owned_terminal_message_reference(mocker):
     from agentos.protocol import AgentMessageRunLookup, AgentOperation
     from contracts.constants import environment
     from agentos.errors import RuntimeUpstreamError
-    from infrastructure.agentos_client import AgentOSClient
+    from web.agentos_client import AgentOSClient
     from runtime.agentos.middleware import AgentOSMiddleware
 
     def read(conversation_id, assistant_message_id, user_id, tenant_id):
@@ -143,8 +143,8 @@ async def test_scheduler_reads_recovery_cutoff_through_the_signed_route(mocker):
     from agentos.protocol import AgentOperation
     from contracts.constants import environment
     from agentos.errors import RuntimeUpstreamError
-    from infrastructure.agentos_identity import sign_call
-    from infrastructure.agentos_client import AgentOSClient
+    from permission.identity.agentos import sign_call
+    from web.agentos_client import AgentOSClient
     from runtime.agentos.middleware import AgentOSMiddleware
 
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-recovery-status-key")
@@ -181,8 +181,8 @@ async def test_standard_stop_dispatches_signed_debug_id_without_conversation_sco
 
     from agentos.protocol import AgentOperation
     from contracts.constants import environment
-    from infrastructure.agentos_identity import sign_call
-    from infrastructure.agentos_client import AgentOSClient
+    from permission.identity.agentos import sign_call
+    from web.agentos_client import AgentOSClient
     from runtime.agentos.debug import ownership as debug
     from runtime.agentos.middleware import AgentOSMiddleware
 
@@ -421,7 +421,7 @@ def test_journal_key_binds_all_scope_fields():
 
 @pytest.mark.asyncio
 async def test_legacy_channel_records_complete_sse_frames(mocker):
-    from infrastructure import agent_stream_channels as channels
+    from web.server import stream_channels as channels
 
     async def control_io(_task, function, *args, **_kwargs):
         return function(*args)
@@ -444,7 +444,7 @@ async def test_legacy_channel_records_complete_sse_frames(mocker):
 
 @pytest.mark.asyncio
 async def test_legacy_channel_marks_gap_and_keeps_serving_when_journal_fails(mocker):
-    from infrastructure import agent_stream_channels as channels
+    from web.server import stream_channels as channels
 
     async def control_io(_task, function, *args, **_kwargs):
         return function(*args)

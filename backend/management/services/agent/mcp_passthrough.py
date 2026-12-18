@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 
 from contracts.errors.exceptions import AppException
 
-from infrastructure.mcp_header_passthrough import (
+from web.server.mcp_header_passthrough import (
     apply_bound_mcp_headers,
     validate_mcp_header_passthrough,
 )

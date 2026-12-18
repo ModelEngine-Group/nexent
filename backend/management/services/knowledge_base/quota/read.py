@@ -22,7 +22,7 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 from nexent.storage.models import Comparison, OperationContext, PageRequest, RecordQuery
 
-from infrastructure.tenant_quota_read import CATALOG, CONFIGS, tenant_quota_read_ports
+from infrastructure.storage.quota.tenant import CATALOG, CONFIGS, tenant_quota_read_ports
 
 logger = logging.getLogger(__name__)
 

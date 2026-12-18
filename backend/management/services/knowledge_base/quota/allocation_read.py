@@ -16,7 +16,7 @@ from management.services.knowledge_base.quota.read import read_quota_config
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import Comparison, PageRequest, RecordQuery
 
-from infrastructure.platform_quota_read import DISCOVERY, platform_quota_read_ports
+from infrastructure.storage.quota.platform import DISCOVERY, platform_quota_read_ports
 
 
 class QuotaAllocationReader:

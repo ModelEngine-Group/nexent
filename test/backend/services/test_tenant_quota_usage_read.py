@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import FieldPatch
 
-from infrastructure import tenant_quota_read as records_module
+from infrastructure.storage.quota import tenant as records_module
 from infrastructure.rdb.storage_ledger import LEDGER, ledger_catalog
 from test.backend.services.test_cleanse_authorization import resources  # noqa: F401
 from test.backend.services.test_cleanse_jobs import context

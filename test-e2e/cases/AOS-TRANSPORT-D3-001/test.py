@@ -20,7 +20,7 @@ from contracts.conversation.messages import NO_ASSISTANT_MESSAGE
 from infrastructure.rdb import automation_execution, conversation_admission_state, workbench_mounts
 from management.db.automation import repository as automation_repository
 from management.db.conversation import prepared_turn as turn_store
-from infrastructure.agent_attachment_input import build_evaluation_input
+from web.server.agent_attachment_input import build_evaluation_input
 from agentos.protocol import (
     TurnModelGeneration, AgentOperation, AgentResume, AgentRunReference, AgentStop, BackgroundRun,
     CompatibilityStop, EvaluationAgentResult, EvaluationAgentRun, PreparedAgentRun, PreparedEvaluationRun,
@@ -30,14 +30,15 @@ from contracts.constants import environment
 from agentos.errors import RuntimeUpstreamError
 from permission.identity.middleware import GatewayIdentityMiddleware
 from permission.identity.context import trusted_identity
-from infrastructure.rdb import analysis_tool_binding as agent_preparation_analysis
-from infrastructure.rdb.agent_snapshot import compiler as agent_snapshot
-from infrastructure.rdb.agent_snapshot import local_tool as agent_snapshot_local_tool
-from infrastructure.rdb.agent_snapshot import models as agent_snapshot_models
-from infrastructure import workbench_plan
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from tools.snapshot import analysis as agent_preparation_analysis
+from tools.snapshot import compiler as agent_snapshot
+from tools.snapshot import local_tool as agent_snapshot_local_tool
+from tools.snapshot import models as agent_snapshot_models
+from permission.authorization import workbench_plan
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from agentos import identity as agentos_identity
-from infrastructure.agentos_client import AgentOSClient
+from web.agentos_client import AgentOSClient
 from runtime.agentos.prepared import evaluation as prepared_evaluation
 from runtime.agentos.evaluation.router import create_evaluation_router
 from runtime.agentos.middleware import AgentOSMiddleware
@@ -199,7 +200,7 @@ async def test_signed_agentos_transport(monkeypatch, tmp_path):
 
 @asynccontextmanager
 async def memory_worker(monkeypatch, lane):
-    from infrastructure import memory_io
+    from plugins.memory import io as memory_io
     from nexent.core.concurrency import LanePolicy, ThreadManager
 
     manager = ThreadManager("agentos-transport", {
@@ -297,17 +298,17 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
     from fastapi import Request
 
     from ext_components.aidp.database import aidp_permission_db
-    from infrastructure.agent_model_config import create_model_config_from_record
-    from infrastructure.local_tool_execution import build_local_tool
+    from plugins.model.configuration import create_model_config_from_record
+    from tools.local.execution import build_local_tool
     from infrastructure.rdb import account_access, client as rdb_client
     from agentos.protocol import PreparedConversationScope
     from agentos.settings import WorkbenchGenerationConfig
-    from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID
+    from tools.local.aidp import SCOPED_SHARED_AIDP_CATALOG_ID
     from management.services.agent.preparation import evaluation_snapshot
     from management.services.agent.preparation.run import apply_root_generation_overlay
     from nexent.core.agents.contracts.config import AgentConfig
     from runtime.agentos.prepared import evaluation as prepared_evaluation, local_tool as prepared_local_tool, run as prepared_run
-    from infrastructure.local_execution_registry import LocalExecutionRegistry
+    from tools.local.registry import LocalExecutionRegistry
 
     provider = FastAPI()
     searches = []
@@ -519,8 +520,8 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
 async def _assert_public_workbench_aidp_turn(monkeypatch, session_factory, runtime_client_instance, model, runs):
     from contracts.agent.requests import SystemAgentRef
     from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-    from infrastructure import memory_io
-    from infrastructure.agent_model_config import create_model_config_from_record
+    from plugins.memory import io as memory_io
+    from plugins.model.configuration import create_model_config_from_record
     from management.api.agent import conversation_run
     from management.db.tool import repository
     from web.server import conversation_submission
@@ -687,16 +688,17 @@ async def test_catalog_system_tools_over_signed_agentos(monkeypatch, tmp_path, s
 async def _assert_stored_local_tool_over_signed_http(monkeypatch, tmp_path, *, catalog_name="dify_search", system_class=None):
     from fastapi import Request, Response
 
-    from infrastructure import ind_aidp_images, langchain_plugins
-    from infrastructure.agent_model_config import create_model_config_from_record
-    from infrastructure.local_tool_execution import build_local_tool
+    from tools.local import aidp_images as ind_aidp_images
+    from tools import langchain_plugins
+    from plugins.model.configuration import create_model_config_from_record
+    from tools.local.execution import build_local_tool
     from management.services.agent.preparation import evaluation_snapshot, tools
     from management.services.knowledge_base.providers import aidp as independent_aidp_proxy
     from nexent.core.agents.contracts.config import AgentConfig
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
     from nexent.core.utils.observer import ProcessType
     from runtime.agentos.prepared import evaluation as prepared_evaluation, langchain as prepared_langchain, local_tool as prepared_local_tool
-    from infrastructure.local_execution_registry import LocalExecutionRegistry
+    from tools.local.registry import LocalExecutionRegistry
 
     system_name = "tenant_" + system_class.removesuffix("Tool").lower() if system_class else None
     model_record = saved_llm_record(monkeypatch, {
@@ -974,22 +976,22 @@ async def test_knowledge_catalog_alias_over_signed_agentos(monkeypatch, tmp_path
 
 async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *, legacy_top_k=4, analysis_name="analyze_image", knowledge_name="knowledge_base_search"):
     from types import SimpleNamespace
-    from infrastructure import agent_attachments
+    from web.server import agent_attachments
     from contracts.file.tickets import issue_object_ticket, open_object_ticket
-    from infrastructure.agent_model_config import create_model_config_from_record
+    from plugins.model.configuration import create_model_config_from_record
     from nexent.core.agents.orchestration.builtin_tools import build_parallel_executor_tool_config
-    from infrastructure import ind_aidp_images
-    from infrastructure.local_tool_execution import build_local_tool
+    from tools.local import aidp_images as ind_aidp_images
+    from tools.local.execution import build_local_tool
     from management.services.knowledge_base.providers import aidp as independent_aidp_proxy
     from management.services.agent.runtime import client as runtime_client
-    from infrastructure.rdb import analysis_tool_binding as analysis
+    from tools.snapshot import analysis
     from management.services.agent.preparation import evaluation_snapshot, knowledge_search, tools
     from management.services.knowledge_base import permission as knowledge_permission
-    from infrastructure.a2a_execution import build_external_agent_config
+    from tools.snapshot.a2a import build_external_agent_config
     from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
     from runtime.agentos.prepared import analysis as prepared_analysis, attachments as prepared_attachments, evaluation as prepared_evaluation, knowledge as prepared_knowledge, local_tool as prepared_local_tool, mcp as prepared_mcp, skills as prepared_skills
-    from infrastructure.local_execution_registry import LocalExecutionRegistry
+    from tools.local.registry import LocalExecutionRegistry
 
     key = "synthetic-prepared-evaluation-fixture-secret"
     monkeypatch.setattr(environment, "JWT_SECRET", key)
@@ -1167,8 +1169,8 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
     from agentos.knowledge.protocol import (
         KnowledgeFileReference, KnowledgeSearchAuthorization, KnowledgeSearchGrant, KnowledgeSearchHit,
     )
-    from infrastructure.agent_model_config import model_record_revision
-    from infrastructure.knowledge_search import knowledge_search_revision
+    from plugins.model.configuration import model_record_revision
+    from tools.knowledge.search import knowledge_search_revision
 
     selected = KnowledgeFileReference(knowledge_id=90, file_id="a" * 32, file_version=1)
     management = FastAPI()
@@ -1449,7 +1451,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
         # rotation no longer fails v2-frozen bindings (covered by the revision
         # unit tests). Re-freeze the direct binding under the legacy v1 rule
         # so the legacy rotation 409 stays covered end-to-end.
-        from infrastructure.mcp_execution import build_mcp_tool, mcp_binding_identity, mcp_execution_revision, select_mcp_server
+        from tools.mcp_execution import build_mcp_tool, mcp_binding_identity, mcp_execution_revision, select_mcp_server
 
         legacy_tool = build_mcp_tool(mcp_tool)
         legacy_server_id, legacy_host = select_mcp_server([mcp_server], legacy_tool.usage, "tenant-a")
@@ -1782,7 +1784,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     from agentos.protocol import AgentMemoryReceipt, AgentMemoryStored, ManagementOperation, PreparedMemorySearch
     from contracts.conversation.messages import MessageSource
     from agentos.errors import RuntimeServiceUnavailableError
-    from infrastructure.agent_model_config import create_model_config_from_record
+    from plugins.model.configuration import create_model_config_from_record
     from nexent.core.agents.orchestration.builtin_tools import build_store_memory_tool
     from infrastructure.rdb.agent_execution import ActiveExecutionError
     from infrastructure.redis.agent_events import START
@@ -2012,7 +2014,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
             "covered_through_message_id": 22, "previous_summary_unit_id": 51,
         })})
 
-    from infrastructure.local_execution_registry import LocalExecutionRegistry
+    from tools.local.registry import LocalExecutionRegistry
     registry = LocalExecutionRegistry()
     monkeypatch.setattr(prepared_run, "agent_run_manager", registry)
     monkeypatch.setattr(prepared_run, "release_prepared_run", lambda info, cid, uid, status:
@@ -2275,7 +2277,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
 async def _assert_prepared_planning_over_signed_http(monkeypatch, tmp_path):
     from unittest.mock import Mock
 
-    from infrastructure.agent_model_config import model_record_revision
+    from plugins.model.configuration import model_record_revision
     from nexent.core.agents.cores.smolagents.plan_repo import PlanRepo
     from runtime.agentos.prepared import run as prepared_run
 
@@ -2361,16 +2363,17 @@ def _serve_workbench_aidp_images():
 async def _assert_workbench_root_skills_over_signed_http(monkeypatch, tmp_path, provider_url, provider_calls):
     from agentos.protocol import EvaluationSkillTool, ManagementOperation, WorkbenchSkillLookup, WorkbenchSkillMounts
     from permission.identity.downstream import IDENTITY_HEADER, sign_identity
-    from infrastructure import ind_aidp_images, langchain_plugins
-    from infrastructure.agent_model_config import model_record_revision
-    from infrastructure.local_tool_execution import build_local_tool
-    from infrastructure.mcp_execution import build_mcp_tool
-    from infrastructure.skill_execution import capture_skill_files
+    from tools.local import aidp_images as ind_aidp_images
+    from tools import langchain_plugins
+    from plugins.model.configuration import model_record_revision
+    from tools.local.execution import build_local_tool
+    from tools.mcp_execution import build_mcp_tool
+    from tools.skill.execution import capture_skill_files
     from management.api.agent import workbench_callback
     from management.api.knowledge_base import ind_aidp
     from management.services.knowledge_base.providers import aidp
     from management.services.agent.preparation import evaluation_snapshot
-    from infrastructure.workbench_plan import ResolvedSkillMount
+    from permission.authorization.workbench_plan import ResolvedSkillMount
     from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
     from runtime.agentos.prepared import mcp as prepared_mcp, run as prepared_run, skills as prepared_skills, workbench as prepared_workbench
@@ -3149,7 +3152,7 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
     from runtime.agentos.debug import ownership as debug_lifecycle
     from runtime.agentos.lifecycle import ephemeral, commands as resume
     from runtime.agentos.prepared.skills import skill_stage_path
-    from infrastructure.local_execution_registry import LocalExecutionRegistry
+    from tools.local.registry import LocalExecutionRegistry
 
     actor = ServicePrincipal("ephemeral-user", "ephemeral-tenant")
     run_id = "d" * 32
@@ -3729,7 +3732,7 @@ async def test_nl2agent_run_and_signed_draft_callback(monkeypatch):
     from contextlib import nullcontext
 
     from agentos.protocol import ManagementOperation, NL2AgentToolCall
-    from infrastructure.nl2agent_tool_config import NL2A_WRAPPER_NAME, SAVE_AGENT_DRAFT_FIELDS_NAME
+    from tools.nl2agent.tool_config import NL2A_WRAPPER_NAME, SAVE_AGENT_DRAFT_FIELDS_NAME
     from management.api.agent.creator import routes as creator
     from management.api.agent.creator import tools_callback as callback_api
     from management.services.agent.creator import run as creator_run
@@ -4129,8 +4132,8 @@ async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypat
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
     from web.server.app_factory import create_app
     from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, PreparedEphemeralRun
-    from infrastructure import agent_model_config
-    from infrastructure.agent_model_config import create_model_config_from_record
+    from plugins.model import configuration as agent_model_config
+    from plugins.model.configuration import create_model_config_from_record
     from management.services.agent.preparation import run as preparation
     from management.services.model.run import controls as run_controls
     from nexent.core.agents.contracts.config import AgentConfig
@@ -4566,7 +4569,7 @@ async def test_draft_and_prompt_use_signed_owner_commands(monkeypatch):
 
     from agentos.protocol import NL2AgentToolCall
     from agentos.errors import RuntimeUpstreamError
-    from infrastructure.nl2agent_tool_scope import NL2AgentToolScope
+    from permission.authorization.nl2agent_tool_scope import NL2AgentToolScope
     from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
     from management.api.agent.creator import tools_callback as nl2agent_callback
     from management.services.agent.creator import draft_commands

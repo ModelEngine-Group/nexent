@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from infrastructure.trace.trajectory_store import (
+from telemetry.trajectory.store import (
     CaptureIdentity,
     TrajectoryConflict,
     TrajectoryCorrupt,
@@ -26,7 +26,7 @@ def test_importing_trajectory_storage_does_not_require_fcntl():
     result = subprocess.run(
         [sys.executable, "-c",
          "import sys; sys.modules['fcntl'] = None; "
-         "from infrastructure.trace.trajectory_store import TrajectoryFileStore"],
+         "from telemetry.trajectory.store import TrajectoryFileStore"],
         cwd=repository, capture_output=True, text=True, timeout=20,
     )
     assert result.returncode == 0, result.stderr

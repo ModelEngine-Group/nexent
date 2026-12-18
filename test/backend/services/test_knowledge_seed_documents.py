@@ -9,7 +9,7 @@ import pytest
 from contracts.agent.requests import KnowledgeBaseSeedDoc
 from management.services.knowledge_base import seed_documents
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.fixture

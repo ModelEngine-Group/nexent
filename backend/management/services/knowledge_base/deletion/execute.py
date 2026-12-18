@@ -33,8 +33,8 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import Conflict, DeadlineExceeded
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_base_dispatch import list_base_deletions, read_base_deletion_status
+from agentos.identity import ServicePrincipal
+from infrastructure.storage.knowledge.base_dispatch import list_base_deletions, read_base_deletion_status
 
 
 async def _delete_untracked_source(client, index_name, address, actor):

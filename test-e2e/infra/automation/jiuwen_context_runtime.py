@@ -61,7 +61,7 @@ def context_database(monkeypatch):
         from infrastructure.rdb.account_record import UserAccount, UserTenant
         from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
         from infrastructure.system_configuration import runtime as configuration_runtime
-        from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+        from contracts.system.settings_catalog import DEFAULT_CATALOG
         from management.db.conversation import repository as conversation_db
         from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
         from management.db.models import (
@@ -277,7 +277,7 @@ async def run_context_scenario(monkeypatch, engine, original="smolagents", proto
     manager.start()
     infos, outputs = [], []
     def info_for(query, current_mid, core):
-        from infrastructure.rdb.agent_context_policy import build_agent_context_policy
+        from nexent.core.agents.context.policy import build_agent_context_policy
 
         version = query_current_version_no(42, "spike-tenant")
         saved = search_agent_info_by_agent_id(42, "spike-tenant", version)

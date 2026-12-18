@@ -28,7 +28,7 @@ from management.db.mcp.remote import (
     get_mcp_server_by_name_and_tenant,
 )
 from management.services.file.service import validate_urls_access
-from infrastructure.mcp_execution import get_tenant_local_mcp_server
+from tools.mcp_execution import get_tenant_local_mcp_server
 from management.services.model.adapter import get_vlm_adapter
 from management.services.model.resolver import get_rerank_model
 from management.services.tool.common import (
@@ -45,7 +45,7 @@ from nexent.core.ext_components.aidp.retrieval_config import validate_config
 from nexent.monitor import set_monitoring_context, set_monitoring_operation
 from pydantic_core import PydanticUndefined
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.object_storage.analysis_files import AnalysisFileStorage
 
 

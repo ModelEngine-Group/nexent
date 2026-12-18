@@ -20,7 +20,7 @@ from web.server.skill_creation import (
     project_creation_events,
 )
 from agentos.protocol import PreparedSkillCreatorRun
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from runtime.agentos.prepared import skill_creator as runtime
 from runtime.agentos.prepared.skill_creator import NL2SKILL_NAME, create_nl2skill_agent_config
 

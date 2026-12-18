@@ -12,7 +12,7 @@ import zipfile
 from io import StringIO
 from typing import Any, Dict, List, Optional, Tuple
 
-from infrastructure.skill_yaml import _parse_skill_params_from_config_bytes, _parse_skill_schema_from_yaml_bytes
+from tools.skill.configuration import _parse_skill_params_from_config_bytes, _parse_skill_schema_from_yaml_bytes
 from management.utils.skill_params import split_string_inline_comment, strip_params_comments_for_db
 from management.services.skill.files import (
     _normalize_zip_entry_path,

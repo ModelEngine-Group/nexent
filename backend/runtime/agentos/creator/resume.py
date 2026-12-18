@@ -10,10 +10,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeCoordinationUnavailableError
-from infrastructure.redis.creator_replay import resume_legacy_creator, resume_owned_creator
+from web.server.creator_replay import resume_legacy_creator, resume_owned_creator
 from nexent.core.agents.output.stream_adapter import adapt_nexent_stream
 from web.server.message_stream import ClosingStreamingResponse
-from infrastructure.agent_stream_channels import streaming_channel_manager
+from web.server.stream_channels import streaming_channel_manager
 from infrastructure.rdb.agent_execution import ACTIVE, find_owned_agent_execution
 from infrastructure.rdb.creator_access import authorize_creator_target
 from infrastructure.rdb.creator_history import checkpoint_creator_message, read_creator_history, read_creator_message_units

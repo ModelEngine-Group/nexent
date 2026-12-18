@@ -20,7 +20,7 @@ import pytest
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from management.services.agent.mcp_passthrough import apply_mcp_header_passthrough
-from infrastructure.mcp_header_passthrough import (
+from web.server.mcp_header_passthrough import (
     extract_passthrough_headers,
     merge_static_priority,
     resolve_placeholders,

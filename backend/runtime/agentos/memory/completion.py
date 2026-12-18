@@ -8,9 +8,9 @@ from dataclasses import dataclass
 
 from agentos.protocol import AgentMemoryStore, AgentMemoryStored, ChatInvocation, ChatMessage, ChatOptions
 from contracts.constants.environment import MEMORY_WRITE_TIMEOUT_SECONDS
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.memory.extraction import FaMemoryExtractor
-from infrastructure.memory_io import memory_write_deadline, remaining_time
+from agentos.identity import ServicePrincipal
+from runtime.agentos.memory.extraction import FaMemoryExtractor
+from plugins.memory.io import memory_write_deadline, remaining_time
 from infrastructure.rdb import conversation_memory_completion as queue
 from infrastructure.rdb.conversation_memory_completion import get_units_by_message
 from infrastructure.rdb.memory_store import automatic_memory_allowed, read_memory_model_id

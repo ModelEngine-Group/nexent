@@ -122,7 +122,7 @@ def test_worker_model_calls_preserve_scope_and_filter_hidden_reasoning(mocker):
 
 def test_management_owns_commands_and_agentos_exposes_only_execution():
     from agentos.protocol import OPERATIONS_BY_PATH
-    from infrastructure.agentos_client import AgentOSClient
+    from web.agentos_client import AgentOSClient
 
     assert not hasattr(AgentOSClient, "model_command")
     prefix = "/internal/agentos/v1/model/"
@@ -186,7 +186,7 @@ def test_management_model_consumers_do_not_load_provider_adapters():
     services = Path(__file__).resolve().parents[3] / "backend/management/services"
     forbidden = (
         "management.services.model.adapter", "management.services.model.invocation",
-        "infrastructure.model_adapter", "runtime.model",
+        "plugins.model.adapter", "runtime.model",
     )
     for domain in ("evaluation", "conversation", "knowledge_base/summary", "model/runtime_api.py"):
         root = services / domain

@@ -6,13 +6,13 @@ from uuid import uuid4
 from agentos.protocol import AgentToolInvocation
 from contracts.constants import environment
 from contracts.errors.exceptions import ToolExecutionException
-from infrastructure.rdb.analysis_tool_binding import prepare_analysis_tool
+from tools.snapshot.analysis import prepare_analysis_tool
 from nexent.core.agents.contracts.config import ToolConfig
 from nexent.core.concurrency import run_blocking
 
 from web.client import create_httpx_client
-from infrastructure.rdb.agent_snapshot.compiler import export_analysis_binding
-from infrastructure.agentos_client import AgentOSClient
+from tools.snapshot.compiler import export_analysis_binding
+from web.agentos_client import AgentOSClient
 
 
 def _binding(params, tenant_id):

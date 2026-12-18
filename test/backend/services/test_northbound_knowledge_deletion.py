@@ -10,7 +10,7 @@ from management.services.knowledge_base.deletion import execute as deletion
 from management.services.knowledge_base.deletion.selection import DocumentLedgerNotFound
 from nexent.storage.errors import ScopeDenied
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.mark.parametrize('scope,status', [('full', 'success'), ('full', 'pending'), ('source_only', 'success')])

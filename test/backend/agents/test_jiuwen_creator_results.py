@@ -37,7 +37,7 @@ def setup_adapter(mode="python_workflow"):
 
 
 def publish_card(observer):
-    from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY, NL2A_WRAPPER_NAME
+    from tools.nl2agent.tool_config import NL2AGENT_RECEIPT_KEY, NL2A_WRAPPER_NAME
 
     observer.on_mcp_tool_result(NL2A_WRAPPER_NAME, {NL2AGENT_RECEIPT_KEY: {
         "event_id": "card-event", "run_id": "run", "conversation_id": "9",

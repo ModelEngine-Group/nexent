@@ -11,7 +11,7 @@ from contracts.errors.exceptions import AppException, DuplicateError
 from contracts.access.roles import has_any_role, normalize_roles
 from nexent.storage.models import Comparison, PageRequest, RecordQuery
 
-from infrastructure.knowledge_catalog import ACTOR, CATALOG
+from infrastructure.storage.knowledge.catalog import ACTOR, CATALOG
 
 
 def _limit(scope, limit, count, role=None):

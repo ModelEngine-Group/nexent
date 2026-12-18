@@ -22,7 +22,7 @@ from nexent.storage.errors import (
 )
 from nexent.storage.models import OperationContext, PageRequest, RecordQuery, Sort
 
-from infrastructure.knowledge_summary import summary_dispatch_ports
+from infrastructure.storage.knowledge.summary import summary_dispatch_ports
 
 logger = logging.getLogger(__name__)
 

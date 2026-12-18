@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from nexent.storage.errors import InvalidInput, ScopeDenied
 from nexent.storage.models import FieldPatch, PageRequest, RecordQuery
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import knowledge_base_dispatch as module
 from test.backend.infrastructure.test_record_store import context
 

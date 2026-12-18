@@ -14,7 +14,7 @@ from nexent.storage.models import PageRequest, RecordQuery
 from permission.authorization.role_assignment import check_managed_target
 from pydantic import ValidationError
 
-from infrastructure.knowledge_owner_cleanup import owner_cleanup_identity_ports
+from infrastructure.storage.knowledge.owner_cleanup import owner_cleanup_identity_ports
 
 
 def require_private_owner(row, owner_user_id, tenant_id):

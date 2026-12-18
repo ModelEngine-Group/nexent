@@ -9,7 +9,7 @@ from contracts.constants import environment
 from nexent.storage.errors import InvalidInput, OutcomeUnknown, ScopeDenied
 from nexent.storage.models import ObjectRef, OperationContext
 
-from infrastructure import source_upload
+from infrastructure.storage.files import source_upload
 from infrastructure.object_storage import composition
 
 

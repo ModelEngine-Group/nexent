@@ -18,7 +18,7 @@ from management.services.knowledge_base.common import KnowledgeBaseNeedsModelCon
 from management.services.knowledge_base.image_ticket import open_image_ticket
 from nexent.storage.errors import Conflict, DeadlineExceeded, NotFound, ScopeDenied
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.fixture

@@ -141,7 +141,7 @@ attachment_db_mod = types.ModuleType("management.db.file.attachment")
 attachment_db_mod.build_s3_url = MagicMock(return_value="s3://bucket/file")
 sys.modules["management.db.file.attachment"] = attachment_db_mod
 
-file_reads_module = types.ModuleType("infrastructure.file_reads")
+file_reads_module = types.ModuleType("infrastructure.object_storage.file_reads")
 file_reads_module.read_attachment_size = MagicMock(return_value=0)
 sys.modules[file_reads_module.__name__] = file_reads_module
 
@@ -1856,7 +1856,7 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_parse_s3_url_error(self):
         """Test that parse_s3_url ValueError is converted to ValueError."""
-        with patch("infrastructure.northbound_attachments.parse_s3_url", side_effect=ValueError("Parse error")):
+        with patch("web.server.northbound_attachments.parse_s3_url", side_effect=ValueError("Parse error")):
             with pytest.raises(ValueError) as exc_info:
                 ns._normalize_northbound_attachments(
                     ["s3://bucket/file.txt"],
@@ -1867,7 +1867,7 @@ class TestNormalizeAttachmentsErrorHandling:
 
     def test_normalize_attachments_permission_error_invalid_url(self):
         """Test that PermissionError with invalid URL is converted to ValueError."""
-        with patch("infrastructure.northbound_attachments.parse_s3_url", return_value=("bucket", "path/file.txt")), \
+        with patch("web.server.northbound_attachments.parse_s3_url", return_value=("bucket", "path/file.txt")), \
                 patch("management.services.northbound.service.validate_urls_access",
                       side_effect=PermissionError("Invalid S3 URL format: bad")):
             with pytest.raises(ValueError) as exc_info:
@@ -1911,7 +1911,7 @@ class TestNormalizeAttachmentsErrorHandling:
         with patch(
             "management.services.northbound.service.validate_urls_access",
             side_effect=PermissionError("Access denied: You don't have permission to access this file")
-        ), patch("infrastructure.northbound_attachments.read_attachment_size") as read_size:
+        ), patch("web.server.northbound_attachments.read_attachment_size") as read_size:
             with pytest.raises(PermissionError) as exc_info:
                 ns._normalize_northbound_attachments(["s3://bucket/attachments/other/file.txt"], "user123", "tenant123")
             assert "Access denied" in str(exc_info.value)
@@ -1920,7 +1920,7 @@ class TestNormalizeAttachmentsErrorHandling:
     def test_dict_attachment_issues_only_for_owned_keys(self):
         own = "attachments/user123/report.pdf"
         foreign = "attachments/user456/report.pdf"
-        with patch("infrastructure.northbound_attachments.issue_download_url", return_value="signed-own") as signer:
+        with patch("web.server.northbound_attachments.issue_download_url", return_value="signed-own") as signer:
             result = ns._normalize_northbound_attachments(
                 [{"object_name": own}, {"object_name": foreign}], "user123", "tenant123",
             )
@@ -1931,9 +1931,9 @@ class TestNormalizeAttachmentsErrorHandling:
     def test_normalize_attachments_s3_url_success(self):
         """Test successful normalization of an s3:// URL with assertions on collaborator calls."""
         with patch("management.services.northbound.service.validate_urls_access") as mock_validate, \
-                patch("infrastructure.northbound_attachments.issue_download_url", return_value="https://proxy.example/file") as mock_get_url, \
-                patch("infrastructure.northbound_attachments.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")), \
-                patch("infrastructure.northbound_attachments.read_attachment_size", return_value=123) as read_size:
+                patch("web.server.northbound_attachments.issue_download_url", return_value="https://proxy.example/file") as mock_get_url, \
+                patch("web.server.northbound_attachments.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")), \
+                patch("web.server.northbound_attachments.read_attachment_size", return_value=123) as read_size:
             result = ns._normalize_northbound_attachments(
                 ["s3://nexent/attachments/user123/report.pdf"],
                 "user123",
@@ -1962,8 +1962,8 @@ class TestNormalizeAttachmentsErrorHandling:
     def test_normalize_attachments_no_presigned_url(self):
         """Test that presigned_url is omitted when get_file_url returns no url."""
         with patch("management.services.northbound.service.validate_urls_access"), \
-                patch("infrastructure.northbound_attachments.issue_download_url", side_effect=InvalidObjectTicket), \
-                patch("infrastructure.northbound_attachments.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
+                patch("web.server.northbound_attachments.issue_download_url", side_effect=InvalidObjectTicket), \
+                patch("web.server.northbound_attachments.parse_s3_url", return_value=("nexent", "attachments/user123/report.pdf")):
             result = ns._normalize_northbound_attachments(
                 ["s3://nexent/attachments/user123/report.pdf"],
                 "user123",
@@ -1974,7 +1974,7 @@ class TestNormalizeAttachmentsErrorHandling:
     def test_normalize_attachments_relative_path(self):
         """Test support for attachments/xxx.md relative path format."""
         with patch("management.services.northbound.service.validate_urls_access") as mock_validate, \
-                patch("infrastructure.northbound_attachments.issue_download_url", return_value="https://proxy.example/file") as mock_get_url:
+                patch("web.server.northbound_attachments.issue_download_url", return_value="https://proxy.example/file") as mock_get_url:
             result = ns._normalize_northbound_attachments(
                 ["attachments/user123/report.pdf"],
                 "user123",
@@ -2002,7 +2002,7 @@ class TestNormalizeAttachmentsErrorHandling:
     def test_normalize_attachments_nexent_path(self):
         """Test support for nexent/xxx.md path format."""
         with patch("management.services.northbound.service.validate_urls_access") as mock_validate, \
-                patch("infrastructure.northbound_attachments.issue_download_url", return_value="https://proxy.example/file") as mock_get_url:
+                patch("web.server.northbound_attachments.issue_download_url", return_value="https://proxy.example/file") as mock_get_url:
             result = ns._normalize_northbound_attachments(
                 ["nexent/attachments/user123/report.pdf"],
                 "user123",
@@ -2030,7 +2030,7 @@ class TestNormalizeAttachmentsErrorHandling:
     def test_normalize_attachments_absolute_path(self):
         """Test support for /nexent/xxx.md absolute path format."""
         with patch("management.services.northbound.service.validate_urls_access") as mock_validate, \
-                patch("infrastructure.northbound_attachments.issue_download_url", return_value="https://proxy.example/file") as mock_get_url:
+                patch("web.server.northbound_attachments.issue_download_url", return_value="https://proxy.example/file") as mock_get_url:
             result = ns._normalize_northbound_attachments(
                 ["/nexent/attachments/user123/report.pdf"],
                 "user123",

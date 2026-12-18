@@ -20,7 +20,7 @@ from nexent.core.concurrency import (
 from nexent.storage.errors import StorageError
 from nexent.storage.models import ByteRange, ObjectRef, OperationContext
 
-from infrastructure.file_processing.conversion import convert_office_to_pdf_sync
+from management.services.file.processing.conversion import convert_office_to_pdf_sync
 from infrastructure.object_storage.composition import bind_preview_objects
 
 

@@ -37,7 +37,7 @@ from ops.api.monitoring import routes as monitoring_api
 from ops.services.monitoring import query
 from ops.contracts.monitoring import Fact, MonitoringKind, stable_key
 from ops.services.monitoring.model import MODEL_MONITORING, summarize
-from infrastructure.monitoring.runtime import Producer
+from telemetry.monitoring.runtime import Producer
 from ops.db.monitoring.index import DAILY, FACTS, PointInTime, filters, install_templates, partition, snapshot
 from ops.services.monitoring.aggregation import Monitoring, bulk_write
 from ops.db.monitoring.control import DAY, ControlStore

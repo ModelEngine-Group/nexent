@@ -13,7 +13,7 @@ from management.services.knowledge_base.summary.settings import (
 from nexent.storage.errors import Conflict, NotFound, ScopeDenied
 from nexent.storage.models import StorageScope
 
-from infrastructure.knowledge_search import knowledge_search_revision
+from tools.knowledge.search import knowledge_search_revision
 from infrastructure.rdb import knowledge_summary as mapping
 from infrastructure.rdb.knowledge_deletion_metadata import _LocalWallTime
 from test.backend.services.test_cleanse_authorization import (

@@ -20,7 +20,7 @@ from nexent.core.ext_components.aidp.constants import AIDP_SEARCH_TOOL_CLASS
 from permission.authorization.knowledge_search import (
     resolve_knowledge_base_permissions,
 )
-from infrastructure.knowledge_search import (
+from tools.knowledge.search import (
     MANAGED_KNOWLEDGE_TOOL_CLASSES as MANAGED_CLASSES,
 )
 from infrastructure.rdb.agent_tool_records import read_managed_knowledge_tool

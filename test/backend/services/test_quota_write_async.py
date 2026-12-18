@@ -8,7 +8,7 @@ import pytest
 from nexent.storage.errors import DeadlineExceeded
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 async def test_managed_write_receives_actual_actor_and_closes_context(mocker):

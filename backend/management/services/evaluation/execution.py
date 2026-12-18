@@ -22,7 +22,7 @@ from infrastructure.rdb.client import get_db_session
 from management.db.models import ModelRecord
 from management.db.evaluation.sets import get_evaluation_set_cases_all, materialize_virtual_evaluation_set_for_run
 from management.db.evaluation.evaluator import get_evaluator
-from infrastructure.evaluation_scoring import EMPTY_ANSWER_REASON as _EMPTY_ANSWER_REASON
+from plugins.evaluation.scoring import EMPTY_ANSWER_REASON as _EMPTY_ANSWER_REASON
 from management.services.evaluation.common import logger
 from management.services.evaluation.dispatch import EvaluationSubmissionError
 from management.services.model.runtime_api import invoke_chat_prompt_in_worker
@@ -654,7 +654,7 @@ def execute_agent_evaluation_run(
 from typing import Any
 
 from management.services.evaluation.case_generation import _generate_test_queries
-from infrastructure.evaluation_scoring import _is_all_pass
+from plugins.evaluation.scoring import _is_all_pass
 from management.services.evaluation.scoring import _score_with_evaluators
 
 

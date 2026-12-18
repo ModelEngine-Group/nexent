@@ -9,7 +9,7 @@ from agentos.protocol import EmbeddingInvocation
 from pydantic import ValidationError
 from runtime.model import inference as module
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 IMAGE = "data:image/png;base64,aW1hZ2U="
 

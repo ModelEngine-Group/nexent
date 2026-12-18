@@ -9,7 +9,7 @@ import types
 import pytest
 
 import contracts.constants.environment as const
-from infrastructure.sandbox_deployment import default_sandbox_policy, get_sandbox_minio_client
+from runtime.sandbox.deployment import default_sandbox_policy, get_sandbox_minio_client
 
 
 @pytest.mark.case_id('SEC-AUTO-223E157CE3543948')

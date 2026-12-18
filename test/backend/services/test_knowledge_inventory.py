@@ -28,7 +28,7 @@ from nexent.core.concurrency import (
 )
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 
-from infrastructure.knowledge_catalog import knowledge
+from infrastructure.storage.knowledge.catalog import knowledge
 from test.backend.services.test_knowledge_listing_storage import (
     storage as storage,  # noqa: PLC0414
 )

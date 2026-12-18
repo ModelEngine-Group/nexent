@@ -47,7 +47,7 @@ def time_context(monkeypatch):
         "nexent.core.agents.contracts.context": {"ContextInput": object, "ContextItemInput": object},
         "nexent.monitor": {"AgentRunMetadata": object},
         "management.services.configuration.user.memory": {"build_memory_context": lambda *args, **kwargs: None},
-        "infrastructure.trace.bootstrap": {"monitoring_manager": object()},
+        "telemetry.bootstrap": {"monitoring_manager": object()},
         "management.services.monitoring.identity": {"resolve_monitoring_user_email": lambda *args: None},
     }.items():
         dependency = types.ModuleType(name)

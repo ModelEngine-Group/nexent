@@ -16,8 +16,8 @@ from contracts.errors.exceptions import AutomationNotFoundError
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.agent.automation import ProjectedRun
 from web.server.prepared_projection import read_assistant_projection
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.automation_execution import ACTIVE_RUN_STATUSES, finish_prepared_projection, finish_prepared_run_state
+from agentos.identity import ServicePrincipal
+from tools.automation.execution import ACTIVE_RUN_STATUSES, finish_prepared_projection, finish_prepared_run_state
 from infrastructure.rdb import automation_execution as store
 from infrastructure.rdb.conversation_projection import get_prepared_projection_receipt, persist_prepared_assistant_projection
 from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking

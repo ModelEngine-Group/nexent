@@ -13,7 +13,7 @@ from management.services.knowledge_base.chunk.browser import KnowledgeChunkBrows
 from management.services.knowledge_base.image_ticket import open_image_ticket
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.fixture

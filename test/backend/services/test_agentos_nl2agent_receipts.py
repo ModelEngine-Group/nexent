@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from agentos.protocol import PreparedAgentCreatorRun
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY
+from agentos.identity import ServicePrincipal
+from tools.nl2agent.tool_config import NL2AGENT_RECEIPT_KEY
 from runtime.agentos.prepared import agent_creator as runtime
 
 

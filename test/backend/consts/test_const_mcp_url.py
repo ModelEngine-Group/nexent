@@ -2,7 +2,7 @@
 """Tests for tenant-scoped local MCP endpoint construction."""
 
 import contracts.constants.environment as const
-from infrastructure.mcp_execution import get_tenant_local_mcp_server
+from tools.mcp_execution import get_tenant_local_mcp_server
 
 
 def test_get_tenant_local_mcp_server_quotes_tenant_path(monkeypatch):

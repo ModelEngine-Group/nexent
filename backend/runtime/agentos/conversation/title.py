@@ -6,8 +6,8 @@ import logging
 
 from agentos.protocol import ChatOptions
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.model_text import remove_think_blocks
+from agentos.identity import ServicePrincipal
+from plugins.model.text import remove_think_blocks
 from infrastructure.rdb.conversation_state import save_first_conversation_title
 from infrastructure.rdb.model_bindings import get_bound_model
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt

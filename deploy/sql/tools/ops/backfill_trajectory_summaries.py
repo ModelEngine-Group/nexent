@@ -10,8 +10,8 @@ import argparse
 import logging
 
 from contracts.constants import environment as config
-from infrastructure.trace.trajectory_runtime import authorize_capture
-from infrastructure.trace.trajectory_store import TrajectoryFileStore
+from telemetry.trajectory.runtime import authorize_capture
+from telemetry.trajectory.store import TrajectoryFileStore
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.trajectory.models import TrajectoryExecution
 from infrastructure.rdb.trajectory.repository import ExecutionRepository

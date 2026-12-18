@@ -120,7 +120,7 @@ async def test_configuration_read_timeout_keeps_its_existing_warning_only(health
     def refused(*args, **kwargs):
         raise DeadlineExceeded()
         yield
-    mocker.patch('infrastructure.datamate_configuration.datamate_configuration_ports', refused)
+    mocker.patch('infrastructure.storage.knowledge.datamate.datamate_configuration_ports', refused)
     async def run(name, action, *args, **kwargs):
         return action(*args, context=kwargs['context'])
     mocker.patch.object(health, 'run_blocking', side_effect=run)

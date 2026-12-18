@@ -4,7 +4,8 @@
 from agentos.knowledge.protocol import KnowledgeOperation, KnowledgeSearch
 from agentos.errors import RuntimeUpstreamError
 
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 
 
 def query(request, mode="semantic", rerank=False):

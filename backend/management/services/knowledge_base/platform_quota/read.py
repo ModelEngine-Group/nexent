@@ -15,8 +15,8 @@ from management.services.knowledge_base.quota.authorization import (
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import Comparison, PageRequest, RecordQuery, Sort
 
-from infrastructure.platform_quota_read import DISCOVERY, platform_quota_read_ports
-from infrastructure.tenant_quota_read import CONFIGS
+from infrastructure.storage.quota.platform import DISCOVERY, platform_quota_read_ports
+from infrastructure.storage.quota.tenant import CONFIGS
 
 
 class PlatformQuotaReader:

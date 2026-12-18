@@ -10,7 +10,7 @@ from botocore.exceptions import ReadTimeoutError
 from nexent.storage.errors import InvalidInput, Unavailable
 from nexent.storage.models import ObjectInventoryEntry, OperationContext
 
-from infrastructure.attachment_inventory import AttachmentInventory
+from infrastructure.object_storage.attachment_inventory import AttachmentInventory
 
 
 def test_inventory_reads_one_page_and_keeps_opaque_keys_and_timestamps():

@@ -18,7 +18,7 @@ from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 from nexent.storage.models import OperationContext
 from runtime.knowledge_base.admission import KnowledgeService
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.fixture

@@ -47,8 +47,8 @@ from nexent.multi_modal.utils import parse_s3_url
 from nexent.storage.errors import OutcomeUnknown, ScopeDenied, StorageError
 from nexent.storage.models import OperationContext
 
-from infrastructure.attachment_inventory import attachment_inventory_port
-from infrastructure.trace.knowledge import trace_knowledge_operation
+from infrastructure.object_storage.attachment_inventory import attachment_inventory_port
+from management.services.knowledge_base.ingestion_metrics import trace_knowledge_operation
 
 # Create upload directory
 upload_dir = Path(UPLOAD_FOLDER)
@@ -285,7 +285,7 @@ async def upload_files_impl(
             upload_local_knowledge_files,
         )
 
-        from infrastructure.agentos_identity import ServicePrincipal
+        from agentos.identity import ServicePrincipal
 
         return await upload_local_knowledge_files(
             file, actor=ServicePrincipal(user_id, uploader_tenant_id), root=upload_dir,
@@ -299,7 +299,7 @@ async def upload_files_impl(
             upload_staged_local_files,
         )
 
-        from infrastructure.agentos_identity import ServicePrincipal
+        from agentos.identity import ServicePrincipal
 
         return await upload_staged_local_files(file, ServicePrincipal(user_id, uploader_tenant_id), upload_dir)
 
@@ -309,7 +309,7 @@ async def upload_files_impl(
         actual_folder = resolve_minio_upload_folder(
             folder, user_id, uploader_tenant_id)
 
-        from infrastructure.agentos_identity import ServicePrincipal
+        from agentos.identity import ServicePrincipal
 
         actor = ServicePrincipal(user_id, uploader_tenant_id) if index_name and uploader_tenant_id else None
         storage_context = await resolve_upload_context(index_name, actor) if actor else None
@@ -354,7 +354,7 @@ async def upload_files_impl(
                 # Lifecycle persistence is a required upload precondition. The
                 # repository creates the whole batch in one transaction; any
                 # database error must stop before MinIO is touched.
-                from infrastructure.agentos_identity import ServicePrincipal
+                from agentos.identity import ServicePrincipal
 
                 lifecycle_records = await admit_knowledge_uploads(
                     lifecycle_record_specs, actor=actor,
@@ -452,7 +452,7 @@ async def upload_files_impl(
                     list_knowledge_files,
                 )
 
-                from infrastructure.agentos_identity import ServicePrincipal
+                from agentos.identity import ServicePrincipal
 
                 existing = await list_knowledge_files(index_name, ServicePrincipal(user_id, uploader_tenant_id))
                 existing_files = existing.get(

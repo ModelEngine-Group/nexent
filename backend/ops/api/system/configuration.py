@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from contracts.access.denylist import GlobalDenylistUpdate
 from permission.resources.denylist import DenylistConflict, read_denylist, update_denylist
 from permission.authentication.session import authenticate
-from infrastructure.system_configuration.catalog import (
+from contracts.system.settings_catalog import (
     DEFAULT_CATALOG,
     ConfigurationValidationError,
 )

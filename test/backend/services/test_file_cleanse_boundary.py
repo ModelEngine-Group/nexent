@@ -14,7 +14,7 @@ from management.services.file.cleanse.projection import prepare_artifact
 from management.services.file.cleanse.executor import CleanseExecutor
 from nexent.storage.models import ObjectRef, OperationContext, Revision
 
-from infrastructure.file_processing.conversion import convert_office_to_pdf
+from management.services.file.processing.conversion import convert_office_to_pdf
 
 
 def test_cleansing_uses_structure_only_and_checks_source(mocker):
@@ -109,7 +109,7 @@ def test_cleansing_preserves_pdf_coordinates_as_json_arrays(points):
 async def test_conversion_keeps_failure_semantics(tmp_path, mocker, outcome):
     import subprocess
 
-    from infrastructure.file_processing import conversion
+    from management.services.file.processing import conversion
 
     source = tmp_path / "input.docx"
     source.write_bytes(b"fixture")

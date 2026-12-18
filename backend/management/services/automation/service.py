@@ -8,10 +8,10 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.exc import IntegrityError
 
-from infrastructure.automation_execution import prepare_run_cancellation
-from infrastructure.automation_confirmation import build_task_record, confirm_proposal, confirmed_card_payload
-from infrastructure.automation_schedule import validate_schedule_policy
-from infrastructure.automation_proposal import create_proposal
+from tools.automation.execution import prepare_run_cancellation
+from tools.automation.confirmation import build_task_record, confirm_proposal, confirmed_card_payload
+from tools.automation.schedule import validate_schedule_policy
+from tools.automation.proposal import create_proposal
 from management.db.automation import repository as agent_automation_db
 from management.db.conversation.repository import get_conversation
 from management.services.conversation.service import (
@@ -27,7 +27,7 @@ from contracts.agent.automation import AutomationProposalConfirmRequest, Automat
 from management.services.automation.prompt import (
     automation_prompt_generator,
 )
-from infrastructure.automation_schedule import compute_next_fire_at
+from tools.automation.schedule import compute_next_fire_at
 
 logger = logging.getLogger("agent_automation.facade")
 
@@ -663,7 +663,7 @@ agent_automation_facade = AgentAutomationFacade()
 
 
 def admitted_manual_run(task, run_id, tenant_id, user_id, source):
-    from infrastructure.automation_execution import automation_task_revision
+    from tools.automation.execution import automation_task_revision
     from contracts.errors.exceptions import AutomationCapabilityBindingInvalidError, AutomationNotFoundError
 
     admitted = automation_execution.get_run(run_id, tenant_id, user_id)

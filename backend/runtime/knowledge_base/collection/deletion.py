@@ -25,7 +25,7 @@ from nexent.storage.models import DeleteReceipt, OperationContext, WriteOutcome
 from runtime.knowledge_base.collection.deletion_journal import KnowledgeBaseDeletionJournal
 from runtime.knowledge_base.ingestion.worker import cancellable_context
 
-from infrastructure.knowledge_base_deletion import (
+from runtime.knowledge_base.ports.base_deletion import (
     knowledge_base_deletion_ports,
     native_collection_absent,
 )

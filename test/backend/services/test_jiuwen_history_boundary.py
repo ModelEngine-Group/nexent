@@ -37,7 +37,7 @@ async def test_unavailable_history_boundary_rejects_before_prepared_compilation(
 
 def test_prepared_history_preserves_read_only_execution_records():
     from agentos.protocol import PreparedConversationHistory
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.identity import ServicePrincipal
     from runtime.agentos.prepared.evaluation import _restore_conversation_history
 
     records = [

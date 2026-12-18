@@ -11,9 +11,9 @@ from contracts.knowledge.scope import STORAGE_LEDGER_DATASET
 from management.services.knowledge_base.source.reference import resolve_storage_reference
 from nexent.storage.models import Comparison, Junction, OperationContext, PageRequest, RecordQuery
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_catalog import CATALOG
-from infrastructure.knowledge_document_quota import document_quota_ports
+from agentos.identity import ServicePrincipal
+from infrastructure.storage.knowledge.catalog import CATALOG
+from infrastructure.storage.knowledge.document_quota import document_quota_ports
 from infrastructure.object_storage.read_access import can_read_object
 
 

@@ -16,8 +16,8 @@ from management.services.knowledge_base.file.authorization import (
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import Comparison, Junction, PageRequest, RecordQuery
 
-from infrastructure.knowledge_cleanse import knowledge_cleanse_ports
-from infrastructure.knowledge_content import read_knowledge_manifest
+from infrastructure.storage.knowledge.cleanse import knowledge_cleanse_ports
+from infrastructure.storage.knowledge.content import read_knowledge_manifest
 
 
 class KnowledgeContentAuthorization:

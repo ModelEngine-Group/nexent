@@ -8,7 +8,7 @@ import pytest
 from agentos.protocol import ModelListQuery
 from runtime.model.inference import ModelService
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.mark.asyncio
@@ -108,7 +108,7 @@ async def test_signed_catalog_http_round_trip_and_invalid_page(mocker):
     from runtime.agentos.middleware import AgentOSMiddleware
     from runtime.agentos.routers.model import create_model_router
 
-    from infrastructure.agentos_client import AgentOSClient
+    from web.agentos_client import AgentOSClient
 
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-model-catalog")
     service = SimpleNamespace(list=AsyncMock(return_value=ModelCatalogPage(models=[ModelCatalogEntry(

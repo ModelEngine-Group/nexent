@@ -1,19 +1,19 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Preserve authorized knowledge and Workbench resources in debug handoff."""
 
-from infrastructure import workbench_plan
+from permission.authorization import workbench_plan
 import json
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from agentos.errors import ConversationRunError
 from fastapi.responses import StreamingResponse
 
 from contracts.agent.requests import AgentRequest
 from agentos.protocol import CompatibilityConversationRun, PreparedEphemeralRun
 from contracts.knowledge.scope import ResolvedKnowledgeScope
 from agentos.settings import ToolParamsRequest
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from management.services.agent.runtime import client as runtime_client
 from management.services.agent import workbench
 from management.services.agent.preparation import evaluation_snapshot
@@ -108,7 +108,7 @@ async def test_workbench_debug_uses_grant_dispatch_and_presents_opening_events(p
 async def test_workbench_debug_disabled_rejects_before_preparation(preparation, mocker):
     mocker.patch.object(runtime_client, "ENABLE_AGENT_WORKBENCH", False)
     request = AgentRequest(query="hello", is_debug=True, entrypoint="workbench", workbench={"mode": "generic_chat"})
-    with pytest.raises(HTTPException) as denied:
+    with pytest.raises(ConversationRunError) as denied:
         await runtime_client.forward_conversation_run(
             CompatibilityConversationRun(request=request.model_dump(mode="json")), ACTOR.user_id, ACTOR.tenant_id,
         )

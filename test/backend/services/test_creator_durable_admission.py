@@ -15,7 +15,7 @@ from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError, AgentRunConcurrencyExceededError, RuntimeCapacityExceededError,
     RuntimeCoordinationUnavailableError, RuntimeQueueTimeoutError,
 )
-from infrastructure import agent_stream_channels
+from web.server import stream_channels as agent_stream_channels
 from infrastructure.rdb.agent_execution import ActiveExecutionError, RunIdentity
 from management.services.agent.creator import admission
 from management.services.agent.runtime import ownership as control

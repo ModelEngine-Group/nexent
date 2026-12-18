@@ -15,7 +15,7 @@ from runtime.agentos.prepared.persisted_agent import compile_persisted_snapshot
 
 from nexent.core.agents.prompt.context_inputs import prepend_current_time
 from contracts.integration.a2a_messages import a2a_agent_adapter as adapter
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.a2a_execution_records import read_published_a2a_endpoint
 from infrastructure.rdb.a2a_task_records import (
     A2ATaskTerminalError,

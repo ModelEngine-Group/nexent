@@ -12,22 +12,22 @@ from agentos.protocol import (
 )
 from contracts.constants import environment
 from contracts.errors.exceptions import ValidationError
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.ind_aidp_images import (
+from agentos.identity import ServicePrincipal
+from tools.local.aidp_images import (
     create_ind_aidp_image_url_builder, ind_aidp_skill_revision, ind_aidp_workbench_revision,
 )
-from infrastructure.local_tool_execution import (
+from tools.local.execution import (
     LOCAL_RERANK_TOOL_CLASSES, LOCAL_SDK_BINDING_PREFIX, LOCAL_SDK_TOOL_CLASSES,
     apply_local_parameter_overrides, apply_local_search_overrides, build_local_tool,
     local_tool_binding_name, local_tool_rerank_name, local_tool_revision,
 )
-from infrastructure.local_tool_overrides import PREFIX, open_tool_overrides
+from tools.local.overrides import PREFIX, open_tool_overrides
 from infrastructure.object_storage.run_files import RunFileStorage
 from infrastructure.rdb.local_tool_records import (
     read_bound_local_tools, read_shared_aidp_catalog_tool, read_skill_derived_local_tools,
     read_workbench_default_aidp_tools, read_workbench_scoped_aidp_tool,
 )
-from infrastructure.shared_aidp_tool import restrict_aidp_access, scoped_shared_aidp_revision
+from tools.local.aidp import restrict_aidp_access, scoped_shared_aidp_revision
 from nexent.core.agents.contracts.config import ToolConfig
 from runtime.agentos.prepared.knowledge import _reranker
 

@@ -31,8 +31,8 @@ from nexent.storage.models import (
     Sort,
 )
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_base_metadata import knowledge_base_metadata_ports
+from agentos.identity import ServicePrincipal
+from infrastructure.storage.knowledge.base_metadata import knowledge_base_metadata_ports
 
 logger = logging.getLogger(__name__)
 

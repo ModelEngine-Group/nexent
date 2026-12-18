@@ -10,7 +10,7 @@ from agentos.knowledge.documents import KnowledgeDocument, KnowledgeDocumentsApp
 from management.services.knowledge_base import document_append
 from nexent.storage.errors import Conflict, DeadlineExceeded
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.fixture

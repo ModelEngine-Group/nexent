@@ -31,7 +31,7 @@ from nexent.storage.errors import (
 )
 from nexent.storage.models import StorageScope
 
-from infrastructure.knowledge_search import knowledge_search_revision
+from tools.knowledge.search import knowledge_search_revision
 from infrastructure.rdb import cleanse_resources, knowledge_summary
 from test.backend.services.test_cleanse_jobs import context
 from test.backend.services.test_knowledge_summary_schedule import (

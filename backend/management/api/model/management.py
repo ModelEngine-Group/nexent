@@ -96,7 +96,7 @@ from management.services.model.profiles import (
     update_model_outlet,
     validate_model_outlet,
 )
-from infrastructure.model_reasoning import (
+from plugins.model.reasoning import (
     get_model_reasoning_capability,
 )
 from permission.authorization.dependencies import require
@@ -115,12 +115,12 @@ from permission.authorization.tenant_scope import resolve_tenant_scope
 
 # Model Catalog loader (with graceful fallback)
 try:
-    from infrastructure.model_catalog_loader import (
+    from plugins.model.catalog import (
         dump_full_catalog,
         list_catalog_providers,
         list_models_by_provider,
     )
-    from infrastructure.model_catalog_loader import (
+    from plugins.model.catalog import (
         get_model_profile as _catalog_get_model_profile,
     )
 

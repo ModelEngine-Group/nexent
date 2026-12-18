@@ -19,8 +19,8 @@ from shared.jiuwen_peer import model_config, provider as delegation_provider
 from shared.trajectory_exchange import Catalog, http_app
 
 import nexent.core.tools as tools
-from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
+from telemetry.trajectory.processor import LocalTrajectoryProcessor
+from telemetry.trajectory.store import CaptureIdentity, TrajectoryFileStore
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.orchestration.entry import agent_run

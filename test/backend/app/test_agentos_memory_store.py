@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from infrastructure.rdb.agent_snapshot import compiler as agent_snapshot
+from tools.snapshot import compiler as agent_snapshot
 
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, Mock
@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from agentos.protocol import (
     AgentMemoryReceipt, AgentMemoryStore, AgentMemoryStored, AgentResource, PreparedMemorySearch, ToolBinding,
 )
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from nexent.memory.embedding_model import EmbeddingModelInfo
 from runtime.agentos.memory import router as memory
 from runtime.agentos.prepared import memory as prepared_memory

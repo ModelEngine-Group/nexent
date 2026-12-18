@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Skill visibility and configuration contract regression tests."""
 
-from infrastructure import workbench_skill_execution
+from permission.authorization import workbench_skills as workbench_skill_execution
 from copy import deepcopy
 from unittest.mock import Mock
 
@@ -10,7 +10,7 @@ import pytest
 from contracts.errors.exceptions import ForbiddenError, SkillException
 from management.services.skill import files, local_config, permission
 from management.services.skill import service as module
-from infrastructure.skill_yaml_cache import SkillYamlCache
+from tools.skill.cache import SkillYamlCache
 
 
 @pytest.fixture

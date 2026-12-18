@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, NotFound, ScopeDenied
 from pydantic import BaseModel, Field
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from test.common.contract_stubs import install_business_contract_stubs
 
 # Dynamically determine the backend path and add it to sys.path
@@ -143,14 +143,6 @@ client = TestClient(app)
 @pytest.fixture
 def vdb_core_mock():
     return MagicMock(spec=ElasticSearchCore)
-
-
-@pytest.fixture
-def redis_service_mock():
-    mock = MagicMock()
-    mock.delete_knowledgebase_records = MagicMock()
-    mock.delete_document_records = MagicMock()
-    return mock
 
 
 @pytest.fixture
@@ -419,15 +411,14 @@ async def test_create_new_index_requires_integer_embedding_model_id(vdb_core_moc
 
 
 @pytest.mark.asyncio
-async def test_delete_index_success(vdb_core_mock, redis_service_mock, auth_data):
+async def test_delete_index_success(vdb_core_mock, auth_data):
     """
     Test deleting an index successfully.
-    Verifies that the endpoint returns the expected response and performs Redis cleanup.
+    Verifies that the endpoint returns the expected response including reported cleanup details.
     """
     # Setup mocks
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("infrastructure.redis.legacy_task_state.get_redis_service", return_value=redis_service_mock), \
             patch("management.services.knowledge_base.file.listing.list_knowledge_files") as mock_list_files, \
             patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.delete_knowledge_base") as mock_full_delete, \
             patch("management.services.tag.library.TagManagementService.cleanup_resource_assignments") as cleanup_resource, \
@@ -447,7 +438,6 @@ async def test_delete_index_success(vdb_core_mock, redis_service_mock, auth_data
             "celery_tasks_deleted": 5,
             "cache_keys_deleted": 5
         }
-        redis_service_mock.delete_knowledgebase_records.return_value = redis_result
 
         # Setup delete_knowledge_base to return a complete response
         mock_full_delete.return_value = {
@@ -546,7 +536,7 @@ async def test_delete_index_forbidden_for_read_only(vdb_core_mock, auth_data):
 
 
 @pytest.mark.asyncio
-async def test_delete_index_redis_error(vdb_core_mock, redis_service_mock, auth_data):
+async def test_delete_index_redis_error(vdb_core_mock, auth_data):
     """
     Test deleting an index with Redis error.
     Verifies that the endpoint still succeeds with ES but reports Redis cleanup error.
@@ -554,7 +544,6 @@ async def test_delete_index_redis_error(vdb_core_mock, redis_service_mock, auth_
     # Setup mocks
     with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
             patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-            patch("infrastructure.redis.legacy_task_state.get_redis_service", return_value=redis_service_mock), \
             patch("management.services.knowledge_base.file.listing.list_knowledge_files") as mock_list_files, \
             patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.delete_knowledge_base") as mock_full_delete, \
             patch("management.services.tag.library.TagManagementService.cleanup_resource_assignments"), \
@@ -569,8 +558,6 @@ async def test_delete_index_redis_error(vdb_core_mock, redis_service_mock, auth_
 
         # Setup redis error
         redis_error_message = "Redis error: Connection failed"
-        redis_service_mock.delete_knowledgebase_records.side_effect = Exception(
-            redis_error_message)
 
         # Setup delete_knowledge_base to return a response with redis error
         mock_full_delete.return_value = {
@@ -1748,7 +1735,7 @@ async def test_get_document_error_info_returns_lifecycle_error(auth_data):
     with patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.require_knowledge_base_read_permission") as permission, \
             patch("management.api.knowledge_base.vectordatabase.read_document_error", new=AsyncMock(return_value=expected)) as read, \
-            patch("infrastructure.redis.legacy_task_state.get_redis_service") as redis, \
+            patch("infrastructure.redis.client.get_redis_client") as redis, \
             patch("management.db.knowledge_base.file_lifecycle.get_file_record") as native:
         response = client.get(f"/indices/{auth_data['index_name']}/documents/knowledge_base/a.txt/error-info",
                               params={"file_id": 'fid-failed'}, headers=auth_data["auth_header"])
@@ -1770,7 +1757,7 @@ async def test_get_document_error_info_falls_back_when_lifecycle_has_no_error(au
     with patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.require_knowledge_base_read_permission") as permission, \
             patch("management.api.knowledge_base.vectordatabase.read_document_error", new=AsyncMock(return_value=expected)) as read, \
-            patch("infrastructure.redis.legacy_task_state.get_redis_service") as redis, \
+            patch("infrastructure.redis.client.get_redis_client") as redis, \
             patch("management.db.knowledge_base.file_lifecycle.get_file_record") as native:
         response = client.get(f"/indices/{auth_data['index_name']}/documents/knowledge_base/a.txt/error-info",
                               params={"file_id": 'fid-processing'}, headers=auth_data["auth_header"])
@@ -1792,7 +1779,7 @@ async def test_get_document_error_info_returns_lifecycle_stage_without_legacy_st
     with patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.require_knowledge_base_read_permission") as permission, \
             patch("management.api.knowledge_base.vectordatabase.read_document_error", new=AsyncMock(return_value=expected)) as read, \
-            patch("infrastructure.redis.legacy_task_state.get_redis_service") as redis, \
+            patch("infrastructure.redis.client.get_redis_client") as redis, \
             patch("management.db.knowledge_base.file_lifecycle.get_file_record") as native:
         response = client.get(f"/indices/{auth_data['index_name']}/documents/knowledge_base/a.txt/error-info",
                               params={"file_id": 'fid-uploaded'}, headers=auth_data["auth_header"])
@@ -1875,7 +1862,7 @@ async def test_get_document_error_info_no_task_id(auth_data):
     with patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.require_knowledge_base_read_permission") as permission, \
             patch("management.api.knowledge_base.vectordatabase.read_document_error", new=AsyncMock(return_value=expected)) as read, \
-            patch("infrastructure.redis.legacy_task_state.get_redis_service") as redis, \
+            patch("infrastructure.redis.client.get_redis_client") as redis, \
             patch("management.db.knowledge_base.file_lifecycle.get_file_record") as native:
         response = client.get(f"/indices/{auth_data['index_name']}/documents/knowledge_base/a.txt/error-info",
                               params={}, headers=auth_data["auth_header"])
@@ -1897,7 +1884,7 @@ async def test_get_document_error_info_json_error_code(auth_data):
     with patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.require_knowledge_base_read_permission") as permission, \
             patch("management.api.knowledge_base.vectordatabase.read_document_error", new=AsyncMock(return_value=expected)) as read, \
-            patch("infrastructure.redis.legacy_task_state.get_redis_service") as redis, \
+            patch("infrastructure.redis.client.get_redis_client") as redis, \
             patch("management.db.knowledge_base.file_lifecycle.get_file_record") as native:
         response = client.get(f"/indices/{auth_data['index_name']}/documents/knowledge_base/a.txt/error-info",
                               params={}, headers=auth_data["auth_header"])
@@ -1919,7 +1906,7 @@ async def test_get_document_error_info_regex_error_code(auth_data):
     with patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.require_knowledge_base_read_permission") as permission, \
             patch("management.api.knowledge_base.vectordatabase.read_document_error", new=AsyncMock(return_value=expected)) as read, \
-            patch("infrastructure.redis.legacy_task_state.get_redis_service") as redis, \
+            patch("infrastructure.redis.client.get_redis_client") as redis, \
             patch("management.db.knowledge_base.file_lifecycle.get_file_record") as native:
         response = client.get(f"/indices/{auth_data['index_name']}/documents/knowledge_base/a.txt/error-info",
                               params={}, headers=auth_data["auth_header"])
@@ -2539,7 +2526,7 @@ async def test_get_document_error_info_regex_fallback(auth_data):
     with patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.require_knowledge_base_read_permission") as permission, \
             patch("management.api.knowledge_base.vectordatabase.read_document_error", new=AsyncMock(return_value=expected)) as read, \
-            patch("infrastructure.redis.legacy_task_state.get_redis_service") as redis, \
+            patch("infrastructure.redis.client.get_redis_client") as redis, \
             patch("management.db.knowledge_base.file_lifecycle.get_file_record") as native:
         response = client.get(f"/indices/{auth_data['index_name']}/documents/knowledge_base/a.txt/error-info",
                               params={}, headers=auth_data["auth_header"])
@@ -2561,7 +2548,7 @@ async def test_get_document_error_info_regex_failure_returns_none(auth_data):
     with patch("management.api.knowledge_base.vectordatabase.get_current_user_id", return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
             patch("management.api.knowledge_base.vectordatabase.require_knowledge_base_read_permission") as permission, \
             patch("management.api.knowledge_base.vectordatabase.read_document_error", new=AsyncMock(return_value=expected)) as read, \
-            patch("infrastructure.redis.legacy_task_state.get_redis_service") as redis, \
+            patch("infrastructure.redis.client.get_redis_client") as redis, \
             patch("management.db.knowledge_base.file_lifecycle.get_file_record") as native:
         response = client.get(f"/indices/{auth_data['index_name']}/documents/knowledge_base/a.txt/error-info",
                               params={}, headers=auth_data["auth_header"])
@@ -2989,12 +2976,11 @@ class TestVectordatabaseAuditEntries:
         assert '"index_name":"test_index"' in messages[0]
         assert '"model_id":5' in messages[0]
 
-    def test_document_delete_emits_audit_entry(self, vdb_core_mock, redis_service_mock, auth_data, caplog):
+    def test_document_delete_emits_audit_entry(self, vdb_core_mock, auth_data, caplog):
         """Successful document deletion records the index, path and scope."""
         with patch("management.api.knowledge_base.vectordatabase.get_vector_db_core", return_value=vdb_core_mock), \
                 patch("management.api.knowledge_base.vectordatabase.get_current_user_id",
                       return_value=(auth_data["user_id"], auth_data["tenant_id"])), \
-                patch("infrastructure.redis.legacy_task_state.get_redis_service", return_value=redis_service_mock), \
                 patch("management.api.knowledge_base.vectordatabase.ElasticSearchService.delete_document_by_scope",
                       new_callable=AsyncMock, return_value={"message": "Documents deleted successfully"}), \
                 patch("management.services.tag.library.TagManagementService.cleanup_document_assignments"):

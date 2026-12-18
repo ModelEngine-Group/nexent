@@ -12,7 +12,7 @@ from management.services.automation.intent.service import (
     AutomationIntentStrategyFactory,
     LLMAutomationIntentStrategy,
 )
-from infrastructure.automation_intent import RuleBasedAutomationIntentStrategy
+from tools.automation.intent import RuleBasedAutomationIntentStrategy
 
 
 REFERENCE_TIME = datetime(2026, 7, 13, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
@@ -203,7 +203,7 @@ async def test_llm_analyzer_uses_agentos_with_actor_and_sampling(monkeypatch):
     from types import SimpleNamespace
 
     from management.services.automation.intent.service import LLMAutomationIntentStrategy
-    from infrastructure.automation_intent import RuleBasedAutomationIntentStrategy
+    from tools.automation.intent import RuleBasedAutomationIntentStrategy
 
     fake_payload = json.dumps({
         "is_automation_intent": True,
@@ -225,7 +225,7 @@ async def test_llm_analyzer_uses_agentos_with_actor_and_sampling(monkeypatch):
     invoke = AsyncMock(return_value=fake_payload)
     monkeypatch.setattr("management.services.automation.intent.service.invoke_chat_prompt", invoke)
     monkeypatch.setattr(
-        "infrastructure.automation_intent.compose_auxiliary_prompt",
+        "tools.automation.intent.compose_auxiliary_prompt",
         lambda language, operation, values: SimpleNamespace(
             system="sys", user=f"msg: {values['message']}"
         ),

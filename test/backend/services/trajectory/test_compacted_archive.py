@@ -9,8 +9,8 @@ from datetime import timedelta
 
 import pytest
 
-from infrastructure.trace.trajectory_reader import PREVIEW_BYTES, TrajectoryReadBudgetExceeded
-from infrastructure.trace.trajectory_store import CaptureIdentity
+from telemetry.trajectory.reader import PREVIEW_BYTES, TrajectoryReadBudgetExceeded
+from telemetry.trajectory.store import CaptureIdentity
 from ops.services.trajectory.exchange import export_conversation, import_archive
 from ops.services.trajectory.primitives import QueryError
 from test.backend.services.trajectory.test_exchange import repack
@@ -85,7 +85,7 @@ def test_preview_and_content_restore_compacted_bytes(compacted, slot):
     ],
 )
 def test_missing_compacted_body_rechecks_capture_state(compacted, mocker, change, code, status):
-    from infrastructure.trace.trajectory_bodies import body_strings
+    from telemetry.trajectory.bodies import body_strings
 
     service, run_id, _, block = compacted
     body = _model_body(service, run_id, "input")

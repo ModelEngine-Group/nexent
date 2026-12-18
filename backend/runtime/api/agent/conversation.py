@@ -23,7 +23,7 @@ from contracts.errors.exceptions import AgentNotFoundError, ForbiddenError, RunM
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from web.server.request_context import ConversationRunRoute, get_request_id
 from permission.identity.context import trusted_identity
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.lifecycle.capacity import runtime_capacity_response
 from runtime.agentos.conversation.ingress import (

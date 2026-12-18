@@ -21,10 +21,11 @@ from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut,
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, ScopeDenied
 from nexent.storage.models import OperationContext, PageRequest, RecordQuery, Sort
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_base_dispatch import base_dispatch_ports
-from infrastructure.knowledge_dispatch_batch import dispatch_knowledge_batch
-from infrastructure.knowledge_ingestion import ingestion_dispatch_ports
+from agentos.identity import ServicePrincipal
+from infrastructure.storage.knowledge.base_dispatch import base_dispatch_ports
+from contracts.constants.constants import DATA_PROCESS_CONCURRENCY
+from nexent.core.concurrency.grouped import dispatch_grouped
+from infrastructure.storage.knowledge.ingestion import ingestion_dispatch_ports
 from infrastructure.rdb.knowledge_base_dispatch import DATASET as BASES
 from infrastructure.rdb.knowledge_ingestion_dispatch import DATASET
 
@@ -40,7 +41,7 @@ def default_coordinator():
     )
 
     from web.client import create_httpx_client
-    from infrastructure.agentos_client import AgentOSClient
+    from web.agentos_client import AgentOSClient
 
     return IngestionCoordinator(
         KnowledgeCleanseService(
@@ -134,7 +135,10 @@ async def dispatch_once(coordinator, *, stop, cursor=None):
             return 0
         return 1
 
-    return await dispatch_knowledge_batch(page.items, advance, stop=stop), page.next_cursor
+    return await dispatch_grouped(
+        page.items, advance, key=lambda row: row["knowledge_id"],
+        concurrency=DATA_PROCESS_CONCURRENCY, stop=stop,
+    ), page.next_cursor
 
 
 async def dispatch_bases_once(coordinator, *, stop, cursor=None):
@@ -177,7 +181,10 @@ async def dispatch_bases_once(coordinator, *, stop, cursor=None):
             return 0
         return 1
 
-    return await dispatch_knowledge_batch(page.items, advance, stop=stop), page.next_cursor
+    return await dispatch_grouped(
+        page.items, advance, key=lambda row: row["knowledge_id"],
+        concurrency=DATA_PROCESS_CONCURRENCY, stop=stop,
+    ), page.next_cursor
 
 
 async def serve(coordinator, *, stop, poll_seconds=1):

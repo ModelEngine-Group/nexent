@@ -8,7 +8,7 @@ from management.services.knowledge_base.quota.read import TenantQuotaReader
 from nexent.storage.errors import Conflict
 from nexent.storage.models import Comparison, PageRequest, RecordQuery
 
-from infrastructure.tenant_quota_read import CATALOG, tenant_quota_read_ports
+from infrastructure.storage.quota.tenant import CATALOG, tenant_quota_read_ports
 
 _usage_ports = partial(tenant_quota_read_ports, usage=True)
 

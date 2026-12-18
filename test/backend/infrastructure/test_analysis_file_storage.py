@@ -9,7 +9,7 @@ import pytest
 from botocore.exceptions import ReadTimeoutError
 from nexent.multi_modal.load_save_object import LoadSaveObjectManager
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.object_storage import analysis_files
 
 

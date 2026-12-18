@@ -37,7 +37,7 @@ from nexent.storage.models import (
     OperationContext,
 )
 
-from infrastructure.quota_write import quota_write_ports
+from infrastructure.storage.quota.write import quota_write_ports
 
 logger = logging.getLogger(__name__)
 EDITABLE = 'KB_QUOTA_HARD_LIMIT_EDITABLE'

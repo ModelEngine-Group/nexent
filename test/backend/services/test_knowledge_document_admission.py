@@ -21,9 +21,9 @@ from nexent.storage.errors import (
 )
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_catalog import knowledge
-from infrastructure.knowledge_document_quota import bind_document_quota
+from agentos.identity import ServicePrincipal
+from infrastructure.storage.knowledge.catalog import knowledge
+from infrastructure.storage.knowledge.document_quota import bind_document_quota
 from infrastructure.rdb.knowledge_storage_record import KnowledgeStorageObject
 from infrastructure.rdb.tenant_config_record import TenantConfig
 

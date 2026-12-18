@@ -9,7 +9,7 @@ from functools import partial
 from contracts.constants import environment
 from nexent.storage.errors import InvalidInput
 
-from infrastructure.file_processing.root_process import CleanseProcess
+from management.services.file.processing.root_process import CleanseProcess
 
 logger = logging.getLogger(__name__)
 create_cleanse_process = partial(CleanseProcess, entry_module="management.services.file.cleanse.root")

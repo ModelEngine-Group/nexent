@@ -8,7 +8,7 @@ from fastapi import FastAPI
 
 from contracts.constants import environment as config
 from infrastructure.system_configuration.database import configuration_database
-from infrastructure.trace.trajectory_runtime import trajectory_storage_enabled
+from telemetry.trajectory.runtime import trajectory_storage_enabled
 from ops.lifecycle.concurrency import create_thread_manager
 
 

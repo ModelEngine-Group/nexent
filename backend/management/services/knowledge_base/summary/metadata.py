@@ -33,11 +33,11 @@ from nexent.storage.models import (
     WriteOutcome,
 )
 
-from infrastructure.knowledge_collection_metadata import (
+from infrastructure.storage.knowledge.collection_metadata import (
     METADATA,
     collection_metadata_ports,
 )
-from infrastructure.knowledge_summary import summary_ports
+from infrastructure.storage.knowledge.summary import summary_ports
 
 logger = logging.getLogger(__name__)
 

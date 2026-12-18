@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from infrastructure import automation_capabilities
+from tools.automation import capabilities as automation_capabilities
 
 from types import SimpleNamespace
 

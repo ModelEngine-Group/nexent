@@ -250,7 +250,7 @@ async def test_default_source_path_finishes_real_journal_and_ledger_after_both_d
     )
     from nexent.storage.models import DeleteReceipt
 
-    from infrastructure import knowledge_deletion
+    from infrastructure.storage.knowledge import deletion as knowledge_deletion
     from infrastructure.rdb.knowledge_deletion import bind_deletion_records
 
     s, storage = setup, source_setup
@@ -295,8 +295,9 @@ async def test_parent_deadline_closes_signed_agentos_http_client_and_next_call_o
     from agentos.knowledge.protocol import KnowledgeOperation
     from contracts.constants import environment
 
-    from infrastructure.agentos_client import AgentOSClient
-    from infrastructure.agentos_identity import ServicePrincipal, verify_call
+    from web.agentos_client import AgentOSClient
+    from agentos.identity import ServicePrincipal
+    from permission.identity.agentos import verify_call
 
     s = setup
     monkeypatch.setattr(environment, 'JWT_SECRET', 'synthetic-delete-coordinator-key')

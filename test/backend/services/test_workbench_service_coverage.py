@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from infrastructure import workbench_plan
+from permission.authorization import workbench_plan
 from types import SimpleNamespace
 
 import pytest

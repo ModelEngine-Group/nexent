@@ -10,7 +10,7 @@ from contracts.knowledge.deletion import DELETION_DATASET, DELETION_KNOWLEDGE_DA
 from contracts.knowledge.ingestion import ACTIVE_LEGACY_FILE_IDS
 from nexent.storage.errors import ScopeDenied
 
-from infrastructure import knowledge_deletion as module
+from infrastructure.storage.knowledge import deletion as module
 from infrastructure.object_storage import composition
 from test.backend.services.test_cleanse_jobs import context
 

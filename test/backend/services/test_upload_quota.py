@@ -10,7 +10,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, QuotaExceededError
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.fixture

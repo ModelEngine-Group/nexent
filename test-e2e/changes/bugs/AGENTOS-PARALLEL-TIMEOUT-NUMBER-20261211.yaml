@@ -38,5 +38,5 @@ change:
     Design is nexent-doc/docs/Developing/chat-parallel-timeout-binding/design.md.
     SYS-CONFIG-ENV-IMPORT-D3-001 proves real database import but never consumes AgentOS resources; its contract is unchanged and it is not claimed as executed.
     No new D1 duplicates the UT collaboration proof. Public API, UI, permissions, configuration persistence and deployment remain unchanged.
-    Synchronize main PR #4631 onto develop at 74131e1e1; adapt the regression exporter import to infrastructure.rdb.agent_snapshot.compiler. No planning changes or version bump are included.
+    Synchronize main PR #4631 onto develop at 74131e1e1; adapt the regression exporter import to tools.snapshot.compiler. No planning changes or version bump are included.
     Current scope is the resource preparation regression, not full model execution or all historical transport acceptance.

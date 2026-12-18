@@ -78,8 +78,8 @@ def test_management_office_object_protocol(record_property):
             "infrastructure/object_storage/port.py",
             "backend/management/services/file/office_preview.py",
             "backend/management/thread_management.py",
-            "infrastructure/file_processing/conversion.py",
-            "infrastructure/file_processing/process.py",
+            "backend/management/services/file/processing/conversion.py",
+            "backend/management/services/file/processing/process.py",
         ):
             path = ROOT / file
             assert (

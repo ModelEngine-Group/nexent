@@ -108,7 +108,7 @@ def test_same_actor_cannot_cross_run_or_change_an_idempotent_request(api):
 
 def test_production_ports_do_not_grant_knowledge_or_file_catalogs(admission, resources, mocker):  # noqa: F811
     _, _, engine, _ = resources
-    mocker.patch("infrastructure.knowledge_cleanse.record_engine", return_value=engine)
+    mocker.patch("infrastructure.storage.knowledge.cleanse.record_engine", return_value=engine)
     service = FileCleanseService(parser_version="parser-v1")
     with service._ports("tenant-a", "user-a", context=context()) as (jobs, authority):
         assert authority.scope.namespaces == {"cleanse_memberships", "cleanse_accounts"}

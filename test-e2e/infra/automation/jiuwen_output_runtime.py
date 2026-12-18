@@ -95,7 +95,7 @@ async def persist_output(monkeypatch, info, output, *, metrics_run_id=None):
         if metrics_run_id is not None:
             import time
 
-            from infrastructure.agentos_identity import ServicePrincipal
+            from agentos.identity import ServicePrincipal
             from runtime.agentos.conversation import projection as conversation_projection
 
             turn = SimpleNamespace(reference=reference, assistant_message_id=projected.assistant_message_id,

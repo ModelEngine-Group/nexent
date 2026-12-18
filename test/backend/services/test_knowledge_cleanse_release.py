@@ -33,7 +33,7 @@ from nexent.storage.models import (
     Revision,
 )
 
-from infrastructure.file_processing.artifacts import CleanseArtifacts
+from infrastructure.object_storage.cleanse_artifacts import CleanseArtifacts
 from test.backend.services.test_cleanse_authorization import resources  # noqa: F401
 from test.backend.services.test_cleanse_jobs import context, setup  # noqa: F401
 from test.backend.services.test_knowledge_cleanse_cancellation import (

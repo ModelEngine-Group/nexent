@@ -14,8 +14,8 @@ from contracts.agent.requests import NL2AgentRunRequest, SystemAgentRef
 from agentos.protocol import AgentVersionReference
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from web.server import creator_stream
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.agent_model_config import create_model_config_from_record
+from agentos.identity import ServicePrincipal
+from plugins.model.configuration import create_model_config_from_record
 from management.api.agent.creator import routes as creator
 from management.services.agent.creator import run as creator_run
 from management.services.agent import authorization

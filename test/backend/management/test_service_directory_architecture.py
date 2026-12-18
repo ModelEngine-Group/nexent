@@ -14,6 +14,14 @@ BACKEND_ROOT = PROJECT_ROOT / "backend"
 MANAGEMENT_SERVICES = BACKEND_ROOT / "management" / "services"
 
 MIGRATED_MODULES = {
+    'file/processing/conversion.py',
+    'file/processing/isolated.py',
+    'file/processing/local_source.py',
+    'file/processing/parser.py',
+    'file/processing/process.py',
+    'file/processing/root_process.py',
+    'knowledge_base/ingestion_metrics.py',
+    'model/provider_url.py',
     'agent/nl2agent/configuration.py',
     'agent/nl2agent/knowledge_recommendations.py',
     'agent/nl2agent/prompt_actions.py',
@@ -129,6 +137,7 @@ MIGRATED_MODULES = {
     'file/cleanse/jobs.py',
     'file/cleanse/lease.py',
     'file/cleanse/lifespan.py',
+    'file/cleanse/queue.py',
     'file/cleanse/release.py',
     'file/cleanse/root.py',
     'file/cleanse/service.py',
@@ -586,8 +595,8 @@ def test_shared_agent_execution_and_management_service_boundaries():
     for pattern in (
         "backend/tools/*.py", "backend/tools/nl2agent/**/*.py", "backend/contracts/**/*.py",
         "backend/permission/authorization/*.py", "sdk/nexent/core/agents/**/*.py",
-        "web/server/**/*.py", "infrastructure/rdb/agent*.py", "infrastructure/rdb/agent_snapshot/*.py",
-        "infrastructure/agent*.py", "infrastructure/redis/nl2agent*.py", "infrastructure/redis/creator_replay.py",
+        "web/server/**/*.py", "infrastructure/rdb/agent*.py", "backend/tools/snapshot/*.py",
+        "backend/tools/automation/*.py", "backend/plugins/model/*.py", "backend/tools/skill/*.py",
     ):
         for source in PROJECT_ROOT.glob(pattern):
             check_imports(source, ("management.", "runtime.", "ops.", "gateway."))

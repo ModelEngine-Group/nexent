@@ -6,10 +6,10 @@ from hashlib import sha256
 from contracts.access.denylist import GlobalDenylist, TenantDenylist
 from infrastructure.rdb import denylist_editor as repository
 
-from infrastructure.nl2agent_installable_catalog import filter_installable_catalog
+from tools.nl2agent.installable_catalog import filter_installable_catalog
 from infrastructure.rdb import client
 from infrastructure.rdb import resource_denylist as policy
-from infrastructure.resource_denylist import load_tool_denylist as _load_tool_denylist
+from permission.authorization.tool_access import load_tool_denylist as _load_tool_denylist
 from infrastructure.system_configuration.database import configuration_database
 
 

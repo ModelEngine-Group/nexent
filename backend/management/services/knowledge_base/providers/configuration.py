@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 def datamate_configuration_url(tenant_id, *, ports=None, context=None):
     if not tenant_id:
         return ""
-    from infrastructure.datamate_configuration import (
+    from infrastructure.storage.knowledge.datamate import (
         DATASET,
         datamate_configuration_ports,
     )

@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 
 from contracts.agent.automation import AutomationIntentContext
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
-from infrastructure.automation_intent import (
+from tools.automation.intent import (
     AutomationIntentAnalysisStrategy,
     LLMAutomationIntentStrategy as SharedLLMStrategy,
     RuleBasedAutomationIntentStrategy,

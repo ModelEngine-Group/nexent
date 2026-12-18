@@ -39,9 +39,9 @@ from nexent.storage.models import ObjectRef, OperationContext
 from runtime.agentos.middleware import AgentOSMiddleware
 from runtime.agentos.routers.tools import create_tool_router
 
-from infrastructure.agentos_client import AgentOSClient
-from infrastructure.file_processing.objects import bind_cleanse_objects
-from infrastructure.file_processing.text_objects import bind_text_artifact
+from web.agentos_client import AgentOSClient
+from infrastructure.object_storage.cleanse_objects import bind_cleanse_objects
+from infrastructure.object_storage.text_cleanse import bind_text_artifact
 from infrastructure.object_storage.composition import bind_source_objects
 from infrastructure.rdb.account_record import UserAccount, UserTenant
 from infrastructure.rdb.cleanse_jobs import cleanse_jobs
@@ -389,7 +389,7 @@ def main(run_id):
                             "text-proof",
                             writable=False,
                         )
-                        from infrastructure.agentos_identity import ServicePrincipal
+                        from agentos.identity import ServicePrincipal
 
                         artifacts = bind_text_artifact(
                             ServicePrincipal("user-a", "tenant-a"),
@@ -442,7 +442,7 @@ def main(run_id):
                 return_value=record,
             ),
             patch(
-                "infrastructure.model_adapter.build_adapter_fresh",
+                "plugins.model.adapter.build_adapter_fresh",
                 return_value=SimpleNamespace(analyze_long_text=analyze),
             ),
         ):

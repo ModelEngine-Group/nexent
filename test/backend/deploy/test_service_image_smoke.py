@@ -19,7 +19,7 @@ def smoke(tmp_path):
     for role in ("management", "runtime"):
         base = images / role / "opt"
         for relative in (
-            "infrastructure/monitoring/runtime.py",
+            "backend/telemetry/monitoring/runtime.py",
             "nexent/scripts/run-sql-migrations.sh",
         ):
             target = base / relative
@@ -34,6 +34,9 @@ def smoke(tmp_path):
         target = images / "mcp/opt" / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("fixture", encoding="utf-8")
+    backfill = images / "ops/opt/deploy/sql/tools/ops/backfill_trajectory_summaries.py"
+    backfill.parent.mkdir(parents=True, exist_ok=True)
+    backfill.touch()
     binary = tmp_path / "bin"
     binary.mkdir()
     docker = binary / "docker"

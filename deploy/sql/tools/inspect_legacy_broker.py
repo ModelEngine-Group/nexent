@@ -23,8 +23,8 @@ from management.services.knowledge_base.quota.authorization import quota_identit
 from nexent.storage.errors import ScopeDenied, Unavailable
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.legacy_tasks import legacy_broker_ports
+from agentos.identity import ServicePrincipal
+from infrastructure.storage.knowledge.legacy_tasks import legacy_broker_ports
 
 logger = logging.getLogger(__name__)
 

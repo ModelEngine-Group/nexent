@@ -23,9 +23,9 @@ from runtime.agentos.prepared.persisted_agent import (
 
 from nexent.core.agents.prompt.context_inputs import prepend_current_time
 from runtime.agentos.prepared.knowledge_tree import resolve_root_version
-from infrastructure.agent_attachment_input import export_conversation_history
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.monitoring.runtime_catalog import prepare_runtime_monitoring_catalog
+from web.server.agent_attachment_input import export_conversation_history
+from agentos.identity import ServicePrincipal
+from runtime.execution.monitoring_catalog import prepare_runtime_monitoring_catalog
 from infrastructure.rdb.automation_messages import read_manual_automation_turn
 from infrastructure.rdb.workbench_mounts import workbench_execution_config
 

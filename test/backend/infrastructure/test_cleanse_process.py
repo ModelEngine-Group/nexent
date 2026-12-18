@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from nexent.storage.errors import CapabilityUnsupported, Unavailable
 
-from infrastructure.file_processing import root_process
+from management.services.file.processing import root_process
 
 
 @pytest.fixture

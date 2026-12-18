@@ -3,8 +3,8 @@
 
 from management.services.knowledge_base.file.authorization import KnowledgeFileAuthorization
 
-from infrastructure.knowledge_cleanse import knowledge_resource_ports
-from infrastructure.knowledge_tool_files import resolve_authorized_tool_files
+from infrastructure.storage.knowledge.cleanse import knowledge_resource_ports
+from permission.authorization.knowledge_tool_files import resolve_authorized_tool_files
 
 
 def resolve_tool_files(records, user_id, knowledge_ids, paths, *, context):

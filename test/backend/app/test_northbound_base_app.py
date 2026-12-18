@@ -106,14 +106,10 @@ file_download_module.read_download = AsyncMock()
 file_download_module.open_download = AsyncMock()
 sys.modules["management.services.file.download"] = file_download_module
 
-file_reads_module = types.ModuleType("infrastructure.file_reads")
+file_reads_module = types.ModuleType("infrastructure.object_storage.file_reads")
 file_reads_module.read_attachment_size = MagicMock(return_value=0)
 sys.modules[file_reads_module.__name__] = file_reads_module
 
-# infrastructure.redis.legacy_task_state - stub to avoid importing redis dependency
-redis_service_module = types.ModuleType("infrastructure.redis.legacy_task_state")
-redis_service_module.get_redis_service = MagicMock()
-sys.modules["infrastructure.redis.legacy_task_state"] = redis_service_module
 
 # management.services.knowledge_base.service - stub to avoid heavy SDK imports
 vectordb_service_module = types.ModuleType("management.services.knowledge_base.service")
@@ -382,7 +378,6 @@ sys.modules["management.db.identity.user_tenant"] = MagicMock()
 sys.modules["management.services.permission.api_keys"] = MagicMock()
 sys.modules["web.server.security_audit"] = MagicMock()
 auth_utils_module.get_user_language = lambda request: "en"
-sys.modules["infrastructure.redis.legacy_task_state"] = MagicMock()
 
 from management.api.northbound import application as northbound_base_app_module
 from management.api.northbound.application import northbound_app as app

@@ -19,8 +19,8 @@ from nexent.storage.models import (
     Sort,
 )
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_admission import knowledge_admission_ports
+from agentos.identity import ServicePrincipal
+from infrastructure.storage.knowledge.admission import knowledge_admission_ports
 
 logger = logging.getLogger(__name__)
 

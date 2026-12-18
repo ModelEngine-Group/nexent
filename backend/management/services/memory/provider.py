@@ -55,7 +55,7 @@ async def _store_agent_memory(payload: Dict[str, Any], agent_id: int) -> Dict[st
     from web.client import create_httpx_client
     from agentos.protocol import AgentMemoryStore
     from contracts.constants import environment
-    from infrastructure.agentos_client import AgentOSClient
+    from web.agentos_client import AgentOSClient
 
     conversation = payload.get("conversation_id")
     request = AgentMemoryStore(
@@ -106,7 +106,7 @@ async def _bounded_backend_store_hook(payload, *, deadline=None):
         if deadline is None:
             await _fanout_external_ingest(payload, result)
         else:
-            from infrastructure.memory_io import remaining_time
+            from plugins.memory.io import remaining_time
             async with asyncio.timeout(max(0.001, remaining_time(deadline) - 0.01)):
                 await _fanout_external_ingest(payload, result)
     except Exception as exc:

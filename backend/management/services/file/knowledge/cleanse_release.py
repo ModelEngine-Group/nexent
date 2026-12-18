@@ -22,7 +22,7 @@ from nexent.storage.models import (
     WriteOutcome,
 )
 
-from infrastructure.file_processing.artifacts import bind_knowledge_cleanse_artifacts
+from infrastructure.object_storage.cleanse_artifacts import bind_knowledge_cleanse_artifacts
 
 RELEASING = 'KNOWLEDGE_ARTIFACTS_DELETING'
 

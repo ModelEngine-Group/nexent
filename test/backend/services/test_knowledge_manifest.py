@@ -9,7 +9,7 @@ from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 from nexent.storage.models import FieldPatch, PageRequest, RecordQuery, StorageScope
 from runtime.knowledge_base.files.manifest import KnowledgeManifestService
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.knowledge_jobs import FILES, bind_knowledge_manifest
 from test.backend.services.test_knowledge_sample import (
     sample as sample,  # noqa: PLC0414

@@ -9,7 +9,7 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
 from contracts.constants import environment
-from infrastructure.sandbox_deployment import default_sandbox_policy
+from runtime.sandbox.deployment import default_sandbox_policy
 from nexent.core.agents.sandbox.config import SandboxConfig
 
 if TYPE_CHECKING:

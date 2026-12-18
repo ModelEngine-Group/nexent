@@ -18,7 +18,7 @@ from infrastructure.rdb import automation_execution, workbench_mounts
 from shared.factories.redis_target import deployed_redis_urls
 
 from agentos.protocol import AgentRunReference, WorkbenchSkillLookup
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.redis import agent_events, run_state
 from infrastructure.rdb import model_records
 from infrastructure.rdb.model_record import ModelRecord
@@ -272,7 +272,7 @@ async def test_workbench_execution_prepares_owned_scope_and_projects_result(
     from management.services.agent import workbench
     from management.services.agent.preparation import evaluation_snapshot, run as compiler
     from management.services.model.run import controls as run_controls
-    from infrastructure import memory_io
+    from plugins.memory import io as memory_io
     from infrastructure.rdb.agent_admission import ConversationRunAdmission
 
     config = {"schema_version": 4, "mode": "generic_chat", "skill_mounts": [{"skill_id": 45}]}

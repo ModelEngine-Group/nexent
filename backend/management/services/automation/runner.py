@@ -24,8 +24,8 @@ from contracts.errors.exceptions import (
     WorkbenchError,
 )
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
-from infrastructure.automation_execution import finish_legacy_run, finish_prepared_projection, finish_prepared_run_state
-from infrastructure.automation_schedule import advance_scheduled_task
+from tools.automation.execution import finish_legacy_run, finish_prepared_projection, finish_prepared_run_state
+from tools.automation.schedule import advance_scheduled_task
 from infrastructure.rdb.automation_agent_identity import bound_agent_deleted as _bound_agent_deleted
 from management.db.automation import repository as agent_automation_db
 from management.db.conversation.repository import get_conversation
@@ -651,7 +651,7 @@ class AgentAutomationRunner:
         task: Dict[str, Any],
         after: datetime,
     ) -> tuple[int, Optional[datetime], str]:
-        from infrastructure.automation_schedule import compute_next_fire_at
+        from tools.automation.schedule import compute_next_fire_at
 
         return advance_scheduled_task(task, after, compute_next=compute_next_fire_at)
 

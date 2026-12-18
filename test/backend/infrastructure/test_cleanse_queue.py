@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from nexent.storage.errors import OutcomeUnknown
 
-from infrastructure import knowledge_cleanse as composition
+from infrastructure.storage.knowledge import cleanse as composition
 from test.backend.services.test_cleanse_jobs import context
 
 

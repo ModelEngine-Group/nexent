@@ -20,10 +20,10 @@ from contracts.errors.exceptions import (
     RuntimeCoordinationUnavailableError,
     RuntimeQueueTimeoutError,
 )
-from infrastructure.agent_stream_channels import streaming_channel_manager
-from infrastructure.local_execution_registry import LocalExecutionRegistry
+from web.server.stream_channels import streaming_channel_manager
+from tools.local.registry import LocalExecutionRegistry
 from management.thread_management import config_thread_manager as runtime_thread_manager
-from infrastructure.redis import creator_replay
+from web.server import creator_replay
 from nexent.core.agents.output.creator_events import creator_sse_chunks, creator_terminal_status
 from management.db.conversation.repository import (
     checkpoint_creator_message,

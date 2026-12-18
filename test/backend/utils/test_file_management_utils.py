@@ -26,7 +26,7 @@ def stub_project_modules(monkeypatch, tmp_path):
     attach_mod = types.ModuleType("management.db.file.attachment")
     sys.modules["management.db.file.attachment"] = attach_mod
 
-    file_reads = types.ModuleType("infrastructure.file_reads")
+    file_reads = types.ModuleType("infrastructure.object_storage.file_reads")
     file_reads.read_attachment_size = lambda object_name: 777
     monkeypatch.setitem(sys.modules, file_reads.__name__, file_reads)
 
@@ -132,7 +132,7 @@ class TestConvertOfficeToPdf:
         set_import_attribute(monkeypatch, fmu.os.path, "basename", lambda p: "document.docx")
         set_import_attribute(monkeypatch, fmu, "LIBREOFFICE_PROFILE_DIR", str(profile_dir))
         set_import_attribute(monkeypatch, fmu.os, "chmod", lambda path, mode: chmod_calls.append((Path(path), mode)))
-        monkeypatch.setattr("infrastructure.file_processing.conversion.run_conversion_process", fake_run)
+        monkeypatch.setattr("management.services.file.processing.conversion.run_conversion_process", fake_run)
 
         result = await fmu.convert_office_to_pdf(str(input_path), str(output_dir))
 
@@ -154,7 +154,7 @@ class TestConvertOfficeToPdf:
 
         set_import_attribute(monkeypatch, fmu.os.path, "exists", lambda p: True)
         set_import_attribute(monkeypatch, fmu.os.path, "basename", lambda p: "document.docx")
-        monkeypatch.setattr("infrastructure.file_processing.conversion.run_conversion_process", lambda *a, **k: mock_result)
+        monkeypatch.setattr("management.services.file.processing.conversion.run_conversion_process", lambda *a, **k: mock_result)
 
         result = await fmu.convert_office_to_pdf(str(input_path), str(output_dir))
 
@@ -180,7 +180,7 @@ class TestConvertOfficeToPdf:
         output_dir = tmp_path / "output"
 
         set_import_attribute(monkeypatch, fmu.os.path, "exists", lambda p: True)
-        monkeypatch.setattr("infrastructure.file_processing.conversion.run_conversion_process", lambda *a, **k: mock_result)
+        monkeypatch.setattr("management.services.file.processing.conversion.run_conversion_process", lambda *a, **k: mock_result)
 
         with pytest.raises(RuntimeError) as exc_info:
             await fmu.convert_office_to_pdf(str(input_path), str(output_dir))
@@ -199,7 +199,7 @@ class TestConvertOfficeToPdf:
         def raise_timeout(*a, **k):
             raise subprocess.TimeoutExpired(cmd='libreoffice', timeout=30)
 
-        monkeypatch.setattr("infrastructure.file_processing.conversion.run_conversion_process", raise_timeout)
+        monkeypatch.setattr("management.services.file.processing.conversion.run_conversion_process", raise_timeout)
 
         with pytest.raises(TimeoutError) as exc_info:
             await fmu.convert_office_to_pdf(str(input_path), str(output_dir), timeout=30)
@@ -216,7 +216,7 @@ class TestConvertOfficeToPdf:
         def raise_file_not_found(*a, **k):
             raise FileNotFoundError("[Errno 2] No such file or directory: 'libreoffice'")
 
-        monkeypatch.setattr("infrastructure.file_processing.conversion.run_conversion_process", raise_file_not_found)
+        monkeypatch.setattr("management.services.file.processing.conversion.run_conversion_process", raise_file_not_found)
 
         with pytest.raises(FileNotFoundError) as exc_info:
             await fmu.convert_office_to_pdf(str(input_path), str(output_dir))
@@ -239,7 +239,7 @@ class TestConvertOfficeToPdf:
 
         set_import_attribute(monkeypatch, fmu.os.path, "exists", exists_side_effect)
         set_import_attribute(monkeypatch, fmu.os.path, "basename", lambda p: "document.docx")
-        monkeypatch.setattr("infrastructure.file_processing.conversion.run_conversion_process", lambda *a, **k: mock_result)
+        monkeypatch.setattr("management.services.file.processing.conversion.run_conversion_process", lambda *a, **k: mock_result)
 
         with pytest.raises(RuntimeError) as exc_info:
             await fmu.convert_office_to_pdf(str(input_path), str(output_dir))

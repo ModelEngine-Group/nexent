@@ -19,8 +19,8 @@ from nexent.storage.errors import (
 )
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_catalog import bind_knowledge_catalog, knowledge
+from agentos.identity import ServicePrincipal
+from infrastructure.storage.knowledge.catalog import bind_knowledge_catalog, knowledge
 
 
 @pytest.fixture

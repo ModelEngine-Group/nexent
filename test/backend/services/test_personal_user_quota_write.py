@@ -6,7 +6,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from nexent.storage.errors import Unavailable
 
-from infrastructure import tenant_quota_read as records_module
+from infrastructure.storage.quota import tenant as records_module
 from test.backend.services.test_cleanse_authorization import resources  # noqa: F401
 from test.backend.services.test_cleanse_jobs import context
 from test.backend.services.test_personal_capacity_read import capacity  # noqa: F401

@@ -23,7 +23,7 @@ from nexent.core.concurrency import (
 from nexent.storage.errors import Conflict, DeadlineExceeded, NotFound, ScopeDenied
 from nexent.storage.models import OperationContext, StorageScope
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import cleanse_resources
 from test.backend.services.test_cleanse_authorization import (
     resources as resources,  # noqa: PLC0414

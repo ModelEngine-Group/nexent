@@ -43,21 +43,19 @@ from nexent.core.model_service.profiles.runtime_parameters import (
 )
 from nexent.core.model_service.registry import model_service_references
 
-from infrastructure.a2a_execution import (
+from tools.snapshot.a2a import (
     build_external_agent_config,
     extract_url_from_card,
 )
 from nexent.core.agents.prompt.context_inputs import build_context_inputs
-from infrastructure.rdb.agent_context_policy import (
-    build_agent_context_policy,
-    read_tenant_context_policy,
-)
+from infrastructure.rdb.agent_context_policy import read_tenant_context_policy
+from nexent.core.agents.context.policy import build_agent_context_policy
 from nexent.core.agents.orchestration.core_policy import apply_agent_core_policy
 from permission.authorization.knowledge_scope import build_runtime_knowledge_resources, resolve_tree_knowledge_scope
 from runtime.agentos.prepared.knowledge_tree import resolve_runtime_workbench_knowledge, snapshot_runtime_knowledge_tree
-from infrastructure.rdb.agent_model_catalog import load_agent_model_catalog
-from infrastructure.agent_model_config import validate_selected_record
-from infrastructure.agent_model_overrides import (
+from plugins.model.bindings import load_agent_model_catalog
+from plugins.model.configuration import validate_selected_record
+from plugins.model.overrides import (
     apply_legacy_root_model_overrides,
     bind_agent_model_profiles,
 )
@@ -73,20 +71,20 @@ from nexent.core.agents.prompt.selection import (
     resolve_prompt_runtime_flags,
     should_enable_automation_tool_policy,
 )
-from infrastructure.agent_capacity import (
+from plugins.model.budget import (
     _resolve_context_budget,
     _resolve_input_budget,
     build_context_manager_config,
 )
-from infrastructure.rdb.agent_snapshot.compiler import compile_snapshot
-from infrastructure.agent_attachment_input import build_evaluation_input
+from tools.snapshot.compiler import compile_snapshot
+from web.server.agent_attachment_input import build_evaluation_input
 from nexent.core.agents.orchestration.builtin_tools import (
     build_automation_proposal_tool,
     build_parallel_executor_tool_config,
     build_plan_tool_configs,
 )
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_search import MANAGED_KNOWLEDGE_TOOL_CLASSES
+from agentos.identity import ServicePrincipal
+from tools.knowledge.search import MANAGED_KNOWLEDGE_TOOL_CLASSES
 from infrastructure.rdb.a2a_execution_records import read_external_agent_bindings
 from infrastructure.rdb.agent_snapshot_records import (
     read_child_agent_relations,
@@ -99,7 +97,7 @@ from infrastructure.rdb.model_bindings import get_bound_model
 from infrastructure.rdb.execution_models import get_model_by_model_id
 from infrastructure.rdb.skill_execution_records import read_bound_skills
 from infrastructure.system_configuration.runtime import get_config_snapshot
-from infrastructure.workbench_plan import (
+from permission.authorization.workbench_plan import (
     ResolvedAgentPlan,
     resolve_runtime_workbench_plan,
     runtime_skill_snapshot,

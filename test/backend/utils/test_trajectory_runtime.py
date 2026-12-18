@@ -11,11 +11,11 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from infrastructure.trace.trajectory_runtime import (
+from telemetry.trajectory.runtime import (
     authorize_capture,
     create_local_processor,
 )
-from infrastructure.trace.trajectory_store import (
+from telemetry.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
 )
@@ -186,7 +186,7 @@ def test_scheduled_cleanup_yields_after_work_budget_and_retries_remaining(
 ):
     caplog.set_level(logging.INFO)
     ticker = [10000.0]
-    monkeypatch.setattr("infrastructure.trace.trajectory_processor.time.monotonic", lambda: ticker[0])
+    monkeypatch.setattr("telemetry.trajectory.processor.time.monotonic", lambda: ticker[0])
     TrajectoryFileStore.provision(tmp_path)
     processor = create_maintenance_processor(configuration(tmp_path))
     store = processor._maintenance_store
@@ -213,7 +213,7 @@ def test_scheduled_cleanup_yields_after_work_budget_and_retries_remaining(
         if str(path).endswith(".otlp.jsonl"):
             ticker[0] += elapsed
 
-    monkeypatch.setattr("infrastructure.trace.trajectory_store.os.unlink", slow_unlink)
+    monkeypatch.setattr("telemetry.trajectory.store.os.unlink", slow_unlink)
     processor._maintain()
     assert sum((directory / f"{run}.otlp.jsonl").exists() for run in expired) == 2
     pending = [run for run in store.manifest(identity)["runs"] if run["trajectory_id"] in expired]

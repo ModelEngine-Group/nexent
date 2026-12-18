@@ -15,7 +15,7 @@ from nexent.storage.models import (
     WriteReceipt,
 )
 
-from infrastructure.storage.work_queue import KombuWorkQueue, QueueBinding
+from infrastructure.redis.work_queue import KombuWorkQueue, QueueBinding
 
 
 def context():

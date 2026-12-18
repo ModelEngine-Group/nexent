@@ -4,7 +4,7 @@
 import pytest
 from nexent.storage.errors import ScopeDenied
 
-from infrastructure import tenant_quota_read as records
+from infrastructure.storage.quota import tenant as records
 from test.backend.services.test_cleanse_authorization import resources  # noqa: F401
 from test.backend.services.test_cleanse_jobs import context
 from test.backend.services.test_tenant_quota_read import quota  # noqa: F401

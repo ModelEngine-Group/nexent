@@ -7,10 +7,10 @@ from management.services.agent.nl2agent import drafts as legacy
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.knowledge_base.recommendation import load_visible_knowledge
 from tools.nl2agent.knowledge_ranking import rank_knowledge
-from infrastructure.nl2agent_binding_facts import selection_values
+from tools.nl2agent.binding_facts import selection_values
 from management.services.model.resolver import resolve_model_record
 from nexent.core.concurrency import run_blocking
-from infrastructure import nl2agent_semantic_retrieval as semantic
+from tools.nl2agent import semantic_retrieval as semantic
 from infrastructure.redis.nl2agent_state import ResourceStateError, read_resource_state, require_current_card
 
 

@@ -13,8 +13,8 @@ from nexent.storage.objects import read_verified_object
 from PIL import Image
 from runtime.knowledge_base.content import KnowledgeContentReader
 
-from infrastructure.file_processing.objects import bind_cleanse_objects
-from infrastructure.knowledge_objects import bind_knowledge_objects
+from infrastructure.object_storage.cleanse_objects import bind_cleanse_objects
+from infrastructure.object_storage.knowledge import bind_knowledge_objects
 from infrastructure.rdb.knowledge_file_record import KnowledgeFileLifecycle
 
 

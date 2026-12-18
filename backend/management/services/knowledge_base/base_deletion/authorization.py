@@ -17,7 +17,7 @@ from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import Comparison, PageRequest, RecordQuery, Sort
 from pydantic import ValidationError
 
-from infrastructure.knowledge_admission import knowledge_admission_ports
+from infrastructure.storage.knowledge.admission import knowledge_admission_ports
 
 
 def authorize_base_deletion(records, resources, request, actor, *, context):

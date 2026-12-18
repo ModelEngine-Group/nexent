@@ -23,7 +23,7 @@ from nexent.storage.models import (
     RecordQuery,
 )
 
-from infrastructure.upload_context import DATASET, upload_context_ports
+from infrastructure.storage.files.upload_context import DATASET, upload_context_ports
 
 logger = logging.getLogger(__name__)
 

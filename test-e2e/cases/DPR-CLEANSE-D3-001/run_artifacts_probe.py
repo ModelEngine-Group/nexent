@@ -17,7 +17,7 @@ from management.services.file.run_cleanse.service import FileCleanseService
 from nexent.storage.errors import NotFound, ScopeDenied
 from nexent.storage.models import ObjectRef, Revision, StorageScope, TaskEnvelope
 
-from infrastructure.file_processing.objects import bind_cleanse_objects
+from infrastructure.object_storage.cleanse_objects import bind_cleanse_objects
 from infrastructure.object_storage.composition import (
     _configured_client,
     _configured_environment,

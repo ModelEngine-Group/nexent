@@ -22,7 +22,7 @@ from nexent.storage.models import (
     WriteOutcome,
 )
 
-from infrastructure.source_upload import interrupted_upload_ports
+from infrastructure.storage.files.source_upload import interrupted_upload_ports
 
 logger = logging.getLogger(__name__)
 
@@ -109,9 +109,9 @@ def _delete_interrupted_object(record):
     from nexent.storage.errors import NotFound, OutcomeUnknown, Unavailable
     from nexent.storage.models import ObjectRef
 
-    from infrastructure.agentos_identity import ServicePrincipal
-    from infrastructure.file_objects import file_object_ports
-    from infrastructure.file_reads import file_read_ports
+    from agentos.identity import ServicePrincipal
+    from infrastructure.object_storage.deletion_grants import file_object_ports
+    from infrastructure.object_storage.file_reads import file_read_ports
     from infrastructure.object_storage.read_access import normalize_object_location
 
     key, bucket = normalize_object_location(record["object_name"], record.get("bucket_name"))

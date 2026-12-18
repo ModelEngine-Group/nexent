@@ -168,7 +168,7 @@ async def _resolve_provider_document(
 
         from management.services.knowledge_base.file.listing import list_knowledge_files
 
-        from infrastructure.agentos_identity import ServicePrincipal
+        from agentos.identity import ServicePrincipal
 
         files = await list_knowledge_files(knowledge_base_id, ServicePrincipal(user_id, tenant_id))
         for file_info in files.get("files", []):

@@ -8,7 +8,7 @@ from fastapi import HTTPException
 
 from agentos.protocol import MCPExecutionBinding, SkillDerivedMCPBinding
 from contracts.errors.exceptions import ValidationError
-from infrastructure.mcp_execution import (
+from tools.mcp_execution import (
     apply_mcp_argument_overrides, build_mcp_tool, mcp_binding_identity, mcp_execution_revision, select_mcp_server,
 )
 from infrastructure.rdb.mcp_execution_records import (

@@ -67,8 +67,9 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
     from infrastructure.rdb.tenant_config_record import TenantConfig
     from timeout_probe import check_lost_admission
 
-    from infrastructure.agentos_client import AgentOSClient
-    from infrastructure.agentos_identity import ServicePrincipal, sign_call
+    from web.agentos_client import AgentOSClient
+    from agentos.identity import ServicePrincipal
+    from permission.identity.agentos import sign_call
     from infrastructure.rdb.account_record import (
         TenantGroupInfo,
         TenantGroupUser,
@@ -497,7 +498,7 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
                         for path in (
                             "backend/runtime/knowledge_base/admission.py",
                             "backend/management/services/knowledge_base/authorization.py",
-                            "infrastructure/agentos_client.py",
+                            "web/agentos_client.py",
                             "backend/management/services/knowledge_base/ingestion/coordinator.py",
                         )
                     },

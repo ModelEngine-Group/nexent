@@ -5,7 +5,7 @@ from copy import deepcopy
 
 from contracts.errors.exceptions import ValidationError
 
-from infrastructure.skill_execution import merge_skill_tool_parameters
+from tools.skill.execution import merge_skill_tool_parameters
 
 
 def merge_runtime_tool_records(

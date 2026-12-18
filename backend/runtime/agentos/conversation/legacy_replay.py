@@ -8,9 +8,9 @@ from starlette.responses import JSONResponse
 from agentos.protocol import AgentLegacyResume
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.errors.exceptions import ForbiddenError, WorkbenchError
-from infrastructure.agent_stream_channels import streaming_channel_manager
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.legacy_stream_replay import replay_legacy_stream
+from web.server.stream_channels import streaming_channel_manager
+from agentos.identity import ServicePrincipal
+from runtime.agentos.lifecycle.legacy_stream_replay import replay_legacy_stream
 from infrastructure.rdb.conversation_state import read_legacy_resume_state
 from infrastructure.redis.run_state import runtime_state_service
 from nexent.core.concurrency import run_blocking

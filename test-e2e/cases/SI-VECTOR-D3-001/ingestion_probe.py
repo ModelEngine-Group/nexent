@@ -29,7 +29,7 @@ from nexent.storage.models import (
 from runtime.knowledge_base.ingestion.text import KnowledgeIngestor
 from runtime.model.inference import ModelService
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.storage.catalog import FieldDefinition
 from infrastructure.vdb.vector_schema import VectorBinding
 from infrastructure.vdb.vector_store import ElasticsearchVectorStore

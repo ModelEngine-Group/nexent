@@ -9,7 +9,7 @@ from contracts.constants.constants import ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import FieldPatch
 
-from infrastructure import tenant_quota_read as quota_records
+from infrastructure.storage.quota import tenant as quota_records
 from test.backend.services.test_cleanse_authorization import resources  # noqa: F401
 from test.backend.services.test_cleanse_jobs import context
 from test.backend.services.test_tenant_quota_read import quota  # noqa: F401
@@ -21,7 +21,7 @@ def platform(quota):  # noqa: F811
         PlatformQuotaReader,
     )
 
-    from infrastructure.platform_quota_read import bind_platform_quota_discovery
+    from infrastructure.storage.quota.platform import bind_platform_quota_discovery
 
     s = quota
     s.update('cleanse_accounts', user_roles=['SU'])
@@ -108,7 +108,7 @@ def test_platform_read_revocation_refuses_response(platform, mocker):
 
 
 def test_discovery_is_read_only(platform):
-    from infrastructure.platform_quota_read import (
+    from infrastructure.storage.quota.platform import (
         DISCOVERY,
         bind_platform_quota_discovery,
     )

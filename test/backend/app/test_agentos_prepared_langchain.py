@@ -6,15 +6,15 @@ import pytest
 from fastapi import HTTPException
 
 from contracts.constants import environment
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
 
 
 @pytest.mark.parametrize("change", [None, "request", "derived", "config", "revoked", "missing", "plugin", "path", "scope"])
 @pytest.mark.asyncio
 async def test_prepared_langchain_pins_plugin_and_authorized_binding(mocker, tmp_path, change):
-    from infrastructure import langchain_plugins
-    from infrastructure.rdb.agent_snapshot import langchain as langchain_tool
+    from tools import langchain_plugins
+    from tools.snapshot import langchain as langchain_tool
     from management.services.agent.preparation import tools
     from runtime.agentos.prepared import langchain as prepared_langchain
 

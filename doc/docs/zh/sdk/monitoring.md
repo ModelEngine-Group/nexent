@@ -219,7 +219,7 @@ echo -n "$LANGFUSE_PUBLIC_KEY:$LANGFUSE_SECRET_KEY" | base64
 ```python
 from nexent.monitor.agent_observability import AgentRunMetadata
 # 后端服务从基础设施引导层获取已配置的 monitoring_manager
-from infrastructure.trace.bootstrap import monitoring_manager
+from telemetry.bootstrap import monitoring_manager
 
 monitoring_manager.bind_agent_context(AgentRunMetadata(
     tenant_id=tenant_id,

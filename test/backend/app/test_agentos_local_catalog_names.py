@@ -7,10 +7,10 @@ import pytest
 from fastapi import HTTPException
 
 from agentos.protocol import PreparedEvaluationRun
-from infrastructure.agent_model_config import create_model_config_from_record
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.local_tool_execution import catalog_tool_parameters
-from infrastructure.rdb.agent_snapshot import local_tool
+from plugins.model.configuration import create_model_config_from_record
+from agentos.identity import ServicePrincipal
+from tools.local.execution import catalog_tool_parameters
+from tools.snapshot import local_tool
 from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from test.common.local_agent_tools import create_local_tool
@@ -31,9 +31,9 @@ def test_local_catalog_name_crosses_export_and_keeps_actual_sdk_behavior(mocker,
     record = model_record(model_id=11)
     model = create_model_config_from_record(record)
     root = AgentConfig(agent_id=7, version_no=3, name="root", description="", model_name=model.cite_name, tools=[original])
-    mocker.patch("infrastructure.rdb.agent_snapshot.models.get_model_records", return_value=[record])
+    mocker.patch("tools.snapshot.models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
-    lookup = mocker.patch("infrastructure.rdb.agent_snapshot.compiler.read_bound_local_tools", return_value=[stored_tool])
+    lookup = mocker.patch("tools.snapshot.compiler.read_bound_local_tools", return_value=[stored_tool])
     mocker.patch.object(local_tool, "_rerank_bindings", return_value=(None, None))
     snapshot = evaluation_snapshot.compile_snapshot(root, [model], "hello", None,
                                                   tenant_id="tenant-a", conversation_id=0, language="zh")
@@ -56,7 +56,7 @@ def test_local_catalog_name_crosses_export_and_keeps_actual_sdk_behavior(mocker,
 
 @pytest.mark.parametrize("changed", ["removed", "class", "name"])
 def test_noncanonical_local_binding_still_pins_catalog_revision_and_scope(mocker, stored_tool, changed):
-    from infrastructure.local_tool_execution import build_local_tool
+    from tools.local.execution import build_local_tool
 
     stored_tool["name"] = "tenant_search"
     original = build_local_tool(stored_tool, "zh", None, None)
@@ -74,7 +74,7 @@ def test_noncanonical_local_binding_still_pins_catalog_revision_and_scope(mocker
 
 def test_catalog_alias_retains_deepseek_language_and_override_limits(stored_tool):
     from agentos.protocol import LocalSearchOverrides
-    from infrastructure.local_tool_execution import (
+    from tools.local.execution import (
         apply_local_parameter_overrides, apply_local_search_overrides, build_local_tool,
     )
 
@@ -108,7 +108,7 @@ def test_empty_catalog_binding_is_rejected_before_repository_access(mocker):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["tenant_search", "mcp", "analyze_image"])
 async def test_management_compiles_alias_search_tuning_without_credential_scope(mocker, stored_tool, name):
-    from infrastructure.local_tool_execution import LOCAL_SEARCH_TUNING_METADATA
+    from tools.local.execution import LOCAL_SEARCH_TUNING_METADATA
     from management.services.agent.preparation import tools
 
     row = {**stored_tool, "name": name}

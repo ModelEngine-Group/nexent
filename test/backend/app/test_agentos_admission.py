@@ -12,7 +12,7 @@ from starlette.responses import Response
 
 from web.server import conversation_submission as submission
 from agentos.protocol import CompatibilityConversationRun
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionRequestConflict
 
 submit_conversation = partial(submission.submit_conversation, owner="management")

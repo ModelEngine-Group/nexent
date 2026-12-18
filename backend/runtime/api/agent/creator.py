@@ -9,7 +9,7 @@ from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, AgentOperation
 from agentos.ingress.creator import CreatorPromptAction
 from contracts.errors.exceptions import AgentDraftEditError
 from permission.identity.context import trusted_identity
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 from runtime.agentos.creator.local import open_transient_creator
 from runtime.agentos.creator.resume import open_creator_resume

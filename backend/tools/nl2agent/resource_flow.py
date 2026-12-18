@@ -24,7 +24,7 @@ from contracts.nl2agent.resources import (
     ResourceCardAction,
     VerificationCheck,
 )
-from infrastructure import nl2agent_semantic_retrieval as semantic
+from tools.nl2agent import semantic_retrieval as semantic
 from infrastructure.redis.nl2agent_retrieval_progress import ProgressPublisher
 from infrastructure.redis.nl2agent_state import (
     ResourceScope,

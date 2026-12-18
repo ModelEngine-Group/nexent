@@ -8,21 +8,21 @@ from typing import Any
 from contracts.constants.environment import ENABLE_AIDP_KNOWLEDGE
 from contracts.errors.exceptions import AgentDraftEditError
 from contracts.agent.tool import ToolSourceEnum
-from infrastructure.nl2agent_binding_facts import (
+from tools.nl2agent.binding_facts import (
     _bound_config_ready,
     _collapse_whitespace,
     _parse_tool_inputs,
     verified_binding_facts,
 )
 from tools.nl2agent.catalog import _normalize_labels, build_creator_catalog, is_recommendable_tool
-from infrastructure.nl2agent_draft_validation import (
+from tools.nl2agent.draft_validation import (
     AGENT_DRAFT_FIELD_ORDER,
     Nl2AgentDraftSaveError,
     ordered_updated_fields,
     validate_draft_completion,
     validate_draft_patch,
 )
-from infrastructure.nl2agent_installable_catalog import project_installable_catalog
+from tools.nl2agent.installable_catalog import project_installable_catalog
 from tools.nl2agent.resource_ranking import _normalize_search_text, _rank_resource_catalog
 from tools.nl2agent.resource_recommendation import (
     Nl2AgentResourceError,
@@ -36,8 +36,8 @@ from management.db.tool.repository import (
     query_all_tools,
 )
 from management.services.agent.authorization import require_agent_draft_edit
-from infrastructure.nl2agent_binding_facts import runtime_input_contract as _runtime_input_contract
-from infrastructure.nl2agent_draft_fields import AgentDraftFields
+from tools.nl2agent.binding_facts import runtime_input_contract as _runtime_input_contract
+from tools.nl2agent.draft_fields import AgentDraftFields
 from management.services.agent.nl2agent.tools import (
     INSTALLED_RESOURCE_SOURCES,
     InstalledMcpToolRecommendation,
@@ -455,7 +455,7 @@ async def _load_verified_nl2agent_state(
     )
     facts = verified_binding_facts(catalog, tools, skills, config_ready=_bound_config_ready)
     if include_binding_revision:
-        from infrastructure.redis.nl2agent_prompt_workflow import binding_revision
+        from tools.nl2agent.prompt_workflow import binding_revision
 
         return draft, facts, binding_revision(facts, tools, skills)
     return draft, facts

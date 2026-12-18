@@ -57,8 +57,8 @@ _shared_tts = None
 
 def _reset_singleton():
     """Reset the voice service singleton between tests."""
-    import infrastructure.model_voice
-    infrastructure.model_voice._voice_service_instance = None
+    import plugins.model.voice
+    plugins.model.voice._voice_service_instance = None
 
 
 def _mock_all_models(stt_success=True, tts_success=True, stt_exc=None, tts_exc=None):
@@ -81,10 +81,10 @@ def _mock_all_models(stt_success=True, tts_success=True, stt_exc=None, tts_exc=N
         _shared_tts.generate_speech = AsyncMock(side_effect=tts_exc)
 
     patches = [
-        patch("infrastructure.model_voice.VolcSTTModel", return_value=_shared_stt),
-        patch("infrastructure.model_voice.AliSTTModel", return_value=_shared_stt),
-        patch("infrastructure.model_voice.VolcTTSModel", return_value=_shared_tts),
-        patch("infrastructure.model_voice.AliTTSModel", return_value=_shared_tts),
+        patch("plugins.model.voice.VolcSTTModel", return_value=_shared_stt),
+        patch("plugins.model.voice.AliSTTModel", return_value=_shared_stt),
+        patch("plugins.model.voice.VolcTTSModel", return_value=_shared_tts),
+        patch("plugins.model.voice.AliTTSModel", return_value=_shared_tts),
     ]
     return patches, _shared_stt, _shared_tts
 
@@ -92,8 +92,8 @@ def _mock_all_models(stt_success=True, tts_success=True, stt_exc=None, tts_exc=N
 # ---------------------------------------------------------------------------
 # Import voice_service (before any patches)
 # ---------------------------------------------------------------------------
-import infrastructure.model_voice
-from infrastructure.model_voice import VoiceService, get_voice_service
+import plugins.model.voice
+from plugins.model.voice import VoiceService, get_voice_service
 from management.services.model.health import _perform_connectivity_check
 
 
@@ -109,7 +109,7 @@ async def test_volc_stt_probe_and_chat_use_the_same_resource(model_name, expecte
     service = VoiceService()
     websocket = AsyncMock()
     with patch("management.services.model.health.get_voice_service", return_value=service), patch(
-        "infrastructure.model_voice.VolcSTTModel", return_value=MockSTTModel()
+        "plugins.model.voice.VolcSTTModel", return_value=MockSTTModel()
     ) as model_class:
         connected = await _perform_connectivity_check(
             model_name=model_name, model_type="stt", model_base_url=ws_url,
@@ -367,10 +367,10 @@ class TestStreamTTSToWebSocket:
         _shared_tts = DisconnectingTTS()
 
         patches = [
-            patch("infrastructure.model_voice.VolcSTTModel", return_value=_shared_stt),
-            patch("infrastructure.model_voice.AliSTTModel", return_value=_shared_stt),
-            patch("infrastructure.model_voice.VolcTTSModel", return_value=_shared_tts),
-            patch("infrastructure.model_voice.AliTTSModel", return_value=_shared_tts),
+            patch("plugins.model.voice.VolcSTTModel", return_value=_shared_stt),
+            patch("plugins.model.voice.AliSTTModel", return_value=_shared_stt),
+            patch("plugins.model.voice.VolcTTSModel", return_value=_shared_tts),
+            patch("plugins.model.voice.AliTTSModel", return_value=_shared_tts),
         ]
         for p in patches:
             p.start()

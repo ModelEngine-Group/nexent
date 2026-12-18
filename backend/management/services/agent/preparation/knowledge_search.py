@@ -25,7 +25,7 @@ from nexent.storage.errors import DeadlineExceeded
 from nexent.storage.models import OperationContext
 
 from management.services.model import metadata as model_catalog
-from infrastructure.knowledge_search import knowledge_search_revision
+from tools.knowledge.search import knowledge_search_revision
 from infrastructure.rdb.knowledge_search_records import read_knowledge_search_records
 
 logger = logging.getLogger(__name__)

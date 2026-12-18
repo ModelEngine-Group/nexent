@@ -9,7 +9,8 @@ from fastapi import FastAPI
 
 from agentos.protocol import AgentOperation
 from contracts.constants import environment
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.lifecycle import commands as resume
 from runtime.agentos.middleware import AgentOSMiddleware

@@ -2,7 +2,7 @@
 
 ## Repository map
 
-- The backend service map centers on Gateway, Management, Runtime, and Ops under `backend/`. Management and Runtime communicate through AgentOS. Shared technical adapters live in `infrastructure/`, and the execution framework lives in `sdk/nexent/`.
+- The backend service map centers on Gateway, Management, Runtime, and Ops under `backend/`. Management and Runtime communicate through AgentOS. Relational database, Redis, vector database and object storage adapters live in `infrastructure/`, and the execution framework lives in `sdk/nexent/`.
 - `frontend/` contains the React UI built with Vite. The production Web image serves its static assets with Nginx. Docker and Helm deployment resources live under `deploy/`.
 - Python tests live in `test/backend/` and `test/sdk/`.
 

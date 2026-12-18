@@ -12,7 +12,7 @@ from nexent.storage.errors import (
     Unavailable,
 )
 
-from infrastructure.file_processing.isolated import run_isolated
+from management.services.file.processing.isolated import run_isolated
 
 
 class ProcessCleanseExecutor:

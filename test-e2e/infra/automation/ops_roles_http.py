@@ -39,7 +39,7 @@ def isolated_runtime():
         }.items():
             patch.setenv(name, value)
         from infrastructure.system_configuration import runtime as configuration_runtime
-        from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+        from contracts.system.settings_catalog import DEFAULT_CATALOG
         from infrastructure.system_configuration.models import SystemConfiguration
 
         configuration = configuration_runtime.SystemConfigurationRuntime(

@@ -9,7 +9,7 @@ from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from nexent.storage.errors import Conflict, InvalidInput, ScopeDenied
 from nexent.storage.models import StorageScope
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import document_embedding_batch as module
 from test.backend.services.test_cleanse_jobs import context
 

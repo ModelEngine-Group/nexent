@@ -9,7 +9,7 @@ import pytest
 from contracts.errors.exceptions import AgentBackgroundError
 
 from agentos.protocol import AgentRunReference, AgentStop, BackgroundRun, TrackedBackgroundResult
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.conversation_admission_state import SavedUserTurn
 from management.services.agent.background import dispatch as background
 from management.services.agent.runtime import client as runtime_client

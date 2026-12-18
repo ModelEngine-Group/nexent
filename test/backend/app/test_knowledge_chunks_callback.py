@@ -23,7 +23,8 @@ from nexent.core.concurrency import (
 )
 from nexent.storage.errors import ScopeDenied
 
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 
 
 @pytest.fixture

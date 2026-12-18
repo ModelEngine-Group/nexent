@@ -10,15 +10,15 @@ from contracts.errors.exceptions import ValidationError
 from agentos.settings import ToolParamsRequest
 from nexent.core.agents.contracts.config import ToolConfig
 
-from infrastructure.rdb.analysis_tool_binding import prepare_analysis_tool
+from tools.snapshot.analysis import prepare_analysis_tool
 from permission.authorization.knowledge_search import prepare_knowledge_search
-from infrastructure.knowledge_search import MANAGED_KNOWLEDGE_TOOL_CLASSES
-from infrastructure.local_tool_execution import (
+from tools.knowledge.search import MANAGED_KNOWLEDGE_TOOL_CLASSES
+from tools.local.execution import (
     LOCAL_PARAMETER_OVERRIDES_METADATA, LOCAL_SDK_CLASS_NAMES,
     LOCAL_SEARCH_TUNING_FIELDS, LOCAL_SEARCH_TUNING_METADATA,
 )
-from infrastructure.mcp_execution import MCP_ARGUMENT_OVERRIDES
-from infrastructure.shared_aidp_tool import SCOPED_SHARED_AIDP_CATALOG_ID, shared_aidp_parameters
+from tools.mcp_execution import MCP_ARGUMENT_OVERRIDES
+from tools.local.aidp import SCOPED_SHARED_AIDP_CATALOG_ID, shared_aidp_parameters
 
 
 def _normalize_tool_params_request(

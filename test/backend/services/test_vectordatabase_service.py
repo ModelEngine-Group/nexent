@@ -335,7 +335,7 @@ sys.modules['psycopg2.pool'] = MagicMock()
 sys.modules['psycopg2.extras'] = MagicMock()
 sys.modules['psycopg2.extensions'] = MagicMock()
 
-# Mock redis before infrastructure.redis.legacy_task_state is imported
+# Isolate Redis connections during service imports
 sys.modules['redis'] = MagicMock()
 sys.modules['redis.client'] = MagicMock()
 sys.modules['redis.connection'] = MagicMock()
@@ -346,17 +346,6 @@ sys.modules['redis.lock'] = MagicMock()
 sys.modules['services'] = _create_package_mock('services')
 
 # Create mock redis_service module
-redis_service_mock = types.ModuleType('infrastructure.redis.legacy_task_state')
-redis_service_mock.get_redis_service = MagicMock(return_value=MagicMock(
-    is_task_cancelled=MagicMock(return_value=False),
-    save_progress_info=MagicMock(return_value=True),
-    delete_knowledgebase_records=MagicMock(return_value={'total_deleted': 0, 'tasks_cancelled': 0}),
-    get_progress_info=MagicMock(return_value=None),
-    get_error_info=MagicMock(return_value=None),
-))
-sys.modules['infrastructure.redis.legacy_task_state'] = redis_service_mock
-setattr(sys.modules['services'], 'redis_service', redis_service_mock)
-
 # Create mock group_service module
 group_service_mock = types.ModuleType('management.services.identity.groups')
 group_service_mock.get_tenant_default_group_id = MagicMock(return_value=1)
@@ -374,13 +363,13 @@ sys.modules['management.services.permission.asset_owner'] = asset_owner_visibili
 setattr(sys.modules['services'], 'asset_owner_visibility', asset_owner_visibility_mock)
 
 
-# Mock infrastructure.model_adapter so vectordatabase_service can import
+# Mock plugins.model.adapter so vectordatabase_service can import
 # ``build_adapter_fresh`` (the gateway bridge). Tests that exercise the
 # embedding/rerank paths patch the bound name on vectordatabase_service
 # directly, so this mock only needs to satisfy the import.
-model_gateway_service_mock = types.ModuleType('infrastructure.model_adapter')
+model_gateway_service_mock = types.ModuleType('plugins.model.adapter')
 model_gateway_service_mock.build_adapter_fresh = MagicMock()
-sys.modules['infrastructure.model_adapter'] = model_gateway_service_mock
+sys.modules['plugins.model.adapter'] = model_gateway_service_mock
 setattr(
     sys.modules['services'],
     'model_gateway_service',
@@ -428,10 +417,10 @@ sys.modules['management.services.configuration.tenant.settings'] = config_utils_
 setattr(sys.modules['utils'], 'config_utils', config_utils_mock)
 setattr(sys.modules['backend.utils'], 'config_utils', config_utils_mock)
 
-knowledge_telemetry_mock = types.ModuleType('infrastructure.trace.knowledge')
+knowledge_telemetry_mock = types.ModuleType('management.services.knowledge_base.ingestion_metrics')
 knowledge_telemetry_mock.set_span_attributes = MagicMock()
 knowledge_telemetry_mock.trace_knowledge_operation = MagicMock()
-sys.modules['infrastructure.trace.knowledge'] = knowledge_telemetry_mock
+sys.modules['management.services.knowledge_base.ingestion_metrics'] = knowledge_telemetry_mock
 setattr(sys.modules['utils'], 'knowledge_telemetry', knowledge_telemetry_mock)
 
 # Shared mock instances for MinIO

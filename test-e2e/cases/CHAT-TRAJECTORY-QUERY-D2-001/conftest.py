@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from infrastructure.trace.trajectory_store import (
+from telemetry.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
 )

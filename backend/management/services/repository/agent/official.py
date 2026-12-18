@@ -571,7 +571,7 @@ async def _create_knowledge_bases(
     from infrastructure.rdb.serialization import convert_string_to_list
     from management.services.knowledge_base.creation import create_knowledge_base
     from management.services.knowledge_base.seed_documents import index_seed_texts, get_seed_model_name
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.identity import ServicePrincipal
 
     actor = ServicePrincipal(user_id, tenant_id)
     model_name = await get_seed_model_name(embedding_model_id, actor)
@@ -716,7 +716,7 @@ async def _index_binary_docs(
 
     from management.services.file.service import upload_files_impl
     from management.services.knowledge_base.ingestion.admission import submit_knowledge_files
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.identity import ServicePrincipal
 
     files_to_process: List[Dict[str, str]] = []
     for doc in docs:

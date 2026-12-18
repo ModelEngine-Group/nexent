@@ -22,10 +22,10 @@ from contracts.errors.exceptions import (
 from agentos.errors import RuntimeMetadataValidationError
 from contracts.knowledge.scope import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
 from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields, validate_runtime_metadata
-from infrastructure.agent_attachments import validate_attachment_references
-from infrastructure.rdb.agent_snapshot.compiler import compile_snapshot
-from infrastructure.agent_attachment_input import export_conversation_history
-from infrastructure.rdb.agent_snapshot.models import export_model_binding as _export_model
+from web.server.agent_attachments import validate_attachment_references
+from tools.snapshot.compiler import compile_snapshot
+from web.server.agent_attachment_input import export_conversation_history
+from tools.snapshot.models import export_model_binding as _export_model
 from management.db.conversation.repository import get_conversation, get_historical_context
 from nexent.core.agents.prompt.context_inputs import prepend_current_time
 from management.services.configuration.user.memory import get_memory_switch
@@ -107,8 +107,8 @@ async def _prepare_workbench_debug_snapshot(request, user_id, tenant_id, *, lang
         resolve_runtime_workbench_plan,
         resolve_workbench_knowledge,
     )
-    from infrastructure.workbench_plan import runtime_skill_snapshot
-    from infrastructure.agentos_identity import ServicePrincipal
+    from permission.authorization.workbench_plan import runtime_skill_snapshot
+    from agentos.identity import ServicePrincipal
     from management.services.model.run.controls import preflight_agent_turn_controls, validate_agent_model_selection
 
     config = request.workbench
@@ -327,7 +327,7 @@ async def prepare_conversation_snapshot(
             "snapshot-conversation-knowledge", prepare_native_knowledge,
             request, None if new_conversation else conversation, user_id, tenant_id, lane="control-io", owner="management",
         )
-    from infrastructure.memory_io import memory_deadline, optional_memory_io
+    from plugins.memory.io import memory_deadline, optional_memory_io
 
     automation_proposal_only = request.entrypoint == "automation" or automation_confirmation
     memory_query_deadline = memory_deadline()
@@ -337,7 +337,7 @@ async def prepare_conversation_snapshot(
     compile_options = {}
     metadata_policy_version = request.version_no or 0
     if workbench is not None:
-        from infrastructure.workbench_plan import runtime_skill_snapshot
+        from permission.authorization.workbench_plan import runtime_skill_snapshot
 
         root = workbench.plan.root.identity
         config = workbench.config
@@ -435,7 +435,7 @@ async def prepare_conversation_snapshot(
         memory_query_deadline=memory_query_deadline, **compile_options,
     )
     if snapshot is not None and metadata_from_northbound and request.metadata is not None:
-        from infrastructure.mcp_snapshot_headers import prepare_bound_mcp_header_metadata
+        from web.server.mcp_snapshot_headers import prepare_bound_mcp_header_metadata
 
         transport = await run_blocking(
             "snapshot-northbound-mcp-headers", prepare_bound_mcp_header_metadata, request.metadata,
@@ -445,7 +445,7 @@ async def prepare_conversation_snapshot(
             snapshot = snapshot.model_copy(update={"mcp_header_metadata": transport})
     if snapshot is not None:
         from contracts.constants.environment import LOCAL_MCP_SERVER, OPS_MONITORING_ENABLED
-        from infrastructure.mcp_execution import get_tenant_local_mcp_server
+        from tools.mcp_execution import get_tenant_local_mcp_server
         from management.services.agent.preparation.monitoring_catalog import prepare_tenant_monitoring_catalog
 
         if OPS_MONITORING_ENABLED:

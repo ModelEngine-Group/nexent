@@ -12,7 +12,7 @@ from opentelemetry.baggage import set_baggage
 from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags, TraceState
 
 from agentos.protocol import AgentOperation, AgentRunLookup
-from infrastructure import agentos_client
+from web import agentos_client
 from nexent.monitor import monitoring
 
 

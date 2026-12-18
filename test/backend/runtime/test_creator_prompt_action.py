@@ -14,8 +14,9 @@ from runtime.agentos.middleware import AgentOSMiddleware
 from runtime.api.agent import creator as creator_ingress
 from management.services.agent.nl2agent import prompt_service as nl2agent_prompt_service
 
-from infrastructure.agentos_client import AgentOSClient
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from web.agentos_client import AgentOSClient
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 ACTOR = ServicePrincipal("owner", "tenant")

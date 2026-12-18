@@ -31,7 +31,7 @@ from contracts.errors.exceptions import (
 from contracts.access.roles import has_any_role, roles_from_record
 from contracts.agent.tool import MCPConfigRequest
 from web.client import create_httpx_client
-from infrastructure.mcp_visibility import filter_visible_mcp_records
+from permission.authorization.mcp_visibility import filter_visible_mcp_records
 from management.db.identity.group import query_group_ids_by_user
 from management.db.identity.user_tenant import get_user_email_map
 from infrastructure.rdb.membership import get_user_tenant_by_user_id

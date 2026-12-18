@@ -24,8 +24,8 @@ from nexent.storage.errors import (
 )
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_summary import summary_ports
+from agentos.identity import ServicePrincipal
+from infrastructure.storage.knowledge.summary import summary_ports
 
 logger = logging.getLogger(__name__)
 

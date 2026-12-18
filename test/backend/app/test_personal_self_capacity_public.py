@@ -7,7 +7,7 @@ import pytest
 from management.api.knowledge_base import quota as module
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from test.backend.app.test_quota_app import client, mock_personal_auth  # noqa: F401
 
 

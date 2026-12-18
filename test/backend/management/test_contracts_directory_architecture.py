@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Business ownership and import boundaries of shared backend contracts."""
-import infrastructure.model_capacity_catalog as _relocated_management_services_model_catalog
+import plugins.model.capacity_catalog as _relocated_management_services_model_catalog
 
 import ast
 import os

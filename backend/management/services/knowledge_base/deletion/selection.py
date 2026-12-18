@@ -12,7 +12,7 @@ from management.services.knowledge_base.deletion.journal import DeletionJournal
 from management.services.knowledge_base.file.authorization import (
     KnowledgeFileAuthorization,
 )
-from infrastructure.knowledge_file_selection import parse_file_selections
+from tools.knowledge.file_selection import parse_file_selections
 from management.services.knowledge_base.source.deletion import SourceDeletion
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import Comparison, Junction, PageRequest, RecordQuery, Sort

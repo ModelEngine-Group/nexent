@@ -33,8 +33,9 @@ from nexent.core.concurrency import (
     set_default_thread_manager,
 )
 
-from infrastructure.agentos_client import AgentOSClient
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from web.agentos_client import AgentOSClient
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from infrastructure.rdb.account_record import UserAccount, UserTenant
 from infrastructure.rdb.cleanse_jobs import cleanse_jobs
 

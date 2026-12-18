@@ -13,9 +13,9 @@ from contracts.nl2agent.resources import MAX_REQUIREMENTS
 from runtime.agentos.nl2agent import draft_tools as tools
 from runtime.agentos.prepared import agent_creator as prepared_agent_creator
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY
-from infrastructure.nl2agent_tool_scope import NL2AgentToolScope
+from agentos.identity import ServicePrincipal
+from tools.nl2agent.tool_config import NL2AGENT_RECEIPT_KEY
+from permission.authorization.nl2agent_tool_scope import NL2AgentToolScope
 from infrastructure.redis.nl2agent_state import ResourceStateError
 
 ACTOR = ServicePrincipal("owner", "tenant")

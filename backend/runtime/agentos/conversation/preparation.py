@@ -59,16 +59,16 @@ from web.server.conversation_submission import submit_conversation
 from nexent.core.agents.prompt.context_inputs import prepend_current_time
 from nexent.core.agents.prompt.user_context import strip_current_time_prefix
 from runtime.agentos.prepared.knowledge_tree import resolve_root_version, resolve_runtime_workbench_knowledge
-from infrastructure.agent_model_config import validate_selected_record
+from plugins.model.configuration import validate_selected_record
 from web.server.agentos_events import knowledge_scope_event_content
-from infrastructure.agent_attachment_input import (
+from web.server.agent_attachment_input import (
     build_evaluation_input,
     export_conversation_history,
 )
 from nexent.core.agents.orchestration.builtin_tools import AUTOMATION_PROPOSAL_TOOL
-from infrastructure.automation_chat_confirmation import route_chat_confirmation
-from infrastructure.mcp_snapshot_headers import prepare_bound_mcp_header_metadata
-from infrastructure.monitoring.runtime_catalog import prepare_runtime_monitoring_catalog
+from tools.automation.chat_confirmation import route_chat_confirmation
+from web.server.mcp_snapshot_headers import prepare_bound_mcp_header_metadata
+from runtime.execution.monitoring_catalog import prepare_runtime_monitoring_catalog
 from infrastructure.rdb import conversation_staging as store
 from infrastructure.rdb.agent_admission import (
     AdmissionScopeError,
@@ -87,7 +87,7 @@ from infrastructure.rdb.conversation_history import (
     read_northbound_input_history,
 )
 from infrastructure.rdb.execution_models import get_model_by_model_id, get_resolved_model_record
-from infrastructure.workbench_plan import resolve_runtime_workbench_plan
+from permission.authorization.workbench_plan import resolve_runtime_workbench_plan
 
 
 async def _io(name, fn, *args, **kwargs):

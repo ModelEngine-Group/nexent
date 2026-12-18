@@ -5,8 +5,8 @@ from fastapi import HTTPException
 
 from agentos.protocol import AgentRunLookup, AgentRunReference
 from contracts.errors.exceptions import AppException
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.automation_proposal_tool import AutomationToolRuntimeContext, read_proposal_context
+from agentos.identity import ServicePrincipal
+from tools.automation.proposal_tool import AutomationToolRuntimeContext, read_proposal_context
 from infrastructure.rdb import conversation_admission_state as store
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from nexent.core.concurrency import run_blocking

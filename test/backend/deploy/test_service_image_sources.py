@@ -103,7 +103,7 @@ def test_model_images_package_stt_connectivity_sample(role):
     common = dockerfile.split("FROM scratch AS backend-common-files\n", 1)[1].split("\nFROM ", 1)[0]
     assert "COPY infrastructure /opt/infrastructure" in common.splitlines()
     for sample in ("test_voice.pcm", "test.wav"):
-        assert (ROOT / "infrastructure/voice/assets" / sample).stat().st_size > 0
+        assert (ROOT / "backend/plugins/model/assets" / sample).stat().st_size > 0
 
 
 def test_management_packages_creator_imports_without_sharing_them_with_runtime():
@@ -133,7 +133,7 @@ def test_only_ops_image_packages_ops_initializer_and_sql():
     assert "infrastructure" in sources
     assert not any(source.startswith("backend/ops") for source in sources)
     ops = (ROOT / "deploy/images/dockerfiles/ops/Dockerfile").read_text(encoding="utf-8")
-    assert "COPY infrastructure/monitoring /opt/infrastructure/monitoring" in ops
+    assert "COPY backend/telemetry /opt/backend/telemetry" in ops
     for target in (base, ops):
         assert "postgresql-client" in target
     for source in ("deploy/common/start-ops.sh", "deploy/common/run-ops-sql-migrations.sh",
@@ -345,7 +345,7 @@ def test_offline_application_collects_independent_service_images_and_mcp_proxy()
 def test_ops_dockerfile_includes_dependencies_without_other_launchers():
     dockerfile = ROOT / "deploy/images/dockerfiles/ops/Dockerfile"
     instructions = dockerfile.read_text(encoding="utf-8").replace("\\\n", " ").splitlines()
-    for directory in ("backend/permission", "infrastructure/rdb/trajectory", "infrastructure/trace"):
+    for directory in ("backend/permission", "infrastructure/rdb/trajectory", "backend/telemetry"):
         assert f"COPY {directory} /opt/{directory}" in instructions
     sources = [
         ROOT / path

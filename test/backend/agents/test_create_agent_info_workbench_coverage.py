@@ -11,9 +11,9 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from contracts.agent.requests import AgentRequest
 from agentos.protocol import AgentResource, EvaluationSkillTool
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure import skill_execution
-from infrastructure.skill_execution import capture_skill_files, skill_execution_revision
+from agentos.identity import ServicePrincipal
+from tools.skill import execution as skill_execution
+from tools.skill.execution import capture_skill_files, skill_execution_revision
 from runtime.agentos.prepared import skills as prepared_skills
 
 from test.backend.agents import test_create_agent_info as legacy
@@ -88,8 +88,8 @@ def test_materialize_runtime_skill_snapshot_rejects_invalid_or_changed_source(sk
 
 @pytest.mark.asyncio
 async def test_create_agent_run_info_forwards_all_workbench_runtime_overrides(monkeypatch):
-    from infrastructure.rdb.agent_snapshot import compiler as agent_snapshot
-    from infrastructure import agent_model_config as run_controls
+    from tools.snapshot import compiler as agent_snapshot
+    from plugins.model import configuration as run_controls
 
     frozen_snapshot = [{"name": "demo", "files": [("SKILL.md", b"Demo")]}]
     agent_config = MagicMock(model_name="model", agent_core="smolagents", worker_agents=[])

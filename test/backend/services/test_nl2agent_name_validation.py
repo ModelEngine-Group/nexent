@@ -2,7 +2,7 @@
 
 """Name constraints aligned with backend import, runtime and storage."""
 
-from infrastructure.nl2agent_draft_fields import AgentDraftFields
+from tools.nl2agent.draft_fields import AgentDraftFields
 import ast
 import json
 import re

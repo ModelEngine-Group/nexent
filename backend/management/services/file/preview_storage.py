@@ -7,7 +7,7 @@ from contracts.errors.exceptions import NotFoundException
 from nexent.storage.errors import DeadlineExceeded, OperationCancelled, StorageError
 from nexent.storage.models import ByteRange, ObjectRef
 
-from infrastructure.preview_objects import preview_object_ports
+from infrastructure.object_storage.preview import preview_object_ports
 
 logger = logging.getLogger(__name__)
 

@@ -10,7 +10,7 @@ from management.services.agent.creator.draft_commands import apply_owned_prompt,
 from agentos.ingress.creator import CreatorDraftCommand, CreatorDraftResult, CreatorPromptAction, CreatorPromptActionResult
 from contracts.errors.exceptions import AgentDraftEditError
 from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
-from infrastructure.nl2agent_tool_scope import NL2AgentToolScopeUnavailable
+from permission.authorization.nl2agent_tool_scope import NL2AgentToolScopeUnavailable
 from management.services.agent.nl2agent.callback import execute_nl2agent_tool
 
 router = APIRouter()

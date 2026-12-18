@@ -20,7 +20,7 @@ from pydantic import ValidationError
 from contracts.constants.environment import NEXENT_MCP_INTERNAL_TOKEN
 from contracts.conversation.messages import HistoryItem
 from contracts.agent.requests import NL2AgentRunRequest
-from infrastructure.nl2agent_draft_validation import Nl2AgentCompletionError, Nl2AgentDraftSaveError
+from tools.nl2agent.draft_validation import Nl2AgentCompletionError, Nl2AgentDraftSaveError
 from tools.nl2agent.resource_recommendation import Nl2AgentResourceError
 from management.services.agent.nl2agent.drafts import (
     _load_internal_uninstalled_resource_catalog,
@@ -34,10 +34,10 @@ from management.services.agent.nl2agent.drafts import (
     search_installed_mcp_tools_by_query,
     validate_agent_generation_complete_impl,
 )
-from infrastructure.nl2agent_binding_facts import _normalize_skill_config, _normalize_tool_config
-from infrastructure.nl2agent_installable_catalog import _redact_installation_snapshot
+from tools.nl2agent.binding_facts import _normalize_skill_config, _normalize_tool_config
+from tools.nl2agent.installable_catalog import _redact_installation_snapshot
 from tools.nl2agent.resource_ranking import _resource_similarity
-from infrastructure.nl2agent_draft_fields import AgentDraftFields
+from tools.nl2agent.draft_fields import AgentDraftFields
 from management.services.agent.nl2agent.tools import (
     NL2AGENT_AGENT_ID_HEADER,
     NL2AGENT_CONVERSATION_ID_HEADER,
@@ -60,7 +60,7 @@ from management.services.agent.nl2agent.prompt_service import build_verified_bou
 
 @pytest.fixture(autouse=True)
 def _empty_tool_denylist(mocker):
-    from infrastructure.resource_denylist import ToolDenylist
+    from permission.authorization.tool_access import ToolDenylist
     from permission.resources import denylist as resource_denylist
 
     mocker.patch.object(

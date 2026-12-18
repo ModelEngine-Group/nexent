@@ -169,7 +169,7 @@ async def process_files(
     authorization: Annotated[Optional[str], Header()] = None,
 ):
     """Admit uploaded files through Management's persistent ingestion pipeline."""
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.identity import ServicePrincipal
 
     user_id, tenant_id = get_current_user_id(authorization)
     require_knowledge_base_edit_permission(index_name, user_id, tenant_id)

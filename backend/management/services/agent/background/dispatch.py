@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from contracts.agent.requests import AgentRequest
 from agentos.protocol import AgentRunReference, AgentStop, BackgroundRun, TrackedBackgroundResult
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.rdb.conversation_state import conversation_belongs_to
 from management.db.automation import repository as runs

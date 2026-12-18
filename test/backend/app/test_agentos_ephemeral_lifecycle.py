@@ -18,7 +18,7 @@ from starlette.requests import ClientDisconnect
 from agentos.protocol import PreparedAgentCreatorRun, PreparedEphemeralRun, PreparedSkillCreatorRun
 from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
 from web.server.agentos_events import present_ephemeral_stream
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.lifecycle import ephemeral
 from runtime.agentos.prepared import evaluation as prepared_evaluation

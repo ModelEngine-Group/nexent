@@ -8,9 +8,9 @@ from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import StreamingResponse
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
-from infrastructure.ind_aidp_images import IndependentAidpServiceError
+from tools.local.aidp_images import IndependentAidpServiceError
 from management.services.knowledge_base.providers.aidp import (
     fetch_ind_aidp_image_impl,
     fetch_ind_aidp_knowledge_bases_impl,

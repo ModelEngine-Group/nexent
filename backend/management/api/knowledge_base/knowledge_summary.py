@@ -14,7 +14,7 @@ from contracts.errors.exceptions import TokenExpiredError
 from permission.authorization.models import CurrentUser
 from permission.resources.access import resource_read_tenant
 from management.services.knowledge_base.summary.metadata import read_default_summary_model, read_summary, update_summary
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from management.services.knowledge_base.summary.service import KnowledgeSummaryService
 from permission.authentication.session import get_current_user_id, get_current_user_info, authenticate
 

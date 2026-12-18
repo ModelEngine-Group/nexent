@@ -9,8 +9,8 @@ import pytest
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import ObjectRef, OperationContext
 
-from infrastructure import knowledge_file_display as module
-from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.object_storage import knowledge_display as module
+from agentos.identity import ServicePrincipal
 
 
 @pytest.mark.parametrize(

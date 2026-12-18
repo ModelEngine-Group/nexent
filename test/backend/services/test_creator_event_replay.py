@@ -10,7 +10,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 
 from nexent.core.agents.output.creator_events import CreatorAnswer, creator_event_content, unit_event, unpack_creator_event
 from management.services.conversation.history_projection import normalize_nexent_history
-from infrastructure.agent_stream_channels import StreamingChannel
+from web.server.stream_channels import StreamingChannel
 from management.services.conversation.creator import checkpoints as checkpoints
 from management.services.conversation.creator import runtime as runtime
 from test.backend.services.test_creator_session_recovery import store  # noqa: F401
@@ -76,7 +76,7 @@ async def read(store):
 async def test_local_complete_checkpoint_wins_over_database_and_trimmed_tail(recovery, monkeypatch):
     channel = StreamingChannel(91, recovery.user, history_size=1)
     channel.generation = "owned"
-    monkeypatch.setattr("infrastructure.agent_stream_channels.runtime_state_service.append_stream_event_async", AsyncMock())
+    monkeypatch.setattr("web.server.stream_channels.runtime_state_service.append_stream_event_async", AsyncMock())
     events = [{"type": "final_answer", "content": p, "answer_phase": "delta", "step_id": "s"}
               for p in ["first ", "second ", "last"]]
     for i, event in enumerate(events):

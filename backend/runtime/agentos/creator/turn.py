@@ -24,7 +24,7 @@ from web.server.creator_stream import CreatorStream
 from nexent.core.agents.output.stream_adapter import adapt_nexent_stream
 from nexent.core.agents.output.native_events import is_runtime_event
 from web.server.message_stream import ClosingStreamingResponse
-from infrastructure.agent_stream_channels import streaming_channel_manager
+from web.server.stream_channels import streaming_channel_manager
 from infrastructure.rdb.agent_execution import (
     RUNTIME_CREATOR_RESOURCES, ActiveExecutionError, RunIdentity, begin_execution, finish_execution, mark_running,
     track_execution, untrack_execution,

@@ -26,7 +26,7 @@ from infrastructure.redis import nl2agent_state as nl2agent_state_service
 from infrastructure.redis.nl2agent_prompt_state import PromptScope
 from infrastructure.redis.nl2agent_state import ResourceScope
 from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
-from infrastructure import nl2agent_resource_index as storage
+from infrastructure.vdb import nl2agent_resource_index as storage
 from contracts.nl2agent.resource_tools import ResourceInstallationOption
 
 pytestmark = [pytest.mark.case_id("NL2A-COVERAGE-D3-001"), pytest.mark.stage("D3")]
@@ -422,7 +422,7 @@ def test_bilingual_recall_and_edited_requirement(monkeypatch):
      ("generate_fishbone_diagram", "Generate a fishbone diagram chart.")),
 ])
 def test_lexical_precision_runtime(monkeypatch, query, pair, correct, unrelated):
-    from infrastructure import nl2agent_semantic_retrieval as semantic
+    from tools.nl2agent import semantic_retrieval as semantic
 
     catalog = [{
         "candidate_ref": f"tool:{index}", "resource_type": "tool", "source": "LOCAL_TOOL",
@@ -845,7 +845,7 @@ def embedding_provider(dimension=2, encode=None):
 @pytest.mark.parametrize("aidp", [False, True])
 def test_knowledge_priority_runtime(monkeypatch, aidp, owned_resource_es):
     from management.services.model.resolver import create_embedding_model
-    from infrastructure import nl2agent_semantic_retrieval as semantic
+    from tools.nl2agent import semantic_retrieval as semantic
 
     name = "aidp_search" if aidp else "knowledge_base_search"
     query = "检索平台知识库中的企业资料"
@@ -946,7 +946,7 @@ def test_knowledge_priority_runtime(monkeypatch, aidp, owned_resource_es):
 def test_knowledge_recommendation_runtime(monkeypatch, owned_resource_es):
     """Real authorized route/state/ES with controlled metadata and embedding HTTP."""
     from management.services.agent.nl2agent import knowledge_recommendations as knowledge
-    from infrastructure import nl2agent_semantic_retrieval as semantic
+    from tools.nl2agent import semantic_retrieval as semantic
     from management.services.model.resolver import create_embedding_model
 
     catalog = [
@@ -1012,7 +1012,7 @@ def test_top3_hybrid_uncovered_runtime(monkeypatch, owned_resource_es, empty):
     """Exercise bilingual HTTP vectors, real ES, unique verification and a terminal gap."""
     import math
     from management.services.model.resolver import create_embedding_model
-    from infrastructure import nl2agent_semantic_retrieval as semantic
+    from tools.nl2agent import semantic_retrieval as semantic
 
     pair = {"zh": "甲乙丙丁戊", "en": "zzzzzz"}
     vectors = {pair["zh"]: [1., 0., 0.], pair["en"]: [0., 1., 0.]}
@@ -1082,7 +1082,7 @@ def test_top3_hybrid_uncovered_runtime(monkeypatch, owned_resource_es, empty):
 
 
 def test_semantic_recall_runtime(monkeypatch, owned_resource_es):
-    from infrastructure import nl2agent_semantic_retrieval as semantic
+    from tools.nl2agent import semantic_retrieval as semantic
     from infrastructure.redis import nl2agent_retrieval_progress as progress
     from management.services.model.resolver import create_embedding_model
     catalog = [{"candidate_ref": "tool:701", "resource_type": "tool", "source": "LOCAL_TOOL",
@@ -1230,7 +1230,7 @@ def test_es_authorized_resources_and_revision_conflicts(owned_resource_es, monke
 def test_es_backend_user_scope_before_search(monkeypatch, owned_resource_es):
     from elasticsearch import AsyncElasticsearch
     from management.services.model.resolver import create_embedding_model
-    from infrastructure import nl2agent_semantic_retrieval as semantic
+    from tools.nl2agent import semantic_retrieval as semantic
     from management.services.skill.service import SkillService
     from management.services.tool import configuration
 
@@ -1293,7 +1293,7 @@ def test_es_search_concurrency_runtime(monkeypatch, owned_resource_es, record_pr
     import math
     import time
     from elasticsearch import AsyncElasticsearch
-    from infrastructure import nl2agent_semantic_retrieval as semantic
+    from tools.nl2agent import semantic_retrieval as semantic
     from management.services.model.resolver import create_embedding_model
 
     owner = ContextVar("recommendation-owner", default="warm")
@@ -1401,7 +1401,7 @@ def test_es_search_concurrency_runtime(monkeypatch, owned_resource_es, record_pr
 
 def test_es_search_cancellation_cleanup(monkeypatch, owned_resource_es):
     from elasticsearch import AsyncElasticsearch
-    from infrastructure import nl2agent_semantic_retrieval as semantic
+    from tools.nl2agent import semantic_retrieval as semantic
     from management.services.model.resolver import create_embedding_model
 
     catalog = _concurrent_catalog()[:4]

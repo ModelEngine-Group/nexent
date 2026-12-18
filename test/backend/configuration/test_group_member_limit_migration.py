@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG, ConfigurationValidationError
+from contracts.system.settings_catalog import DEFAULT_CATALOG, ConfigurationValidationError
 from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
 from test.backend.configuration.test_migration import LATER_SEEDS, SEED_ROW, _migration
 

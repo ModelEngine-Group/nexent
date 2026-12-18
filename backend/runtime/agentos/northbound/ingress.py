@@ -21,7 +21,7 @@ from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from agentos.northbound.chat import NorthboundChatAudit, NorthboundChatPreparation
 from web.server.agentos_events import active_run_error_response
 from web.server.chat_stream import announce_chat_creation, finish_chat_response
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.rdb.conversation_admission_state import read_pending_turn
 from infrastructure.rdb.token_usage import log_token_usage

@@ -61,7 +61,7 @@ def test_execution_port_rejects_foreign_roles_before_connection(role,system):
 
 
 def test_loader_accepts_actual_actor_and_preserves_timestamp_wire_format(models):
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.identity import ServicePrincipal
 
     module, _ = models
     actor = ServicePrincipal('operator','tenant')

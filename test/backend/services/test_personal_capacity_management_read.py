@@ -4,8 +4,8 @@
 import pytest
 from nexent.storage.errors import ScopeDenied, Unavailable
 
-from infrastructure import tenant_quota_read as module
-from infrastructure.knowledge_collection_metadata import permissions_table
+from infrastructure.storage.quota import tenant as module
+from infrastructure.storage.knowledge.collection_metadata import permissions_table
 from test.backend.services.test_cleanse_authorization import resources  # noqa: F401
 from test.backend.services.test_cleanse_jobs import context
 from test.backend.services.test_personal_capacity_read import capacity  # noqa: F401

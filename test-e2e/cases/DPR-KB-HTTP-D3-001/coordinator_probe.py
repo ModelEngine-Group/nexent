@@ -19,7 +19,7 @@ from management.services.knowledge_base.ingestion.coordinator import (
 from management.services.knowledge_base.ingestion.dispatch import ingestion_lifespan
 from nexent.core.concurrency import run_blocking
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.knowledge_file_record import KnowledgeFileLifecycle
 from infrastructure.rdb.knowledge_jobs import jobs
 

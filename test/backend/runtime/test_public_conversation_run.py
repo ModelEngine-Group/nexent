@@ -21,7 +21,7 @@ from contracts.errors.exceptions import (
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from runtime.agentos.debug import preparation as debug_preparation
 from runtime.api.agent import conversation as conversation_run
 

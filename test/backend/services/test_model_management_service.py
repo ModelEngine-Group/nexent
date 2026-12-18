@@ -288,7 +288,7 @@ services_health_mod._infer_model_factory = _infer_model_factory
 services_health_mod._normalize_embedding_url = _normalize_embedding_url
 services_health_mod._embedding_url_candidates = _embedding_url_candidates
 sys.modules["management.services.model.adapter"] = mock.MagicMock()
-sys.modules["infrastructure.model_adapter"] = sys.modules["management.services.model.adapter"]
+sys.modules["plugins.model.adapter"] = sys.modules["management.services.model.adapter"]
 
 # Stub parent utils package and memory helpers used by service imports. Some
 # test modules replace `utils` with a plain mock during collection, so keep this
@@ -548,7 +548,7 @@ def import_svc(module="management", *, isolate_storage=True):
         path = {
             "registry": "management.services.model.registry",
             "commands": "management.services.model.commands",
-            "reasoning": "infrastructure.model_reasoning",
+            "reasoning": "plugins.model.reasoning",
         }.get(module, "management.services.model." + module)
         svc = importlib.import_module(path)
         if module == "registry":
@@ -982,7 +982,7 @@ async def test_create_provider_models_attaches_models_dev_reasoning_capability()
 
     with mock.patch.object(svc, "get_provider_models", new=mock.AsyncMock(return_value=models)), \
             mock.patch.object(svc, "merge_existing_model_attributes", return_value=models), \
-            mock.patch("infrastructure.model_reasoning.resolve_reasoning_capability", return_value=capability), \
+            mock.patch("plugins.model.reasoning.resolve_reasoning_capability", return_value=capability), \
             mock.patch.object(svc, "sort_models_by_id", side_effect=lambda m: m):
         out = await svc.create_provider_models_for_tenant("t1", req)
 
@@ -1757,7 +1757,7 @@ async def test_list_models_for_tenant_type_mapping():
     with mock.patch.object(svc, "get_model_records", return_value=records), \
             mock.patch.object(svc, "add_repo_to_name", side_effect=lambda model_repo, model_name: f"{model_repo}/{model_name}" if model_repo else model_name), \
             mock.patch.object(svc.ModelConnectStatusEnum, "get_value", side_effect=lambda s: s or "not_detected"), \
-            mock.patch("infrastructure.model_reasoning.resolve_reasoning_capability", return_value=None):
+            mock.patch("plugins.model.reasoning.resolve_reasoning_capability", return_value=None):
 
         result = await svc.list_models_for_tenant("t1")
 
@@ -3210,11 +3210,11 @@ def test_backfill_swap_pool_never_resurrects_old_models():
 
 def test_saved_outlet_enrichment_uses_projection_without_legacy_normalization(monkeypatch):
     svc = import_svc("reasoning")
-    projection_module = types.ModuleType("infrastructure.model_adapter")
+    projection_module = types.ModuleType("plugins.model.adapter")
     projection_module.project_saved_outlet = mock.Mock(return_value={
         "extra_params": {"enable_thinking": False}, "migration_status": "migrated",
         "migration_review_required": True})
-    monkeypatch.setitem(sys.modules, "infrastructure.model_adapter", projection_module)
+    monkeypatch.setitem(sys.modules, "plugins.model.adapter", projection_module)
     model = {"model_type": "llm", "profile_schema_version": 1,
              "extra_params": {"parameter_values": {}, "api_parameters": []}}
     with mock.patch.object(svc, "resolve_reasoning_capability") as old_lookup, \

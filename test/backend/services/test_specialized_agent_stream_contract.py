@@ -9,9 +9,9 @@ from starlette.responses import StreamingResponse
 
 from contracts.agent.requests import NL2AgentRunRequest
 from agentos.protocol import PreparedAgentCreatorRun
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from management.services.agent.creator import run as creator_run
-from infrastructure.nl2agent_draft_validation import Nl2AgentDraftSaveError
+from tools.nl2agent.draft_validation import Nl2AgentDraftSaveError
 
 _ACTOR = ServicePrincipal("owner", "tenant")
 _PAYLOAD = PreparedAgentCreatorRun.model_validate({

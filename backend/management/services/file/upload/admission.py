@@ -26,7 +26,7 @@ from nexent.storage.errors import (
 )
 from nexent.storage.models import FieldPatch, OperationContext, Revision, WriteOutcome
 
-from infrastructure.knowledge_admission import knowledge_admission_ports
+from infrastructure.storage.knowledge.admission import knowledge_admission_ports
 
 logger = logging.getLogger(__name__)
 

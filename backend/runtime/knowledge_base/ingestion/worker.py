@@ -30,8 +30,8 @@ from runtime.knowledge_base.composition import knowledge_jobs, require_knowledge
 from runtime.knowledge_base.ingestion.text import InvalidEmbeddingOutput, KnowledgeEmbeddingConnectionError, KnowledgeIngestor
 from runtime.knowledge_base.jobs import job_state
 
-from infrastructure.knowledge_objects import bind_knowledge_image_objects
-from infrastructure.knowledge_runtime import (
+from infrastructure.object_storage.knowledge import bind_knowledge_image_objects
+from runtime.knowledge_base.ports.resources import (
     knowledge_execution_ports,
     knowledge_native_execution_ports,
     knowledge_runtime_ports,

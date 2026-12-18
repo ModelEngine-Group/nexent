@@ -11,7 +11,7 @@ from nexent.storage.errors import (
     Unavailable,
 )
 
-from infrastructure import tenant_quota_read as records_module
+from infrastructure.storage.quota import tenant as records_module
 from test.backend.services.test_cleanse_authorization import resources  # noqa: F401
 from test.backend.services.test_cleanse_jobs import context
 from test.backend.services.test_personal_quota_configuration import (
@@ -99,7 +99,7 @@ def test_strict_ledger_failure_preserves_unavailable_app_code(capacity, mocker):
 
 
 def test_current_permission_revocation_blocks_metadata(capacity):
-    from infrastructure.knowledge_collection_metadata import permissions_table
+    from infrastructure.storage.knowledge.collection_metadata import permissions_table
 
     s = capacity
     with s.engine.begin() as conn:

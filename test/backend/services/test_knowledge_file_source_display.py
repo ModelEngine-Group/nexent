@@ -12,7 +12,7 @@ from management.services.knowledge_base.file.source_display import FileSourceDis
 from nexent.storage.errors import DeadlineExceeded, NotFound, ScopeDenied, Unavailable
 from nexent.storage.models import ObjectRef, OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.fixture

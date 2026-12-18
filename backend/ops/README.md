@@ -103,9 +103,9 @@ those dates.
 Unconfirmed failed Elasticsearch batches mark affected query scopes stale until
 they recover and the replacement statistics are published.
 
-Shared collection lives in `infrastructure.monitoring`; producer services do not
+Shared collection lives in `telemetry.monitoring`; producer services do not
 import or package Ops business modules. Register producer schemas in
-`infrastructure.monitoring.facts.FACT_MODELS`. Ops consumes those same schemas.
+`telemetry.monitoring.facts.FACT_MODELS`. Ops consumes those same schemas.
 
 Define a `MonitoringKind` with the typed fact and Elasticsearch fields. Supply
 a reducer when daily publication is available. Add the kind to `MONITORING_KINDS` in
@@ -440,7 +440,7 @@ uses a per-pod log directory to avoid concurrent rotation.
 - `ops/db/trajectory/`: authorized catalogs, list/statistics SQL and cleanup configuration.
 - `ops/lifecycle/concurrency.py`, `ops/lifecycle/lifespan.py`: process-owned resources.
 - `management/db/trajectory/`: shared ORM and transactional capture/projection writes.
-- `infrastructure/trace/`: shared file primitives and Runtime capture wiring.
+- `backend/telemetry/trajectory/`: shared file primitives and Runtime capture wiring.
 
 Ops shares authentication and authorization through permission/ and reads data through infrastructure/rdb/. Resource inventory
 selects metadata fields explicitly and excludes credentials and content.

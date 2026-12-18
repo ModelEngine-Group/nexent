@@ -17,7 +17,7 @@ from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import OperationContext
 from runtime.knowledge_base import content as module
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.fixture

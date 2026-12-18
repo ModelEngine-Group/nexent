@@ -82,7 +82,7 @@ async def test_unknown_local_registration_retains_object_identity_without_anothe
 def test_local_copy_is_exclusive_hash_checked_and_confined(tmp_path):
     from nexent.storage.errors import Conflict, ScopeDenied
 
-    from infrastructure.file_processing.local_source import copy_local_source
+    from management.services.file.processing.local_source import copy_local_source
     from test.backend.services.test_cleanse_jobs import context
 
     path = copy_local_source(
@@ -121,7 +121,7 @@ def test_local_copy_is_exclusive_hash_checked_and_confined(tmp_path):
 def test_wrong_local_hash_removes_only_the_new_partial_copy(tmp_path):
     from nexent.storage.errors import Conflict
 
-    from infrastructure.file_processing.local_source import copy_local_source
+    from management.services.file.processing.local_source import copy_local_source
     from test.backend.services.test_cleanse_jobs import context
 
     other = tmp_path / "unrelated.txt"

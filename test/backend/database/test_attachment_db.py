@@ -54,7 +54,7 @@ nexent_mock.storage = nexent_storage_mock
 sys.modules['nexent'] = nexent_mock
 sys.modules['nexent.storage'] = nexent_storage_mock
 sys.modules['nexent.storage.storage_client_factory'] = nexent_storage_factory_mock
-sys.modules["infrastructure.attachment_upload"] = MagicMock()
+sys.modules["infrastructure.object_storage.attachment_upload"] = MagicMock()
 
 # Mock infrastructure.rdb.client
 minio_client_mock = MagicMock()

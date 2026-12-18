@@ -13,7 +13,7 @@ from nexent.storage.models import OperationContext
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
-from infrastructure import source_upload, storage_ledger
+from infrastructure.storage.files import source_upload, ledger as storage_ledger
 from infrastructure.rdb import composition
 from test.backend.infrastructure import test_record_store as record_fixtures
 
@@ -129,8 +129,8 @@ def test_nested_live_dac_has_exactly_two_owned_connections(monkeypatch, mocker):
 
 
 @pytest.mark.parametrize('name,binding,factory', [
-    ('infrastructure.knowledge_admission', 'bind_admission_records', 'knowledge_admission_ports'),
-    ('infrastructure.knowledge_base_metadata', 'bind_base_metadata_records', 'knowledge_base_metadata_ports'),
+    ('infrastructure.storage.knowledge.admission', 'bind_admission_records', 'knowledge_admission_ports'),
+    ('infrastructure.storage.knowledge.base_metadata', 'bind_base_metadata_records', 'knowledge_base_metadata_ports'),
 ])
 def test_kb_compositions_reserve_transaction_and_live_dac_connections(mocker, name, binding, factory):
     module = import_module(name)

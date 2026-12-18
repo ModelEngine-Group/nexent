@@ -10,7 +10,7 @@ from management.services.knowledge_base.personal_capacity.access import (
 )
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from test.backend.app.test_quota_app import client, mock_personal_auth  # noqa: F401
 
 PATHS = [('users', '/api/capacity/personal/users'), ('details', '/api/capacity/personal/users/subject/kbs'),

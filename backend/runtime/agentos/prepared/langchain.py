@@ -7,8 +7,8 @@ from fastapi import HTTPException
 
 from agentos.protocol import AgentResource, LangChainToolBinding
 from contracts.errors.exceptions import ValidationError
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.langchain_plugins import (
+from agentos.identity import ServicePrincipal
+from tools.langchain_plugins import (
     build_langchain_tool, langchain_binding_revision, load_langchain_plugin,
     read_bound_langchain_tools, read_skill_derived_langchain_tools,
 )

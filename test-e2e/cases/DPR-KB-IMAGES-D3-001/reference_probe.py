@@ -42,8 +42,8 @@ from runtime.media.filters import WebImageFilter
 from runtime.knowledge_base import content
 from runtime.media.knowledge import KnowledgeImageFilter
 
-from infrastructure.agentos_client import AgentOSClient
-from infrastructure.agentos_identity import ServicePrincipal
+from web.agentos_client import AgentOSClient
+from agentos.identity import ServicePrincipal
 
 
 def docker(*args):

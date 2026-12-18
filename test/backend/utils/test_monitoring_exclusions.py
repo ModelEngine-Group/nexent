@@ -50,7 +50,7 @@ def test_environment_reaches_sdk_configuration(
     monkeypatch.setitem(sys.modules, "backend.contracts.constants.environment", constants)
     get_manager = mocker.patch("nexent.monitor.get_monitoring_manager")
     mocker.patch("nexent.monitor.configure_monitoring_records")
-    runpy.run_path(str(ROOT / "infrastructure/trace/bootstrap.py"))
+    runpy.run_path(str(ROOT / "backend/telemetry/bootstrap.py"))
     get_manager.return_value.configure.assert_called_once()
     config, = get_manager.return_value.configure.call_args.args
     assert isinstance(config, MonitoringConfig)
@@ -70,7 +70,7 @@ def test_model_record_writer_is_configured_independently_of_telemetry(mocker, mo
     mocker.patch("nexent.monitor.get_monitoring_manager")
     configure = mocker.patch("nexent.monitor.configure_monitoring_records")
 
-    runpy.run_path(str(ROOT / "infrastructure/trace/bootstrap.py"))
+    runpy.run_path(str(ROOT / "backend/telemetry/bootstrap.py"))
 
     configure.assert_called_once_with(
         write_model_monitoring_record if enabled else None, batch_size=17, flush_interval=3,

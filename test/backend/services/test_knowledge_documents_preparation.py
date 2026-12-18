@@ -13,7 +13,7 @@ from agentos.knowledge.collections import KnowledgeCollectionEnsured
 from management.services.knowledge_base import documents as module
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, ScopeDenied
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.fixture

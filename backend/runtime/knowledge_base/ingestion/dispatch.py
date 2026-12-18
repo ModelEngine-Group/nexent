@@ -15,9 +15,10 @@ from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut,
 from nexent.storage.errors import InvalidInput, OperationCancelled, ScopeDenied
 from nexent.storage.models import OperationContext, PageRequest, RecordQuery, Sort
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_dispatch_batch import dispatch_knowledge_batch
-from infrastructure.knowledge_runtime import knowledge_dispatch_ports
+from agentos.identity import ServicePrincipal
+from contracts.constants.constants import DATA_PROCESS_CONCURRENCY
+from nexent.core.concurrency.grouped import dispatch_grouped
+from runtime.knowledge_base.ports.resources import knowledge_dispatch_ports
 from infrastructure.rdb.knowledge_dispatch import DATASET
 
 logger = logging.getLogger(__name__)
@@ -81,7 +82,10 @@ async def _dispatch_page(workers, *, owner_id, stop, cursor):
             return 0
         return 1
 
-    return await dispatch_knowledge_batch(page.items, process, stop=stop), page.next_cursor
+    return await dispatch_grouped(
+        page.items, process, key=lambda row: row["knowledge_id"],
+        concurrency=DATA_PROCESS_CONCURRENCY, stop=stop,
+    ), page.next_cursor
 
 
 async def serve(workers, *, owner_id, stop, poll_seconds=1):

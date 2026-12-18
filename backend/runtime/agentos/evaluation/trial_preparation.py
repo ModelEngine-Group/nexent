@@ -10,7 +10,7 @@ from contracts.evaluation.requests import AgentEvaluationTrialRunRequest
 from nexent.core.concurrency import run_blocking
 from runtime.agentos.prepared.persisted_agent import compile_persisted_snapshot
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 logger = logging.getLogger(__name__)
 

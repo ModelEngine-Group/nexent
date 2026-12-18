@@ -12,8 +12,8 @@ from pydantic import ValidationError
 from smolagents import CodeAgent
 from smolagents.memory import TaskStep
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.nl2agent_draft_fields import AgentDraftFields
+from agentos.identity import ServicePrincipal
+from tools.nl2agent.draft_fields import AgentDraftFields
 from management.services.agent.nl2agent.tools import (
     DISCOVER_REQUIREMENTS_NAME,
     VERIFY_REQUIREMENTS_NAME,

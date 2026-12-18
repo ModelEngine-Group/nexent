@@ -24,7 +24,7 @@ from nexent.storage.models import ObjectRef, OperationContext, Revision
 from nexent.storage.objects import read_verified_object
 from runtime.knowledge_base.ingestion.chunking import chunk_text
 
-from infrastructure.file_processing.text_objects import (
+from infrastructure.object_storage.text_cleanse import (
     bind_text_artifact,
     bind_text_stage,
 )

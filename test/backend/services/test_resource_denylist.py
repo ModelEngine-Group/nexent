@@ -8,8 +8,8 @@ import pytest
 
 from contracts.errors.exceptions import ResourceBindingError
 from contracts.access.denylist import GlobalDenylistUpdate, TenantDenylistUpdate
-from infrastructure import resource_denylist as policy_checks
-from infrastructure.resource_denylist import ToolDenylist
+from permission.authorization import tool_access as policy_checks
+from permission.authorization.tool_access import ToolDenylist
 from permission.resources import denylist
 
 

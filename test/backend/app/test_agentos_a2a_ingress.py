@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 from agentos.protocol import ManagementOperation
 from contracts.constants import environment
 from agentos.northbound.a2a import NorthboundA2APrepare, NorthboundA2AResult, NorthboundA2ATask
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from management.api.agent.ingress import a2a as a2a_ingress
 from management.services.a2a import service as a2a_service
 

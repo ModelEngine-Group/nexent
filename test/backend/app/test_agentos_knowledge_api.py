@@ -35,7 +35,8 @@ from runtime.agentos.routers.knowledge import create_knowledge_router
 from runtime.agentos.middleware import AgentOSMiddleware
 from runtime.knowledge_base.jobs import KnowledgeJobNotFound
 
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 
 
 @pytest.fixture

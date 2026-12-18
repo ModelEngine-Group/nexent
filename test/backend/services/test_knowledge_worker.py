@@ -51,7 +51,7 @@ from runtime.knowledge_base.ingestion import dispatch
 from runtime.knowledge_base.jobs import KnowledgeJobs
 from runtime.knowledge_base.ingestion.worker import KnowledgeUploadWorker
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.knowledge_jobs import (
     FILES,
     JOBS,

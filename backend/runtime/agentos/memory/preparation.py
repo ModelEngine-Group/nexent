@@ -39,8 +39,8 @@ from nexent.core.agents.prompt.selection import (
     should_enable_memory_tool_policy,
 )
 from nexent.core.agents.orchestration.builtin_tools import STORE_MEMORY_TOOL, build_store_memory_tool
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.memory_io import memory_deadline, optional_memory_io, remaining_time
+from agentos.identity import ServicePrincipal
+from plugins.memory.io import memory_deadline, optional_memory_io, remaining_time
 from infrastructure.rdb.memory_prompt import (
     read_prompt_memory_hits,
     read_prompt_memory_settings,

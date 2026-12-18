@@ -18,7 +18,7 @@ from management.services.knowledge_base.image_ticket import (
 )
 from nexent.storage.errors import ScopeDenied
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.mark.asyncio
@@ -218,7 +218,7 @@ async def test_sdk_authorizes_legacy_image_over_signed_agentos_then_reads_via_ex
     from management.api.knowledge_base import agentos_authorization
     from management.services.knowledge_base.legacy import image as legacy_image
 
-    from infrastructure.agentos_client import AgentOSClient
+    from web.agentos_client import AgentOSClient
 
     locator = KnowledgeLegacyImageLocator(knowledge_id=3, chunk_key="physical", index_uuid="origin", sequence=4, primary_term=1)
     request = KnowledgeLegacyImageRequest(**locator.model_dump(), image_ref=image_hit.image_ref)

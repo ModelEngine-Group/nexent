@@ -2,7 +2,7 @@
 import pytest
 import httpx
 
-from infrastructure import ind_aidp_images
+from tools.local import aidp_images as ind_aidp_images
 from management.services.knowledge_base.providers import aidp as ind_aidp_service
 
 

@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from agentos.protocol import EvaluationSkillTool, FileToolDescription, WorkbenchDebugSkillLookup, WorkbenchSkillLookup
 from infrastructure.rdb.skill_execution_records import read_bound_skills
 from infrastructure.rdb.workbench_skill_records import read_workbench_skill_rows
-from infrastructure.skill_execution import capture_skill_files, skill_execution_revision, skill_path_segment, validate_skill_context
+from tools.skill.execution import capture_skill_files, skill_execution_revision, skill_path_segment, validate_skill_context
 from nexent.core.agents.contracts.config import ToolConfig
 from runtime.agentos.prepared.workbench import fetch_workbench_skill_mounts
 

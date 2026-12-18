@@ -76,7 +76,7 @@ from management.services.model.resolver import get_model_descriptor
 from management.thread_management import config_thread_manager
 from nexent.core.concurrency import ManagedTaskSpec, run_blocking
 
-from infrastructure.northbound_attachments import normalize_northbound_attachments
+from web.server.northbound_attachments import normalize_northbound_attachments
 from infrastructure.redis.run_state import runtime_state_service
 
 logger = logging.getLogger("northbound_service")
@@ -88,7 +88,7 @@ async def search_hybrid_for_northbound(ctx, payload):
     from management.services.knowledge_base.hybrid import search_runtime_hybrid
     from management.services.knowledge_base.names import resolve_search_index_names
 
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.identity import ServicePrincipal
 
     actor = ServicePrincipal(ctx.user_id, ctx.tenant_id)
     resolved = await resolve_search_index_names(payload.index_names, actor)
@@ -113,7 +113,7 @@ async def create_knowledge_base_for_northbound(*, ctx, knowledge_name, embedding
     """Preserve the Northbound creation contract with the actual API-key actor."""
     from management.services.knowledge_base.creation import create_knowledge_base
 
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.identity import ServicePrincipal
 
     return await create_knowledge_base(knowledge_name, ServicePrincipal(ctx.user_id, ctx.tenant_id),
         embedding_dim=embedding_dim, embedding_model_id=embedding_model_id, ingroup_permission=ingroup_permission,
@@ -124,7 +124,7 @@ async def list_knowledge_indices_for_northbound(*, ctx, pattern='*'):
     """Preserve the public northbound list while using the authorized catalog."""
     from management.services.knowledge_base.inventory import list_knowledge_indices
 
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.identity import ServicePrincipal
 
     return await list_knowledge_indices(ServicePrincipal(ctx.user_id, ctx.tenant_id), ctx.tenant_id,
                                         pattern=pattern, include_stats=True)
@@ -134,7 +134,7 @@ async def list_knowledge_files_for_northbound(*, ctx, index_name):
     """Keep the northbound file contract while supplying the current actor."""
     from management.services.knowledge_base.file.listing import list_knowledge_files
 
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.identity import ServicePrincipal
 
     return await list_knowledge_files(index_name, ServicePrincipal(ctx.user_id, ctx.tenant_id))
 
@@ -143,7 +143,7 @@ async def list_knowledge_chunks_for_northbound(*, ctx, index_name, page=None, pa
     """Keep Northbound chunk responses while signing AgentOS calls as the actual user."""
     from management.services.knowledge_base.chunk.browser import KnowledgeChunkBrowser
 
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.identity import ServicePrincipal
 
     return await KnowledgeChunkBrowser().browse(index_name, ServicePrincipal(ctx.user_id, ctx.tenant_id),
         page=page, page_size=page_size, path_or_url=path_or_url)
@@ -170,7 +170,7 @@ async def process_uploaded_knowledge_for_northbound(*, ctx, index_name, upload_r
     """Adapt standard ingestion to the existing northbound upload response contract."""
     from management.services.knowledge_base.ingestion.admission import submit_knowledge_files
 
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.identity import ServicePrincipal
 
     _, paths, names = upload_result
     identities = {row["object_name"]: row.get("file_id") for row in getattr(upload_result, "file_records", [])}

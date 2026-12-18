@@ -18,8 +18,8 @@ from nexent.storage.models import (
     WriteOutcome,
 )
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_catalog import CATALOG, knowledge_catalog_ports
+from agentos.identity import ServicePrincipal
+from infrastructure.storage.knowledge.catalog import CATALOG, knowledge_catalog_ports
 
 
 def _operation(context):

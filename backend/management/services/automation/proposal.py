@@ -19,7 +19,7 @@ from management.db.automation import repository as agent_automation_db
 from nexent.core.agents.contracts.config import ToolConfig
 from nexent.core.concurrency import ManagedTaskSpec, get_current_thread_manager
 from nexent.core.agents.orchestration.builtin_tools import build_automation_proposal_tool
-from infrastructure.automation_proposal_tool import AutomationToolRuntimeContext, propose_from_tool
+from tools.automation.proposal_tool import AutomationToolRuntimeContext, propose_from_tool
 
 from management.services.automation.service import agent_automation_facade
 

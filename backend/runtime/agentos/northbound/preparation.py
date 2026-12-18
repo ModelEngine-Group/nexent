@@ -26,9 +26,9 @@ from runtime.agentos.conversation.preparation import stage_local_conversation
 from starlette.responses import Response
 
 from web.server.northbound import check_and_consume_rate_limit
-from infrastructure.agent_attachments import validate_attachment_references
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.northbound_attachments import normalize_northbound_attachments
+from web.server.agent_attachments import validate_attachment_references
+from agentos.identity import ServicePrincipal
+from web.server.northbound_attachments import normalize_northbound_attachments
 from infrastructure.rdb.agent_snapshot_records import read_northbound_agent_version
 from infrastructure.rdb.conversation_state import conversation_belongs_to
 from infrastructure.redis.run_state import runtime_state_service

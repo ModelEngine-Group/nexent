@@ -13,7 +13,7 @@ from management.services.knowledge_base.quota.authorization import (
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import Comparison, Junction, RecordQuery
 
-from infrastructure.knowledge_collection_metadata import PERMISSIONS
+from infrastructure.storage.knowledge.collection_metadata import PERMISSIONS
 
 
 class PersonalQuotaDenied(ScopeDenied):

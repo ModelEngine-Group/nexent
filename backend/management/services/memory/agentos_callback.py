@@ -2,7 +2,7 @@
 """Ingest a Runtime Memory record with Management-owned provider settings."""
 
 from agentos.protocol import AgentMemoryStored
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.conversation_state import conversation_belongs_to
 from management.db.memory.record import get_memory_record
 from management.services.memory.access import can_write_automatic_memory

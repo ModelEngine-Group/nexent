@@ -17,7 +17,7 @@ from infrastructure.rdb.account_access import (
     query_group_ids_by_user_in_tenant,
 )
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
-from infrastructure.workbench_skill_execution import _to_group_id_set
+from permission.authorization.workbench_skills import _to_group_id_set
 
 
 def resolve_agent_list_permission(user_role, agent: dict, user_id: str, can_edit_all: bool) -> str:

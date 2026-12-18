@@ -612,7 +612,7 @@ async def controlled_core(request: Request, scenario: str):
 
 if __name__ == '__main__':
     from infrastructure.system_configuration import runtime as configuration_runtime
-    from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
     from runtime.api import application as runtime_application
     from runtime.execution import recovery as execution_recovery
 

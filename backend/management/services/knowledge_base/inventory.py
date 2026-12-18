@@ -25,8 +25,8 @@ from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 from nexent.storage.models import OperationContext
 
 from web.client import create_httpx_client
-from infrastructure.agentos_client import AgentOSClient
-from infrastructure.knowledge_listing_timing import listing_timing
+from web.agentos_client import AgentOSClient
+from telemetry.knowledge_listing_timing import listing_timing
 
 logger = logging.getLogger(__name__)
 

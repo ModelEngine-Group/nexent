@@ -427,7 +427,7 @@ sys.modules['agents.skill_creation_agent'] = agents_skill_creation_agent_mock
 # Now import the service module
 from management.services.skill import service as skill_service
 from management.services.skill import files as skill_support
-from infrastructure import skill_yaml
+from tools.skill import configuration as skill_yaml
 from management.services.skill import params as skill_params
 
 @pytest.fixture(autouse=True)

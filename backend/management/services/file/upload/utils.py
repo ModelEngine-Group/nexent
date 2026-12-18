@@ -10,7 +10,7 @@ import requests
 from contracts.constants.environment import LIBREOFFICE_PROFILE_DIR
 from nexent.core.concurrency import run_blocking
 
-from infrastructure.file_reads import read_attachment_size
+from infrastructure.object_storage.file_reads import read_attachment_size
 
 logger = logging.getLogger("file_management_utils")
 
@@ -41,10 +41,10 @@ def get_file_size(source_type: str, path_or_url: str) -> int:
 
 
 
-from infrastructure.file_processing.conversion import (
+from management.services.file.processing.conversion import (
     convert_office_to_pdf as _convert_office_to_pdf,
 )
-from infrastructure.file_processing.conversion import (
+from management.services.file.processing.conversion import (
     ensure_secure_libreoffice_profile_dir,
 )
 

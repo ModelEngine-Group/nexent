@@ -21,8 +21,8 @@ from management.services.knowledge_base.legacy.vector_file_links import (
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import Comparison, PageRequest, RecordQuery
 
-from infrastructure.knowledge_deletion import knowledge_deletion_ports
-from infrastructure.knowledge_search import knowledge_search_revision
+from infrastructure.storage.knowledge.deletion import knowledge_deletion_ports
+from tools.knowledge.search import knowledge_search_revision
 
 
 def _search_grant(rows):

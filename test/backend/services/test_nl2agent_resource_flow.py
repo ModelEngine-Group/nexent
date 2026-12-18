@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from infrastructure.nl2agent_binding_facts import _flatten_resource_text
+from tools.nl2agent.binding_facts import _flatten_resource_text
 from nexent.core import concurrency
 from nexent.core.tools.send_email_tool import SendEmailTool
 

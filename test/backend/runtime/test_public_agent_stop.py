@@ -14,7 +14,7 @@ from agentos.protocol import (
     CompatibilityStop,
     DebugRunReference,
 )
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from runtime.api.agent import stop as agent_stop
 
 RUN_ID = "a" * 32

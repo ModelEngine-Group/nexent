@@ -193,7 +193,7 @@ async def test_runtime_commits_terminal_output_once_and_reuses_receipt(history_d
     from starlette.responses import StreamingResponse
 
     from agentos.protocol import AgentRunReference
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.identity import ServicePrincipal
     from infrastructure.rdb.conversation_admission_state import PreparedTurn
     from runtime.agentos.conversation import projection as conversation_projection
 

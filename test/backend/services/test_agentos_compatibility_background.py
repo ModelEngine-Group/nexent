@@ -10,7 +10,7 @@ from contracts.agent.requests import WorkbenchSessionConfig
 from agentos.protocol import AgentRunReference, BackgroundRun
 from contracts.errors.exceptions import AgentBackgroundError
 from agentos.errors import RuntimeServiceUnavailableError
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionClaim
 from management.services.agent.background import standard as service
 from management.services.agent.prepared import turn as prepared_turn

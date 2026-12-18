@@ -6,12 +6,12 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
-from infrastructure.trace.trajectory_io import TrajectoryCorrupt
-from infrastructure.trace.trajectory_reader import TEXT_REFERENCE_BYTES, Text
+from telemetry.trajectory.io import TrajectoryCorrupt
+from telemetry.trajectory.reader import TEXT_REFERENCE_BYTES, Text
 from nexent.monitor.agent_version import valid_agent_version
 
 from .code_nodes import simplify_code_nodes
-from infrastructure.trace.trajectory_bodies import body_locations
+from telemetry.trajectory.bodies import body_locations
 
 from .primitives import finite_number
 

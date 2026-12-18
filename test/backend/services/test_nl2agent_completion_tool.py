@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from infrastructure.nl2agent_draft_validation import Nl2AgentCompletionError
+from tools.nl2agent.draft_validation import Nl2AgentCompletionError
 import json
 from types import SimpleNamespace
 

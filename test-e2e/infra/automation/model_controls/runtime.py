@@ -25,14 +25,14 @@ from management.services.agent.nl2agent import callback as nl2agent_callback
 from runtime.agentos.nl2agent import draft_tools as nl2agent_draft_tools
 from contracts.constants import environment
 from management.api.skill import creation as skill_app_creation
-from infrastructure.agentos_client import AgentOSClient
+from web.agentos_client import AgentOSClient
 from management.services.agent.runtime import client as runtime_client
 from runtime.agentos.lifecycle import ephemeral
 from runtime.agentos.middleware import AgentOSMiddleware
-from infrastructure import mcp_execution
+from tools import mcp_execution
 from infrastructure.system_configuration import runtime as system_configuration
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
-from infrastructure import mcp_execution as mcp_addressing
+from contracts.system.settings_catalog import DEFAULT_CATALOG
+from tools import mcp_execution as mcp_addressing
 from model_controls.api import install_fixture_gateway_session
 from model_controls.database import database_fixture
 from model_controls.provider import Provider

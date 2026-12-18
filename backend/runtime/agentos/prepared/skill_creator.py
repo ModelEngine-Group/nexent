@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from agentos.protocol import PreparedSkillCreatorRun
 from contracts.constants.environment import NEXENT_AGENT_CORE
 from nexent.core.agents.orchestration.core_policy import apply_agent_core_policy
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.contracts.run import AgentHistory, AgentRunInfo
 from nexent.core.agents.context import ContextItemInput, ContextItemType

@@ -267,7 +267,6 @@ change:
     - test/backend/services/test_upload_quota_read.py
     - test/backend/services/test_quota_write.py
     - test/backend/services/test_ragflow_service.py
-    - test/backend/services/test_redis_service.py
     - test/backend/services/test_remote_mcp_service.py
     - test/backend/services/test_repository_import_precheck.py
     - test/backend/services/test_resource_tag_projection.py

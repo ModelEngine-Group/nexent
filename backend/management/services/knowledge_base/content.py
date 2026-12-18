@@ -15,8 +15,8 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_content import read_knowledge_content
+from agentos.identity import ServicePrincipal
+from infrastructure.storage.knowledge.content import read_knowledge_content
 
 logger = logging.getLogger(__name__)
 CONTENT_SECONDS = 10

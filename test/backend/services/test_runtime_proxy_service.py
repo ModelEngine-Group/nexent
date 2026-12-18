@@ -10,7 +10,8 @@ from agentos.protocol import AgentOperation, EvaluationAgentRun, PreparedEvaluat
 from contracts.constants import environment
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.errors.exceptions import ValidationError
-from infrastructure.agentos_identity import ServicePrincipal, verify_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import verify_call
 from management.services.agent.runtime import client as proxy
 
 

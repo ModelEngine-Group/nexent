@@ -21,7 +21,7 @@ from agentos.protocol import ChatInvocation, ChatMessage, ChatOptions, Embedding
 from contracts.constants import environment
 from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from permission.identity.middleware import GatewayIdentityMiddleware
-from infrastructure.agentos_client import AgentOSClient
+from web.agentos_client import AgentOSClient
 from management.services.model.runtime_api import embed_query_in_worker, invoke_chat_prompt, invoke_chat_prompt_in_worker
 from management.services.memory.extraction import AgentOSMemoryExtractionModel
 from management.services.memory.embedding import embed_memory_text
@@ -30,7 +30,7 @@ from nexent.core.concurrency import (
     LanePolicy, ManagedTaskSpec, ThreadManager, clear_default_thread_manager, set_default_thread_manager,
     shutdown_fallback_thread_manager,
 )
-from infrastructure.model_adapter import get_adapter_from_config
+from plugins.model.adapter import get_adapter_from_config
 from runtime.agentos.middleware import AgentOSMiddleware
 from runtime.agentos.routers.model import create_model_router
 from management.services.model import commands, health, registry

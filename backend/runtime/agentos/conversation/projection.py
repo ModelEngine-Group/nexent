@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from agentos.protocol import AgentRunLookup, AgentRunReference, AgentStop
 from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from web.server.prepared_projection import read_assistant_projection
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import conversation_admission_state as store
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.rdb.conversation_projection import get_prepared_projection_receipt, persist_prepared_assistant_projection

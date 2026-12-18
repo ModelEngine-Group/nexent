@@ -5,12 +5,12 @@ import time
 from datetime import timedelta
 
 from contracts.constants.constants import MAX_TRAJECTORY_CLEANUP_DAYS
-from infrastructure.trace.trajectory_audit import cleanup_audit
-from infrastructure.trace.trajectory_io import (
+from telemetry.trajectory.audit import cleanup_audit
+from telemetry.trajectory.io import (
     TrajectoryConflict,
     TrajectoryCorrupt,
 )
-from infrastructure.trace.trajectory_store import parse_time, timestamp
+from telemetry.trajectory.store import parse_time, timestamp
 
 from .access import authorize
 from .archive import identity, storage_error

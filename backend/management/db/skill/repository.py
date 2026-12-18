@@ -116,7 +116,7 @@ def create_or_update_skill_by_skill_info(
         if not allow_system and version_no == 0 and skill_info_dict.get("enabled", True) and (
             skill_instance is None or not skill_instance.enabled
         ):
-            from infrastructure.resource_denylist import require_skill_allowed
+            from permission.authorization.tool_access import require_skill_allowed
 
             skill_name = session.scalar(select(SkillInfo.skill_name).where(
                 SkillInfo.skill_id == skill_info_dict.get("skill_id"),

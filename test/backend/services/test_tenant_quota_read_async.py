@@ -9,7 +9,7 @@ from management.services.knowledge_base.quota import read as module
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 async def test_real_actor_resource_tenant_and_owned_context(mocker):

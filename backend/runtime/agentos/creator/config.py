@@ -11,7 +11,7 @@ from nexent.core.agents.context import ContextItemInput, ContextItemType
 from nexent.core.agents.cores.nl2agent_prompt import NL2AGENT_PROMPT_ID
 from nexent.core.agents.prompt.meta import compose_nl2agent_system
 from nexent.core.tools.parallel_executor import ParallelExecutorTool
-from infrastructure.nl2agent_tool_config import (
+from tools.nl2agent.tool_config import (
     MAX_BINDING_CANDIDATES,
     NL2A_WRAPPER_NAME,
     RECOMMEND_RESOURCES_NAME,

@@ -17,16 +17,16 @@ from runtime.agentos.automation.context import load_automation_context
 from runtime.agentos.automation.models import analyze_intent, generate_task_content
 from sqlalchemy.exc import IntegrityError
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.automation_chat_confirmation import confirm_from_chat
-from infrastructure.automation_confirmation import (
+from agentos.identity import ServicePrincipal
+from tools.automation.chat_confirmation import confirm_from_chat
+from tools.automation.confirmation import (
     build_task_record,
     confirm_proposal,
     confirmed_card_payload,
 )
-from infrastructure.automation_proposal import create_proposal
-from infrastructure.automation_proposal_tool import propose_from_tool
-from infrastructure.automation_schedule import (
+from tools.automation.proposal import create_proposal
+from tools.automation.proposal_tool import propose_from_tool
+from tools.automation.schedule import (
     compute_next_fire_at,
     validate_schedule_policy,
 )

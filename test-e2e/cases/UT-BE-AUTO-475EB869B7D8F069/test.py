@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from infrastructure.memory.plugins import PluginInfo, PluginLoader
+from plugins.memory.loader import PluginInfo, PluginLoader
 
 pytestmark = [
     pytest.mark.case_id('UT-BE-AUTO-475EB869B7D8F069'),

@@ -2,7 +2,7 @@
 
 """Cover Workbench policy and the authorized inputs sent to Runtime."""
 
-from infrastructure import workbench_plan
+from permission.authorization import workbench_plan
 import json
 from dataclasses import asdict
 from types import SimpleNamespace
@@ -13,7 +13,7 @@ from agentos.errors import ConversationRunError
 from httpx import ASGITransport, AsyncClient
 from starlette.responses import StreamingResponse
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import CompatibilityConversationRun
 from contracts.errors.codes import ErrorCode

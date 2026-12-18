@@ -6,7 +6,7 @@ from hashlib import sha256
 
 from fastapi import HTTPException
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 from infrastructure.redis.run_state import runtime_state_service

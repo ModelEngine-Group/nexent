@@ -10,7 +10,7 @@ import pytest
 from management.services.file import staged_local_source as module
 from nexent.storage.errors import Conflict, OutcomeUnknown, ScopeDenied, Unavailable
 
-from infrastructure.file_processing.local_source import open_staged_local_source
+from management.services.file.processing.local_source import open_staged_local_source
 from test.backend.services.test_local_source_staging import (  # noqa: F401
     context,
     staging,

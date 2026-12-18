@@ -25,8 +25,8 @@ from nexent.storage.models import (
     TaskEnvelope,
 )
 
-from infrastructure.file_processing.objects import bind_cleanse_objects
-from infrastructure.knowledge_cleanse import knowledge_cleanse_ports
+from infrastructure.object_storage.cleanse_objects import bind_cleanse_objects
+from infrastructure.storage.knowledge.cleanse import knowledge_cleanse_ports
 from infrastructure.object_storage.composition import (
     _configured_client,
     _configured_environment,

@@ -9,7 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from infrastructure import skill_yaml_cache as yaml_cache
+from tools.skill import cache as yaml_cache
 from nexent.core.concurrency import LanePolicy, ManagedTaskSpec, ThreadManager
 
 

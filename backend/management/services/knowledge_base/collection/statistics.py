@@ -15,7 +15,7 @@ from nexent.storage.errors import (
     ScopeDenied,
 )
 
-from infrastructure.knowledge_search import knowledge_search_revision
+from tools.knowledge.search import knowledge_search_revision
 
 logger = logging.getLogger(__name__)
 

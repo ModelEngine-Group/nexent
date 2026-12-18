@@ -5,7 +5,7 @@
 import logging
 from typing import List
 
-from infrastructure.a2a_execution import (
+from tools.snapshot.a2a import (
     build_external_agent_config as _build_external_agent_config,
     extract_url_from_card as _extract_url_from_card,
 )

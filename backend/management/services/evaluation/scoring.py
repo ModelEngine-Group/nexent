@@ -2,7 +2,7 @@
 
 """Bind the shared scoring engine to Management's evaluation workers."""
 
-from infrastructure import evaluation_scoring as scoring
+from plugins.evaluation import scoring
 from management.services.model.runtime_api import invoke_chat_prompt_in_worker
 from management.thread_management import config_thread_manager
 from nexent.core.concurrency import ManagedTaskSpec

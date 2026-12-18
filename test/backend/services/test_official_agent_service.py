@@ -207,7 +207,7 @@ install_business_contract_stubs(consts_model)
 from management.services.repository.agent import official as official_agent_service  # noqa: E402
 
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 # ---------------------------------------------------------------------------
 # Helpers

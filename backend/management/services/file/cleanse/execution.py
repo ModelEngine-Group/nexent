@@ -21,9 +21,9 @@ from management.services.file.process_cleanse_executor import ProcessCleanseExec
 from management.services.file.run_cleanse.authorization import RunCleanseAuthorization
 from nexent.storage.errors import InvalidInput, ScopeDenied
 
-from infrastructure.file_processing.objects import bind_cleanse_objects
-from infrastructure.file_processing.parser import DocumentParserRuntime
-from infrastructure.knowledge_cleanse import knowledge_cleanse_ports
+from infrastructure.object_storage.cleanse_objects import bind_cleanse_objects
+from management.services.file.processing.parser import DocumentParserRuntime
+from infrastructure.storage.knowledge.cleanse import knowledge_cleanse_ports
 
 
 def _authorization(resources, user_id, reference):

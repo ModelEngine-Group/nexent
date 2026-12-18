@@ -12,9 +12,9 @@ from management.services.knowledge_base import inventory_records as module
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_catalog import knowledge
-from infrastructure.knowledge_listing import (
+from agentos.identity import ServicePrincipal
+from infrastructure.storage.knowledge.catalog import knowledge
+from infrastructure.storage.knowledge.listing import (
     bind_listing_records,
     tag_assignments,
     tag_values,

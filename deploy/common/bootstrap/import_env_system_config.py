@@ -14,7 +14,7 @@ import threading
 import time
 
 from infrastructure.system_configuration.database import configuration_database
-from infrastructure.system_configuration.env_import import import_environment_values
+from deploy.common.bootstrap.environment_values import import_environment_values
 from sqlalchemy import text
 
 logger = logging.getLogger(__name__)

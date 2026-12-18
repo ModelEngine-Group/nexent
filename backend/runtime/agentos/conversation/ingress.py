@@ -29,7 +29,7 @@ from web.server.agentos_events import (
 from contracts.conversation.artifacts import (
     enrich_file_uploads_with_presigned_urls,
 )
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.rdb.conversation_admission_state import PreparedTurn, reject_unconfirmed_turn
 from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavailable, release_workbench_debug_grant

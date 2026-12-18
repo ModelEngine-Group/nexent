@@ -149,7 +149,7 @@ async def test_later_publication_does_not_replace_executed_memory_policy(
 @pytest.mark.parametrize("version", [0, 1])
 async def test_fa_facade_forwards_executed_version_to_backend(monkeypatch, version):
     from agentos.protocol import AgentMemoryReceipt
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.identity import ServicePrincipal
 
     store = AsyncMock(return_value=AgentMemoryReceipt(memory_id=19, event="ADD"))
     deliver = AsyncMock()

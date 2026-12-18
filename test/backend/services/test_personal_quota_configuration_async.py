@@ -8,7 +8,7 @@ import pytest
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 async def test_configuration_receives_actual_actor_and_cancels_owned_context(mocker):

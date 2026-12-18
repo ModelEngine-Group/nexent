@@ -8,8 +8,8 @@ from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from test.common.local_agent_tools import create_local_tool
 from runtime.agentos.prepared import evaluation as prepared_evaluation
 
-from infrastructure.agent_model_config import create_model_config_from_record
-from infrastructure.agentos_identity import ServicePrincipal
+from plugins.model.configuration import create_model_config_from_record
+from agentos.identity import ServicePrincipal
 from test.backend.app.test_agentos_prepared_evaluation import (
     model_record,
 )
@@ -112,7 +112,7 @@ async def test_prepared_knowledge_search_preserves_scope_and_model_revision(mock
         agent_id=7, version_no=2, name="evaluation", description="", model_name=selected.cite_name,
         tools=[knowledge_tool],
     )
-    mocker.patch("infrastructure.rdb.agent_snapshot.models.get_model_records", return_value=[llm])
+    mocker.patch("tools.snapshot.models.get_model_records", return_value=[llm])
     stub_resolved_model_catalog(mocker, llm)
     snapshot = evaluation_snapshot.compile_snapshot(
         agent, [selected], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
@@ -129,7 +129,7 @@ async def test_prepared_knowledge_search_preserves_scope_and_model_revision(mock
     from agentos.knowledge.protocol import KnowledgeBaseGrant, KnowledgeSearchGrant
     from agentos.errors import RuntimeUpstreamError
 
-    from infrastructure.knowledge_search import knowledge_search_revision
+    from tools.knowledge.search import knowledge_search_revision
     def current_grant(binding, actor, client):
         if change in {"revoked", "foreign"}:
             raise RuntimeUpstreamError(status_code=403 if change == "revoked" else 404,
@@ -214,7 +214,7 @@ async def test_prepared_knowledge_reranking_keeps_named_then_tenant_default(mock
 
     from agentos.knowledge.protocol import KnowledgeBaseGrant, KnowledgeSearchGrant
 
-    from infrastructure.knowledge_search import knowledge_search_revision
+    from tools.knowledge.search import knowledge_search_revision
     mocker.patch.object(prepared_knowledge, "_current_grant", return_value=KnowledgeSearchGrant(knowledge_bases=[
         KnowledgeBaseGrant(knowledge_id=7, collection="kb-authorized", resource_tenant_id=index["tenant_id"], embedding_model_id=12,
                            revision=knowledge_search_revision(index))]))
@@ -345,7 +345,7 @@ def test_runtime_compiler_binds_each_authorized_collection_and_file(mocker, know
     from agentos.protocol import KnowledgeSearchBinding
     from agentos.knowledge.protocol import KnowledgeFileReference
     from permission.authorization import knowledge_search as native_compiler
-    from infrastructure import knowledge_tool_files
+    from permission.authorization import knowledge_tool_files
 
     indexes = [
         {
@@ -388,7 +388,7 @@ def test_prepared_model_revision_matches_database_list_and_id_formats(mocker):
     selected = create_model_config_from_record(row)
     mocker.patch("runtime.model.parameters.read_agent_model_overrides", return_value={})
     listed = row | {"update_time": "2026-11-10T13:40:00Z"}
-    mocker.patch("infrastructure.rdb.agent_snapshot.models.get_model_records", return_value=[listed])
+    mocker.patch("tools.snapshot.models.get_model_records", return_value=[listed])
     stub_resolved_model_catalog(mocker, listed)
     mocker.patch("runtime.agentos.prepared.evaluation.get_model_by_model_id", return_value=row)
     agent = AgentConfig(agent_id=7, version_no=2, name="agent", description="", model_name=selected.cite_name, tools=[])

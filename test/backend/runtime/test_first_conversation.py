@@ -15,7 +15,7 @@ from starlette.responses import StreamingResponse
 from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import AgentResume, CompatibilityConversationRun
 from contracts.constants.constants import DEFAULT_EN_TITLE
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionRequestConflict, AdmissionScopeError
 from runtime.agentos.conversation import first_turn as first_conversation
 

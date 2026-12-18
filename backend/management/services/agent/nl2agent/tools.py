@@ -31,14 +31,14 @@ from contracts.nl2agent.resource_tools import (
     _dump_resource_search_input_error,
     _dump_resource_tool_error,
 )
-from infrastructure.nl2agent_draft_fields import (
+from tools.nl2agent.draft_fields import (
     SaveAgentDraftFieldsError,
     SaveAgentDraftFieldsInput,
     SaveAgentDraftFieldsSuccess,
     serialize_agent_draft_save_result as _serialize_agent_draft_save_result,
 )
-from infrastructure.nl2agent_tool_scope import NL2AgentToolScope
-from infrastructure.nl2agent_tool_config import (
+from permission.authorization.nl2agent_tool_scope import NL2AgentToolScope
+from tools.nl2agent.tool_config import (
     NL2A_WRAPPER_DESCRIPTION,
     SAVE_AGENT_DRAFT_FIELDS_DESCRIPTION,
     SEARCH_INSTALLED_MCP_TOOLS_DESCRIPTION,
@@ -204,7 +204,7 @@ class SearchInstalledMcpToolsErrorObservation(BaseModel):
     retryable: Literal[True] = True
 
 
-from infrastructure.nl2agent_tool_config import create_nl2agent_mcp_tool_configs
+from tools.nl2agent.tool_config import create_nl2agent_mcp_tool_configs
 
 
 class AgentContextMismatchError(Exception):
@@ -635,7 +635,7 @@ async def save_agent_draft_fields(
         )
 
     try:
-        from infrastructure.nl2agent_draft_validation import Nl2AgentDraftSaveError
+        from tools.nl2agent.draft_validation import Nl2AgentDraftSaveError
         from management.services.agent.nl2agent.drafts import save_agent_draft_fields_impl
 
         headers = tool_headers()
@@ -740,7 +740,7 @@ async def _pending_prompt_error(headers, agent_id, user_id, tenant_id):
 
 async def validate_agent_generation_complete() -> str:
     """Validate the trusted run target without saving or marking a failed save."""
-    from infrastructure.nl2agent_draft_validation import Nl2AgentCompletionError
+    from tools.nl2agent.draft_validation import Nl2AgentCompletionError
     from management.services.agent.nl2agent.drafts import validate_agent_generation_complete_impl
 
     try:

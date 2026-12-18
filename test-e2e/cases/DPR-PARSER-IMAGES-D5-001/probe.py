@@ -41,7 +41,7 @@ if role == "management":
         assert shutil.which(command), command
     from openpyxl import Workbook
 
-    from infrastructure.file_processing.parser import DocumentParserRuntime
+    from management.services.file.processing.parser import DocumentParserRuntime
 
     parser = DocumentParserRuntime(
         1,
@@ -115,10 +115,10 @@ if role == "management":
         for path in Path("/opt/deploy/sql/migrations").glob("*.sql")
     }
     modules = [
-        "infrastructure.file_processing.parser",
+        "management.services.file.processing.parser",
         "management.services.file.cleanse.projection",
         "management.services.knowledge_base.tool_files",
-        "infrastructure.knowledge_cleanse",
+        "infrastructure.storage.knowledge.cleanse",
         "infrastructure.rdb.cleanse_resources",
         "management.services.file.cleanse.lifespan",
         "nexent.data_process.core",
@@ -207,7 +207,7 @@ else:
     modules = ["runtime.knowledge_base.ingestion.chunking", "nexent.multi_modal.image_filter",
                "runtime.knowledge_base.ingestion.image", "runtime.knowledge_base.ingestion.text",
                "runtime.knowledge_base.tools.retrieval", "runtime.knowledge_base.search",
-               "runtime.model.inference", "infrastructure.knowledge_objects",
+               "runtime.model.inference", "infrastructure.object_storage.knowledge",
                "runtime.adapters.nexent.text_cleanse", "runtime.media.knowledge", "runtime.agentos.routers.tools",
                "nexent.core.tools.analyze_text_file_tool", "runtime.knowledge_base.tools.search_tool",
                "runtime.knowledge_base.tools.sdk", "runtime.agentos.prepared.knowledge",
@@ -215,20 +215,20 @@ else:
 
 if role == "management":
     modules.extend(["management.services.tool.text_validation", "management.services.file.image_content",
-                    "infrastructure.file_processing.image_sources", "management.services.tool.knowledge_validation",
+                    "web.server.image_sources", "management.services.tool.knowledge_validation",
                     "management.services.tool.discovery", "management.services.agent.preparation.knowledge_search",
                     "management.services.knowledge_base.content_authorization", "management.services.knowledge_base.content",
                     "management.api.file.knowledge_content", "management.services.file.cleanse.jobs",
                     "management.services.knowledge_base.ingestion.journal", "management.services.knowledge_base.ingestion.coordinator", "infrastructure.rdb.knowledge_ingestion",
-                    "infrastructure.knowledge_ingestion", "management.services.knowledge_base.ingestion.dispatch",
+                    "infrastructure.storage.knowledge.ingestion", "management.services.knowledge_base.ingestion.dispatch",
                     "infrastructure.rdb.knowledge_ingestion_dispatch", "management.services.knowledge_base.ingestion.admission",
-                    "management.services.knowledge_base.ingestion.selection", "infrastructure.knowledge_file_selection",
-                    "management.services.file.local_knowledge_source", "infrastructure.file_processing.local_source",
-                    "management.services.file.local_source_staging", "infrastructure.local_source_staging",
+                    "management.services.knowledge_base.ingestion.selection", "tools.knowledge.file_selection",
+                    "management.services.file.local_knowledge_source", "management.services.file.processing.local_source",
+                    "management.services.file.local_source_staging", "infrastructure.storage.files.local_source_staging",
                     "infrastructure.rdb.local_source_staging"])
 
 modules.extend(["nexent.multi_modal.image_codec", "agentos.protocol", "agentos.knowledge.protocol", "contracts.knowledge.tool",
-                "infrastructure.knowledge_content", "contracts.knowledge.cleanse", "contracts.knowledge.ingestion",
+                "infrastructure.storage.knowledge.content", "contracts.knowledge.cleanse", "contracts.knowledge.ingestion",
                 "infrastructure.rdb.knowledge_file_record", "contracts.constants.environment"])
 
 evidence["source_hashes"] = {

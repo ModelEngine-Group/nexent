@@ -9,8 +9,8 @@ from management.services.knowledge_base.quota.read import TenantQuotaReader
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import StorageScope
 
-from infrastructure import tenant_quota_read as module
-from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.storage.quota import tenant as module
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.cleanse_resources import bind_cleanse_resources
 from test.backend.services.test_cleanse_authorization import resources  # noqa: F401
 from test.backend.services.test_cleanse_jobs import context

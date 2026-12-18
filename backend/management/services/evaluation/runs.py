@@ -33,7 +33,7 @@ from management.db.evaluation.sets import get_evaluation_set_cases_all, material
 from management.db.evaluation.evaluator import get_evaluator
 from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.thread_management import config_thread_manager
-from infrastructure.evaluation_scoring import (
+from plugins.evaluation.scoring import (
     _EVALUATOR_FILENAME,
     _EVENT_LABELS,
     _SKIP_TYPES,
@@ -356,7 +356,7 @@ from management.services.evaluation.queries import (
     list_agent_evaluation_cases_impl,
     list_agent_evaluations_by_agent_impl,
 )
-from infrastructure.evaluation_scoring import (
+from plugins.evaluation.scoring import (
     _build_evaluator_prompt,
     _classify_step_event,
     _collect_llm_results,

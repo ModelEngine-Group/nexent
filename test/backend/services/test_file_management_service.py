@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from test.backend.management.import_patching import patch_import_context, patch_imports
 
 # Dynamically determine the backend path

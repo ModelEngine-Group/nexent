@@ -6,7 +6,7 @@ from typing import Any
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
 from contracts.agent.tool import ToolSourceEnum
 
-from infrastructure.nl2agent_binding_facts import (
+from tools.nl2agent.binding_facts import (
     _collapse_whitespace,
     _flatten_resource_text,
     _normalize_labels,
@@ -14,7 +14,7 @@ from infrastructure.nl2agent_binding_facts import (
     _normalize_tool_config,
     _parse_tool_inputs,
 )
-from infrastructure.nl2agent_tool_config import (
+from tools.nl2agent.tool_config import (
     NL2A_MCP_LEGACY_TOOL_NAMES,
     NL2A_MCP_TOOL_NAMES,
     SEARCH_UNINSTALLED_RESOURCES_NAME,

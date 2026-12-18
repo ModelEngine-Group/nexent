@@ -7,7 +7,7 @@ from management.services.agent.preparation import knowledge_search
 from nexent.core.agents.contracts.config import ToolConfig
 from runtime.agentos.prepared import knowledge as prepared_knowledge
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.mark.asyncio
@@ -68,7 +68,7 @@ async def test_snapshot_exports_every_model_and_runtime_never_builds_an_es_clien
     assert lookup.call_count == 2 and "private-model-secret" not in binding.model_dump_json()
     from agentos.knowledge.protocol import KnowledgeBaseGrant, KnowledgeSearchGrant
 
-    from infrastructure.knowledge_search import knowledge_search_revision
+    from tools.knowledge.search import knowledge_search_revision
     mocker.patch.object(prepared_knowledge, "_current_grant", return_value=KnowledgeSearchGrant(knowledge_bases=[
         KnowledgeBaseGrant(resource_tenant_id=row["tenant_id"], knowledge_id=row["knowledge_id"], collection=row["index_name"], embedding_model_id=row["embedding_model_id"],
                            revision=knowledge_search_revision(row)) for row in rows]))

@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from redis.exceptions import RedisError
 
 from agentos.protocol import AgentRunReference
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.redis import agent_events
 from runtime.agentos.lifecycle import commands as resume
 

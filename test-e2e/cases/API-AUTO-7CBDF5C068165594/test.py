@@ -16,7 +16,8 @@ from contracts.access.authentication import NorthboundContext
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeQueueTimeoutError
 from agentos.errors import RuntimeUpstreamError
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from management.api.northbound import routes as northbound
 from management.api.agent import conversation_run
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut

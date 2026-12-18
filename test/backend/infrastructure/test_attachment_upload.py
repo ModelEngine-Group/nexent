@@ -9,7 +9,7 @@ import pytest
 from botocore.exceptions import ReadTimeoutError
 from nexent.storage.errors import InvalidInput, OutcomeUnknown
 
-from infrastructure import attachment_upload
+from infrastructure.object_storage import attachment_upload
 
 
 @pytest.fixture

@@ -24,8 +24,8 @@ from runtime.agentos.routers.knowledge import create_knowledge_router
 from runtime.agentos.middleware import AgentOSMiddleware
 from runtime.knowledge_base.collection.usage import KnowledgeCollectionUsageService
 
-from infrastructure.agentos_client import AgentOSClient
-from infrastructure.agentos_identity import sign_call
+from web.agentos_client import AgentOSClient
+from permission.identity.agentos import sign_call
 from test.backend.services.test_knowledge_sources import boundary  # noqa: F401
 
 

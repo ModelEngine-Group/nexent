@@ -128,7 +128,7 @@ def _normalized(statement: str) -> str:
 
 def test_import_ddl_is_the_historical_seed_table_verbatim():
     """The import creates the table before the migrations, so the shapes must match."""
-    from infrastructure.system_configuration.env_import import CREATE_TABLE_SQL
+    from deploy.common.bootstrap.environment_values import CREATE_TABLE_SQL
 
     sql = _migration()
     start = sql.index("CREATE TABLE IF NOT EXISTS nexent.sys_configuration_t")
@@ -138,7 +138,7 @@ def test_import_ddl_is_the_historical_seed_table_verbatim():
 
 
 def test_import_creates_the_schema_and_never_replaces_an_existing_table():
-    from infrastructure.system_configuration.env_import import (
+    from deploy.common.bootstrap.environment_values import (
         CREATE_SCHEMA_SQL,
         CREATE_TABLE_SQL,
     )

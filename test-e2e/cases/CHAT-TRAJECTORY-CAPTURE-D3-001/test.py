@@ -79,7 +79,7 @@ def test_capture_generated_code_result_and_logs_survive_cold_read(runtime):
 
 @pytest.mark.parametrize('creator', [False, True], ids=['clarification', 'creator-card'])
 def test_capture_interactive_card_preserves_stop_status(runtime, monkeypatch, creator):
-    from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY, NL2A_WRAPPER_NAME
+    from tools.nl2agent.tool_config import NL2AGENT_RECEIPT_KEY, NL2A_WRAPPER_NAME
     from nexent.core.agents.cores.smolagents import agent as module
     from ops.services.trajectory.projection import execution_values
     from runtime.agentos.prepared.agent_creator import _Nl2AgentBoundaryObserver
@@ -563,7 +563,7 @@ def test_capture_actual_configuration_sinks_and_full_safety(runtime, telemetry_r
 @pytest.mark.parametrize('dual', [False, True])
 def test_capture_selected_exporter_faults_do_not_retry_business(runtime, telemetry_receiver, failed_sink, dual,
                                                                  monkeypatch):
-    from infrastructure.trace.trajectory_store import RunWriter
+    from telemetry.trajectory.store import RunWriter
 
     sink = 'otlp' if dual or failed_sink == 'remote' else 'local_file'
     runtime.configure(sink, telemetry_receiver.endpoint, capture_local_traces=dual)

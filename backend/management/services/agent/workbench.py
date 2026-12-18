@@ -14,8 +14,8 @@ from nexent.core.agents.contracts.config import AgentConfig
 
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.workbench_plan import (
+from agentos.identity import ServicePrincipal
+from permission.authorization.workbench_plan import (
     ResolvedAgentPlan,
     ResolvedSkillMount,
     RootRuntimeOverlay,
@@ -25,7 +25,7 @@ from infrastructure.workbench_plan import (
     resolve_runtime_workbench_plan,
     resolve_workbench_agent_mounts,
 )
-from infrastructure.workbench_skill_execution import resolve_skill_config, select_workbench_skill_ids
+from permission.authorization.workbench_skills import resolve_skill_config, select_workbench_skill_ids
 from contracts.constants.constants import (
     ASSET_OWNER_TENANT_ID,
     CAN_EDIT_ALL_USER_ROLES,
@@ -54,7 +54,7 @@ from management.services.knowledge_base.scope import (
     resolve_root_version,
 )
 from management.services.skill.permission import _get_user_role
-from infrastructure.workbench_skill_execution import _to_group_id_set, can_view_skill
+from permission.authorization.workbench_skills import _to_group_id_set, can_view_skill
 from management.services.skill.service import SkillService
 
 

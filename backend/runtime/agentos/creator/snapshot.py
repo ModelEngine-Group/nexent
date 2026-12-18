@@ -11,11 +11,11 @@ from nexent.core.model_service.registry import model_service_references
 
 from agentos.protocol import PreparedAgentCreatorRun, PreparedSkillCreatorRun, RunModelBinding
 from contracts.errors.exceptions import ModelOutletValidationError, RunModelControlsError
-from infrastructure.agent_model_config import model_record_revision, validate_selected_record
+from plugins.model.configuration import model_record_revision, validate_selected_record
 from web.server.skill_creation import _extract_target_files, _normalize_draft_snapshot
-from infrastructure.agent_capacity import _resolve_context_budget, _resolve_input_budget
-from infrastructure.agent_attachment_input import build_evaluation_input
-from infrastructure.nl2agent_draft_validation import Nl2AgentDraftSaveError, _parse_nl2agent_card_action_agent_id
+from plugins.model.budget import _resolve_context_budget, _resolve_input_budget
+from web.server.agent_attachment_input import build_evaluation_input
+from tools.nl2agent.draft_validation import Nl2AgentDraftSaveError, _parse_nl2agent_card_action_agent_id
 from infrastructure.rdb.creator_access import has_agent_creation_confirmation
 from infrastructure.rdb.model_bindings import get_bound_model
 from infrastructure.rdb.execution_models import get_model_by_model_id, get_model_records, get_resolved_model_record

@@ -313,11 +313,11 @@ sys.modules["management.services.configuration.user.memory"] = memory_config_ser
 sys.modules["management.services.agent.versions"] = agent_version_service_mock
 sys.modules["management.services.skill.service"] = skill_service_mock
 sys.modules["management.services.file.service"] = MagicMock()
-sys.modules["infrastructure.agent_stream_channels"] = MagicMock()
+sys.modules["web.server.stream_channels"] = MagicMock()
 
-model_gateway_service_mock = types.ModuleType("infrastructure.model_adapter")
+model_gateway_service_mock = types.ModuleType("plugins.model.adapter")
 model_gateway_service_mock.build_adapter_fresh = MagicMock()
-sys.modules["infrastructure.model_adapter"] = model_gateway_service_mock
+sys.modules["plugins.model.adapter"] = model_gateway_service_mock
 setattr(services_module, "model_gateway_service", model_gateway_service_mock)
 
 
@@ -389,7 +389,7 @@ streaming_channel_manager_mock.complete_channel = AsyncMock(
     side_effect=_complete_test_streaming_channel
 )
 sys.modules[
-    "infrastructure.agent_stream_channels"
+    "web.server.stream_channels"
 ].streaming_channel_manager = streaming_channel_manager_mock
 setattr(
     services_module, "skill_service", sys.modules["management.services.skill.service"]
@@ -430,7 +430,7 @@ utils_module.__path__ = [
 sys.modules["utils"] = utils_module
 sys.modules["permission.authentication.session"] = MagicMock()
 sys.modules["utils.thread_utils"] = MagicMock()
-sys.modules["infrastructure.trace.knowledge"] = MagicMock()
+sys.modules["management.services.knowledge_base.ingestion_metrics"] = MagicMock()
 
 
 # Mock str_utils with actual convert_list_to_string implementation
@@ -520,7 +520,7 @@ tenant_settings_mock.tenant_config_manager.get_model_config = MagicMock()
 sys.modules["management.services.configuration.tenant.settings"] = tenant_settings_mock
 sys.modules["nexent.core.agents.prompt.selection"] = MagicMock()
 sys.modules["management.services.model.invocation"] = MagicMock()
-sys.modules["infrastructure.trace.bootstrap"] = MagicMock()
+sys.modules["telemetry.bootstrap"] = MagicMock()
 
 # =============================================================================
 # STEP 2: Now import after all mocks are in place
@@ -549,8 +549,8 @@ monitoring_manager_mock.set_span_attributes = MagicMock()
 
 sys.modules["nexent.monitor"].get_monitoring_manager = lambda: monitoring_manager_mock
 sys.modules["nexent.monitor"].monitoring_manager = monitoring_manager_mock
-sys.modules["infrastructure.trace.bootstrap"].monitoring_manager = monitoring_manager_mock
-sys.modules["infrastructure.trace.bootstrap"].setup_fastapi_app = MagicMock(return_value=True)
+sys.modules["telemetry.bootstrap"].monitoring_manager = monitoring_manager_mock
+sys.modules["telemetry.bootstrap"].setup_fastapi_app = MagicMock(return_value=True)
 
 # Mock storage config validate
 sys.modules["nexent.storage.minio_config"].MinIOStorageConfig = type(
@@ -1114,7 +1114,7 @@ async def test_update_agent_info_impl_reraises_agent_quota_error(mock_update_age
 
 @pytest.fixture(autouse=True)
 def _empty_tool_denylist(mocker):
-    from infrastructure.resource_denylist import ToolDenylist
+    from permission.authorization.tool_access import ToolDenylist
     from permission.resources import denylist as resource_denylist
 
     mocker.patch.object(
@@ -11778,7 +11778,7 @@ async def test_get_agent_info_impl_all_models_deleted(
 class TestDefaultSandboxPolicy:
     def test_build_sandbox_policy_includes_configurable_host_tool_timeout(self):
         from contracts.constants import environment as const_module
-        from infrastructure.sandbox_deployment import default_sandbox_policy
+        from runtime.sandbox.deployment import default_sandbox_policy
 
         with (
             patch.object(const_module, "NEXENT_SANDBOX_DEFAULT_LEVEL", "docker"),
@@ -11794,7 +11794,7 @@ class TestGetSandboxMinioClient:
 
     def test_get_sandbox_minio_client_function_exists(self):
         """Test that get_sandbox_minio_client function exists and is callable."""
-        from infrastructure.sandbox_deployment import get_sandbox_minio_client
+        from runtime.sandbox.deployment import get_sandbox_minio_client
 
         assert callable(get_sandbox_minio_client)
 

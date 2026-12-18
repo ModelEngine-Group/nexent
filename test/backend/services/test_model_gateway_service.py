@@ -6,7 +6,7 @@ the VLM config-fetch helpers. Heavy database / utils / consts modules
 are stubbed before import so only the gateway bridge logic is exercised.
 """
 
-from infrastructure import model_adapter
+from plugins.model import adapter as model_adapter
 from test.common.contract_stubs import install_business_constant_stubs
 import os
 import sys
@@ -40,7 +40,7 @@ install_business_constant_stubs(consts_const_module)
 from nexent import MessageObserver
 from nexent.core.gateway import ModelContext, VLMContext
 
-from infrastructure import model_adapter as bridge
+from plugins.model import adapter as bridge
 from management.services.model import adapter as mgs
 
 # _normalize_factory

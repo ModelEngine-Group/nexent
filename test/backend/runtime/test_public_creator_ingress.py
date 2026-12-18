@@ -15,7 +15,8 @@ from agentos.ingress.creator import CreatorIngressRequest
 from contracts.errors.exceptions import RuntimeCapacityExceededError, RuntimeQueueTimeoutError
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from management.api.agent.creator import ingress as management_ingress
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.creator import local as creator_local, resume as creator_resume

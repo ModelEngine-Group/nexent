@@ -40,7 +40,7 @@ from nexent.storage.errors import DeadlineExceeded, InvalidInput, ScopeDenied
 from nexent.storage.models import OperationContext
 from pydantic import ValidationError
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 logger = logging.getLogger(__name__)
 

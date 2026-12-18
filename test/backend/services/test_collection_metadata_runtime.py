@@ -31,7 +31,7 @@ from nexent.storage.models import (
 )
 from runtime.knowledge_base.collection import metadata as module
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.fixture

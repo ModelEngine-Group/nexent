@@ -10,9 +10,9 @@ from agentos.knowledge.protocol import KnowledgeFileGrant
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import ObjectRef, OperationContext, Revision
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_objects import bind_knowledge_objects
-from infrastructure.knowledge_vectors import knowledge_index, vector_binding
+from agentos.identity import ServicePrincipal
+from infrastructure.object_storage.knowledge import bind_knowledge_objects
+from infrastructure.vdb.knowledge_layout import knowledge_index, vector_binding
 
 
 def grant():
@@ -42,10 +42,10 @@ def grant():
 def test_source_and_artifact_have_separate_exact_physical_grants(mocker):
     source, artifact = Mock(), Mock()
     create = mocker.patch(
-        "infrastructure.knowledge_objects.S3ObjectStore", side_effect=[source, artifact]
+        "infrastructure.object_storage.knowledge.S3ObjectStore", side_effect=[source, artifact]
     )
     mocker.patch(
-        "infrastructure.knowledge_objects._configured_environment",
+        "infrastructure.object_storage.knowledge._configured_environment",
         return_value=SimpleNamespace(MINIO_DEFAULT_BUCKET="owned-bucket"),
     )
     context = OperationContext("ports", monotonic() + 5)
@@ -76,11 +76,11 @@ def test_source_and_artifact_have_separate_exact_physical_grants(mocker):
 def test_second_handle_failure_closes_first(mocker):
     source = Mock()
     mocker.patch(
-        "infrastructure.knowledge_objects.S3ObjectStore",
+        "infrastructure.object_storage.knowledge.S3ObjectStore",
         side_effect=[source, RuntimeError("controlled")],
     )
     mocker.patch(
-        "infrastructure.knowledge_objects._configured_environment",
+        "infrastructure.object_storage.knowledge._configured_environment",
         return_value=SimpleNamespace(MINIO_DEFAULT_BUCKET="owned-bucket"),
     )
     with pytest.raises(RuntimeError):

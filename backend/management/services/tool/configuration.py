@@ -18,7 +18,7 @@ from contracts.errors.exceptions import AgentDraftEditError, MCPConnectionError,
 from contracts.agent.tool import ToolInfo, ToolInstanceInfoRequest, ToolSourceEnum, ToolValidateRequest
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
 from contracts.constants.constants import TOOL_PARAM_CONSTRAINT_KEYS, TOOL_PARAM_CONSTRAINT_RULES
-from infrastructure.local_tool_catalog import project_catalog_tool
+from tools.local.catalog import project_catalog_tool
 from infrastructure.object_storage.client import minio_client
 from management.db.knowledge_base.repository import get_knowledge_name_map_by_index_names
 from management.db.tool.outer_api import delete_openapi_service as db_delete_openapi_service
@@ -35,10 +35,10 @@ from management.services.knowledge_base.service import (
     get_embedding_model_by_index_name,
     get_vector_db_core,
 )
-from infrastructure.mcp_execution import get_tenant_local_mcp_server
+from tools.mcp_execution import get_tenant_local_mcp_server
 from management.services.model.adapter import get_vlm_adapter
 from management.services.model.resolver import get_rerank_model
-from infrastructure.local_tool_catalog import (
+from tools.local.catalog import (
     get_local_tools_classes,
     get_local_tools_description_zh,
 )

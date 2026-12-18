@@ -11,12 +11,12 @@ from contracts.constants.constants import S3_URL_PREFIX
 from contracts.file.tickets import InvalidObjectTicket, issue_download_url
 from nexent.storage.errors import StorageError
 
-from infrastructure.attachment_upload import put_attachment
+from infrastructure.object_storage.attachment_upload import put_attachment
 from infrastructure.object_storage.client import minio_client
 from infrastructure.object_storage.read_access import (
     normalize_object_location,
 )
-from infrastructure.trace.knowledge import (
+from management.services.knowledge_base.ingestion_metrics import (
     set_span_attributes,
     trace_knowledge_operation,
 )

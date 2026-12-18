@@ -22,7 +22,7 @@ from nexent.storage.models import (
 )
 from pydantic import ValidationError
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.cleanse_jobs import DATASET, bind_cleanse_jobs, cleanse_jobs
 from test.backend.services.test_cleanse_authorization import (
     resources as resources,  # noqa: PLC0414 - Re-export the shared pytest fixture.

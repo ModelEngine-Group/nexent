@@ -47,8 +47,8 @@ def test_readonly_plaintext_mapping_supports_lexical_without_dense_or_write(opti
 
 
 def test_configured_readonly_unbounded_mapping_is_describable_without_creation_rights():
-    from infrastructure.agentos_identity import ServicePrincipal
-    from infrastructure.knowledge_vectors import bind_knowledge_vectors
+    from agentos.identity import ServicePrincipal
+    from infrastructure.vdb.knowledge_layout import bind_knowledge_vectors
 
     port = bind_knowledge_vectors(ServicePrincipal('user', 'tenant'), 'kb', None, writable=False)
     try:
@@ -331,8 +331,8 @@ def test_optional_policy_requires_an_actual_boolean(optional, policy):
 
 
 def test_kb_maintenance_does_not_inherit_plaintext_creation_power(monkeypatch):
-    from infrastructure import knowledge_vectors
-    from infrastructure.agentos_identity import ServicePrincipal
+    from infrastructure.vdb import knowledge_layout as knowledge_vectors
+    from agentos.identity import ServicePrincipal
 
     factory = Mock()
     monkeypatch.setattr(knowledge_vectors, "_configured_client", factory)

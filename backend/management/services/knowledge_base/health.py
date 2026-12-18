@@ -14,7 +14,7 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded, OperationCancelled, StorageError
 from nexent.storage.models import OperationContext
 
-from infrastructure.collection_inventory import collection_inventory_ports
+from infrastructure.storage.knowledge.collection_inventory import collection_inventory_ports
 
 logger = logging.getLogger(__name__)
 

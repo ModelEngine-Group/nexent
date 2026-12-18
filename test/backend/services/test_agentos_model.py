@@ -18,7 +18,7 @@ from agentos.protocol import (
 from pydantic import TypeAdapter, ValidationError
 from runtime.model.inference import ModelAccessError, ModelService
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 _ACTOR = ServicePrincipal("user", "tenant")
 
@@ -186,7 +186,7 @@ async def test_memory_query_embedding_checks_binding_and_dimension(mocker, outco
 
 @pytest.mark.asyncio
 async def test_memory_embedding_budget_reaches_runtime_adapter_without_changing_normal_invocations(monkeypatch):
-    from infrastructure import memory_embedding_health
+    from runtime.agentos.memory import embedding_health as memory_embedding_health
 
     monkeypatch.setattr(memory_embedding_health, "MEMORY_EMBEDDING_COOLDOWN_SECONDS", 0)
     adapter = SimpleNamespace(
@@ -213,7 +213,8 @@ async def test_shared_embedding_health_uses_an_available_runtime_lane(monkeypatc
     import asyncio
     import httpx
     from threading import Event, get_ident
-    from infrastructure import memory_embedding_health as health, memory_io
+    from runtime.agentos.memory import embedding_health as health
+    from plugins.memory import io as memory_io
     from nexent.core.concurrency import LanePolicy, ThreadManager
     from runtime.execution.threads import runtime_thread_manager
 

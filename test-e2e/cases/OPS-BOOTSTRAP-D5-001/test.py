@@ -140,12 +140,12 @@ class BusinessImportGuard(importlib.abc.MetaPathFinder):
             fullname.startswith('infrastructure.')
             and fullname not in allowed_redis_imports
             and fullname not in {
-                'infrastructure.nl2agent_binding_facts', 'infrastructure.nl2agent_installable_catalog',
-                'infrastructure.resource_denylist',
+                'tools.nl2agent.binding_facts', 'tools.nl2agent.installable_catalog',
+                'permission.authorization.tool_access',
             }
             and not fullname.startswith((
-                'infrastructure.rdb', 'infrastructure.system_configuration', 'infrastructure.trace',
-                'infrastructure.skill_execution',
+                'infrastructure.rdb', 'infrastructure.system_configuration', 'telemetry.trajectory',
+                'tools.skill.execution',
             ))
         ):
             raise RuntimeError('Forbidden business import: ' + fullname)

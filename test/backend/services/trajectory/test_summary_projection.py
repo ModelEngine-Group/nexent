@@ -6,8 +6,8 @@ from uuid import uuid4
 
 import pytest
 
-from infrastructure.trace.trajectory_reader import PREVIEW_BYTES
-from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
+from telemetry.trajectory.reader import PREVIEW_BYTES
+from telemetry.trajectory.store import CaptureIdentity, TrajectoryFileStore
 from test.backend.services.trajectory.test_nodes import request, span
 
 

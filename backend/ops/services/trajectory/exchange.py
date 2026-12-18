@@ -15,17 +15,17 @@ import zipfile
 import zlib
 from dataclasses import dataclass
 
-from infrastructure.trace.trajectory_bodies import body_locations, file_chunks, inline_chunks
-from infrastructure.trace.trajectory_io import (
+from telemetry.trajectory.bodies import body_locations, file_chunks, inline_chunks
+from telemetry.trajectory.io import (
     TrajectoryConflict,
     TrajectoryCorrupt,
 )
-from infrastructure.trace.trajectory_reader import (
+from telemetry.trajectory.reader import (
     JSONReader,
     Text,
     TrajectoryReadBudgetExceeded,
 )
-from infrastructure.trace.trajectory_store import (
+from telemetry.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
     component,

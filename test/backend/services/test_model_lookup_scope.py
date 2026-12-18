@@ -8,7 +8,7 @@ import pytest
 from agentos.knowledge.protocol import ModelVersion
 from runtime.model import inference as module
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 async def test_lookup_forwards_principal_and_operation_context(mocker):

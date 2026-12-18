@@ -9,12 +9,12 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from infrastructure.trace.trajectory_io import (
+from telemetry.trajectory.io import (
     Directory,
     TrajectoryConflict,
     TrajectoryCorrupt,
 )
-from infrastructure.trace.trajectory_store import (
+from telemetry.trajectory.store import (
     TrajectoryFileStore,
     component,
     parse_time,

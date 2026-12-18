@@ -30,7 +30,7 @@ from nexent.storage.errors import (
 )
 from nexent.storage.models import ByteRange, ObjectRef, OperationContext
 
-from infrastructure.file_reads import file_read_ports
+from infrastructure.object_storage.file_reads import file_read_ports
 
 logger = logging.getLogger(__name__)
 CHUNK_SIZE = 64 * 1024

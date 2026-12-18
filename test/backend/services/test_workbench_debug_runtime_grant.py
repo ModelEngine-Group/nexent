@@ -6,12 +6,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from agentos.errors import ConversationRunError
 from redis.exceptions import ConnectionError
 
 from contracts.agent.requests import WorkbenchSessionConfig
 from agentos.protocol import ToolBinding, WorkbenchDebugSkillLookup, WorkbenchSkillMounts
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.redis import workbench_debug_grant
 from management.services.agent.runtime import client as runtime_client
 
@@ -37,7 +37,7 @@ async def test_workbench_debug_grant_is_revoked_unless_the_browser_still_needs_i
     client = SimpleNamespace(run_ephemeral=AsyncMock(return_value=response))
     if outcome == "lookup-failure":
         open_grant.side_effect = ConnectionError
-        with pytest.raises(HTTPException) as denied:
+        with pytest.raises(ConversationRunError) as denied:
             await runtime_client._run_prepared_debug(client, prepared, "actor", "tenant")
         assert denied.value.status_code == 503
         assert denied.value.detail == {"code": "AGENTOS_WORKBENCH_SCOPE_UNAVAILABLE"}

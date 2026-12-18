@@ -12,8 +12,8 @@ from management.services.knowledge_base import document_images
 from nexent.storage.errors import InvalidInput, NotFound
 from nexent.storage.models import ObjectMetadata, ObjectRef, OperationContext, Revision
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.file_processing import image_sources
+from agentos.identity import ServicePrincipal
+from web.server import image_sources
 
 
 @pytest.fixture

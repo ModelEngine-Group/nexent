@@ -20,11 +20,11 @@ from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
 from runtime.knowledge_base.tools.retrieval import KnowledgeToolSearch
 from runtime.media.knowledge import KnowledgeImageFilter
 
-from infrastructure.agent_model_config import (
+from plugins.model.configuration import (
     model_record_revision,
     normalize_model_revision,
 )
-from infrastructure.model_adapter import build_adapter_fresh
+from plugins.model.adapter import build_adapter_fresh
 from infrastructure.rdb.execution_models import get_model_by_model_id
 
 logger = logging.getLogger(__name__)

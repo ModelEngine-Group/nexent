@@ -13,7 +13,7 @@ from nexent.storage.models import DeleteReceipt
 from runtime.knowledge_base.chunk.admission import ChunkMutationAdmission
 from runtime.knowledge_base.chunk.write import ChunkMutationService
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.knowledge_lifecycle import bind_knowledge_lifecycle
 from test.backend.services.test_knowledge_chunk_creation import context
 from test.backend.services.test_knowledge_chunk_creation import (

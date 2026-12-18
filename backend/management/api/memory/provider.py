@@ -44,7 +44,7 @@ from nexent.memory.providers.retry import (
 )
 from management.services.memory.providers.service import MemoryExternalProviderService
 from management.services.memory.providers.configuration import MemoryProviderConfigService
-from infrastructure.memory.plugins import PluginLoader
+from plugins.memory.loader import PluginLoader
 from permission.authentication.session import get_current_user_id
 
 

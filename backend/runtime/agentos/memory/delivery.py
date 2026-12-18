@@ -9,10 +9,10 @@ from contracts.constants.environment import MEMORY_PROVIDER_PLUGINS_DIR
 from nexent.core.concurrency import run_blocking
 from nexent.memory.models import MemoryIngestUnit
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.memory.ingestion import MemoryIngestionEventService
-from infrastructure.memory.plugins import PluginLoader
-from infrastructure.memory.provider import MemoryExternalProviderService
+from agentos.identity import ServicePrincipal
+from plugins.memory.ingestion import MemoryIngestionEventService
+from plugins.memory.loader import PluginLoader
+from plugins.memory.provider import MemoryExternalProviderService
 from infrastructure.rdb.memory_external_ingest_event_log import insert_event_log
 from infrastructure.rdb.memory_provider_config import (
     disable_provider_config,

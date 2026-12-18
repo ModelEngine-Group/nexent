@@ -50,7 +50,7 @@ def test_database_failure_does_not_block_startup(mocker, caplog):
 
 
 def test_validation_failure_does_not_block_startup(mocker, caplog):
-    from infrastructure.system_configuration.catalog import ConfigurationValidationError
+    from contracts.system.settings_catalog import ConfigurationValidationError
 
     module = _module()
     mocker.patch.object(module, "configuration_database", _database())

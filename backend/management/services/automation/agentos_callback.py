@@ -5,13 +5,13 @@ from infrastructure.rdb import conversation_admission_state
 from agentos.protocol import AgentRunLookup, AgentRunReference
 from contracts.errors.exceptions import AppException
 from agentos.errors import RuntimeUpstreamError
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.automation_proposal_tool import read_proposal_context
+from agentos.identity import ServicePrincipal
+from tools.automation.proposal_tool import read_proposal_context
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from management.db.conversation import prepared_turn as store
 from management.services.agent.runtime.client import _agentos_client
 from management.services.automation.confirmation import confirm_from_chat
-from infrastructure.automation_proposal_tool import AutomationToolRuntimeContext
+from tools.automation.proposal_tool import AutomationToolRuntimeContext
 from management.services.automation.proposal import agent_loop_automation_tool_adapter
 from nexent.core.concurrency import run_blocking
 

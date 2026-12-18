@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 from redis.exceptions import RedisError
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import agent_execution
 from infrastructure.rdb.agent_execution import RunIdentity
 from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut

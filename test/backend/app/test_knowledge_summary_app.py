@@ -92,7 +92,6 @@ summary_service_mock.KnowledgeSummaryService = MagicMock()
 sys.modules['management.services.knowledge_base.summary.service'] = summary_service_mock
 
 # Mock other services that might be imported
-sys.modules['infrastructure.redis.legacy_task_state'] = types.ModuleType('infrastructure.redis.legacy_task_state')
 sys.modules['management.services.identity.groups'] = types.ModuleType('management.services.identity.groups')
 
 # knowledge_summary_app only needs this request model from contracts.agent.requests. Keeping

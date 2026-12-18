@@ -30,7 +30,7 @@ from management.services.knowledge_base.personal_capacity.access import (
 )
 
 from web.server.app_factory import create_app
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 GB = 1024 * 1024 * 1024
 

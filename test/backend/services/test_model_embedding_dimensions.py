@@ -7,7 +7,7 @@ import pytest
 from agentos.knowledge.protocol import ModelVersion
 from runtime.model.inference import ModelAccessError, ModelService
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.mark.parametrize("dimensions", [2, 1536])

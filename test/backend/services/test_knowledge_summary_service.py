@@ -19,7 +19,7 @@ from nexent.core.concurrency import (
 from nexent.storage.errors import Conflict, DeadlineExceeded, NotFound, ScopeDenied
 from nexent.storage.models import PageRequest, RecordQuery, StorageScope
 
-from infrastructure.knowledge_search import knowledge_search_revision
+from tools.knowledge.search import knowledge_search_revision
 from infrastructure.rdb.cleanse_resources import TABLES, bind_cleanse_resources
 from test.backend.services.test_cleanse_authorization import (
     resources as resources,  # noqa: PLC0414

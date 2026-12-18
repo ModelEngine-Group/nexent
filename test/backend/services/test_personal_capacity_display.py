@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from nexent.storage.errors import ScopeDenied, Unavailable
 from nexent.storage.models import PageRequest, RecordQuery
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from test.backend.services.test_cleanse_jobs import context
 
 
@@ -20,7 +20,7 @@ def display(mocker):
         PersonalCapacityDisplay,
     )
 
-    from infrastructure import personal_capacity_display as adapter
+    from infrastructure.storage.quota import personal_capacity_display as adapter
 
     engine = sa.create_engine('sqlite://', execution_options={'schema_translate_map': {'nexent': None}})
     metadata = sa.MetaData()
@@ -106,8 +106,8 @@ def test_email_failure_and_cas_scope_refusal_are_not_optional(display, mocker):
 
 
 def test_personal_catalog_dates_match_original_public_z_format(mocker):
-    from infrastructure import tenant_quota_read as adapter
-    from infrastructure.knowledge_catalog import knowledge
+    from infrastructure.storage.quota import tenant as adapter
+    from infrastructure.storage.knowledge.catalog import knowledge
 
     engine = sa.create_engine('sqlite://', execution_options={'schema_translate_map': {'nexent': None}})
     knowledge.create(engine)

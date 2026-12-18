@@ -6,8 +6,8 @@ import pytest
 
 from agentos.protocol import RunInput
 from contracts.conversation.messages import HistoryItem
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.agent_attachment_input import build_evaluation_input
+from agentos.identity import ServicePrincipal
+from web.server.agent_attachment_input import build_evaluation_input
 from runtime.agentos.prepared.attachments import materialize_evaluation_input
 
 
@@ -15,7 +15,7 @@ from runtime.agentos.prepared.attachments import materialize_evaluation_input
     "include_history,current_upload", [(False, False), (False, True), (True, False)]
 )
 def test_current_query_preserves_history_without_reactivating_uploads(mocker, include_history, current_upload):
-    mocker.patch("infrastructure.agent_attachments.MINIO_DEFAULT_BUCKET", "nexent")
+    mocker.patch("web.server.agent_attachments.MINIO_DEFAULT_BUCKET", "nexent")
     actor = ServicePrincipal("fixture-user", "fixture-tenant")
     old_file = {"name": "old-image.png", "url": "s3://nexent/attachments/fixture-user/old-image.png"}
     new_file = {"name": "new-image.png", "url": "s3://nexent/attachments/fixture-user/new-image.png"}

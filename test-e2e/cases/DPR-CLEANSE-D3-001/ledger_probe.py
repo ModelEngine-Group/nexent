@@ -6,7 +6,7 @@ from nexent.storage.errors import Conflict, NotFound
 from nexent.storage.models import FieldPatch, ObjectRef, Revision, StorageScope
 
 from infrastructure.rdb.storage_ledger import HISTORY, LEDGER, bind_ledger_records
-from infrastructure.storage_ledger import ledger_record_ports
+from infrastructure.storage.files.ledger import ledger_record_ports
 
 
 def check_ledger_access(engine, objects, source, size, context):

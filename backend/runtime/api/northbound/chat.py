@@ -13,7 +13,7 @@ from contracts.errors.exceptions import NorthboundStopInProgressError
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from agentos.northbound.chat import NorthboundChatPreparation, NorthboundChatRequest
 from permission.identity.context import trusted_identity
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 from runtime.agentos.lifecycle.capacity import runtime_capacity_response
 from runtime.agentos.northbound.ingress import run_northbound_chat, stop_northbound_chat

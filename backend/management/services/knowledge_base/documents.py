@@ -29,9 +29,9 @@ from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput
 from nexent.storage.models import OperationContext
 
 from web.client import create_httpx_client
-from infrastructure.agentos_client import AgentOSClient
+from web.agentos_client import AgentOSClient
 from management.services.model import metadata as model_catalog
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 logger = logging.getLogger(__name__)
 

@@ -10,7 +10,7 @@ from management.services.knowledge_base import document_images
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, NotFound
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.fixture

@@ -12,7 +12,7 @@ from management.services.knowledge_base.file.reader import KnowledgeFileReader
 from nexent.storage.errors import NotFound, ScopeDenied
 from nexent.storage.models import StorageScope
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import knowledge_file_read as module
 from infrastructure.rdb import knowledge_ingestion
 from infrastructure.rdb.cleanse_resources import bind_cleanse_resources

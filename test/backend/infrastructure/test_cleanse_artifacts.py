@@ -8,7 +8,7 @@ from agentos.knowledge.protocol import FileCleanseLookup
 from nexent.storage.errors import Conflict, ScopeDenied
 from nexent.storage.models import ObjectMetadata, ObjectRef, Revision
 
-from infrastructure.file_processing.artifacts import CleanseArtifacts
+from infrastructure.object_storage.cleanse_artifacts import CleanseArtifacts
 from test.backend.services.test_cleanse_jobs import context, request
 
 

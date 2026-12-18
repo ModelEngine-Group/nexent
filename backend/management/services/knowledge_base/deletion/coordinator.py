@@ -36,7 +36,7 @@ from nexent.storage.errors import (
 )
 from nexent.storage.models import OperationContext
 
-from infrastructure.knowledge_deletion import knowledge_deletion_ports
+from infrastructure.storage.knowledge.deletion import knowledge_deletion_ports
 
 logger = logging.getLogger(__name__)
 
@@ -179,7 +179,7 @@ class DeletionCoordinator:
     def _delete_source(self, previous, actor, context):
         from management.services.knowledge_base.source.deletion import SourceDeletion
 
-        from infrastructure.knowledge_deletion import deletion_source_objects
+        from infrastructure.storage.knowledge.deletion import deletion_source_objects
 
         context.remaining()
         with self.ports(actor, context=context) as (records, resources):
@@ -198,7 +198,7 @@ class DeletionCoordinator:
         from nexent.storage.errors import NotFound
         from nexent.storage.models import ObjectRef
 
-        from infrastructure.knowledge_deletion import deletion_preview_objects
+        from infrastructure.storage.knowledge.deletion import deletion_preview_objects
 
         if not row['object_name'] or not row['object_name'].startswith('knowledge_base/'):
             return

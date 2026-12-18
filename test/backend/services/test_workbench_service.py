@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Unit tests for request-scoped Workbench root resolution."""
 
-from infrastructure import workbench_plan
+from permission.authorization import workbench_plan
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 

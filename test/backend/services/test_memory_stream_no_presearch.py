@@ -18,12 +18,13 @@ import pytest
 from management.services.agent.preparation import compiler
 from management.services.memory import context, records
 from runtime.model import memory_embedding as runtime_embedding
-from infrastructure import memory_embedding_health as embedding_health, memory_io as runtime_io
+from runtime.agentos.memory import embedding_health
+from plugins.memory import io as runtime_io
 from nexent.core.concurrency import LanePolicy, ThreadManager
 from nexent.memory.embedding_model import EmbeddingModelInfo
 from nexent.memory.models import MemoryLayer, MemorySearchContext, MemorySearchResult
 from agentos.protocol import AgentResource, PreparedMemorySearch, ToolBinding
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from runtime.agentos.prepared import memory as prepared_memory, run as prepared_run
 from .test_agent_run_final_answers import stream_capture
 

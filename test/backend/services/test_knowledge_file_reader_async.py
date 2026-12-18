@@ -9,7 +9,7 @@ from management.services.knowledge_base.file import reader as module
 from nexent.storage.errors import Unavailable
 from nexent.storage.models import OperationContext
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 async def test_success_and_storage_failure_signal_owned_context(monkeypatch):

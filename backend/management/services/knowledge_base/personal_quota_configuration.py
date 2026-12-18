@@ -26,7 +26,7 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded
 from nexent.storage.models import OperationContext
 
-from infrastructure.personal_capacity import personal_capacity_ports
+from infrastructure.storage.quota.personal_capacity import personal_capacity_ports
 
 logger = logging.getLogger(__name__)
 DEFAULT_KEY = 'PERSONAL_KB_QUOTA_DEFAULT'

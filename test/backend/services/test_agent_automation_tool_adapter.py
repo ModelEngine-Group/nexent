@@ -10,7 +10,7 @@ from nexent.core.agents.prompt.user_context import (
 from management.services.automation import proposal as adapter_module
 from contracts.errors.exceptions import AgentAutomationError, AutomationConversationAlreadyBoundError, AutomationScheduleInvalidError
 from management.services.automation.proposal import AgentLoopAutomationToolAdapter, link_persisted_proposal_card
-from infrastructure.automation_proposal_tool import AutomationToolRuntimeContext
+from tools.automation.proposal_tool import AutomationToolRuntimeContext
 
 
 def test_build_tool_config_registers_scheduled_task_as_builtin(monkeypatch):

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from infrastructure.memory.extraction import ExtractionResult, FaMemoryExtractor
+from runtime.agentos.memory.extraction import ExtractionResult, FaMemoryExtractor
 from nexent.memory.models import MemoryLayer, MemoryType
 
 

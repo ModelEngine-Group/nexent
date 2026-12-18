@@ -32,7 +32,8 @@ COPY backend/agentos /opt/backend/agentos
 COPY backend/ops /opt/backend/ops
 COPY deploy/sql/tools/ops/backfill_trajectory_summaries.py /opt/deploy/sql/tools/ops/backfill_trajectory_summaries.py
 COPY backend/permission /opt/backend/permission
-COPY infrastructure/monitoring /opt/infrastructure/monitoring
+COPY backend/telemetry /opt/backend/telemetry
+COPY backend/tools/__init__.py /opt/backend/tools/
 COPY infrastructure/system_configuration /opt/infrastructure/system_configuration
 COPY backend/__init__.py /opt/backend/
 COPY backend/ext_components/__init__.py /opt/backend/ext_components/
@@ -41,14 +42,11 @@ COPY backend/ext_components/aidp/consts/aidp_exceptions.py /opt/backend/ext_comp
 COPY web/__init__.py web/logging.py web/rotating_file_handler.py /opt/web/
 COPY web/server/__init__.py web/server/exception_handlers.py web/server/northbound.py web/server/language.py web/server/request_context.py /opt/web/server/
 COPY infrastructure/redis /opt/infrastructure/redis
+COPY infrastructure/__init__.py /opt/infrastructure/
+COPY backend/tools/nl2agent/binding_facts.py backend/tools/nl2agent/installable_catalog.py /opt/backend/tools/nl2agent/
+COPY backend/tools/skill/execution.py /opt/backend/tools/skill/
 COPY \
-    infrastructure/__init__.py \
-    infrastructure/nl2agent_binding_facts.py \
-    infrastructure/nl2agent_installable_catalog.py \
-    infrastructure/resource_denylist.py \
-    infrastructure/skill_execution.py \
-    /opt/infrastructure/
-COPY \
+    infrastructure/rdb/monitoring_store.py \
     infrastructure/rdb/__init__.py \
     infrastructure/rdb/account_lookup.py \
     infrastructure/rdb/conversation_agent_history.py \
@@ -84,7 +82,6 @@ COPY \
     infrastructure/rdb/token_usage.py \
     /opt/infrastructure/rdb/
 COPY infrastructure/rdb/trajectory /opt/infrastructure/rdb/trajectory
-COPY infrastructure/trace /opt/infrastructure/trace
 COPY sdk/nexent /opt/nexent
 COPY VERSION /opt/nexent/VERSION
 COPY --chmod=0755 deploy/common/start-ops.sh deploy/common/run-sql-migrations.sh deploy/common/run-ops-sql-migrations.sh /opt/nexent/scripts/

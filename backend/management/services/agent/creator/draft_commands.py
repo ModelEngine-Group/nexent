@@ -17,22 +17,22 @@ from contracts.errors.exceptions import (
 from contracts.nl2agent.configuration import PATCH_MODELS
 from nexent.core.concurrency import run_blocking
 from pydantic import ValidationError
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.nl2agent_configuration_fields import ConfigurationError
-from infrastructure.nl2agent_draft_fields import (
+from agentos.identity import ServicePrincipal
+from tools.nl2agent.configuration_fields import ConfigurationError
+from tools.nl2agent.draft_fields import (
     NL2AGENT_PROMPT_FIELDS,
     SaveAgentDraftFieldsError,
     SaveAgentDraftFieldsInput,
     SaveAgentDraftFieldsSuccess,
     serialize_agent_draft_save_result,
 )
-from infrastructure.nl2agent_draft_validation import (
+from tools.nl2agent.draft_validation import (
     Nl2AgentCompletionError,
     Nl2AgentDraftSaveError,
 )
 from tools.nl2agent.receipt import extract_nl2agent_receipt
-from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY
-from infrastructure.nl2agent_tool_scope import (
+from tools.nl2agent.tool_config import NL2AGENT_RECEIPT_KEY
+from permission.authorization.nl2agent_tool_scope import (
     NL2AgentToolScope,
     load_nl2agent_tool_grant,
 )

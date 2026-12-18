@@ -13,8 +13,8 @@ from agentos.knowledge.protocol import (
 from nexent.storage.errors import InvalidInput, ScopeDenied
 from nexent.storage.models import OperationContext
 
-from infrastructure import knowledge_content as module
-from infrastructure.agentos_identity import ServicePrincipal
+from infrastructure.storage.knowledge import content as module
+from agentos.identity import ServicePrincipal
 
 
 @pytest.mark.parametrize(

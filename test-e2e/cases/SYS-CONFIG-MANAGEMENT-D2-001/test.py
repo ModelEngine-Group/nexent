@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 from permission.authentication.session import authenticate
-from infrastructure.system_configuration.catalog import (
+from contracts.system.settings_catalog import (
     DEFAULT_CATALOG,
     ConfigurationValidationError,
 )

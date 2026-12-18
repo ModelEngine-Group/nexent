@@ -7,7 +7,7 @@ import pytest
 from starlette.responses import StreamingResponse
 
 from agentos.protocol import PreparedAgentCreatorRun
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from management.services.agent.creator import run as creator_run
 
 

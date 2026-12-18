@@ -141,7 +141,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         ("runtime.api.northbound.chat", "router"),
         ("runtime.api.voice.streaming", "voice_runtime_router"),
         ("runtime.api.sandbox", "router"),
-        ("infrastructure.model_adapter", "get_adapter_from_config"),
+        ("plugins.model.adapter", "get_adapter_from_config"),
     ):
         monkeypatch.setitem(sys.modules, name, _module(name, **{attribute: MagicMock()}))
 
@@ -245,8 +245,8 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
     cleanup = MagicMock()
     monkeypatch.setitem(
         sys.modules,
-        "infrastructure.workspace_cleanup",
-        _module("infrastructure.workspace_cleanup", cleanup_orphaned_agent_workspaces=cleanup),
+        "runtime.execution.workspace_cleanup",
+        _module("runtime.execution.workspace_cleanup", cleanup_orphaned_agent_workspaces=cleanup),
     )
     monkeypatch.setitem(
         sys.modules,

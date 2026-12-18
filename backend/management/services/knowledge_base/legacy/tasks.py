@@ -21,9 +21,9 @@ from nexent.storage.errors import Conflict, InvalidInput, ScopeDenied
 from nexent.storage.models import PageRequest, RecordQuery, Sort
 from pydantic import ValidationError
 
-from infrastructure.knowledge_search import knowledge_search_revision
-from infrastructure.legacy_tasks import legacy_task_records
-from infrastructure.source_inspection import source_inspection_ports
+from tools.knowledge.search import knowledge_search_revision
+from infrastructure.storage.knowledge.legacy_tasks import legacy_task_records
+from infrastructure.storage.files.source_inspection import source_inspection_ports
 
 TASK_FIELDS = ('process_task_id', 'forward_task_id', 'parent_task_id')
 

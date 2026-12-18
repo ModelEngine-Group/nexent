@@ -103,14 +103,3 @@ def read_tenant_capacity_reserve_policy(tenant_id: str) -> CapacityReservePolicy
     return decode_capacity_reserve_policy(_read_policy_values(
         tenant_id, (*_RESERVE_FIELDS, CONTEXT_COMPACTION_TRIGGER_RATIO_KEY, LEGACY_CONTEXT_SOFT_LIMIT_RATIO_KEY),
     ))
-
-
-def build_agent_context_policy(enable_context_manager, tenant_policy=None, agent_policy=None, request_policy=None):
-    """Apply the saved CM switch at Agent precedence, retaining explicit request overrides."""
-    from nexent.core.agents.context import PolicyLayers
-
-    mode = "adaptive_compact" if enable_context_manager else "passthrough"
-    return PolicyLayers.model_validate({
-        "platform": {"processing_mode": mode}, "tenant": tenant_policy,
-        "agent": {**(agent_policy or {}), "processing_mode": mode}, "request": request_policy,
-    })

@@ -15,7 +15,7 @@ from infrastructure.rdb.agent_tool_records import merge_tool_definition
 from infrastructure.rdb.client import get_db_session
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.db.models import ToolInfo, ToolInstance
-from infrastructure.local_tool_catalog import get_local_tools_description_zh
+from tools.local.catalog import get_local_tools_description_zh
 
 
 logger = logging.getLogger(__name__)
@@ -88,7 +88,7 @@ def create_or_update_tool_by_tool_info(
         if not allow_system and version_no == 0 and tool_info_dict.get("enabled", True) and (
             tool_instance is None or not tool_instance.enabled
         ):
-            from infrastructure.resource_denylist import require_tool_allowed
+            from permission.authorization.tool_access import require_tool_allowed
 
             tool_name = session.scalar(select(ToolInfo.name).where(
                 ToolInfo.tool_id == tool_info.tool_id,

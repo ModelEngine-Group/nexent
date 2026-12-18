@@ -4,7 +4,7 @@
 import json
 from uuid import uuid4
 
-from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY
+from tools.nl2agent.tool_config import NL2AGENT_RECEIPT_KEY
 
 
 def extract_nl2agent_receipt(output: str, run_id: str, conversation_id: str, *, card: bool = False):

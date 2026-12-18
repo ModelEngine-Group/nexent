@@ -125,7 +125,7 @@ async def test_file_list_adapter_passes_actual_actor_and_preserves_service_paylo
 
     payload = {"files": [{"file": "a.txt", "status": "FORWARDING"}]}
     listing = AsyncMock(return_value=payload)
-    from infrastructure.agentos_identity import ServicePrincipal
+    from agentos.identity import ServicePrincipal
     from management.services.knowledge_base.file import listing as file_listing
 
     monkeypatch.setattr(file_listing, "list_knowledge_files", listing)

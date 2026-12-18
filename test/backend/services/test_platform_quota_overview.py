@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from test.backend.services.test_cleanse_jobs import context
 
 GB = 1024 ** 3

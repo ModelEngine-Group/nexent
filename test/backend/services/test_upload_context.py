@@ -8,7 +8,7 @@ import pytest
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import FieldPatch, StorageScope
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.cleanse_resources import bind_cleanse_resources
 from test.backend.services.test_cleanse_authorization import resources  # noqa: F401
 from test.backend.services.test_cleanse_jobs import context
@@ -18,7 +18,7 @@ from test.backend.services.test_cleanse_jobs import context
 def upload(resources, mocker):  # noqa: F811
     from management.services.file.upload.context import UploadContextReader
 
-    from infrastructure import upload_context as module
+    from infrastructure.storage.files import upload_context as module
 
     _, update, engine, tables = resources
     mocker.patch.object(module, 'knowledge', tables['cleanse_knowledge'])
@@ -114,7 +114,7 @@ def test_identity_revoked_before_response_is_refused(upload, mocker):
 
 
 def test_catalog_is_read_only(upload):
-    from infrastructure.upload_context import DATASET
+    from infrastructure.storage.files.upload_context import DATASET
 
     s = upload
     port = s.module.bind_upload_context(s.actor, s.engine)

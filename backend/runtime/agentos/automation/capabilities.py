@@ -15,11 +15,11 @@ from nexent.core.agents.contracts.config import AgentVerificationConfig, ToolCon
 from nexent.core.concurrency import run_blocking
 from permission.authorization.dac import resolve_knowledge_permissions
 
-from infrastructure.a2a_execution import extract_url_from_card
+from tools.snapshot.a2a import extract_url_from_card
 from nexent.core.agents.orchestration.skill_tools import build_fixed_skill_tools
 from runtime.agentos.prepared.tool_bindings import read_runtime_tool_records
 from nexent.core.agents.orchestration.builtin_tools import build_parallel_executor_tool_config
-from infrastructure.automation_capabilities import assess_capabilities
+from tools.automation.capabilities import assess_capabilities
 from infrastructure.rdb.a2a_execution_records import read_external_agent_bindings
 from infrastructure.rdb.account_access import (
     get_user_role_by_tenant,

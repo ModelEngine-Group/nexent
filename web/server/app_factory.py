@@ -16,7 +16,7 @@ from web.server.exception_handlers import register_exception_handlers
 from web.server.health import install_health_contract
 
 try:
-    from infrastructure.trace.bootstrap import monitoring_manager
+    from telemetry.bootstrap import monitoring_manager
 except ImportError:
     monitoring_manager = None
 
@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 def _with_ops_monitoring(lifespan):
     @asynccontextmanager
     async def combined(app):
-        from infrastructure.monitoring.runtime import producer_lifespan
+        from telemetry.monitoring.runtime import producer_lifespan
 
         async with AsyncExitStack() as stack:
             await stack.enter_async_context(producer_lifespan())

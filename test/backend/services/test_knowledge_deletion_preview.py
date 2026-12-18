@@ -15,7 +15,7 @@ from test.backend.services.test_cleanse_jobs import context
 
 @pytest.fixture
 def preview(monkeypatch):
-    from infrastructure import knowledge_deletion as module
+    from infrastructure.storage.knowledge import deletion as module
 
     objects = Mock()
     key = 'preview/converted/knowledge_base/doc_test.pdf'

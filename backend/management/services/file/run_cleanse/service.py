@@ -13,8 +13,8 @@ from management.services.file.cleanse.service import CleanseService
 from management.services.file.run_cleanse.authorization import RunCleanseAuthorization
 from nexent.storage.errors import Conflict, ScopeDenied
 
-from infrastructure.file_processing.artifacts import bind_run_cleanse_artifacts
-from infrastructure.knowledge_cleanse import knowledge_cleanse_ports
+from infrastructure.object_storage.cleanse_artifacts import bind_run_cleanse_artifacts
+from infrastructure.storage.knowledge.cleanse import knowledge_cleanse_ports
 
 
 class FileCleanseService(CleanseService):

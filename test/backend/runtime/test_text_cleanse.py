@@ -20,7 +20,7 @@ from nexent.storage.errors import DeadlineExceeded, InvalidInput, OperationCance
 from nexent.storage.models import ObjectRef, Revision
 from runtime.adapters.nexent.text_cleanse import RunTextCleanser
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
 
 @pytest.fixture
@@ -244,7 +244,7 @@ def test_artifact_binding_rejects_foreign_paths_before_opening_a_client(
     from agentos.knowledge.protocol import FileCleanseLookup
     from nexent.storage.errors import ScopeDenied
 
-    from infrastructure.file_processing import text_objects
+    from infrastructure.object_storage import text_cleanse as text_objects
 
     item = setup_cleaner
     settings = mocker.patch.object(text_objects, "_configured_environment")

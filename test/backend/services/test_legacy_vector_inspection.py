@@ -16,7 +16,7 @@ from contracts.knowledge.maintenance import LEGACY_VECTOR_METADATA
 from nexent.storage.errors import Conflict, ScopeDenied, Unavailable
 from nexent.storage.models import Page, StorageScope
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import cleanse_resources
 from test.backend.services.test_cleanse_authorization import (
     resources as resources,  # noqa: PLC0414

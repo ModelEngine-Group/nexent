@@ -21,7 +21,7 @@ def _default_to_ordinary_agent(monkeypatch, _isolated_imports):
         raising=False,
     )
     from management.db.tool import repository
-    from infrastructure import resource_denylist
+    from permission.authorization import tool_access as resource_denylist
 
     monkeypatch.setattr(repository, "select", lambda *args: MagicMock())
     monkeypatch.setattr(resource_denylist, "require_tool_allowed", MagicMock())
@@ -137,7 +137,7 @@ agent_db_mock.is_system_agent = MagicMock(return_value=False)
 sys.modules['management.db.agent.repository'] = agent_db_mock
 sys.modules['management.db.agent.repository'] = agent_db_mock
 
-# Mock infrastructure.local_tool_catalog module
+# Mock tools.local.catalog module
 tool_utils_mock = MagicMock()
 tool_utils_mock.get_local_tools_description_zh = MagicMock(return_value={})
 
@@ -316,7 +316,7 @@ def test_create_or_update_tool_by_tool_info_create_new(monkeypatch, mock_session
     tool_info.__dict__ = {"agent_id": 1, "tool_id": 1, "enabled": True}
     session.scalar.return_value = "search"
     allow_tool = MagicMock()
-    monkeypatch.setattr("infrastructure.resource_denylist.require_tool_allowed", allow_tool)
+    monkeypatch.setattr("permission.authorization.tool_access.require_tool_allowed", allow_tool)
 
     result = create_or_update_tool_by_tool_info(tool_info, "tenant1", "user1")
 

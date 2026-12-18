@@ -13,7 +13,7 @@ logger = logging.getLogger("agent_automation.prompt_generator")
 
 
 from contracts.agent.automation import AutomationPromptContext, AutomationTaskContent
-from infrastructure.automation_prompt_text import _fallback_title, _normalize_task_content
+from tools.automation.prompt_text import _fallback_title, _normalize_task_content
 
 
 class AutomationPromptStrategy(ABC):

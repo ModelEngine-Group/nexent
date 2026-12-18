@@ -27,8 +27,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import Response
 
 from web.server.automation import automation_http_error, public_automation_run
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.automation_execution import prepare_run_cancellation
+from agentos.identity import ServicePrincipal
+from tools.automation.execution import prepare_run_cancellation
 
 router = APIRouter(prefix="/agent/automations")
 logger = logging.getLogger(__name__)

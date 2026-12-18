@@ -17,8 +17,8 @@ from nexent.core.concurrency import (
 )
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.knowledge_search import knowledge_search_revision
+from agentos.identity import ServicePrincipal
+from tools.knowledge.search import knowledge_search_revision
 
 
 @pytest.fixture

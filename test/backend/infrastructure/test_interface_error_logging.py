@@ -18,7 +18,7 @@ from agentos.protocol import (
 )
 from contracts.constants import environment
 from agentos.errors import RuntimeUpstreamError
-from infrastructure.agentos_client import AgentOSClient
+from web.agentos_client import AgentOSClient
 from infrastructure.redis.kv import RedisKeyValueConfig, RedisKeyValueStore
 from nexent.storage.errors import OutcomeUnknown, Unavailable
 from nexent.storage.models import TTL, OperationContext, Revision, StorageScope, TTLMode

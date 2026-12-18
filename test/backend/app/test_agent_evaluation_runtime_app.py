@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from agentos.protocol import PreparedEvaluationRun
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from runtime.agentos.prepared import evaluation as prepared_evaluation
 
 

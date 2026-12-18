@@ -34,8 +34,8 @@ from management.services.file.process_cleanse_executor import ProcessCleanseExec
 from nexent.storage.errors import OutcomeUnknown
 from nexent.storage.models import ObjectMetadata, ObjectRef, OperationContext, Revision
 
-from infrastructure.file_processing.isolated import run_isolated
-from infrastructure.file_processing.parser import DocumentParserRuntime
+from management.services.file.processing.isolated import run_isolated
+from management.services.file.processing.parser import DocumentParserRuntime
 
 
 class Objects:
@@ -245,10 +245,10 @@ if __name__ == "__main__":
         result["source_hashes"] = {
             str(path): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in (
-                Path("/proof/infrastructure/file_processing/parser.py"),
+                Path("/proof/backend/management/services/file/processing/parser.py"),
                 Path("/proof/backend/management/services/file/cleanse/executor.py"),
                 Path("/proof/sdk/nexent/data_process/core.py"),
-                Path("/proof/infrastructure/file_processing/isolated.py"),
+                Path("/proof/backend/management/services/file/processing/isolated.py"),
                 Path(
                     "/proof/backend/management/services/file/process_cleanse_executor.py"
                 ),

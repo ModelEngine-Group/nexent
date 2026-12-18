@@ -7,7 +7,7 @@ from typing import Optional
 
 from infrastructure.rdb.model_records import get_model_by_model_id
 from nexent.core.model_service.compatibility.model_names import add_repo_to_name
-from infrastructure.model_reasoning import normalize_reasoning_params
+from plugins.model.reasoning import normalize_reasoning_params
 
 
 REASONING_EFFORT_VALUES = {
@@ -35,7 +35,7 @@ def _resolve_model_reasoning_capability(model_info: Optional[dict]) -> Optional[
     if isinstance(capability, dict):
         return capability
     try:
-        from infrastructure.model_catalog_loader import resolve_reasoning_capability
+        from plugins.model.catalog import resolve_reasoning_capability
     except ImportError:
         return None
     return resolve_reasoning_capability(

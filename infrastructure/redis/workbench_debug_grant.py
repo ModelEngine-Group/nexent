@@ -3,7 +3,7 @@
 """Authorize Skill mount overrides for request-owned Workbench debug runs."""
 
 from agentos.protocol import RunSpecModel, WorkbenchDebugSkillLookup, WorkbenchSkillMounts
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 from infrastructure.redis.client import get_redis_client

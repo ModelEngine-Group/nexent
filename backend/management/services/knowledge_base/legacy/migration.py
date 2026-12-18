@@ -47,15 +47,15 @@ from nexent.storage.errors import (
 from pydantic import ValidationError
 
 from web.client import create_httpx_client
-from infrastructure.agentos_client import AgentOSClient
-from infrastructure.knowledge_ingestion import (
+from web.agentos_client import AgentOSClient
+from infrastructure.storage.knowledge.ingestion import (
     activate_legacy_identity,
     knowledge_ingestion_ports,
     legacy_file_id_occupied,
     reserve_legacy_identity,
     restore_legacy_identity,
 )
-from infrastructure.legacy_tasks import legacy_task_records
+from infrastructure.storage.knowledge.legacy_tasks import legacy_task_records
 
 SOURCE_BINDING_ISSUES = frozenset({'SOURCE_SPACE_UNPINNED', 'SOURCE_KEY_UNPINNED', 'SOURCE_REVISION_UNPINNED',
     'SOURCE_HASH_UNPINNED', 'SOURCE_SIZE_UNPINNED', 'LEDGER_LINK_UNBOUND', 'SOURCE_ALIAS_PROVEN'})

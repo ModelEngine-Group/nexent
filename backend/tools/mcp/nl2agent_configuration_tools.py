@@ -17,7 +17,7 @@ from contracts.errors.exceptions import (
 from contracts.nl2agent.configuration import ConfigurationSection
 from contracts.system.tag import AuthenticatedCaller
 from permission.authentication.session import get_current_user_context
-from infrastructure.nl2agent_configuration_fields import ConfigurationError
+from tools.nl2agent.configuration_fields import ConfigurationError
 from management.services.agent.nl2agent.configuration import read_configuration, save_configuration
 from management.services.agent.nl2agent.tools import (
     tool_headers, _tool_scope, _tool_actor,

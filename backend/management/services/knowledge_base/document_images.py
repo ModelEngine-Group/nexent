@@ -5,8 +5,8 @@ from contracts.constants import environment
 from nexent.multi_modal.utils import parse_s3_url
 from nexent.storage.errors import InvalidInput, NotFound
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.file_processing.image_sources import (
+from agentos.identity import ServicePrincipal
+from web.server.image_sources import (
     pin_object_image,
 )
 from infrastructure.object_storage.read_access import validate_s3_url_access

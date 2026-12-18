@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from infrastructure.trace.trajectory_io import TrajectoryCorrupt
-from infrastructure.trace.trajectory_reader import Text
+from telemetry.trajectory.io import TrajectoryCorrupt
+from telemetry.trajectory.reader import Text
 from ops.services.trajectory.nodes import build_nodes
 
 TRACE = "a" * 32
@@ -389,7 +389,7 @@ def test_duplicate_large_bodies_compare_full_content_not_preview(tmp_path, defer
     import json
     import os
 
-    from infrastructure.trace.trajectory_reader import JSONReader
+    from telemetry.trajectory.reader import JSONReader
 
     def parsed_requests(*records):
         path = tmp_path / "duplicate.otlp.jsonl"

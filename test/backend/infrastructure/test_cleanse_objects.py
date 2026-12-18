@@ -9,7 +9,7 @@ from agentos.knowledge.protocol import FileCleanseLookup
 from nexent.storage.errors import OutcomeUnknown, ScopeDenied
 from nexent.storage.models import ObjectRef, Revision
 
-from infrastructure.file_processing.objects import CleanseObjects
+from infrastructure.object_storage.cleanse_objects import CleanseObjects
 from test.backend.services.test_cleanse_jobs import context, request
 
 

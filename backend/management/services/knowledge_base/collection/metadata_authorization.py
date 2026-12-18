@@ -17,12 +17,12 @@ from nexent.storage.models import Comparison, Junction, PageRequest, RecordQuery
 from permission.authorization.dac import ResourceAccessControl
 from permission.authorization.models import Resource
 
-from infrastructure.knowledge_collection_metadata import (
+from infrastructure.storage.knowledge.collection_metadata import (
     METADATA,
     PERMISSIONS,
     collection_metadata_ports,
 )
-from infrastructure.knowledge_search import knowledge_search_revision
+from tools.knowledge.search import knowledge_search_revision
 
 
 def _scope(port, actor):

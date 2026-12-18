@@ -36,7 +36,7 @@ from nexent.storage.models import (
 )
 from runtime.knowledge_base.ingestion.text import KnowledgeIngestor
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from test.backend.services.test_knowledge_chunking import artifact
 
 

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from contracts.agent.requests import AgentRequest
 from agentos.protocol import AgentStop
 from contracts.errors.codes import ErrorCode

@@ -14,8 +14,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from agentos.protocol import WorkbenchDebugSkillLookup, WorkbenchSkillLookup
 
 from contracts.errors.exceptions import ValidationError
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.ind_aidp_images import (
+from agentos.identity import ServicePrincipal
+from tools.local.aidp_images import (
     IndependentAidpServiceError,
     _decode_image_ref,
     _normalize_image_path,
@@ -23,7 +23,7 @@ from infrastructure.ind_aidp_images import (
     ind_aidp_skill_revision,
     ind_aidp_workbench_revision,
 )
-from infrastructure.local_tool_execution import catalog_tool_parameters
+from tools.local.execution import catalog_tool_parameters
 from infrastructure.rdb.local_tool_records import read_skill_derived_local_tools
 from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools, read_workbench_skill_rows
 from infrastructure.redis.workbench_debug_grant import WorkbenchDebugGrantUnavailable, read_workbench_debug_grant

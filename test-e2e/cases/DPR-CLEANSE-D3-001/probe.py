@@ -44,7 +44,7 @@ from upload_records_probe import check_upload_transactions
 
 from infrastructure.rdb.cleanse_jobs import DATASET, bind_cleanse_jobs, cleanse_jobs
 from infrastructure.redis.kv import RedisKeyValueConfig, RedisKeyValueStore
-from infrastructure.storage.work_queue import KombuWorkQueue, QueueBinding
+from infrastructure.redis.work_queue import KombuWorkQueue, QueueBinding
 
 
 def diagnostic_exception(kind, error, trace):
@@ -406,18 +406,18 @@ try:
                 "backend/management/services/file/cleanse/jobs.py",
                 "backend/management/services/file/cleanse/worker.py",
                 "infrastructure/rdb/cleanse_dispatch.py",
-                "infrastructure/knowledge_cleanse.py",
+                "infrastructure/storage/knowledge/cleanse.py",
                 "backend/management/services/file/cleanse/execution.py",
                 "backend/management/services/file/cleanse/executor.py",
                 "backend/management/services/file/cleanse/projection.py",
                 "backend/management/services/file/cleanse/release.py",
                 "backend/management/services/file/run_cleanse/service.py",
-                "infrastructure/file_processing/artifacts.py",
+                "infrastructure/object_storage/cleanse_artifacts.py",
                 "sdk/nexent/storage/objects.py",
                 "backend/agentos/knowledge/protocol.py",
-                "infrastructure/file_processing/objects.py",
+                "infrastructure/object_storage/cleanse_objects.py",
                 "backend/management/services/file/knowledge/cleanse_service.py",
-                "infrastructure/knowledge_cleanse.py",
+                "infrastructure/storage/knowledge/cleanse.py",
                 "backend/management/services/file/source/publish.py",
                 "backend/management/services/file/source/reconcile.py",
                 "backend/management/services/file/source/recovery.py",
@@ -425,7 +425,7 @@ try:
                 "backend/management/services/knowledge_base/usage/cache.py",
                 "backend/management/services/file/source/upload.py",
                 "backend/management/services/file/service.py",
-                "infrastructure/source_upload.py",
+                "infrastructure/storage/files/source_upload.py",
                 "infrastructure/rdb/source_binding.py",
                 "infrastructure/rdb/source_candidates.py",
                 "infrastructure/rdb/upload_records.py",
@@ -433,7 +433,7 @@ try:
                 "infrastructure/rdb/record_queries.py",
                 "infrastructure/rdb/composition.py",
                 "infrastructure/rdb/storage_ledger.py",
-                "infrastructure/storage_ledger.py",
+                "infrastructure/storage/files/ledger.py",
                 "backend/management/db/knowledge_base/storage_object.py",
                 "sdk/nexent/storage/interfaces.py",
                 "infrastructure/object_storage/composition.py",

@@ -23,7 +23,7 @@ from nexent.storage.errors import DeadlineExceeded
 from nexent.storage.models import OperationContext
 
 from web.client import create_httpx_client
-from infrastructure.agentos_client import AgentOSClient
+from web.agentos_client import AgentOSClient
 
 logger = logging.getLogger(__name__)
 

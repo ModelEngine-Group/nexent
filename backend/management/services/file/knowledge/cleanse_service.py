@@ -13,7 +13,7 @@ from management.services.file.knowledge.cleanse_release import (
     release_knowledge_artifacts,
 )
 
-from infrastructure.knowledge_cleanse import knowledge_cleanse_ports
+from infrastructure.storage.knowledge.cleanse import knowledge_cleanse_ports
 
 
 class KnowledgeCleanseService(CleanseService):

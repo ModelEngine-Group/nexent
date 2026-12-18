@@ -11,7 +11,7 @@ from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 from nexent.storage.models import Comparison, OperationContext, PageRequest, RecordQuery
 
-from infrastructure.knowledge_catalog import CATALOG, knowledge_catalog_ports
+from infrastructure.storage.knowledge.catalog import CATALOG, knowledge_catalog_ports
 
 logger = logging.getLogger(__name__)
 NAME_CHECK_SECONDS = 10

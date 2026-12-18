@@ -130,7 +130,7 @@ def test_read_stops_after_size_limit_and_closes(storage):
 
 
 def test_icon_write_grants_only_the_selected_key(mocker):
-    from infrastructure import icon_objects
+    from infrastructure.object_storage import icons as icon_objects
 
     client = mocker.patch.object(icon_objects, "_configured_client")
     mocker.patch.object(icon_objects, "_configured_environment", return_value=SimpleNamespace(MINIO_DEFAULT_BUCKET="owned"))

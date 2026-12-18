@@ -17,7 +17,7 @@ from infrastructure.rdb.conversation_state import tenant_membership_matches
 from infrastructure.rdb.nl2agent_drafts import _owned_editable_draft
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.skill_execution_records import SkillInfo
-from infrastructure.workbench_skill_execution import resolve_skill_permission
+from permission.authorization.workbench_skills import resolve_skill_permission
 
 
 def may_create_resource(user_id: str, tenant_id: str, kind: str) -> bool:
