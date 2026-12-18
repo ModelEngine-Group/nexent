@@ -159,6 +159,7 @@ export const Nl2AgentChatPanel = forwardRef<
               custom: {
                 ...options.runConfig?.custom,
                 runtimeMode: "nl2agent",
+                enablePlan: false,
                 threadId: historyRef.current.id,
                 onServerConversationId: (id: string) => {
                   historyRef.current.id = id;

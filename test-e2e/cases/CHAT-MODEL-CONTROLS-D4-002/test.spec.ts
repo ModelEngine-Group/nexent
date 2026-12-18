@@ -50,7 +50,9 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
         await expect(page.getByRole("button", {name:label,exact:true})).toHaveAttribute("aria-pressed","true");
         await page.getByRole("button", {name:label,exact:true}).click();
         await expect(page.getByRole("button", {name:"返回普通对话",exact:true})).toHaveCount(0);
-        await expect(page.getByRole("button", {name:"执行模式",exact:true})).toBeVisible();
+        await expect(page.getByRole("button", {name:label,exact:true})).toHaveAttribute("aria-pressed","false");
+        await expect(page.getByRole("button", {name:"智能体",exact:true})).toBeVisible();
+        await expect(page.getByRole("button", {name:"执行模式",exact:true})).toHaveCount(0);
         await page.getByRole("button", {name:label,exact:true}).click();
         await expect(page.getByRole("button", {name:label,exact:true})).toHaveAttribute("aria-pressed","true");
       }

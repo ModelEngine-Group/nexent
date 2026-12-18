@@ -30,7 +30,7 @@ export class AuthPage {
       }
     }
     if (await reauthenticate.isVisible()) await reauthenticate.click();
-    await this.page.getByPlaceholder("your@email.com").first().fill(user.username);
+    await this.page.getByPlaceholder(/^(your@email\.com|请输入邮箱或用户名)$/).first().fill(user.username);
     await this.page.getByPlaceholder("请输入密码").first().fill(user.password);
     const [response] = await Promise.all([
       this.page.waitForResponse((candidate) => candidate.url().includes("/api/user/signin") && candidate.request().method() === "POST"),

@@ -45,6 +45,7 @@ it.each(["agent", "skill"] as const)(
     });
     const resume = vi.fn();
     const runtime = {
+      threads: { getState: () => ({ mainThreadId: "local" }) },
       thread: {
         getState: () => ({ isRunning: false }),
         import: vi.fn(),
@@ -100,6 +101,7 @@ it("UT-FE-WB-003 a late history lookup cannot resume the wrong thread", async ()
   );
   const resume = vi.fn();
   const runtime = {
+    threads: { getState: () => ({ mainThreadId: "local" }) },
     thread: {
       getState: () => ({ isRunning: false }),
       import: vi.fn(),
@@ -139,6 +141,7 @@ it.each(["running", "stopped", "restoring"])(
     renderHook(() =>
       useConversationResume({
         runtime: {
+          threads: { getState: () => ({ mainThreadId: "local" }) },
           thread: { resumeRun: resume },
         } as unknown as AssistantRuntime,
         activeConversationId: "12",
@@ -162,6 +165,7 @@ it("UT-FE-WB-003 returning after a second detach can resume the same conversatio
   service.getById.mockReset().mockResolvedValue(conversation());
   const resume = vi.fn();
   const runtime = {
+    threads: { getState: () => ({ mainThreadId: "local" }) },
     thread: {
       getState: () => ({ isRunning: false }),
       import: vi.fn(),
@@ -208,6 +212,7 @@ it.each(["missing-message", "missing-user", "completed", "lookup-error"])(
     renderHook(() =>
       useConversationResume({
         runtime: {
+          threads: { getState: () => ({ mainThreadId: "local" }) },
           thread: {
             getState: () => ({ isRunning: false }),
             import: importHistory,
@@ -249,6 +254,7 @@ it.each(["unmounted", "new-run"])(
     const { unmount } = renderHook(() =>
       useConversationResume({
         runtime: {
+          threads: { getState: () => ({ mainThreadId: "local" }) },
           thread: {
             getState: () => ({ isRunning: running }),
             import: importHistory,
@@ -291,6 +297,7 @@ it.each(["completed", "streaming"])(
     const resume = vi.fn();
     const props = {
       runtime: {
+        threads: { getState: () => ({ mainThreadId: "local" }) },
         thread: {
           getState: () => ({ isRunning: false }),
           import: vi.fn(),
@@ -347,6 +354,7 @@ it.each([
     let running = true;
     const props = {
       runtime: {
+        threads: { getState: () => ({ mainThreadId: "local" }) },
         thread: {
           getState: () => ({ isRunning: running }),
           import: importHistory,

@@ -64,8 +64,22 @@ class BatchLock:
 _DEPLOYMENT_LEASE = ContextVar("suite_deployment_lease", default=None)
 
 
+def _deployment_lock_path(repo):
+    """Resolve Git's shared metadata directory without treating .git as a folder."""
+    directory = repo / ".git"
+    if directory.is_file():
+        value = directory.read_text(encoding="utf-8").strip()
+        if not value.startswith("gitdir: "):
+            raise RuntimeError("Invalid worktree Git metadata")
+        directory = (repo / value.removeprefix("gitdir: ")).resolve()
+        common = directory / "commondir"
+        if common.is_file():
+            directory = (directory / common.read_text(encoding="utf-8").strip()).resolve()
+    return directory / "nexent-e2e-deployment.lock"
+
+
 def deployment_lock_owned(repo):
-    return _DEPLOYMENT_LEASE.get() == (str((repo / ".git/nexent-e2e-deployment.lock").resolve()), os.getpid())
+    return _DEPLOYMENT_LEASE.get() == (str(_deployment_lock_path(repo).resolve()), os.getpid())
 
 
 @contextmanager
@@ -74,7 +88,7 @@ def deployment_lock(repo):
     if deployment_lock_owned(repo):
         yield
         return
-    path = repo / ".git/nexent-e2e-deployment.lock"
+    path = _deployment_lock_path(repo)
     with BatchLock(path) as lock:
         token = _DEPLOYMENT_LEASE.set((str(path.resolve()), os.getpid()))
         try:

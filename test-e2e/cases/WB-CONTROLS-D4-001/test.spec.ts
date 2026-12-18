@@ -127,23 +127,16 @@ journey("WB-CONTROLS-D4-001", async ({ page, contract }) => {
     await expect(send).toBeDisabled();
     await expect(send).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(send).toHaveCSS("border-top-width", "0px");
-    for (const name of ["执行模式", "智能体", "知识库", "技能"]) {
+    for (const name of ["智能体", "知识库", "技能"]) {
       const control = page.getByRole("button", { name, exact: true });
       await expect(control).toHaveCSS("font-size", "14px");
       await expect(control).toHaveCSS("font-weight", "400");
     }
     await expect(page.getByText("Fixture Model", { exact: true })).toHaveCSS("font-size", "14px");
     await expect(page.getByText("Fixture Model", { exact: true })).toHaveCSS("font-weight", "400");
-    await page.getByRole("button", { name: "执行模式", exact: true }).click();
-    const modeMenu = page.getByRole("dialog");
     for (const name of ["规划模式", "执行模式"]) {
-      const option = modeMenu.getByRole("button", { name, exact: true });
-      await expect(option).toHaveCSS("font-size", "14px");
-      await expect(option).toHaveCSS("font-weight", "400");
-      await expect(option).toHaveCSS("line-height", "20px");
+      await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
     }
-    await page.keyboard.press("Escape");
-    await expect(modeMenu).toHaveCount(0);
     await page.mouse.move(0, 0);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("tooltip")).toHaveCount(0);

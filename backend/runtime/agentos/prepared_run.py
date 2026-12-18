@@ -173,7 +173,20 @@ def _execution_record(history, event):
 
 async def _append_event(journal, sequence, kind, payload):
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    await _control_io("agentos-prepared-event", journal.append, sequence, f"event: {kind}\ndata: {data}\n\n")
+    # Settle an accepted write before cancellation can append final statistics.
+    # Otherwise a cancelled control-io wait can leave a hole in the journal.
+    write = asyncio.create_task(_control_io(
+        "agentos-prepared-event", journal.append, sequence, f"event: {kind}\ndata: {data}\n\n",
+    ))
+    cancelled = False
+    while not write.done():
+        try:
+            await asyncio.shield(write)
+        except asyncio.CancelledError:
+            cancelled = True
+    write.result()
+    if cancelled:
+        raise asyncio.CancelledError
 
 
 async def _run_snapshot(payload, actor, identity, journal, slot=None):
