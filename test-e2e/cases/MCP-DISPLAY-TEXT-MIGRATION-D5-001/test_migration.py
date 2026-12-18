@@ -13,7 +13,7 @@ import pytest
 pytestmark = [pytest.mark.case_id("MCP-DISPLAY-TEXT-MIGRATION-D5-001"), pytest.mark.stage("D5")]
 
 ROOT = Path(__file__).resolve().parents[3]
-MIGRATION_SQL = (ROOT / "deploy/sql/migrations/v2.9.2_021_tool_display_text.sql").read_text(encoding="utf-8")
+MIGRATION_SQL = (ROOT / "deploy/sql/migrations/v2.10_021_tool_display_text.sql").read_text(encoding="utf-8")
 
 EXPECTED_TOOLS = {
     "aidp_search", "analyze_audio", "analyze_image", "analyze_text_file", "analyze_video",

@@ -256,7 +256,7 @@ def _migration_seed_pairs():
         / "deploy"
         / "sql"
         / "migrations"
-        / "v2.9.2_021_tool_display_text.sql"
+        / "v2.10_021_tool_display_text.sql"
     )
     sql = migration.read_text(encoding="utf-8")
     return set(re.findall(r"\(\s*'([^']+)'\s*,\s*'(zh|en)'", sql))
@@ -285,7 +285,7 @@ def test_migration_seed_insert_is_idempotent_guard():
         / "deploy"
         / "sql"
         / "migrations"
-        / "v2.9.2_021_tool_display_text.sql"
+        / "v2.10_021_tool_display_text.sql"
     )
     sql = migration.read_text(encoding="utf-8")
     assert "WHERE NOT EXISTS" in sql
