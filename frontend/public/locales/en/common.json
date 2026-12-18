@@ -5967,6 +5967,7 @@
   "evolution.unknown_evidence": "Select an available evidence step.",
   "evolution.official_shared_skill": "This shared skill binding cannot be published independently.",
   "evolution.passRate": "Pass rate",
+  "evolution.viewArtifact": "View changes",
   "evolution.artifacts": "Optimization results",
   "evolution.reset": "Clear filters",
   "evolution.empty": "No evolution tasks",

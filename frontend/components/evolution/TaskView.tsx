@@ -42,7 +42,6 @@ import type {
 import { Artifacts } from "./Artifacts";
 import {
   Diff,
-  Readable,
   Report,
   Verification,
   ReleaseInfo,
@@ -565,8 +564,11 @@ function TaskDetail({
       {step && t.stop_reason && !stopInResults && (
         <Typography.Text type="secondary">{e(t.stop_reason)}</Typography.Text>
       )}
-      <Collapse
-        items={t.attempts.map((r, index) => {
+      <ol
+        aria-label={e("history")}
+        className="divide-y divide-[var(--color-border)] rounded-base border border-[var(--color-border)]"
+      >
+        {t.attempts.map((r, index) => {
           const running = r === latest && inProgress(t) && !r.result;
           const identified =
             r.phase === "DIAGNOSING" &&
@@ -581,82 +583,95 @@ function TaskDetail({
                 : r.result === "ACCEPTED" && r.candidate_status === "REJECTED"
                   ? "reviewRejectedAfterPass"
                   : r.result?.toLowerCase();
-          return {
-            key: r.attempt_id,
-            label: (
-              <Flex wrap align="center" gap={10}>
-                <strong>
-                  {index + 1}.{" "}
-                  <span>
-                    {e(completedPhase[r.phase] ?? r.phase.toLowerCase())}
-                  </span>
-                </strong>
-                {r.component && !identified && <span>{e(r.component)}</span>}
-                {!!r.run_count && (
-                  <span>
-                    {e("attemptRuns")} {r.run_count}
-                  </span>
-                )}
-                {outcome && (
-                  <Tag
-                    color={
-                      outcome === "accepted"
-                        ? "success"
-                        : outcome === "rejected"
-                          ? "error"
-                          : "default"
-                    }
-                  >
-                    {e(outcome)}
-                  </Tag>
-                )}
-                {r.reason &&
-                  !identified &&
-                  r.result !== "ACCEPTED" &&
-                  r.reason !== validation?.reason &&
-                  e(r.reason)}
-              </Flex>
-            ),
-            children: (
-              <Flex vertical gap={8}>
+          const currentStep = !!r.candidate_id && r.candidate_id === preferred;
+          const historicalId = currentStep ? undefined : r.candidate_id;
+          const gaps =
+            access.center &&
+            !(t.stop_reason ? r === latest : r === a) &&
+            r.gaps?.length;
+          const reportId = r.report_evaluation_id;
+          const showReport =
+            access.evaluation &&
+            reportId &&
+            reportId !== a?.report_evaluation_id &&
+            ![validation?.target, validation?.full, validation?.joint].some(
+              (stage) => stage?.report_evaluation_id === reportId
+            );
+          const label = (
+            <Flex wrap align="center" gap={10}>
+              <strong>
+                {index + 1}.{" "}
                 <span>
-                  {r.diagnosis_category} {r.recommended_action}
+                  {e(completedPhase[r.phase] ?? r.phase.toLowerCase())}
                 </span>
+              </strong>
+              {r.component && !identified && <span>{e(r.component)}</span>}
+              {!!r.run_count && (
                 <span>
-                  {r.field_path} {r.rationale} {r.expected_behavior}
+                  {e("attemptRuns")} {r.run_count}
                 </span>
-                {(r.planner || r.generator) && (
-                  <Space wrap>
-                    {r.planner && <Tag>{e(r.planner)}</Tag>}
-                    {r.generator && <Tag>{e(r.generator)}</Tag>}
-                    {r.binding_id && <Tag>#{r.binding_id}</Tag>}
-                  </Space>
-                )}
-                <DiagnosticGaps gaps={r.gaps} />
-                {index === 0 && t.suggestion?.requirements && (
-                  <Readable value={t.suggestion.requirements} />
-                )}
-                {!!r.evidence && (
+              )}
+              {outcome && (
+                <Tag
+                  color={
+                    outcome === "accepted"
+                      ? "success"
+                      : outcome === "rejected"
+                        ? "error"
+                        : "default"
+                  }
+                >
+                  {e(outcome)}
+                </Tag>
+              )}
+              {r.reason &&
+                !identified &&
+                r.result !== "ACCEPTED" &&
+                r.reason !== validation?.reason &&
+                e(r.reason)}
+            </Flex>
+          );
+          return (
+            <li key={r.attempt_id} className="flex items-center gap-3 pr-4">
+              <div className="min-w-0 flex-1">
+                {historicalId || gaps || r.planner || r.generator ? (
                   <Collapse
-                    size="small"
+                    ghost
                     items={[
                       {
-                        key: "evidence",
-                        label: e("evidence"),
-                        children: <Readable value={r.evidence} />,
+                        key: r.attempt_id,
+                        label,
+                        children: (
+                          <Flex vertical gap={8}>
+                            {(r.planner || r.generator) && (
+                              <Space wrap>
+                                {r.planner && <Tag>{e(r.planner)}</Tag>}
+                                {r.generator && <Tag>{e(r.generator)}</Tag>}
+                              </Space>
+                            )}
+                            {!!gaps && <DiagnosticGaps gaps={r.gaps} />}
+                            {historicalId && (
+                              <HistoryDelta id={historicalId} task={t} />
+                            )}
+                          </Flex>
+                        ),
                       },
                     ]}
                   />
+                ) : (
+                  <div className="px-4 py-3">{label}</div>
                 )}
-                {r.candidate_id && (
-                  <HistoryDelta id={r.candidate_id} task={t} />
-                )}
-                <Report id={r.report_evaluation_id} />
-              </Flex>
-            ),
-          };
+              </div>
+              {currentStep && (
+                <Button type="link" size="small" onClick={() => setOpen({})}>
+                  {e("viewArtifact")}
+                </Button>
+              )}
+              {showReport && <Report id={reportId} />}
+            </li>
+          );
         })}
-      />
+      </ol>
       {open && (
         <Artifacts
           id={t.task_id}

@@ -5895,6 +5895,7 @@
   "evolution.unknown_evidence": "找不到可用的证据步骤，请重新选择。",
   "evolution.official_shared_skill": "此共享技能绑定不支持独立发布。",
   "evolution.passRate": "通过率",
+  "evolution.viewArtifact": "查看产物",
   "evolution.artifacts": "优化产物",
   "evolution.reset": "清空筛选",
   "evolution.empty": "暂无演进任务",

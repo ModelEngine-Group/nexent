@@ -434,6 +434,64 @@ it("preserves the rejected review with its reports and does not restore earlier 
   expect(within(drawer).queryByText(/approve/)).toBeNull();
   expect(api.candidate).toHaveBeenCalledTimes(1);
 });
+it("keeps the online draft timeline focused on actions and outcomes", async () => {
+  const evidence = [
+    { trajectory_id: "internal-trace", span_id: "internal-span" },
+  ];
+  const delta = {
+    component: "new_skill",
+    field_path: "SKILL.md",
+    before: null,
+    after: {
+      name: "shipping",
+      description: "cold chain",
+      content: "full draft text",
+    },
+  };
+  api.task.mockResolvedValue({
+    ...task,
+    kind: "online",
+    display_status: "draft",
+    suggestion: { summary: "shipping fees", requirements: "long requirements" },
+    attempts: [
+      {
+        attempt_id: 1,
+        attempt_no: 0,
+        phase: "DIAGNOSING",
+        result: "NO_CHANGE",
+        evidence,
+      },
+      {
+        ...attempts[3],
+        phase: "GENERATING",
+        component: "new_skill",
+        candidate_status: "DRAFT",
+        result: null,
+        rationale: "shipping fees",
+        evidence,
+      },
+    ],
+  });
+  api.candidate.mockResolvedValue({
+    candidate_id: 14,
+    task_id: 5,
+    status: "DRAFT",
+    delta,
+    cumulative_diff: [delta],
+    actions: [],
+  });
+  mount(<TaskView id={5} />);
+  const timeline = await screen.findByRole("list", { name: "history" });
+  expect(within(timeline).getByText("identified")).toBeVisible();
+  expect(within(timeline).getByText("draft")).toBeVisible();
+  expect(timeline.querySelector("[aria-expanded]")).toBeNull();
+  expect(timeline).not.toHaveTextContent(
+    /evidence|internal-trace|shipping fees|long requirements|full draft text/
+  );
+  fireEvent.click(within(timeline).getByText("viewArtifact"));
+  const drawer = await screen.findByRole("dialog");
+  expect(await within(drawer).findByText("full draft text")).toBeVisible();
+});
 it("shows completed attempt names and links to each validation report only once", async () => {
   api.canAccessRoute.mockReturnValue(true);
   api.task.mockResolvedValue({
