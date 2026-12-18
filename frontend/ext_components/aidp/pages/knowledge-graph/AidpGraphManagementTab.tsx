@@ -362,6 +362,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         if (key) setDeletingKey(key);
         else setBulkSubmitting(true);
         try {
+          let deleted = aliases.length;
           if (mapping) {
             await aliasMutation.mutateAsync({
               action: "reject",
@@ -370,6 +371,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
             message.success(t("aidpKnowledge.graphDeleteAliasSuccess"));
           } else {
             const result = await deleteMutation.mutateAsync(items);
+            deleted = result.deleted_count ?? items.length;
             if (result.deleted_count == null)
               message.success(t("aidpKnowledge.graphWriteAccepted"));
             else if (result.deleted_count === 0)
@@ -381,8 +383,16 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
                 })
               );
           }
-          setSelectedKeys([]);
-          await refresh();
+          // Invalidate before changing pages so the previous page is fetched
+          // once, without first querying an empty offset after the last delete.
+          const pageRows = mapping ? mappingRows : terminologyRows;
+          if (page > 1 && hasNext === false && deleted >= pageRows.length) {
+            await refresh("none");
+            changePage(page - 1, pageSize);
+          } else {
+            setSelectedKeys([]);
+            await refresh();
+          }
         } catch (error) {
           message.error(
             getAidpErrorMessage(
