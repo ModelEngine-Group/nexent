@@ -45,7 +45,7 @@ from infrastructure.rdb.a2a_execution_records import read_external_agent_binding
 from infrastructure.rdb.agent_model_overrides import read_agent_model_overrides
 from infrastructure.rdb.model_records import get_model_by_model_id
 from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools
-from infrastructure.redis.client import get_redis_client
+from infrastructure.redis.run_state import runtime_state_service
 from infrastructure.workspace_paths import create_run_workspace
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
@@ -491,7 +491,7 @@ def prepare_run_snapshot(
             conversation_id=None if isinstance(payload, PreparedEphemeralRun) else payload.conversation_id,
             user_id=actor.user_id,
             tenant_id=actor.tenant_id,
-            redis_client=get_redis_client() if agent_config.enable_planning and not debug else None,
+            redis_client=None,
             **({"monitoring_mcp_servers": monitoring_mcp_servers} if monitoring_mcp_servers else {}),
         )
         if isinstance(payload, (PreparedAgentRun, PreparedEphemeralRun)):
@@ -507,6 +507,18 @@ def prepare_run_snapshot(
                     )
         if lifecycle is not None:
             info.__dict__["_runtime_run_lifecycle"] = lifecycle
+        if info.agent_config.enable_planning:
+            from runtime.agentos.planning import PlanningRun
+            # Logical planning ownership is independent of the physical sandbox lifecycle.
+            scope = ({"tenant_id": str(actor.tenant_id), "user_id": str(actor.user_id),
+                      "conversation_id": info.conversation_id, "run_id": workspace_run_id}
+                     if info.conversation_id is not None else None)
+            plan_redis = runtime_state_service.client if not debug and runtime_state_service.enabled else None
+            context = PlanningRun(scope=scope, redis_client=plan_redis,
+                                  stop_event=info.stop_event, language=payload.language)
+            bound = {tool.name: tool for tool in context.tool_configs()}
+            info.agent_config.tools = [bound.get(tool.name, tool) for tool in info.agent_config.tools]
+            info.local_tool_context = context
         info.context_input = build_authorized_context_input(info, historical_context)
         cleanup.pop_all()
     return info

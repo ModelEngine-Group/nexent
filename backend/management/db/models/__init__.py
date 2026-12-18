@@ -28,7 +28,7 @@ from management.db.conversation.models import (
 from management.db.automation.models import AgentAutomationTask, AgentAutomationRun, AgentAutomationProposal
 from management.db.model.models import ModelRecord
 from management.db.monitoring.models import ModelMonitoringRecord
-from management.db.tool.models import ToolInfo, ToolInstance, OuterApiService, OuterApiTool
+from management.db.tool.models import ToolInfo, ToolInstance, ToolDisplayText, OuterApiService, OuterApiTool
 from management.db.agent.models import AgentInfo, AgentRelation, AgentVersion, AgentRepository
 from management.db.knowledge_base.models import KnowledgeRecord, KnowledgeStorageObject, KnowledgeFileLifecycle
 from management.db.configuration.models import TenantConfig

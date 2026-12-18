@@ -14,7 +14,6 @@ import {
   type ComponentPropsWithoutRef,
   type ReactNode,
 } from "react";
-import { Popover as PopoverPrimitive } from "radix-ui";
 import { cva, type VariantProps } from "class-variance-authority";
 import { automaticModelId } from "@/lib/modelSelection";
 import {
@@ -514,7 +513,6 @@ function ModelSelectorItem({
 }
 
 export type ModelSelectorProps = {
-  anchorAboveComposer?: boolean;
   conversationId?: number;
   disabled?: boolean;
   parameterSettingsScopeKey?: string;
@@ -580,7 +578,6 @@ const ModelSelectorBody = ({
   size,
   className,
   contentClassName,
-  anchorAboveComposer,
 }: ModelSelectorProps) => {
   return (
     <>
@@ -597,20 +594,7 @@ const ModelSelectorBody = ({
           draftScope={parameterSettingsScopeKey}
         />
       </ModelSelectorTrigger>
-      {anchorAboveComposer && (
-        <PopoverPrimitive.Anchor asChild>
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute top-0 right-3 size-px sm:right-4"
-          />
-        </PopoverPrimitive.Anchor>
-      )}
-      <ModelSelectorContent
-        align="end"
-        side={anchorAboveComposer ? "top" : undefined}
-        avoidCollisions={anchorAboveComposer ? false : undefined}
-        className={contentClassName}
-      >
+      <ModelSelectorContent align="end" side="top" className={contentClassName}>
         {searchable && <ModelSelectorSearch />}
         <ModelSelectorAdvancedSettings
           conversationId={conversationId}

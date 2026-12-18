@@ -73,6 +73,10 @@ async def test_mcp_search_is_tenant_scoped_sorted_and_safe(mocker):
 
     mocker.patch("management.services.configuration.resource_denylist.load_tool_denylist",
                  return_value=ToolDenylist(frozenset(), frozenset()))
+    mocker.patch(
+        "management.services.tool.display_text.attach_display_text",
+        lambda tools: None,
+    )
     mocker.patch.object(
         nl2agent_mcp_tools_module,
         "get_http_request",
@@ -196,6 +200,7 @@ async def test_mcp_search_is_tenant_scoped_sorted_and_safe(mocker):
             },
         },
         "score": 0.95,
+        "display_text": None,
     }
     safe_fields = {
         "tool_id",
@@ -207,6 +212,7 @@ async def test_mcp_search_is_tenant_scoped_sorted_and_safe(mocker):
         "labels",
         "inputs",
         "score",
+        "display_text",
     }
     assert all(set(item) == safe_fields for item in result["recommendations"])
     assert "must-not-leak" not in json.dumps(result)
@@ -290,11 +296,13 @@ async def test_mcp_search_registration_has_stable_name_schema_and_marker():
     }
     assert set(local_tools) == {
         *NL2A_MCP_TOOL_NAMES,
-        "test_tool_name",
+        "test_tool_name", "plan_create_plan", "plan_update_plan",
     }
+    assert all(local_tools[name].meta == {"nexent_internal": True}
+               for name in ["plan_create_plan", "plan_update_plan"])
     assert set(mounted_tools) == {
         *NL2A_MCP_TOOL_NAMES,
-        "local_test_tool_name",
+        "local_test_tool_name", "local_plan_create_plan", "local_plan_update_plan",
     }
     assert SEARCH_INSTALLED_MCP_TOOLS_LOCAL_NAME not in local_tools
     assert SEARCH_INSTALLED_RESOURCES_LOCAL_NAME not in local_tools

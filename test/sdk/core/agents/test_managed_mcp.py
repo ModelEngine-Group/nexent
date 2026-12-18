@@ -586,7 +586,7 @@ class _TaskGuardContext:
         return False
 
 
-def test_session_worker_opens_and_closes_connection_in_one_task():
+def test_session_worker_opens_and_closes_connection_in_one_task(mocker):
     """The session worker owns the connection end to end (review P1).
 
     The connect enter and the close exit must run in the same task; the old
@@ -605,6 +605,13 @@ def test_session_worker_opens_and_closes_connection_in_one_task():
         assert context.exited.wait(1), "worker did not close the session on close()"
         assert context.enter_task is context.exit_task
         assert manager.snapshot().active_count == 0
+
+        # A second close after the worker has exited must neither cancel nor wait again.
+        cancel = mocker.patch.object(manager, "cancel")
+        result = mocker.patch.object(collection._execution.future, "result")
+        collection.close()
+        cancel.assert_not_called()
+        result.assert_not_called()
     finally:
         asyncio.run(manager.shutdown(timeout=1))
 

@@ -1,0 +1,41 @@
+schema_version: '1.0'
+change:
+  change_id: MCP-TOOL-DISPLAY-TEXT-20261211
+  change_type: requirement
+  requirement_id: MCP-TOOL-DISPLAY-TEXT-20261211
+  title: 工具展示文案多语言与 MCP 行内编辑（与模型侧文案隔离）
+  description: 工具人类可见展示名/描述独立存储于 ag_tool_display_text_t，按语言合并来源并回落原始名/英文描述；MCP 工具按权限行内编辑，内置工具中英文种子随迁移写入；展示文案不进入提示词与工具 schema。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: [MCP-TOOL-DISPLAY-TEXT]
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: [MCP-DISPLAY-TEXT-MIGRATION-D5-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    reason: 来源合并、可编辑标记、写入鉴权、协议标题采集与扫描保护、契约校验均为组件级行为，由隔离 UT 充分证明（参照 MCP-REMOTE-SSL-VERIFY 的 UT-only 先例，不重复制造 D1）；前端 DOM 取值/回落/行内编辑由组件测试证明。迁移部署边界由可执行 D5 用例证明。
+    behaviors:
+    - 来源优先级合并（名称 manual>全局 seed>protocol，描述 manual>全局 seed），空值视为未提供，无存储文案返回空值，同名 MCP 工具不误配。
+    - 可编辑标记按创建者/公共 MCP/组内 EDIT/只读四种权限与 outer-apis 恒不可编辑计算；无 MCP 工具时短路。
+    - PUT 写入拒绝跨租户/非 MCP/outer-apis/非法 locale/超长，空白视为清空，只读被拒、组内 EDIT 与创建者通过，保存标记 manual 并返回整包。
+    - 协议标题采集（annotations.title 优先）写入 protocol 展示名而非模型侧 description；采集与种子不覆盖 manual/seed，扫描不刷新审计、改名新行取本次标题且旧人工文案不搬移。
+    - 契约模型拒绝非法 locale 与超长值；迁移 SQL 种子集合与 get_local_tools_classes() 加 SYSTEM_MANAGED_TOOL_NAMES 比对缺项即失败。
+    - 前端统一入口 zh/en 切换与空值回落、行内编辑进入/Esc 放弃/保存回滚/未入库禁用、系统托管工具中文展示名。
+    test_selectors:
+    - test/backend/database/test_tool_display_text_db.py
+    - test/backend/contracts/test_tool_display_text_contracts.py
+    - test/backend/services/test_tool_display_text_service.py
+    - test/backend/services/test_tool_discovery_protocol_title.py
+    - test/backend/services/test_tool_configuration_service.py
+    - test/backend/app/test_tool_config_app.py
+    - test/backend/services/test_nl2agent_service.py
+    - test/backend/services/test_mcp_internal_tool_search.py
+    - frontend/tests/component/toolDisplayText.test.tsx
+    - frontend/tests/component/toolDisplayNames.test.tsx
+    - frontend/tests/component/ToolErrorStatus.test.tsx
+  notes: D1-D5 归属：组件契约（来源合并/可编辑标记/写入鉴权/扫描保护/前端 DOM）UT 充分，不新增 D1；迁移为部署边界风险，新增可执行 D5 用例 MCP-DISPLAY-TEXT-MIGRATION-D5-001，在一次性 PostgreSQL（--network none、tmpfs、--rm、唯一容器名）执行真实迁移 SQL，证明表/索引结构、68 条中英文种子覆盖、重复执行幂等且种子不覆盖既有 manual 行；准备为自包含（anchors false、families []），finally 仅停止本次容器。7.1 已在 live 集群（ns nexent，devspace dev -p light）完成：PUT 保存中文展示名→GET /tool/list 显示 get_doc→获取文档→英文回落→新建 agent 117 绑定 get_doc 与用户提供的模型 33（volceapi deepseek-v4.1-flash），POST /api/agent/run 运行 completed（conversation 64，26536 tokens 真实 LLM 调用）；read_bound_mcp_tools(117)+build_mcp_tool 证实 get_doc 工具 schema 描述仍为模型侧英文，运行后展示名仍为「获取文档」而模型侧 description 不变。

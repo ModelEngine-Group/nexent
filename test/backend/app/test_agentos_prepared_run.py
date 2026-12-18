@@ -18,6 +18,7 @@ from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import ActiveExecutionError
 from nexent.core.concurrency import LanePolicy, ThreadCapacityExceeded, ThreadManager, ThreadQueueTimedOut
 from runtime.agentos import prepared_run
+from runtime.agentos.stop_monitor import PreparedRunStops
 
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
@@ -88,17 +89,22 @@ def runtime(monkeypatch):
         agent_config=SimpleNamespace(pre_run_tool_events=[]), observer=SimpleNamespace(),
     )
     io = SimpleNamespace(
-        begin=Mock(), track=Mock(), journal=Mock(), finish=Mock(return_value=True), mark=Mock(return_value=True),
+        begin=Mock(), track=Mock(), journal=Mock(return_value=AsyncMock()), finish=Mock(return_value=True), mark=Mock(return_value=True),
         prepare=AsyncMock(return_value=info), stop=Mock(return_value=False), release=Mock(), registry=Mock(),
         tasks=set(), info=info,
     )
     for name, value in {
-        "begin_execution": io.begin, "track_execution": io.track, "RunJournal": io.journal,
+        "begin_execution": io.begin, "track_execution": io.track, "AsyncRunJournal": io.journal,
         "finish_execution": io.finish, "mark_running": io.mark, "load_prepared_run": io.prepare,
-        "stop_requested": io.stop, "release_prepared_run": io.release, "agent_run_manager": io.registry,
-        "agent_stream_producer_tasks": io.tasks, "RUNTIME_CANCEL_POLL_INTERVAL_SECONDS": 0.001,
+        "release_prepared_run": io.release, "agent_run_manager": io.registry,
+        "agent_stream_producer_tasks": io.tasks,
     }.items():
         monkeypatch.setattr(prepared_run, name, value)
+
+    async def read_leases(batch):
+        return {run: 60 for run in batch if not io.stop(run)}
+
+    monkeypatch.setattr(prepared_run, "prepared_run_stops", PreparedRunStops(read_leases, interval=0.001))
     return io
 
 
@@ -415,12 +421,12 @@ async def test_prepared_execution_retains_occupancy_until_worker_cleanup(
     (ThreadCapacityExceeded("control-io", 48, 32), "THREAD_POOL_CAPACITY_FULL"),
     (ThreadQueueTimedOut("agent-run", 30), "THREAD_POOL_QUEUE_TIMEOUT"),
 ])
-async def test_producer_persists_capacity_error_when_stop_check_is_rejected(monkeypatch, payload, runtime, error, code):
+async def test_producer_persists_capacity_error_when_mark_running_is_rejected(monkeypatch, payload, runtime, error, code):
     async def runner(_info, **_kwargs):
         await asyncio.Event().wait()
         yield "unused"
 
-    runtime.stop.side_effect = error
+    runtime.mark.side_effect = error
     monkeypatch.setattr(prepared_run, "agent_run", runner)
     await prepared_run.start_prepared_run(payload, ACTOR)
     await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)

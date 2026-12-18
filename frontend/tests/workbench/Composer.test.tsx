@@ -1165,7 +1165,7 @@ it("dictation entry renders enabled when an STT model is configured", () => {
   expect(view.container.querySelector(".lucide-mic-off")).toBeNull();
 });
 
-it("conversation controls retain lazy resource queries and mode changes without an agent picker", async () => {
+it("conversation controls keep resource queries lazy without agent or manual planning pickers", () => {
   const changed = vi.fn();
   const view = render(
     <Composer
@@ -1182,15 +1182,13 @@ it("conversation controls retain lazy resource queries and mode changes without 
   expect(
     screen.queryByRole("button", { name: "workbench.controls.agents" })
   ).toBeNull();
-  await userEvent.click(
-    screen.getByRole("button", { name: "chat.composer.executionMode" })
-  );
-  await userEvent.click(
-    within(screen.getByRole("dialog")).getByRole("button", {
-      name: "chat.composer.planningMode",
-    })
-  );
-  expect(changed).toHaveBeenCalledExactlyOnceWith("planning");
+  expect(
+    screen.queryByRole("button", { name: "chat.composer.executionMode" })
+  ).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "chat.composer.planningMode" })
+  ).toBeNull();
+  expect(changed).not.toHaveBeenCalled();
   runtime.thread.isRunning = true;
   view.rerender(
     <Composer
@@ -1200,8 +1198,8 @@ it("conversation controls retain lazy resource queries and mode changes without 
     />
   );
   expect(
-    screen.getByRole("button", { name: "chat.composer.executionMode" })
-  ).toBeDisabled();
+    screen.queryByRole("button", { name: "chat.composer.executionMode" })
+  ).toBeNull();
   expect(
     screen.getByRole("button", { name: "chat.composer.knowledgeBase" })
   ).toBeDisabled();
@@ -1298,9 +1296,9 @@ it("UT-FE-WB-014 composer shows named resources above attachments and preserves 
     expect(
       left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
-  const mode = screen.getByRole("button", {
-    name: "chat.composer.executionMode",
-  });
+  expect(
+    screen.queryByRole("button", { name: "chat.composer.executionMode" })
+  ).toBeNull();
   const chips = container.querySelector<HTMLElement>(
     '[data-slot="composer-resources"]'
   )!;
@@ -1328,15 +1326,14 @@ it("UT-FE-WB-014 composer shows named resources above attachments and preserves 
   expect(
     screen.getByRole("button", { name: "Skill 创建" })
   ).toBeInTheDocument();
-  before(screen.getByRole("textbox"), mode);
   const labels = [
-    "chat.composer.executionMode",
     "workbench.controls.agents",
     "chat.composer.knowledgeBase",
     "chat.composer.skills",
     "模型",
     "workbench.controls.uploadAttachment",
   ];
+  before(screen.getByRole("textbox"), screen.getByRole("button", { name: labels[0] }));
   for (let index = 1; index < labels.length; index++) {
     before(
       screen.getByRole("button", { name: labels[index - 1] }),
@@ -1344,7 +1341,7 @@ it("UT-FE-WB-014 composer shows named resources above attachments and preserves 
     );
   }
   for (const [index, count] of [8, 1, 2].entries()) {
-    const label = labels[index + 1];
+    const label = labels[index];
     expect(screen.getByRole("button", { name: label })).toHaveTextContent(
       label + count
     );
@@ -1371,15 +1368,7 @@ it("UT-FE-WB-014 composer shows named resources above attachments and preserves 
   expect(agentButton?.tagName).toBe("BUTTON");
   await userEvent.click(agentButton as HTMLButtonElement);
   expect(onSelectAgent).toHaveBeenCalledOnce();
-  await userEvent.click(mode);
-  const choices = within(screen.getByRole("dialog"));
-  expect(
-    choices.getByRole("button", { name: "chat.composer.executionMode" })
-  ).toBeEnabled();
-  await userEvent.click(
-    choices.getByRole("button", { name: "chat.composer.planningMode" })
-  );
-  expect(onChatModeChange).toHaveBeenCalledExactlyOnceWith("planning");
+  expect(onChatModeChange).not.toHaveBeenCalled();
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -1418,6 +1407,28 @@ it("UT-FE-WB-015 creation composer excludes resources and keeps the draft editab
     screen.getByRole("button", { name: "chat.composer.send" })
   ).toBeDisabled();
   expect(screen.getByRole("status")).toHaveTextContent("创建能力尚未接入");
+});
+
+it("keeps the skill editor from sending directly on Enter during model refresh", () => {
+  const view = render(<Composer {...base} skillFiles={[]} sendDisabled />);
+  expect(lexicalInputProps.mock.lastCall?.[0].submitMode).toBe("none");
+  view.rerender(<Composer {...base} skillFiles={[]} />);
+  expect(lexicalInputProps.mock.lastCall?.[0].submitMode).toBe("enter");
+});
+
+it("holds sends while checking a saved model without locking the draft", () => {
+  runtime.thread.isRunning = false;
+  runtime.composer.text = "Draft";
+  const view = render(<Composer {...base} sendDisabled />);
+  expect(
+    screen.getByRole("button", { name: "chat.composer.send" })
+  ).toBeDisabled();
+  expect(screen.getByRole("textbox")).toBeEnabled();
+  view.rerender(<Composer {...base} />);
+  expect(
+    screen.getByRole("button", { name: "chat.composer.send" })
+  ).toBeEnabled();
+  runtime.composer.text = "question";
 });
 
 it.each([

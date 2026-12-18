@@ -33,7 +33,7 @@ from nexent.monitor import AgentRunMetadata
 from nexent.monitor.run_timing import RunTiming
 from runtime.agentos.capacity import THREAD_CAPACITY_ERRORS, runtime_capacity_code
 from runtime.agentos.conversation_ingress import admit_staged_conversation, project_conversation, sign_outputs
-from runtime.agentos.conversation_preparation import _stage_claimed
+from runtime.agentos.conversation_preparation import _stage_claimed, first_turn_error_code
 from runtime.agentos.conversation_title import generate_first_title
 from runtime.agentos.resume import resume_run
 from runtime.trajectory import record_preparation_failure
@@ -174,13 +174,12 @@ async def _prepare_job(job):
         await admit_staged_conversation(prepared, job.actor)
     except Exception as exc:
         timing.finish()
-        trace_code = exc.detail.get("code") if isinstance(exc, HTTPException) and isinstance(exc.detail, dict) else None
         if isinstance(exc, ProviderCapabilityUnknown):
-            trace_code = "model_capacity_not_configured"
-        if isinstance(exc, THREAD_CAPACITY_ERRORS):
-            trace_code = error_code = runtime_capacity_code(exc)
+            error_code = "model_capacity_not_configured"
+        elif isinstance(exc, THREAD_CAPACITY_ERRORS):
+            error_code = runtime_capacity_code(exc)
         else:
-            error_code = trace_code if trace_code == "model_capacity_not_configured" else None
+            error_code = first_turn_error_code(exc)
         logger.warning("First conversation preparation failed run_id=%s error=%s status=%s",
                        job.reference.run_id, type(exc).__name__, getattr(exc, "status_code", None))
         if error_code in AGENT_THREAD_POOL_TERMINATION_MESSAGES:
@@ -204,6 +203,9 @@ async def _prepare_job(job):
                     "trajectory_source_message_id": str(job.source.message_id),
                 },
             )
+            trace_code = error_code
+            if isinstance(exc, HTTPException) and isinstance(exc.detail, dict):
+                trace_code = exc.detail.get("code")
             await record_preparation_failure(metadata, timing, "first_turn", trace_code, failure=exc)
 
 

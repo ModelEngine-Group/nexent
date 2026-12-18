@@ -1156,3 +1156,27 @@ _install_module_stubs = capture_module_stubs(_modules_before_stubs)
 @pytest.fixture(autouse=True)
 def _isolated_imports(monkeypatch):
     _install_module_stubs(monkeypatch)
+
+
+def test_query_tools_by_source_and_usage(monkeypatch, mock_session):
+    """Test querying active tenant tools by source and usage."""
+    from management.db.tool.repository import query_tools_by_source_and_usage
+    session, query = mock_session
+    mock_tool_info = MockToolInfo()
+
+    mock_filter = MagicMock()
+    mock_filter.all.return_value = [mock_tool_info]
+    query.filter.return_value = mock_filter
+
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    mock_ctx.__exit__.return_value = None
+    monkeypatch.setattr(
+        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("management.db.tool.repository.as_dict",
+                        lambda obj: obj.__dict__)
+
+    result = query_tools_by_source_and_usage("t", "mcp", "svc")
+
+    assert len(result) == 1
+    assert result[0]["tool_id"] == 1

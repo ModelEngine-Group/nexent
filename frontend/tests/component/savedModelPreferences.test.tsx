@@ -9,7 +9,11 @@ import {
   ConversationModelParameterSummary,
 } from "@/components/model/ConversationModelParameters";
 import { ApiError } from "@/services/api";
-import { readModelDraft } from "@/lib/conversationModelDrafts";
+import {
+  bindModelDrafts,
+  patchModelDraft,
+  readModelDraft,
+} from "@/lib/conversationModelDrafts";
 
 const api = vi.hoisted(() => ({
   getModelOutlet: vi.fn(),
@@ -47,10 +51,13 @@ const view = () => ({
   reasoning_status: "supported",
   output_limit: 102400,
 });
-function setup(conversationId?: number) {
+function setup(
+  conversationId?: number,
+  draftScope = "saved-default-regression"
+) {
   const props = {
     conversationId,
-    draftScope: "saved-default-regression",
+    draftScope,
     modelId: 129,
     agentDefaults: {
       enable_thinking: true,
@@ -85,7 +92,16 @@ beforeEach(() => {
   api.patchConversationModelPreferences.mockResolvedValue({});
 });
 
-it("saved normalized false hides summary and degree; enabling prefills a declared effort, never legacy auto", async () => {
+it("enables saved thinking with the service default and no implicit effort", async () => {
+  const saved = view();
+  api.getConversationModelPreferences.mockImplementation(async () =>
+    structuredClone(saved)
+  );
+  api.patchConversationModelPreferences.mockImplementation(
+    async (_conversationId, _modelId, patch) => {
+      saved.parameter_values = { ...patch.parameter_values };
+    }
+  );
   setup(766);
   const toggle = await screen.findByRole("switch");
   await waitFor(() => expect(toggle).toBeEnabled());
@@ -101,12 +117,17 @@ it("saved normalized false hides summary and degree; enabling prefills a declare
       766,
       129,
       {
-        parameter_values: { enable_thinking: true, reasoning_effort: "low" },
+        parameter_values: { enable_thinking: true },
         delete_parameters: [],
       }
     )
   );
-  expect(view().defaults.enable_thinking).toBe(false);
+  await waitFor(() =>
+    expect(
+      screen.getAllByText("modelProfile.thinkingModeOption.default")
+    ).toHaveLength(2)
+  );
+  expect(saved.defaults.enable_thinking).toBe(false);
 });
 
 it("unsaved drafts still merge local Agent values without writing or resetting preferences", async () => {
@@ -119,6 +140,24 @@ it("unsaved drafts still merge local Agent values without writing or resetting p
   expect(readModelDraft("saved-default-regression", 129)).toEqual(before);
   expect(api.getConversationModelPreferences).not.toHaveBeenCalled();
   expect(api.patchConversationModelPreferences).not.toHaveBeenCalled();
+});
+
+it("displays retained first-turn parameters without replaying them over a later edit", async () => {
+  const scope = "first-turn-parameters";
+  patchModelDraft(scope, 129, { enable_thinking: true, temperature: 0 }, []);
+  bindModelDrafts(scope, 766);
+  setup(766, scope);
+  const toggle = await screen.findByRole("switch");
+  await waitFor(() => expect(toggle).toBeEnabled());
+  expect(toggle).toBeChecked();
+  expect(api.patchConversationModelPreferences).not.toHaveBeenCalled();
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle).not.toBeChecked());
+  expect(api.patchConversationModelPreferences).toHaveBeenCalledWith(766, 129, {
+    parameter_values: { enable_thinking: false, temperature: 0 },
+    delete_parameters: ["reasoning_effort"],
+  });
+  expect(readModelDraft(scope, 129, 766)).toEqual({});
 });
 
 it("quick edits show the structured dependency error and retain server state", async () => {

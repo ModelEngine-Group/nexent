@@ -66,6 +66,7 @@ async def _create_agent(
     allow_chat_metadata: bool = False,
     prompt: str | None = None,
     model_id_override: int | None = None,
+    max_steps: int = 5,
 ) -> tuple[int, str, str]:
     token = uuid4().hex[:10]
     display_name = f"{prefix} {token}"
@@ -76,7 +77,7 @@ async def _create_agent(
         "description": "Daily fixed Playwright shared asset",
         "author": "Nexent Test Suite",
         "business_description": "Prepared by the local D1-D5 asset bootstrap",
-        "max_steps": 5,
+        "max_steps": max_steps,
         "provide_run_summary": False,
         "model_ids": [model_id_override or await model_id(model_type, identity)],
         "enabled_tool_ids": enabled_tool_ids or [],
@@ -449,6 +450,22 @@ async def prepare_chat(identity) -> dict:
     return {"NEXENT_TEST_CHAT_AGENT": chat_agent}
 
 
+async def prepare_planning_chat(identity) -> dict:
+    """Publish a disposable Agent with enough turns for the full Planning journey."""
+    model = await _prepare_llm_name(identity, "d4_chat")
+    agent_id, display_name, _ = await _create_agent(
+        identity, prefix="D4 Planning Agent", model_type="llm", model_id_override=model, max_steps=20,
+    )
+    async with client("config", token=identity.access_token) as api:
+        response = await api.post("/agent/search_info", json={"agent_id": agent_id, "version_no": 0})
+    assert_status(response, 200)
+    saved = response.json().get("data") or response.json()
+    if int(saved.get("agent_id") or saved.get("id") or 0) != agent_id or saved.get("max_steps") != 20:
+        raise AssertionError("Owned Planning Agent did not retain its execution budget")
+    _register_agent("d4_chat", agent_id, display_name)
+    return {"NEXENT_TEST_CHAT_AGENT": display_name}
+
+
 async def prepare_tool_chat(identity) -> dict:
     get_test_code_id = await _controlled_tool_id(identity, "get_test_code")
     model = await _prepare_llm_name(identity, "d4_tool_chat")
@@ -753,7 +770,7 @@ async def prepare_aidp_knowledge(identity) -> dict:
 
 
 DEFAULT_GROUP_NAMES = ("vlm", "stt", "chat", "tool_chat", "multi", "scope", "evaluation")
-GROUP_NAMES = DEFAULT_GROUP_NAMES + ('basic_agent','llm_agent','llm_model','embedding_model','knowledge','mcp','file_chat','aidp_knowledge')
+GROUP_NAMES = DEFAULT_GROUP_NAMES + ('basic_agent','llm_agent','llm_model','embedding_model','knowledge','mcp','file_chat','aidp_knowledge','planning_chat')
 
 
 def full_suite_groups() -> list[str]:
