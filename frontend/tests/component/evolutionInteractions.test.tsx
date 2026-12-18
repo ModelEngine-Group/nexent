@@ -525,7 +525,7 @@ const traceSources = [11, 12].map((assistant_message_id) => ({
   feedback_revision: 0,
 }));
 
-async function openTraceReview(versions: number[], action = "startOffline") {
+async function openTraceReview(versions: number[]) {
   const sources = traceSources.slice(0, versions.length);
   api.canAccessRoute.mockReturnValue(true);
   api.tracePreview.mockReset().mockResolvedValue({
@@ -555,103 +555,65 @@ async function openTraceReview(versions: number[], action = "startOffline") {
     { evaluator_id: 4, name: "Accuracy", status: "PUBLISHED" },
   ]);
   mount(<TraceActions sources={sources} />);
-  fireEvent.click(button(action));
+  expect(screen.queryByText("startOffline")).toBeNull();
+  fireEvent.click(button("convert"));
   await screen.findByText("query 0");
   expect(api.tracePreview).toHaveBeenCalledWith(sources, undefined);
   fireEvent.click(screen.getByText("newSet"));
   fireEvent.change(screen.getByPlaceholderText("newSetName"), {
     target: { value: "Trace set" },
   });
-  screen.getAllByRole("textbox", { name: "expected" }).forEach((box, i) => {
-    expect(box).toHaveValue("");
-    fireEvent.change(box, { target: { value: "verified " + i } });
-    fireEvent.click(screen.getAllByRole("checkbox", { name: "reviewed" })[i]);
-  });
+  expect(screen.queryByText("reviewed")).toBeNull();
+  expect(
+    screen.getAllByRole("textbox", { name: "referenceOptional" })[0]
+  ).toHaveValue("");
+  expect(button("import")).toBeEnabled();
   expect(api.traceImport).not.toHaveBeenCalled();
-  await waitFor(
-    () =>
-      expect(
-        button(action === "convert" ? "import" : "importAndConfigure")
-      ).toBeEnabled(),
-    { timeout: 6000 }
-  );
 }
 
-it("keeps a single Trace offline, uses only reviewed answers and waits for explicit start", async () => {
-  await openTraceReview([7]);
-  api.preview.mockReset().mockResolvedValue({
-    available_case_count: 3,
-    case_count: 3,
-    run_estimate: 6,
-    resolved_components: ["prompt"],
-    component_options: [],
-    can_start: true,
-    reasons: [],
-    config_digest: "checked",
-  });
-  fireEvent.click(button("importAndConfigure"));
-  await screen.findByText("Reporting");
-  expect(screen.getByText("v7")).toBeVisible();
-  expect(api.traceImport.mock.calls[0][0].cases[0].label.answer).toBe(
-    "verified 0"
-  );
-  expect(button("start")).toBeDisabled();
-  fireEvent.change(screen.getByRole("textbox", { name: "name" }), {
-    target: { value: "Test Trace" },
-  });
-  fireEvent.mouseDown(screen.getByRole("combobox", { name: "evaluators" }));
-  fireEvent.click(
-    await screen.findByText("Accuracy", {
-      selector: ".ant-select-item-option-content",
-    })
-  );
-  await waitFor(() => expect(button("start")).toBeEnabled(), { timeout: 6000 });
-  expect(api.start).not.toHaveBeenCalled();
-  fireEvent.click(button("start"));
-  await waitFor(() => expect(api.push).toHaveBeenCalledWith("/evolution/87"));
-  const input = api.start.mock.calls[0][0];
-  expect(input).toMatchObject({
-    evaluation_set_id: 15,
-    agent_id: 3,
-    agent_version_no: 7,
-    focus_case_ids: [41],
-    primary_evaluator_id: 4,
-    scope_mode: "auto",
-    config_digest: "checked",
-  });
-  expect(input.case_ids).toBeUndefined();
-});
-
-it("leaves mixed Trace versions unselected and cancels without starting a task", async () => {
+it("confirms pending cases in one batch and only opens the destination", async () => {
   await openTraceReview([7, 8]);
+  fireEvent.click(screen.getAllByText("removeCase")[0]);
+  fireEvent.click(button("import"));
   await waitFor(() =>
-    expect(screen.getByText("chooseTraceTarget")).toBeVisible()
+    expect(api.push).toHaveBeenCalledWith("/evaluation?tab=sets&set=15")
   );
-  fireEvent.click(button("importAndConfigure"));
-  await screen.findByText("Reporting");
-  expect(api.traceImport.mock.calls[0][0].cases).toHaveLength(2);
-  expect(screen.queryByText("v7")).toBeNull();
-  expect(screen.getByText("focus")).toBeVisible();
-  fireEvent.click(button("cancel"));
+  expect(api.traceImport.mock.calls[0][0].cases).toMatchObject([
+    {
+      source: traceSources[1],
+      label: { answer: "" },
+      review: "human_verified",
+    },
+  ]);
   expect(api.start).not.toHaveBeenCalled();
-  expect(api.push).not.toHaveBeenCalled();
 });
 
-it("does not open a full-set task if the import skipped all replies", async () => {
+it("only adopts an original answer explicitly and preserves restored edits", async () => {
+  await openTraceReview([7]);
+  fireEvent.click(button("useOriginalAnswer"));
+  fireEvent.click(button("removeCase"));
+  expect(button("import")).toBeDisabled();
+  fireEvent.click(button("restoreCase"));
+  fireEvent.click(screen.getByText("advanced"));
+  fireEvent.change(
+    await screen.findByRole("textbox", { name: "scoreRequirements" }),
+    { target: { value: " one \n\n two " } }
+  );
+  fireEvent.click(button("import"));
+  await waitFor(() => expect(api.traceImport).toHaveBeenCalled());
+  expect(api.traceImport.mock.calls[0][0].cases[0].label).toEqual({
+    answer: "incorrect response",
+    requirements: ["one", "two"],
+  });
+});
+
+it("does not open a task if all replies are skipped", async () => {
   await openTraceReview([7]);
   api.traceImport.mockResolvedValueOnce({
     evaluation_set_id: 15,
     added_case_ids: [],
     skipped_sources: [traceSources[0]],
   });
-  fireEvent.click(button("importAndConfigure"));
-  await screen.findByText("noNewCases");
-  expect(screen.queryByText("new")).toBeNull();
-  expect(api.start).not.toHaveBeenCalled();
-});
-
-it("still opens the imported set when only converting a Trace", async () => {
-  await openTraceReview([7], "convert");
   fireEvent.click(button("import"));
   await waitFor(() =>
     expect(api.push).toHaveBeenCalledWith("/evaluation?tab=sets&set=15")

@@ -4,27 +4,12 @@
 from types import SimpleNamespace
 
 from contracts.constants.constants import MAX_CASES_PER_SET, MAX_EVALUATORS_PER_RUN
+from management.services.evaluation.standards import case_issue
 from management.db.evaluation.sets import PRIVATE_SET, materialize_cases
 from management.db.evolution import repository as db
 from management.services.evolution import context, execution, material
 from management.services.evolution.context import conflict, fail
 from management.services.evolution.preflight import digest, expand_cases
-
-
-def process_only(code):
-    """Only allow answer-free checks that actually read runtime events."""
-    import ast
-
-    try:
-        tree = ast.parse(code or "")
-    except SyntaxError:
-        return False
-    functions = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "evaluate"]
-    if len(functions) != 1 or len(functions[0].args.args) != 4:
-        return False
-    _, expected, actual, events = functions[0].args.args
-    reads = {n.id for n in ast.walk(functions[0]) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
-    return events.arg in reads and not reads.intersection({expected.arg, actual.arg})
 
 
 def _check_coverage(cases, target_ids):
@@ -62,9 +47,6 @@ async def freeze_validation(session, task, attempt, body, user, tenant):
     reasons = []
     if dataset:
         cases, settings, reasons = context.load_evaluation(request, tenant)
-        if any(c.get("source_ref") and not (c["source_ref"].get("reviewed_by")
-               and c["source_ref"].get("reviewed_at")) for c in cases):
-            fail("unreviewed_case")
     else:
         if len(pending) > MAX_CASES_PER_SET:
             fail("invalid_case_selection")
@@ -85,15 +67,9 @@ async def freeze_validation(session, task, attempt, body, user, tenant):
         fail(reasons[0])
     _check_coverage(cases, targets)
     for case in cases:
-        label = case.get("label") or {}
-        if not (label.get("answer") or "").strip():
-            checks = {x.strip() for x in label.get("requirements", []) if x.strip()}
-            if not checks or not all(
-                ev.get("evaluator_type") == "code" and ev.get("name") in checks
-                and process_only(ev.get("code"))
-                for ev in settings["evaluators"]
-            ):
-                fail("verified_answer_required")
+        issue = case_issue(case, settings["evaluators"], private=bool(pending), require_answer=True)
+        if issue:
+            fail(issue)
     needed = 2 * len(cases) + len(expand_cases(cases, targets))
     if task.max_agent_runs and task.consumed_runs + needed > task.max_agent_runs:
         fail("budget_exhausted")

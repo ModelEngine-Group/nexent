@@ -193,7 +193,7 @@ def test_automatic_rule_needs_a_unique_name_and_process_checks_must_use_events(m
     from types import SimpleNamespace
     from management.db.evaluation import evaluator
     from management.services.evolution.context import matching_rule
-    from management.services.evolution.validation import process_only
+    from management.services.evaluation.standards import process_only
 
     request = SimpleNamespace(issues=[SimpleNamespace(verification="calls")], primary_evaluator_id=None,
                               required_evaluator_ids=[], cases=[1])
@@ -234,3 +234,26 @@ def test_default_sandbox_policy_and_explicit_restrictions(monkeypatch):
     assert not script_sandbox_available({"sandbox_policy": {"level": "docker", "network_disabled": False}})
     monkeypatch.setattr(environment, "NEXENT_SANDBOX_ENABLED", False)
     assert not script_sandbox_available({"sandbox_policy": {"level": "docker"}})
+
+
+def test_shared_case_standards_check_each_evaluator():
+    from management.services.evaluation.standards import case_issue
+    from infrastructure.evaluation_scoring import judge_reference
+
+    process = {"evaluator_type": "code", "code": "def evaluate(q,e,a,events): return len(events)"}
+    exact = {"evaluator_type": "code", "code": "def evaluate(q,e,a,events): return e == a"}
+    judge = {"evaluator_type": "llm", "prompt": "{{expected}} vs {{actual}}"}
+    row = {"source_ref": {"reviewed_by": "user", "reviewed_at": "now"}, "label": {"answer": ""}}
+    assert case_issue(row, [process]) is None
+    assert case_issue(row, [process, judge]) == "verified_answer_required"
+    assert case_issue(row, []) == "verified_answer_required"
+    row["label"]["requirements"] = ["  ", " match currency "]
+    assert case_issue(row, [judge, process]) is None
+    assert case_issue(row, [judge, exact]) == "verified_answer_required"
+    assert case_issue(row, [{**judge, "prompt": "{{actual}}"}]) == "verified_answer_required"
+    assert judge_reference("", row["label"]["requirements"]) == "match currency"
+    row["label"]["answer"] = "12"
+    assert case_issue(row, [judge, exact]) is None
+    assert judge_reference("12", row["label"]["requirements"]) == "12\nmatch currency"
+    row["source_ref"].pop("reviewed_by")
+    assert case_issue(row, [judge]) == "unreviewed_case"

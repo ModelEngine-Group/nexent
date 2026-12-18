@@ -8,6 +8,7 @@ import re
 from contracts.evolution_skill import script_digest
 
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
+from infrastructure.evaluation_scoring import judge_reference
 from infrastructure.evaluation_scoring import _build_evaluator_prompt, evaluate_code, evaluation_measurement
 from management.clients.model import invoke_chat_prompt
 from management.services.model.text import remove_think_blocks
@@ -48,8 +49,7 @@ async def _measure(ev, snapshot, case, receipt, events, history, user_id, tenant
         if ev.get("evaluator_type") == "code":
             result = evaluate_code(ev, query, expected, actual, events)
         else:
-            if label.get("requirements"):
-                expected = "\n".join([expected, *label["requirements"]])
+            expected = judge_reference(expected, label.get("requirements"))
             prompt = _build_evaluator_prompt(
                 ev, query, expected, actual, events, snapshot.get("judge_context_window", 4096),
                 [{"role": m.role, "content": m.content} for m in history],

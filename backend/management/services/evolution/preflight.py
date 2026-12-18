@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
 from contracts.constants.constants import MAX_CASES_PER_SET, MAX_EVALUATORS_PER_RUN
 from contracts.reply_trace import ReplySource, StrictBody, TraceInputs
+from management.services.evaluation.standards import case_issue
 from management.services.evolution.attribution import Execution
 
 Component = Literal[
@@ -193,16 +194,10 @@ def compile_plan(request: TaskInput | TraceInput, cases, targets, execution, rea
         reasons.append("invalid_case_selection")
     covered = expand_cases(cases, ids)
     n = len(covered)
-    if any(
-        c.get("source_ref")
-        and (
-            not c["source_ref"].get("reviewed_by")
-            or not c["source_ref"].get("reviewed_at")
-            or not (c.get("label", {}).get("answer") or "").strip()
-        )
-        for c in covered
-    ):
-        reasons.append("unreviewed_case")
+    for case in covered:
+        issue = case_issue(case, execution.get("evaluators", []))
+        if issue and issue not in reasons:
+            reasons.append(issue)
     resource = (execution.get("prepared") or {}).get("resource", {})
     options = resource.get("evaluation_options") or {}
     capacity = options.get("capacity_snapshot") or {}

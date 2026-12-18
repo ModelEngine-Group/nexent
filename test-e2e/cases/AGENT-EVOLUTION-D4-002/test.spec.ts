@@ -547,13 +547,14 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
     await expect(button("分析本次执行", drawer)).toHaveCount(0);
     await expect(button("转为评测用例", drawer)).toBeVisible();
     const previous = writes("/trace-preview").length;
-    await button("发起离线演进", drawer).click();
+    await expect(button("发起离线演进", drawer)).toHaveCount(0);
+    await button("转为评测用例", drawer).click();
     await expect(dialog()).toContainText("审核评测用例");
     await expect(dialog()).toContainText("Subtotal");
     await expect(dialog()).toContainText("Combined 320");
     expect(writes("/trace-preview").length).toBeGreaterThan(previous);
     expect(writes("/trace-preview").at(-1)?.body.sources).toEqual([reply(101)]);
-    await expect(button("导入并配置任务", dialog())).toBeDisabled();
+    await expect(button("确认导入", dialog())).toBeDisabled();
     await button(/取\s*消/, dialog()).click();
     await expect(dialog()).toBeHidden();
     await expect(page).toHaveURL(/observability/);
@@ -677,10 +678,10 @@ journey("AGENT-EVOLUTION-D4-002", async ({ page, contract }) => {
     await reviewFromMore();
     expect(writes("/trace-preview").at(-1)?.body.sources).toEqual([reply(101)]);
     await select("评测集", "Monthly");
-    await dialog().getByRole("textbox").first().fill("USD 120 and CNY 200");
-    await dialog().getByRole("checkbox").check();
+    await expect(dialog().getByText("待补充", { exact: true })).toBeVisible();
     await button("确认导入", dialog()).click();
     await expect.poll(() => writes("/trace-import").length).toBe(1);
+    expect(writes("/trace-import")[0].body.cases[0].label.answer).toBe("");
     expect(writes("/from-trace")).toHaveLength(0);
     await installTrajectoryFixture(page, (request, status) =>
       contract.expectMock5xx(request, status),

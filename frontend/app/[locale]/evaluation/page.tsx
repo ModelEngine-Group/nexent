@@ -2,7 +2,6 @@
 "use client";
 import processEvaluator from "@/const/process_evaluator.py?raw";
 import { Diagnosis } from "@/components/evolution/Diagnosis";
-import { StartTask } from "@/components/evolution/StartTask";
 import { useEvolutionAccess, useReviewOrigin } from "@/hooks/evolution/useEvolution";
 import { hasRole } from "@/lib/roles";
 
@@ -323,7 +322,15 @@ function RunsTab() {
       );
       setDrawer(false);
     } else {
-      message.error(d?.detail || t("agentEvaluation.createFailed"));
+      const reason = d?.details?.reason;
+      if (reason === "verified_answer_required" || reason === "unreviewed_case") {
+        message.error(t("evolution.caseIssue", {
+          id: d.details.case_id,
+          reason: t(`evolution.${reason}`),
+        }));
+      } else {
+        message.error(d?.detail || t("agentEvaluation.createFailed"));
+      }
     }
   };
 
@@ -2193,7 +2200,6 @@ function SetsTab() {
   const router = useRouter();
   const requestedSet = Number(useSearchParams()?.get("set"));
   const origin = useReviewOrigin();
-  const [launch, setLaunch] = useState(false);
   const { t } = useTranslation("common");
   const { message } = App.useApp();
   const [sets, setSets] = useState<any[]>([]);
@@ -2774,7 +2780,7 @@ function SetsTab() {
             ),
     },
     {
-      title: t("agentEvaluation.colHeader.answer"),
+      title: t("evolution.criteria"),
       key: "a",
       ellipsis: true,
       render: (_: any, r: any) => {
@@ -2792,8 +2798,10 @@ function SetsTab() {
           );
         if (isEditingRow(r))
           return (
+            <Flex vertical gap={4}>
             <Input
               size="small"
+              placeholder={t("evolution.referenceOptional")}
               value={editingCase.label?.answer || ""}
               onChange={(e) =>
                 setEditingCase({
@@ -2805,8 +2813,25 @@ function SetsTab() {
               maxLength={5000}
               style={{ width: "100%" }}
             />
+            <Input.TextArea
+              size="small"
+              placeholder={t("evolution.scoreRequirements")}
+              maxLength={5000}
+              value={Array.isArray(editingCase.label?.requirements) ? editingCase.label.requirements.join("\n") : ""}
+              onChange={(e) =>
+                setEditingCase({
+                  ...editingCase,
+                  label: { ...editingCase.label, requirements: e.target.value.split("\n") },
+                })
+              }
+            />
+            </Flex>
           );
-        return r.label?.answer || "-";
+        const requirements = Array.isArray(r.label?.requirements)
+          ? r.label.requirements.filter((v: unknown) => typeof v === "string" && v.trim()).join(" · ")
+          : "";
+        return [r.label?.answer, requirements].filter(Boolean).join(" · ").trim() ||
+          (r.source_ref ? <Tag>{t("evolution.criteriaPending")}</Tag> : "-");
       },
     },
     {
@@ -3367,12 +3392,6 @@ function SetsTab() {
           </Flex>
         </Spin>
       </Drawer>
-      {launch && detailSet && (
-        <StartTask
-          seed={{ evaluation_set_id: detailSet.evaluation_set_id }}
-          onClose={() => setLaunch(false)}
-        />
-      )}
       <Drawer
         title={t("agentEvaluation.casesTitle", { name: detailSet?.name || "" })}
         open={detailD}
@@ -3391,11 +3410,6 @@ function SetsTab() {
             {access.center && origin && detailSet && (
               <Button disabled={adding || editingCase != null} onClick={() => router.push(origin.resume(detailSet.evaluation_set_id))}>
                 {t("evolution.returnCandidate")}
-              </Button>
-            )}
-            {access.center && detailSet && (
-              <Button disabled={adding || editingCase != null} type="primary" onClick={() => setLaunch(true)}>
-                {t("evolution.launch")}
               </Button>
             )}
             {selKeys.length > 0 && (

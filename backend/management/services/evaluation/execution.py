@@ -343,6 +343,7 @@ def _execute_single_case(
                 context_window=context_window,
                 history=history if history else None,
                 expected=expected_answer,
+                requirements=label.get("requirements"),
                 process=process,
                 conversation_id=_evaluation_conversation_id(
                     run["agent_evaluation_id"], case_id
@@ -651,6 +652,8 @@ def execute_agent_evaluation_run(
             session_cases.sort(key=lambda c: c.get("turn_order", 0))
             history: list[dict[str, Any]] = []
             for c in session_cases:
+                if prefix := (c.get("inputs") or {}).get("context"):
+                    history.append({"role": "user", "content": prefix})
                 case_score, answer_text, verdict = _execute_single_case(
                     tenant_id=tenant_id,
                     user_id=user_id,
@@ -738,6 +741,7 @@ async def _evaluate_query(
     conversation_id: int | None = None,
     agent_result: EvaluationAgentResult | None = None,
     process: dict | None = None,
+    requirements: list[str] | None = None,
 ) -> tuple[str, list[dict] | None, dict, dict]:
     """Run agent + score with evaluators. Returns (answer, events, scores, reasons)."""
     if not evaluators:
@@ -783,6 +787,7 @@ async def _evaluate_query(
             tenant_id=tenant_id,
             query=query,
             expected=expected,
+            requirements=requirements,
             actual=answer_text,
             judge_model_id=judge_model_id,
             runtime_events=runtime_events or events,

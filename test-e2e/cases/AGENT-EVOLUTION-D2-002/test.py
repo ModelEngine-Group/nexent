@@ -338,9 +338,14 @@ def test_evolution_reply_review_and_import(http):
     revised = {**changed, "reply_revision": 2}
     fresh, = _preview(http, revised, evaluation_set_id=existing)["drafts"]
     assert not fresh["duplicate"]
-    added = _submit(http, {**case, "source": revised, "inputs": fresh["inputs"]}, evaluation_set_id=existing)
+    pending = {**case, "source": revised, "inputs": {**fresh["inputs"], "context": "Prior month"},
+               "label": {"answer": "  "}}
+    added = _submit(http, pending, evaluation_set_id=existing)
     assert not added["skipped_sources"] and len(added["added_case_ids"]) == 1
     with get_db_session() as session:
+        saved = session.get(EvaluationSetCase, added["added_case_ids"][0])
+        assert saved.label["answer"] == "" and saved.inputs["context"] == "Prior month"
+        assert saved.source_ref["reviewed_by"] and saved.source_ref["reviewed_at"]
         assert session.get(EvaluationSet, existing).case_count == 3
     for mid in (833, 835, 837, 839, 841, 843, 845):
         _rate(http, mid, None)

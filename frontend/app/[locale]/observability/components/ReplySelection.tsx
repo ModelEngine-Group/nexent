@@ -26,7 +26,6 @@ import type {
   TraceSource,
   TraceSelection,
   Source,
-  StartValues,
 } from "@/types/evolution";
 import type {
   RecordsPage,
@@ -35,7 +34,6 @@ import type {
   TrajectoryRecord,
   TrajectoryListState,
 } from "@/types/trajectory";
-import { StartTask } from "@/components/evolution/StartTask";
 import { TraceImport, downloadJson } from "@/components/evolution/TraceImport";
 import { AgentVersion } from "./AgentVersion";
 
@@ -460,9 +458,7 @@ export function TraceActions({
     (s): s is Source => "assistant_message_id" in s
   );
   const mixed = replies.length !== sources.length;
-  const canStart = access.observe && access.evaluation && access.center;
-  const [review, setReview] = useState<"convert" | "offline">();
-  const [seed, setSeed] = useState<StartValues>();
+  const [review, setReview] = useState(false);
   const disabled = !sources.length || busy;
   return (
     <>
@@ -470,19 +466,10 @@ export function TraceActions({
         type="default"
         title={mixed ? e("replyRequired") : undefined}
         disabled={disabled || mixed}
-        onClick={() => setReview("convert")}
+        onClick={() => setReview(true)}
       >
         {e("convert")}
       </Button>
-      {canStart && !mixed && (
-        <Button
-          type="default"
-          disabled={disabled}
-          onClick={() => setReview("offline")}
-        >
-          {e("startOffline")}
-        </Button>
-      )}
       {diagnosis && access.observe && access.evaluation && (
         <Button
           type="primary"
@@ -499,12 +486,8 @@ export function TraceActions({
       {review && !mixed && (
         <TraceImport
           sources={replies}
-          onConfigure={canStart && review === "offline" ? setSeed : undefined}
-          onClose={() => setReview(undefined)}
+          onClose={() => setReview(false)}
         />
-      )}
-      {canStart && seed && (
-        <StartTask seed={seed} onClose={() => setSeed(undefined)} />
       )}
     </>
   );

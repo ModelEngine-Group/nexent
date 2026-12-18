@@ -38,7 +38,7 @@ case:
     expected: 单传版本返回 422。未筛选版本时允许查全部智能体且版本选项为空。指定智能体查询 200，data.agent_version_options 为该智能体可见的 [8,7]，不受分页影响，不含另一个助手的 v6 或其同号回复，原列表与统计不变。首组条件只命中 A，data.total=1、data.matched_reply_count=2，data.items[0].root_agent_version_no=8，行内 matched_reply_count=2，matched_replies 含两条 v7 回复，恢复回复 execution_count=2。B 不跨回复拼接条件。v8 点踩为空，时间收窄后只留一条。预览 200 返回一份保留两段证据及版本的临时草稿，仅已有来源的集标重复，不写集、不启动分析。
   - order: 4
     action: 先提交未审样本，再修改评论后提交旧预览。重新预览，填写经人工核准的小计，用 POST /api/evaluation-sets/trace-import 分别新建和追加。重复提交，再更改反馈，混合新旧来源导入，最后以新回复版本导入。
-    expected: 未审样本 422，旧预览 409，集合不变。有效写入 200。每个目标集新增一条，再次提交返回 skipped_sources。只改反馈仍跳过，混合请求只返回新增题号，新回复版本可独立入集。标准答案与人工输入一致，原答和评论独立保留。
+    expected: 未审样本 422，旧预览 409，集合不变。有效写入 200。每个目标集新增一条，再次提交返回 skipped_sources。只改反馈仍跳过，混合请求只返回新增题号，新回复版本可不填参考答案独立入集，保留补充上下文、审核人和时间。标准答案与人工输入一致，原答和评论独立保留。
   - order: 5
     action: 检查旧 POST /api/evolution/tasks/from-trace 的 OpenAPI 声明，以已登录运营身份分别提交一条可读回复、不可用来源及多条合法来源。
     expected: 旧路径和 sources 结构保留，操作标记为 deprecated。均返回 HTTP 422、code 160601 和 details.reason=manual_online_retired，提示改走离线流程。

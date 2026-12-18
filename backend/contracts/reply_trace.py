@@ -51,14 +51,25 @@ class TraceInputs(StrictBody):
     attachment_refs: list[str] = Field(default_factory=list)
 
 
+class SharedTraceInputs(TraceInputs):
+    context: str = Field(default="", max_length=12000)
+
+
 class TraceLabel(StrictBody):
-    answer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=CASE_ANSWER_MAX_LEN)]
+    answer: Annotated[str, StringConstraints(strip_whitespace=True, max_length=CASE_ANSWER_MAX_LEN)] = ""
     requirements: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def normalize(self):
+        self.requirements = [text.strip() for text in self.requirements if text.strip()]
+        if len("\n".join(self.requirements)) > CASE_ANSWER_MAX_LEN:
+            raise ValueError("Scoring requirements too long")
+        return self
 
 
 class ReviewedCase(StrictBody):
     source: ReplySource
-    inputs: TraceInputs
+    inputs: SharedTraceInputs
     label: TraceLabel
     review: Literal["human_verified"]
     session_id: str | None = Field(None, min_length=1, max_length=128)

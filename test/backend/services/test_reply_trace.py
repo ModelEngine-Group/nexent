@@ -75,7 +75,10 @@ def test_trace_import_contract():
     source = {"conversation_id": 61, "assistant_message_id": 833, "reply_revision": 1, "feedback_revision": 0}
     case = {"source": source, "inputs": {"query": "q"}, "label": {"answer": "USD 12"}, "review": "human_verified"}
     assert TraceImport(cases=[case], new_set_name="Monthly").cases[0].label.answer == "USD 12"
-    for change in ({"review": None}, {"label": {"answer": "  "}}, {"inputs": {"query": ""}}):
+    pending = {**case, "label": {"answer": "  ", "requirements": [" ", " rule "]}}
+    assert TraceImport(cases=[pending], new_set_name="Monthly").cases[0].label.model_dump() == {
+        "answer": "", "requirements": ["rule"]}
+    for change in ({"review": None}, {"inputs": {"query": ""}}):
         with pytest.raises(ValidationError):
             TraceImport(cases=[{**case, **change}], evaluation_set_id=23)
     with pytest.raises(ValidationError):

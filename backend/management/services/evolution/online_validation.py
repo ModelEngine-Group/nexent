@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError
 
 from contracts.constants.constants import MAX_EVALUATORS_PER_RUN
 from contracts.errors.codes import ErrorCode
+from management.services.evaluation.standards import case_issue
 from management.db.agent.version import search_version_by_version_no
 from management.db.conversation.repository import get_conversation
 from management.db.evolution.repository import history, is_cancelled, locked, touch, utcnow
@@ -153,6 +154,9 @@ async def prepare_validation(task, candidate, body: dict, user, tenant):
     new_skill = edit["component"] == "new_skill"
     ids, targets, groups = _selection(request, cases, new_skill)
     covered = expand_cases(cases, ids)
+    for case in covered:
+        if issue := case_issue(case, settings.get("evaluators", [])):
+            fail(issue)
     try:
         assets = await freeze_execution(
             agent_id=agent_id, agent_version_no=version, cases=covered, user_id=user, tenant_id=tenant, target=destination,

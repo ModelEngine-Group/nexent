@@ -753,6 +753,17 @@ def _collect_llm_results(
     return scores, reasons
 
 
+def scoring_requirements(items):
+    if not isinstance(items, list):
+        return []
+    return [item.strip() for item in items if isinstance(item, str) and item.strip()]
+
+
+def judge_reference(answer, requirements):
+    """Keep programmatic comparisons exact and pass the full rubric only to LLM judges."""
+    return "\n".join(filter(None, [answer, *scoring_requirements(requirements)]))
+
+
 def _score_with_evaluators(
     evaluators: dict[int, dict[str, Any]],
     judge_system_prompt: str,
@@ -768,6 +779,7 @@ def _score_with_evaluators(
     user_id: str,
     submit_judge,
     call_judge,
+    requirements: list[str] | None = None,
 ) -> tuple:
     """Score one case and submit LLM judges separately from the scoring worker."""
     code_evals = {
@@ -784,6 +796,7 @@ def _score_with_evaluators(
     if not llm_evals:
         return scores, reasons
 
+    expected = judge_reference(expected, requirements)
     futures = {}
     try:
         for evaluator_id, evaluator in llm_evals.items():

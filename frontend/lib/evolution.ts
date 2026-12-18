@@ -201,7 +201,7 @@ export function mergeTaskMaterial(
 
 export function reviewedCases(drafts: TraceDraft[]) {
   // Preview assigns turns after the last case already in the destination.
-  // Keep that starting point when earlier turns were not reviewed.
+  // Keep that starting point when earlier turns were removed.
   const next = new Map<string, number>();
   for (const { session_id, turn_order, duplicate } of drafts) {
     if (session_id && turn_order && !duplicate)
@@ -211,17 +211,22 @@ export function reviewedCases(drafts: TraceDraft[]) {
       );
   }
   return drafts
-    .filter((d) => d.verified && !d.duplicate && d.label.answer.trim())
+    .filter((d) => !d.excluded && !d.duplicate)
     .sort((a, b) => (a.turn_order ?? 0) - (b.turn_order ?? 0))
     .map(({ source, inputs, label, session_id }) => {
       const turn_order = session_id && next.get(session_id);
       if (session_id && turn_order) next.set(session_id, turn_order + 1);
+      const requirements = label.requirements
+        ?.map((r) => r.trim())
+        .filter(Boolean);
       return {
         source,
         inputs,
-        label,
+        label: {
+          answer: label.answer.trim(),
+          ...(requirements?.length ? { requirements } : {}),
+        },
         ...(session_id && turn_order ? { session_id, turn_order } : {}),
-        review: "human_verified" as const,
       };
     });
 }

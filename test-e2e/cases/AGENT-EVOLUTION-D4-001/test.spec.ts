@@ -714,35 +714,45 @@ sys.stdout.buffer.write(output.getvalue())`,
       ).toBeVisible();
     }
   };
-  const startFromTraces = async () => {
-    await expect(btn("发起离线演进")).toBeDisabled();
+  const importThenStartFromCenter = async () => {
+    await expect(btn("发起离线演进")).toHaveCount(0);
     await box("月报问题 0").check();
     await box("月报问题 1").check();
     await selected(2);
-    await press("发起离线演进");
+    await press("转为评测用例");
     const review = page.locator(".ant-modal:visible");
     await expect(review).toContainText("审核评测用例");
-    await expect(btn("导入并配置任务")).toBeDisabled();
+    await expect(btn("确认导入")).toBeDisabled();
     await select(review.getByRole("combobox", { name: "评测集" }), "币种复核集");
     const answers = ["100 USD、20 CNY", "80 USD、40 CNY"];
     for (const [i, answer] of answers.entries()) {
       await expect(review).toContainText("月报问题 " + i);
-      const field = review.getByLabel("期望答案").nth(i);
+      const field = review.getByLabel("参考答案（可选）").nth(i);
       await expect(field).toHaveValue("");
       await field.fill(answer);
-      await box("已核对，纳入本次导入").nth(i).check();
+
     }
     expect(called("/evaluation-sets/trace-preview").at(-1)?.body).toMatchObject({
       evaluation_set_id: 24, sources: [source(0), source(1)],
     });
-    await press("导入并配置任务");
+    await press("确认导入");
     await expect(review).toBeHidden();
-    await expect(page).toHaveURL(/observability/);
+    await expect(page).toHaveURL(/evaluation.*set=24/);
+    expect(called("/evolution/tasks")).toHaveLength(0);
     expect(traceCases()).toMatchObject(answers.map((answer, i) => ({
       source: source(i), inputs: { query: "月报问题 " + i },
       label: { answer }, review: "human_verified",
     })));
+    await navigate("/evolution");
+    await press("新建演进任务");
     const form = page.getByRole("dialog", { name: "新建演进任务" });
+    const pick = (name: string, text: string) => select(form.getByRole("combobox", { name, exact: true }), text);
+    await pick("智能体", "财务助手");
+    await pick("智能体版本", "v7");
+    await pick("评测集", "币种复核集");
+    await press("选择用例");
+    for (const id of [51,52]) await pickerCase(focusPicker,id).check();
+    await finishPicker(focusPicker,true);
     await expect(form).toContainText("币种复核集");
     await expect(form).toContainText("财务助手");
     await expect(form).toContainText("v7");
@@ -983,21 +993,22 @@ sys.stdout.buffer.write(output.getvalue())`,
         await box("选中本会话回复").first().check();
         await selected(2);
         await press("转为评测用例");
-        // With only the second reply reviewed, a new session starts at turn 1.
-        await page.getByLabel("期望答案").nth(1).fill("100 USD、20 CNY");
-        await page
-          .getByRole("checkbox", { name: "已核对，纳入本次导入" })
-          .nth(1)
-          .check();
+        await expect(box("已核对，纳入本次导入")).toHaveCount(0);
+        await expect(page.getByLabel("参考答案（可选）").first()).toHaveValue("");
+        await press("采用原回答");
+        await expect(page.getByLabel("参考答案（可选）").first()).toHaveValue("120 CNY");
+        await page.getByLabel("参考答案（可选）").nth(1).fill("100 USD、20 CNY");
+        await press("移除用例");
         const one = await download(() => press("下载用例 JSON"));
+        expect(one[0]).not.toHaveProperty("review");
         expect(one.map((row: any) => row.turn_order)).toEqual([1]);
         await select(page.getByRole("combobox", { name: "评测集" }), "月报集");
         await expect(page.getByText("该评测集已包含此来源")).toBeVisible();
-        await expect(page.getByLabel("期望答案")).toHaveValue(
+        await expect(page.getByLabel("参考答案（可选）")).toHaveValue(
           "100 USD、20 CNY",
         );
-        await page.getByLabel("期望答案").fill("100 USD、20 CNY");
-        await box("已核对，纳入本次导入").check();
+        await page.getByLabel("参考答案（可选）").fill("100 USD、20 CNY");
+        expect(called("/evaluation-sets/trace-import").length).toBe(0);
         const drafts = await download(() => press("下载用例 JSON"));
         expect(drafts).toHaveLength(1);
         expect(called("/evaluation-sets/trace-import")).toHaveLength(0);
@@ -1009,7 +1020,10 @@ sys.stdout.buffer.write(output.getvalue())`,
         assertions.push("replies");
       },
       async () => {
-        await press("发起自演进");
+        await expect(btn("发起自演进")).toHaveCount(0);
+        await navigate("/evolution");
+        await press("新建演进任务");
+        await select(page.getByRole("combobox", { name: "评测集", exact: true }), "月报集");
         await expect(page.getByText("智能选择")).toBeVisible();
         await expect(btn("启动演进")).toBeDisabled();
         await expect(
@@ -1029,11 +1043,11 @@ sys.stdout.buffer.write(output.getvalue())`,
         await expect(focusCount).toBeHidden();
         await expect(btn("启动演进")).toBeDisabled();
         await press("取消");
-        await page.keyboard.press("Escape");
+        await navigate("/evaluation?tab=sets");
         await press("从 Trace 导入");
         await expect(page).toHaveURL(/observability.*replies=1/);
         await expect(box("月报问题 0")).toBeVisible();
-        await startFromTraces();
+        await importThenStartFromCenter();
         await navigate("/evaluation/18");
         await page
           .locator("tr.ant-table-row")

@@ -263,10 +263,12 @@ async def execute_phase(*, task_id: int, attempt_id: int, phase: str, snapshot: 
     try:
         for session in plan:
             history = []
-            # Only the first input needs the reviewed prefix. Later turns use this run's actual answers.
-            if session and (prefix := session[0]["inputs"].get("context")):
-                history.append(SimpleNamespace(role="user", content=prefix, minio_files=[]))
-            for case in session:
+            for index, case in enumerate(session):
+                # Shared cases may supply a distinct note for each turn. Private
+                # trace drafts carry the preceding conversation on every row.
+                private = (case.get("source_ref") or {}).get("task_id")
+                if (not index or not private) and (prefix := case["inputs"].get("context")):
+                    history.append(SimpleNamespace(role="user", content=prefix, minio_files=[]))
                 if is_cancelled and is_cancelled():
                     raise ValueError("cancelled")
                 case_id = case["evaluation_set_case_id"]

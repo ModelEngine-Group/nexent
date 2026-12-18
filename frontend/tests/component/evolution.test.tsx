@@ -109,20 +109,19 @@ it("merges resumed segments and selections across pages without duplicating feed
     sourceKey(source)
   );
 });
-it("only exports verified drafts and never copies comments into the answer", () => {
+it("exports included drafts without review stamps and never copies comments into the answer", () => {
   const draft = {
     source,
     inputs: { query: "Q", attachment_refs: [] },
     label: { answer: "expected" },
     comment: "private",
     answer: "actual",
-    verified: true,
   };
   expect(
     reviewedCases([
       draft,
       { ...draft, duplicate: true },
-      { ...draft, verified: false },
+      { ...draft, excluded: true },
       { ...draft, label: { answer: " " } },
     ])
   ).toEqual([
@@ -130,8 +129,8 @@ it("only exports verified drafts and never copies comments into the answer", () 
       source,
       inputs: draft.inputs,
       label: draft.label,
-      review: "human_verified",
     },
+    { source, inputs: draft.inputs, label: { answer: "" } },
   ]);
 });
 it("renumbers only reviewed turns from the previous set's tail, keeping the source order", () => {
@@ -141,7 +140,7 @@ it("renumbers only reviewed turns from the previous set's tail, keeping the sour
     label: { answer: "verified" },
     session_id,
     turn_order,
-    verified,
+    excluded: !verified,
   });
   const reviewed = reviewedCases([
     row("A", 6),

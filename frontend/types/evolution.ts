@@ -57,13 +57,17 @@ export interface TraceDraft extends TraceCase {
   agent_id?: number | null;
   agent_version_no?: number | null;
   duplicate?: boolean;
-  verified?: boolean;
+  excluded?: boolean;
 }
 export interface TraceReview {
   drafts: TraceDraft[];
   missing: { source: Source; reason: string }[];
 }
-export interface TaskTraceDraft extends Omit<TraceDraft, "source"> {
+export interface TaskTraceDraft extends Omit<
+  TraceDraft,
+  "source" | "excluded"
+> {
+  verified?: boolean;
   source: TraceSource;
   missing?: string[];
 }

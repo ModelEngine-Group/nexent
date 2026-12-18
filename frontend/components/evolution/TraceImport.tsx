@@ -8,6 +8,7 @@ import {
   Alert,
   Button,
   Checkbox,
+  Collapse,
   Flex,
   Input,
   Modal,
@@ -26,7 +27,6 @@ import {
   useReviewOrigin,
 } from "@/hooks/evolution/useEvolution";
 import { evaluationService } from "@/services/evaluationService";
-import { evolutionService } from "@/services/evolutionService";
 import {
   reviewedCases,
   sourceKey,
@@ -35,7 +35,6 @@ import {
 } from "@/lib/evolution";
 import type {
   Source,
-  StartValues,
   TraceDraft,
   TaskTraceDraft,
   TraceSource,
@@ -54,51 +53,12 @@ export function downloadJson(name: string, content: unknown) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// Only suggest a published target shared by the reviewed replies. The user
-// can still select another agent or version in the offline task form.
-function useTraceTarget(drafts: TraceDraft[]) {
-  const id = drafts[0]?.agent_id;
-  const version = drafts[0]?.agent_version_no;
-  const sameAgent = !!id && drafts.every((d) => d.agent_id === id);
-  const agents = useEvolutionQuery(
-    ["agents"],
-    evolutionService.agents,
-    sameAgent
-  );
-  const agent_id =
-    sameAgent && agents.data?.some((a) => a.agent_id === id) ? id : undefined;
-  const sameVersion =
-    !!agent_id &&
-    !!version &&
-    version > 0 &&
-    drafts.every((d) => d.agent_version_no === version);
-  const versions = useEvolutionQuery(
-    ["versions", agent_id],
-    () => evolutionService.versions(agent_id!),
-    sameVersion
-  );
-  const agent_version_no =
-    sameVersion &&
-    versions.data?.some(
-      (v) => v.version_no === version && v.status !== "DISABLED"
-    )
-      ? version
-      : undefined;
-  return {
-    agent_id,
-    agent_version_no,
-    loading: agents.isLoading || versions.isLoading,
-  };
-}
-
 export function TraceImport({
   sources,
   onClose,
-  onConfigure,
 }: {
   sources: Source[];
   onClose: () => void;
-  onConfigure?: (seed: StartValues) => void;
 }) {
   const { message } = App.useApp();
   const e = useEvolutionText();
@@ -118,14 +78,7 @@ export function TraceImport({
     ...edits[sourceKey(d.source)],
   }));
   const checked = reviewedCases(rows);
-  const { agent_id, agent_version_no, loading } = useTraceTarget(
-    onConfigure ? rows.filter((d) => d.verified && !d.duplicate) : []
-  );
   const write = useEvolutionMutation(evaluationService.traceImport, (r) => {
-    if (onConfigure && !r.added_case_ids.length) {
-      message.warning(e("noNewCases"));
-      return;
-    }
     message.success(
       e("added", {
         count: r.added_case_ids.length,
@@ -133,15 +86,6 @@ export function TraceImport({
       })
     );
     onClose();
-    if (onConfigure) {
-      onConfigure({
-        evaluation_set_id: r.evaluation_set_id,
-        focus_case_ids: r.added_case_ids,
-        agent_id,
-        agent_version_no,
-      });
-      return;
-    }
     router.push(
       "/evaluation?tab=sets&set=" + r.evaluation_set_id + (origin?.query ?? "")
     );
@@ -151,9 +95,7 @@ export function TraceImport({
       open
       centered
       width={780}
-      title={
-        onConfigure ? e("startOffline") + " · " + e("review") : e("review")
-      }
+      title={e("review")}
       onCancel={write.isPending ? undefined : onClose}
       closable={!write.isPending}
       styles={{ body: { maxHeight: "65vh", overflowY: "auto" } }}
@@ -173,7 +115,6 @@ export function TraceImport({
             loading={write.isPending}
             disabled={
               !checked.length ||
-              loading ||
               preview.isFetching ||
               preview.isError ||
               (existing ? !target : !name.trim())
@@ -183,19 +124,19 @@ export function TraceImport({
                 ...(existing
                   ? { evaluation_set_id: target }
                   : { new_set_name: name.trim() }),
-                cases: checked,
+                cases: checked.map((row) => ({
+                  ...row,
+                  review: "human_verified" as const,
+                })),
               })
             }
           >
-            {e(onConfigure ? "importAndConfigure" : "import")}
+            {e("import")}
           </Button>
         </Flex>
       }
     >
       <Flex vertical gap={12} inert={write.isPending}>
-        {onConfigure && (
-          <Alert type="info" showIcon title={e("offlineImportHint")} />
-        )}
         <Segmented
           options={[
             { label: e("append"), value: "append" },
@@ -222,14 +163,7 @@ export function TraceImport({
             available: rows.filter((r) => !r.duplicate).length,
           })}
         </Typography.Text>
-        {onConfigure && !!checked.length && !loading && !agent_version_no && (
-          <Typography.Text type="secondary">
-            {e("chooseTraceTarget")}
-          </Typography.Text>
-        )}
-        {onConfigure && !!rows.length && rows.every((d) => d.duplicate) && (
-          <Alert type="warning" showIcon title={e("noNewCases")} />
-        )}
+        <Typography.Text type="secondary">{e("criteriaHint")}</Typography.Text>
         {preview.isFetching && <Spin />}
         {preview.error && (
           <Alert
@@ -247,12 +181,12 @@ export function TraceImport({
             title={e("missingData") + " · " + e(m.reason)}
           />
         ))}
-        {rows.map((d) => {
+        {rows.map((d, i) => {
           const id = sourceKey(d.source);
           const update = (patch: Partial<TraceDraft>) =>
             edit((prev) => ({
               ...prev,
-              [id]: { ...prev[id], verified: false, ...patch },
+              [id]: { ...prev[id], ...patch },
             }));
           return (
             <Card
@@ -268,27 +202,29 @@ export function TraceImport({
                 d.duplicate ? (
                   <Tag>{e("duplicate")}</Tag>
                 ) : (
-                  <Checkbox
-                    checked={!!d.verified}
-                    disabled={!d.label.answer.trim()}
-                    onChange={(ev) => update({ verified: ev.target.checked })}
+                  <Button
+                    type="link"
+                    size="small"
+                    onClick={() => update({ excluded: !d.excluded })}
                   >
-                    {e("reviewed")}
-                  </Checkbox>
+                    {e(d.excluded ? "restoreCase" : "removeCase")}
+                  </Button>
                 )
               }
             >
               <Flex vertical gap={8}>
-                {d.inputs.context && (
-                  <Typography.Paragraph>
-                    {d.inputs.context}
-                  </Typography.Paragraph>
-                )}
                 <strong>{d.inputs.query}</strong>
-                {d.inputs.attachment_refs?.length ? (
-                  <span>{d.inputs.attachment_refs.join(" · ")}</span>
-                ) : null}
-                <ReviewFields draft={d} update={update} />
+                {!d.excluded && !d.duplicate && (
+                  <ReviewFields
+                    draft={d}
+                    update={update}
+                    shared={{
+                      refs:
+                        preview.data?.drafts[i].inputs.attachment_refs ?? [],
+                      change: (inputs) => update({ inputs }),
+                    }}
+                  />
+                )}
               </Flex>
             </Card>
           );
@@ -300,12 +236,32 @@ export function TraceImport({
 
 function ReviewFields({
   draft: d,
+  shared,
   update,
 }: {
   draft: TaskTraceDraft;
+  shared?: { refs: string[]; change: (inputs: TraceDraft["inputs"]) => void };
   update: (patch: Pick<TraceDraft, "label">) => void;
 }) {
   const e = useEvolutionText();
+  const requirements = (
+    <label>
+      {e(shared ? "scoreRequirements" : "requirements")}
+      <Input.TextArea
+        maxLength={shared ? 5000 : undefined}
+        rows={2}
+        value={d.label.requirements?.join("\n") || ""}
+        onChange={(ev) =>
+          update({
+            label: {
+              ...d.label,
+              requirements: ev.target.value.split("\n"),
+            },
+          })
+        }
+      />
+    </label>
+  );
   return (
     <>
       <Typography.Paragraph
@@ -321,9 +277,30 @@ function ReviewFields({
       )}
       {!d.duplicate && (
         <>
+          {shared && (
+            <Flex align="center" gap={8}>
+              <strong>{e("criteria")}</strong>
+              {!d.label.answer.trim() &&
+                !d.label.requirements?.some((r) => r.trim()) && (
+                  <Tag>{e("criteriaPending")}</Tag>
+                )}
+              {!!d.answer?.trim() && d.answer.length <= 5000 && (
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={() =>
+                    update({ label: { ...d.label, answer: d.answer! } })
+                  }
+                >
+                  {e("useOriginalAnswer")}
+                </Button>
+              )}
+            </Flex>
+          )}
           <label>
-            {e("expected")}
+            {e(shared ? "referenceOptional" : "expected")}
             <Input.TextArea
+              maxLength={shared ? 5000 : undefined}
               value={d.label.answer}
               rows={2}
               onChange={(ev) =>
@@ -333,21 +310,50 @@ function ReviewFields({
               }
             />
           </label>
-          <label>
-            {e("requirements")}
-            <Input.TextArea
-              rows={2}
-              value={d.label.requirements?.join("\n") || ""}
-              onChange={(ev) =>
-                update({
-                  label: {
-                    ...d.label,
-                    requirements: ev.target.value.split("\n"),
-                  },
-                })
-              }
+          {shared ? (
+            <Collapse
+              size="small"
+              items={[
+                {
+                  key: "advanced",
+                  label: e("advanced"),
+                  children: (
+                    <Flex vertical gap={8}>
+                      {requirements}
+                      <label>
+                        {e("taskContext")}
+                        <Input.TextArea
+                          maxLength={12000}
+                          rows={2}
+                          value={d.inputs.context ?? ""}
+                          onChange={(ev) =>
+                            shared.change({
+                              ...d.inputs,
+                              context: ev.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                      {shared.refs.length > 0 && (
+                        <Checkbox.Group
+                          options={shared.refs}
+                          value={d.inputs.attachment_refs}
+                          onChange={(refs) =>
+                            shared.change({
+                              ...d.inputs,
+                              attachment_refs: refs,
+                            })
+                          }
+                        />
+                      )}
+                    </Flex>
+                  ),
+                },
+              ]}
             />
-          </label>
+          ) : (
+            requirements
+          )}
         </>
       )}
     </>

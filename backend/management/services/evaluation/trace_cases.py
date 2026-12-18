@@ -57,7 +57,10 @@ def _input(reply, user_id, tenant_id, requested=None):
         except (PermissionError, ValueError) as exc:
             raise AppException(ErrorCode.COMMON_FORBIDDEN, "Attachment unavailable",
                                {"reason": "attachment_unavailable"}) from exc
-    return {"query": query, "attachment_refs": selected}
+    inputs = {"query": query, "attachment_refs": selected}
+    if requested and requested.context.strip():
+        inputs["context"] = requested.context.strip()
+    return inputs
 
 
 def _task_context(session, reply, inputs):

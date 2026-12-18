@@ -25,6 +25,7 @@ from statistics import mean
 
 from contracts.constants.constants import MAX_CONCURRENT_RUNS, MAX_EVALUATORS_PER_RUN, MAX_TOTAL_RUNS, MAX_TURNS_PER_SESSION
 from contracts.constants.constants import MAX_FAILURE_EXAMPLES
+from management.services.evaluation.standards import case_issue
 from management.db.evaluation.runs import count_active_runs, count_total_runs, create_agent_evaluation, create_agent_evaluation_cases, get_agent_evaluation, get_evaluation_case_scores, hard_delete_agent_evaluation, list_agent_evaluation_cases, list_agent_evaluations_by_agent, update_agent_evaluation_analysis_report, update_agent_evaluation_case_result, update_agent_evaluation_status
 from infrastructure.rdb.client import get_db_session
 from management.db.models import ModelRecord
@@ -97,6 +98,7 @@ def _validate_and_freeze_evaluators(
     tenant_id: str,
     field_mappings: dict | None,
     language: str,
+    cases: list[dict] | None = None,
 ) -> dict[str, Any] | None:
     """Validate evaluators and freeze their config into an immutable snapshot.
 
@@ -105,12 +107,15 @@ def _validate_and_freeze_evaluators(
     found, or are not in PUBLISHED status.
     """
     if not evaluator_ids:
+        if any(c.get("source_ref") for c in cases or []):
+            raise AppException(ErrorCode.AGENT_EVALUATION_EVALUATOR_REQUIRED)
         return None
     if len(evaluator_ids) > MAX_EVALUATORS_PER_RUN:
         raise AppException(
             ErrorCode.AGENT_EVALUATION_EVALUATOR_COUNT,
             "Too many evaluators selected (max 5)",
         )
+    evaluators = []
     for eid in evaluator_ids:
         ev = get_evaluator(eid, tenant_id)
         if not ev:
@@ -123,6 +128,11 @@ def _validate_and_freeze_evaluators(
                 ErrorCode.AGENT_EVALUATION_EVALUATOR_NOT_PUBLISHED,
                 f"Evaluator not published: {ev.get('name')}",
             )
+        evaluators.append(ev)
+    for case in cases or []:
+        if issue := case_issue(case, evaluators):
+            raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Incomplete case scoring criteria",
+                               {"reason": issue, "case_id": case.get("evaluation_set_case_id")})
     return {
         "evaluator_ids": evaluator_ids,
         "field_mappings": field_mappings or {},
@@ -198,8 +208,11 @@ def create_agent_evaluation_run_impl(
 ) -> dict[str, Any]:
     _check_run_limits(tenant_id)
 
+    set_cases = get_evaluation_set_cases_all(
+        evaluation_set_id=evaluation_set_id, tenant_id=tenant_id
+    ) if evaluation_set_id else None
     evaluator_config = _validate_and_freeze_evaluators(
-        evaluator_ids, tenant_id, field_mappings, language
+        evaluator_ids, tenant_id, field_mappings, language, set_cases
     )
 
     # Resolve the agent version once — both branches need it. Safe to hoist
@@ -224,9 +237,6 @@ def create_agent_evaluation_run_impl(
             evaluator_config,
         )
 
-    set_cases = get_evaluation_set_cases_all(
-        evaluation_set_id=evaluation_set_id, tenant_id=tenant_id
-    )
     if not set_cases:
         raise AppException(
             ErrorCode.AGENT_EVALUATION_SET_EMPTY, "Evaluation set has no cases"
