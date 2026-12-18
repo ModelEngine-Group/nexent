@@ -4,6 +4,7 @@
 import re
 from pathlib import Path
 
+from infrastructure.system_configuration.env_import import ENV_IMPORT_KEYS
 from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -55,15 +56,11 @@ LATER_SEEDS = {
 }
 
 
-def test_batch_two_keys_are_removed_from_the_deployment_example():
+def test_migrated_keys_are_removed_from_the_deployment_example():
     """Migrated keys leave the template; legacy .env values still import once."""
     example = (ROOT / "deploy/env/.env.example").read_text(encoding="utf-8")
     assignments = set(re.findall(r"(?m)^([A-Z0-9_]+)=", example))
-    batch_two = {
-        key for key, migration in LATER_SEEDS.items() if migration == BATCH2_MIGRATION
-    }
-    assert len(batch_two) == 23
-    assert batch_two.isdisjoint(assignments)
+    assert set(ENV_IMPORT_KEYS).isdisjoint(assignments)
 
 
 SEED_ROW = r"\('([A-Z0-9_]+)',\s*'([^']+)'::jsonb\)"
