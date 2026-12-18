@@ -47,8 +47,8 @@ from agentos.protocol import AgentResume
 from management.db.knowledge_base.repository import get_knowledge_info_by_tenant_id
 from management.services.agent.catalog import get_agent_by_name_impl
 from management.services.agent.runtime.client import forward_agent_stop, forward_conversation_resume, forward_northbound_run
-from infrastructure.agent_output.northbound import SSE_HEARTBEAT as _SSE_HEARTBEAT
-from infrastructure.agent_output.northbound import announce_chat_creation, finish_chat_response, with_sse_heartbeat
+from agent_execution.output.northbound import SSE_HEARTBEAT as _SSE_HEARTBEAT
+from agent_execution.output.northbound import announce_chat_creation, finish_chat_response, with_sse_heartbeat
 from management.services.agent.versions import list_published_agents_impl
 from management.services.conversation.service import (
     create_new_conversation,

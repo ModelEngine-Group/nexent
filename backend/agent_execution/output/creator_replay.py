@@ -7,7 +7,7 @@ import logging
 from redis.exceptions import RedisError
 
 from contracts.errors.exceptions import RuntimeCoordinationUnavailableError
-from infrastructure.agent_output.creator_events import creator_sse_chunks, unit_event
+from agent_execution.output.creator_events import creator_sse_chunks, unit_event
 from infrastructure.agent_stream_replay import ExecutionReplayUnavailable, follow_execution_replay, subscribe_shared_checkpoint
 from nexent.core.concurrency.errors import ThreadManagerError
 

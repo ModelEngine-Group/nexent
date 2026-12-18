@@ -47,3 +47,17 @@ class RuntimeUpstreamError(Exception):
         self.status_code = status_code
         self.content = content
         self.headers = headers
+
+
+class ConversationRunError(Exception):
+    """A rejected conversation operation, optionally associated with a claimed run."""
+
+    def __init__(self, status_code: int, detail: str | dict):
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+        self.claimed_run_id: str | None = None
+
+    @property
+    def already_active(self) -> bool:
+        return self.status_code == 409 and self.detail == {"code": "AGENTOS_RUN_ALREADY_ACTIVE"}

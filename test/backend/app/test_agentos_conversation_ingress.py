@@ -55,7 +55,8 @@ def post(client, operation, payload, *, signer=ACTOR, signed_operation=None):
 def test_signed_prepare_returns_snapshot_without_starting_runtime(client, monkeypatch):
     runtime_client = SimpleNamespace(find_active_run=AsyncMock(), start_prepared_run=AsyncMock())
 
-    async def claim(payload, user_id, tenant_id, dispatch, *, include_claim_headers):
+    async def claim(payload, user_id, tenant_id, dispatch, *, owner, include_claim_headers):
+        assert owner == "management"
         assert (user_id, tenant_id, include_claim_headers) == (ACTOR.user_id, ACTOR.tenant_id, True)
         return await dispatch(payload.model_copy(update={"claimed_run_id": REFERENCE.run_id}), user_id, tenant_id)
 
@@ -255,15 +256,24 @@ def test_resolve_cursorless_resume_keeps_distinct_legacy_and_prepared_plans(clie
 @pytest.mark.parametrize("exists", [False, True])
 def test_reject_closes_only_unconfirmed_turn(client, mocker, exists):
     turn = SimpleNamespace(reference=REFERENCE) if exists else None
-    call = mocker.patch.object(conversation_ingress, "run_blocking", return_value=turn)
+    from management.db.conversation import prepared_turn as turn_store
+
+    async def inline(name, fn, *args, lane, owner):
+        assert (lane, owner) == ("control-io", "management")
+        return fn(*args)
+
+    mocker.patch.object(conversation_ingress, "run_blocking", side_effect=inline)
+    lookup = mocker.patch.object(turn_store, "read_prepared_turn", return_value=turn)
+    close = mocker.patch.object(turn_store, "close_turn")
 
     response = post(client, ManagementOperation.REJECT_CONVERSATION, REFERENCE)
 
     assert response.status_code == 200
-    assert call.await_count == (2 if exists else 1)
+    lookup.assert_called_once_with(REFERENCE, ACTOR.user_id, ACTOR.tenant_id)
     if exists:
-        assert call.await_args.args == ("agentos-reject-prepared-turn", conversation_ingress.prepared_turn.store.close_turn, turn)
-        assert call.await_args.kwargs["only_unconfirmed"] is True
+        close.assert_called_once_with(turn, only_unconfirmed=True)
+    else:
+        close.assert_not_called()
 
 
 @pytest.mark.parametrize(("failure", "status", "detail"), [

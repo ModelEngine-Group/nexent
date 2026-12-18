@@ -26,7 +26,7 @@ with (
         ConversationRecord,
         ConversationSourceSearch,
     )
-from infrastructure.agent_output.stream import AssistantMessageProjection
+from agent_execution.output.stream import AssistantMessageProjection
 
 engine = create_engine(
     "postgresql+psycopg2://fixture-user:fixture-password@127.0.0.1:5432/source_reference"
@@ -191,7 +191,7 @@ try:
                         "agentos.knowledge": "/opt/backend/agentos/knowledge.py",
                         "management.db.conversation.models": "/opt/backend/management/db/conversation/models.py",
                         "management.db.conversation.repository": "/opt/backend/management/db/conversation/repository.py",
-                        "infrastructure.agent_output.stream": "/opt/infrastructure/agent_output/stream.py",
+                        "agent_execution.output.stream": "/opt/backend/agent_execution/output/stream.py",
                     }.items()
                 },
             }

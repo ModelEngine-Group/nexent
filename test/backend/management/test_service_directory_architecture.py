@@ -34,7 +34,6 @@ MIGRATED_MODULES = {
     'agent/preparation/context.py',
     'agent/runtime/ownership.py',
     'agent/conversation/preparation.py',
-    'agent/conversation/submission.py',
     'agent/preparation/core_policy.py',
     'agent/creator/run.py',
     'agent/icon.py',
@@ -615,4 +614,19 @@ def test_management_api_does_not_import_database_modules():
                 target = (prefix + alias.name).removeprefix("backend.")
                 if (target + ".").startswith(("management.db.", "infrastructure.rdb.")):
                     violations.append((str(source.relative_to(BACKEND_ROOT)), node.lineno, target))
+    assert not violations
+
+
+def test_management_services_do_not_import_fastapi():
+    violations = []
+    for source in MANAGEMENT_SERVICES.rglob("*.py"):
+        for node in ast.walk(ast.parse(source.read_bytes())):
+            if isinstance(node, ast.ImportFrom):
+                modules = [node.module or ""]
+            elif isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            else:
+                continue
+            if any(module.split(".")[0] == "fastapi" for module in modules):
+                violations.append((source.relative_to(MANAGEMENT_SERVICES), node.lineno))
     assert not violations

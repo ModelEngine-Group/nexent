@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from contracts.automation import ProjectedRun
 from agentos.protocol import (
     AgentRunReference,
     AgentStop,
@@ -451,7 +452,7 @@ async def test_local_automation_projection_persists_output_before_acknowledging(
     mocker.patch.object(automation_completion, "persist_prepared_assistant_projection", side_effect=persist)
     mocker.patch.object(automation_completion, "acknowledge_projection", side_effect=ack)
     result = await automation_completion._project(reference, run, ACTOR)
-    assert result == automation_completion.ProjectedRun(44, "completed", 4)
+    assert result == ProjectedRun(44, "completed", 4)
     resume.assert_awaited_once_with(reference, ACTOR)
     assert calls == ["commit", "ack"]
 

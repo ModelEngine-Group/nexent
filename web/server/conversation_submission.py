@@ -7,6 +7,8 @@ from functools import partial
 from contracts.agent import AgentRequest
 from agentos.protocol import CompatibilityConversationRun
 from fastapi import HTTPException
+
+from agentos.errors import ConversationRunError
 from nexent.core.concurrency import run_blocking
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse, Response
@@ -34,6 +36,10 @@ async def _dispatch_claimed(payload, user_id, tenant_id, dispatch, *, include_cl
                if include_claim_headers else {})
     try:
         response = await dispatch(payload, user_id, tenant_id)
+    except ConversationRunError as exc:
+        if include_claim_headers:
+            exc.claimed_run_id = payload.claimed_run_id
+        raise
     except HTTPException as exc:
         exc.headers = {**(exc.headers or {}), **headers}
         raise

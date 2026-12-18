@@ -15,7 +15,7 @@ from contracts.errors.exceptions import (
     AgentDraftEditError, AgentRunAlreadyActiveError, AppException, ForbiddenError, RunModelControlsError, RuntimeCapacityExceededError,
     RuntimeCoordinationUnavailableError, RuntimeQueueTimeoutError, UnauthorizedError, WorkbenchError,
 )
-from infrastructure.agent_output.agentos_events import iter_sse_frames
+from agent_execution.output.agentos_events import iter_sse_frames
 from agent_execution.output.creator_history import validate_creator_card_action
 from agent_execution.output.creator_stream import bind_creator_trajectory, with_creator_progress
 from agent_execution.output.skill_creation import project_creation_events

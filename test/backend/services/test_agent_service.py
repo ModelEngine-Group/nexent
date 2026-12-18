@@ -667,7 +667,7 @@ from management.services.conversation.service import (
 from agent_execution.preparation.context_inputs import (
     prepend_current_time,
 )
-from infrastructure.agent_output.stream import (
+from agent_execution.output.stream import (
     AssistantMessageProjection,
 )
 from management.services.agent.read import (
@@ -10338,7 +10338,7 @@ def test_extract_skill_file_upload_payloads_no_path():
 
 def test_transform_skill_files_to_standard_format():
     """_transform_skill_files_to_standard_format should convert skill file format to frontend format."""
-    from infrastructure.agent_output.artifacts import (
+    from agent_execution.output.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -10364,7 +10364,7 @@ def test_transform_skill_files_to_standard_format():
 
 def test_transform_skill_files_to_standard_format_missing_fields():
     """_transform_skill_files_to_standard_format should handle missing fields gracefully."""
-    from infrastructure.agent_output.artifacts import (
+    from agent_execution.output.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -10379,7 +10379,7 @@ def test_transform_skill_files_to_standard_format_missing_fields():
 def test_safe_agent_stream_error_chunk():
     """_safe_agent_stream_error_chunk should return sanitized error message."""
     from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
-    from infrastructure.agent_output.stream import safe_agent_stream_error_chunk
+    from agent_execution.output.stream import safe_agent_stream_error_chunk
 
     result = safe_agent_stream_error_chunk()
     assert SAFE_AGENT_STREAM_ERROR_MESSAGE in result
@@ -10883,7 +10883,7 @@ def test_delete_related_agent_impl_failure(mock_delete):
 
 def test_transform_skill_files_to_standard_format_ignores_preview_url():
     """An unapproved preview URL must not enter persisted attachment metadata."""
-    from infrastructure.agent_output.artifacts import (
+    from agent_execution.output.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -10902,7 +10902,7 @@ def test_transform_skill_files_to_standard_format_ignores_preview_url():
 
 def test_transform_skill_files_to_standard_format_empty_list():
     """_transform_skill_files_to_standard_format should return empty list for empty input."""
-    from infrastructure.agent_output.artifacts import (
+    from agent_execution.output.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -10932,7 +10932,7 @@ def test_extract_json_objects_from_text_empty_after_parse():
 def test_safe_agent_stream_error_chunk_format():
     """_safe_agent_stream_error_chunk should return properly formatted SSE error."""
     from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
-    from infrastructure.agent_output.stream import safe_agent_stream_error_chunk
+    from agent_execution.output.stream import safe_agent_stream_error_chunk
 
     result = safe_agent_stream_error_chunk()
 
@@ -10976,7 +10976,7 @@ def test_extract_skill_file_upload_payloads_multiple_objects():
 
 def test_safe_agent_stream_error_chunk_contains_type():
     """_safe_agent_stream_error_chunk should return error chunk with type."""
-    from infrastructure.agent_output.stream import (
+    from agent_execution.output.stream import (
         safe_agent_stream_error_chunk as _safe_agent_stream_error_chunk,
     )
 
@@ -11087,7 +11087,7 @@ def test_check_agent_value_duplicate_mismatched_case():
 # Tests for _safe_agent_stream_error_chunk with multiple calls
 def test_safe_agent_stream_error_chunk_consistent():
     """_safe_agent_stream_error_chunk should return consistent output."""
-    from infrastructure.agent_output.stream import (
+    from agent_execution.output.stream import (
         safe_agent_stream_error_chunk as _safe_agent_stream_error_chunk,
     )
 
@@ -11117,7 +11117,7 @@ def test_extract_json_objects_nested():
 # Tests for transform_skill_files with missing url fields
 def test_transform_skill_files_missing_url_fields():
     """_transform_skill_files_to_standard_format should handle missing URL fields."""
-    from infrastructure.agent_output.artifacts import (
+    from agent_execution.output.artifacts import (
         transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
     )
 
@@ -11998,7 +11998,7 @@ class TestTransformSkillFilesToStandardFormat:
 
     def test_transform_skill_files_empty(self):
         """Test _transform_skill_files_to_standard_format returns empty list for empty input."""
-        from infrastructure.agent_output.artifacts import (
+        from agent_execution.output.artifacts import (
             transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
         )
 
@@ -12007,7 +12007,7 @@ class TestTransformSkillFilesToStandardFormat:
 
     def test_transform_skill_files_full_fields(self):
         """Test _transform_skill_files_to_standard_format transforms complete upload results."""
-        from infrastructure.agent_output.artifacts import (
+        from agent_execution.output.artifacts import (
             transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
         )
 
@@ -12033,7 +12033,7 @@ class TestTransformSkillFilesToStandardFormat:
 
     def test_transform_skill_files_ignores_preview_url(self):
         """Temporary preview URLs are not part of the permanent file contract."""
-        from infrastructure.agent_output.artifacts import (
+        from agent_execution.output.artifacts import (
             transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
         )
 
@@ -12051,7 +12051,7 @@ class TestTransformSkillFilesToStandardFormat:
 
     def test_transform_skill_files_uses_size_fallback(self):
         """Test _transform_skill_files_to_standard_format uses 'size' as fallback for 'file_size'."""
-        from infrastructure.agent_output.artifacts import (
+        from agent_execution.output.artifacts import (
             transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
         )
 
@@ -12066,7 +12066,7 @@ class TestTransformSkillFilesToStandardFormat:
 
     def test_transform_skill_files_multiple(self):
         """Test _transform_skill_files_to_standard_format transforms multiple files."""
-        from infrastructure.agent_output.artifacts import (
+        from agent_execution.output.artifacts import (
             transform_skill_files_to_standard_format as _transform_skill_files_to_standard_format,
         )
 
@@ -12085,7 +12085,7 @@ class TestSafeAgentStreamErrorChunk:
 
     def test_safe_agent_stream_error_chunk_format(self):
         """Test _safe_agent_stream_error_chunk returns properly formatted SSE chunk."""
-        from infrastructure.agent_output.stream import (
+        from agent_execution.output.stream import (
             safe_agent_stream_error_chunk as _safe_agent_stream_error_chunk,
         )
 
@@ -12097,7 +12097,7 @@ class TestSafeAgentStreamErrorChunk:
 
     def test_safe_agent_stream_error_chunk_contains_safe_message(self):
         """Test _safe_agent_stream_error_chunk contains safe error message."""
-        from infrastructure.agent_output.stream import (
+        from agent_execution.output.stream import (
             safe_agent_stream_error_chunk as _safe_agent_stream_error_chunk,
         )
 

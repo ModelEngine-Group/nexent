@@ -6,7 +6,7 @@ from copy import deepcopy
 
 import pytest
 
-from infrastructure.agent_output.stream import (
+from agent_execution.output.stream import (
     remove_answer_only_steps,
     resolve_answer_completion,
 )

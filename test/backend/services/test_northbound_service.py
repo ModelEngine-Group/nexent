@@ -14,7 +14,10 @@ import sys
 import os
 import types
 from pathlib import Path
-from agentos.errors import RuntimeMetadataValidationCode, RuntimeMetadataValidationError
+from agentos.errors import (
+    RuntimeMetadataValidationCode, RuntimeMetadataValidationError, RuntimeServiceTimeoutError,
+    RuntimeServiceUnavailableError, RuntimeUpstreamError,
+)
 from unittest.mock import MagicMock, AsyncMock, patch
 
 import pytest
@@ -52,23 +55,10 @@ class UnauthorizedError(Exception):
 class ConversationNotFoundError(Exception):
     pass
 
-class RuntimeServiceTimeoutError(Exception):
-    pass
-
-class RuntimeServiceUnavailableError(Exception):
-    pass
-
-class RuntimeUpstreamError(Exception):
-    pass
-
-
 consts_exceptions_mod = types.ModuleType("contracts.errors.exceptions")
 consts_exceptions_mod.LimitExceededError = LimitExceededError
 consts_exceptions_mod.UnauthorizedError = UnauthorizedError
 consts_exceptions_mod.ConversationNotFoundError = ConversationNotFoundError
-consts_exceptions_mod.RuntimeServiceTimeoutError = RuntimeServiceTimeoutError
-consts_exceptions_mod.RuntimeServiceUnavailableError = RuntimeServiceUnavailableError
-consts_exceptions_mod.RuntimeUpstreamError = RuntimeUpstreamError
 consts_exceptions_mod.AppException = AppException
 consts_exceptions_mod.RuntimeMetadataValidationError = RuntimeMetadataValidationError
 install_shared_contract_stub(consts_exceptions_mod, 'exceptions')
@@ -125,7 +115,9 @@ sys.modules["database"] = db_package
 
 # Mock token_db
 token_db_mod = types.ModuleType("management.db.identity.token")
-token_db_mod.log_token_usage = MagicMock(return_value=1)
+usage_mod = types.ModuleType("infrastructure.rdb.token_usage")
+usage_mod.log_token_usage = MagicMock(return_value=1)
+sys.modules["infrastructure.rdb.token_usage"] = usage_mod
 token_db_mod.get_latest_usage_metadata = MagicMock(return_value={"query": "test"})
 sys.modules["management.db.identity.token"] = token_db_mod
 
@@ -241,6 +233,7 @@ knowledge_scope_service_mod.LOCAL_TOOL_CLASS = "KnowledgeBaseSearchTool"
 knowledge_scope_service_mod.AIDP_TOOL_CLASS = "AidpSearchTool"
 knowledge_scope_service_mod.get_agent_knowledge_capabilities = MagicMock()
 sys.modules["management.services.knowledge_base.scope"] = knowledge_scope_service_mod
+sys.modules["agent_execution.preparation.knowledge_scope"] = knowledge_scope_service_mod
 
 vectordatabase_service_mod = types.ModuleType("management.services.knowledge_base.service")
 vectordatabase_service_mod.ElasticSearchService = MagicMock()
@@ -311,8 +304,8 @@ def reset_test_isolation():
     ns._RATE_STATE.clear()
     ns.get_conversation_service.reset_mock(side_effect=True)
     ns.get_conversation_service.return_value = {"conversation_id": 123}
-    token_db_mod.log_token_usage.reset_mock(side_effect=True)
-    token_db_mod.log_token_usage.return_value = 1
+    usage_mod.log_token_usage.reset_mock(side_effect=True)
+    usage_mod.log_token_usage.return_value = 1
     agent_version_mod.list_published_agents_impl.reset_mock(side_effect=True)
     agent_version_mod.list_published_agents_impl.return_value = [
         {"agent_id": 1, "name": "test_agent", "description": "Test agent"}
@@ -737,7 +730,7 @@ class TestStartStreamingChat:
                 meta_data={"key": "value"}
             )
 
-            token_db_mod.log_token_usage.assert_called()
+            usage_mod.log_token_usage.assert_called()
 
     async def test_start_streaming_chat_rate_limit_exceeded(self):
         """Test that rate limit exceeded is properly propagated."""
@@ -782,7 +775,7 @@ class TestStartStreamingChat:
     async def test_start_streaming_chat_no_token_id_no_logging(self):
         """Test that token usage is not logged when token_id is 0."""
         ctx = MockNorthboundContext(token_id=0)
-        token_db_mod.log_token_usage.reset_mock()
+        usage_mod.log_token_usage.reset_mock()
 
         mock_response = MagicMock()
         mock_response.headers = {}
@@ -803,7 +796,7 @@ class TestStartStreamingChat:
                 query="test query"
             )
 
-            token_db_mod.log_token_usage.assert_not_called()
+            usage_mod.log_token_usage.assert_not_called()
 
     async def test_start_streaming_chat_with_attachments(self):
         """Test streaming chat with attachment normalization."""
@@ -979,11 +972,11 @@ class TestStopChat:
     async def test_stop_chat_logs_token_usage(self):
         """Test that token usage is logged when token_id > 0."""
         ctx = MockNorthboundContext(token_id=1)
-        token_db_mod.log_token_usage.reset_mock()
+        usage_mod.log_token_usage.reset_mock()
 
         await ns.stop_chat(ctx=ctx, conversation_id=123, meta_data={"test": "data"})
 
-        token_db_mod.log_token_usage.assert_called_once_with(
+        usage_mod.log_token_usage.assert_called_once_with(
             token_id=1,
             call_function_name="stop_chat_stream",
             related_id=123,
@@ -994,18 +987,18 @@ class TestStopChat:
     async def test_stop_chat_no_token_id_no_logging(self):
         """Test that token usage is not logged when token_id is 0."""
         ctx = MockNorthboundContext(token_id=0)
-        token_db_mod.log_token_usage.reset_mock()
+        usage_mod.log_token_usage.reset_mock()
 
         await ns.stop_chat(ctx=ctx, conversation_id=123)
 
-        token_db_mod.log_token_usage.assert_not_called()
+        usage_mod.log_token_usage.assert_not_called()
 
     @pytest.mark.parametrize(
         "runtime_error",
         [
             RuntimeServiceTimeoutError("timed out"),
             RuntimeServiceUnavailableError("unavailable"),
-            RuntimeUpstreamError("upstream error"),
+            RuntimeUpstreamError(502, b"upstream error", {}),
         ],
     )
     async def test_stop_chat_preserves_runtime_errors(self, runtime_error):
@@ -1140,11 +1133,11 @@ class TestGetConversationHistoryInternal:
         """Test that internal function does not log token usage."""
         ctx = MockNorthboundContext(token_id=1)
         conversation_db_mod.get_conversation_messages.return_value = []
-        token_db_mod.log_token_usage.reset_mock()
+        usage_mod.log_token_usage.reset_mock()
 
         await ns.get_conversation_history_internal(ctx=ctx, conversation_id=123)
 
-        token_db_mod.log_token_usage.assert_not_called()
+        usage_mod.log_token_usage.assert_not_called()
 
     async def test_get_conversation_history_internal_minio_files_as_json_string(self):
         """Test that minio_files stored as a JSON string is parsed back into a list.
@@ -1485,7 +1478,7 @@ class TestUpdateConversationTitle:
     async def test_update_conversation_title_logs_token_usage(self):
         """Test that token usage is logged when token_id > 0."""
         ctx = MockNorthboundContext(token_id=1)
-        token_db_mod.log_token_usage.reset_mock()
+        usage_mod.log_token_usage.reset_mock()
 
         await ns.update_conversation_title(
             ctx=ctx,
@@ -1494,7 +1487,7 @@ class TestUpdateConversationTitle:
             meta_data={"source": "api"}
         )
 
-        token_db_mod.log_token_usage.assert_called_once_with(
+        usage_mod.log_token_usage.assert_called_once_with(
             token_id=1,
             call_function_name="update_conversation_title",
             related_id=123,
@@ -1616,7 +1609,7 @@ class TestStartStreamingChatErrorHandling:
         mock_response.headers = {}
         mock_response.status_code = 200
         runtime_proxy_mod.forward_northbound_run.return_value = mock_response
-        token_db_mod.log_token_usage.side_effect = Exception("Logging failed")
+        usage_mod.log_token_usage.side_effect = Exception("Logging failed")
 
         async def mock_get_history(*args, **kwargs):
             return {"data": {"history": []}}
@@ -1726,7 +1719,7 @@ class TestStopChatErrorHandling:
     async def test_stop_chat_token_logging_failure(self):
         """Test that token logging failure is handled gracefully."""
         ctx = MockNorthboundContext(token_id=1)
-        token_db_mod.log_token_usage.side_effect = Exception("Logging failed")
+        usage_mod.log_token_usage.side_effect = Exception("Logging failed")
 
         with patch(
             "management.services.northbound.service.forward_agent_stop",
@@ -1831,7 +1824,7 @@ class TestUpdateConversationTitleErrorHandling:
     async def test_update_conversation_title_token_logging_failure(self):
         """Test that token logging failure is handled gracefully."""
         ctx = MockNorthboundContext(token_id=1)
-        token_db_mod.log_token_usage.side_effect = Exception("Logging failed")
+        usage_mod.log_token_usage.side_effect = Exception("Logging failed")
         # Ensure update_conversation_title_service succeeds
         conv_mgmt_mod.update_conversation_title.side_effect = None
         conv_mgmt_mod.update_conversation_title.return_value = True

@@ -2,8 +2,8 @@
 
 """Publish only owned, stable artifact metadata across the public stream boundary."""
 
-from infrastructure.agent_output.agentos_events import present_legacy_journal
-from infrastructure.agent_output.artifacts import enrich_file_uploads_with_presigned_urls
+from agent_execution.output.agentos_events import present_legacy_journal
+from agent_execution.output.artifacts import enrich_file_uploads_with_presigned_urls
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -12,7 +12,7 @@ import pytest
 from starlette.responses import StreamingResponse
 
 from agentos.protocol import AgentResume
-from infrastructure.agent_output.agentos_events import _present_observer
+from agent_execution.output.agentos_events import _present_observer
 from management.services.agent.runtime import events as events
 
 RUN_ID = "a" * 32

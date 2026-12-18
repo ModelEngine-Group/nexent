@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from web.server.agentos_lifecycle import run_until_disconnect
-from infrastructure.agent_output.stream import ClosingStreamingResponse
+from agent_execution.output.stream import ClosingStreamingResponse
 
 router = APIRouter(prefix="/nb/a2a")
 _STREAM_HEADERS = {"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}

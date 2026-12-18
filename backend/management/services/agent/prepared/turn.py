@@ -10,9 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
-from starlette.responses import JSONResponse
 
 from agentos.protocol import REPLAY_COUNT_HEADER, AgentMessageRunLookup, AgentResume, AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
@@ -29,14 +27,14 @@ from contracts.errors.exceptions import (
     WorkbenchConfigVersionConflict,
     WorkbenchError,
 )
-from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
+from agentos.errors import ConversationRunError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from agent_execution.preparation.tool_config import AUTOMATION_PROPOSAL_TOOL
 from infrastructure.rdb.agent_admission import AdmissionScopeError, conversation_claim_scope, set_conversation_admission
 from infrastructure.rdb.conversation_turn_metrics import finalize_turn_metrics, read_turn_metrics
 from management.db.conversation import prepared_turn as store
 from management.db.conversation.repository import get_conversation
 from infrastructure.rdb.conversation_projection import get_prepared_projection_receipt
-from infrastructure.agent_output.agentos_events import knowledge_scope_event_content, present_legacy_journal
+from agent_execution.output.agentos_events import knowledge_scope_event_content, present_legacy_journal
 from management.services.agent.runtime.events import present_public_resume
 from nexent.core.agents.prompt.user_context import strip_current_time_prefix
 from management.services.agent.preparation.evaluation_snapshot import prepare_conversation_snapshot, prepare_native_knowledge
@@ -72,12 +70,12 @@ def with_submission_key(payload):
 
 
 def _not_owned():
-    return HTTPException(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"})
+    return ConversationRunError(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"})
 
 
 def active_turn_conflict():
-    return HTTPException(
-        status_code=409, detail={"code": "AGENTOS_RUN_ALREADY_ACTIVE"}, headers={"X-Stream-Status": "conflict"},
+    return ConversationRunError(
+        status_code=409, detail={"code": "AGENTOS_RUN_ALREADY_ACTIVE"},
     )
 
 
@@ -85,8 +83,8 @@ def _metadata_conflict(error):
     return AppException(ErrorCode.CHAT_METADATA_VERSION_CONFLICT, details={"current_version": error.current_version})
 
 
-def _workbench_conflict(error: WorkbenchConfigVersionConflict) -> HTTPException:
-    return HTTPException(status_code=409, detail={
+def _workbench_conflict(error: WorkbenchConfigVersionConflict) -> ConversationRunError:
+    return ConversationRunError(status_code=409, detail={
         "code": "WORKBENCH_CONFIG_VERSION_CONFLICT", "current_version": error.current_version,
     })
 
@@ -101,7 +99,7 @@ async def _prepare_workbench(request, conversation_id, user_id, tenant_id):
         if conversation is None:
             raise _not_owned()
         if not isinstance(conversation.get("workbench_config"), dict):
-            raise HTTPException(status_code=403, detail="Conversation belongs to a different chat entrypoint")
+            raise ConversationRunError(status_code=403, detail="Conversation belongs to a different chat entrypoint")
     return await _io("prepared-workbench-plan", prepare_portable_workbench, request, conversation, user_id, tenant_id)
 
 
@@ -172,7 +170,7 @@ async def stage_conversation_turn(
             if native_conversation is None:
                 raise _not_owned()
             if isinstance(native_conversation.get("workbench_config"), dict):
-                raise HTTPException(status_code=403, detail="Conversation belongs to a different chat entrypoint")
+                raise ConversationRunError(status_code=403, detail="Conversation belongs to a different chat entrypoint")
         previous_scope = native_conversation.get("knowledge_scope") if native_conversation is not None else None
         native_knowledge = None
         if workbench is None and (request.knowledge_scope is not None or isinstance(previous_scope, dict)):
@@ -246,7 +244,7 @@ async def stage_conversation_turn(
                 automation["confirmation_action"] = chat_confirmation.action
                 automation["confirmation_proposal_id"] = chat_confirmation.proposal_id
         if (request.entrypoint == "automation" or chat_confirmation) and automation is None:
-            raise HTTPException(status_code=422, detail={"code": "AUTOMATION_PROPOSAL_UNAVAILABLE"})
+            raise ConversationRunError(status_code=422, detail={"code": "AUTOMATION_PROPOSAL_UNAVAILABLE"})
         creation = {"initial_title": initial_title} if initial_title is not None else {}
         if initial_title is not None:
             if request.model_id is not None:
@@ -305,11 +303,11 @@ async def stage_conversation_turn(
         if isinstance(exc, WorkbenchConfigVersionConflict):
             raise _workbench_conflict(exc) from exc
         if isinstance(exc, WorkbenchError):
-            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
+            raise ConversationRunError(status_code=exc.status_code, detail={"code": exc.code}) from exc
         if isinstance(exc, RunModelControlsError):
-            raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
+            raise ConversationRunError(status_code=exc.status_code, detail=exc.to_detail()) from exc
         if isinstance(exc, ValidationError):
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise ConversationRunError(status_code=422, detail=str(exc)) from exc
         raise
 
     return StagedConversationTurn(
@@ -366,7 +364,7 @@ async def confirm_conversation_turn(turn: store.PreparedTurn, client) -> store.P
         if isinstance(exc, WorkbenchConfigVersionConflict):
             raise _workbench_conflict(exc) from exc
         if isinstance(exc, WorkbenchError):
-            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
+            raise ConversationRunError(status_code=exc.status_code, detail={"code": exc.code}) from exc
         raise active_turn_conflict() from exc
     if confirmed is None:
         raise RuntimeServiceUnavailableError("Prepared conversation admission is no longer pending")
@@ -452,9 +450,9 @@ async def resolve_cursorless_resume(conversation_id, user_id, tenant_id, client)
         current = await _io("prepared-turn-cursorless-resume", store.read_cursorless_resume,
                             conversation_id, user_id, tenant_id)
     except AdmissionScopeError as exc:
-        raise HTTPException(status_code=403, detail="Conversation is not accessible to the current identity") from exc
+        raise ConversationRunError(status_code=403, detail="Conversation is not accessible to the current identity") from exc
     except WorkbenchError as exc:
-        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
+        raise ConversationRunError(status_code=exc.status_code, detail={"code": exc.code}) from exc
     if isinstance(current, store.LegacyResumeReceipt):
         state = await _inspect_legacy_run(conversation_id, current.run_id, user_id, tenant_id, client)
         current = _confirmed_legacy_status(conversation_id, current, state)
@@ -473,9 +471,9 @@ async def resolve_cursorless_resume(conversation_id, user_id, tenant_id, client)
 async def resume_cursorless(conversation_id, user_id, tenant_id, client):
     current = await resolve_cursorless_resume(conversation_id, user_id, tenant_id, client)
     if current == NO_ASSISTANT_MESSAGE:
-        return JSONResponse({"status": None, "message": "Stream already None: no_assistant_message"})
+        return {"status": None, "message": "Stream already None: no_assistant_message"}
     if isinstance(current, str):
-        return JSONResponse({"status": current, "message": f"Stream already {current}: backend_{current}"})
+        return {"status": current, "message": f"Stream already {current}: backend_{current}"}
     if current is not None:
         return await resume_turn(current, client)
     return await _resume_tracked_legacy(conversation_id, user_id, tenant_id, client)
@@ -517,7 +515,7 @@ async def find_legacy_resume_cursor(conversation_id, user_id, tenant_id, client)
         last_unit = await _io("legacy-run-resume-index", store.read_legacy_resume_index,
                               conversation_id, state.assistant_message_id, user_id, tenant_id)
     except AdmissionScopeError as exc:
-        raise HTTPException(status_code=403, detail="Conversation is not accessible to the current identity") from exc
+        raise ConversationRunError(status_code=403, detail="Conversation is not accessible to the current identity") from exc
     if last_unit is None:
         return None
 
@@ -562,7 +560,7 @@ async def terminal_metrics_for_resume(reference, user_id, tenant_id, client):
 
 async def resume_turn(turn, client):
     if turn.assistant_message_id is None:
-        return JSONResponse({"status": "streaming", "message": "Waiting for Runtime admission"})
+        return {"status": "streaming", "message": "Waiting for Runtime admission"}
     return await _stream_turn(turn, client, resumed=True)
 
 
@@ -651,3 +649,13 @@ def read_owned_turn(reference, user_id, tenant_id):
         return store.read_prepared_turn(reference, user_id, tenant_id)
     except AdmissionScopeError as exc:
         raise PermissionError() from exc
+
+
+def reject_unconfirmed_turn(reference, user_id, tenant_id):
+    """Ignore an absent turn and never close one confirmed during the lookup."""
+    try:
+        turn = read_owned_turn(reference, user_id, tenant_id)
+    except PermissionError as exc:
+        raise _not_owned() from exc
+    if turn is not None:
+        store.close_turn(turn, only_unconfirmed=True)

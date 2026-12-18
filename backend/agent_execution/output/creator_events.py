@@ -3,7 +3,7 @@
 
 import json
 
-from infrastructure.agent_output.runtime_output import is_runtime_event
+from agent_execution.output.runtime_output import is_runtime_event
 
 
 _ENVELOPE_TYPES = {

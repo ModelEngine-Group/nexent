@@ -2,13 +2,13 @@
 """
 Unit tests for A2A Agent Adapter.
 
-Tests the A2AAgentAdapter class in infrastructure/agent_output/a2a.py.
+Tests the A2AAgentAdapter class in backend/agent_execution/output/a2a.py.
 """
 import pytest
 from unittest.mock import MagicMock, patch
 import json
 
-from infrastructure.agent_output.a2a import A2AAgentAdapter, a2a_agent_adapter
+from agent_execution.output.a2a import A2AAgentAdapter, a2a_agent_adapter
 from contracts.a2a import A2AExecutionContext
 
 

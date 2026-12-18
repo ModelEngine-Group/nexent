@@ -6,8 +6,7 @@ import logging
 from functools import partial
 
 from anyio import CancelScope
-from fastapi import HTTPException
-from fastapi.responses import StreamingResponse
+from starlette.responses import StreamingResponse
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -41,7 +40,7 @@ from contracts.errors.exceptions import (
     ValidationError,
     WorkbenchError,
 )
-from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from agentos.errors import ConversationRunError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
 from infrastructure.redis.workbench_debug_grant import (
@@ -50,7 +49,7 @@ from infrastructure.redis.workbench_debug_grant import (
     open_workbench_debug_grant,
 )
 from infrastructure.agentos_client import AgentOSClient
-from infrastructure.agent_output.agentos_events import active_run_error_response, debug_preparation_events
+from agent_execution.output.agentos_events import active_run_error_response, debug_preparation_events
 from management.services.agent.runtime.events import present_ephemeral_stream, present_public_resume
 from nexent.core.concurrency import run_blocking
 from agent_execution.output.creator_stream import bind_creator_trajectory
@@ -71,7 +70,6 @@ async def apply_creator_prompt_in_runtime(scope, action, data, *, resume_confirm
 
     from agentos.creator_ingress import CreatorPromptAction
     from contracts.errors.exceptions import AgentDraftEditError, RuntimeCoordinationUnavailableError
-    from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
     from infrastructure.redis.nl2agent_state import ResourceStateError
 
     payload = CreatorPromptAction(
@@ -116,7 +114,7 @@ async def grant_prepared_debug(prepared, user_id, tenant_id):
             scope, ServicePrincipal(user_id, tenant_id), mounts, lane="control-io", owner="management",
         )
     except (RedisError, WorkbenchDebugGrantUnavailable) as exc:
-        raise HTTPException(status_code=503, detail={"code": "AGENTOS_WORKBENCH_SCOPE_UNAVAILABLE"}) from exc
+        raise ConversationRunError(status_code=503, detail={"code": "AGENTOS_WORKBENCH_SCOPE_UNAVAILABLE"}) from exc
     return scope
 
 
@@ -177,8 +175,8 @@ async def forward_northbound_run(
         response = await forward_conversation_run(
             payload, user_id, tenant_id, northbound=True, complete_answer=final_answer_mode == "complete",
         )
-    except HTTPException as exc:
-        if exc.status_code != 409 or exc.detail != {"code": "AGENTOS_RUN_ALREADY_ACTIVE"}:
+    except ConversationRunError as exc:
+        if not exc.already_active:
             raise
     except RuntimeUpstreamError as exc:
         if exc.status_code != 409 or exc.headers.get("X-Stream-Status") != "conflict":
@@ -197,30 +195,31 @@ async def forward_conversation_run(
 ):
     request = AgentRequest.model_validate(payload.request)
     if payload.resume and (request.is_debug or (request.conversation_id or 0) <= 0):
-        raise HTTPException(status_code=422, detail={"code": "AGENTOS_INVALID_RESUME_REQUEST"})
+        raise ConversationRunError(status_code=422, detail={"code": "AGENTOS_INVALID_RESUME_REQUEST"})
     if request.entrypoint == "workbench" and not ENABLE_AGENT_WORKBENCH:
-        raise HTTPException(status_code=404, detail={"code": "WORKBENCH_DISABLED"})
+        raise ConversationRunError(status_code=404, detail={"code": "WORKBENCH_DISABLED"})
 
     from management.services.agent.prepared import turn as prepared_turn
-    from management.services.agent.conversation.submission import submit_conversation
+    from web.server.conversation_submission import submit_conversation
 
     client = _agentos_client()
     saved_user = None
     if payload.user_message == "saved":
         if request.is_debug or payload.resume or (request.conversation_id or 0) <= 0:
-            raise HTTPException(status_code=422, detail={"code": "AGENTOS_INVALID_SAVED_USER_REQUEST"})
+            raise ConversationRunError(status_code=422, detail={"code": "AGENTOS_INVALID_SAVED_USER_REQUEST"})
+        from management.db.conversation import prepared_turn as turn_store
         from nexent.core.agents.prompt.user_context import strip_current_time_prefix
 
         message_index = 2 * sum(item.role == "user" for item in request.history or [])
         try:
             saved_user = await run_blocking(
-                "saved-user-source", prepared_turn.store.read_saved_user_turn,
+                "saved-user-source", turn_store.read_saved_user_turn,
                 request.conversation_id, user_id, tenant_id, message_index,
                 strip_current_time_prefix(request.query), request.minio_files, lane="control-io", owner="management",
             )
         except AdmissionScopeError as exc:
-            raise HTTPException(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"}) from exc
-        except prepared_turn.store.PreparedTurnConflict as exc:
+            raise ConversationRunError(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"}) from exc
+        except turn_store.PreparedTurnConflict as exc:
             raise prepared_turn.active_turn_conflict() from exc
         if payload.idempotency_key is None:
             payload = payload.model_copy(update={"idempotency_key": f"saved-message-{saved_user.message_id}"})
@@ -234,9 +233,9 @@ async def forward_conversation_run(
                 request, user_id, tenant_id, language=payload.language, timezone=payload.timezone,
             )
         except RunModelControlsError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
+            raise ConversationRunError(status_code=exc.status_code, detail=exc.to_detail()) from exc
         except WorkbenchError as exc:
-            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
+            raise ConversationRunError(status_code=exc.status_code, detail={"code": exc.code}) from exc
         if prepared is not None:
             response = await _run_prepared_debug(client, prepared, user_id, tenant_id)
             public = present_ephemeral_stream(
@@ -282,7 +281,7 @@ async def forward_conversation_run(
     if candidate or payload.idempotency_key is not None:
         return await submit_conversation(
             prepared_turn.with_submission_key(payload), user_id, tenant_id, dispatch,
-            include_claim_headers=not (northbound or temporary_workbench_claim),
+            owner="management", include_claim_headers=not (northbound or temporary_workbench_claim),
         )
     return await dispatch(payload, user_id, tenant_id)
 

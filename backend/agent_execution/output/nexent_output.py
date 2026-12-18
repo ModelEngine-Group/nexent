@@ -4,7 +4,7 @@
 import json
 import logging
 
-from infrastructure.agent_output.creator_events import unpack_creator_event
+from agent_execution.output.creator_events import unpack_creator_event
 
 logger = logging.getLogger(__name__)
 _TERMINAL_MISSING = "NEXENT_TERMINAL_MISSING"

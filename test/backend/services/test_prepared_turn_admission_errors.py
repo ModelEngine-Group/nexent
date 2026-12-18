@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from agentos.errors import ConversationRunError
 from pydantic import ValidationError as RequestValidationError
 from starlette.responses import Response
 
@@ -76,7 +76,7 @@ async def test_public_retry_never_dispatches_an_unusable_source(flow, mocker, er
     reject = mocker.patch.object(prepared_turn, "reject_unstaged_turn")
     request = AgentRequest.model_validate({**PAYLOAD.request, "retry_user_message_id": 23, "retry_message_index": 4})
 
-    with pytest.raises(HTTPException if isinstance(error, prepared_turn.AdmissionScopeError) else AppException) as exc:
+    with pytest.raises(ConversationRunError if isinstance(error, prepared_turn.AdmissionScopeError) else AppException) as exc:
         await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, runtime)
 
     if isinstance(error, prepared_turn.AdmissionScopeError):
@@ -108,7 +108,7 @@ async def test_automation_turn_requires_compiled_proposal_binding_before_runtime
     request = AgentRequest.model_validate({**PAYLOAD.request, "entrypoint": "automation", "enable_automation_tool": True})
 
     assert prepared_turn.is_prepared_candidate(PAYLOAD, request)
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(ConversationRunError) as exc:
         await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, runtime)
 
     assert exc.value.status_code == 422
@@ -168,7 +168,7 @@ async def test_preparation_rejects_claim_before_runtime_admission(flow, mocker, 
     reject = mocker.patch.object(prepared_turn, "set_conversation_admission")
     request = AgentRequest.model_validate(PAYLOAD.request)
 
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(ConversationRunError) as exc:
         await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, runtime)
 
     assert exc.value.status_code == status
@@ -192,7 +192,7 @@ async def test_confirmation_rejects_and_fences_an_unbound_runtime(flow, error, s
     _, _, runtime, staged = flow
     turn_store.confirm_turn.side_effect = error
     runtime.stop_run = AsyncMock(side_effect=RuntimeUpstreamError(404, b"", {}))
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(ConversationRunError) as exc:
         await prepared_turn.start_turn(PAYLOAD, AgentRequest.model_validate(PAYLOAD.request), *ACTOR, runtime)
     assert (exc.value.status_code, exc.value.detail["code"]) == (status, code)
     runtime.stop_run.assert_awaited_once_with(AgentStop(**REFERENCE.model_dump(), prevent_start=True), *ACTOR)
@@ -295,7 +295,7 @@ async def test_existing_thread_cannot_switch_its_chat_entrypoint(flow, mocker, r
         query="question", conversation_id=42, agent_id=7, entrypoint=requested if requested == "workbench" else None,
         enable_automation_tool=False,
     )
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(ConversationRunError) as exc:
         await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, runtime)
     assert exc.value.status_code == 403
     assert "different chat entrypoint" in exc.value.detail
@@ -329,7 +329,7 @@ async def test_legacy_resume_only_adapts_the_same_scoped_run(flow, mocker, case)
 
     if case in {"lookup-failed", "other-run", "revoked"}:
         failure = {"lookup-failed": RuntimeUpstreamError, "other-run": RuntimeServiceUnavailableError,
-                   "revoked": HTTPException}[case]
+                   "revoked": ConversationRunError}[case]
         with pytest.raises(failure):
             await prepared_turn._resume_tracked_legacy(42, *ACTOR, runtime)
     else:
@@ -348,7 +348,7 @@ async def test_legacy_resume_only_adapts_the_same_scoped_run(flow, mocker, case)
 async def test_cursorless_resume_preserves_permission_and_feature_errors(flow, mocker, error, status):
     _, _, runtime, _ = flow
     find = mocker.patch.object(turn_store, "read_cursorless_resume", side_effect=error)
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(ConversationRunError) as exc:
         await prepared_turn.resume_cursorless(42, *ACTOR, runtime)
     assert exc.value.status_code == status
     find.assert_called_once_with(42, *ACTOR)

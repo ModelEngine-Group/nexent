@@ -43,7 +43,7 @@ async def test_new_dispatch_uses_claimed_agentos_turn_or_rejects_unprepared_reso
     from starlette.responses import StreamingResponse
     from agentos.protocol import CompatibilityConversationRun
     from contracts.errors.exceptions import ValidationError
-    from management.services.agent.conversation import submission as conversation_submission
+    from web.server import conversation_submission
 
     payload = CompatibilityConversationRun(request={"query": "hello", "agent_id": 7})
     response = StreamingResponse(iter([]))
@@ -51,7 +51,7 @@ async def test_new_dispatch_uses_claimed_agentos_turn_or_rejects_unprepared_reso
     client = mocker.patch.object(runtime_client, "_agentos_client").return_value
 
     async def claim(candidate, user, tenant, dispatch, **options):
-        assert candidate.idempotency_key and options == {"include_claim_headers": False}
+        assert candidate.idempotency_key and options == {"owner": "management", "include_claim_headers": False}
         return await dispatch(candidate.model_copy(update={"claimed_run_id": REFERENCE.run_id}), user, tenant)
 
     mocker.patch.object(conversation_submission, "submit_conversation", side_effect=claim)

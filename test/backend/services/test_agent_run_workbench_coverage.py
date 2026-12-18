@@ -8,7 +8,8 @@ from dataclasses import asdict
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
+from agentos.errors import ConversationRunError
 from httpx import ASGITransport, AsyncClient
 from starlette.responses import StreamingResponse
 
@@ -21,7 +22,7 @@ from contracts.knowledge import ResolvedKnowledgeScope
 from agentos.settings import ToolParamsRequest
 from agent_execution.preparation.tool_config import AUTOMATION_PROPOSAL_TOOL
 from management.api.agent import conversation_run
-from management.services.agent.conversation import submission as conversation_submission
+from web.server import conversation_submission
 from management.services.agent.prepared import turn as prepared_turn
 from management.services.agent.runtime import client as runtime_client
 from management.services.agent import workbench
@@ -177,7 +178,7 @@ async def test_disabled_workbench_rejects_without_a_submission(mocker):
     submit = mocker.patch.object(conversation_submission, "submit_conversation")
     payload = CompatibilityConversationRun(request={**PAYLOAD.request, "entrypoint": "workbench"})
 
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(ConversationRunError) as error:
         await runtime_client.forward_conversation_run(payload, *ACTOR)
 
     assert (error.value.status_code, error.value.detail) == (404, {"code": "WORKBENCH_DISABLED"})
@@ -192,7 +193,7 @@ async def test_native_and_workbench_entrypoints_cannot_access_other_conversation
         del state.conversation["workbench_config"]
     request = AgentRequest.model_validate({**PAYLOAD.request, "entrypoint": None if stored_workbench else "workbench"})
 
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(ConversationRunError) as error:
         await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, state.client)
 
     assert error.value.status_code == 403

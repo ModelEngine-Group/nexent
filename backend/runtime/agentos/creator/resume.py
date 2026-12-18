@@ -11,8 +11,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from contracts.constants import environment
 from contracts.errors.exceptions import RuntimeCoordinationUnavailableError
 from agent_execution.output.creator_replay import resume_legacy_creator, resume_owned_creator
-from infrastructure.agent_output.nexent_output import adapt_nexent_stream
-from infrastructure.agent_output.stream import ClosingStreamingResponse
+from agent_execution.output.nexent_output import adapt_nexent_stream
+from agent_execution.output.stream import ClosingStreamingResponse
 from infrastructure.agent_stream_channels import streaming_channel_manager
 from infrastructure.rdb.agent_execution import ACTIVE, find_owned_agent_execution
 from infrastructure.rdb.creator_access import authorize_creator_target
