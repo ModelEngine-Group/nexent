@@ -146,11 +146,18 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     ).toHaveAttribute("aria-selected", "true");
     await page.getByRole("tab", { name: "诊断归因" }).click();
     await expect(page.getByText("选择执行或回复，可多选")).toHaveCount(0);
-    await page.getByRole("button",{name:"前往可观测中心"}).click();
+    await expect(page.getByRole("button", { name: "前往可观测中心" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "开始分析" })).toHaveCount(0);
+    await page.getByRole("link", { name: "从评测报告选择" }).click();
+    await expect(page.getByRole("tab", { name: "评测", exact: true })).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("tab", { name: "诊断归因" }).click();
+    await page.getByRole("link", { name: "从可观测中心选择" }).click();
     await expect(page.getByRole("checkbox",{name:"选中本页回复"}).first()).toBeEnabled();
     await page.getByRole("checkbox",{name:"选中本页回复"}).first().check();
     await page.getByRole("button",{name:"诊断归因"}).click();
     await expect(page.getByText(/Audit0/).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "返回可观测中心" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "从评测报告选择" })).toHaveCount(0);
     expect(writes).toEqual([]);
     await page.getByRole("button", { name: "开始分析" }).click();
     await expect(page.getByText("未能完成调查，请重试")).toBeVisible();
@@ -166,7 +173,10 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     await page.getByRole("button", { name: "关闭并清空" }).click();
   });
   await contract.assertion(contract.expectedIds("assertions")[0], async () => {
-    await expect(page.getByRole("button", { name: "开始分析" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "开始分析" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "返回可观测中心" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "从评测报告选择" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "从可观测中心选择" })).toBeVisible();
     await expect(page.getByText("服务超时")).toHaveCount(0);
     await page.getByRole("button",{name:/查看报告/}).click();
     await expect(page.getByText("服务超时").first()).toBeVisible();

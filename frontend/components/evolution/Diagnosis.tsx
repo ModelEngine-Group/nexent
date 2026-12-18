@@ -1,7 +1,8 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { lazy, Suspense, useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Alert,
   Button,
@@ -446,6 +447,11 @@ export function Diagnosis() {
   const [seed, launch] = useState<StartValues>();
   const state = useDiagnosis();
   const router = useRouter();
+  // Evaluation tabs remount on search changes, including after a manual tab switch.
+  const runsHref =
+    useSearchParams()?.get("tab") === "runs"
+      ? "/evaluation"
+      : "/evaluation?tab=runs";
   const access = useEvolutionAccess();
   const t = useEvolutionText();
   const [step, setStep] = useState<StepReference>();
@@ -492,18 +498,18 @@ export function Diagnosis() {
   }
   return (
     <Flex vertical gap="middle">
-      <Flex justify="space-between" gap="small" wrap>
-        {access.observe && (
-          <Button onClick={() => router.push("/observability")}>
-            {state.origin ? t("returnList") : t("diagnosis.chooseTraces")}
-          </Button>
-        )}
-        {!!state.sources.length && (
+      {!!state.sources.length && (
+        <Flex justify="space-between" gap="small" wrap>
+          {access.observe && state.origin && (
+            <Button onClick={() => router.push("/observability")}>
+              {t("returnList")}
+            </Button>
+          )}
           <Button disabled={state.loading} onClick={() => setHistory(true)}>
             {t("diagnosis.history")}
           </Button>
-        )}
-      </Flex>
+        </Flex>
+      )}
       <Drawer
         open={history}
         destroyOnHidden
@@ -534,30 +540,32 @@ export function Diagnosis() {
           )
         }
       >
-        <Flex vertical gap="middle">
-          {!state.sources.length && (
-            <Typography.Text type="secondary">
-              {t("diagnosis.hint")}
-            </Typography.Text>
-          )}
-          <Flex className="max-h-48 overflow-y-auto" vertical gap="small">
-            {state.sources.map((source, i) => (
-              <Tag
-                className="!flex !items-center !justify-between !whitespace-normal !p-2"
-                key={sourceName(source)}
-                closable
-                onClose={() =>
-                  state.select(
-                    state.sources.filter((_, j) => j !== i),
-                    state.origin
-                  )
-                }
-              >
-                {titles.get(sourceName(source))}
-              </Tag>
-            ))}
+        {!state.sources.length ? (
+          <Flex gap="middle" wrap>
+            {access.observe && (
+              <Link href="/observability">{t("diagnosis.chooseTraces")}</Link>
+            )}
+            <Link href={runsHref}>{t("diagnosis.chooseReport")}</Link>
           </Flex>
-          {!!state.sources.length && (
+        ) : (
+          <Flex vertical gap="middle">
+            <Flex className="max-h-48 overflow-y-auto" vertical gap="small">
+              {state.sources.map((source, i) => (
+                <Tag
+                  className="!flex !items-center !justify-between !whitespace-normal !p-2"
+                  key={sourceName(source)}
+                  closable
+                  onClose={() =>
+                    state.select(
+                      state.sources.filter((_, j) => j !== i),
+                      state.origin
+                    )
+                  }
+                >
+                  {titles.get(sourceName(source))}
+                </Tag>
+              ))}
+            </Flex>
             <Input.TextArea
               value={state.objective}
               disabled={state.loading}
@@ -566,33 +574,32 @@ export function Diagnosis() {
               rows={2}
               placeholder={t("diagnosis.objective")}
             />
-          )}
-          <Flex align="center" gap="middle" wrap>
-            <Button
-              type="primary"
-              disabled={!state.sources.length}
-              loading={state.loading}
-              onClick={() => {
-                setStep(undefined);
-                void state.start();
-              }}
-            >
-              {t(state.report ? "diagnosis.again" : "diagnosis.start")}
-            </Button>
-            {!!state.sources.length && !evaluation && (
-              <Checkbox
-                disabled={state.sources.length !== 1 || state.loading}
-                checked={state.deep}
-                onChange={(e) => state.edit({ deep: e.target.checked })}
+            <Flex align="center" gap="middle" wrap>
+              <Button
+                type="primary"
+                loading={state.loading}
+                onClick={() => {
+                  setStep(undefined);
+                  void state.start();
+                }}
               >
-                {t("diagnosis.deep")}
-              </Checkbox>
-            )}
-            <Typography.Text type="secondary">
-              {t("diagnosis.independent")}
-            </Typography.Text>
+                {t(state.report ? "diagnosis.again" : "diagnosis.start")}
+              </Button>
+              {!evaluation && (
+                <Checkbox
+                  disabled={state.sources.length !== 1 || state.loading}
+                  checked={state.deep}
+                  onChange={(e) => state.edit({ deep: e.target.checked })}
+                >
+                  {t("diagnosis.deep")}
+                </Checkbox>
+              )}
+              <Typography.Text type="secondary">
+                {t("diagnosis.independent")}
+              </Typography.Text>
+            </Flex>
           </Flex>
-        </Flex>
+        )}
       </Card>
       {state.error && (
         <Alert type="error" showIcon message={t("diagnosis.unavailable")} />

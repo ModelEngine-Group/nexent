@@ -1691,6 +1691,35 @@ function Investigation() {
   );
 }
 
+it.each([true, false])(
+  "only offers accessible sources before selection (observability: %s)",
+  (observe) => {
+    api.canAccessRoute.mockImplementation(
+      (path) => path !== "/observability" || observe
+    );
+    mount(
+      <DiagnosisProvider scope="owner">
+        <Investigation />
+      </DiagnosisProvider>
+    );
+    expect(screen.queryByText("diagnosis.start")).toBeNull();
+    expect(screen.queryByText("returnList")).toBeNull();
+    expect(
+      screen.getByRole("link", { name: "diagnosis.chooseReport" })
+    ).toHaveAttribute("href", "/evaluation?tab=runs");
+    const traces = screen.queryByRole("link", {
+      name: "diagnosis.chooseTraces",
+    });
+    if (observe) expect(traces).toHaveAttribute("href", "/observability");
+    else expect(traces).toBeNull();
+    fireEvent.click(screen.getByText("passed case"));
+    expect(screen.queryByText("diagnosis.chooseReport")).toBeNull();
+    expect(screen.queryByText("diagnosis.chooseTraces")).toBeNull();
+    expect(screen.queryByText("returnList")).toBeNull();
+    expect(button("diagnosis.start")).toBeEnabled();
+  }
+);
+
 it("keeps diagnosis separate from task creation and clears private results on identity change", async () => {
   api.canAccessRoute.mockReturnValue(false);
   api.analyze.mockResolvedValue({
@@ -1725,7 +1754,7 @@ it("keeps diagnosis separate from task creation and clears private results on id
   expect(api.start).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("switch tenant"));
   expect(screen.queryByText("diagnosis.evaluation_material")).toBeNull();
-  expect(button("diagnosis.start")).toBeDisabled();
+  expect(screen.queryByText("diagnosis.start")).toBeNull();
 });
 
 it("opens a read-only diagnosis with mixed sources without starting analysis or importing", async () => {
