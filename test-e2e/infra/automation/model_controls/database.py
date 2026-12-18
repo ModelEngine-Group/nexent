@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import event
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from model import configuration as agent_model_config
+from tools.snapshot import model_bindings as agent_model_config
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, MODEL_CONFIG_MAPPING
 from infrastructure.rdb import client
 from infrastructure.system_configuration.models import SystemConfiguration

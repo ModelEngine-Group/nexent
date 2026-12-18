@@ -17,6 +17,7 @@ from contracts.nl2agent.resources import (
     RequirementDiscoveryInput,
     VerificationCheck,
 )
+from runtime.model import resource_embeddings
 from tools.nl2agent.resources import flow
 from tools.nl2agent.binding_facts import verified_binding_facts
 from tools.nl2agent.resources.recommendation import Nl2AgentResourceError, recommend_installed_resources
@@ -75,7 +76,10 @@ async def _recommend_installed(scope, candidates, recommended, catalog, binding_
 
 
 def _sources():
-    return flow.ResourceSources(_installed, _installable, _mcp_status, _recommend_installed)
+    return flow.ResourceSources(
+        lambda scope, record: resource_embeddings.create_embedding_model(record),
+        _installed, _installable, _mcp_status, _recommend_installed,
+    )
 
 
 async def _visible_repository_mcps(scope, refs):

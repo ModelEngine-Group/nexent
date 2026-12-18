@@ -407,7 +407,7 @@
       }
     },
     "model_catalog": {
-      "model.capacity_catalog": {
+      "nexent.core.models.capacity_catalog": {
         "CATALOG": "CATALOG"
       }
     },

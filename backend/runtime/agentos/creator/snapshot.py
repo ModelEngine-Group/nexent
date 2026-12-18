@@ -11,9 +11,10 @@ from nexent.core.model_service.registry import model_service_references
 
 from agentos.protocol import PreparedAgentCreatorRun, PreparedSkillCreatorRun, RunModelBinding
 from contracts.errors.exceptions import ModelOutletValidationError, RunModelControlsError
-from model.configuration import model_record_revision, validate_selected_record
+from contracts.model.selection import model_record_revision, validate_selected_record
 from web.server.skill_creation import _extract_target_files, _normalize_draft_snapshot
-from model.budget import _resolve_context_budget, _resolve_input_budget
+from infrastructure.rdb.agent_context_policy import read_tenant_capacity_reserve_policy
+from nexent.core.models.agent_budget import _resolve_context_budget, _resolve_input_budget
 from web.server.agent_attachment_input import build_evaluation_input
 from tools.nl2agent.draft.validation import Nl2AgentDraftSaveError, _parse_nl2agent_card_action_agent_id
 from infrastructure.rdb.creator_access import has_agent_creation_confirmation
@@ -60,7 +61,7 @@ def prepare_creator_model(request, tenant_id):
     input_budget, capacity, resolved = _resolve_input_budget(record)
     context = _resolve_context_budget(
         capacity_snapshot=resolved, tenant_id=tenant_id,
-        agent_requested_output_tokens=None, request_requested_output_tokens=None,
+        read_reserve_policy=read_tenant_capacity_reserve_policy,
     )
     return {
         "model": RunModelBinding(

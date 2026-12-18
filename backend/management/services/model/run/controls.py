@@ -8,8 +8,8 @@ from typing import Any
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 
 from contracts.errors.exceptions import RunModelControlsError
-from model.configuration import validate_selected_record
-from model.overrides import overlay_root_model
+from contracts.model.selection import validate_selected_record
+from tools.snapshot.generation import overlay_root_model
 from infrastructure.rdb.model_records import get_model_by_model_id
 
 
@@ -101,7 +101,7 @@ def resolve_creator_model(
 ) -> dict:
     """Select a creator root and use the shared profile preference merger."""
     from management.services.agent.preparation.run import apply_root_model_preferences
-    from model.configuration import create_model_config_from_record
+    from tools.snapshot.model_bindings import create_model_config_from_record
 
     record = validate_selected_model(model_id, tenant_id) if model_id is not None else default_record or {}
     if record:

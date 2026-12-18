@@ -6,10 +6,9 @@ from collections.abc import Callable
 from fastapi import HTTPException
 
 from agentos.protocol import RunModelBinding, RunModelOverrides, model_binding_owner
-from model.configuration import (
-    create_model_config_from_record, create_tenant_default_model_config, model_record_revision, normalize_model_revision,
-)
-from model.overrides import (
+from tools.snapshot.model_bindings import create_model_config_from_record, create_tenant_default_model_config
+from contracts.model.selection import model_record_revision, normalize_model_revision
+from tools.snapshot.generation import (
     apply_run_model_generation, get_provider_body_patch, merge_provider_body, provider_body_revision,
 )
 from infrastructure.rdb.agent_model_overrides import read_agent_model_overrides

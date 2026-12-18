@@ -363,13 +363,13 @@ sys.modules['management.services.permission.asset_owner'] = asset_owner_visibili
 setattr(sys.modules['services'], 'asset_owner_visibility', asset_owner_visibility_mock)
 
 
-# Mock model.adapter so vectordatabase_service can import
+# Mock nexent.core.model_service.adapters.factory so vectordatabase_service can import
 # ``build_adapter_fresh`` (the gateway bridge). Tests that exercise the
 # embedding/rerank paths patch the bound name on vectordatabase_service
 # directly, so this mock only needs to satisfy the import.
-model_gateway_service_mock = types.ModuleType('model.adapter')
+model_gateway_service_mock = types.ModuleType('nexent.core.model_service.adapters.factory')
 model_gateway_service_mock.build_adapter_fresh = MagicMock()
-sys.modules['model.adapter'] = model_gateway_service_mock
+sys.modules['nexent.core.model_service.adapters.factory'] = model_gateway_service_mock
 setattr(
     sys.modules['services'],
     'model_gateway_service',

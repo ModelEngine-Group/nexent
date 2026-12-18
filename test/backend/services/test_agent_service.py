@@ -315,9 +315,9 @@ sys.modules["management.services.skill.service"] = skill_service_mock
 sys.modules["management.services.file.service"] = MagicMock()
 sys.modules["web.server.stream_channels"] = MagicMock()
 
-model_gateway_service_mock = types.ModuleType("model.adapter")
+model_gateway_service_mock = types.ModuleType("nexent.core.model_service.adapters.factory")
 model_gateway_service_mock.build_adapter_fresh = MagicMock()
-sys.modules["model.adapter"] = model_gateway_service_mock
+sys.modules["nexent.core.model_service.adapters.factory"] = model_gateway_service_mock
 setattr(services_module, "model_gateway_service", model_gateway_service_mock)
 
 

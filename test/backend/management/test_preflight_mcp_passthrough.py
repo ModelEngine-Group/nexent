@@ -19,7 +19,7 @@ from management.services.model.run import controls as run_controls
 from runtime.agentos.prepared import evaluation as prepared_evaluation, mcp as prepared_mcp
 from test.backend.app.test_agentos_prepared_evaluation import model_record
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog
-from model.configuration import create_model_config_from_record
+from tools.snapshot.model_bindings import create_model_config_from_record
 from nexent.core.agents.contracts.config import AgentConfig
 
 ACTOR = ServicePrincipal("actor", "tenant-a")

@@ -43,6 +43,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class ResourceSources:
+    embedding_factory: Callable[[ResourceScope, dict], object]
     installed: Callable[[ResourceScope], Awaitable[list[dict]]]
     installable: Callable[[ResourceScope], Awaitable[list[dict]]]
     mcp_status: Callable[[ResourceScope, list[dict]], Awaitable[dict[str, str]]]
@@ -334,7 +335,9 @@ async def discover(
     model = None
     try:
         if state.get("embedding_fallback_run_id") != scope.run_id:
-            model = await semantic.resolve_model(scope.tenant_id)
+            model = await semantic.resolve_model(
+                scope.tenant_id, lambda record: sources.embedding_factory(scope, record),
+            )
     except Exception as exc:
         logger.warning("NL2Agent embedding resolution failed; using text retrieval (%s)", type(exc).__name__)
         await update_resource_state(scope, lambda current: {

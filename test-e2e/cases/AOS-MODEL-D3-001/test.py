@@ -30,7 +30,7 @@ from nexent.core.concurrency import (
     LanePolicy, ManagedTaskSpec, ThreadManager, clear_default_thread_manager, set_default_thread_manager,
     shutdown_fallback_thread_manager,
 )
-from model.adapter import get_adapter_from_config
+from nexent.core.model_service.adapters.factory import get_adapter_from_config
 from runtime.agentos.middleware import AgentOSMiddleware
 from runtime.agentos.routers.model import create_model_router
 from management.services.model import commands, health, registry

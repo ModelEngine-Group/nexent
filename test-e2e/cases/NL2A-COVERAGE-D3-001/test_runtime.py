@@ -844,7 +844,8 @@ def embedding_provider(dimension=2, encode=None):
 
 @pytest.mark.parametrize("aidp", [False, True])
 def test_knowledge_priority_runtime(monkeypatch, aidp, owned_resource_es):
-    from management.services.model.resolver import create_embedding_model
+    from management.services.model import runtime_api
+    from runtime.model.resource_embeddings import create_embedding_model
     from tools.nl2agent.resources import semantic_retrieval as semantic
 
     name = "aidp_search" if aidp else "knowledge_base_search"
@@ -867,7 +868,7 @@ def test_knowledge_priority_runtime(monkeypatch, aidp, owned_resource_es):
         config = {"model_id": 7, "model_name": "owned-embedding", "model_type": "embedding",
                   "base_url": url, "api_key": "fixture", "embedding_dim": 2, "model_factory": "OpenAI-API-Compatible"}
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, _slot: config)
-        monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
+        monkeypatch.setattr(runtime_api, "ResourceEmbeddings", lambda scope, config: create_embedding_model(config))
         scope = ResourceScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "", "")
         before = runtime.draft()
         try:
@@ -947,7 +948,8 @@ def test_knowledge_recommendation_runtime(monkeypatch, owned_resource_es):
     """Real authorized route/state/ES with controlled metadata and embedding HTTP."""
     from management.services.agent.nl2agent import knowledge_recommendations as knowledge
     from tools.nl2agent.resources import semantic_retrieval as semantic
-    from management.services.model.resolver import create_embedding_model
+    from management.services.model import runtime_api
+    from runtime.model.resource_embeddings import create_embedding_model
 
     catalog = [
         {"id": "expense", "binding_value": "fixture-expense", "name": "差旅财务制度", "summary": "员工报销流程", "embedding_model_id": 99, "document_count": 2},
@@ -964,7 +966,7 @@ def test_knowledge_recommendation_runtime(monkeypatch, owned_resource_es):
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, slot: config if slot == "embedding" else {})
         monkeypatch.setattr(knowledge.tenant_config_manager, "get_model_config",
                             lambda *, key, tenant_id: config if key == "EMBEDDING_ID" else {})
-        monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
+        monkeypatch.setattr(runtime_api, "ResourceEmbeddings", lambda scope, config: create_embedding_model(config))
         scope = ResourceScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "777", "")
         state = {"conversation_id": "777", "version": 1, "card": {"id": "knowledge-card", "subtype": "requirement_resources"},
                  "requirements": {"r1": {"query": "员工报销政策", "installed": [{**tool, "retrieval_score": .9}],
@@ -1011,7 +1013,8 @@ def test_knowledge_recommendation_runtime(monkeypatch, owned_resource_es):
 def test_top3_hybrid_uncovered_runtime(monkeypatch, owned_resource_es, empty):
     """Exercise bilingual HTTP vectors, real ES, unique verification and a terminal gap."""
     import math
-    from management.services.model.resolver import create_embedding_model
+    from management.services.model import runtime_api
+    from runtime.model.resource_embeddings import create_embedding_model
     from tools.nl2agent.resources import semantic_retrieval as semantic
 
     pair = {"zh": "甲乙丙丁戊", "en": "zzzzzz"}
@@ -1045,7 +1048,7 @@ def test_top3_hybrid_uncovered_runtime(monkeypatch, owned_resource_es, empty):
         config = {"model_id": 7, "model_name": "owned-embedding", "model_type": "embedding",
                   "base_url": url, "api_key": "fixture", "embedding_dim": 3}
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, _slot: config)
-        monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
+        monkeypatch.setattr(runtime_api, "ResourceEmbeddings", lambda scope, config: create_embedding_model(config))
         scope = ResourceScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "", "")
         before = runtime.draft()
         checked = []
@@ -1084,7 +1087,8 @@ def test_top3_hybrid_uncovered_runtime(monkeypatch, owned_resource_es, empty):
 def test_semantic_recall_runtime(monkeypatch, owned_resource_es):
     from tools.nl2agent.resources import semantic_retrieval as semantic
     from infrastructure.redis import nl2agent_retrieval_progress as progress
-    from management.services.model.resolver import create_embedding_model
+    from management.services.model import runtime_api
+    from runtime.model.resource_embeddings import create_embedding_model
     catalog = [{"candidate_ref": "tool:701", "resource_type": "tool", "source": "LOCAL_TOOL",
                 "name": "deepseek_search", "names": ["deepseek_search"], "description": "检索公开网页",
                 "descriptions": ["Search public webpages"], "labels": ["search"], "interfaces": [],
@@ -1100,7 +1104,7 @@ def test_semantic_recall_runtime(monkeypatch, owned_resource_es):
         config = {"model_id": 7, "model_name": "owned-embedding", "model_type": "embedding",
                   "base_url": url, "api_key": "fixture", "embedding_dim": 2, "model_factory": "OpenAI-API-Compatible"}
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, _slot: config)
-        monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
+        monkeypatch.setattr(runtime_api, "ResourceEmbeddings", lambda scope, config: create_embedding_model(config))
         monkeypatch.setattr(progress, "get_redis_client", lambda: redis)
         from infrastructure.redis.nl2agent_state import ResourceScope
         scope = ResourceScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "", "")
@@ -1229,7 +1233,8 @@ def test_es_authorized_resources_and_revision_conflicts(owned_resource_es, monke
 
 def test_es_backend_user_scope_before_search(monkeypatch, owned_resource_es):
     from elasticsearch import AsyncElasticsearch
-    from management.services.model.resolver import create_embedding_model
+    from management.services.model import runtime_api
+    from runtime.model.resource_embeddings import create_embedding_model
     from tools.nl2agent.resources import semantic_retrieval as semantic
     from management.services.skill.service import SkillService
     from management.services.tool import configuration
@@ -1255,11 +1260,11 @@ def test_es_backend_user_scope_before_search(monkeypatch, owned_resource_es):
         config = {"model_id": 7, "model_name": "owned-embedding", "model_type": "embedding",
                   "base_url": url, "api_key": "fixture", "embedding_dim": 2}
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, _slot: config)
-        monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
+        monkeypatch.setattr(runtime_api, "ResourceEmbeddings", lambda scope, config: create_embedding_model(config))
         async def search(user):
             catalog = await nl2agent_service._load_installed_resource_catalog(
                 tenant_id=runtime.storage["tenant"], user_id=user)
-            model = await semantic.resolve_model(runtime.storage["tenant"])
+            model = await semantic.resolve_model(runtime.storage["tenant"], create_embedding_model)
             return await semantic.retrieve(runtime.storage["tenant"], model,
                 {"r1": "search"}, catalog, [], None)
         a = asyncio.run(search("a"))
@@ -1294,7 +1299,8 @@ def test_es_search_concurrency_runtime(monkeypatch, owned_resource_es, record_pr
     import time
     from elasticsearch import AsyncElasticsearch
     from tools.nl2agent.resources import semantic_retrieval as semantic
-    from management.services.model.resolver import create_embedding_model
+    from management.services.model import runtime_api
+    from runtime.model.resource_embeddings import create_embedding_model
 
     owner = ContextVar("recommendation-owner", default="warm")
     catalog = _concurrent_catalog()
@@ -1340,10 +1346,10 @@ def test_es_search_concurrency_runtime(monkeypatch, owned_resource_es, record_pr
         config = {"model_id": 7, "model_name": "owned-embedding", "model_type": "embedding",
                   "base_url": url, "api_key": "fixture", "embedding_dim": 1024}
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, _slot: config)
-        monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
+        monkeypatch.setattr(runtime_api, "ResourceEmbeddings", lambda scope, config: create_embedding_model(config))
 
         async def run():
-            model = await semantic.resolve_model(tenant)
+            model = await semantic.resolve_model(tenant, create_embedding_model)
             await semantic.retrieve(tenant, model, {"warm": "warm"}, catalog, [], None)
             boundary = len(wire)
             queries = {f"r{i}": f"tool_0 search {i}" for i in range(8)}
@@ -1387,7 +1393,7 @@ def test_es_search_concurrency_runtime(monkeypatch, owned_resource_es, record_pr
             record_property("observed_recommendation_peaks", json.dumps(owner_peaks))
             # Exercise simultaneous cold preparation and CAS writes in a new model generation.
             config["model_name"] = "owned-embedding-cold"
-            model = await semantic.resolve_model(tenant)
+            model = await semantic.resolve_model(tenant, create_embedding_model)
             cold = await asyncio.gather(*(recommend(who) for who in scopes))
             assert all(result["r0"] == result["duplicate"] for result in cold)
             assert active == 0 and peak == 8
@@ -1402,7 +1408,8 @@ def test_es_search_concurrency_runtime(monkeypatch, owned_resource_es, record_pr
 def test_es_search_cancellation_cleanup(monkeypatch, owned_resource_es):
     from elasticsearch import AsyncElasticsearch
     from tools.nl2agent.resources import semantic_retrieval as semantic
-    from management.services.model.resolver import create_embedding_model
+    from management.services.model import runtime_api
+    from runtime.model.resource_embeddings import create_embedding_model
 
     catalog = _concurrent_catalog()[:4]
     clients = []
@@ -1447,11 +1454,11 @@ def test_es_search_cancellation_cleanup(monkeypatch, owned_resource_es):
         config = {"model_id": 7, "model_name": "owned-embedding", "model_type": "embedding",
                   "base_url": url, "api_key": "fixture", "embedding_dim": 2}
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, _slot: config)
-        monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
+        monkeypatch.setattr(runtime_api, "ResourceEmbeddings", lambda scope, config: create_embedding_model(config))
 
         async def run():
             nonlocal mode, started, entered
-            model = await semantic.resolve_model(tenant)
+            model = await semantic.resolve_model(tenant, create_embedding_model)
             async def recommend():
                 return await semantic.retrieve(tenant, model,
                     {f"r{i}": f"search {i}" for i in range(8)}, catalog, [], None)

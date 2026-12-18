@@ -2,11 +2,12 @@
 
 """Shared normalization for canonical reasoning settings."""
 
-import logging
 from copy import deepcopy
 from typing import Any, Dict, Optional
 
+from contracts.model.catalog import resolve_reasoning_capability
 from nexent.core.model_service.compatibility.model_names import add_repo_to_name
+from nexent.core.model_service.compatibility.reasoning import reasoning_controls
 
 REASONING_PARAM_KEYS = (
     "enable_thinking",
@@ -15,31 +16,16 @@ REASONING_PARAM_KEYS = (
 )
 
 
-def _controls(capability: Optional[dict]) -> list[dict]:
-    """Return the declared reasoning controls in a backward-compatible shape."""
-    if not isinstance(capability, dict) or capability.get("status") != "supported":
-        return []
-    declared = capability.get("controls")
-    if isinstance(declared, list) and declared:
-        return [control for control in declared if isinstance(control, dict)]
-    levels = capability.get("levels") or []
-    if levels:
-        return [{"type": "effort", "values": list(levels)}]
-    if capability.get("control") == "toggle":
-        return [{"type": "toggle"}]
-    return []
-
-
 def supports_reasoning(capability: Optional[dict]) -> bool:
     """Whether the catalog explicitly declares a usable reasoning control."""
-    return bool(_controls(capability))
+    return bool(reasoning_controls(capability))
 
 
 def _control(capability: Optional[dict], control_type: str) -> Optional[dict]:
     return next(
         (
             control
-            for control in _controls(capability)
+            for control in reasoning_controls(capability)
             if control.get("type") == control_type
         ),
         None,
@@ -105,29 +91,6 @@ def normalize_reasoning_params(
     return normalized
 
 
-def reasoning_controls(capability: Optional[dict]) -> list[dict]:
-    """Expose normalized controls to callers that need to validate a value."""
-    return _controls(capability)
-
-
-try:
-    from model.catalog import (
-        resolve_reasoning_capability,
-    )
-except Exception as _exc:  # noqa: BLE001
-    logger_catalog_import = logging.getLogger("model_catalog")
-    logger_catalog_import.warning(
-        "model_catalog_loader import failed: %s. Catalog auto-fill disabled.", _exc
-    )
-
-    def resolve_reasoning_capability(  # type: ignore[no-redef]
-        model_name: str,
-        base_url: Optional[str] = None,
-        provider_hint: Optional[str] = None,
-    ) -> Optional[Dict[str, Any]]:
-        return None
-
-
 COMMON_REASONING_LEVELS = ("low", "medium", "high")
 COMMON_REASONING_DEFAULT = "auto"
 
@@ -139,7 +102,7 @@ def _enrich_model_reasoning_capability(model: Dict[str, Any]) -> None:
     remainder = model.get("resolved_profile")
     if model.get("profile_schema_version") is not None or (
             isinstance(remainder, dict) and "migration_error" in remainder):
-        from model.adapter import project_saved_outlet
+        from nexent.core.model_service.adapters.factory import project_saved_outlet
 
         model.update(project_saved_outlet(model))
         return

@@ -89,7 +89,7 @@ def test_materialize_runtime_skill_snapshot_rejects_invalid_or_changed_source(sk
 @pytest.mark.asyncio
 async def test_create_agent_run_info_forwards_all_workbench_runtime_overrides(monkeypatch):
     from tools.snapshot import compiler as agent_snapshot
-    from model import configuration as run_controls
+    from contracts.model import selection as run_controls
 
     frozen_snapshot = [{"name": "demo", "files": [("SKILL.md", b"Demo")]}]
     agent_config = MagicMock(model_name="model", agent_core="smolagents", worker_agents=[])

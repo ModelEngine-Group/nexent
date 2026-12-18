@@ -13,6 +13,7 @@ from agentos.protocol import (
     EmbeddingInvocation,
 )
 from contracts.constants import environment
+from contracts.model.selection import model_record_revision
 from agentos.errors import RuntimeServiceUnavailableError
 from web.agentos_client import AgentOSClient
 from nexent.core.models.response_text import remove_think_blocks
@@ -119,3 +120,27 @@ async def embed_query(
 def embed_query_in_worker(*, model_id: int, query: str, user_id: str, tenant_id: str) -> list[float]:
     """Obtain one query vector from an existing synchronous evaluation worker."""
     return asyncio.run(embed_query(model_id=model_id, query=query, user_id=user_id, tenant_id=tenant_id))
+
+
+class ResourceEmbeddings:
+    """Run one NL2Agent embedding batch from the synchronous index worker."""
+
+    def __init__(self, scope, record: dict):
+        self.user_id = scope.user_id
+        self.tenant_id = scope.tenant_id
+        self.model_id = record["model_id"]
+        self.revision = model_record_revision(record)
+
+    def get_embeddings(self, inputs, *, timeout, retries):
+        if retries:
+            raise ValueError("Resource embedding batches do not retry")
+
+        async def invoke():
+            payload = EmbeddingInvocation(
+                model_id=self.model_id, input=inputs, expected_revision=self.revision,
+            )
+            async with asyncio.timeout(timeout):
+                result = await _model_client().invoke_model(payload, self.user_id, self.tenant_id)
+            return result.output
+
+        return asyncio.run(invoke())

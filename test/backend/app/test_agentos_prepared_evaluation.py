@@ -176,7 +176,7 @@ async def test_cancellation_keeps_run_registered_until_worker_exits(mocker):
 def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_clients(mocker):
     from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
     from nexent.core.agents.context import ContextManagerConfig
-    from model.configuration import create_model_config_from_record
+    from tools.snapshot.model_bindings import create_model_config_from_record
     from tools.snapshot.compiler import compile_snapshot
 
     record = model_record(model_id=11)
@@ -219,7 +219,7 @@ def test_exported_builtin_binding_reconstructs_run_scope_without_transmitting_cl
 
 
 def test_exported_child_with_separate_model_and_explicit_overrides_round_trips(mocker):
-    from model.configuration import create_model_config_from_record
+    from tools.snapshot.model_bindings import create_model_config_from_record
     from tools.snapshot.compiler import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
 
@@ -327,7 +327,7 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
     from fastapi import HTTPException
 
     from tools.snapshot.a2a import build_external_agent_config
-    from model.configuration import create_model_config_from_record
+    from tools.snapshot.model_bindings import create_model_config_from_record
     from tools.snapshot.compiler import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
 
@@ -398,7 +398,7 @@ def test_external_a2a_binding_rebuilds_only_authorized_revision(mocker, change, 
 async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mocker, change, status):
     from fastapi import HTTPException
 
-    from model.configuration import create_model_config_from_record
+    from tools.snapshot.model_bindings import create_model_config_from_record
     from tools.snapshot.mcp import build_mcp_tool
     from management.services.agent.preparation import tools
     from tools.snapshot.compiler import compile_snapshot
@@ -541,7 +541,7 @@ def test_prepared_evaluation_rebuilds_executor_context_from_runtime_settings(
     mocker, tmp_path, level, scope, workspace_mode, has_deployment_source, storage
 ):
     from contracts.constants import environment
-    from model.configuration import create_model_config_from_record
+    from tools.snapshot.model_bindings import create_model_config_from_record
     from tools.snapshot.compiler import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
     from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer

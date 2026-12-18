@@ -2,27 +2,33 @@
 
 """Translate an already authorized model record into SDK configuration."""
 
-from datetime import datetime, timezone
 from typing import Any
 
 from contracts.constants.environment import MODEL_RESPONSE_DIAGNOSTIC_CHUNKS
-from contracts.errors.exceptions import RunModelControlsError
-from nexent.core.model_service.compatibility.model_names import add_repo_to_name
 from contracts.model.names import get_model_name_from_config
+from contracts.model.selection import model_record_revision
+from infrastructure.rdb.model_bindings import get_bound_model
+from infrastructure.rdb.execution_models import get_model_records
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from nexent.core.agents.contracts.config import ModelConfig
+from nexent.core.model_service.adapters.factory import restore_model_snapshot
 from nexent.core.model_service.compatibility.legacy_config import (
     legacy_extra_body,
     legacy_reasoning_budget,
     legacy_reasoning_effort,
     legacy_thinking_enabled,
 )
+from nexent.core.model_service.compatibility.model_names import add_repo_to_name
 from nexent.core.models.prompt_cache import resolve_prompt_cache_profile
 
-from model.adapter import restore_model_snapshot
 
 def create_tenant_default_model_config(record: dict, alias: str, *, include_logprobs: bool) -> ModelConfig:
     """Build the SDK profile used by legacy main_model and sub_model aliases."""
     snapshot = restore_model_snapshot(record, record.get("tenant_id"))
+    return _default_config(record, snapshot, alias, include_logprobs)
+
+
+def _default_config(record, snapshot, alias, include_logprobs):
     if snapshot is not None:
         return _resolved_model_config(
             record, snapshot, cite_name=alias,
@@ -43,33 +49,14 @@ def create_tenant_default_model_config(record: dict, alias: str, *, include_logp
     )
 
 
-def normalize_model_revision(value: datetime | str | None) -> str:
-    """Compare catalog timestamps independent of the query's serialization format."""
-    if isinstance(value, str) and ("T" in value or " " in value):
-        try:
-            value = datetime.fromisoformat(value)
-        except ValueError:
-            return value
-    if isinstance(value, datetime):
-        timestamp = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
-        return timestamp.isoformat().replace("+00:00", "Z")
-    return value or "legacy"
-
-
-def model_record_revision(record: dict) -> str:
-    return normalize_model_revision(record.get("update_time") or record.get("create_time"))
-
-
 def _resolve_reasoning_capability(
     model_name: str,
     base_url: str | None,
     provider_hint: str | None,
 ) -> dict[str, Any] | None:
     """Resolve catalog reasoning metadata without coupling import-time setup."""
-    try:
-        from model.catalog import resolve_reasoning_capability
-    except ImportError:
-        return None
+    from contracts.model.catalog import resolve_reasoning_capability
+
     return resolve_reasoning_capability(
         model_name=model_name,
         base_url=base_url,
@@ -127,7 +114,7 @@ def create_model_config_from_record(record):
 
 def _resolved_model_config(record, snapshot, cite_name=None, *, extra_body=None):
     """Map one frozen outlet into the existing Agent configuration contract."""
-    from model.adapter import project_saved_outlet
+    from nexent.core.model_service.adapters.factory import project_saved_outlet
 
     return ModelConfig(
         cite_name=cite_name if cite_name is not None else record["display_name"], api_key=record.get("api_key") or "",
@@ -150,10 +137,41 @@ def _resolved_model_config(record, snapshot, cite_name=None, *, extra_body=None)
     )
 
 
-def validate_selected_record(record: dict | None) -> dict[str, Any]:
-    """Apply identical preflight policy to records resolved by existing callers."""
-    if not record or record.get("delete_flag") == "Y":
-        raise RunModelControlsError("model_not_available")
-    if record.get("model_type", "llm") not in {"llm", "chat"}:
-        raise RunModelControlsError("model_type_invalid")
-    return record
+def load_agent_model_catalog(
+    tenant_id: str, *, versions: dict[str, tuple[int | None, str]] | None = None,
+) -> list[ModelConfig]:
+    """Capture the tenant's LLM records, default aliases, and revision pins for one run."""
+    if not tenant_id:
+        raise ValueError("A tenant is required for Agent model preparation")
+    records = get_model_records({"model_type": "llm"}, tenant_id)
+    model_list = [
+        create_model_config_from_record(record) for record in records
+        if record.get("model_id") is None or record.get("profile_schema_version") is not None
+    ]
+    include_logprobs = get_config_snapshot().get("LLM_INCLUDE_LOGPROBS")
+    main_model_config = get_bound_model(tenant_id, "llm") or {}
+    # Reuse the row already captured for this run, including its credential and revision.
+    if main_model_config.get("profile_schema_version") is not None:
+        main_model_config = next((record for record in records
+                                  if record.get("model_id") == main_model_config.get("model_id")), main_model_config)
+    # Alias configs are only executable when a persisted default has a valid profile.
+    if main_model_config.get("model_id") is not None and main_model_config.get("profile_schema_version") is None:
+        _capture_model_versions(versions, model_list, records, main_model_config)
+        return model_list
+
+    main_snapshot = restore_model_snapshot(main_model_config, tenant_id)
+    model_list.extend(
+        _default_config(main_model_config, main_snapshot, alias, include_logprobs)
+        for alias in ("main_model", "sub_model")
+    )
+    _capture_model_versions(versions, model_list, records, main_model_config)
+    return model_list
+
+
+def _capture_model_versions(versions, model_list, records, default_record):
+    if versions is None:
+        return
+    records_by_alias = {row.get("display_name"): row for row in reversed(records)}
+    for config in model_list:
+        row = records_by_alias.get(config.cite_name, default_record)
+        versions.setdefault(config.cite_name, (row.get("model_id"), model_record_revision(row)))

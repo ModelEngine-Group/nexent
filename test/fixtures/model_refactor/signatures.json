@@ -3,28 +3,28 @@
   "signature_updates": "Runtime model create and probe boundaries and synchronous Management admin listing as of develop@513fb8de9.",
   "functions": [
     {
-      "path": "backend/model/reasoning.py",
+      "path": "backend/management/services/model/reasoning.py",
       "name": "_enrich_model_reasoning_capability",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='model', annotation=Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
       "returns": "Constant(value=None)"
     },
     {
-      "path": "backend/model/reasoning.py",
+      "path": "backend/management/services/model/reasoning.py",
       "name": "get_model_reasoning_capability",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='model_name', annotation=Name(id='str', ctx=Load())), arg(arg='base_url', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='provider_hint', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None), Constant(value=None)])",
       "returns": "Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load()), ctx=Load())"
     },
     {
-      "path": "backend/model/reasoning.py",
+      "path": "backend/management/services/model/reasoning.py",
       "name": "_enrich_discovered_model_reasoning_capability",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='model', annotation=Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load())), arg(arg='base_url', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())), arg(arg='provider_hint', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
       "returns": "Constant(value=None)"
     },
     {
-      "path": "backend/model/reasoning.py",
+      "path": "backend/management/services/model/reasoning.py",
       "name": "_apply_model_reasoning_default",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='model_data', annotation=Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load())), arg(arg='provider_hint', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
@@ -255,14 +255,14 @@
       "returns": "Name(id='CapacitySuggestionResult', ctx=Load())"
     },
     {
-      "path": "backend/model/adapter.py",
+      "path": "sdk/nexent/core/model_service/adapters/factory.py",
       "name": "get_adapter_from_config",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='cfg', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load())), arg(arg='modality', annotation=Name(id='str', ctx=Load())), arg(arg='slot', annotation=Name(id='str', ctx=Load())), arg(arg='tenant_id', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='construct_extras', annotation=Name(id='Any', ctx=Load())), defaults=[Constant(value=None)])",
       "returns": null
     },
     {
-      "path": "backend/model/adapter.py",
+      "path": "sdk/nexent/core/model_service/adapters/factory.py",
       "name": "build_adapter_fresh",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='cfg', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load())), arg(arg='modality', annotation=Name(id='str', ctx=Load())), arg(arg='slot', annotation=Name(id='str', ctx=Load())), arg(arg='tenant_id', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], kwarg=arg(arg='construct_extras', annotation=Name(id='Any', ctx=Load())), defaults=[Constant(value=None)])",
@@ -381,21 +381,21 @@
       "returns": "Name(id='str', ctx=Load())"
     },
     {
-      "path": "backend/model/reasoning.py",
+      "path": "backend/management/services/model/reasoning.py",
       "name": "supports_reasoning",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='capability', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
       "returns": "Name(id='bool', ctx=Load())"
     },
     {
-      "path": "backend/model/reasoning.py",
+      "path": "backend/management/services/model/reasoning.py",
       "name": "normalize_reasoning_params",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='extra_params', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load()), ctx=Load())), arg(arg='capability', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
       "returns": "Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load())"
     },
     {
-      "path": "backend/model/reasoning.py",
+      "path": "backend/management/services/model/reasoning.py",
       "name": "reasoning_controls",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='capability', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",

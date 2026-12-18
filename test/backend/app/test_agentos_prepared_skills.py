@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from agentos.protocol import AgentRunReference, PreparedEvaluationRun
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import SnapshotCompilationError
-from model.configuration import create_model_config_from_record
+from tools.snapshot.model_bindings import create_model_config_from_record
 from agentos.identity import ServicePrincipal
 from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig

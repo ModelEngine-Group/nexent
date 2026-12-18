@@ -30,10 +30,9 @@ from tools.snapshot.a2a import (
 )
 from web.server.agent_attachments import validate_attachment_references
 from nexent.core.agents.orchestration.core_policy import apply_agent_core_policy
-from model.configuration import (
-    create_model_config_from_record, create_tenant_default_model_config, model_record_revision, normalize_model_revision,
-)
-from model.overrides import (
+from tools.snapshot.model_bindings import create_model_config_from_record, create_tenant_default_model_config
+from contracts.model.selection import model_record_revision, normalize_model_revision
+from tools.snapshot.generation import (
     apply_run_model_generation, get_provider_body_patch, merge_provider_body, provider_body_revision,
 )
 from nexent.core.agents.orchestration.builtin_tools import (

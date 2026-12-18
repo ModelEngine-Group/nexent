@@ -7,11 +7,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from model import configuration as agent_model_config
-from model import adapter as model_adapter
+from tools.snapshot import model_bindings as agent_model_config
+from nexent.core.model_service.adapters import factory as model_adapter
 from management.services.agent.preparation import run as run_preparation
 from management.services.conversation import model_preferences
-from model import budget as model_budget
+from nexent.core.models import agent_budget as model_budget
 
 
 @pytest.mark.parametrize("reserve,requested", [(None, 4096), (1024, 4096),

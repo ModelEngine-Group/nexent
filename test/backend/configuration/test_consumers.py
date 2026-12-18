@@ -137,7 +137,7 @@ def test_identity_limit_uses_snapshot_instead_of_import_time_constant(mocker):
 
 
 async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
-    from model import bindings as agent_model_catalog
+    from tools.snapshot import model_bindings as agent_model_catalog
 
     main_record = {
         "model_id": None,
@@ -171,7 +171,7 @@ async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
 
 
 async def test_resolved_model_bindings_capture_current_logprobs_flag(mocker):
-    from model import bindings as agent_model_catalog
+    from tools.snapshot import model_bindings as agent_model_catalog
     from test.sdk.core.model_service.conftest import (
         openai_profile as resolved_profile_fixture,
     )
@@ -191,9 +191,9 @@ async def test_resolved_model_bindings_capture_current_logprobs_flag(mocker):
         return_value=main_record,
     )
     mocker.patch.object(agent_model_catalog, "restore_model_snapshot", return_value=snapshot)
-    mocker.patch("model.configuration.restore_model_snapshot", return_value=snapshot)
+    mocker.patch("tools.snapshot.model_bindings.restore_model_snapshot", return_value=snapshot)
     mocker.patch(
-        "model.adapter.project_saved_outlet",
+        "nexent.core.model_service.adapters.factory.project_saved_outlet",
         return_value={"reasoning_capability": None},
     )
     mocker.patch.object(

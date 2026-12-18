@@ -186,9 +186,10 @@ def test_management_model_consumers_do_not_load_provider_adapters():
     services = Path(__file__).resolve().parents[3] / "backend/management/services"
     forbidden = (
         "management.services.model.adapter", "management.services.model.invocation",
-        "model.adapter", "runtime.model",
+        "nexent.core.model_service.adapters.factory", "runtime.model",
     )
-    for domain in ("evaluation", "conversation", "knowledge_base/summary", "model/runtime_api.py"):
+    for domain in ("evaluation", "conversation", "knowledge_base/summary", "model/runtime_api.py",
+                   "agent/nl2agent/resource_flow.py", "agent/nl2agent/knowledge_recommendations.py"):
         root = services / domain
         for source in [root] if root.is_file() else root.rglob("*.py"):
             for node in ast.walk(ast.parse(source.read_bytes())):

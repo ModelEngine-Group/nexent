@@ -4,8 +4,8 @@ from unittest import mock
 
 import pytest
 
-from model import budget as run_budget
-from model.budget import _resolve_context_budget
+from nexent.core.models import agent_budget as run_budget
+from nexent.core.models.agent_budget import _resolve_context_budget
 from nexent.core.models.capacity_budget import (
     CapacityReservePolicy,
     ContextBudgetSnapshot,
@@ -37,34 +37,32 @@ def _model_capacity_snapshot(**overrides):
 @pytest.mark.case_id('UT-BE-AUTO-9411BBC4D2CE908C')
 @pytest.mark.stage('D1')
 def test_resolve_context_budget_uses_combined_window():
-    def resolve(capacity, agent_limit=None, request_limit=None):
+    def resolve(capacity):
         return _resolve_context_budget(
-            capacity_snapshot=capacity,
-            tenant_id='tenant-1',
-            agent_requested_output_tokens=agent_limit,
-            request_requested_output_tokens=request_limit,
+            capacity_snapshot=capacity, tenant_id='tenant-1',
+            read_reserve_policy=read_policy,
         )
 
     policy = CapacityReservePolicy()
-    with mock.patch.object(run_budget, 'read_tenant_capacity_reserve_policy', return_value=policy) as read_policy:
-        assert resolve(None) is None
-        read_policy.assert_not_called()
+    read_policy = mock.Mock(return_value=policy)
+    assert resolve(None) is None
+    read_policy.assert_not_called()
 
-        capacity = _model_capacity_snapshot()
-        snapshot = resolve(capacity)
-        read_policy.assert_called_once_with('tenant-1')
-        assert isinstance(snapshot, ContextBudgetSnapshot)
-        assert snapshot.effective_input_limit_tokens == capacity.context_window_tokens
-        assert 0 < snapshot.compaction_target_tokens < snapshot.compaction_trigger_threshold_tokens < 128000
-        assert snapshot.requested_output_tokens is None
-        assert snapshot.output_reserve_source == 'model_default'
-        assert resolve(capacity, 8192, 16384) == snapshot
+    capacity = _model_capacity_snapshot()
+    snapshot = resolve(capacity)
+    read_policy.assert_called_once_with('tenant-1')
+    assert isinstance(snapshot, ContextBudgetSnapshot)
+    assert snapshot.effective_input_limit_tokens == capacity.context_window_tokens
+    assert 0 < snapshot.compaction_target_tokens < snapshot.compaction_trigger_threshold_tokens < 128000
+    assert snapshot.requested_output_tokens is None
+    assert snapshot.output_reserve_source == 'model_default'
+    assert resolve(capacity) == snapshot
 
-        with pytest.raises(NoSafeInputCapacity):
-            resolve(_model_capacity_snapshot(context_window_tokens=None))
+    with pytest.raises(NoSafeInputCapacity):
+        resolve(_model_capacity_snapshot(context_window_tokens=None))
 
-        with mock.patch.object(
-            run_budget.ContextBudgetCalculator, 'calculate_context_budget',
-            side_effect=UncertaintyReserveBasisUnknown('missing context'),
-        ), pytest.raises(UncertaintyReserveBasisUnknown, match='missing context'):
-            resolve(capacity)
+    with mock.patch.object(
+        run_budget.ContextBudgetCalculator, 'calculate_context_budget',
+        side_effect=UncertaintyReserveBasisUnknown('missing context'),
+    ), pytest.raises(UncertaintyReserveBasisUnknown, match='missing context'):
+        resolve(capacity)

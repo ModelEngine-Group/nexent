@@ -1,25 +1,20 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from model.reasoning import (
-    _control,
-    _controls,
-    normalize_reasoning_params,
-    reasoning_controls,
-    supports_reasoning,
-)
+from management.services.model.reasoning import _control, normalize_reasoning_params, supports_reasoning
+from nexent.core.model_service.compatibility.reasoning import reasoning_controls
 
 
 def test_controls_support_legacy_levels_and_toggle_profiles():
-    assert _controls(None) == []
-    assert _controls({"status": "unsupported", "levels": ["high"]}) == []
-    assert _controls({"status": "supported", "levels": ["low", "high"]}) == [
+    assert reasoning_controls(None) == []
+    assert reasoning_controls({"status": "unsupported", "levels": ["high"]}) == []
+    assert reasoning_controls({"status": "supported", "levels": ["low", "high"]}) == [
         {"type": "effort", "values": ["low", "high"]}
     ]
-    assert _controls({"status": "supported", "control": "toggle"}) == [
+    assert reasoning_controls({"status": "supported", "control": "toggle"}) == [
         {"type": "toggle"}
     ]
-    assert _controls({"status": "supported"}) == []
-    assert _controls(
+    assert reasoning_controls({"status": "supported"}) == []
+    assert reasoning_controls(
         {
             "status": "supported",
             "controls": [{"type": "effort", "values": ["low"]}, "ignored"],

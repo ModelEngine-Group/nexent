@@ -21,7 +21,7 @@ from contracts.errors.exceptions import ModelProviderError
 from contracts.model.requests import ModelConnectStatusEnum, ProviderEnum, _infer_model_type_from_name
 from nexent.core.model_service.compatibility.model_names import add_repo_to_name
 from contracts.model.names import sort_models_by_id, split_repo_name
-from model.reasoning import (
+from management.services.model.reasoning import (
     _apply_model_reasoning_default,
     _enrich_discovered_model_reasoning_capability,
 )
@@ -44,21 +44,7 @@ from management.services.model.provider import (
     prepare_model_dict,
 )
 
-# Apply defaults from the preset model catalog.
-try:
-    from model.catalog import (
-        apply_catalog_defaults,
-    )
-except Exception as _exc:  # noqa: BLE001
-    logger_catalog_import = logging.getLogger("model_catalog")
-    logger_catalog_import.warning(
-        "model_catalog_loader import failed: %s. Catalog auto-fill disabled.", _exc
-    )
-
-    def apply_catalog_defaults(
-        _model_data: Dict[str, Any], _provider_hint: Optional[str]
-    ) -> bool:  # type: ignore[no-redef]
-        return False
+from management.services.model.catalog import apply_catalog_defaults
 
 
 logger = logging.getLogger("model_management_service")

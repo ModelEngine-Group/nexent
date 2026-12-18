@@ -59,7 +59,7 @@ from web.server.conversation_submission import submit_conversation
 from nexent.core.agents.prompt.context_inputs import prepend_current_time
 from nexent.core.agents.prompt.user_context import strip_current_time_prefix
 from runtime.agentos.prepared.knowledge_tree import resolve_root_version, resolve_runtime_workbench_knowledge
-from model.configuration import validate_selected_record
+from contracts.model.selection import validate_selected_record
 from web.server.agentos_events import knowledge_scope_event_content
 from web.server.agent_attachment_input import (
     build_evaluation_input,

@@ -15,6 +15,7 @@ from contracts.nl2agent.resources import (
     ResourceLinkRequest,
 )
 from management.services.agent.nl2agent import drafts as legacy
+from management.services.model import runtime_api
 from tools.nl2agent.resources import flow
 from infrastructure.redis.nl2agent_state import (
     ResourceScope,
@@ -42,7 +43,10 @@ async def _recommend_installed(scope, candidates, recommended_refs, catalog, bin
 
 
 def _sources() -> flow.ResourceSources:
-    return flow.ResourceSources(_installed, _installable, _repository_mcp_installation_status, _recommend_installed)
+    return flow.ResourceSources(
+        runtime_api.ResourceEmbeddings, _installed, _installable,
+        _repository_mcp_installation_status, _recommend_installed,
+    )
 
 
 async def _authorized_batch_result(scope, state, *, catalogs=None):

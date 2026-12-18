@@ -5,7 +5,7 @@
 from copy import deepcopy
 
 import pytest
-from model.configuration import create_model_config_from_record
+from tools.snapshot.model_bindings import create_model_config_from_record
 from management.services.model import management
 
 

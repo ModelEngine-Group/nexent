@@ -15,7 +15,7 @@ from agentos.protocol import AgentVersionReference
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from web.server import creator_stream
 from agentos.identity import ServicePrincipal
-from model.configuration import create_model_config_from_record
+from tools.snapshot.model_bindings import create_model_config_from_record
 from management.api.agent.creator import routes as creator
 from management.services.agent.creator import run as creator_run
 from management.services.agent import authorization

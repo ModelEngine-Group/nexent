@@ -234,7 +234,7 @@ def model_resolver(monkeypatch):
         get_model_by_model_id_ignore_delete=lambda *args: None,
         get_valid_model_ids=lambda ids, tenant: [mid for mid in ids if mid != 9],
     )
-    dependency(monkeypatch, "model.adapter", build_adapter_fresh=lambda *args: args)
+    dependency(monkeypatch, "nexent.core.model_service.adapters.factory", build_adapter_fresh=lambda *args: args)
     dependency(
         monkeypatch, "management.services.configuration.tenant.settings",
         tenant_config_manager=types.SimpleNamespace(get_model_config=lambda **kwargs: {}),

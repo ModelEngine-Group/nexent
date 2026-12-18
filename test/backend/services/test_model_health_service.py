@@ -43,9 +43,9 @@ _MOCKED_MODULE_NAMES = (
     "nexent.core.models.rerank_model",
     "nexent.monitor",
     "services",
-    "model.voice",
+    "nexent.core.models.voice",
     "management.services.model.adapter",
-    "model.adapter",
+    "nexent.core.model_service.adapters.factory",
 )
 _MISSING_MODULE = object()
 _SAVED_MODULES = {
@@ -110,14 +110,14 @@ sys.modules['nexent.core.models.rerank_model'] = rerank_module
 
 # Mock services packages
 sys.modules['services'] = MockModule()
-sys.modules['model.voice'] = MockModule()
+sys.modules['nexent.core.models.voice'] = MockModule()
 # model_health_service imports build_adapter_fresh
 # from the real management.services.model.adapter since the gateway bridge landed;
 # the blanket ``services`` mock above shadows it, so expose a mock submodule
 # (tests that exercise the VLM/LLM paths patch the name on model_health_service
 # directly, so the mock's attribute values are never used).
 sys.modules['management.services.model.adapter'] = MockModule()
-sys.modules['model.adapter'] = sys.modules['management.services.model.adapter']
+sys.modules['nexent.core.model_service.adapters.factory'] = sys.modules['management.services.model.adapter']
 
 # Define the ModelConnectStatusEnum for testing
 
@@ -472,7 +472,7 @@ async def test_perform_connectivity_check_tokenpony_multimodal_catalog_error_fal
 @pytest.mark.asyncio
 async def test_perform_connectivity_check_stt():
     # Setup
-    with mock.patch("management.services.model.health.get_voice_service") as mock_get_voice_service:
+    with mock.patch("management.services.model.health.VoiceProvider") as mock_get_voice_service:
         mock_service_instance = mock.MagicMock()
         # Fix: make check_voice_connectivity return an awaitable coroutine instead of a bool
         async_mock = mock.AsyncMock()
@@ -1282,7 +1282,7 @@ async def test_perform_connectivity_check_multi_embedding_dashscope():
 @pytest.mark.parametrize("model_name", ["speech_istreaming", "volc.seedasr.sauc.duration"])
 async def test_perform_connectivity_check_stt_volc(model_name):
     """Forward the selected Volcano STT model and its application credentials."""
-    with mock.patch("management.services.model.health.get_voice_service") as mock_get_voice_service:
+    with mock.patch("management.services.model.health.VoiceProvider") as mock_get_voice_service:
         mock_service_instance = mock.MagicMock()
         async_mock = mock.AsyncMock(return_value=True)
         mock_service_instance.check_voice_connectivity = async_mock
@@ -1309,7 +1309,7 @@ async def test_perform_connectivity_check_stt_volc(model_name):
 @pytest.mark.asyncio
 async def test_perform_connectivity_check_tts_success():
     """L268-294: TTS connectivity check with Ali TTS (default)"""
-    with mock.patch("management.services.model.health.get_voice_service") as mock_get_voice_service:
+    with mock.patch("management.services.model.health.VoiceProvider") as mock_get_voice_service:
         mock_service_instance = mock.MagicMock()
         async_mock = mock.AsyncMock(return_value=True)
         mock_service_instance.check_voice_connectivity = async_mock
@@ -1333,7 +1333,7 @@ async def test_perform_connectivity_check_tts_success():
 @pytest.mark.asyncio
 async def test_perform_connectivity_check_tts_volc():
     """L274-284: TTS with volcengine factory uses appid/access_token path"""
-    with mock.patch("management.services.model.health.get_voice_service") as mock_get_voice_service:
+    with mock.patch("management.services.model.health.VoiceProvider") as mock_get_voice_service:
         mock_service_instance = mock.MagicMock()
         async_mock = mock.AsyncMock(return_value=True)
         mock_service_instance.check_voice_connectivity = async_mock

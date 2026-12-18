@@ -321,6 +321,8 @@ MIGRATED_MODULES = {
     'model/providers/openai_provider.py',
     'model/providers/silicon_provider.py',
     'model/providers/tokenpony_provider.py',
+    'model/catalog.py',
+    'model/reasoning.py',
     'model/registry.py',
     'model/adapter.py',
     'model/runtime_api.py',
@@ -597,7 +599,7 @@ def test_shared_agent_execution_and_management_service_boundaries():
         "backend/tools/*.py", "backend/tools/nl2agent/**/*.py", "backend/contracts/**/*.py",
         "backend/permission/authorization/*.py", "sdk/nexent/core/agents/**/*.py",
         "web/server/**/*.py", "infrastructure/rdb/agent*.py", "backend/tools/snapshot/*.py",
-        "backend/tools/automation/*.py", "backend/model/*.py", "backend/tools/skill/*.py",
+        "backend/tools/automation/*.py", "sdk/nexent/core/models/*.py", "backend/tools/skill/*.py",
     ):
         for source in PROJECT_ROOT.glob(pattern):
             check_imports(source, ("management.", "runtime.", "ops.", "gateway."))
@@ -655,12 +657,12 @@ def test_management_services_do_not_import_fastapi():
     assert not violations
 
 
-def test_shared_scoring_and_trajectory_engines_are_sdk_only():
+def test_shared_execution_engines_are_sdk_only():
     backend_packages = {
         "contracts", "agentos", "gateway", "infrastructure", "management", "model",
         "ops", "permission", "plugins", "runtime", "tools", "web",
     }
-    for package in ("core/agents/evaluation", "monitor/trajectory"):
+    for package in ("core/agents/evaluation", "monitor/trajectory", "core/models", "core/model_service/adapters"):
         sources = list((PROJECT_ROOT / "sdk/nexent" / package).glob("*.py"))
         assert sources
         for source in sources:

@@ -124,7 +124,7 @@ def test_runtime_only_requests_links_when_needed(storage_boundary, presign):
 @pytest.mark.asyncio
 async def test_evaluation_compiler_exports_history_refs_without_pre_rendering_links(mocker, storage_boundary):
     from agentos.protocol import EvaluationAgentRun
-    from model.configuration import create_model_config_from_record
+    from tools.snapshot.model_bindings import create_model_config_from_record
     from management.services.agent.preparation import evaluation_snapshot, run
     from nexent.core.agents.contracts.config import AgentConfig
 

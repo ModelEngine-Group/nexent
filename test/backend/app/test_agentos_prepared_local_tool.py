@@ -227,7 +227,7 @@ def test_nested_agent_snapshot_retains_request_parameter_owner(mocker, stored_to
     from nexent.core.agents.contracts.config import AgentConfig
     from runtime.agentos.prepared import local_tool as prepared_local_tool
 
-    from model.configuration import create_model_config_from_record
+    from tools.snapshot.model_bindings import create_model_config_from_record
     from tools.local.execution import (
         LOCAL_PARAMETER_OVERRIDES_METADATA,
         build_local_tool,

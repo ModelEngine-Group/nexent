@@ -20,7 +20,7 @@ from nexent.storage.errors import Conflict, DeadlineExceeded, InvalidInput, Scop
 from nexent.storage.models import OperationContext
 from runtime.knowledge_base.search import rerank_indexes
 
-from model.configuration import normalize_model_revision
+from contracts.model.selection import normalize_model_revision
 
 logger = logging.getLogger(__name__)
 

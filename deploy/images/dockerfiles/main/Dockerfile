@@ -155,7 +155,6 @@ COPY --from=litellm-models /litellm_models.json /opt/nexent/litellm_models.json
 COPY infrastructure /opt/infrastructure
 COPY web /opt/web
 COPY backend/agentos /opt/backend/agentos
-COPY backend/model /opt/backend/model
 COPY backend/tools/automation /opt/backend/tools/automation
 COPY backend/tools/local /opt/backend/tools/local
 COPY backend/tools/skill /opt/backend/tools/skill

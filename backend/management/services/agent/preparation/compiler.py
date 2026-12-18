@@ -52,7 +52,8 @@ from management.services.memory.providers.service import (
     get_memory_external_provider_service,
 )
 from management.services.model.resolver import is_model_available
-from model.budget import (
+from infrastructure.rdb.agent_context_policy import read_tenant_capacity_reserve_policy
+from nexent.core.models.agent_budget import (
     _resolve_context_budget,
     _resolve_input_budget,
     build_context_manager_config,
@@ -406,10 +407,8 @@ async def create_agent_config(
 
     requested_output_tokens = None
     context_budget_snapshot = _resolve_context_budget(
-        capacity_snapshot=resolved_capacity_snapshot,
-        tenant_id=tenant_id,
-        agent_requested_output_tokens=requested_output_tokens,
-        request_requested_output_tokens=None,
+        capacity_snapshot=resolved_capacity_snapshot, tenant_id=tenant_id,
+        read_reserve_policy=read_tenant_capacity_reserve_policy,
     )
     verification_config, is_local_python_executor = _resolve_prompt_runtime_flags(
         agent_info

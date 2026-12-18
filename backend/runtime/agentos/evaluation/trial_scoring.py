@@ -10,7 +10,7 @@ from contracts.errors.exceptions import AppException
 from contracts.evaluation.requests import AgentEvaluationTrialRunRequest
 from agentos.identity import ServicePrincipal
 from nexent.core.agents.evaluation.scoring import EMPTY_ANSWER_REASON, _call_one_llm_evaluator, _score_with_evaluators
-from model.adapter import get_adapter_from_config
+from nexent.core.model_service.adapters.factory import get_adapter_from_config
 from nexent.core.models.response_text import remove_think_blocks
 from infrastructure.rdb.model_invocation import read_invocation_model
 from infrastructure.rdb.trial_evaluators import read_published_trial_evaluators

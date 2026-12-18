@@ -20,11 +20,8 @@ from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
 from runtime.knowledge_base.tools.retrieval import KnowledgeToolSearch
 from runtime.media.knowledge import KnowledgeImageFilter
 
-from model.configuration import (
-    model_record_revision,
-    normalize_model_revision,
-)
-from model.adapter import build_adapter_fresh
+from contracts.model.selection import model_record_revision, normalize_model_revision
+from nexent.core.model_service.adapters.factory import build_adapter_fresh
 from infrastructure.rdb.execution_models import get_model_by_model_id
 
 logger = logging.getLogger(__name__)

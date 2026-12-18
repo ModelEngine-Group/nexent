@@ -6,7 +6,6 @@ import ast
 import json
 from pathlib import Path
 
-from contracts.constants.constants import TEST_PCM_PATH, TEST_VOICE_PATH
 from management.utils import oauth_providers
 
 
@@ -53,9 +52,8 @@ def test_gateway_authentication_and_management_route_ownership():
     assert assembly.count("northbound_app.include_router(") == 2
 
 
-def test_audio_constants_point_to_voice_assets():
-    assert Path(TEST_VOICE_PATH).resolve() == BACKEND.parent / "backend/model/assets/test.wav"
-    assert Path(TEST_PCM_PATH).resolve() == BACKEND.parent / "backend/model/assets/test_voice.pcm"
+def test_voice_sample_is_packaged_with_sdk():
+    assert (BACKEND.parent / "sdk/nexent/core/models/assets/test_voice.pcm").is_file()
 
 
 def test_oauth_provider_enablement_still_reads_current_environment(monkeypatch):

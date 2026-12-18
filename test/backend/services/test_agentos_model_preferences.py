@@ -8,7 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from agentos.protocol import AgentResource, RunModelBinding
-from model.configuration import create_model_config_from_record
+from tools.snapshot.model_bindings import create_model_config_from_record
 from agentos.identity import ServicePrincipal
 from tools.snapshot import models as model_bindings
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile

@@ -102,8 +102,7 @@ def test_model_images_package_stt_connectivity_sample(role):
     assert "COPY --link --from=backend-common-files /opt/ /opt/" in runtime.splitlines()
     common = dockerfile.split("FROM scratch AS backend-common-files\n", 1)[1].split("\nFROM ", 1)[0]
     assert "COPY infrastructure /opt/infrastructure" in common.splitlines()
-    for sample in ("test_voice.pcm", "test.wav"):
-        assert (ROOT / "backend/model/assets" / sample).stat().st_size > 0
+    assert (ROOT / "sdk/nexent/core/models/assets/test_voice.pcm").stat().st_size > 0
 
 
 def test_management_packages_creator_imports_without_sharing_them_with_runtime():

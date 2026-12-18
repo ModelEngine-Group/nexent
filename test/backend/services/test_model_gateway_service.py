@@ -6,7 +6,7 @@ the VLM config-fetch helpers. Heavy database / utils / consts modules
 are stubbed before import so only the gateway bridge logic is exercised.
 """
 
-from model import adapter as model_adapter
+from nexent.core.model_service.adapters import factory as model_adapter
 from test.common.contract_stubs import install_business_constant_stubs
 import os
 import sys
@@ -40,7 +40,7 @@ install_business_constant_stubs(consts_const_module)
 from nexent import MessageObserver
 from nexent.core.gateway import ModelContext, VLMContext
 
-from model import adapter as bridge
+from nexent.core.model_service.adapters import factory as bridge
 from management.services.model import adapter as mgs
 
 # _normalize_factory
@@ -156,7 +156,7 @@ def test_config_to_context_vlm_full_override():
 
 
 def test_config_to_context_cfg_none_uses_defaults_and_observer():
-    with mock.patch.object(bridge, "get_registry") as mock_get_registry,             mock.patch.object(bridge, "get_model_name_from_config", return_value="repo/model"):
+    with mock.patch.object(bridge, "get_registry") as mock_get_registry,             mock.patch.object(bridge, "_record_name", return_value="repo/model"):
         mock_get_registry.return_value.has.return_value = False
         ctx = bridge._config_to_context(None, "vlm", "vlm", None)
 
@@ -354,7 +354,7 @@ def _user_cfg(**overrides):
 
 
 def test_config_to_context_llm_branch():
-    with mock.patch.object(bridge, "get_model_name_from_config", return_value="cfg-name"):
+    with mock.patch.object(bridge, "_record_name", return_value="cfg-name"):
         ctx = bridge._config_to_context(_user_cfg(), "llm", "llm", "t1", temperature=0.2)
     assert isinstance(ctx, bridge.LLMContext)
     assert ctx.model_name == "cfg-name"

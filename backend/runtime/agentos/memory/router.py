@@ -22,14 +22,14 @@ from pydantic import ValidationError
 from runtime.model.inference import ModelService
 from starlette.responses import JSONResponse
 
-from model.configuration import model_record_revision
+from contracts.model.selection import model_record_revision
 from agentos.identity import ServicePrincipal
 from plugins.memory.io import (
     memory_write_deadline,
     remaining_time,
     run_memory_io,
 )
-from model.adapter import get_adapter_from_config
+from nexent.core.model_service.adapters.factory import get_adapter_from_config
 from infrastructure.rdb.memory_store import (
     MemoryStoreConflictError,
     MemoryStoreScopeError,

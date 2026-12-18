@@ -12,7 +12,7 @@ from agentos.protocol import TurnModelGeneration
 from contracts.constants import environment
 from contracts.errors.exceptions import RunModelControlsError
 from agentos.settings import WorkbenchGenerationConfig
-from model.reasoning import reasoning_controls
+from nexent.core.model_service.compatibility.reasoning import reasoning_controls
 
 
 def merge_provider_body(default: dict | None, extra_params: dict) -> dict | None:

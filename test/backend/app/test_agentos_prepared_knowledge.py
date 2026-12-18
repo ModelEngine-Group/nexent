@@ -8,7 +8,7 @@ from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from test.common.local_agent_tools import create_local_tool
 from runtime.agentos.prepared import evaluation as prepared_evaluation
 
-from model.configuration import create_model_config_from_record
+from tools.snapshot.model_bindings import create_model_config_from_record
 from agentos.identity import ServicePrincipal
 from test.backend.app.test_agentos_prepared_evaluation import (
     model_record,

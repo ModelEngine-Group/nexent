@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Optional
 
-from contracts.model.names import get_model_name_from_config
 from nexent import MessageObserver
 from nexent.core.gateway import (
     EmbeddingContext,
@@ -55,6 +54,11 @@ _MODALITY_DEFAULT_FACTORY: Dict[str, str] = {
     "rerank": "openai",
     "multi_embedding": "jina",
 }
+
+
+def _record_name(cfg):
+    name = cfg.get("model_name") or cfg.get("modelName") or ""
+    return f"{cfg['model_repo']}/{name}" if cfg.get("model_repo") else name
 
 
 def _normalize_factory(raw: Optional[str], modality: str) -> str:
@@ -163,7 +167,7 @@ def _config_to_context(
     # ---- common kwargs (base class fields) ----
     common: Dict[str, Any] = {
         "model_name": construct_extras.pop("model_name", None)
-        or get_model_name_from_config(cfg)
+        or _record_name(cfg)
         or "",
         "base_url": cfg.get("base_url", ""),
         "api_key": cfg.get("api_key", ""),
@@ -251,7 +255,7 @@ def restore_model_snapshot(cfg: dict, tenant_id: str):
         if cfg.get("resolved_profile") is not None or cfg.get("protocol_id") is not None:
             raise ProfileStorageError()
         if cfg.get("model_id") is not None and cfg.get("model_type") in {"llm", "chat"}:
-            from contracts.errors.exceptions import ModelOutletValidationError
+            from nexent.core.model_service.profiles.configuration_errors import ModelOutletValidationError
 
             raise ModelOutletValidationError("PROFILE_MIGRATION_REQUIRED")
         return None

@@ -8,7 +8,7 @@ from agentos.protocol import (
     SkillDerivedLocalToolBinding,
     StoredLocalToolBinding, ToolBinding,
 )
-from model.configuration import model_record_revision
+from contracts.model.selection import model_record_revision
 from tools.local.catalog import apply_local_tool_descriptions, get_local_tools_description_zh
 from tools.local.execution import (
     LOCAL_PARAMETER_OVERRIDES_METADATA, LOCAL_SEARCH_TUNING_METADATA, apply_local_parameter_overrides,

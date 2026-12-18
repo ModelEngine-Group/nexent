@@ -330,26 +330,8 @@ class AgentNotFoundError(NotFoundException, ValueError):
     pass
 
 
-class VoiceServiceException(Exception):
-    """Raised when voice service fails."""
-
-    pass
-
-
 class VoiceConfigException(Exception):
     """Raised when voice configuration is invalid or missing."""
-
-    pass
-
-
-class STTConnectionException(Exception):
-    """Raised when STT service connection fails."""
-
-    pass
-
-
-class TTSConnectionException(Exception):
-    """Raised when TTS service connection fails."""
 
     pass
 
@@ -575,6 +557,9 @@ class RuntimeCoordinationUnavailableError(RuntimeError):
 
 
 def __getattr__(name):
+    if name in {"VoiceServiceException", "STTConnectionException", "TTSConnectionException"}:
+        from nexent.core.models import voice_errors
+        return getattr(voice_errors, name)
     if name in {"ModelOutletConflictError", "ModelOutletValidationError"}:
         from nexent.core.model_service.profiles import configuration_errors
         return getattr(configuration_errors, name)

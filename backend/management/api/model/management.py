@@ -96,7 +96,7 @@ from management.services.model.profiles import (
     update_model_outlet,
     validate_model_outlet,
 )
-from model.reasoning import (
+from management.services.model.reasoning import (
     get_model_reasoning_capability,
 )
 from permission.authorization.dependencies import require
@@ -113,33 +113,8 @@ from permission.authorization.tenant_scope import resolve_tenant_scope
 # and the role itself must be checked. ADMIN is scoped to its own tenant by
 # ``_require_manage_scope``; SU may target any tenant.
 
-# Model Catalog loader (with graceful fallback)
-try:
-    from model.catalog import (
-        dump_full_catalog,
-        list_catalog_providers,
-        list_models_by_provider,
-    )
-    from model.catalog import (
-        get_model_profile as _catalog_get_model_profile,
-    )
-
-    _CATALOG_AVAILABLE = True
-except Exception as _exc:  # noqa: BLE001
-    logging.getLogger("model_management_app").warning("Model catalog unavailable: %s", _exc)
-    _CATALOG_AVAILABLE = False
-
-    def list_catalog_providers():
-        return []
-
-    def list_models_by_provider(_p, _t=None):
-        return []
-
-    def _catalog_get_model_profile(_p, _m):
-        return None
-
-    def dump_full_catalog():
-        return {"version": "0.0.0", "metadata": {}, "providers": []}
+from contracts.model.catalog import get_model_profile as _catalog_get_model_profile
+from management.services.model.catalog import dump_full_catalog, list_catalog_providers, list_models_by_provider
 
 
 router = APIRouter(prefix="/model", route_class=ModelCredentialRoute)
@@ -1272,7 +1247,7 @@ async def get_model_catalog_all(
             status_code=HTTPStatus.OK,
             content={
                 "message": "ok",
-                "catalog_available": _CATALOG_AVAILABLE,
+                "catalog_available": True,
                 "data": data,
             },
         )
@@ -1313,7 +1288,7 @@ async def list_model_catalog_providers(
             status_code=HTTPStatus.OK,
             content={
                 "message": "ok",
-                "catalog_available": _CATALOG_AVAILABLE,
+                "catalog_available": True,
                 "data": data,
             },
         )
@@ -1382,7 +1357,7 @@ async def list_model_catalog_models(
             status_code=HTTPStatus.OK,
             content={
                 "message": "ok",
-                "catalog_available": _CATALOG_AVAILABLE,
+                "catalog_available": True,
                 "provider": provider,
                 "filter_model_type": model_type,
                 "data": models,
@@ -1424,7 +1399,7 @@ async def get_model_catalog_profile(
                 status_code=HTTPStatus.NOT_FOUND,
                 content={
                     "message": f"No catalog profile for {provider}/{model_name}",
-                    "catalog_available": _CATALOG_AVAILABLE,
+                    "catalog_available": True,
                     "provider": provider,
                     "model_name": model_name,
                     "data": None,
@@ -1434,7 +1409,7 @@ async def get_model_catalog_profile(
             status_code=HTTPStatus.OK,
             content={
                 "message": "ok",
-                "catalog_available": _CATALOG_AVAILABLE,
+                "catalog_available": True,
                 "provider": provider,
                 "model_name": model_name,
                 "data": profile.model_dump(mode="json"),

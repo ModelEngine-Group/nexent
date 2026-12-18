@@ -18,8 +18,6 @@ from contracts.nl2agent.resources import (
 from infrastructure.vdb.nl2agent_resource_index import (
     FILTER_BATCH_SIZE, AsyncResourceSearch, ResourceIndex, digest, map_search_jobs, projection,
 )
-from tools.knowledge.search import embedding_adapter_spec
-from model.adapter import build_adapter_fresh
 from infrastructure.rdb.model_bindings import get_bound_model
 
 BATCH_SIZE = 8
@@ -75,27 +73,22 @@ def validate_vectors(values, count: int, dimension: int | None = None) -> list[l
     return result
 
 
-def create_embedding_model(config: dict):
-    model, modality, slot = embedding_adapter_spec(config)
-    return build_adapter_fresh(model, modality, slot, None)
-
-
-def _resolve(tenant_id):
+def _resolve(tenant_id, factory):
     config = get_bound_model(tenant_id, "embedding")
     if not isinstance(config, dict) or not config.get("model_id"):
         return None
     if config.get("model_type") not in ("embedding", "multi_embedding"):
         raise ValueError("Configured embedding model unavailable")
     config = dict(config)
-    adapter = create_embedding_model(config)
+    adapter = factory(config)
     identity = {key: config[key] for key in MODEL_VECTOR_FIELDS if key in config}
     fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True, default=str).encode()).hexdigest()
     dimension = config.get("embedding_dim")
     return adapter, fingerprint, dimension if type(dimension) is int and dimension > 0 else None
 
 
-async def resolve_model(tenant_id):
-    return await run_blocking("nl2agent-embedding-model", _resolve, tenant_id,
+async def resolve_model(tenant_id, factory):
+    return await run_blocking("nl2agent-embedding-model", _resolve, tenant_id, factory,
                               lane="control-io", owner=__name__)
 
 

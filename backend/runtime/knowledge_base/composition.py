@@ -52,7 +52,7 @@ def default_service():
     from runtime.knowledge_base.admission import KnowledgeService
     from runtime.model.inference import ModelService
 
-    from model.adapter import get_adapter_from_config
+    from nexent.core.model_service.adapters.factory import get_adapter_from_config
     from infrastructure.rdb.model_invocation import read_invocation_model
 
     return KnowledgeService(

@@ -11,12 +11,9 @@ from nexent.core.utils.observer import MessageObserver
 from nexent.multi_modal.utils import is_url
 from runtime.adapters.nexent.text_cleanse import RunTextCleanser
 
-from model.configuration import (
-    model_record_revision,
-    normalize_model_revision,
-)
+from contracts.model.selection import model_record_revision, normalize_model_revision
 from agentos.identity import ServicePrincipal
-from model.adapter import get_adapter_from_config
+from nexent.core.model_service.adapters.factory import get_adapter_from_config
 from infrastructure.object_storage.analysis_files import AnalysisFileStorage
 from infrastructure.object_storage.read_access import require_s3_read_access
 from infrastructure.rdb.execution_models import get_model_by_model_id
@@ -52,7 +49,7 @@ def _analysis_adapter(kind, binding, actor, cancellation_scope=None):
             status_code=409, detail={"code": "AGENTOS_ANALYSIS_MODEL_REVISION_MISMATCH"}
         )
     if kind is EvaluationAnalysisTool.TEXT and cancellation_scope is not None:
-        from model.adapter import build_adapter_fresh
+        from nexent.core.model_service.adapters.factory import build_adapter_fresh
 
         return build_adapter_fresh(
             record,

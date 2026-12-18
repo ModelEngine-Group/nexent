@@ -141,7 +141,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         ("runtime.api.northbound.chat", "router"),
         ("runtime.api.voice.streaming", "voice_runtime_router"),
         ("runtime.api.sandbox", "router"),
-        ("model.adapter", "get_adapter_from_config"),
+        ("nexent.core.model_service.adapters.factory", "get_adapter_from_config"),
     ):
         monkeypatch.setitem(sys.modules, name, _module(name, **{attribute: MagicMock()}))
 

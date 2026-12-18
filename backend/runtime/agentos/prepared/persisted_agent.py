@@ -53,9 +53,9 @@ from nexent.core.agents.context.policy import build_agent_context_policy
 from nexent.core.agents.orchestration.core_policy import apply_agent_core_policy
 from permission.authorization.knowledge_scope import build_runtime_knowledge_resources, resolve_tree_knowledge_scope
 from runtime.agentos.prepared.knowledge_tree import resolve_runtime_workbench_knowledge, snapshot_runtime_knowledge_tree
-from model.bindings import load_agent_model_catalog
-from model.configuration import validate_selected_record
-from model.overrides import (
+from tools.snapshot.model_bindings import load_agent_model_catalog
+from contracts.model.selection import validate_selected_record
+from tools.snapshot.generation import (
     apply_legacy_root_model_overrides,
     bind_agent_model_profiles,
 )
@@ -71,7 +71,8 @@ from nexent.core.agents.prompt.selection import (
     resolve_prompt_runtime_flags,
     should_enable_automation_tool_policy,
 )
-from model.budget import (
+from infrastructure.rdb.agent_context_policy import read_tenant_capacity_reserve_policy
+from nexent.core.models.agent_budget import (
     _resolve_context_budget,
     _resolve_input_budget,
     build_context_manager_config,
@@ -396,8 +397,7 @@ class _PersistedAgentPreparation:
         input_budget, capacity, resolved_capacity = _resolve_input_budget(model)
         budget = _resolve_context_budget(
             capacity_snapshot=resolved_capacity, tenant_id=tenant,
-            agent_requested_output_tokens=None,
-            request_requested_output_tokens=requested_output_tokens,
+            read_reserve_policy=read_tenant_capacity_reserve_policy,
         )
         policy = build_agent_context_policy(
             info.get("enable_context_manager", False), self.tenant_policy, info.get("context_policy"),

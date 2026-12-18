@@ -14,7 +14,7 @@ case:
   objective: 验证模型上下文预算使用总窗口并传递容量错误。
   preconditions:
   - 设置 NEXENT_TEST_HOME，使用本地测试配置。
-  - 通过 model.budget 调用预算入口，模拟 model.budget 中的租户策略读取。
+  - 通过 nexent.core.models.agent_budget 调用预算入口，注入模拟的租户策略读取函数。
   test_data:
     legacy_asset_declaration: '- 无外部本地文件资产；容量快照与预算快照字段由测试内构造/mock 注入。
 
@@ -27,15 +27,15 @@ case:
     action: 使用 128000 token 窗口和默认租户策略调用真实计算器。
     expected: 有效输入上限为 128000，压缩目标小于触发阈值，触发阈值小于总窗口。
   - order: 3
-    action: 依次传入空值和 8192、16384 两个历史输出限制，比较结果。
-    expected: 历史输出限制不改变预算快照，requested_output_tokens 为空，输出预留来源为 model_default。
+    action: 使用相同容量快照和租户策略重复计算预算。
+    expected: 两次计算结果一致，requested_output_tokens 为空，输出预留来源为 model_default。
   - order: 4
     action: 分别模拟窗口缺失和计算器无法确定预留基数。
     expected: 窗口缺失时抛出 NoSafeInputCapacity，计算器抛出的 UncertaintyReserveBasisUnknown 原样传递。
   expected_results:
   - 未提供容量快照时返回 None，不读取租户策略。
   - 有效输入上限为 128000，压缩目标小于触发阈值，触发阈值小于总窗口。
-  - 历史输出限制不改变预算快照，requested_output_tokens 为空，输出预留来源为 model_default。
+  - 两次计算结果一致，requested_output_tokens 为空，输出预留来源为 model_default。
   - 窗口缺失时抛出 NoSafeInputCapacity，计算器抛出的 UncertaintyReserveBasisUnknown 原样传递。
   forbidden_side_effects: []
   source:
@@ -50,5 +50,5 @@ case:
   assertions:
   - 未提供容量快照时返回 None，不读取租户策略。
   - 有效输入上限为 128000，压缩目标小于触发阈值，触发阈值小于总窗口。
-  - 历史输出限制不改变预算快照，requested_output_tokens 为空，输出预留来源为 model_default。
+  - 两次计算结果一致，requested_output_tokens 为空，输出预留来源为 model_default。
   - 窗口缺失时抛出 NoSafeInputCapacity，计算器抛出的 UncertaintyReserveBasisUnknown 原样传递。

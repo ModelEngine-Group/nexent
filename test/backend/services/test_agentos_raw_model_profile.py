@@ -7,7 +7,7 @@ import pytest
 
 from contracts.agent.requests import AgentRequest
 from agentos.protocol import AgentRunReference, PreparedAgentRun, PreparedEphemeralRun
-from model.configuration import create_model_config_from_record
+from tools.snapshot.model_bindings import create_model_config_from_record
 from permission.authorization import agent_debug as authorization
 from management.services.agent.preparation import evaluation_snapshot, run
 from management.services.model.run import controls as run_controls

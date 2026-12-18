@@ -298,7 +298,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
     from fastapi import Request
 
     from ext_components.aidp.database import aidp_permission_db
-    from model.configuration import create_model_config_from_record
+    from tools.snapshot.model_bindings import create_model_config_from_record
     from tools.local.execution import build_local_tool
     from infrastructure.rdb import account_access, client as rdb_client
     from agentos.protocol import PreparedConversationScope
@@ -521,7 +521,7 @@ async def _assert_public_workbench_aidp_turn(monkeypatch, session_factory, runti
     from contracts.agent.requests import SystemAgentRef
     from contracts.constants.constants import ASSET_OWNER_TENANT_ID
     from plugins.memory import io as memory_io
-    from model.configuration import create_model_config_from_record
+    from tools.snapshot.model_bindings import create_model_config_from_record
     from management.api.agent import conversation_run
     from management.db.tool import repository
     from web.server import conversation_submission
@@ -690,7 +690,7 @@ async def _assert_stored_local_tool_over_signed_http(monkeypatch, tmp_path, *, c
 
     from tools.local import aidp_images as ind_aidp_images
     from tools.local import langchain as langchain_plugins
-    from model.configuration import create_model_config_from_record
+    from tools.snapshot.model_bindings import create_model_config_from_record
     from tools.local.execution import build_local_tool
     from management.services.agent.preparation import evaluation_snapshot, tools
     from management.services.knowledge_base.providers import aidp as independent_aidp_proxy
@@ -978,7 +978,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
     from types import SimpleNamespace
     from web.server import agent_attachments
     from contracts.file.tickets import issue_object_ticket, open_object_ticket
-    from model.configuration import create_model_config_from_record
+    from tools.snapshot.model_bindings import create_model_config_from_record
     from nexent.core.agents.orchestration.builtin_tools import build_parallel_executor_tool_config
     from tools.local import aidp_images as ind_aidp_images
     from tools.local.execution import build_local_tool
@@ -1169,7 +1169,7 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
     from agentos.knowledge.protocol import (
         KnowledgeFileReference, KnowledgeSearchAuthorization, KnowledgeSearchGrant, KnowledgeSearchHit,
     )
-    from model.configuration import model_record_revision
+    from contracts.model.selection import model_record_revision
     from tools.knowledge.search import knowledge_search_revision
 
     selected = KnowledgeFileReference(knowledge_id=90, file_id="a" * 32, file_version=1)
@@ -1784,7 +1784,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     from agentos.protocol import AgentMemoryReceipt, AgentMemoryStored, ManagementOperation, PreparedMemorySearch
     from contracts.conversation.messages import MessageSource
     from agentos.errors import RuntimeServiceUnavailableError
-    from model.configuration import create_model_config_from_record
+    from tools.snapshot.model_bindings import create_model_config_from_record
     from nexent.core.agents.orchestration.builtin_tools import build_store_memory_tool
     from infrastructure.rdb.agent_execution import ActiveExecutionError
     from infrastructure.redis.agent_events import START
@@ -2277,7 +2277,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
 async def _assert_prepared_planning_over_signed_http(monkeypatch, tmp_path):
     from unittest.mock import Mock
 
-    from model.configuration import model_record_revision
+    from contracts.model.selection import model_record_revision
     from nexent.core.agents.cores.smolagents.plan_repo import PlanRepo
     from runtime.agentos.prepared import run as prepared_run
 
@@ -2365,7 +2365,7 @@ async def _assert_workbench_root_skills_over_signed_http(monkeypatch, tmp_path, 
     from permission.identity.downstream import IDENTITY_HEADER, sign_identity
     from tools.local import aidp_images as ind_aidp_images
     from tools.local import langchain as langchain_plugins
-    from model.configuration import model_record_revision
+    from contracts.model.selection import model_record_revision
     from tools.local.execution import build_local_tool
     from tools.snapshot.mcp import build_mcp_tool
     from tools.skill.execution import capture_skill_files
@@ -4132,8 +4132,8 @@ async def test_raw_model_profile_reaches_sdk_provider_over_signed_http(monkeypat
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
     from web.server.app_factory import create_app
     from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, PreparedEphemeralRun
-    from model import configuration as agent_model_config
-    from model.configuration import create_model_config_from_record
+    from tools.snapshot import model_bindings as agent_model_config
+    from tools.snapshot.model_bindings import create_model_config_from_record
     from management.services.agent.preparation import run as preparation
     from management.services.model.run import controls as run_controls
     from nexent.core.agents.contracts.config import AgentConfig

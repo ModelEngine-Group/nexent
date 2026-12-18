@@ -6,8 +6,7 @@ import logging
 import threading
 from typing import Any, Optional
 
-from model import capacity_catalog as model_capacity_catalog
-from infrastructure.rdb.agent_context_policy import read_tenant_capacity_reserve_policy
+from nexent.core.models import capacity_catalog as model_capacity_catalog
 from nexent.core.agents.context import ContextManagerConfig, PolicyLayers
 from nexent.core.models.capacity_budget import (
     ContextBudgetCalculator,
@@ -116,18 +115,15 @@ def _resolve_context_budget(
     *,
     capacity_snapshot: Optional[ModelCapacitySnapshot],
     tenant_id: str,
-    agent_requested_output_tokens: Optional[int],
-    request_requested_output_tokens: Optional[int],
+    read_reserve_policy,
 ) -> Optional[ContextBudgetSnapshot]:
     """Resolve the complete canonical W2 snapshot before context assembly."""
     if capacity_snapshot is None:
         return None
 
-    # Compatibility-only arguments remain readable until PR2. They must not
-    # participate in policy resolution or introduce historical output limits.
     snapshot = ContextBudgetCalculator().calculate_context_budget(
         capacity_snapshot=capacity_snapshot,
-        reserve_policy=read_tenant_capacity_reserve_policy(tenant_id),
+        reserve_policy=read_reserve_policy(tenant_id),
     )
     logger.debug(
         "W2 context budget resolved: tenant_id=%s model=%s requested_output_tokens=%s "

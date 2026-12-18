@@ -8,6 +8,7 @@ from management.services.configuration.tenant.settings import tenant_config_mana
 from management.services.knowledge_base.recommendation import load_visible_knowledge
 from tools.nl2agent.resources.knowledge_ranking import rank_knowledge
 from tools.nl2agent.binding_facts import selection_values
+from management.services.model import runtime_api
 from management.services.model.resolver import resolve_model_record
 from nexent.core.concurrency import run_blocking
 from tools.nl2agent.resources import semantic_retrieval as semantic
@@ -128,7 +129,9 @@ async def recommend(scope, request: KnowledgeRecommendationsRequest):
         mode = "text"
         if candidates:
             try:
-                model = await semantic.resolve_model(scope.tenant_id)
+                model = await semantic.resolve_model(
+                    scope.tenant_id, lambda record: runtime_api.ResourceEmbeddings(scope, record),
+                )
                 if model:
                     matches = await semantic.retrieve(scope.tenant_id, model, queries,
                         [_projection(row, name) for row in candidates], [], None,
