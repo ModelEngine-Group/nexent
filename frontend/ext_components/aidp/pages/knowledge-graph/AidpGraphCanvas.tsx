@@ -32,7 +32,6 @@ import type { GraphLayout } from "./utils/graphLayout";
 const MIN_SCALE = 0.04;
 const MAX_SCALE = 4;
 const FIT_PADDING = 32;
-const TOOLBAR_WIDTH = 48;
 
 const EDGE_COLOR = "#94A3B8";
 const EDGE_SELECTED_COLOR = "#0067D1";
@@ -235,7 +234,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     }
     const contentWidth = Math.max(1, maxX - minX);
     const contentHeight = Math.max(1, maxY - minY);
-    const rightInset = Math.max(TOOLBAR_WIDTH, insets.right);
+    const rightInset = insets.right;
     const availableWidth = Math.max(
       120,
       viewport.width - insets.left - rightInset - FIT_PADDING * 2
@@ -523,8 +522,8 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
             viewBox="0 0 10 10"
             refX="8"
             refY="5"
-            markerWidth="6"
-            markerHeight="6"
+            markerWidth={Math.max(6, 5 / labelScale)}
+            markerHeight={Math.max(6, 5 / labelScale)}
             orient="auto-start-reverse"
           >
             <path d="M 0 0 L 10 5 L 0 10 z" fill={EDGE_COLOR} />
@@ -535,8 +534,8 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
             viewBox="0 0 10 10"
             refX="8"
             refY="5"
-            markerWidth="6"
-            markerHeight="6"
+            markerWidth={Math.max(6, 5 / labelScale)}
+            markerHeight={Math.max(6, 5 / labelScale)}
             orient="auto-start-reverse"
           >
             <path d="M 0 0 L 10 5 L 0 10 z" fill={EDGE_SELECTED_COLOR} />

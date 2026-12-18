@@ -1509,7 +1509,9 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         });
       }
 
-      readTraceHistory(traces, content);
+      if (msg.role === "assistant" && Array.isArray(msg.search)) {
+        readTraceHistory(traces, messageParts, msg.search);
+      }
       // An NL2Agent turn may consist only of an interactive card boundary.
       // Keep the message so its restored metadata can render the card.
       if (

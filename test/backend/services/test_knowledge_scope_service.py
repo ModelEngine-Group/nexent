@@ -585,3 +585,22 @@ def test_scope_checks_common_metadata_after_acl_once_per_ontology(mocker):
     fields.reset_mock()
     resolve()
     fields.assert_not_called()
+
+
+@pytest.mark.parametrize(("method", "enabled"), [
+    ("vector_search", False), ("vector_search|full_text_search", False),
+    ("graph_search", True), ("vector_search|graph_search", True), ("hybrid_search", True),
+])
+def test_workbench_knowledge_reports_actual_catalog_channels_when_root_has_no_tool(mocker, method, enabled):
+    from management.services.knowledge_base.scope import _workbench_graph_search_enabled
+
+    mocker.patch("contracts.constants.environment.ENABLE_AIDP_KNOWLEDGE", True)
+    catalog = mocker.patch(
+        "infrastructure.agent_knowledge_scope.read_managed_knowledge_tool",
+        return_value={"params": [{"name": "search_method", "default": method}]},
+    )
+    explicit = {"class_name": "AidpSearchTool", "params": [{"name": "search_method", "default": "vector_search"}]}
+    assert _workbench_graph_search_enabled([{"tools": [explicit]}], "tenant") is False
+    catalog.assert_not_called()
+    assert _workbench_graph_search_enabled([{"tools": []}, {"tools": [explicit]}], "tenant") is enabled
+    catalog.assert_called_once_with("tenant", "AidpSearchTool")

@@ -97,25 +97,39 @@ export function readTraceHistory(
   traces: Map<string, RetrievalTrace>,
   parts: readonly {
     type: string;
-    toolName?: string;
-    tool_call_id?: string;
-    result?: unknown;
-  }[]
+    content: string;
+    tool_call_id?: string | null;
+  }[],
+  sources: readonly unknown[]
 ) {
-  // Older messages may only contain the complete tool response in execution logs.
+  // Some older logs have null tool_call_id. Correlate a complete payload only
+  // with its own AIDP sources. Never guess the most recent parallel tool.
   if (traces.size) return;
+  const keys = new Set<string>();
+  for (const item of sources) {
+    if (
+      !isObject(item) ||
+      (item.search_type !== "aidp_search" &&
+        item.search_type !== "ind_aidp_search")
+    )
+      continue;
+    if (typeof item.tool_sign === "string" && item.cite_index != null)
+      keys.add((item.tool_sign + String(item.cite_index)).toLowerCase());
+  }
+  if (!keys.size) return;
   for (const part of parts) {
     if (
-      part.type === "tool-call" &&
-      (part.toolName === "aidp_search" ||
-        part.toolName === "ind_aidp_search") &&
-      typeof part.result === "string" &&
-      part.result.includes('"trace_graph"')
-    ) {
-      collectTrace(traces, {
-        content: part.result,
-        tool_call_id: part.tool_call_id,
-      });
-    }
+      part.type !== "execution_logs" ||
+      typeof part.content !== "string" ||
+      !part.content.includes('"trace_graph"')
+    )
+      continue;
+    const trace = parseTrace(part.content);
+    if (
+      !trace?.citationKeys.length ||
+      !trace.citationKeys.every((key) => keys.has(key))
+    )
+      continue;
+    traces.set(part.tool_call_id || trace.citationKeys.join(","), trace);
   }
 }

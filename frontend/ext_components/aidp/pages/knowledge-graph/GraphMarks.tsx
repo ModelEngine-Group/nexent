@@ -109,6 +109,7 @@ function GraphMarks({
                 fill="none"
                 stroke={edgeColor(selected, near)}
                 strokeWidth={selected ? 2.6 : 1.3}
+                vectorEffect="non-scaling-stroke"
                 pointerEvents="none"
                 markerEnd={
                   selected

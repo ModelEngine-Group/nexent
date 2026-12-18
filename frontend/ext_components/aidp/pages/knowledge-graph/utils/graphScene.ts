@@ -61,7 +61,7 @@ export function placeLabels(
   const fontScale = Math.min(1.35, Math.max(0.9, Math.sqrt(scale)));
   const normalSize = 12 * fontScale;
   const edgeSize = 11 * fontScale;
-  const gap = 4;
+  const gap = nodes.length <= 24 && scale < 0.7 ? 2 : 4;
   const measure = (full: string, limit: number, px: number, size: number) => {
     ctx.font = `${size}px ${LABEL_FONT}`;
     const chars: string[] = [];

@@ -922,7 +922,12 @@ export const ConversationKnowledgeScopeModal: FC<
   const drawerSelection = source ? getSourceSelection(source) : null;
   const draftFilter = draft.aidp.metadata_filter;
   const aidpCapabilities = capabilities?.sources.aidp;
-  const graphSearchEnabled = Boolean(aidpCapabilities?.graph_search_enabled);
+  const graphSearchEnabled = Boolean(
+    requireEnabledSource
+      ? aidpCapabilities?.graph_search_enabled
+      : (aidpCapabilities?.workbench_graph_search_enabled ??
+          aidpCapabilities?.graph_search_enabled)
+  );
   const filterSearchTargets = aidpKnowledgeBases
     .filter((kb) => draft.aidp.kds_ids.includes(String(kb.id)))
     .map((kb) => ({

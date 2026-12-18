@@ -25,6 +25,7 @@ change:
     - 用完整示例说明术语关系与别名怎么分列。仅对九种内置关系提供释义，保留自定义关系原文，明确被引用文档指向引用文档。
     - 两类工具的溯源图与切片独立保存，无图时保持原行为。核对文件名、文本、数值、日期条件，权限收窄后校验本体字段。
     test_selectors:
+    - test/backend/services/test_knowledge_scope_service.py::test_workbench_knowledge_reports_actual_catalog_channels_when_root_has_no_tool
     - test/backend/consts/test_knowledge_scope_models.py
     - test/backend/services/test_knowledge_scope_service.py::test_scope_checks_common_metadata_after_acl_once_per_ontology
     - test/ext_components/aidp/test_aidp_mgmt_mock_server.py::test_fusion_filters_user_metadata_and_filename_before_recall
