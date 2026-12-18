@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from contracts.automation import ProjectedRun
 from test.backend.services.test_agent_automation_runner import _base_task, _load_runner_with_stubs
 
 
@@ -83,7 +84,7 @@ async def test_runner_requires_completed_and_persisted_projection(monkeypatch, e
     ))
     monkeypatch.setattr(module, "_agentos_client", lambda: client)
     monkeypatch.setattr(module, "prepare_conversation_snapshot", AsyncMock(return_value=SimpleNamespace(memory_enabled=False)))
-    projection = module.ProjectedRun(202, status, 1) if persisted and status is not None else None
+    projection = ProjectedRun(202, status, 1) if persisted and status is not None else None
     monkeypatch.setattr(module.AgentAutomationRunner, "_project_prepared_run", AsyncMock(return_value=projection))
     result = await module.AgentAutomationRunner().execute_task(_base_task(), trigger_type="MANUAL")
     assert result["status"] == expected

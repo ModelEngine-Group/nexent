@@ -26,7 +26,8 @@ from contracts.errors.exceptions import (
     UnknownMCPArgumentOverrideError,
     ValidationError,
 )
-from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from management.api.system.agentos_request import conversation_http_error
+from agentos.errors import ConversationRunError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from management.services.agent.runtime.client import (
     forward_active_run, forward_conversation_resume, forward_conversation_run, forward_debug_stop, forward_scoped_stop,
 )
@@ -72,7 +73,8 @@ async def run_conversation(
             timezone=timezone if timezone and len(timezone) <= 128 else None,
             idempotency_key=idempotency_key,
         )
-        return await forward_conversation_run(payload, user_id, tenant_id, metrics_started_ns=metrics_started_ns)
+        result = await forward_conversation_run(payload, user_id, tenant_id, metrics_started_ns=metrics_started_ns)
+        return JSONResponse(result) if isinstance(result, dict) else result
     except AgentNotFoundError as exc:
         body = domain_error_body(exc, get_request_id(request))
         return JSONResponse(status_code=404, content=body)
@@ -106,6 +108,8 @@ async def run_conversation(
         raise HTTPException(status_code=error.status_code, detail=error.to_detail()) from exc
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ConversationRunError as exc:
+        raise conversation_http_error(exc) from exc
     except RuntimeServiceTimeoutError as exc:
         raise HTTPException(status_code=504, detail="Runtime service timed out") from exc
     except RuntimeServiceUnavailableError as exc:
@@ -159,6 +163,8 @@ async def stop_conversation(
         if not state.cancellation_requested:
             result["already_stopped"] = True
         return result
+    except ConversationRunError as exc:
+        raise conversation_http_error(exc) from exc
     except RuntimeServiceTimeoutError as exc:
         raise HTTPException(status_code=504, detail="Runtime service timed out") from exc
     except RuntimeServiceUnavailableError as exc:

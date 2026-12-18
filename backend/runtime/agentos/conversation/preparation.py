@@ -63,7 +63,7 @@ from agent_execution.preparation.knowledge_scope import (
     resolve_runtime_workbench_knowledge,
 )
 from agent_execution.preparation.model_config import validate_selected_record
-from infrastructure.agent_output.agentos_events import knowledge_scope_event_content
+from agent_execution.output.agentos_events import knowledge_scope_event_content
 from agent_execution.snapshot.input import (
     build_evaluation_input,
     export_conversation_history,

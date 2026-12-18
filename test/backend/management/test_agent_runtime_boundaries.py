@@ -312,7 +312,7 @@ def test_factory_owns_local_observer_and_stop_event(monkeypatch):
 
 
 def test_assistant_projection_is_a_separate_responsibility():
-    shared = ROOT / "infrastructure/agent_output/prepared_projection.py"
+    shared = ROOT / "backend/agent_execution/output/prepared_projection.py"
     tree = ast.parse(shared.read_text(encoding="utf-8"))
     assert not any(
         node.module and node.module.startswith(("management", "runtime"))

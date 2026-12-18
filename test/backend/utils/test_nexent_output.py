@@ -4,7 +4,7 @@
 import json
 
 import pytest
-from infrastructure.agent_output.nexent_output import (
+from agent_execution.output.nexent_output import (
     NexentOutputAdapter,
     NexentSSEAdapter,
     adapt_nexent_stream,

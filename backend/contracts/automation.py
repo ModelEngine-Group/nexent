@@ -201,3 +201,10 @@ class AutomationIntentContext:
     model_id: Optional[int] = None
     reference_time: Optional[datetime] = None
     force_llm: bool = False
+
+
+@dataclass(frozen=True)
+class ProjectedRun:
+    assistant_message_id: int
+    status: str
+    chunks: int

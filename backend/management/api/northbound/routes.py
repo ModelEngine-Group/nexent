@@ -29,7 +29,8 @@ from contracts.errors.exceptions import (
     ValidationError,
     tenant_resource_limit_error_payload,
 )
-from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from management.api.system.agentos_request import conversation_http_error
+from agentos.errors import ConversationRunError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.identity import ApiKeyTargetRequest, ApiUserBatchCreateRequest
 from agentos.settings import ToolParamsRequest
 from fastapi import (
@@ -443,6 +444,8 @@ async def run_chat(
         raise HTTPException(status_code=HTTPStatus.GATEWAY_TIMEOUT, detail=str(e)) from e
     except RuntimeServiceUnavailableError as e:
         raise HTTPException(status_code=HTTPStatus.BAD_GATEWAY, detail=str(e)) from e
+    except ConversationRunError as exc:
+        raise conversation_http_error(exc) from exc
     except (AppException, HTTPException):
         raise
     except Exception as e:

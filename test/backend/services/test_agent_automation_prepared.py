@@ -12,7 +12,7 @@ from agentos.protocol import TrackedBackgroundResult
 from agentos.automation_ingress import AutomationManualCompletion
 from contracts.errors.exceptions import AgentRunAlreadyActiveError, AutomationNotFoundError, RunModelControlsError
 from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
-from infrastructure.agent_output.prepared_projection import ProjectedRun
+from contracts.automation import ProjectedRun
 from management.services.automation import runner
 
 

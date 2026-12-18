@@ -75,11 +75,11 @@ async def test_debug_compiles_authorized_draft_with_request_controls(preparation
 @pytest.mark.asyncio
 @pytest.mark.parametrize("is_debug", [True, False])
 async def test_unprepared_conversation_rejects_without_dispatch(preparation, mocker, is_debug):
-    from management.services.agent.conversation import submission as conversation_submission
+    from web.server import conversation_submission
     from management.services.agent.prepared import turn as prepared_turn
 
-    async def submit(payload, owner, tenant, dispatch, **_options):
-        return await dispatch(payload, owner, tenant)
+    async def submit(payload, user_id, tenant, dispatch, **_options):
+        return await dispatch(payload, user_id, tenant)
 
     mocker.patch.object(conversation_submission, "submit_conversation", side_effect=submit)
     start_turn = mocker.patch.object(prepared_turn, "start_turn", return_value=None)

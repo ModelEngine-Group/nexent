@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Native AgentOS presentation must reuse the established stateful client mapper."""
 
-from infrastructure.agent_output.agentos_events import present_legacy_journal
+from agent_execution.output.agentos_events import present_legacy_journal
 import json
 from copy import deepcopy
 from unittest.mock import AsyncMock

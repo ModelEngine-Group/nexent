@@ -19,7 +19,7 @@ from contracts.errors.exceptions import (
     THREAD_POOL_QUEUE_TIMEOUT,
 )
 from agent_execution.preparation.knowledge_scope import resolve_root_version
-from infrastructure.agent_output.agentos_events import present_public_resume
+from agent_execution.output.agentos_events import present_public_resume
 from infrastructure.rdb.agent_admission import AdmissionRequestConflict, AdmissionScopeError
 from infrastructure.rdb.first_conversation_submission import (
     enqueue_first_turn, fail_queued_turn, read_submission, take_queued_turns,

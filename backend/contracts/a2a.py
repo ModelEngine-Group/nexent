@@ -414,3 +414,8 @@ class ManagementA2AServerSettings(BaseModel):
 
     is_enabled: Optional[bool] = False
     card_overrides: Optional[Dict[str, Any]] = None
+
+
+def answer_artifact(text: str) -> dict:
+    """Use the same answer artifact ID for streaming and completed task views."""
+    return {"artifactId": "answer", "parts": [{"text": text}]}

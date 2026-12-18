@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from infrastructure.agent_output.creator_events import CreatorAnswer, creator_event_content, unit_event, unpack_creator_event
-from infrastructure.agent_output.nexent_output import normalize_nexent_history
+from agent_execution.output.creator_events import CreatorAnswer, creator_event_content, unit_event, unpack_creator_event
+from agent_execution.output.nexent_output import normalize_nexent_history
 from infrastructure.agent_stream_channels import StreamingChannel
 from management.services.conversation.creator import checkpoints as checkpoints
 from management.services.conversation.creator import runtime as runtime

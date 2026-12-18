@@ -13,7 +13,7 @@ from starlette.responses import StreamingResponse
 
 from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
 from contracts.errors.exceptions import sampling_configuration_error_payload
-from infrastructure.agent_output.runtime_output import is_runtime_event
+from agent_execution.output.runtime_output import is_runtime_event
 
 try:
     from contracts.constants.constants import REASONING_CONFIGURATION_ERROR_CODE, SAFE_REASONING_CONFIGURATION_ERROR_MESSAGE

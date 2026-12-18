@@ -26,12 +26,12 @@ from agentos.northbound_chat import (
 )
 from infrastructure.redis.run_state import runtime_state_service
 from management.api.agent.ingress.conversation import stage_authorized_conversation
-from management.api.system.agentos_request import read_agentos_callback
+from management.api.system.agentos_request import ConversationIngressRoute, read_agentos_callback
 from management.services.northbound import service as northbound
 from management.services.agent.prepared import turn as prepared_turn
 from management.services.agent.runtime.client import _agentos_client
 
-router = APIRouter()
+router = APIRouter(route_class=ConversationIngressRoute)
 
 
 @router.post(ManagementOperation.PREPARE_NORTHBOUND_CHAT.value, include_in_schema=False)

@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from agentos.protocol import AgentRunReference, AgentRunState, AgentStop
+from contracts.automation import ProjectedRun
 from contracts.conversation import MessageSource
 from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from management.services.automation import runner
@@ -108,7 +109,7 @@ async def test_terminal_recovery_reuses_receipt_or_projects_the_original_prompt(
     receipt = mocker.patch.object(
         runner, "get_prepared_projection_receipt", return_value=(61, "completed") if outcome == "receipt" else None,
     )
-    projected = runner.ProjectedRun(61, "completed", 2)
+    projected = ProjectedRun(61, "completed", 2)
     resume = mocker.patch.object(runner, "resume_assistant_projection", return_value=projected)
     if outcome in {"expired", "unavailable"}:
         resume.side_effect = RuntimeUpstreamError(410 if outcome == "expired" else 503, b"", {})
@@ -120,7 +121,7 @@ async def test_terminal_recovery_reuses_receipt_or_projects_the_original_prompt(
     else:
         await setup.service.recover_prepared_run(setup.active)
         expected = None if outcome == "expired" else (
-            runner.ProjectedRun(61, "completed", 0) if outcome == "receipt" else projected
+            ProjectedRun(61, "completed", 0) if outcome == "receipt" else projected
         )
         setup.finish_projection.assert_called_once_with(setup.active, setup.task, expected)
     receipt.assert_called_once_with(

@@ -21,12 +21,12 @@ from agentos.protocol import (
 from contracts.constants.environment import NEXENT_AGENT_CORE
 from contracts.errors.exceptions import AgentRunConcurrencyExceededError
 from agentos.errors import RuntimeServiceUnavailableError
-from infrastructure.agent_output.agentos_events import (
+from agent_execution.output.agentos_events import (
     present_ephemeral_stream,
     present_legacy_journal,
     present_public_resume,
 )
-from infrastructure.agent_output.artifacts import (
+from agent_execution.output.artifacts import (
     enrich_file_uploads_with_presigned_urls,
 )
 from infrastructure.agentos_identity import ServicePrincipal

@@ -13,7 +13,8 @@ from agentos.errors import (
     RuntimeServiceUnavailableError,
     RuntimeUpstreamError,
 )
-from infrastructure.agent_output.prepared_projection import ProjectedRun, read_assistant_projection
+from contracts.automation import ProjectedRun
+from agent_execution.output.prepared_projection import read_assistant_projection
 from infrastructure.rdb.conversation_projection import persist_prepared_assistant_projection
 
 from nexent.core.concurrency import run_blocking

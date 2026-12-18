@@ -77,8 +77,8 @@ from management.db.conversation.repository import append_conversation_user_messa
 from management.services.configuration.tenant.settings import tenant_config_manager
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 from infrastructure.model_text import remove_think_blocks
-from infrastructure.agent_output.runtime_output import is_runtime_event, project_runtime_history
-from infrastructure.agent_output.nexent_output import normalize_nexent_history
+from agent_execution.output.runtime_output import is_runtime_event, project_runtime_history
+from agent_execution.output.nexent_output import normalize_nexent_history
 
 logger = logging.getLogger("conversation_management_service")
 monitoring_manager = get_monitoring_manager()

@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from contracts.agent import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
-from contracts.automation import AutomationRunStatus
+from contracts.automation import AutomationRunStatus, ProjectedRun
 from agentos.automation_ingress import AutomationPreparedSource
 from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.conversation import MessageSource
@@ -31,7 +31,6 @@ from management.db.automation import repository as agent_automation_db
 from management.db.conversation.repository import get_conversation
 from infrastructure.rdb.conversation_projection import get_prepared_projection_receipt
 from management.services.agent.preparation.evaluation_snapshot import prepare_conversation_snapshot
-from infrastructure.agent_output.prepared_projection import ProjectedRun
 from management.services.agent.prepared.projection import acknowledge_projection, resume_assistant_projection
 from management.services.agent.runtime.client import (
     _agentos_client, forward_active_run, forward_scoped_stop, forward_tracked_background,

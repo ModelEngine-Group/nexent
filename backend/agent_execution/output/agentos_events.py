@@ -24,9 +24,9 @@ from contracts.errors.exceptions import (
 )
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from contracts.turn_metrics import PENDING_TURN_METRICS, TURN_METRICS
-from infrastructure.agent_output.artifacts import is_run_output_object
-from infrastructure.agent_output.stream import AssistantMessageProjection, ClosingStreamingResponse
-from infrastructure.agent_output.nexent_output import NexentOutputAdapter
+from agent_execution.output.artifacts import is_run_output_object
+from agent_execution.output.stream import AssistantMessageProjection, ClosingStreamingResponse
+from agent_execution.output.nexent_output import NexentOutputAdapter
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
 
 _OBSERVER_LINE = b"event: agentos_observer"

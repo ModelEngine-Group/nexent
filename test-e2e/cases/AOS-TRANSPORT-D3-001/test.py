@@ -525,7 +525,7 @@ async def _assert_public_workbench_aidp_turn(monkeypatch, session_factory, runti
     from agent_execution.preparation.model_config import create_model_config_from_record
     from management.api.agent import conversation_run
     from management.db.tool import repository
-    from management.services.agent.conversation import submission as conversation_submission
+    from web.server import conversation_submission
     from management.services.agent.prepared import turn as prepared_turn
     from management.services.agent.runtime import client as runtime_client
     from management.services.agent import workbench
@@ -2943,11 +2943,14 @@ async def _assert_public_prepared_turn_over_signed_http(
                                     lambda: AgentOSClient(runtime_url, deny_runtime_http))
                 body = {"query": "", "conversation_id": reference.conversation_id}
                 terminal = await browser.post("/agent/run?resume=true", json=body, headers={"Authorization": actor.tenant_id})
+                assert terminal.headers["content-type"] == "application/json"
+                assert "X-AgentOS-Run-ID" not in terminal.headers
                 assert terminal.status_code == 200 and terminal.json() == {
                     "status": "completed", "message": "Stream already completed: backend_completed",
                 }
                 forbidden = await browser.post("/agent/run?resume=true", json=body, headers={"Authorization": "foreign"})
                 assert forbidden.status_code == 403
+                assert forbidden.json() == {"detail": "Conversation is not accessible to the current identity"}
         assert first.status_code == 200 and first.headers["run_id"] == reference.run_id, first.text
         assert first.headers["conversation_id"] == str(reference.conversation_id)
         prefix = f'id: {reference.run_id}:1\ndata: {{"type":"final_answer","content":"answer"}}\n\n'

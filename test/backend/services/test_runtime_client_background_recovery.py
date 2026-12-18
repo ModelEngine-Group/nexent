@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from agentos.errors import ConversationRunError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import Response
 
@@ -73,11 +73,11 @@ async def test_background_recovery_keeps_original_scope_and_error(mocker, outcom
 async def test_saved_user_admission_rejects_scope_or_changed_source(mocker, error, expected, code):
     source = mocker.patch.object(runtime_client, "run_blocking", side_effect=error)
     mocker.patch.object(runtime_client, "_agentos_client")
-    submit = mocker.patch("management.services.agent.conversation.submission.submit_conversation")
+    submit = mocker.patch("web.server.conversation_submission.submit_conversation")
     payload = CompatibilityConversationRun(
         request={"query": "question", "agent_id": 7, "conversation_id": 42}, user_message="saved",
     )
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(ConversationRunError) as exc:
         await runtime_client.forward_conversation_run(payload, "actor", "tenant")
     assert (exc.value.status_code, exc.value.detail["code"]) == (expected, code)
     assert source.await_args.args[2:] == (42, "actor", "tenant", 0, "question", None)

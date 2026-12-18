@@ -10,7 +10,7 @@ from contracts.errors.exceptions import WorkbenchConfigVersionConflict, Workbenc
 from management.api.agent import configuration as agent_app
 from management.api.agent import conversation_run
 from management.api.agent.creator import routes as creator_api
-from management.services.agent.conversation import submission as conversation_submission
+from web.server import conversation_submission
 from management.services.agent.prepared import turn as prepared_turn
 from management.services.agent.runtime import client as runtime_client
 from nexent.core.models.capacity_resolver import ProviderCapabilityUnknown
@@ -109,8 +109,8 @@ async def test_capability_preview_is_hidden_when_disabled(monkeypatch):
     ],
 )
 async def test_agent_run_maps_workbench_errors(monkeypatch, error, status, detail):
-    async def submit(payload, owner, tenant, dispatch, **_options):
-        return await dispatch(payload.model_copy(update={"claimed_run_id": "a" * 32}), owner, tenant)
+    async def submit(payload, user_id, tenant, dispatch, **_options):
+        return await dispatch(payload.model_copy(update={"claimed_run_id": "a" * 32}), user_id, tenant)
 
     monkeypatch.setattr(conversation_submission, "submit_conversation", submit)
     monkeypatch.setattr(runtime_client, "ENABLE_AGENT_WORKBENCH", True)

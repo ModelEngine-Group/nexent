@@ -3,7 +3,7 @@
 import json
 import pytest
 from nexent.core.agents.context.execution_history import ExecutionHistory
-from infrastructure.agent_output.stream import bind_execution_result_unit, finalize_execution_result_units
+from agent_execution.output.stream import bind_execution_result_unit, finalize_execution_result_units
 
 
 def test_ac015_ac016_binding_and_final_snapshot_preserve_original_and_summary():

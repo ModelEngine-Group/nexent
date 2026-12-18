@@ -24,14 +24,14 @@ from agentos.protocol import (
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.errors.exceptions import RunModelControlsError, WorkbenchError
 from agentos.errors import RuntimeServiceUnavailableError
-from infrastructure.agent_output.agentos_events import debug_preparation_events
+from agent_execution.output.agentos_events import debug_preparation_events
 from infrastructure.redis.workbench_debug_grant import (
     WorkbenchDebugGrantUnavailable,
     release_workbench_debug_grant,
 )
-from management.api.system.agentos_request import read_agentos_callback
+from management.api.system.agentos_request import ConversationIngressRoute, read_agentos_callback
 from management.services.agent.prepared import turn as prepared_turn
-from management.services.agent.conversation.submission import submit_conversation
+from web.server.conversation_submission import submit_conversation
 from management.services.agent.preparation.evaluation_snapshot import (
     prepare_debug_snapshot,
 )
@@ -41,7 +41,7 @@ from management.services.agent.runtime.client import (
 )
 from nexent.core.concurrency import run_blocking
 
-router = APIRouter()
+router = APIRouter(route_class=ConversationIngressRoute)
 
 
 @router.post(ManagementOperation.PREPARE_CONVERSATION.value, include_in_schema=False)
@@ -86,7 +86,7 @@ async def stage_authorized_conversation(payload, agent_request, actor, *, northb
 
     return await submit_conversation(
         prepared_turn.with_submission_key(payload), actor.user_id, actor.tenant_id, prepare,
-        include_claim_headers=not northbound and (agent_request.entrypoint != "workbench" or payload.idempotency_key is not None),
+        owner="management", include_claim_headers=not northbound and (agent_request.entrypoint != "workbench" or payload.idempotency_key is not None),
     )
 
 
@@ -149,12 +149,10 @@ async def reject_conversation(request: Request):
     reference, actor = await read_agentos_callback(
         request, ManagementOperation.REJECT_CONVERSATION, AgentRunReference,
     )
-    turn = await _read_turn(reference, actor)
-    if turn is not None:
-        await run_blocking(
-            "agentos-reject-prepared-turn", prepared_turn.store.close_turn, turn, only_unconfirmed=True,
-            lane="control-io", owner="management",
-        )
+    await run_blocking(
+        "agentos-reject-prepared-turn", prepared_turn.reject_unconfirmed_turn,
+        reference, actor.user_id, actor.tenant_id, lane="control-io", owner="management",
+    )
     return JSONResponse({}, headers={"Cache-Control": "no-store"})
 
 

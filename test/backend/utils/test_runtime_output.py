@@ -4,8 +4,8 @@
 
 import json
 import pytest
-from infrastructure.agent_output.runtime_output import RuntimeOutputState
-from infrastructure.agent_output.stream import finalize_buffered_unit_fragments, serialize_stream_unit_content, is_stream_unit_continuation
+from agent_execution.output.runtime_output import RuntimeOutputState
+from agent_execution.output.stream import finalize_buffered_unit_fragments, serialize_stream_unit_content, is_stream_unit_continuation
 
 
 def terminal(**kwargs):
@@ -68,7 +68,7 @@ def test_plain_units_and_intentional_json_text_remain_unchanged():
 
 
 def test_native_human_form_roundtrips_without_wrapping_its_schema():
-    from infrastructure.agent_output.runtime_output import project_runtime_history
+    from agent_execution.output.runtime_output import project_runtime_history
 
     form = {"schema_version": 1, "questions": [{"id": "birth", "type": "text", "title": "Birth date?"}]}
     event = {**terminal(), "type": "human_interaction", "content": json.dumps(form)}

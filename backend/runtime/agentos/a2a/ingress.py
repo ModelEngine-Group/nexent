@@ -9,12 +9,12 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 
 from agentos.northbound_a2a import NorthboundA2ATask
-from infrastructure.agent_output.a2a import (
+from contracts.a2a import answer_artifact
+from agent_execution.output.a2a import (
     A2AOutput,
     a2a_agent_adapter as adapter,
-    answer_artifact,
 )
-from infrastructure.agent_output.agentos_events import iter_sse_frames, present_ephemeral_stream
+from agent_execution.output.agentos_events import iter_sse_frames, present_ephemeral_stream
 from infrastructure.rdb.a2a_task_records import load_task_view, store_task_result
 from nexent.core.concurrency import run_blocking
 from runtime.agentos.conversation.ingress import sign_outputs

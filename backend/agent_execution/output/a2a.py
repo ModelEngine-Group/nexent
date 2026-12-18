@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Dict, List, Optional
 from uuid import uuid4
 
-from contracts.a2a import A2AExecutionContext
+from contracts.a2a import A2AExecutionContext, answer_artifact
 from agentos.runtime_metadata import validate_runtime_metadata
 
 logger = logging.getLogger(__name__)
@@ -502,11 +502,6 @@ a2a_agent_adapter = A2AAgentAdapter()
 
 _PROCESS_TYPES = {"model_output_thinking", "tool", "tool-call", "tool_result", "step_count"}
 _PROCESS_FIELDS = ("type", "content", "step_id", "tool_name", "tool_call_id", "invocation_id", "agent_name", "depth")
-
-
-def answer_artifact(text: str) -> dict:
-    """Use the same answer artifact ID for streaming and completed task views."""
-    return {"artifactId": "answer", "parts": [{"text": text}]}
 
 
 class A2AOutput:

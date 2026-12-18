@@ -5,9 +5,8 @@ import json
 from datetime import datetime, timezone
 from hashlib import sha256
 
-from contracts.automation import AutomationRunStatus
+from contracts.automation import AutomationRunStatus, ProjectedRun
 from contracts.errors.exceptions import AutomationNotFoundError
-from infrastructure.agent_output.prepared_projection import ProjectedRun
 from infrastructure.automation_schedule import advance_scheduled_task
 from infrastructure.rdb import automation_execution as execution_store
 

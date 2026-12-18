@@ -11,18 +11,11 @@ import httpx
 from agentos.protocol import AgentResume, AgentRunReference, CompletedTurnHistoryCheckpointCandidate, HistoryCheckpointCandidate
 from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.turn_metrics import PENDING_TURN_METRICS
-from infrastructure.agent_output.agentos_events import iter_sse_frames
-from infrastructure.agent_output.artifacts import is_run_output_object, transform_skill_files_to_standard_format
-from infrastructure.agent_output.stream import AssistantMessageProjection, canonicalize_assistant_units
+from agent_execution.output.agentos_events import iter_sse_frames
+from agent_execution.output.artifacts import is_run_output_object, transform_skill_files_to_standard_format
+from agent_execution.output.stream import AssistantMessageProjection, canonicalize_assistant_units
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class ProjectedRun:
-    assistant_message_id: int
-    status: str
-    chunks: int
 
 
 @dataclass(frozen=True)

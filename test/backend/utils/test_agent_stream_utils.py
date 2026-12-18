@@ -2,8 +2,8 @@
 
 """Unit tests for Agent stream and skill-file helpers."""
 
-from infrastructure.agent_output.artifacts import enrich_file_uploads_with_presigned_urls
-from infrastructure.agent_output.artifacts import transform_skill_files_to_standard_format
+from agent_execution.output.artifacts import enrich_file_uploads_with_presigned_urls
+from agent_execution.output.artifacts import transform_skill_files_to_standard_format
 import json
 import os
 from unittest.mock import MagicMock, patch
@@ -11,8 +11,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
-from infrastructure.agent_output import artifacts as artifact_signing
-from infrastructure.agent_output import stream as agent_stream_utils
+from agent_execution.output import artifacts as artifact_signing
+from agent_execution.output import stream as agent_stream_utils
 from management.services.agent import artifacts as agent_artifacts_backend
 
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from functools import partial
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
 
@@ -13,7 +14,8 @@ from web.server import conversation_submission as submission
 from agentos.protocol import CompatibilityConversationRun
 from infrastructure.agentos_identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionRequestConflict
-from management.services.agent.conversation.submission import submit_conversation
+
+submit_conversation = partial(submission.submit_conversation, owner="management")
 
 RUN_ID = "a" * 32
 ACTOR = ServicePrincipal("actor", "tenant")

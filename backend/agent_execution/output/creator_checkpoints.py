@@ -5,7 +5,7 @@ import asyncio
 import json
 import time
 
-from infrastructure.agent_output.creator_events import CreatorAnswer, creator_event_content, creator_terminal_status
+from agent_execution.output.creator_events import CreatorAnswer, creator_event_content, creator_terminal_status
 from nexent.core.concurrency import run_blocking
 
 
