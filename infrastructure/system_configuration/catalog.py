@@ -114,6 +114,17 @@ class SystemConfigurationCatalog:
         """Validate one managed value on its own, without a whole snapshot."""
         return self._validate_value(self.definition(key), value)
 
+    def validate_cross_field(self, values: Mapping[str, ConfigValue]) -> None:
+        """Validate rules that span more than one managed value."""
+        if (
+            "MMR_CANDIDATE_TOP_K" in values
+            and "MMR_FINAL_TOP_K" in values
+            and values["MMR_FINAL_TOP_K"] > values["MMR_CANDIDATE_TOP_K"]
+        ):
+            raise ConfigurationValidationError(
+                "MMR_FINAL_TOP_K must not exceed MMR_CANDIDATE_TOP_K"
+            )
+
     def build_snapshot(
         self, values: Mapping[str, ConfigValue]
     ) -> SystemConfigurationSnapshot:
@@ -133,10 +144,7 @@ class SystemConfigurationCatalog:
             key: self._validate_value(self._by_key[key], value)
             for key, value in values.items()
         }
-        if validated["MMR_FINAL_TOP_K"] > validated["MMR_CANDIDATE_TOP_K"]:
-            raise ConfigurationValidationError(
-                "MMR_FINAL_TOP_K must not exceed MMR_CANDIDATE_TOP_K"
-            )
+        self.validate_cross_field(validated)
         return SystemConfigurationSnapshot(validated)
 
     def validate_changes(

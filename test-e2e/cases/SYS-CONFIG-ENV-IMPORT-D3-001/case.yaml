@@ -11,11 +11,11 @@ case:
   priority: P0
   status: active
   automation: automated
-  objective: Prove the one-time upgrade import against a real PostgreSQL database, the real import CLI, the real SQL migration runner, the real deployment .env merge and the real startup launcher, including both managed batches, the real v2.9.0-to-v2.9.2 upgrade path, page-value precedence, timestamp idempotency, soft-delete non-resurrection, fresh-install table creation and startup that never blocks.
+  objective: Prove the one-time upgrade import against a real PostgreSQL database, the real import CLI, the real SQL migration runner, the real deployment .env preparation and the real Docker deploy publication function, including both managed batches, the exact v2.9.0-tag-to-v2.9.2 upgrade path, page-value precedence, MMR cross-field validation, timestamp idempotency, soft-delete non-resurrection, fresh-install table creation and startup that never blocks.
   preconditions: [An isolated PostgreSQL database is available with owned cleanup.]
   test_data:
     environment: Managed environment values deliberately differ from the built-in defaults, and one key is already changed in the database.
-    scenarios: [environment import, default fallback, page value precedence, repeat startup, real v2.9.0 upgrade to batch two, all batch-two keys, invalid value fallback, retired and non-scalar keys, soft-delete non-resurrection, fresh install, table shape parity, untouched environment, legacy .env merge, concurrency, seed after import, startup command, legacy and visibility boolean spellings, audit fields, rollback, launcher order]
+    scenarios: [environment import, default fallback, page value precedence, repeat startup, exact v2.9.0 upgrade to batch two, all batch-two keys, invalid value fallback, MMR cross-field convergence, retired and non-scalar keys, soft-delete non-resurrection, fresh install, table shape parity, untouched environment, legacy .env merge, real docker deploy publication, concurrency, seed after import, startup command, legacy and visibility boolean spellings, audit fields, rollback, launcher order]
   steps:
   - order: 1
     action: Restore untouched SQL seed rows, set managed environment values including a blank and a whitespace-only definition, and run the import.
@@ -27,8 +27,8 @@ case:
     action: Inspect the timestamps after an import, run the import again after the operator edits the environment value, and save a page value between two imports.
     expected: Every imported row has update_time later than create_time with the system actor, the second run writes nothing, create_time is never changed, and neither a later environment edit nor a page value is overwritten.
   - order: 4
-    action: Build a real v2.9.0 baseline with the real migration runner, set MAX_GROUP_MEMBERS, a modified first-batch value and all 23 batch-two environment values, run the real import CLI, then upgrade with the real migration runner through v2.9.2; also exercise a pre-batch-two table with one first-batch row already imported and one page-saved, apply the batch-two SQL seed and run the import again.
-    expected: The real v2.9.0 migration ledger is skipped on upgrade, MAX_GROUP_MEMBERS and every batch-two key are imported from the environment, the batch-two seed leaves imported values alone, repeated migrations do not rerun batch two, already imported and page-saved first-batch rows are neither re-read nor overwritten, and the second import writes nothing.
+    action: Build the exact v2.9.0 tag migration baseline with the real migration runner, set MAX_GROUP_MEMBERS, a modified first-batch value and all 23 batch-two environment values, run the real import CLI, then upgrade with the real migration runner through v2.9.2; also exercise a pre-batch-two table with one first-batch row already imported and one page-saved, apply the batch-two SQL seed and run the import again.
+    expected: The upgrade applies the post-release v2.9.0_020 migration and cascade-reapplies the merged bundle, MAX_GROUP_MEMBERS and every batch-two key are imported from the environment, the batch-two seed leaves imported values alone, repeated migrations do not rerun batch two, already imported and page-saved first-batch rows are neither re-read nor overwritten, and the second import writes nothing.
   - order: 5
     action: Set an invalid environment value next to a valid one, repeat with NaN, infinity and a decimal for an integer key, then set only invalid values, and run the import.
     expected: Only the invalid key falls back to the built-in default, every other key is imported normally, a wholly invalid batch still completes with the defaults, and the warning names the key without echoing the raw value.
@@ -63,13 +63,19 @@ case:
     action: Run the real startup launcher in migrate mode with the real interpreter, the real import CLI and the real SQL migration runner, and repeat with an import command that exits non-zero while only the migration call and the service are stubbed.
     expected: The launcher reaches the real import CLI before the real SQL runner, the imported value is committed before the service starts, and a failing import still runs the migrations and hands over to the service with a successful exit.
   - order: 16
-    action: Source the real deployment common.sh, merge an existing .env containing user-set managed values with .env.example, load the merged file and run the real import CLI.
-    expected: Existing user-set managed values survive the deployment merge and are imported into the database, managed keys are not reintroduced into .env.example, and unset managed keys fall back to the built-in defaults.
+    action: Run the real deployment environment preparation (`deployment_source_root_env`) on an existing .env containing user-set managed values, load the merged file and run the real import CLI.
+    expected: Existing user-set managed values survive the deployment merge and are sourced into the import process, managed keys are not reintroduced into .env.example, and unset managed keys fall back to the built-in defaults.
+  - order: 17
+    action: Run the real import CLI with conflicting MMR_CANDIDATE_TOP_K and MMR_FINAL_TOP_K environment values, then repeat with one of the pair already saved on the page, and load the shared repository snapshot.
+    expected: The imported pair satisfies MMR_FINAL_TOP_K <= MMR_CANDIDATE_TOP_K, a page-saved value always wins, the conflict is reported without blocking the batch, and the shared repository loads a valid 42-key snapshot.
+  - order: 18
+    action: Run the real docker deploy publication function (`publish_shared_workbench`) with real deployment .env preparation, the real startup launcher, real import CLI and real migration runner; shim only the Docker Compose container boundary to a host process and stub only the final management service commands.
+    expected: The publication runs the import CLI before the migration runner and then the management commands, imports old .env managed values and every missing batch-two key, and the merged .env keeps user-set values while .env.example stays free of managed keys.
   expected_results:
   - Environment values already changed by the operator are imported without page re-entry, and an unset or blank definition falls back to the built-in default.
   - A value already changed in the page is never overwritten by the environment, including a restored default, an operator id of system and an operator-owned row with untouched timestamps, while an empty updater is still seeded.
   - The update_time gap alone makes each key import at most once, and later environment edits are ignored.
-  - The real v2.9.0 baseline upgrades cleanly through the real migration runner; MAX_GROUP_MEMBERS and every new batch-two key are inserted from the environment or the default, repeated migrations do not rerun batch two, and already imported and page-saved first-batch keys are never re-evaluated.
+  - The exact v2.9.0 tag baseline upgrades cleanly through the real migration runner; MAX_GROUP_MEMBERS and every new batch-two key are inserted from the environment or the default, repeated migrations do not rerun batch two, and already imported and page-saved first-batch keys are never re-evaluated.
   - An invalid environment value falls back to the built-in default for its own key only, and the rest of the batch is imported.
   - Retired, soft-deleted, non-scalar and out-of-catalog keys are not imported and keep their existing source; reapplying the batch-two seed does not resurrect a soft-deleted key.
   - On a fresh install the real import CLI creates the table, the real migration runner produces the migration's exact shape, and first-batch and batch-two values survive the later seeds; environment definitions stay untouched.
@@ -81,13 +87,15 @@ case:
   - An imported key claims the system actor with an unchanged creation time, and a page-owned key keeps its operator.
   - A database failure during the writes rolls the whole import batch back, still lets the service start, and leaves the SQL seed to supply batch-two defaults.
   - The real launcher runs the real import CLI before the real SQL migration runner and still starts the service when the import fails.
-  - An existing deployment .env keeps user-set managed values through the real merge with .env.example and imports them into the database without reintroducing managed keys into the example file.
+  - An existing deployment .env keeps user-set managed values through the real deployment environment preparation and imports them into the database without reintroducing managed keys into the example file.
+  - Conflicting MMR environment values are converged to a valid pair before commit, page-saved values win, and the shared repository loads the resulting snapshot.
+  - The real docker deploy publication path runs the import CLI before the migration runner and launches the management commands with the merged .env values.
   forbidden_side_effects:
-  - No environment fallback at runtime, no partial batch write, no restored retired or soft-deleted key, no rewritten environment or Secret definition, no extra column or table and no unowned resource left behind.
+  - No environment fallback at runtime, no partial batch write, no invalid MMR cross-field pair, no restored retired or soft-deleted key, no rewritten environment or Secret definition, no extra column or table and no unowned resource left behind.
   integration_boundary:
   - Real PostgreSQL protocol through the shared system configuration table, real import CLI and real SQL migration runner
-  - Real deployment .env merge, real startup launcher and startup command process against that database
-  observations: [Database rows, create_time and update_time gap, audit fields, imported values, table shape, launcher call order, command exit codes and cleanup receipts]
+  - Real deployment .env preparation, real docker deploy publication function, real startup launcher and startup command process against that database
+  observations: [Database rows, create_time and update_time gap, audit fields, imported values, MMR pair validity, table shape including indexes, launcher call order, publication call order, command exit codes and cleanup receipts]
   cleanup:
   - Restore managed values and timestamps, remove test-owned keys, injected triggers and stub launchers, recreate the table after the fresh-install cases, terminate the backend an abandoned deadline left behind, and close the owned database pool.
   execution:
@@ -174,4 +182,14 @@ case:
     description: An existing deployment .env keeps user-set managed values through the real merge with .env.example and imports them without reintroducing managed keys into the example file.
     steps: [16]
     expected_results: [16]
+    forbidden_side_effects: [1]
+  - id: AC-17
+    description: Conflicting MMR environment values are converged to a valid pair before commit, page-saved values win, and the shared repository loads the resulting snapshot.
+    steps: [17]
+    expected_results: [17]
+    forbidden_side_effects: [1]
+  - id: AC-18
+    description: The real docker deploy publication path prepares the merged .env, runs the import CLI before the migration runner and launches the management commands.
+    steps: [18]
+    expected_results: [18]
     forbidden_side_effects: [1]

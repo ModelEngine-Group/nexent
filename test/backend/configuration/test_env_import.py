@@ -55,9 +55,19 @@ SEED_TIME = datetime(2026, 1, 1)
 LATER_TIME = SEED_TIME + timedelta(seconds=1)
 
 
-def _row(key, *, actor="system", touched=False, delete_flag="N"):
+def _row(
+    key,
+    *,
+    actor="system",
+    touched=False,
+    delete_flag="N",
+    value=None,
+):
     return SimpleNamespace(
         configuration_key=key,
+        configuration_value=(
+            DEFAULT_CATALOG.defaults[key] if value is None else value
+        ),
         updated_by=actor,
         create_time=SEED_TIME,
         update_time=LATER_TIME if touched else SEED_TIME,
@@ -65,17 +75,35 @@ def _row(key, *, actor="system", touched=False, delete_flag="N"):
     )
 
 
-def _rows(*, page_saved=(), imported=(), retired=(), missing=(), anonymous=()):
+def _rows(
+    *,
+    page_saved=(),
+    imported=(),
+    retired=(),
+    missing=(),
+    anonymous=(),
+    values=None,
+):
     """Build stored rows; touched rows carry a later update time."""
+    values = values or {}
     rows = []
     for key in ENV_IMPORT_KEYS:
         if key in missing:
             continue
         if key in retired:
-            rows.append(_row(key, delete_flag="Y"))
+            rows.append(
+                _row(key, delete_flag="Y", value=values.get(key))
+            )
             continue
         actor = "ops-user" if key in page_saved else None if key in anonymous else "system"
-        rows.append(_row(key, actor=actor, touched=key in page_saved or key in imported))
+        rows.append(
+            _row(
+                key,
+                actor=actor,
+                touched=key in page_saved or key in imported,
+                value=values.get(key),
+            )
+        )
     return rows
 
 
@@ -308,6 +336,74 @@ def test_non_finite_values_fall_back_to_the_default(raw_value):
     assert written["MCP_REQUEST_TIMEOUT_SECONDS"] == DEFAULT_CATALOG.defaults[
         "MCP_REQUEST_TIMEOUT_SECONDS"
     ]
+
+
+def test_conflicting_mmr_environment_values_are_capped_to_the_candidate(caplog):
+    session = _Session(_rows())
+
+    with caplog.at_level("WARNING"):
+        written = _import(
+            session,
+            {"MMR_CANDIDATE_TOP_K": "10", "MMR_FINAL_TOP_K": "20"},
+        )
+
+    assert written["MMR_CANDIDATE_TOP_K"] == 10
+    assert written["MMR_FINAL_TOP_K"] == 10
+    assert "Adjusted conflicting environment values for MMR_FINAL_TOP_K" in caplog.text
+
+
+def test_smaller_mmr_candidate_from_environment_caps_the_default_final():
+    session = _Session(_rows())
+
+    written = _import(session, {"MMR_CANDIDATE_TOP_K": "3"})
+
+    assert written["MMR_CANDIDATE_TOP_K"] == 3
+    assert written["MMR_FINAL_TOP_K"] == 3
+
+
+def test_page_saved_mmr_candidate_wins_over_a_larger_environment_final():
+    session = _Session(
+        _rows(
+            page_saved={"MMR_CANDIDATE_TOP_K"},
+            values={"MMR_CANDIDATE_TOP_K": 3},
+        )
+    )
+
+    written = _import(session, {"MMR_FINAL_TOP_K": "20"})
+
+    assert "MMR_CANDIDATE_TOP_K" not in written
+    assert written["MMR_FINAL_TOP_K"] == 3
+
+
+def test_page_saved_mmr_final_wins_over_a_smaller_environment_candidate():
+    session = _Session(
+        _rows(
+            page_saved={"MMR_FINAL_TOP_K"},
+            values={"MMR_FINAL_TOP_K": 12},
+        )
+    )
+
+    written = _import(session, {"MMR_CANDIDATE_TOP_K": "8"})
+
+    assert "MMR_FINAL_TOP_K" not in written
+    assert written["MMR_CANDIDATE_TOP_K"] == 12
+
+
+def test_existing_valid_mmr_candidate_is_kept_when_the_environment_would_conflict():
+    session = _Session(
+        _rows(
+            page_saved={"MMR_FINAL_TOP_K"},
+            values={
+                "MMR_CANDIDATE_TOP_K": 15,
+                "MMR_FINAL_TOP_K": 12,
+            },
+        )
+    )
+
+    written = _import(session, {"MMR_CANDIDATE_TOP_K": "8"})
+
+    assert written["MMR_CANDIDATE_TOP_K"] == 15
+    assert "MMR_FINAL_TOP_K" not in written
 
 
 def test_decimal_value_for_an_integer_key_falls_back_to_the_default():

@@ -22,6 +22,8 @@ acceptance_bindings:
   AC-14: [test_mid_write_database_failure_rolls_back_the_whole_batch]
   AC-15: [test_launcher_imports_before_the_migrations, test_launcher_continues_when_the_import_command_fails]
   AC-16: [test_old_env_values_survive_deployment_merge_and_import]
+  AC-17: [test_conflicting_mmr_environment_values_are_imported_as_a_valid_pair, test_page_saved_mmr_final_wins_over_conflicting_environment_candidate, test_page_saved_mmr_candidate_wins_over_conflicting_environment_final]
+  AC-18: [test_real_docker_deploy_publication_imports_before_migrations]
 preparation:
   families: []
   anchors: false
@@ -31,22 +33,30 @@ notes: >-
   Uses an isolated PostgreSQL database supplied through
   NEXENT_SYSTEM_CONFIG_TEST_DATABASE_URL. The module fixture drops the schema
   and applies the real migration chain through deploy/common/run-sql-migrations.sh.
-  The v2.9.0 upgrade case copies migrations through the v2.9.0 baseline, runs
-  the real migration runner, invokes the real import CLI
+  The v2.9.0 upgrade case copies the exact v2.9.0 tag migration set through the
+  v2.9.0 baseline, excluding the post-release v2.9.0_020 migration, runs the
+  real migration runner, invokes the real import CLI
   (python -m backend.management.cli.import_env_system_config), then upgrades with
-  the full real migration runner; the legacy .env case sources the real
-  deploy/common/common.sh merge function before invoking the same CLI. Ordinary
-  edge cases use the real import module, real repository, real PostgreSQL and
-  real batch-two migration runner, restore managed values and timestamps after
-  each case, recreate the table after fresh-install cases, remove test-owned keys
-  and injected triggers, terminate the backend an abandoned deadline left behind,
-  and do not own or remove the database container. The launcher case copies the
-  real start-backend.sh, logs and forwards the real interpreter and real SQL
-  migration runner, and stubs only the service process; the failure case stubs
-  the import and migration calls to prove failure tolerance. The stalled-deadline
-  and unreachable-database cases run main() through python -c so they can shorten
-  the retry and deadline constants without waiting minutes, while the remaining
-  command cases invoke the real module entry point. Launcher call order and
-  failure tolerance across every startup mode stay covered by
-  test/backend/deploy/test_ops_monitoring_bootstrap.py. No shared assets are
-  retained.
+  the full real migration runner; the legacy .env case runs the real
+  deployment_source_root_env preparation before invoking the same CLI. The
+  deploy-publication case extracts the real docker deploy.sh
+  publish_shared_workbench function, runs real deployment env preparation, the
+  real launcher, real import CLI and real migration runner, and shims only the
+  Docker Compose container boundary to a host process while stubbing the final
+  management service commands. Ordinary import cases now invoke the real CLI
+  module entry point as a subprocess and derive written keys from row
+  update_time changes; the concurrency case still races the real import module
+  directly through two database sessions. The real repository, real PostgreSQL
+  and real batch-two migration runner are used throughout; cases restore managed
+  values and timestamps, recreate the table after fresh-install cases, remove
+  test-owned keys and injected triggers, terminate the backend an abandoned
+  deadline left behind, and do not own or remove the database container. The
+  launcher case copies the real start-backend.sh, logs and forwards the real
+  interpreter and real SQL migration runner, and stubs only the service
+  process; the failure case stubs the import and migration calls to prove
+  failure tolerance. The stalled-deadline and unreachable-database cases run
+  main() through python -c so they can shorten the retry and deadline constants
+  without waiting minutes, while the remaining command cases invoke the real
+  module entry point. Launcher call order and failure tolerance across every
+  startup mode stay covered by test/backend/deploy/test_ops_monitoring_bootstrap.py.
+  No shared assets are retained.

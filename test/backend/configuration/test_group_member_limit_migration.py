@@ -30,6 +30,18 @@ _RETIRED_KEY = (
     "UPDATE nexent.sys_configuration_t SET delete_flag = 'Y' "
     f"WHERE configuration_key = '{RETIRED_KEY}';"
 )
+_GROUP_TABLES_SQL = """
+CREATE TABLE nexent.tenant_group_info_t (
+    group_id INTEGER PRIMARY KEY,
+    tenant_id VARCHAR(100),
+    delete_flag VARCHAR(1) NOT NULL DEFAULT 'N'
+);
+CREATE TABLE nexent.tenant_group_user_t (
+    group_id INTEGER,
+    user_id VARCHAR(100),
+    delete_flag VARCHAR(1) NOT NULL DEFAULT 'N'
+);
+"""
 
 
 def _seeds(sql):
@@ -113,6 +125,7 @@ def test_member_limit_seed_on_postgresql():
             # deploy/sql/init.sql creates the schema before any version migration runs.
             apply(engine, "CREATE SCHEMA nexent;")
             apply(engine, _migration())
+            apply(engine, _GROUP_TABLES_SQL)
             # The bundle later retires the super-administrator key with an
             # UPDATE like this one; its section is not replayed because the
             # rest of it rewrites role permissions of other tables.
@@ -206,6 +219,7 @@ def test_batch_two_seed_on_postgresql():
             apply(engine, "CREATE SCHEMA nexent;")
             apply(engine, _migration())
             apply(engine, _RETIRED_KEY)
+            apply(engine, _GROUP_TABLES_SQL)
             apply(engine, _migration_text())
 
             with pytest.raises(
