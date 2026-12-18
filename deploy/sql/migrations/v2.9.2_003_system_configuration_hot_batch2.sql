@@ -3,7 +3,7 @@
 -- Seed the hot-updatable system configuration batch two.
 -- The startup environment import runs before this file and may already have
 -- inserted values changed in the deployment environment. Never overwrite an
--- existing active row.
+-- existing row, and never revive a row that was explicitly soft-deleted.
 
 BEGIN;
 
@@ -47,7 +47,6 @@ WHERE NOT EXISTS (
     SELECT 1
     FROM nexent.sys_configuration_t AS existing
     WHERE existing.configuration_key = seed.configuration_key
-      AND existing.delete_flag = 'N'
 );
 
 COMMIT;

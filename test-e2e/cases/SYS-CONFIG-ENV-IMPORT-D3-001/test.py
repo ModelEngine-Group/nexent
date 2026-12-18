@@ -4,10 +4,12 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 import psycopg2
@@ -26,109 +28,208 @@ from sqlalchemy.orm import Session
 DATABASE_URL = os.environ["NEXENT_SYSTEM_CONFIG_TEST_DATABASE_URL"]
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SQL_ROOT = REPO_ROOT / "deploy/sql"
-MERGED = SQL_ROOT / "migrations" / "v2.9.0_merged_migrations.sql"
+INIT_SQL = SQL_ROOT / "init.sql"
+MIGRATIONS_DIR = SQL_ROOT / "migrations"
+RUN_MIGRATIONS = REPO_ROOT / "deploy/common" / "run-sql-migrations.sh"
 LAUNCHER = REPO_ROOT / "deploy/common" / "start-backend.sh"
-GROUP_MEMBERS_MIGRATION = (
-    SQL_ROOT / "migrations" / "v2.9.1_022_group_hierarchy_and_members.sql"
-)
-BATCH_TWO_MIGRATION = (
-    SQL_ROOT / "migrations" / "v2.9.2_003_system_configuration_hot_batch2.sql"
-)
-# Apply the real deployment order so the configuration sections run against the
-# schema they were written for.
-MIGRATIONS = (SQL_ROOT / "init.sql",) + tuple(
-    sorted((SQL_ROOT / "migrations").glob("*.sql"))
-)
+COMMON_SH = REPO_ROOT / "deploy/common/common.sh"
+ENV_EXAMPLE = REPO_ROOT / "deploy/env/.env.example"
+BATCH_TWO_MIGRATION = MIGRATIONS_DIR / "v2.9.2_003_system_configuration_hot_batch2.sql"
+BATCH_TWO_MIGRATION_ID = BATCH_TWO_MIGRATION.name
+V2_9_0_LAST_MIGRATION = "v2.9.0_merged_migrations.sql"
+V2_9_1_LAST_MIGRATION = "v2.9.1_024_account_usernames.sql"
 MANAGED_KEYS = ENV_IMPORT_KEYS
 BATCH_TWO_KEYS = tuple(
     re.findall(r"\('([A-Z0-9_]+)',", BATCH_TWO_MIGRATION.read_text(encoding="utf-8"))
 )
 FIRST_BATCH_KEYS = tuple(key for key in MANAGED_KEYS if key not in BATCH_TWO_KEYS)
+V2_9_0_ACTIVE_KEYS = tuple(
+    key for key in FIRST_BATCH_KEYS if key != "MAX_GROUP_MEMBERS"
+)
+V2_9_0_RETIRED_KEY = "MAX_SUPER_ADMIN_COUNT"
+TEST_KEYS = ("FUTURE_BATCH_KEY",)
+TEST_TRIGGERS = ("env_import_reject", "env_import_stall")
 SEED_TIME = "2026-01-01 00:00:00"
-PSQL_INCLUDE = re.compile(r"^\s*\\(ir|i)\s+(.+?)\s*$")
+MIGRATION_TABLE_SHAPE = None
 
 
 @pytest.fixture(scope="module")
 def engine():
     engine = create_engine(DATABASE_URL, hide_parameters=True, pool_pre_ping=True)
-    _apply_migrations()
+    _drop_schema()
+    result = _run_migrations(MIGRATIONS_DIR)
+    assert result.returncode == 0, result.stderr
+    global MIGRATION_TABLE_SHAPE
+    MIGRATION_TABLE_SHAPE = _table_shape()
     yield engine
+    _cleanup_test_artifacts()
     engine.dispose()
-
-
-def _apply_migrations():
-    connection = psycopg2.connect(**parse_dsn(DATABASE_URL))
-    try:
-        connection.autocommit = True
-        with connection.cursor() as cursor:
-            cursor.execute("CREATE SCHEMA IF NOT EXISTS nexent")
-            cursor.execute(
-                "CREATE TABLE IF NOT EXISTS nexent.schema_migrations ("
-                "migration_id text PRIMARY KEY, checksum text NOT NULL, "
-                "status text NOT NULL DEFAULT 'applied', "
-                "executed_at timestamptz NOT NULL DEFAULT now(), "
-                "app_version text, source_file text)"
-            )
-            for path in MIGRATIONS:
-                cursor.execute(_expand_psql_includes(path))
-    finally:
-        connection.close()
-
-
-def _expand_psql_includes(path):
-    """Inline psql include directives so migrations can run through psycopg2."""
-    parts = []
-    for line in path.read_text(encoding="utf-8").splitlines(keepends=True):
-        match = PSQL_INCLUDE.match(line)
-        if not match:
-            parts.append(line)
-            continue
-        command, raw_target = match.groups()
-        target = raw_target.strip().strip("'\"")
-        include = Path(target) if command == "i" else path.parent / target
-        parts.append(_expand_psql_includes(include.resolve()))
-    return "".join(parts)
-
-
-def _sql_section(name):
-    """Read one historical source section out of the consolidated bundle."""
-    bundle = MERGED.read_text(encoding="utf-8")
-    marker = f"-- Source migration: {name}"
-    start = bundle.index(marker)
-    end = bundle.find("-- Source migration: ", start + len(marker))
-    block = bundle[start:] if end == -1 else bundle[start:end]
-    return block.split("\n", 2)[2]
-
-
-def _execute_sql(statement):
-    connection = _admin_connection()
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute(statement)
-    finally:
-        connection.close()
-
-
-def _apply_configuration_migrations():
-    """Run the sections that own the configuration table, in deployment order."""
-    for statement in (
-        _sql_section("v2.9.0_009_system_configuration.sql"),
-        _sql_section("v2.9.0_014_su_system_configuration.sql"),
-        _sql_section("v2.9.0_resource_denylist.sql"),
-        GROUP_MEMBERS_MIGRATION.read_text(encoding="utf-8"),
-        BATCH_TWO_MIGRATION.read_text(encoding="utf-8"),
-    ):
-        _execute_sql(statement)
-
-
-def _apply_batch_two_migration():
-    _execute_sql(BATCH_TWO_MIGRATION.read_text(encoding="utf-8"))
 
 
 def _admin_connection():
     connection = psycopg2.connect(**parse_dsn(DATABASE_URL))
     connection.autocommit = True
     return connection
+
+
+def _database_environment():
+    settings = parse_dsn(DATABASE_URL)
+    return {
+        "POSTGRES_HOST": settings.get("host", "127.0.0.1"),
+        "POSTGRES_PORT": str(settings.get("port", 5432)),
+        "POSTGRES_USER": settings.get("user", "root"),
+        "POSTGRES_DB": settings.get("dbname", "nexent"),
+        "NEXENT_POSTGRES_PASSWORD": settings.get("password", ""),
+    }
+
+
+def _migration_environment(migration_dir):
+    environment = dict(os.environ)
+    environment.update(_database_environment())
+    environment.update(
+        {
+            "NEXENT_SQL_MIGRATION_DIR": str(migration_dir),
+            "NEXENT_SQL_INIT_FILE": str(INIT_SQL),
+            "NEXENT_APP_VERSION": "e2e-test",
+        }
+    )
+    environment.pop("NEXENT_SQL_SKIP_IF_CURRENT", None)
+    return environment
+
+
+def _run_migrations(migration_dir):
+    return subprocess.run(
+        ["bash", str(RUN_MIGRATIONS), "--migrate"],
+        env=_migration_environment(migration_dir),
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+
+
+def _sorted_migration_files():
+    names = sorted(path.name for path in MIGRATIONS_DIR.glob("*.sql"))
+    ordered = subprocess.run(
+        ["sort", "-V"],
+        input="\n".join(names),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return [
+        MIGRATIONS_DIR / name
+        for name in ordered.stdout.splitlines()
+        if name.strip()
+    ]
+
+
+def _copy_migrations_through(tmp_path, stop_after):
+    migrations = tmp_path / "migrations"
+    migrations.mkdir()
+    for path in _sorted_migration_files():
+        shutil.copy2(path, migrations / path.name)
+        if path.name == stop_after:
+            break
+    else:
+        raise AssertionError(f"migration not found: {stop_after}")
+    tools = tmp_path / "tools" / "supabase_to_postgres"
+    tools.mkdir(parents=True)
+    shutil.copy2(
+        SQL_ROOT / "tools/supabase_to_postgres/preserve_legacy_emails.sql",
+        tools / "preserve_legacy_emails.sql",
+    )
+    return migrations
+
+
+def _drop_schema():
+    connection = _admin_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP SCHEMA IF EXISTS nexent CASCADE")
+    finally:
+        connection.close()
+
+
+def _drop_schema_and_run_migrations(engine, migration_dir):
+    engine.dispose()
+    _drop_schema()
+    result = _run_migrations(migration_dir)
+    assert result.returncode == 0, result.stderr
+    return result
+
+
+def _restore_full_schema(engine):
+    engine.dispose()
+    _drop_schema()
+    result = _run_migrations(MIGRATIONS_DIR)
+    assert result.returncode == 0, result.stderr
+
+
+def _migration_executed_at(engine, migration_id):
+    with engine.connect() as connection:
+        return connection.execute(
+            text(
+                "SELECT executed_at FROM nexent.schema_migrations "
+                "WHERE migration_id = :migration_id"
+            ),
+            {"migration_id": migration_id},
+        ).scalar_one_or_none()
+
+
+def _delete_migration_ledger(engine, migration_id):
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "DELETE FROM nexent.schema_migrations "
+                "WHERE migration_id = :migration_id"
+            ),
+            {"migration_id": migration_id},
+        )
+
+
+def _reapply_batch_two_migration(engine):
+    _delete_migration_ledger(engine, BATCH_TWO_MIGRATION_ID)
+    result = _run_migrations(MIGRATIONS_DIR)
+    assert result.returncode == 0, result.stderr
+    return result
+
+
+def _table_exists(engine):
+    with engine.connect() as connection:
+        return (
+            connection.execute(
+                text("SELECT to_regclass('nexent.sys_configuration_t')")
+            ).scalar_one()
+            is not None
+        )
+
+
+def _cleanup_test_artifacts():
+    connection = _admin_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT to_regclass('nexent.sys_configuration_t')")
+            if cursor.fetchone()[0] is None:
+                return
+            cursor.execute("SET lock_timeout = '10s'")
+            for name in TEST_TRIGGERS:
+                cursor.execute(
+                    f"DROP TRIGGER IF EXISTS {name} ON nexent.sys_configuration_t"
+                )
+                cursor.execute(f"DROP FUNCTION IF EXISTS nexent.{name}()")
+            cursor.execute(
+                "DELETE FROM nexent.sys_configuration_t "
+                "WHERE configuration_key = ANY(%s)",
+                (list(TEST_KEYS),),
+            )
+    finally:
+        connection.close()
+
+
+@pytest.fixture(autouse=True)
+def cleanup_after_each_case(engine):
+    yield
+    _cleanup_test_artifacts()
 
 
 def _seed_managed_rows(engine, keys):
@@ -138,7 +239,11 @@ def _seed_managed_rows(engine, keys):
                 "DELETE FROM nexent.sys_configuration_t "
                 "WHERE configuration_key = ANY(:keys)"
             ),
-            {"keys": list(MANAGED_KEYS) + [RESOURCE_DENYLIST_KEY]},
+            {
+                "keys": list(MANAGED_KEYS)
+                + [RESOURCE_DENYLIST_KEY]
+                + list(TEST_KEYS)
+            },
         )
         for key in keys:
             connection.execute(
@@ -235,7 +340,7 @@ def _drop_table(engine):
 
 def _row(engine, key):
     with engine.connect() as connection:
-        return connection.execute(
+        rows = connection.execute(
             text(
                 "SELECT configuration_value, created_by, updated_by, create_time, "
                 "update_time, delete_flag "
@@ -243,7 +348,24 @@ def _row(engine, key):
                 "WHERE configuration_key = :key AND delete_flag = 'N'"
             ),
             {"key": key},
-        ).first()
+        ).all()
+    assert len(rows) <= 1, f"duplicate active rows for {key}"
+    return rows[0] if rows else None
+
+
+def _stored_row(engine, key, delete_flag):
+    with engine.connect() as connection:
+        rows = connection.execute(
+            text(
+                "SELECT configuration_value, created_by, updated_by, create_time, "
+                "update_time, delete_flag "
+                "FROM nexent.sys_configuration_t "
+                "WHERE configuration_key = :key AND delete_flag = :delete_flag"
+            ),
+            {"key": key, "delete_flag": delete_flag},
+        ).all()
+    assert len(rows) <= 1, f"duplicate {delete_flag} rows for {key}"
+    return rows[0] if rows else None
 
 
 def _value(engine, key):
@@ -253,14 +375,29 @@ def _value(engine, key):
 
 def _values(engine):
     with engine.connect() as connection:
-        return dict(
-            connection.execute(
-                text(
-                    "SELECT configuration_key, configuration_value "
-                    "FROM nexent.sys_configuration_t WHERE delete_flag = 'N'"
-                )
-            ).all()
-        )
+        rows = connection.execute(
+            text(
+                "SELECT configuration_key, configuration_value "
+                "FROM nexent.sys_configuration_t WHERE delete_flag = 'N'"
+            )
+        ).all()
+    counts = Counter(row[0] for row in rows)
+    duplicates = sorted(key for key, count in counts.items() if count > 1)
+    assert not duplicates, f"duplicate active configuration keys: {duplicates}"
+    return dict(rows)
+
+
+def _assert_managed_keys_are_unique(engine):
+    with engine.connect() as connection:
+        duplicates = connection.execute(
+            text(
+                "SELECT configuration_key, count(*) "
+                "FROM nexent.sys_configuration_t "
+                "WHERE delete_flag = 'N' "
+                "GROUP BY configuration_key HAVING count(*) <> 1"
+            )
+        ).all()
+    assert duplicates == [], duplicates
 
 
 def _run_import(engine, environment):
@@ -293,20 +430,16 @@ def _write_stub(path, body):
     path.chmod(0o755)
 
 
-def _command_environment():
+def _command_environment(application_name="nexent-env-import-e2e"):
     """Build the environment the startup command reads in a real deployment."""
-    settings = parse_dsn(DATABASE_URL)
     environment = dict(os.environ)
     for key in MANAGED_KEYS:
         environment.pop(key, None)
+    environment.update(_database_environment())
     environment.update(
         {
             "PYTHONPATH": os.pathsep.join((str(REPO_ROOT), str(REPO_ROOT / "backend"))),
-            "POSTGRES_HOST": settings.get("host", "127.0.0.1"),
-            "POSTGRES_PORT": str(settings.get("port", 5432)),
-            "POSTGRES_USER": settings.get("user", "root"),
-            "POSTGRES_DB": settings.get("dbname", "nexent"),
-            "NEXENT_POSTGRES_PASSWORD": settings.get("password", ""),
+            "NEXENT_CONFIG_DATABASE_APPLICATION_NAME": application_name,
         }
     )
     return environment
@@ -319,9 +452,75 @@ def test_batch_list_matches_the_managed_catalog():
     assert len(MANAGED_KEYS) == 42
     assert len(FIRST_BATCH_KEYS) == 19
     assert len(BATCH_TWO_KEYS) == 23
+    assert len(V2_9_0_ACTIVE_KEYS) == 18
     assert set(BATCH_TWO_KEYS) == set(MANAGED_KEYS) - set(FIRST_BATCH_KEYS)
     assert "MAX_SUPER_ADMIN_COUNT" not in ENV_IMPORT_KEYS
     assert RESOURCE_DENYLIST_KEY not in ENV_IMPORT_KEYS
+
+
+@pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
+@pytest.mark.stage("D3")
+def test_real_v2_9_0_upgrade_imports_group_member_and_batch_two_values(
+    engine, tmp_path
+):
+    """Run the real v2.9.0 baseline, real import CLI and real migration runner."""
+    baseline_migrations = _copy_migrations_through(tmp_path, V2_9_0_LAST_MIGRATION)
+    _drop_schema_and_run_migrations(engine, baseline_migrations)
+    try:
+        baseline = _values(engine)
+        assert set(baseline) == set(V2_9_0_ACTIVE_KEYS)
+        assert "MAX_GROUP_MEMBERS" not in baseline
+        assert _row(engine, V2_9_0_RETIRED_KEY) is None
+        assert _stored_row(engine, V2_9_0_RETIRED_KEY, "Y") is not None
+
+        batch_two_environment = _batch_two_environment()
+        environment = _command_environment("nexent-v290-upgrade")
+        environment.update(
+            {
+                "MAX_GROUP_MEMBERS": "2000",
+                "MAX_TENANT_COUNT": "500",
+                **batch_two_environment,
+            }
+        )
+        import_result = _run_command(environment)
+        assert import_result.returncode == 0, import_result.stderr
+        assert "will retry on the next start" not in import_result.stderr
+        assert _value(engine, "MAX_GROUP_MEMBERS") == 2000
+        assert _value(engine, "MAX_TENANT_COUNT") == 500
+        for key, raw_value in batch_two_environment.items():
+            assert _value(engine, key) == _parsed_environment_value(
+                key, raw_value
+            ), key
+
+        v2_9_0_executed_at = _migration_executed_at(engine, V2_9_0_LAST_MIGRATION)
+        upgrade_result = _run_migrations(MIGRATIONS_DIR)
+        assert upgrade_result.returncode == 0, upgrade_result.stderr
+        assert "skip v2.9.0_merged_migrations.sql" in (
+            upgrade_result.stdout + upgrade_result.stderr
+        )
+        assert _migration_executed_at(engine, V2_9_0_LAST_MIGRATION) == (
+            v2_9_0_executed_at
+        )
+        assert _migration_executed_at(engine, BATCH_TWO_MIGRATION_ID) is not None
+        assert _value(engine, "MAX_GROUP_MEMBERS") == 2000
+        for key, raw_value in batch_two_environment.items():
+            assert _value(engine, key) == _parsed_environment_value(
+                key, raw_value
+            ), key
+        assert set(_values(engine)) == set(MANAGED_KEYS)
+        assert _row(engine, V2_9_0_RETIRED_KEY) is None
+        _assert_managed_keys_are_unique(engine)
+
+        second_result = _run_migrations(MIGRATIONS_DIR)
+        assert second_result.returncode == 0, second_result.stderr
+        assert "apply v2.9.2_003_system_configuration_hot_batch2.sql" not in (
+            second_result.stdout + second_result.stderr
+        )
+        assert set(_values(engine)) == set(MANAGED_KEYS)
+        _assert_managed_keys_are_unique(engine)
+    except BaseException:
+        _restore_full_schema(engine)
+        raise
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -342,7 +541,7 @@ def test_upgrade_imports_environment_values_over_sql_defaults(engine):
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
 def test_upgrade_from_first_batch_imports_batch_two_environment_values(engine):
-    """An old first-batch database imports every new batch-two setting."""
+    """A v2.9.1 first-batch database imports every new batch-two setting."""
     _reset_to_first_batch(engine)
     _store_row(engine, "MAX_TENANT_COUNT", 321, actor="system")
     _store_row(engine, "MAX_USERS_PER_TENANT", 4242, actor="ops-user")
@@ -372,11 +571,13 @@ def test_upgrade_from_first_batch_imports_batch_two_environment_values(engine):
         assert row[2] == "system", key
         assert row[4] > row[3], key
 
-    _apply_batch_two_migration()
+    _reapply_batch_two_migration(engine)
     for key, raw_value in batch_two_environment.items():
         assert _value(engine, key) == _parsed_environment_value(key, raw_value), key
 
     assert _run_import(engine, batch_two_environment) == {}
+    assert set(_values(engine)) == set(MANAGED_KEYS)
+    _assert_managed_keys_are_unique(engine)
     repository = SystemConfigurationRepository()
     with Session(engine) as session:
         snapshot = repository.load_snapshot(session)
@@ -404,11 +605,12 @@ def test_all_batch_two_keys_are_imported_from_the_environment(engine):
 def test_batch_two_migration_seeds_defaults_when_import_has_not_run(engine):
     _reset_to_first_batch(engine)
 
-    _apply_batch_two_migration()
+    _reapply_batch_two_migration(engine)
 
     for key in BATCH_TWO_KEYS:
         assert _value(engine, key) == DEFAULT_CATALOG.defaults[key], key
-    assert len(_values(engine)) == len(MANAGED_KEYS)
+    assert set(_values(engine)) == set(MANAGED_KEYS)
+    _assert_managed_keys_are_unique(engine)
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -432,18 +634,21 @@ def test_unset_keys_are_written_with_the_catalog_default(engine):
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
-def test_blank_environment_value_is_treated_as_unset(engine, caplog):
+def test_blank_environment_value_is_treated_as_unset(engine):
     _reset(engine)
+    environment = _command_environment("nexent-blank-env")
+    environment["MAX_TENANT_COUNT"] = "   "
+    environment["LLM_INCLUDE_LOGPROBS"] = ""
 
-    with caplog.at_level("WARNING"):
-        written = _run_import(
-            engine, {"MAX_TENANT_COUNT": "   ", "LLM_INCLUDE_LOGPROBS": ""}
-        )
+    result = _run_command(environment)
 
-    assert written["MAX_TENANT_COUNT"] == DEFAULT_CATALOG.defaults["MAX_TENANT_COUNT"]
-    assert written["LLM_INCLUDE_LOGPROBS"] is False
+    assert result.returncode == 0, result.stderr
+    assert "Ignoring the environment value" not in result.stderr
+    assert _value(engine, "MAX_TENANT_COUNT") == DEFAULT_CATALOG.defaults[
+        "MAX_TENANT_COUNT"
+    ]
+    assert _value(engine, "LLM_INCLUDE_LOGPROBS") is False
     # A blank definition is unset, not a malformed value, so it must stay silent.
-    assert caplog.text == ""
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -763,51 +968,64 @@ def test_retired_and_non_scalar_keys_are_not_imported(engine):
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
 def test_soft_deleted_catalog_key_is_not_resurrected(engine):
-    for key, raw_value in (
-        ("MAX_SKILL_UPLOAD_SIZE_MB", "25"),
-        ("AGENT_AUTOMATION_POLL_INTERVAL_SECONDS", "7"),
-    ):
+    try:
+        for key, raw_value in (
+            ("MAX_SKILL_UPLOAD_SIZE_MB", "25"),
+            ("AGENT_AUTOMATION_POLL_INTERVAL_SECONDS", "7"),
+        ):
+            _reset(engine)
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE nexent.sys_configuration_t "
+                        "SET configuration_value = to_jsonb(99), "
+                        "updated_by = 'ops-user', delete_flag = 'Y' "
+                        "WHERE configuration_key = :key"
+                    ),
+                    {"key": key},
+                )
+            deleted_before = _stored_row(engine, key, "Y")
+
+            written = _run_import(engine, {key: raw_value})
+
+            assert key not in written
+            assert _row(engine, key) is None
+            _reapply_batch_two_migration(engine)
+            assert _row(engine, key) is None
+            assert _stored_row(engine, key, "Y") == deleted_before
+    finally:
         _reset(engine)
-        with engine.begin() as connection:
-            connection.execute(
-                text(
-                    "UPDATE nexent.sys_configuration_t SET delete_flag = 'Y' "
-                    "WHERE configuration_key = :key"
-                ),
-                {"key": key},
-            )
-
-        written = _run_import(engine, {key: raw_value})
-
-        assert key not in written
-        assert _row(engine, key) is None
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
 def test_key_outside_the_catalog_does_not_block_the_import(engine):
     _reset(engine)
-    with engine.begin() as connection:
-        connection.execute(
-            text(
-                "INSERT INTO nexent.sys_configuration_t "
-                "(configuration_key, configuration_value, created_by, updated_by, delete_flag) "
-                "VALUES ('FUTURE_BATCH_KEY', to_jsonb(5), 'system', 'system', 'N')"
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO nexent.sys_configuration_t "
+                    "(configuration_key, configuration_value, created_by, updated_by, delete_flag) "
+                    "VALUES ('FUTURE_BATCH_KEY', to_jsonb(5), 'system', 'system', 'N')"
+                )
             )
+
+        written = _run_import(
+            engine, {"MAX_TENANT_COUNT": "500", "FUTURE_BATCH_KEY": "9"}
         )
 
-    written = _run_import(engine, {"MAX_TENANT_COUNT": "500", "FUTURE_BATCH_KEY": "9"})
-
-    assert "FUTURE_BATCH_KEY" not in written
-    assert _value(engine, "FUTURE_BATCH_KEY") == 5
-    assert _value(engine, "MAX_TENANT_COUNT") == 500
-    with engine.begin() as connection:
-        connection.execute(
-            text(
-                "DELETE FROM nexent.sys_configuration_t "
-                "WHERE configuration_key = 'FUTURE_BATCH_KEY'"
+        assert "FUTURE_BATCH_KEY" not in written
+        assert _value(engine, "FUTURE_BATCH_KEY") == 5
+        assert _value(engine, "MAX_TENANT_COUNT") == 500
+    finally:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "DELETE FROM nexent.sys_configuration_t "
+                    "WHERE configuration_key = 'FUTURE_BATCH_KEY'"
+                )
             )
-        )
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -815,30 +1033,36 @@ def test_key_outside_the_catalog_does_not_block_the_import(engine):
 def test_fresh_install_creates_the_table_and_writes_the_defaults(engine):
     _drop_table(engine)
     try:
-        written = _run_import(engine, {})
+        result = _run_command(_command_environment("nexent-fresh-defaults"))
 
-        assert written == dict(DEFAULT_CATALOG.defaults)
+        assert result.returncode == 0, result.stderr
         assert _values(engine) == dict(DEFAULT_CATALOG.defaults)
+        _assert_managed_keys_are_unique(engine)
     finally:
-        _apply_configuration_migrations()
+        _run_import(engine, {})
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
 def test_fresh_install_imports_the_environment_before_the_sql_seed(engine):
-    _drop_table(engine)
+    engine.dispose()
+    _drop_schema()
     try:
-        _run_import(
-            engine,
+        environment = _command_environment("nexent-fresh-install")
+        environment.update(
             {
                 "MAX_TENANT_COUNT": "500",
                 "MAX_CONVERSATION_TURNS": "300",
                 "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": "7",
                 "HIDE_HOME_PAGE": "false",
-            },
+            }
         )
-        _apply_configuration_migrations()
+        import_result = _run_command(environment)
+        assert import_result.returncode == 0, import_result.stderr
+        assert set(_values(engine)) == set(MANAGED_KEYS)
 
+        migration_result = _run_migrations(MIGRATIONS_DIR)
+        assert migration_result.returncode == 0, migration_result.stderr
         assert _value(engine, "MAX_TENANT_COUNT") == 500
         assert _value(engine, "MAX_CONVERSATION_TURNS") == 300
         assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
@@ -846,33 +1070,36 @@ def test_fresh_install_imports_the_environment_before_the_sql_seed(engine):
         assert _value(engine, "MAX_USERS_PER_TENANT") == DEFAULT_CATALOG.defaults[
             "MAX_USERS_PER_TENANT"
         ]
-        assert _row(engine, "MAX_SUPER_ADMIN_COUNT") is None
-    finally:
-        _apply_configuration_migrations()
+        assert _row(engine, V2_9_0_RETIRED_KEY) is None
+        assert _stored_row(engine, V2_9_0_RETIRED_KEY, "Y") is not None
+        assert set(_values(engine)) == set(MANAGED_KEYS)
+        _assert_managed_keys_are_unique(engine)
+    except BaseException:
+        _restore_full_schema(engine)
+        raise
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
 def test_code_created_table_matches_the_migration_shape(engine):
     """The import owns the DDL on a fresh install, so the shapes must be identical."""
-    _drop_table(engine)
+    engine.dispose()
+    _drop_schema()
     try:
         _run_import(engine, {})
-        _apply_configuration_migrations()
+        migration_result = _run_migrations(MIGRATIONS_DIR)
+        assert migration_result.returncode == 0, migration_result.stderr
         from_code = _table_shape()
-        _drop_table(engine)
-        _apply_configuration_migrations()
-        from_sql = _table_shape()
-
-        assert from_code == from_sql
+        assert from_code == MIGRATION_TABLE_SHAPE
     finally:
-        _apply_configuration_migrations()
+        _restore_full_schema(engine)
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
 def test_environment_definitions_are_untouched(engine, monkeypatch):
     _reset(engine)
+    example_before = ENV_EXAMPLE.read_text(encoding="utf-8")
     monkeypatch.setenv("MAX_TENANT_COUNT", "500")
     before = {key: os.environ.get(key) for key in MANAGED_KEYS}
 
@@ -881,6 +1108,63 @@ def test_environment_definitions_are_untouched(engine, monkeypatch):
         session.commit()
 
     assert {key: os.environ.get(key) for key in MANAGED_KEYS} == before
+    assert ENV_EXAMPLE.read_text(encoding="utf-8") == example_before
+    assignments = set(re.findall(r"(?m)^([A-Z0-9_]+)=", example_before))
+    assert set(MANAGED_KEYS).isdisjoint(assignments)
+
+
+@pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
+@pytest.mark.stage("D3")
+def test_old_env_values_survive_deployment_merge_and_import(engine, tmp_path):
+    _reset(engine)
+    old_env = tmp_path / ".env"
+    old_env.write_text(
+        "MAX_TENANT_COUNT=500\n"
+        "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS=7\n"
+        "EXISTING_ONLY=keep\n",
+        encoding="utf-8",
+    )
+    database = _database_environment()
+    unset_keys = " ".join(MANAGED_KEYS)
+    python_path = os.pathsep.join((str(REPO_ROOT), str(REPO_ROOT / "backend")))
+    db_host = database["POSTGRES_HOST"]
+    db_port = database["POSTGRES_PORT"]
+    db_user = database["POSTGRES_USER"]
+    db_name = database["POSTGRES_DB"]
+    db_password = database["NEXENT_POSTGRES_PASSWORD"]
+    script = f"""
+set -e
+source "{COMMON_SH}"
+deployment_merge_env_from_example "{old_env}" "{ENV_EXAMPLE}"
+unset {unset_keys}
+set -a
+source "{old_env}"
+set +a
+export POSTGRES_HOST="{db_host}"
+export POSTGRES_PORT="{db_port}"
+export POSTGRES_USER="{db_user}"
+export POSTGRES_DB="{db_name}"
+export NEXENT_POSTGRES_PASSWORD="{db_password}"
+export PYTHONPATH="{python_path}"
+export NEXENT_CONFIG_DATABASE_APPLICATION_NAME="nexent-old-env-merge"
+exec "{sys.executable}" -m backend.management.cli.import_env_system_config
+"""
+    result = subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "will retry on the next start" not in result.stderr
+    assert "MAX_TENANT_COUNT=500" in old_env.read_text(encoding="utf-8")
+    assert "EXISTING_ONLY=keep" in old_env.read_text(encoding="utf-8")
+    assert _value(engine, "MAX_TENANT_COUNT") == 500
+    assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
+    assert _value(engine, "MAX_USERS_PER_TENANT") == DEFAULT_CATALOG.defaults[
+        "MAX_USERS_PER_TENANT"
+    ]
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -888,31 +1172,42 @@ def test_environment_definitions_are_untouched(engine, monkeypatch):
 def test_concurrent_imports_write_each_key_once(engine):
     _reset(engine)
     results = []
-    barrier = threading.Barrier(2)
-    previous = os.environ.get("MAX_TENANT_COUNT")
-    os.environ["MAX_TENANT_COUNT"] = "500"
+    errors = []
+    barrier = threading.Barrier(2, timeout=30)
+    previous = {key: os.environ.get(key) for key in MANAGED_KEYS}
 
     def worker():
-        barrier.wait()
-        with Session(engine) as session:
-            written = import_environment_values(session)
-            session.commit()
-        results.append(written)
+        try:
+            barrier.wait(timeout=30)
+            with Session(engine) as session:
+                written = import_environment_values(session)
+                session.commit()
+            results.append(written)
+        except BaseException as error:  # noqa: BLE001 - re-raised below
+            errors.append(error)
 
     threads = [threading.Thread(target=worker) for _ in range(2)]
     try:
+        for key in MANAGED_KEYS:
+            os.environ.pop(key, None)
+        os.environ["MAX_TENANT_COUNT"] = "500"
         for thread in threads:
             thread.start()
         for thread in threads:
             thread.join(timeout=60)
+        assert not errors, errors
+        assert all(not thread.is_alive() for thread in threads)
     finally:
-        if previous is None:
-            os.environ.pop("MAX_TENANT_COUNT", None)
-        else:
-            os.environ["MAX_TENANT_COUNT"] = previous
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
     assert sorted(len(item) for item in results) == [0, len(MANAGED_KEYS)]
     assert _value(engine, "MAX_TENANT_COUNT") == 500
+    assert set(_values(engine)) == set(MANAGED_KEYS)
+    _assert_managed_keys_are_unique(engine)
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -928,11 +1223,13 @@ def test_sql_seed_after_the_import_keeps_the_imported_values(engine):
         },
     )
 
-    _apply_configuration_migrations()
+    _reapply_batch_two_migration(engine)
 
     assert _value(engine, "MAX_TENANT_COUNT") == 500
     assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
     assert _value(engine, "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS") == 1200.0
+    assert set(_values(engine)) == set(MANAGED_KEYS)
+    _assert_managed_keys_are_unique(engine)
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -947,12 +1244,13 @@ def test_repeated_migration_after_the_import_keeps_the_values(engine):
         },
     )
 
-    _apply_configuration_migrations()
-    _apply_configuration_migrations()
+    _reapply_batch_two_migration(engine)
+    _reapply_batch_two_migration(engine)
 
     assert _value(engine, "MAX_TENANT_COUNT") == 500
     assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
-    assert len(_values(engine)) == len(MANAGED_KEYS)
+    assert set(_values(engine)) == set(MANAGED_KEYS)
+    _assert_managed_keys_are_unique(engine)
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -963,11 +1261,13 @@ def test_ops_save_after_the_import_survives_the_next_start(engine):
     _page_save(engine, "MAX_TENANT_COUNT", 300)
     _page_save(engine, "MMR_LAMBDA", 0.55)
 
-    _apply_configuration_migrations()
+    _reapply_batch_two_migration(engine)
     assert _run_import(engine, {"MAX_TENANT_COUNT": "900", "MMR_LAMBDA": "0.75"}) == {}
 
     assert _value(engine, "MAX_TENANT_COUNT") == 300
     assert _value(engine, "MMR_LAMBDA") == 0.55
+    assert set(_values(engine)) == set(MANAGED_KEYS)
+    _assert_managed_keys_are_unique(engine)
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -1092,56 +1392,57 @@ def test_import_command_commits_the_imported_values(engine):
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
-def test_invalid_environment_value_keeps_the_startup_command_successful(
-    engine, monkeypatch, caplog
-):
+def test_invalid_environment_value_keeps_the_startup_command_successful(engine):
     """A bad environment value falls back to its own default, not a failed import."""
     _reset(engine)
-    from backend.management.cli import import_env_system_config
-    from infrastructure.system_configuration.database import ConfigurationDatabase
-
-    monkeypatch.setattr(
-        import_env_system_config,
-        "configuration_database",
-        ConfigurationDatabase(session_factory=lambda: Session(engine)),
+    bad_token = "not-a-number-7f3c"
+    environment = _command_environment("nexent-invalid-env")
+    environment.update(
+        {
+            "MAX_USERS_PER_TENANT": "20",
+            "MAX_CONVERSATION_TURNS": "0",
+            "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": "0",
+            "MAX_TENANT_COUNT": bad_token,
+            "MAX_SUPER_ADMIN_COUNT": "not-a-number",
+        }
     )
-    for key in MANAGED_KEYS:
-        monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("MAX_TENANT_COUNT", "500")
-    monkeypatch.setenv("MAX_CONVERSATION_TURNS", "0")
-    monkeypatch.setenv("AGENT_AUTOMATION_POLL_INTERVAL_SECONDS", "0")
 
-    with caplog.at_level("WARNING"):
-        assert import_env_system_config.main() == 0
+    result = _run_command(environment)
 
-    assert "Ignoring the environment value of MAX_CONVERSATION_TURNS" in caplog.text
+    assert result.returncode == 0, result.stderr
+    assert "Ignoring the environment value of MAX_CONVERSATION_TURNS" in result.stderr
     assert (
         "Ignoring the environment value of AGENT_AUTOMATION_POLL_INTERVAL_SECONDS"
-        in caplog.text
+        in result.stderr
     )
-    assert "will retry on the next start" not in caplog.text
-    assert _value(engine, "MAX_TENANT_COUNT") == 500
+    assert "Ignoring the environment value of MAX_TENANT_COUNT" in result.stderr
+    assert bad_token not in result.stdout + result.stderr
+    assert "will retry on the next start" not in result.stderr
+    assert _value(engine, "MAX_USERS_PER_TENANT") == 20
     assert _value(engine, "MAX_CONVERSATION_TURNS") == DEFAULT_CATALOG.defaults[
         "MAX_CONVERSATION_TURNS"
     ]
     assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == (
         DEFAULT_CATALOG.defaults["AGENT_AUTOMATION_POLL_INTERVAL_SECONDS"]
     )
+    assert _value(engine, "MAX_TENANT_COUNT") == DEFAULT_CATALOG.defaults[
+        "MAX_TENANT_COUNT"
+    ]
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
 def test_mid_write_database_failure_rolls_back_the_whole_batch(engine):
     _reset_to_first_batch(engine)
-    _create_trigger(
-        "env_import_reject",
-        "BEGIN RAISE EXCEPTION 'rejected by the test'; END;",
-        "MAX_USERS_PER_TENANT",
-    )
-    environment = _command_environment()
+    environment = _command_environment("nexent-mid-write-failure")
     environment["MAX_TENANT_COUNT"] = "500"
     environment["AGENT_AUTOMATION_POLL_INTERVAL_SECONDS"] = "7"
     try:
+        _create_trigger(
+            "env_import_reject",
+            "BEGIN RAISE EXCEPTION 'rejected by the test'; END;",
+            "MAX_USERS_PER_TENANT",
+        )
         result = _run_command(environment)
     finally:
         _drop_trigger("env_import_reject")
@@ -1155,11 +1456,12 @@ def test_mid_write_database_failure_rolls_back_the_whole_batch(engine):
     row = _row(engine, "MAX_TENANT_COUNT")
     assert row[4] == row[3]
 
-    _apply_batch_two_migration()
+    _reapply_batch_two_migration(engine)
     assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == (
         DEFAULT_CATALOG.defaults["AGENT_AUTOMATION_POLL_INTERVAL_SECONDS"]
     )
-    assert len(_values(engine)) == len(MANAGED_KEYS)
+    assert set(_values(engine)) == set(MANAGED_KEYS)
+    _assert_managed_keys_are_unique(engine)
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -1167,10 +1469,8 @@ def test_mid_write_database_failure_rolls_back_the_whole_batch(engine):
 def test_stalled_database_does_not_hang_the_startup_command(engine):
     """A frozen database must not keep the launcher waiting for the statement timeout."""
     _reset(engine)
-    _create_trigger(
-        "env_import_stall", "BEGIN PERFORM pg_sleep(30); RETURN NEW; END;", "MAX_TENANT_COUNT"
-    )
-    environment = _command_environment()
+    application_name = "nexent-stalled-import-e2e"
+    environment = _command_environment(application_name)
     environment["MAX_TENANT_COUNT"] = "500"
     program = (
         "import backend.management.cli.import_env_system_config as module\n"
@@ -1179,6 +1479,11 @@ def test_stalled_database_does_not_hang_the_startup_command(engine):
         "raise SystemExit(module.main())\n"
     )
     try:
+        _create_trigger(
+            "env_import_stall",
+            "BEGIN PERFORM pg_sleep(30); RETURN NEW; END;",
+            "MAX_TENANT_COUNT",
+        )
         started = time.monotonic()
         result = subprocess.run(
             [sys.executable, "-c", program],
@@ -1189,6 +1494,7 @@ def test_stalled_database_does_not_hang_the_startup_command(engine):
         )
         elapsed = time.monotonic() - started
     finally:
+        _terminate_application(application_name)
         _drop_trigger("env_import_stall")
 
     assert result.returncode == 0, result.stderr
@@ -1205,7 +1511,7 @@ def test_stalled_database_does_not_hang_the_startup_command(engine):
 def test_startup_command_failure_log_hides_connection_secrets(engine):
     """An unreachable database must neither block startup nor print its password."""
     _reset(engine)
-    environment = _command_environment()
+    environment = _command_environment("nexent-secret-log-e2e")
     environment["POSTGRES_PORT"] = "1"
     environment["NEXENT_POSTGRES_PASSWORD"] = "s3cr3t-do-not-log"
     environment["MAX_TENANT_COUNT"] = "500"
@@ -1238,57 +1544,70 @@ def test_startup_command_failure_log_hides_connection_secrets(engine):
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
 def test_launcher_imports_before_the_migrations(engine, tmp_path):
-    """The real launcher must reach the real command before the SQL runner."""
-    _reset(engine)
-    launcher = tmp_path / "start-backend.sh"
-    launcher.write_text(LAUNCHER.read_text(encoding="utf-8"), encoding="utf-8")
-    order_log = tmp_path / "order.log"
-    interpreters = tmp_path / "bin"
-    interpreters.mkdir()
-    _write_stub(
-        tmp_path / "run-sql-migrations.sh",
-        '#!/usr/bin/env bash\nprintf \'migrations:%s\\n\' "$1" >> "$ORDER_LOG"\n',
-    )
-    # A symlink would hide the virtual environment, so forward to the real one.
-    _write_stub(
-        interpreters / "python",
-        '#!/usr/bin/env bash\nprintf \'import\\n\' >> "$ORDER_LOG"\n'
-        f'exec "{sys.executable}" "$@"\n',
-    )
-    _write_stub(
-        interpreters / "nexent-app",
-        '#!/usr/bin/env bash\nprintf \'app\\n\' >> "$ORDER_LOG"\n',
-    )
-    order_log.write_text("", encoding="utf-8")
-    environment = _command_environment()
-    for name in ("NEXENT_RUN_SQL_MIGRATIONS", "UMASK"):
-        environment.pop(name, None)
-    environment.update(
-        {
-            "NEXENT_SQL_STARTUP_MODE": "migrate",
-            "ORDER_LOG": str(order_log),
-            "MAX_TENANT_COUNT": "500",
-            "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": "7",
-            "PATH": f"{interpreters}{os.pathsep}{os.environ['PATH']}",
-        }
-    )
+    """The real launcher runs the real import CLI and the real SQL migration runner."""
+    baseline_migrations = _copy_migrations_through(tmp_path, V2_9_1_LAST_MIGRATION)
+    _drop_schema_and_run_migrations(engine, baseline_migrations)
+    try:
+        launcher = tmp_path / "start-backend.sh"
+        shutil.copy2(LAUNCHER, launcher)
+        order_log = tmp_path / "order.log"
+        interpreters = tmp_path / "bin"
+        interpreters.mkdir()
+        _write_stub(
+            tmp_path / "run-sql-migrations.sh",
+            '#!/usr/bin/env bash\n'
+            'printf \'migrations:%s\\n\' "$1" >> "$ORDER_LOG"\n'
+            f'exec bash "{RUN_MIGRATIONS}" "$@"\n',
+        )
+        # A symlink would hide the virtual environment, so forward to the real one.
+        _write_stub(
+            interpreters / "python",
+            '#!/usr/bin/env bash\nprintf \'import\\n\' >> "$ORDER_LOG"\n'
+            f'exec "{sys.executable}" "$@"\n',
+        )
+        _write_stub(
+            interpreters / "nexent-app",
+            '#!/usr/bin/env bash\nprintf \'app\\n\' >> "$ORDER_LOG"\n',
+        )
+        order_log.write_text("", encoding="utf-8")
+        environment = _command_environment("nexent-launcher-e2e")
+        for name in ("NEXENT_RUN_SQL_MIGRATIONS", "UMASK"):
+            environment.pop(name, None)
+        environment.update(
+            {
+                "NEXENT_SQL_STARTUP_MODE": "migrate",
+                "NEXENT_SQL_MIGRATION_DIR": str(MIGRATIONS_DIR),
+                "NEXENT_SQL_INIT_FILE": str(INIT_SQL),
+                "NEXENT_APP_VERSION": "e2e-test",
+                "ORDER_LOG": str(order_log),
+                "MAX_TENANT_COUNT": "500",
+                "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": "7",
+                "PATH": f"{interpreters}{os.pathsep}{os.environ['PATH']}",
+            }
+        )
 
-    result = subprocess.run(
-        ["bash", str(launcher), str(interpreters / "nexent-app")],
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+        result = subprocess.run(
+            ["bash", str(launcher), str(interpreters / "nexent-app")],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
 
-    assert result.returncode == 0, result.stderr
-    assert order_log.read_text(encoding="utf-8").splitlines() == [
-        "import",
-        "migrations:--migrate",
-        "app",
-    ]
-    assert _value(engine, "MAX_TENANT_COUNT") == 500
-    assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
+        assert result.returncode == 0, result.stderr
+        assert order_log.read_text(encoding="utf-8").splitlines() == [
+            "import",
+            "migrations:--migrate",
+            "app",
+        ]
+        assert _value(engine, "MAX_TENANT_COUNT") == 500
+        assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
+        assert _migration_executed_at(engine, BATCH_TWO_MIGRATION_ID) is not None
+        assert set(_values(engine)) == set(MANAGED_KEYS)
+        _assert_managed_keys_are_unique(engine)
+    except BaseException:
+        _restore_full_schema(engine)
+        raise
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -1342,17 +1661,27 @@ def test_launcher_continues_when_the_import_command_fails(engine, tmp_path):
 
 
 def _run_command(environment, program=None):
-    program = program or (
-        "import backend.management.cli.import_env_system_config as module\n"
-        "raise SystemExit(module.main())\n"
+    command = (
+        [sys.executable, "-m", "backend.management.cli.import_env_system_config"]
+        if program is None
+        else [sys.executable, "-c", program]
     )
     return subprocess.run(
-        [sys.executable, "-c", program],
+        command,
         env=environment,
         capture_output=True,
         text=True,
         timeout=120,
     )
+
+
+def _execute_sql(statement):
+    connection = _admin_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(statement)
+    finally:
+        connection.close()
 
 
 def _create_trigger(name, body, key):
@@ -1367,19 +1696,30 @@ def _create_trigger(name, body, key):
 
 
 def _drop_trigger(name):
-    """Release the backend the deadline abandoned before dropping its trigger."""
+    """Drop one test-owned trigger and function without touching other sessions."""
     connection = _admin_connection()
     try:
         with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                "WHERE datname = current_database() AND pid <> pg_backend_pid()"
-            )
             cursor.execute("SET lock_timeout = '10s'")
             cursor.execute(
                 f"DROP TRIGGER IF EXISTS {name} ON nexent.sys_configuration_t"
             )
             cursor.execute(f"DROP FUNCTION IF EXISTS nexent.{name}()")
+    finally:
+        connection.close()
+
+
+def _terminate_application(application_name):
+    connection = _admin_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE datname = current_database() "
+                "AND application_name = %s "
+                "AND pid <> pg_backend_pid()",
+                (application_name,),
+            )
     finally:
         connection.close()
 

@@ -246,7 +246,21 @@ def test_batch_two_seed_on_postgresql():
             ):
                 load(engine)
             apply(engine, BATCH2_MIGRATION_PATH.read_text(encoding="utf-8"))
-            assert load(engine).get(key) == 900.0
-            assert count(engine) == (42, 42)
+            with pytest.raises(
+                ConfigurationValidationError, match="Missing required configuration keys"
+            ):
+                load(engine)
+            assert count(engine) == (41, 41)
+            with engine.connect() as connection:
+                stored = connection.execute(
+                    text(
+                        "SELECT configuration_value, delete_flag "
+                        "FROM nexent.sys_configuration_t "
+                        "WHERE configuration_key = :key AND delete_flag = 'Y'"
+                    ),
+                    {"key": key},
+                ).one()
+            assert float(stored[0]) == 1800.0
+            assert stored[1] == "Y"
         finally:
             engine.dispose()

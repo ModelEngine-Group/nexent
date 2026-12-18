@@ -9,7 +9,7 @@ acceptance_bindings:
   AC-01: [test_upgrade_imports_environment_values_over_sql_defaults, test_unset_keys_are_written_with_the_catalog_default, test_blank_environment_value_is_treated_as_unset]
   AC-02: [test_page_value_wins_over_environment_value, test_page_save_back_to_the_default_still_wins_over_the_environment, test_page_save_by_an_operator_named_system_still_wins, test_operator_owned_row_with_untouched_timestamps_is_not_imported, test_row_with_an_empty_updater_is_treated_as_seeded, test_page_owned_key_with_an_invalid_environment_value_is_never_read]
   AC-03: [test_imported_rows_carry_a_later_update_time, test_second_import_writes_nothing, test_later_environment_edit_does_not_overwrite_an_imported_value, test_import_does_not_change_create_time]
-  AC-04: [test_upgrade_from_first_batch_imports_batch_two_environment_values, test_all_batch_two_keys_are_imported_from_the_environment, test_batch_two_migration_seeds_defaults_when_import_has_not_run, test_key_missing_from_the_table_is_inserted_from_the_environment, test_next_batch_key_is_imported_without_touching_the_first_batch, test_next_batch_key_without_environment_gets_the_default]
+  AC-04: [test_real_v2_9_0_upgrade_imports_group_member_and_batch_two_values, test_upgrade_from_first_batch_imports_batch_two_environment_values, test_all_batch_two_keys_are_imported_from_the_environment, test_batch_two_migration_seeds_defaults_when_import_has_not_run, test_key_missing_from_the_table_is_inserted_from_the_environment, test_next_batch_key_is_imported_without_touching_the_first_batch, test_next_batch_key_without_environment_gets_the_default]
   AC-05: [test_invalid_environment_value_falls_back_to_the_default, test_non_finite_and_wrong_kind_values_fall_back_to_the_default, test_wholly_invalid_environment_writes_the_defaults]
   AC-06: [test_retired_and_non_scalar_keys_are_not_imported, test_soft_deleted_catalog_key_is_not_resurrected, test_key_outside_the_catalog_does_not_block_the_import, test_batch_list_matches_the_managed_catalog]
   AC-07: [test_fresh_install_creates_the_table_and_writes_the_defaults, test_fresh_install_imports_the_environment_before_the_sql_seed, test_code_created_table_matches_the_migration_shape, test_environment_definitions_are_untouched]
@@ -21,6 +21,7 @@ acceptance_bindings:
   AC-13: [test_import_maintains_the_shared_audit_fields]
   AC-14: [test_mid_write_database_failure_rolls_back_the_whole_batch]
   AC-15: [test_launcher_imports_before_the_migrations, test_launcher_continues_when_the_import_command_fails]
+  AC-16: [test_old_env_values_survive_deployment_merge_and_import]
 preparation:
   families: []
   anchors: false
@@ -28,19 +29,24 @@ preparation:
   d4_groups: []
 notes: >-
   Uses an isolated PostgreSQL database supplied through
-  NEXENT_SYSTEM_CONFIG_TEST_DATABASE_URL. The test applies the real migration
-  bundle once, inlining psql include directives so the real v2.9.1 review
-  migration chain executes through psycopg2, then drives the configuration
-  table through the migrations that own it, including the first-batch-to-batch-
-  two upgrade path, restores managed values and timestamps after each case,
-  recreates the table after the fresh-install cases, removes test-owned keys and
-  injected triggers, terminates the backend an abandoned deadline left behind,
-  and does not own or remove the database container. The launcher cases copy the
-  real script into a temporary directory, stub only the migration call and the
-  service, run the real import command through the real interpreter and own that
-  directory. Launcher call order and failure tolerance across every startup mode
-  stay covered by test/backend/deploy/test_ops_monitoring_bootstrap.py. The
-  invalid-value command case runs main() in the already-imported process because
-  backend/contracts/constants/environment.py parses numeric environment values
-  eagerly at import time, which is pre-existing behavior outside this change. No
-  shared assets are retained.
+  NEXENT_SYSTEM_CONFIG_TEST_DATABASE_URL. The module fixture drops the schema
+  and applies the real migration chain through deploy/common/run-sql-migrations.sh.
+  The v2.9.0 upgrade case copies migrations through the v2.9.0 baseline, runs
+  the real migration runner, invokes the real import CLI
+  (python -m backend.management.cli.import_env_system_config), then upgrades with
+  the full real migration runner; the legacy .env case sources the real
+  deploy/common/common.sh merge function before invoking the same CLI. Ordinary
+  edge cases use the real import module, real repository, real PostgreSQL and
+  real batch-two migration runner, restore managed values and timestamps after
+  each case, recreate the table after fresh-install cases, remove test-owned keys
+  and injected triggers, terminate the backend an abandoned deadline left behind,
+  and do not own or remove the database container. The launcher case copies the
+  real start-backend.sh, logs and forwards the real interpreter and real SQL
+  migration runner, and stubs only the service process; the failure case stubs
+  the import and migration calls to prove failure tolerance. The stalled-deadline
+  and unreachable-database cases run main() through python -c so they can shorten
+  the retry and deadline constants without waiting minutes, while the remaining
+  command cases invoke the real module entry point. Launcher call order and
+  failure tolerance across every startup mode stay covered by
+  test/backend/deploy/test_ops_monitoring_bootstrap.py. No shared assets are
+  retained.

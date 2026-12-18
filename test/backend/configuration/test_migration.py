@@ -242,5 +242,6 @@ def test_batch_two_migration_seeds_exactly_the_new_catalog_defaults():
         < sql.index("COMMIT;")
     )
     assert "WHERE NOT EXISTS" in sql
-    assert "existing.delete_flag = 'N'" in sql
+    assert "existing.configuration_key = seed.configuration_key" in sql
+    assert "existing.delete_flag = 'N'" not in sql
     assert ".env" not in sql
