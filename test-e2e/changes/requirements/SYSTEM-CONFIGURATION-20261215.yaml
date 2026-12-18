@@ -13,7 +13,7 @@ change:
   affected_cases:
     existing: [SYS-CONFIG-MANAGEMENT-D2-001, SYS-CONFIG-HOT-REFRESH-D3-001, SYS-CONFIG-JOURNEY-D4-001, SYS-CONFIG-ENV-IMPORT-D3-001]
     added: []
-    modified: [SYS-CONFIG-MANAGEMENT-D2-001, SYS-CONFIG-HOT-REFRESH-D3-001, SYS-CONFIG-JOURNEY-D4-001]
+    modified: [SYS-CONFIG-MANAGEMENT-D2-001, SYS-CONFIG-HOT-REFRESH-D3-001, SYS-CONFIG-JOURNEY-D4-001, SYS-CONFIG-ENV-IMPORT-D3-001]
     retired: []
   traditional_ut:
     decision: strengthen
@@ -47,4 +47,4 @@ change:
     - Expose the 23 new labels, descriptions, types, ranges, effects and management/runtime scope in both locales and the parameter table.
     reason: The catalog, migration, env import, management/runtime hot-update paths and browser table changed across layers; existing configuration UT and D2/D3/D4 Cases are strengthened without duplicating unit proof as D1.
   notes: >-
-    The 23 new settings preserve the first batch protocol and use the PR #4616 one-time upgrade import. D2 proves the 42-key HTTP catalog and atomic validation, D3 proves real PostgreSQL/Redis refresh across management, runtime and northbound including the eight shared settings, and D4 proves the 42-row localized workspace. D2, D3 and D4 passed locally; SYS-CONFIG-ENV-IMPORT-D3-001 remains unexecuted because its migration loader cannot parse psql \ir directives.
+    The 23 new settings preserve the first batch protocol and use the PR #4616 one-time upgrade import. D2 proves the 42-key HTTP catalog and atomic validation, D3 proves real PostgreSQL/Redis refresh across management, runtime and northbound including the eight shared settings, and D4 proves the 42-row localized workspace. SYS-CONFIG-ENV-IMPORT-D3-001 now runs the real migration chain by inlining psql \ir includes and proves the first-batch-to-batch-two upgrade, all 23 new keys, page-value precedence, SQL seed fallback and launcher ordering. D2, D3, D4 and SYS-CONFIG-ENV-IMPORT-D3-001 passed locally.

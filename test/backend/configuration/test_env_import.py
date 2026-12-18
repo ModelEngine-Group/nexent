@@ -269,11 +269,12 @@ def test_batch_list_excludes_retired_and_non_scalar_keys():
 
 
 def test_new_batch_key_is_inserted_when_the_table_has_no_row():
-    session = _Session(_rows(missing={"MAX_SKILL_UPLOAD_SIZE_MB"}))
+    key = "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS"
+    session = _Session(_rows(missing={key}))
 
-    written = _import(session, {"MAX_SKILL_UPLOAD_SIZE_MB": "25"})
+    written = _import(session, {key: "1200"})
 
-    assert written["MAX_SKILL_UPLOAD_SIZE_MB"] == 25
+    assert written[key] == 1200.0
     inserts = [sql for sql, _ in session.writes if sql.startswith("INSERT")]
     assert len(inserts) == 1
 

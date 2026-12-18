@@ -11,11 +11,11 @@ case:
   priority: P0
   status: active
   automation: automated
-  objective: Prove the one-time upgrade import against a real PostgreSQL table and the real launcher, including the batch key list, page-value precedence, timestamp idempotency, fresh-install table creation and startup that never blocks.
+  objective: Prove the one-time upgrade import against a real PostgreSQL table and the real launcher, including both managed batches, the first-batch-to-batch-two upgrade path, page-value precedence, timestamp idempotency, fresh-install table creation and startup that never blocks.
   preconditions: [An isolated PostgreSQL database is available with owned cleanup.]
   test_data:
     environment: Managed environment values deliberately differ from the built-in defaults, and one key is already changed in the database.
-    scenarios: [environment import, default fallback, page value precedence, repeat startup, later batch key, invalid value fallback, retired and non-scalar keys, fresh install, table shape parity, untouched environment, concurrency, seed after import, startup command, legacy boolean spelling, audit fields, rollback, launcher order]
+    scenarios: [environment import, default fallback, page value precedence, repeat startup, first-batch upgrade to batch two, all batch-two keys, invalid value fallback, retired and non-scalar keys, fresh install, table shape parity, untouched environment, concurrency, seed after import, startup command, legacy and visibility boolean spellings, audit fields, rollback, launcher order]
   steps:
   - order: 1
     action: Restore untouched SQL seed rows, set managed environment values including a blank and a whitespace-only definition, and run the import.
@@ -27,8 +27,8 @@ case:
     action: Inspect the timestamps after an import, run the import again after the operator edits the environment value, and save a page value between two imports.
     expected: Every imported row has update_time later than create_time with the system actor, the second run writes nothing, create_time is never changed, and neither a later environment edit nor a page value is overwritten.
   - order: 4
-    action: Remove a managed key from the table the way an older image would leave it, then run the import with the first batch already imported and one first-batch key changed in the page, once with and once without an environment value for the missing key.
-    expected: The missing key is inserted from the environment value or the built-in default, already imported first-batch keys are neither re-read nor overwritten, and the page value survives.
+    action: Restore a pre-batch-two table containing only the 19 first-batch rows, keep one first-batch row already imported and one first-batch row page-saved, set environment values for all 23 new batch-two keys, run the upgrade import, then apply the batch-two SQL seed and run the import again.
+    expected: Every batch-two key is inserted from its environment value or the built-in default, untouched first-batch keys are imported, already imported and page-saved first-batch rows are neither re-read nor overwritten, the batch-two seed leaves imported values alone, and the second import writes nothing.
   - order: 5
     action: Set an invalid environment value next to a valid one, repeat with NaN, infinity and a decimal for an integer key, then set only invalid values, and run the import.
     expected: Only the invalid key falls back to the built-in default, every other key is imported normally, a wholly invalid batch still completes with the defaults, and the warning names the key without echoing the raw value.
@@ -36,29 +36,29 @@ case:
     action: Run the import while the table also holds the retired key, a soft-deleted managed key, the non-scalar resource denylist key and an active scalar key outside the catalog.
     expected: None of these keys is imported, no active row is restored for a soft-deleted key, the non-scalar value keeps its structure and the out-of-catalog key keeps its value.
   - order: 7
-    action: Drop the configuration table, run the import on the empty schema with and without environment values, then apply the owning configuration migrations and compare the table shape with a SQL-created table.
-    expected: The import creates the table itself, writes the defaults or the environment values, the later seed leaves them alone, the retired key is seeded and soft-deleted by its own migration, the final columns and constraints match the SQL-created table exactly, and the environment definitions are neither rewritten nor removed.
+    action: Drop the configuration table, run the import on the empty schema with and without environment values including batch-two keys, then apply the owning configuration migrations and compare the table shape with a SQL-created table.
+    expected: The import creates the table itself, writes the defaults or the environment values, both batch seeds leave them alone, the retired key is seeded and soft-deleted by its own migration, the final columns and constraints match the SQL-created table exactly, and the environment definitions are neither rewritten nor removed.
   - order: 8
     action: Run two imports concurrently against the same untouched keys.
     expected: Exactly one run writes the whole batch and the other writes nothing.
   - order: 9
-    action: Reapply the owning configuration migrations after an import, repeat them twice, and save a page value between two imports.
-    expected: The seed never resets an imported or page-saved value and never creates a duplicate active key.
+    action: Reapply the owning configuration migrations including the batch-two seed after an import, repeat them twice, and save page values for first-batch and batch-two keys between two imports.
+    expected: The seeds never reset an imported or page-saved value and never create a duplicate active key.
   - order: 10
-    action: Import a decimal timeout, a boolean and an integer, then load the snapshot through the shared repository.
-    expected: Consumers read the imported decimal, number and boolean values without an environment fallback.
+    action: Import first-batch and batch-two decimal, integer and boolean values, then load the snapshot through the shared repository.
+    expected: Consumers read the imported first-batch and batch-two values without an environment fallback.
   - order: 11
     action: Run the startup import command against the real database with valid values, with one invalid value next to a valid one, against a database frozen by a slow write, and against an unreachable database whose password must stay private.
     expected: The command commits the imported values; an invalid value only warns about its own key and still imports the rest; a database failure exits successfully and leaves the rows untouched; a frozen database is abandoned well before the shared statement timeout with a successful exit; an unreachable database is retried before giving up and the failure log never prints the connection password.
   - order: 12
-    action: Set the boolean key to true, TRUE and the legacy spellings 1, 0, yes, on, maybe and FALSE next to a valid integer key, then run the import.
-    expected: Only case-insensitive true imports as true, every other spelling imports as false exactly as the environment read did before the upgrade, and the batch is never rejected.
+    action: Set LLM_INCLUDE_LOGPROBS to true, TRUE and the legacy spellings 1, 0, yes, on, maybe and FALSE, and set HIDE_HOME_PAGE and TAG_DOCUMENT_PROJECTION_ENABLED to true, TRUE, 1, yes, on, 0, false and maybe, then run the import.
+    expected: LLM_INCLUDE_LOGPROBS imports true only for case-insensitive true, the batch-two visibility flags also accept 1, yes and on, every other spelling imports false, and the batch is never rejected.
   - order: 13
     action: Inspect the audit fields of one imported key and one page-owned key after the import.
     expected: The imported key claims the system creator and updater with an unchanged creation time, and the page-owned key keeps its operator and value.
   - order: 14
-    action: Make the database reject the update of the second key in the batch, then run the startup import command.
-    expected: The whole batch is rolled back, the first key keeps its default and its equal timestamps, and the command still exits successfully.
+    action: Make the database reject the update of the second key in the batch, run the startup import command, then apply the batch-two SQL seed.
+    expected: The whole import batch is rolled back, the first key keeps its default and its equal timestamps, the command still exits successfully, and the later SQL seed supplies the batch-two defaults.
   - order: 15
     action: Run the real startup launcher in migrate mode with the real interpreter and the real import command, and repeat with an import command that exits non-zero, with only the migration call and the service stubbed.
     expected: The launcher reaches the real command before the SQL runner, the imported value is committed before the service starts, and a failing import still runs the migrations and hands over to the service with a successful exit.
@@ -66,17 +66,17 @@ case:
   - Environment values already changed by the operator are imported without page re-entry, and an unset or blank definition falls back to the built-in default.
   - A value already changed in the page is never overwritten by the environment, including a restored default, an operator id of system and an operator-owned row with untouched timestamps, while an empty updater is still seeded.
   - The update_time gap alone makes each key import at most once, and later environment edits are ignored.
-  - A key the table does not hold yet is inserted from the environment or the default, while already imported keys are never re-evaluated.
+  - A key the table does not hold yet, including every new batch-two key, is inserted from the environment or the default, while already imported and page-saved first-batch keys are never re-evaluated.
   - An invalid environment value falls back to the built-in default for its own key only, and the rest of the batch is imported.
   - Retired, soft-deleted, non-scalar and out-of-catalog keys are not imported and keep their existing source.
-  - On a fresh install the import creates the table with the migration's exact shape and its values survive the later seed; environment definitions stay untouched.
+  - On a fresh install the import creates the table with the migration's exact shape and its first-batch and batch-two values survive the later seeds; environment definitions stay untouched.
   - Racing imports serialize on the shared writer lock and write each key once.
-  - The SQL seed and repeated migrations never reset an imported or page-saved value.
-  - Imported decimal, number and boolean values are readable through the shared consumer repository.
+  - The first-batch and batch-two SQL seeds and repeated migrations never reset an imported or page-saved value.
+  - Imported first-batch and batch-two decimal, integer and boolean values are readable through the shared consumer repository.
   - The startup command commits imported values, warns per invalid key, owns the database readiness probe, and a failed, frozen or unreachable database still exits successfully without logging connection secrets.
-  - Boolean spellings other than case-insensitive true import as false and never reject the batch.
+  - LLM_INCLUDE_LOGPROBS follows strict true semantics while the batch-two visibility flags preserve their extended truthy spellings, and no spelling rejects the batch.
   - An imported key claims the system actor with an unchanged creation time, and a page-owned key keeps its operator.
-  - A database failure during the writes rolls the whole batch back and still lets the service start.
+  - A database failure during the writes rolls the whole import batch back, still lets the service start, and leaves the SQL seed to supply batch-two defaults.
   - The real launcher runs the import before the SQL runner and still starts the service when the import fails.
   forbidden_side_effects:
   - No environment fallback at runtime, no partial batch write, no restored retired key, no rewritten environment or Secret definition, no extra column or table and no unowned resource left behind.
@@ -107,7 +107,7 @@ case:
     expected_results: [3]
     forbidden_side_effects: [1]
   - id: AC-04
-    description: A key the table does not hold yet is inserted from the environment or the default without touching the first batch.
+    description: A first-batch database upgrade inserts all 23 batch-two keys from the environment or defaults without touching already imported or page-saved first-batch values.
     steps: [4]
     expected_results: [4]
     forbidden_side_effects: [1]
@@ -122,7 +122,7 @@ case:
     expected_results: [6]
     forbidden_side_effects: [1]
   - id: AC-07
-    description: A fresh install creates the table with the migration's exact shape, keeps the imported values through the seed and leaves environment definitions untouched.
+    description: A fresh install creates the table with the migration's exact shape, keeps first-batch and batch-two imported values through the seeds and leaves environment definitions untouched.
     steps: [7]
     expected_results: [7]
     forbidden_side_effects: [1]
@@ -132,12 +132,12 @@ case:
     expected_results: [8]
     forbidden_side_effects: [1]
   - id: AC-09
-    description: The SQL seed and repeated migrations after the import never reset imported or page-saved values.
+    description: The first-batch and batch-two SQL seeds and repeated migrations after the import never reset imported or page-saved values.
     steps: [9]
     expected_results: [9]
     forbidden_side_effects: [1]
   - id: AC-10
-    description: Consumers read the imported values, including decimal timeouts, from the database.
+    description: Consumers read the imported first-batch and batch-two values, including decimal timeouts, from the database.
     steps: [10]
     expected_results: [10]
     forbidden_side_effects: [1]
@@ -147,7 +147,7 @@ case:
     expected_results: [11]
     forbidden_side_effects: [1]
   - id: AC-12
-    description: Boolean values follow the historical environment semantics and never reject the batch.
+    description: Strict and extended boolean values follow their historical environment semantics and never reject the batch.
     steps: [12]
     expected_results: [12]
     forbidden_side_effects: [1]
@@ -157,7 +157,7 @@ case:
     expected_results: [13]
     forbidden_side_effects: [1]
   - id: AC-14
-    description: A database failure during the writes rolls back the whole batch without blocking startup.
+    description: A database failure during the writes rolls back the whole batch without blocking startup, leaving the SQL seed to supply batch-two defaults.
     steps: [14]
     expected_results: [14]
     forbidden_side_effects: [1]

@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -27,13 +28,24 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SQL_ROOT = REPO_ROOT / "deploy/sql"
 MERGED = SQL_ROOT / "migrations" / "v2.9.0_merged_migrations.sql"
 LAUNCHER = REPO_ROOT / "deploy/common" / "start-backend.sh"
+GROUP_MEMBERS_MIGRATION = (
+    SQL_ROOT / "migrations" / "v2.9.1_022_group_hierarchy_and_members.sql"
+)
+BATCH_TWO_MIGRATION = (
+    SQL_ROOT / "migrations" / "v2.9.2_003_system_configuration_hot_batch2.sql"
+)
 # Apply the real deployment order so the configuration sections run against the
 # schema they were written for.
 MIGRATIONS = (SQL_ROOT / "init.sql",) + tuple(
     sorted((SQL_ROOT / "migrations").glob("*.sql"))
 )
 MANAGED_KEYS = ENV_IMPORT_KEYS
+BATCH_TWO_KEYS = tuple(
+    re.findall(r"\('([A-Z0-9_]+)',", BATCH_TWO_MIGRATION.read_text(encoding="utf-8"))
+)
+FIRST_BATCH_KEYS = tuple(key for key in MANAGED_KEYS if key not in BATCH_TWO_KEYS)
 SEED_TIME = "2026-01-01 00:00:00"
+PSQL_INCLUDE = re.compile(r"^\s*\\(ir|i)\s+(.+?)\s*$")
 
 
 @pytest.fixture(scope="module")
@@ -58,9 +70,24 @@ def _apply_migrations():
                 "app_version text, source_file text)"
             )
             for path in MIGRATIONS:
-                cursor.execute(path.read_text(encoding="utf-8"))
+                cursor.execute(_expand_psql_includes(path))
     finally:
         connection.close()
+
+
+def _expand_psql_includes(path):
+    """Inline psql include directives so migrations can run through psycopg2."""
+    parts = []
+    for line in path.read_text(encoding="utf-8").splitlines(keepends=True):
+        match = PSQL_INCLUDE.match(line)
+        if not match:
+            parts.append(line)
+            continue
+        command, raw_target = match.groups()
+        target = raw_target.strip().strip("'\"")
+        include = Path(target) if command == "i" else path.parent / target
+        parts.append(_expand_psql_includes(include.resolve()))
+    return "".join(parts)
 
 
 def _sql_section(name):
@@ -84,9 +111,18 @@ def _execute_sql(statement):
 
 def _apply_configuration_migrations():
     """Run the sections that own the configuration table, in deployment order."""
-    _execute_sql(_sql_section("v2.9.0_009_system_configuration.sql"))
-    _execute_sql(_sql_section("v2.9.0_014_su_system_configuration.sql"))
-    _execute_sql(_sql_section("v2.9.0_resource_denylist.sql"))
+    for statement in (
+        _sql_section("v2.9.0_009_system_configuration.sql"),
+        _sql_section("v2.9.0_014_su_system_configuration.sql"),
+        _sql_section("v2.9.0_resource_denylist.sql"),
+        GROUP_MEMBERS_MIGRATION.read_text(encoding="utf-8"),
+        BATCH_TWO_MIGRATION.read_text(encoding="utf-8"),
+    ):
+        _execute_sql(statement)
+
+
+def _apply_batch_two_migration():
+    _execute_sql(BATCH_TWO_MIGRATION.read_text(encoding="utf-8"))
 
 
 def _admin_connection():
@@ -95,8 +131,7 @@ def _admin_connection():
     return connection
 
 
-def _reset(engine):
-    """Restore every managed key to an untouched SQL seed row."""
+def _seed_managed_rows(engine, keys):
     with engine.begin() as connection:
         connection.execute(
             text(
@@ -105,7 +140,7 @@ def _reset(engine):
             ),
             {"keys": list(MANAGED_KEYS) + [RESOURCE_DENYLIST_KEY]},
         )
-        for key, value in DEFAULT_CATALOG.defaults.items():
+        for key in keys:
             connection.execute(
                 text(
                     "INSERT INTO nexent.sys_configuration_t "
@@ -114,8 +149,83 @@ def _reset(engine):
                     "VALUES (:key, CAST(:value AS jsonb), 'system', 'system', 'N', "
                     "CAST(:seed AS timestamp), CAST(:seed AS timestamp))"
                 ),
-                {"key": key, "value": json.dumps(value), "seed": SEED_TIME},
+                {
+                    "key": key,
+                    "value": json.dumps(DEFAULT_CATALOG.defaults[key]),
+                    "seed": SEED_TIME,
+                },
             )
+
+
+def _reset(engine):
+    """Restore every managed key to an untouched SQL seed row."""
+    _seed_managed_rows(engine, MANAGED_KEYS)
+
+
+def _reset_to_first_batch(engine):
+    """Restore the pre-batch-two table state with only first-batch rows."""
+    _seed_managed_rows(engine, FIRST_BATCH_KEYS)
+
+
+def _store_row(engine, key, value, actor):
+    """Set a stored value with a later update time, like a previous upgrade."""
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE nexent.sys_configuration_t "
+                "SET configuration_value = CAST(:value AS jsonb), updated_by = :actor, "
+                "update_time = create_time + interval '1 second' "
+                "WHERE configuration_key = :key AND delete_flag = 'N'"
+            ),
+            {"key": key, "value": json.dumps(value), "actor": actor},
+        )
+
+
+def _mark_rows_imported(engine, keys):
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE nexent.sys_configuration_t "
+                "SET updated_by = 'system', "
+                "update_time = create_time + interval '1 second' "
+                "WHERE configuration_key = ANY(:keys)"
+            ),
+            {"keys": list(keys)},
+        )
+
+
+def _distinct_environment_value(key):
+    """Return a valid non-default environment spelling for one managed key."""
+    definition = DEFAULT_CATALOG.definition(key)
+    default = definition.default
+    if definition.kind == "boolean":
+        return "false" if default else "true"
+    if definition.kind == "integer":
+        candidate = default + 1
+        if definition.maximum is not None and candidate > definition.maximum:
+            candidate = default - 1
+        if definition.minimum is not None and candidate < definition.minimum:
+            candidate = default
+        return str(candidate)
+    candidate = float(default) + 1.0
+    if definition.maximum is not None and candidate > definition.maximum:
+        candidate = float(default) - 0.1
+    if definition.minimum is not None and candidate < definition.minimum:
+        candidate = float(default)
+    return str(candidate)
+
+
+def _parsed_environment_value(key, raw_value):
+    definition = DEFAULT_CATALOG.definition(key)
+    if definition.kind == "boolean":
+        return raw_value.lower() in {"true", "1", "yes", "on"}
+    if definition.kind == "integer":
+        return int(raw_value)
+    return float(raw_value)
+
+
+def _batch_two_environment():
+    return {key: _distinct_environment_value(key) for key in BATCH_TWO_KEYS}
 
 
 def _drop_table(engine):
@@ -206,6 +316,10 @@ def _command_environment():
 @pytest.mark.stage("D3")
 def test_batch_list_matches_the_managed_catalog():
     assert set(ENV_IMPORT_KEYS) == set(DEFAULT_CATALOG.defaults)
+    assert len(MANAGED_KEYS) == 42
+    assert len(FIRST_BATCH_KEYS) == 19
+    assert len(BATCH_TWO_KEYS) == 23
+    assert set(BATCH_TWO_KEYS) == set(MANAGED_KEYS) - set(FIRST_BATCH_KEYS)
     assert "MAX_SUPER_ADMIN_COUNT" not in ENV_IMPORT_KEYS
     assert RESOURCE_DENYLIST_KEY not in ENV_IMPORT_KEYS
 
@@ -223,6 +337,78 @@ def test_upgrade_imports_environment_values_over_sql_defaults(engine):
     assert written["LLM_INCLUDE_LOGPROBS"] is True
     assert _value(engine, "MAX_TENANT_COUNT") == 500
     assert _value(engine, "LLM_INCLUDE_LOGPROBS") is True
+
+
+@pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
+@pytest.mark.stage("D3")
+def test_upgrade_from_first_batch_imports_batch_two_environment_values(engine):
+    """An old first-batch database imports every new batch-two setting."""
+    _reset_to_first_batch(engine)
+    _store_row(engine, "MAX_TENANT_COUNT", 321, actor="system")
+    _store_row(engine, "MAX_USERS_PER_TENANT", 4242, actor="ops-user")
+    batch_two_environment = _batch_two_environment()
+
+    written = _run_import(
+        engine,
+        {
+            "MAX_TENANT_COUNT": "900",
+            "MAX_USERS_PER_TENANT": "900",
+            "MAX_GROUPS_PER_TENANT": "2222",
+            **batch_two_environment,
+        },
+    )
+
+    assert "MAX_TENANT_COUNT" not in written
+    assert _value(engine, "MAX_TENANT_COUNT") == 321
+    assert "MAX_USERS_PER_TENANT" not in written
+    assert _value(engine, "MAX_USERS_PER_TENANT") == 4242
+    assert _value(engine, "MAX_GROUPS_PER_TENANT") == 2222
+    for key, raw_value in batch_two_environment.items():
+        expected = _parsed_environment_value(key, raw_value)
+        assert written[key] == expected, key
+        row = _row(engine, key)
+        assert row[0] == expected, key
+        assert row[1] == "system", key
+        assert row[2] == "system", key
+        assert row[4] > row[3], key
+
+    _apply_batch_two_migration()
+    for key, raw_value in batch_two_environment.items():
+        assert _value(engine, key) == _parsed_environment_value(key, raw_value), key
+
+    assert _run_import(engine, batch_two_environment) == {}
+    repository = SystemConfigurationRepository()
+    with Session(engine) as session:
+        snapshot = repository.load_snapshot(session)
+    assert len(snapshot.values) == len(MANAGED_KEYS)
+    for key, raw_value in batch_two_environment.items():
+        assert snapshot.get(key) == _parsed_environment_value(key, raw_value), key
+
+
+@pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
+@pytest.mark.stage("D3")
+def test_all_batch_two_keys_are_imported_from_the_environment(engine):
+    _reset_to_first_batch(engine)
+    _mark_rows_imported(engine, FIRST_BATCH_KEYS)
+    batch_two_environment = _batch_two_environment()
+
+    written = _run_import(engine, batch_two_environment)
+
+    assert set(written) == set(BATCH_TWO_KEYS)
+    for key, raw_value in batch_two_environment.items():
+        assert _value(engine, key) == _parsed_environment_value(key, raw_value), key
+
+
+@pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
+@pytest.mark.stage("D3")
+def test_batch_two_migration_seeds_defaults_when_import_has_not_run(engine):
+    _reset_to_first_batch(engine)
+
+    _apply_batch_two_migration()
+
+    for key in BATCH_TWO_KEYS:
+        assert _value(engine, key) == DEFAULT_CATALOG.defaults[key], key
+    assert len(_values(engine)) == len(MANAGED_KEYS)
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -410,19 +596,21 @@ def test_import_does_not_change_create_time(engine):
 def test_key_missing_from_the_table_is_inserted_from_the_environment(engine):
     """A later batch adds keys the running table does not hold yet."""
     _reset(engine)
+    key = "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS"
     with engine.begin() as connection:
         connection.execute(
             text(
                 "DELETE FROM nexent.sys_configuration_t "
-                "WHERE configuration_key = 'MAX_SKILL_UPLOAD_SIZE_MB'"
-            )
+                "WHERE configuration_key = :key"
+            ),
+            {"key": key},
         )
 
-    written = _run_import(engine, {"MAX_SKILL_UPLOAD_SIZE_MB": "25"})
+    written = _run_import(engine, {key: "1200"})
 
-    assert written["MAX_SKILL_UPLOAD_SIZE_MB"] == 25
-    row = _row(engine, "MAX_SKILL_UPLOAD_SIZE_MB")
-    assert row[0] == 25
+    assert written[key] == 1200.0
+    row = _row(engine, key)
+    assert row[0] == 1200.0
     assert row[1] == "system"
     assert row[4] > row[3]
 
@@ -433,12 +621,14 @@ def test_next_batch_key_is_imported_without_touching_the_first_batch(engine):
     _reset(engine)
     _run_import(engine, {"MAX_TENANT_COUNT": "500"})
     _page_save(engine, "MAX_USERS_PER_TENANT", 4242)
+    key = "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS"
     with engine.begin() as connection:
         connection.execute(
             text(
                 "DELETE FROM nexent.sys_configuration_t "
-                "WHERE configuration_key = 'MAX_SKILLS_PER_TENANT'"
-            )
+                "WHERE configuration_key = :key"
+            ),
+            {"key": key},
         )
 
     written = _run_import(
@@ -446,33 +636,25 @@ def test_next_batch_key_is_imported_without_touching_the_first_batch(engine):
         {
             "MAX_TENANT_COUNT": "900",
             "MAX_USERS_PER_TENANT": "900",
-            "MAX_SKILLS_PER_TENANT": "2500",
+            key: "7",
         },
     )
 
-    assert written == {"MAX_SKILLS_PER_TENANT": 2500}
+    assert written == {key: 7}
     assert _value(engine, "MAX_TENANT_COUNT") == 500
     assert _value(engine, "MAX_USERS_PER_TENANT") == 4242
-    assert _value(engine, "MAX_SKILLS_PER_TENANT") == 2500
+    assert _value(engine, key) == 7
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
 def test_next_batch_key_without_environment_gets_the_default(engine):
-    _reset(engine)
-    with engine.begin() as connection:
-        connection.execute(
-            text(
-                "DELETE FROM nexent.sys_configuration_t "
-                "WHERE configuration_key = 'MAX_SKILLS_PER_TENANT'"
-            )
-        )
+    _reset_to_first_batch(engine)
 
     written = _run_import(engine, {})
 
-    assert written["MAX_SKILLS_PER_TENANT"] == DEFAULT_CATALOG.defaults[
-        "MAX_SKILLS_PER_TENANT"
-    ]
+    for key in BATCH_TWO_KEYS:
+        assert written[key] == DEFAULT_CATALOG.defaults[key], key
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -505,6 +687,8 @@ def test_non_finite_and_wrong_kind_values_fall_back_to_the_default(engine):
             "RUNTIME_MCP_TOOL_TIMEOUT_SECONDS": "inf",
             "MAX_TENANT_COUNT": "1.5",
             "MAX_USERS_PER_TENANT": "20",
+            "MMR_LAMBDA": "nan",
+            "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": "1.5",
         },
     )
 
@@ -512,6 +696,8 @@ def test_non_finite_and_wrong_kind_values_fall_back_to_the_default(engine):
         "MCP_REQUEST_TIMEOUT_SECONDS",
         "RUNTIME_MCP_TOOL_TIMEOUT_SECONDS",
         "MAX_TENANT_COUNT",
+        "MMR_LAMBDA",
+        "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS",
     ):
         assert written[key] == DEFAULT_CATALOG.defaults[key]
     assert written["MAX_USERS_PER_TENANT"] == 20
@@ -523,7 +709,13 @@ def test_wholly_invalid_environment_writes_the_defaults(engine):
     _reset(engine)
 
     written = _run_import(
-        engine, {"MAX_TENANT_COUNT": "bad", "MCP_REQUEST_TIMEOUT_SECONDS": "nan"}
+        engine,
+        {
+            "MAX_TENANT_COUNT": "bad",
+            "MCP_REQUEST_TIMEOUT_SECONDS": "nan",
+            "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": "0",
+            "MMR_LAMBDA": "nan",
+        },
     )
 
     assert written == dict(DEFAULT_CATALOG.defaults)
@@ -571,19 +763,24 @@ def test_retired_and_non_scalar_keys_are_not_imported(engine):
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
 def test_soft_deleted_catalog_key_is_not_resurrected(engine):
-    _reset(engine)
-    with engine.begin() as connection:
-        connection.execute(
-            text(
-                "UPDATE nexent.sys_configuration_t SET delete_flag = 'Y' "
-                "WHERE configuration_key = 'MAX_SKILL_UPLOAD_SIZE_MB'"
+    for key, raw_value in (
+        ("MAX_SKILL_UPLOAD_SIZE_MB", "25"),
+        ("AGENT_AUTOMATION_POLL_INTERVAL_SECONDS", "7"),
+    ):
+        _reset(engine)
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE nexent.sys_configuration_t SET delete_flag = 'Y' "
+                    "WHERE configuration_key = :key"
+                ),
+                {"key": key},
             )
-        )
 
-    written = _run_import(engine, {"MAX_SKILL_UPLOAD_SIZE_MB": "25"})
+        written = _run_import(engine, {key: raw_value})
 
-    assert "MAX_SKILL_UPLOAD_SIZE_MB" not in written
-    assert _row(engine, "MAX_SKILL_UPLOAD_SIZE_MB") is None
+        assert key not in written
+        assert _row(engine, key) is None
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -632,12 +829,20 @@ def test_fresh_install_imports_the_environment_before_the_sql_seed(engine):
     _drop_table(engine)
     try:
         _run_import(
-            engine, {"MAX_TENANT_COUNT": "500", "MAX_CONVERSATION_TURNS": "300"}
+            engine,
+            {
+                "MAX_TENANT_COUNT": "500",
+                "MAX_CONVERSATION_TURNS": "300",
+                "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": "7",
+                "HIDE_HOME_PAGE": "false",
+            },
         )
         _apply_configuration_migrations()
 
         assert _value(engine, "MAX_TENANT_COUNT") == 500
         assert _value(engine, "MAX_CONVERSATION_TURNS") == 300
+        assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
+        assert _value(engine, "HIDE_HOME_PAGE") is False
         assert _value(engine, "MAX_USERS_PER_TENANT") == DEFAULT_CATALOG.defaults[
             "MAX_USERS_PER_TENANT"
         ]
@@ -713,24 +918,40 @@ def test_concurrent_imports_write_each_key_once(engine):
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
 def test_sql_seed_after_the_import_keeps_the_imported_values(engine):
-    _reset(engine)
-    _run_import(engine, {"MAX_TENANT_COUNT": "500"})
+    _reset_to_first_batch(engine)
+    _run_import(
+        engine,
+        {
+            "MAX_TENANT_COUNT": "500",
+            "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": "7",
+            "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": "1200",
+        },
+    )
 
     _apply_configuration_migrations()
 
     assert _value(engine, "MAX_TENANT_COUNT") == 500
+    assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
+    assert _value(engine, "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS") == 1200.0
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
 def test_repeated_migration_after_the_import_keeps_the_values(engine):
-    _reset(engine)
-    _run_import(engine, {"MAX_TENANT_COUNT": "500"})
+    _reset_to_first_batch(engine)
+    _run_import(
+        engine,
+        {
+            "MAX_TENANT_COUNT": "500",
+            "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": "7",
+        },
+    )
 
     _apply_configuration_migrations()
     _apply_configuration_migrations()
 
     assert _value(engine, "MAX_TENANT_COUNT") == 500
+    assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
     assert len(_values(engine)) == len(MANAGED_KEYS)
 
 
@@ -738,13 +959,15 @@ def test_repeated_migration_after_the_import_keeps_the_values(engine):
 @pytest.mark.stage("D3")
 def test_ops_save_after_the_import_survives_the_next_start(engine):
     _reset(engine)
-    _run_import(engine, {"MAX_TENANT_COUNT": "500"})
+    _run_import(engine, {"MAX_TENANT_COUNT": "500", "MMR_LAMBDA": "0.65"})
     _page_save(engine, "MAX_TENANT_COUNT", 300)
+    _page_save(engine, "MMR_LAMBDA", 0.55)
 
     _apply_configuration_migrations()
-    assert _run_import(engine, {"MAX_TENANT_COUNT": "900"}) == {}
+    assert _run_import(engine, {"MAX_TENANT_COUNT": "900", "MMR_LAMBDA": "0.75"}) == {}
 
     assert _value(engine, "MAX_TENANT_COUNT") == 300
+    assert _value(engine, "MMR_LAMBDA") == 0.55
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -757,6 +980,12 @@ def test_imported_values_are_readable_through_the_shared_repository(engine):
             "MCP_REQUEST_TIMEOUT_SECONDS": "2.5",
             "LLM_INCLUDE_LOGPROBS": "true",
             "MAX_TENANT_COUNT": "500",
+            "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": "7",
+            "MMR_LAMBDA": "0.65",
+            "MMR_CANDIDATE_TOP_K": "12",
+            "MMR_FINAL_TOP_K": "6",
+            "HIDE_HOME_PAGE": "false",
+            "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": "1200",
         },
     )
 
@@ -767,6 +996,12 @@ def test_imported_values_are_readable_through_the_shared_repository(engine):
     assert snapshot.get("MCP_REQUEST_TIMEOUT_SECONDS") == 2.5
     assert snapshot.get("LLM_INCLUDE_LOGPROBS") is True
     assert snapshot.get("MAX_TENANT_COUNT") == 500
+    assert snapshot.get("AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
+    assert snapshot.get("MMR_LAMBDA") == 0.65
+    assert snapshot.get("MMR_CANDIDATE_TOP_K") == 12
+    assert snapshot.get("MMR_FINAL_TOP_K") == 6
+    assert snapshot.get("HIDE_HOME_PAGE") is False
+    assert snapshot.get("A2A_AGENT_INVOCATION_TIMEOUT_SECONDS") == 1200.0
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -795,6 +1030,33 @@ def test_boolean_spellings_follow_the_historical_environment_semantics(engine):
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
+def test_batch_two_boolean_spellings_follow_the_environment_semantics(engine):
+    for raw_value, expected in (
+        ("true", True),
+        ("TRUE", True),
+        ("1", True),
+        ("yes", True),
+        ("on", True),
+        ("0", False),
+        ("false", False),
+        ("maybe", False),
+    ):
+        _reset(engine)
+
+        written = _run_import(
+            engine,
+            {
+                "HIDE_HOME_PAGE": raw_value,
+                "TAG_DOCUMENT_PROJECTION_ENABLED": raw_value,
+            },
+        )
+
+        assert written["HIDE_HOME_PAGE"] is expected, raw_value
+        assert written["TAG_DOCUMENT_PROJECTION_ENABLED"] is expected, raw_value
+
+
+@pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
+@pytest.mark.stage("D3")
 def test_import_maintains_the_shared_audit_fields(engine):
     _reset(engine)
     _page_save(engine, "MAX_USERS_PER_TENANT", 4242)
@@ -818,11 +1080,13 @@ def test_import_command_commits_the_imported_values(engine):
     _reset(engine)
     environment = _command_environment()
     environment["MAX_TENANT_COUNT"] = "500"
+    environment["AGENT_AUTOMATION_POLL_INTERVAL_SECONDS"] = "7"
 
     result = _run_command(environment)
 
     assert result.returncode == 0, result.stderr
     assert _value(engine, "MAX_TENANT_COUNT") == 500
+    assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
     assert f"{len(MANAGED_KEYS)} values written" in result.stderr
 
 
@@ -845,22 +1109,30 @@ def test_invalid_environment_value_keeps_the_startup_command_successful(
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("MAX_TENANT_COUNT", "500")
     monkeypatch.setenv("MAX_CONVERSATION_TURNS", "0")
+    monkeypatch.setenv("AGENT_AUTOMATION_POLL_INTERVAL_SECONDS", "0")
 
     with caplog.at_level("WARNING"):
         assert import_env_system_config.main() == 0
 
     assert "Ignoring the environment value of MAX_CONVERSATION_TURNS" in caplog.text
+    assert (
+        "Ignoring the environment value of AGENT_AUTOMATION_POLL_INTERVAL_SECONDS"
+        in caplog.text
+    )
     assert "will retry on the next start" not in caplog.text
     assert _value(engine, "MAX_TENANT_COUNT") == 500
     assert _value(engine, "MAX_CONVERSATION_TURNS") == DEFAULT_CATALOG.defaults[
         "MAX_CONVERSATION_TURNS"
     ]
+    assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == (
+        DEFAULT_CATALOG.defaults["AGENT_AUTOMATION_POLL_INTERVAL_SECONDS"]
+    )
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
 def test_mid_write_database_failure_rolls_back_the_whole_batch(engine):
-    _reset(engine)
+    _reset_to_first_batch(engine)
     _create_trigger(
         "env_import_reject",
         "BEGIN RAISE EXCEPTION 'rejected by the test'; END;",
@@ -868,6 +1140,7 @@ def test_mid_write_database_failure_rolls_back_the_whole_batch(engine):
     )
     environment = _command_environment()
     environment["MAX_TENANT_COUNT"] = "500"
+    environment["AGENT_AUTOMATION_POLL_INTERVAL_SECONDS"] = "7"
     try:
         result = _run_command(environment)
     finally:
@@ -878,8 +1151,15 @@ def test_mid_write_database_failure_rolls_back_the_whole_batch(engine):
     assert _value(engine, "MAX_TENANT_COUNT") == DEFAULT_CATALOG.defaults[
         "MAX_TENANT_COUNT"
     ]
+    assert _row(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") is None
     row = _row(engine, "MAX_TENANT_COUNT")
     assert row[4] == row[3]
+
+    _apply_batch_two_migration()
+    assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == (
+        DEFAULT_CATALOG.defaults["AGENT_AUTOMATION_POLL_INTERVAL_SECONDS"]
+    )
+    assert len(_values(engine)) == len(MANAGED_KEYS)
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
@@ -988,6 +1268,7 @@ def test_launcher_imports_before_the_migrations(engine, tmp_path):
             "NEXENT_SQL_STARTUP_MODE": "migrate",
             "ORDER_LOG": str(order_log),
             "MAX_TENANT_COUNT": "500",
+            "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": "7",
             "PATH": f"{interpreters}{os.pathsep}{os.environ['PATH']}",
         }
     )
@@ -1007,6 +1288,7 @@ def test_launcher_imports_before_the_migrations(engine, tmp_path):
         "app",
     ]
     assert _value(engine, "MAX_TENANT_COUNT") == 500
+    assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
 
 
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
