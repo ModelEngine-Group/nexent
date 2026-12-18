@@ -337,7 +337,10 @@ class TestStartContainer:
         docker_container_client.client.containers.get.return_value = mock_container
         mock_container.status = "running"
 
-        with patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"):
+        with (
+            patch.object(DockerContainerClient, "_is_running_in_docker", return_value=False),
+            patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"),
+        ):
             result = await docker_container_client.start_container(
                 service_name="test-service",
                 tenant_id="tenant123",
@@ -647,7 +650,8 @@ class TestStartContainer:
         new_container.status = "running"
         docker_container_client.client.containers.run.return_value = new_container
 
-        with patch.object(DockerContainerClient, "find_free_port", return_value=5020), \
+        with patch.object(DockerContainerClient, "_is_running_in_docker", return_value=False), \
+                patch.object(DockerContainerClient, "find_free_port", return_value=5020), \
                 patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"), \
                 patch.object(DockerContainerClient, "_wait_for_service_ready", new_callable=AsyncMock), \
                 patch("asyncio.sleep", new_callable=AsyncMock):
@@ -679,7 +683,8 @@ class TestStartContainer:
         new_container.status = "running"
         docker_container_client.client.containers.run.return_value = new_container
 
-        with patch.object(DockerContainerClient, "find_free_port", return_value=5020), \
+        with patch.object(DockerContainerClient, "_is_running_in_docker", return_value=False), \
+                patch.object(DockerContainerClient, "find_free_port", return_value=5020), \
                 patch.object(DockerContainerClient, "_get_service_host", return_value="localhost"), \
                 patch.object(DockerContainerClient, "_wait_for_service_ready", new_callable=AsyncMock), \
                 patch("asyncio.sleep", new_callable=AsyncMock):

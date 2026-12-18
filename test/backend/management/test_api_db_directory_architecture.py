@@ -31,8 +31,8 @@ def test_business_api_modules_are_importable_packages(service):
     assert routes
     for path in routes:
         source = path.read_text(encoding="utf-8")
-        compile(source, str(path), "exec")
-        tree = ast.parse(source)
+        tree = ast.parse(source, filename=str(path))
+        compile(tree, str(path), "exec")
         classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
         if path == BACKEND / "runtime/api/exception_handler.py":
             assert classes == {"ExceptionHandlerMiddleware"}
